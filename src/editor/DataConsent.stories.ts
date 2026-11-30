@@ -13,7 +13,8 @@ const analytics: Analytics = {
   choice: async () => ({}),
   choose: async () => {},
   installId: async () => null,
-  record: () => {},
+  record: async () => {},
+  dropped: async () => 0,
 };
 
 const meta = {

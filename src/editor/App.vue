@@ -69,7 +69,7 @@ const stopHost: Array<() => void> = [];
 const openSettings = () => {
   if (!asking.value.length) settingsOpen.value = true;
 };
-/** den-kit counts its own use while the person allows usage data. */
+/** den-kit records its own use while the person allows usage data. */
 const follow = (choice: DataChoice) => session.usage?.allow(choice.usage === true);
 async function answered(answer: DataChoice | null) {
   asking.value = [];
@@ -80,8 +80,17 @@ async function answered(answer: DataChoice | null) {
     );
   follow(await analytics!.choice().catch(() => ({})));
 }
-/** Left open overnight, den-kit is used again on the new day from its first click or key. */
-const used = () => session.usage?.count('app_used');
+/** Each click and key press adds to the count of the minute's usage record, which never says what was pressed. */
+const input = () => session.usage?.tally('inputs');
+// The usage records say when the start screen shows: by itself on the very first launch, or because the person asked.
+let firstStart = !!props.firstRun;
+watch(
+  () => starting.value && !asking.value.length && !!session.usage?.on.value,
+  shown => {
+    if (shown) session.usage?.event('start.show', firstStart ? { first: true } : {});
+  },
+  { immediate: true, flush: 'sync' },
+);
 /** Version of a downloaded update waiting to be installed; Settings offers the restart. */
 const updateReady = ref<string | null>(null);
 async function refreshUpdate() {
@@ -319,14 +328,17 @@ onMounted(() => {
   window.addEventListener('focus', focused);
   window.addEventListener('keydown', keys);
   window.addEventListener('pointerdown', closeMenu, true);
-  window.addEventListener('pointerdown', used, true);
-  window.addEventListener('keydown', used, true);
+  window.addEventListener('pointerdown', input, true);
+  window.addEventListener('keydown', input, true);
   // The audio closes before the page goes away (unless it waits in the back/forward cache). Chrome can deadlock tearing
   // down a page whose AudioWorklet still plays: the page's main thread waits for the audio output thread, which never
   // returns, so a reload or a navigation never finishes. Closing the context stops the output while the worklet runs.
   window.addEventListener('pagehide', e => {
     session.saveNow();
-    if (!e.persisted) void session.engine.dispose();
+    if (!e.persisted) {
+      void session.usage?.stop();
+      void session.engine.dispose();
+    }
   });
   document.addEventListener('fullscreenchange', fullscreenChange);
   window.addEventListener('resize', onResize);
@@ -338,8 +350,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', focused);
   window.removeEventListener('keydown', keys);
   window.removeEventListener('pointerdown', closeMenu, true);
-  window.removeEventListener('pointerdown', used, true);
-  window.removeEventListener('keydown', used, true);
+  window.removeEventListener('pointerdown', input, true);
+  window.removeEventListener('keydown', input, true);
   document.removeEventListener('fullscreenchange', fullscreenChange);
   window.removeEventListener('resize', onResize);
 });
@@ -352,6 +364,7 @@ function openNew() {
 }
 function started(asked: boolean) {
   starting.value = false;
+  firstStart = false;
   view.value = 'patch';
   if (asked) aiOpen.value = true;
 }
@@ -364,7 +377,6 @@ async function exportPatch() {
     session.toast('error', error instanceof Error ? error.message : String(error));
     return;
   }
-  session.usage?.count('work_exported');
   const blob = new Blob([bytes as BlobPart], { type: 'application/zip' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -378,6 +390,7 @@ async function importPatch(e: Event) {
   if (!file) return;
   // Read nothing larger than a work file can be (its files and its playable build).
   if (file.size > WORK_LIMITS.workBytes * 2) {
+    session.usage?.event('work.import', { ok: false, bytes: file.size });
     session.toast('error', `Import refused: ${file.name} is larger than a work file can be.`);
     return;
   }
@@ -573,6 +586,7 @@ async function importPatch(e: Event) {
       :analytics="analytics"
       @close="settingsOpen = false"
       @chosen="follow"
+      @changed="what => session.usage?.event('settings.change', what)"
     />
     <CanvasEditor
       v-if="editingCanvas && session.doc.value.ui.elements[editingCanvas]"

@@ -3,6 +3,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DesktopInfo } from '../../desktop/page/api.ts';
+import { UUID, recordProblem, type UsageRecord } from '../../src/host/usage-batch.ts';
 import { openKit, startAudio, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const info = (overrides: Partial<DesktopInfo> = {}): DesktopInfo => ({
@@ -28,23 +29,32 @@ const info = (overrides: Partial<DesktopInfo> = {}): DesktopInfo => ({
 
 /** The data a build may send (desktop/analytics.ts), or null for a build that sends none. */
 type AnalyticsConfig = { kinds: string[]; contact: string } | null;
+/** A usage record as the page handed it over. */
+type Handed = { run: string; record: UsageRecord; open: boolean };
+/** The IDs the stand-in gives an install, one for each time usage data is allowed. */
+const INSTALL_IDS = [
+  '3f2c8f8e-5b7a-4c1e-9d2a-6b0e4f1a7c55',
+  '9d4e1b7a-2c3f-4a5b-8c6d-7e8f9a0b1c2d',
+];
 
 function nativeAPI(token: string, initial: DesktopInfo, analytics: AnalyticsConfig = null): string {
   return `(() => {
-    const fixture = window.__desktopTest = { info: ${JSON.stringify(initial)}, saved: [], calls: [], captures: [], holdCapture: false, finishCapture: null, captureResult: null, choice: {}, installId: null, chosen: [], events: [] };
+    const fixture = window.__desktopTest = { info: ${JSON.stringify(initial)}, saved: [], calls: [], captures: [], holdCapture: false, finishCapture: null, captureResult: null, choice: {}, installId: null, installIds: ${JSON.stringify(INSTALL_IDS)}, chosen: [], records: [] };
     window.denKitShell = {
       runtime: { token: ${JSON.stringify(token)}, apiKey: null, analytics: ${JSON.stringify(analytics)} },
-      // The main process's answers, install ID and events (desktop/analytics.ts), kept in the page here.
+      // The main process's answers, install ID and usage records (desktop/analytics.ts), kept in the page here.
       analytics: async r => {
         switch (r.op) {
           case 'choice': return { ...fixture.choice };
           case 'choose':
             fixture.chosen.push(structuredClone(r.choice));
             Object.assign(fixture.choice, r.choice);
-            if (r.choice.usage && !fixture.installId) fixture.installId = '3f2c8f8e-5b7a-4c1e-9d2a-6b0e4f1a7c55';
+            if (r.choice.usage === false) fixture.installId = null;
+            if (r.choice.usage && !fixture.installId) fixture.installId = fixture.installIds.shift();
             return;
           case 'installId': return fixture.installId;
-          case 'record': fixture.events.push(r.event); return;
+          case 'record': fixture.records.push(structuredClone({ run: r.run, record: r.record, open: r.open })); return;
+          case 'dropped': return 0;
         }
       },
       info: async () => structuredClone(fixture.info),
@@ -127,7 +137,7 @@ describe('desktop interface', () => {
         [
           'Help improve den-kit',
           'Choose what den-kit may send to Escentier.',
-          'Usage data — Which features you use and how far you get, with a random ID for this install. Never your works, code, sounds, images, AI conversations, files or sign-in details.',
+          'Usage data — What you do in den-kit and when, such as starting a work, adding a module or asking the AI, and how long it takes, with random IDs for this install, each launch and each work. Never your works, code, sounds, images, AI conversations, files or sign-in details.',
           'You can change this, see your ID, and ask us to delete your data anytime in Settings.',
           'Continue',
         ].join('\n\n'),
@@ -144,7 +154,7 @@ describe('desktop interface', () => {
       assert.deepEqual((await test()).chosen, [{ usage: false }]);
       await startAudio(page);
       await page.evaluate(() => (window as any).__kit.commit([{ op: 'setName', name: 'Mine' }]));
-      assert.deepEqual((await test()).events, []);
+      assert.deepEqual((await test()).records, []);
 
       // Settings changes the answer, shows the install's ID and where to ask about the data.
       await page.click('[data-testid=desktop-settings-open]');
@@ -157,69 +167,173 @@ describe('desktop interface', () => {
         /Escentier/,
       );
       await usage.check();
-      await page.locator('[data-testid=settings-install-id]').waitFor();
-      assert.equal(
-        await page.locator('[data-testid=settings-install-id]').innerText(),
-        '3f2c8f8e-5b7a-4c1e-9d2a-6b0e4f1a7c55',
-      );
+      const installId = page.locator('[data-testid=settings-install-id]');
+      await installId.waitFor();
+      assert.equal(await installId.innerText(), INSTALL_IDS[0]);
       assert.match(
         await page.locator('[data-testid=settings-data]').innerText(),
         /To see or delete the usage data sent with this ID, email privacy@example\.com with the ID\./,
       );
+      await page.context().grantPermissions(['clipboard-write']);
+      await page.click('[data-testid=settings-copy-id]');
+      const copied = page.locator('[data-testid=settings-data] [role=status]');
+      await copied.waitFor();
       await page.getByRole('button', { name: 'Close settings' }).click();
       await page.evaluate(() => (window as any).__kit.commit([{ op: 'setName', name: 'Again' }]));
       await page.evaluate(() => (window as any).__kit.commit([{ op: 'setName', name: 'Once' }]));
-      assert.deepEqual((await test()).events, ['app_used', 'work_edited']);
+      const edits = (records: Handed[]) => records.filter(r => r.record.name === 'edit');
+      await page.waitForFunction(
+        () =>
+          (window as any).__desktopTest.records.filter((r: any) => r.record.name === 'edit')
+            .length === 2,
+      );
+      // Recording begins with the yes: what happened before it is in no record.
+      const first: Handed[] = (await test()).records;
+      assert.deepEqual(
+        [first[0]!.record.seq, first[0]!.record.name, first[0]!.open],
+        [0, 'app.start', false],
+      );
+      assert.deepEqual(
+        edits(first).map(r => r.record.props),
+        Array(2).fill({ by: 'person', set_doc: 1 }),
+      );
+      // A record holds nothing the person typed.
+      assert.doesNotMatch(JSON.stringify(first), /Mine|Again|Once/);
 
+      // Turning usage data off lets go of the ID, and allowing it again shows a new one.
       await page.click('[data-testid=desktop-settings-open]');
       await usage.uncheck();
-      await page.waitForFunction(() => (window as any).__desktopTest.chosen.length === 3);
+      await installId.waitFor({ state: 'detached' });
+      await usage.check();
+      await installId.waitFor();
+      assert.equal(await installId.innerText(), INSTALL_IDS[1]);
+      assert.equal(await copied.count(), 0);
+      await usage.uncheck();
+      await page.waitForFunction(() => (window as any).__desktopTest.chosen.length === 5);
       await page.getByRole('button', { name: 'Close settings' }).click();
+      const before: Handed[] = (await test()).records;
       await page.evaluate(() =>
-        (window as any).__kit.commit([{ op: 'setName', name: 'Not counted' }]),
+        (window as any).__kit.commit([{ op: 'setName', name: 'Not recorded' }]),
       );
       assert.deepEqual((await test()).chosen, [
         { usage: false },
         { usage: true },
         { usage: false },
+        { usage: true },
+        { usage: false },
       ]);
-      assert.deepEqual((await test()).events, ['app_used', 'work_edited']);
+      assert.equal((await test()).records.length, before.length);
+      // Each time usage data is allowed is a launch of its own to the records.
+      const second = before.slice(first.length);
+      assert.deepEqual([second[0]!.record.seq, second[0]!.record.name], [0, 'app.start']);
+      assert.notEqual(second[0]!.run, first[0]!.run);
+      assert.deepEqual([...new Set(before.map(r => r.run))], [first[0]!.run, second[0]!.run]);
       assert.deepEqual(errors, []);
     } finally {
       await page.close();
     }
   });
 
-  it('counts the first sound and export once the person allows usage data', async () => {
+  it('hands the host a record of what happens once the person allows usage data', async () => {
     const { page, errors } = await openKit(h, {
       path: 'desktop.html',
       start: false,
+      startScreen: true,
       initScript: nativeAPI(h.bridge!.token, info(), {
         kinds: ['usage'],
         contact: 'privacy@example.com',
       }),
     });
-    const events = () => page.evaluate(() => (window as any).__desktopTest.events as string[]);
+    const records = () => page.evaluate(() => (window as any).__desktopTest.records as Handed[]);
+    /** Waits for a record of this name; `ended`: for the one that says how long it took. */
+    const handed = (name: string, ended = false) =>
+      page.waitForFunction(
+        ([name, ended]) =>
+          (window as any).__desktopTest.records.some(
+            (r: any) => r.record.name === name && (!ended || r.record.ms !== undefined),
+          ),
+        [name, ended] as const,
+      );
     try {
       await page.locator('[data-testid=data-consent-usage]').check();
       await page.click('[data-testid=data-consent-continue]');
-      await page.waitForFunction(() => (window as any).__desktopTest.events.length === 1);
-      assert.deepEqual(await events(), ['app_used']);
-      await startAudio(page);
-      await waitCompiled(page);
-      await page.evaluate(() => (window as any).__kit.engine.noteOn(48, 100));
-      await page.waitForFunction(() =>
-        (window as any).__desktopTest.events.includes('sound_played'),
+      await handed('app.start');
+      // The start screen comes after the question, and starts a work from an example.
+      const example = page.locator('[data-testid=start-screen] [data-work]').first();
+      await example.waitFor();
+      await handed('start.show');
+      const exampleId = await example.getAttribute('data-work');
+      await example.click();
+      await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
+      await page.waitForFunction(
+        () => (window as any).__kit.engineState.value === 'running',
+        null,
+        {
+          timeout: 30000,
+        },
       );
-      await page.evaluate(() => (window as any).__kit.engine.noteOff(48));
+      await waitCompiled(page);
+      await handed('sound.compile', true);
+      await page.evaluate(() => (window as any).__kit.noteOn(48, 100));
+      await page.waitForFunction(() => {
+        const output = (window as any).__kit.engine.outAnalyser as AnalyserNode | null;
+        if (!output) return false;
+        const samples = new Float32Array(output.fftSize);
+        output.getFloatTimeDomainData(samples);
+        return samples.some(x => Math.abs(x) >= 0.001);
+      });
+      // Sound is looked for a few times a second.
+      await page.waitForTimeout(1000);
+      await page.evaluate(() => (window as any).__kit.noteOff(48));
       await page.click('[data-testid=patch-menu]');
       const download = page.waitForEvent('download');
       await page.getByRole('button', { name: 'Export', exact: true }).click();
       await download;
-      await page.waitForFunction(() =>
-        (window as any).__desktopTest.events.includes('work_exported'),
+      await handed('work.export', true);
+      // Before the app quits, the page hands over what the last minute held (desktop/main.ts).
+      await page.evaluate(() => (window as any).__denKitBeforeQuit());
+      await handed('app.stop');
+
+      const all = await records();
+      for (const r of all) assert.equal(recordProblem(r.record), null, JSON.stringify(r.record));
+      assert.match(all[0]!.run, UUID);
+      assert.deepEqual([...new Set(all.map(r => r.run))], [all[0]!.run]);
+      const named = (name: string) => all.filter(r => r.record.name === name);
+      assert.deepEqual(
+        [all[0]!.record.seq, all[0]!.record.name, all[0]!.record.props.first],
+        [0, 'app.start', true],
       );
-      assert.deepEqual(await events(), ['app_used', 'sound_played', 'work_exported']);
+      assert.equal(all.at(-1)!.record.name, 'app.stop');
+      assert.deepEqual(
+        named('start.show').map(r => r.record.props),
+        [{ first: true }],
+      );
+      // The work from the example has an ID of its own, which what happens in it carries.
+      const [started] = named('work.start');
+      assert.deepEqual(started!.record.props, { how: 'example', example: exampleId });
+      assert.match(started!.record.work!, UUID);
+      assert.notEqual(started!.record.work, all[0]!.record.work);
+      // What takes time is handed over when it begins, and again with how long it took.
+      const [began, ended] = named('work.export');
+      assert.equal(named('work.export').length, 2);
+      assert.deepEqual([began!.open, ended!.open], [true, false]);
+      assert.equal(began!.record.seq, ended!.record.seq);
+      assert.equal(began!.record.ms, undefined);
+      assert.equal(typeof ended!.record.ms, 'number');
+      assert.equal(ended!.record.props.ok, true);
+      assert.equal(ended!.record.work, started!.record.work);
+      // The click that started the work ends the minute of the work before it. The next minute's
+      // sums: the note played, the sound that came out, the clicks.
+      const [before, active] = named('app.active');
+      assert.equal(named('app.active').length, 2);
+      assert.deepEqual(
+        [before!.record.work, before!.record.props.inputs, before!.record.props.notes],
+        [all[0]!.record.work, 1, 0],
+      );
+      assert.equal(active!.record.work, started!.record.work);
+      assert.equal(active!.record.props.notes, 1);
+      assert.ok((active!.record.props.sound_ms as number) > 0, JSON.stringify(active));
+      assert.ok((active!.record.props.inputs as number) >= 2, JSON.stringify(active));
       assert.deepEqual(errors, []);
     } finally {
       await page.close();

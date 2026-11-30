@@ -1,15 +1,16 @@
 // What a host provides to den-kit (docs/architecture.md, "Interfaces"): types, the AI
-// interface's size limits (ai.ts), and the kinds of data and usage events den-kit may
-// send (analytics.ts). den-kit's modules use a Host and never ask which host they run
-// in (docs/principles.md, principle 4). A feature some hosts lack is a null here (for
-// the workspace, a null `kind`), never a check for a host. Each host implements these
-// outside src/.
+// interface's size limits (ai.ts), the kinds of data den-kit may send (analytics.ts) and
+// the format of its usage records (usage-batch.ts). den-kit's modules use a Host and never
+// ask which host they run in (docs/principles.md, principle 4). A feature some hosts lack
+// is a null here (for the workspace, a null `kind`), never a check for a host. Each host
+// implements these outside src/.
 import type { AI } from './ai.ts';
 import type { Analytics } from './analytics.ts';
 import type { PodFactory } from './workspace.ts';
 
 export type * from './ai.ts';
 export type * from './analytics.ts';
+export type * from './usage-batch.ts';
 export type * from './workspace.ts';
 
 export interface Host {

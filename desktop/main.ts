@@ -40,7 +40,7 @@ import { signInPending } from '../src/editor/settings-presentation.ts';
 
 interface OperatorConfig {
   browserPodKey?: string;
-  /** Where usage events go, and where a person asks to see or delete their usage data (desktop/analytics.ts). */
+  /** Where usage records go, and where a person asks to see or delete their usage data (desktop/analytics.ts). */
   usageUrl?: string;
   dataContact?: string;
 }
@@ -285,7 +285,13 @@ async function start() {
     });
   handle('den-kit:info', () => info());
   handle('den-kit:analytics', value => {
-    const r = value as { op?: string; choice?: unknown; event?: unknown };
+    const r = value as {
+      op?: string;
+      choice?: unknown;
+      run?: unknown;
+      record?: unknown;
+      open?: unknown;
+    };
     switch (r?.op) {
       case 'choice':
         return analytics!.choice();
@@ -294,7 +300,9 @@ async function start() {
       case 'installId':
         return analytics!.installId();
       case 'record':
-        return analytics!.record(r.event);
+        return analytics!.record(r.run, r.record, r.open);
+      case 'dropped':
+        return analytics!.dropped();
       default:
         throw new Error('Unknown analytics operation.');
     }

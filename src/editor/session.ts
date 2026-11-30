@@ -93,7 +93,7 @@ import { ScreenShare } from './screen-share.ts';
 import { WorkLock } from './work-lock.ts';
 import type { PodSession } from '../workspace/pod-session.ts';
 import type { CodeParts } from './code-parts.ts';
-import type { Usage } from './usage.ts';
+import type { Usage } from './usage/recorder.ts';
 
 export type CompileStatus = 'idle' | 'waiting' | 'compiling' | 'ok' | 'error' | 'empty';
 export interface Toast {
@@ -167,6 +167,8 @@ export class KitSession {
   /** Notes held from the on-screen keyboard, the computer keyboard or MIDI (for the keyboard display). */
   readonly heldNotes = ref<number[]>([]);
   readonly midiState = ref<'off' | 'on' | 'denied' | 'unsupported'>('off');
+  /** How many MIDI inputs are connected. */
+  readonly midiInputs = ref(0);
   /** What an effect patch hears (test material or the computer's audio input). */
   readonly input = ref<TestSignal>('chords');
   readonly generated = shallowRef<Generated>(generate(this.doc.value, catalog));
@@ -190,7 +192,7 @@ export class KitSession {
   pod: PodSession | null = null;
   /** Where the code parts run and what the person allowed them; null when not wired (unit tests). */
   codeParts: CodeParts | null = null;
-  /** What den-kit counts of its own use for the host (src/editor/usage.ts); null when the host sends nothing. */
+  /** The usage records den-kit makes for the host (src/editor/usage); null when the host sends nothing. */
   usage: Usage | null = null;
   /** What the person is looking at: the view and the plugin's mode (the editor keeps it up to date). */
   readonly seeing = shallowRef<Seeing>({ view: 'patch', edit: false, full: false });
@@ -316,9 +318,10 @@ export class KitSession {
       this.conversation.value = null;
       void this.readConversation(id);
     } else if (undoable && author.kind === 'human') this.keepConversation(null); // a fresh start talks afresh
-    if (undoable)
+    if (undoable) {
+      const tx = randomId('tx');
       this.history.record({
-        id: randomId('tx'),
+        id: tx,
         author,
         label,
         ops: replaceOps(previous, doc),
@@ -326,7 +329,9 @@ export class KitSession {
         baseRevision: previous.revision,
         replaced: true,
       });
-    else this.history.clear();
+      // To the usage records, what the person starts in place of a work is another work.
+      this.usage?.workReplaced(tx);
+    } else this.history.clear();
     this.historyVersion.value++;
     this.doc.value = {
       ...doc,
@@ -687,6 +692,7 @@ export class KitSession {
 
   loadStarter(id: StarterId) {
     this.replace(starter(id, catalog), `Load ${id}`);
+    this.usage?.event('work.start', { how: 'sound', sound: id });
   }
   /** Start from a showcase work, optionally wearing another work's look (one undo step). */
   loadWork(work: Work, look?: Work) {
@@ -697,6 +703,11 @@ export class KitSession {
       { ...doc, name: look && look.id !== work.id ? `${doc.name} (${look.title} look)` : doc.name },
       `Start from ${work.title}`,
     );
+    this.usage?.event('work.start', {
+      how: 'example',
+      example: work.id,
+      ...(look && look.id !== work.id ? { look: look.id } : {}),
+    });
   }
 
   // ---- the sketch ----
@@ -1017,6 +1028,10 @@ export class KitSession {
     const previousStatus = { status: this.compileStatus.value, message: this.compileMessage.value };
     this.compileStatus.value = 'compiling';
     this.compileMessage.value = 'Compiling…';
+    // A sound compiled before comes back at once: the usage records hold only a compile that runs.
+    const span = this.compiler.cached(generated.hash)
+      ? null
+      : this.usage?.start('sound.compile', { modules: Object.keys(doc.nodes).length });
     try {
       const artifact = await this.compiler.compile(
         generated,
@@ -1025,6 +1040,7 @@ export class KitSession {
           this.compileMessage.value = `${phase}…`;
         },
       );
+      span?.end({ status: 'ok', bytes: artifact.wasm.byteLength });
       if (this.generated.value.hash !== artifact.hash) return artifact; // a newer edit is on its way
       this.compileIssues.value = [];
       this.lastCompileMs.value = artifact.compileMs;
@@ -1034,6 +1050,7 @@ export class KitSession {
       if (this.engine.running) await this.loadIntoEngine(artifact);
       return artifact;
     } catch (error) {
+      span?.end({ status: error instanceof CompileFailure ? error.kind : 'error' });
       if (error instanceof CompileFailure && error.kind === 'superseded') {
         // Superseded by something other than a newer compileNow: do not leave "Compiling…" behind.
         if (serial === this.compileSerial && !this.compileTimer) {
@@ -1100,6 +1117,7 @@ export class KitSession {
     this.engine.setTestSignal(kind);
   }
   noteOn(note: number, velocity = 100) {
+    this.usage?.tally('notes');
     this.engine.noteOn(note, velocity);
     this.heldNotes.value = this.engine.heldNotes;
   }
@@ -1125,8 +1143,12 @@ export class KitSession {
       try {
         const access = await nav.requestMIDIAccess();
         const bind = () => {
-          for (const input of access.inputs.values())
+          let connected = 0;
+          for (const input of access.inputs.values()) {
             input.onmidimessage = m => this.onMidi(m.data);
+            if (input.state === 'connected') connected++;
+          }
+          this.midiInputs.value = connected;
         };
         bind();
         access.onstatechange = bind;
@@ -1281,6 +1303,7 @@ export class KitSession {
    */
   async exportWork(): Promise<Uint8Array> {
     const doc = this.doc.value;
+    const span = this.usage?.start('work.export', { modules: Object.keys(doc.nodes).length });
     let build: PlayableBuild | undefined;
     try {
       const made = await buildPlayable(this, doc);
@@ -1292,17 +1315,37 @@ export class KitSession {
         `The work file has no playable build: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    return writeWorkFile(doc, hash => this.assets.bytes(hash), build);
+    try {
+      const bytes = await writeWorkFile(doc, hash => this.assets.bytes(hash), build);
+      span?.end({ ok: true, bytes: bytes.byteLength, playable: !!build });
+      return bytes;
+    } catch (error) {
+      span?.end({ ok: false, playable: !!build });
+      throw error;
+    }
   }
   /** Open a work file in place of this work (one undo step); false when it is refused. */
   async importWork(bytes: Uint8Array): Promise<boolean> {
+    const took = this.usage?.timed();
     const read = await readWorkFile(bytes, catalog);
     if (!read.ok) {
+      this.usage?.event('work.import', { ok: false, bytes: bytes.byteLength }, took?.());
       this.toast('error', `Import refused: ${read.error}`);
       return false;
     }
     for (const data of read.contents.values()) await this.assets.put(data);
     this.replace(read.doc, 'Import');
+    this.usage?.event('work.start', { how: 'import' });
+    this.usage?.event(
+      'work.import',
+      {
+        ok: true,
+        bytes: bytes.byteLength,
+        modules: Object.keys(read.doc.nodes).length,
+        repairs: read.report.length,
+      },
+      took?.(),
+    );
     this.report(read.report);
     // The code parts as the work file has them built show until the workspace runs them.
     const parts = Object.entries(read.build).filter(([path]) => path.startsWith(PARTS_FOLDER));
@@ -1320,6 +1363,7 @@ export class KitSession {
       return false;
     }
     this.replace(parsed.doc, 'Import');
+    this.usage?.event('work.start', { how: 'import' });
     this.report(parsed.report);
     return true;
   }

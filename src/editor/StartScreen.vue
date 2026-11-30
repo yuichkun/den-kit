@@ -78,6 +78,7 @@ async function start(
       'Start from a part',
     );
     session.enterPart('part1');
+    session.usage?.event('work.start', { how: 'part' });
   } else if (
     kind === 'sound' &&
     options.sound &&
@@ -85,7 +86,12 @@ async function start(
     options.sound !== 'part'
   )
     session.loadStarter(options.sound);
-  else session.replace(emptyDocument(request ? request.slice(0, 40) : 'Untitled'), 'New patch');
+  else {
+    session.replace(emptyDocument(request ? request.slice(0, 40) : 'Untitled'), 'New patch');
+    session.usage?.event('work.start', {
+      how: kind === 'describe' && request ? 'prompt' : 'empty',
+    });
+  }
   const asked = (kind === 'describe' || part) && !!request;
   emit('close', asked);
   if (asked) await session.requests?.run(request, { via: 'typed' });

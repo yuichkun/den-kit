@@ -57,6 +57,18 @@ export interface Outcome {
   sketch?: SentSketch;
 }
 
+/** What happens to the person's requests and to the AI's tool calls, for whoever follows along (src/editor/usage). */
+export type RequestMoment =
+  /** A request that was not sent: the AI is not available. */
+  | { kind: 'refused'; line: Outcome }
+  | { kind: 'started'; request: string; line: Outcome }
+  /** The person added `line` to the running request (null: it ended meanwhile). */
+  | { kind: 'added'; request: string | null; line: Outcome }
+  | { kind: 'ended'; request: string; status: OutcomeStatus; agents: number; tools: number }
+  /** A tool call of a request began (`sub`: a sub-agent made it), and ended. */
+  | { kind: 'tool'; request: string; call: string; tool: string; sub: boolean }
+  | { kind: 'tool.done'; request: string; call: string; ok: boolean };
+
 /** What was said earlier in a conversation, as request lines (the person's words, and what the AI said). */
 export function earlierLines(lines: readonly ConversationLine[]): Outcome[] {
   const out: Outcome[] = [];
@@ -83,7 +95,7 @@ export class AiRequests {
   readonly session: AiSession;
   /** The conversation whose earlier lines were read. */
   private readFor: string | null = null;
-  private taken = new Set<(line: Outcome) => void>();
+  private followers = new Set<(moment: RequestMoment) => void>();
 
   constructor(session: AiSession) {
     this.session = session;
@@ -168,7 +180,7 @@ export class AiRequests {
     const text = raw.trim().slice(0, 600);
     if (text && this.session.llm) {
       const line = this.session.llm.run(text, options);
-      if (line.status !== 'failed') for (const listener of this.taken) listener(line);
+      if (line.status === 'failed') this.tell({ kind: 'refused', line });
       return line;
     }
     const line: Outcome = {
@@ -185,12 +197,24 @@ export class AiRequests {
         : 'Type what you want to make or change.',
     };
     this.upsert(line);
+    if (text) this.tell({ kind: 'refused', line });
     return line;
   }
 
-  /** Each request the AI takes: sent, added to the running one, or waiting for it. */
-  onRun(listener: (line: Outcome) => void): () => void {
-    this.taken.add(listener);
-    return () => this.taken.delete(listener);
+  /** Follow what happens to requests and tool calls. Returns a function that stops following. */
+  follow(listener: (moment: RequestMoment) => void): () => void {
+    this.followers.add(listener);
+    return () => this.followers.delete(listener);
+  }
+
+  /** Something happened to a request (src/ai/llm.ts says so); a follower that fails does not stop the request. */
+  tell(moment: RequestMoment) {
+    for (const follower of this.followers) {
+      try {
+        follower(moment);
+      } catch {
+        /* the follower missed it */
+      }
+    }
   }
 }

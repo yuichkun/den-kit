@@ -1,29 +1,52 @@
-// The desktop app's Analytics in the main process (desktop/analytics.ts): usage data
-// only with the build's receiver and contact and the person's yes, the answers and the
-// install's ID kept in the app's data folder, and the waiting events sent in batches,
-// tried again after a failure and dropped when the person turns usage data off.
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+// The desktop app's Analytics in the main process (desktop/analytics.ts): usage data only
+// with the build's receiver and contact and the person's yes, the answers and the install's
+// ID kept in the app's data folder, the records kept and sent with that ID, and what turning
+// usage data off does to the records, to the ID and at the receiver.
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import {
   DesktopAnalytics,
-  MAX_WAITING,
   osName,
+  usageApp,
   usageConfig,
   type DesktopAnalyticsOptions,
-  type UsageRecord,
 } from '../../../desktop/analytics.ts';
+import { RETRY_MS, SEND_AFTER_MS, START_AFTER_MS } from '../../../desktop/usage/sender.ts';
+import { UsageStore } from '../../../desktop/usage/store.ts';
+import { appProblem, type UsageBatch, type UsageRecord } from '../../../src/host/usage-batch.ts';
 
-const URL = 'https://usage.example.com/v1/usage';
+const URL = 'https://usage.example.com/v1';
 const CONTACT = 'privacy@example.com';
+const APP = { version: '1.0.0', os: 'macOS 26.2', arch: 'arm64', host: 'desktop' };
+const RUN = '0b7d8a52-33f4-4e0b-9c44-1f1f6f0f2a10';
+const NEXT = '5c1f2b6e-8a47-4d3c-b1f0-2e9d7a6c4b38';
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const record = (seq: number, more: Partial<UsageRecord> = {}): UsageRecord => ({
+  seq,
+  name: 'edit',
+  at: '2026-12-01T10:23:00.000Z',
+  props: {},
+  ...more,
+});
+const settle = () => new Promise(r => setTimeout(r, 0));
 
 function setup(
   options: Partial<DesktopAnalyticsOptions> = {},
   directory = mkdtempSync(join(tmpdir(), 'den-kit-analytics-')),
 ) {
   const scheduled: Array<{ ms: number; run: () => void; cleared: boolean }> = [];
-  const posts: Array<{ url: string; records: UsageRecord[] }> = [];
+  const posts: Array<{ url: string; body: UsageBatch; signal: AbortSignal }> = [];
   const replies: Array<number | Error> = [];
   const analytics = new DesktopAnalytics({
     directory,
@@ -33,11 +56,11 @@ function setup(
     os: 'macOS 26.2',
     arch: 'arm64',
     now: () => new Date('2026-12-01T10:23:45.678Z'),
-    post: async (url, body) => {
-      posts.push({ url, records: JSON.parse(body).records });
-      const reply = replies.shift() ?? 202;
+    post: async (url, body, signal) => {
+      posts.push({ url, body: JSON.parse(body), signal });
+      const reply = replies.shift() ?? 204;
       if (reply instanceof Error) throw reply;
-      return reply;
+      return { status: reply };
     },
     timers: {
       after: (ms, run) => {
@@ -51,179 +74,266 @@ function setup(
     },
     ...options,
   });
-  /** Runs the next timer that is still set; its wait. */
-  const tick = async () => {
-    const timer = scheduled.find(t => !t.cleared);
-    if (!timer) return null;
-    timer.cleared = true;
-    timer.run();
-    await new Promise(r => setTimeout(r, 0));
-    return timer.ms;
+  return {
+    analytics,
+    directory,
+    posts,
+    replies,
+    /** The waits of the timers that are set. */
+    waits: () => scheduled.filter(t => !t.cleared).map(t => t.ms),
+    /** Lets the wait of the timer that is set pass; its wait. */
+    tick: async () => {
+      const timer = scheduled.find(t => !t.cleared);
+      if (!timer) return null;
+      timer.cleared = true;
+      timer.run();
+      await settle();
+      return timer.ms;
+    },
+    kept: () => JSON.parse(readFileSync(join(directory, 'analytics.json'), 'utf8')),
+    /** The files of the records that wait. */
+    files: () => {
+      const usage = join(directory, 'usage');
+      return existsSync(usage) ? readdirSync(usage) : [];
+    },
   };
-  const kept = () => JSON.parse(readFileSync(join(directory, 'analytics.json'), 'utf8'));
-  return { analytics, directory, scheduled, posts, replies, tick, kept };
+}
+/** An install whose person allowed usage data, with one batch gone out. */
+async function sending(options: Partial<DesktopAnalyticsOptions> = {}) {
+  const k = setup(options);
+  k.analytics.choose({ usage: true });
+  k.analytics.record(RUN, record(0));
+  await k.tick();
+  return { ...k, install: k.analytics.installId()! };
 }
 
 describe('desktop analytics', () => {
   it('offers usage data only with an https receiver and a contact address', () => {
     expect(usageConfig(URL, CONTACT)).toEqual({ usageUrl: URL, contact: CONTACT });
+    // Requests go to the address with /batch or /forget after it.
+    expect(usageConfig(`${URL}//`, CONTACT)?.usageUrl).toBe(URL);
+    expect(usageConfig('https://usage.example.com', CONTACT)?.usageUrl).toBe(
+      'https://usage.example.com',
+    );
     for (const [url, contact] of [
-      ['http://usage.example.com/', CONTACT],
+      ['http://usage.example.com/v1', CONTACT],
       ['not a url', CONTACT],
+      ['https://name:word@usage.example.com/v1', CONTACT],
+      ['https://usage.example.com/v1?key=1', CONTACT],
+      ['https://usage.example.com/v1#part', CONTACT],
       [URL, null],
       [URL, 'not an address'],
       [undefined, undefined],
     ])
       expect(usageConfig(url, contact), `${url} ${contact}`).toBeNull();
-    const none = setup({ usageUrl: null }).analytics;
-    expect(none.kinds).toEqual([]);
-    expect(none.runtime()).toBeNull();
+    const none = setup({ usageUrl: null });
+    expect(none.analytics.kinds).toEqual([]);
+    expect(none.analytics.runtime()).toBeNull();
+    none.analytics.record(RUN, record(0));
+    none.analytics.start();
+    expect(none.waits()).toEqual([]);
     expect(setup().analytics.runtime()).toEqual({ kinds: ['usage'], contact: CONTACT });
   });
 
-  it('keeps the answers and makes the install ID on the first yes, and keeps both across launches', () => {
+  it('keeps the answers and makes the install ID on a yes, and keeps both across launches', () => {
     const { analytics, directory, kept } = setup();
     expect(analytics.choice()).toEqual({});
     expect(analytics.installId()).toBeNull();
     analytics.choose({ usage: false });
     expect(analytics.installId()).toBeNull();
     analytics.choose({ usage: true });
-    const id = analytics.installId();
-    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    analytics.choose({ usage: false });
-    expect(analytics.installId()).toBe(id);
-    expect(kept()).toEqual({ choice: { usage: false }, installId: id, waiting: [] });
+    const install = analytics.installId();
+    expect(install).toMatch(ID);
+    expect(kept()).toEqual({
+      choice: { usage: true },
+      installId: install,
+      sent: false,
+      forgetting: [],
+      dropped: 0,
+    });
     expect(statSync(join(directory, 'analytics.json')).mode & 0o777).toBe(0o600);
     const again = setup({}, directory).analytics;
-    expect(again.choice()).toEqual({ usage: false });
-    expect(again.installId()).toBe(id);
+    expect(again.choice()).toEqual({ usage: true });
+    expect(again.installId()).toBe(install);
   });
 
-  it('refuses answers for kinds this build does not offer, and events it does not know', () => {
-    const { analytics } = setup();
+  it('refuses answers for kinds this build does not offer, and what is not a usage record', () => {
+    const { analytics, files } = setup();
     for (const choice of [null, [], 'yes', { usage: 'yes' }, { crashes: true }, { other: true }])
       expect(() => analytics.choose(choice), JSON.stringify(choice)).toThrow('Invalid choice.');
-    expect(() => analytics.record('opened_settings')).toThrow('Invalid event.');
     expect(analytics.choice()).toEqual({});
-  });
-
-  it('sends nothing before the person allows usage data', async () => {
-    const { analytics, posts, scheduled } = setup();
-    analytics.record('app_used');
-    analytics.choose({ usage: false });
-    analytics.record('app_used');
-    expect(scheduled).toEqual([]);
-    expect(posts).toEqual([]);
-  });
-
-  it('sends the waiting events together, with only the agreed fields', async () => {
-    const { analytics, posts, tick, kept } = setup();
     analytics.choose({ usage: true });
-    analytics.record('app_used');
-    analytics.record('work_exported');
-    expect(kept().waiting).toHaveLength(2);
-    expect(await tick()).toBe(5000);
-    expect(posts).toHaveLength(1);
-    expect(posts[0]!.url).toBe(URL);
-    const [first, second] = posts[0]!.records;
-    expect(Object.keys(first!).sort()).toEqual(
-      ['arch', 'at', 'event', 'id', 'install_id', 'os', 'version'].sort(),
-    );
-    expect(first).toMatchObject({
-      event: 'app_used',
-      install_id: analytics.installId(),
-      version: '1.0.0',
-      os: 'macOS 26.2',
-      arch: 'arm64',
-      at: '2026-12-01T10:23:45Z',
+    for (const [run, value, open] of [
+      ['not an ID', record(0), false],
+      [RUN, { ...record(0), props: { note: 'two words' } }, false],
+      [RUN, { ...record(0), text: 'more' }, false],
+      [RUN, 'edit', false],
+      [RUN, record(0), 'yes'],
+    ])
+      expect(() => analytics.record(run, value, open), JSON.stringify(value)).toThrow(
+        'Invalid record.',
+      );
+    expect(files()).toEqual([]);
+  });
+
+  it('keeps nothing and sends nothing before the person allows usage data', async () => {
+    const k = setup();
+    k.analytics.record(RUN, record(0));
+    k.analytics.choose({ usage: false });
+    k.analytics.record(RUN, record(1));
+    k.analytics.start();
+    await k.analytics.flush(1000);
+    expect(k.files()).toEqual([]);
+    expect(k.waits()).toEqual([]);
+    expect(k.posts).toEqual([]);
+  });
+
+  it('keeps the records in the data folder, and sends them with the install ID and the den-kit they came from', async () => {
+    const k = setup();
+    k.analytics.choose({ usage: true });
+    k.analytics.record(RUN, record(0));
+    k.analytics.record(RUN, record(1, { name: 'ai.request' }), true);
+    expect(k.files()).toEqual([`${RUN}.ndjson`]);
+    expect(k.kept().sent).toBe(false);
+    expect(await k.tick()).toBe(SEND_AFTER_MS);
+    expect(k.posts).toHaveLength(1);
+    expect(k.posts[0]!.url).toBe(`${URL}/batch`);
+    expect(k.posts[0]!.body).toEqual({
+      v: 1,
+      install: k.analytics.installId(),
+      run: RUN,
+      sent_at: '2026-12-01T10:23:45.678Z',
+      app: APP,
+      // What has begun waits for the record of its end.
+      records: [record(0)],
     });
-    expect(second!.event).toBe('work_exported');
-    expect(first!.id).not.toBe(second!.id);
-    expect(kept().waiting).toEqual([]);
+    expect(k.kept().sent).toBe(true);
   });
 
-  it('tries again later after a failure, with growing waits, and sends the same events', async () => {
-    const { analytics, posts, replies, tick } = setup();
-    analytics.choose({ usage: true });
-    analytics.record('ai_requested');
-    replies.push(new Error('offline'), 503, 429);
-    expect(await tick()).toBe(5000);
-    expect(await tick()).toBe(60_000);
-    expect(await tick()).toBe(300_000);
-    expect(await tick()).toBe(1_800_000);
-    expect(posts.map(p => p.records[0]!.id)).toEqual(Array(4).fill(posts[0]!.records[0]!.id));
-    expect(await tick()).toBeNull();
+  it('removes the waiting records, lets go of the ID and asks the receiver to forget it when usage data is turned off', async () => {
+    const k = await sending();
+    k.analytics.record(RUN, record(1));
+    expect(k.files()).toEqual([`${RUN}.ndjson`]);
+    k.analytics.choose({ usage: false });
+    expect(k.files()).toEqual([]);
+    expect(k.analytics.installId()).toBeNull();
+    expect(k.kept()).toMatchObject({ installId: null, sent: false, forgetting: [k.install] });
+    k.replies.push(503);
+    expect(await k.tick()).toBe(0);
+    expect(k.posts[1]).toEqual({
+      url: `${URL}/forget`,
+      body: { v: 1, install: k.install },
+      signal: expect.anything(),
+    });
+    // The ID is kept until the receiver takes the request, also across launches.
+    expect(k.kept().forgetting).toEqual([k.install]);
+    k.analytics.dispose();
+    const next = setup({}, k.directory);
+    next.analytics.start();
+    expect(await next.tick()).toBe(START_AFTER_MS);
+    expect(next.posts[0]!.body).toEqual({ v: 1, install: k.install });
+    expect(next.kept().forgetting).toEqual([]);
+    expect(next.waits()).toEqual([]);
+    // Records made after the no are dropped.
+    next.analytics.record(NEXT, record(0));
+    expect(next.files()).toEqual([]);
   });
 
-  it('waits as long after a failure when an event comes while the batch is on its way', async () => {
-    let reply!: (status: number) => void;
-    const sent: string[][] = [];
-    const { analytics, tick } = setup({
-      post: async (_url, body) => {
-        sent.push(JSON.parse(body).records.map((r: UsageRecord) => r.event));
-        return new Promise<number>(r => (reply = r));
+  it('makes a new ID when usage data is allowed again', async () => {
+    const k = await sending();
+    k.analytics.choose({ usage: false });
+    k.analytics.choose({ usage: true });
+    const install = k.analytics.installId();
+    expect(install).toMatch(ID);
+    expect(install).not.toBe(k.install);
+    expect(k.kept()).toMatchObject({ installId: install, sent: false, forgetting: [k.install] });
+    k.analytics.record(NEXT, record(0));
+    await k.tick();
+    expect(k.posts.slice(1).map(p => [p.url, p.body.install])).toEqual([
+      [`${URL}/forget`, k.install],
+      [`${URL}/batch`, install],
+    ]);
+  });
+
+  it('asks nothing of the receiver about an ID that no batch went out with', () => {
+    const k = setup();
+    k.analytics.choose({ usage: true });
+    k.analytics.record(RUN, record(0));
+    k.analytics.choose({ usage: false });
+    expect(k.files()).toEqual([]);
+    expect(k.kept()).toMatchObject({ installId: null, forgetting: [] });
+    expect(k.waits()).toEqual([]);
+  });
+
+  it('gives up the batch on its way when usage data is turned off', async () => {
+    let answer!: (status: number) => void;
+    const signals: AbortSignal[] = [];
+    const urls: string[] = [];
+    const k = setup({
+      post: (url, _body, signal) => {
+        urls.push(url);
+        signals.push(signal);
+        return new Promise(resolve => (answer = status => resolve({ status })));
       },
     });
-    analytics.choose({ usage: true });
-    analytics.record('ai_requested');
-    expect(await tick()).toBe(5000);
-    analytics.record('work_exported');
-    reply(503);
-    await new Promise(r => setTimeout(r, 0));
-    expect(await tick()).toBe(60_000);
-    expect(sent).toEqual([['ai_requested'], ['ai_requested', 'work_exported']]);
-    // After a batch goes, one that came while it was on its way goes at once.
-    analytics.record('app_used');
-    reply(202);
-    await new Promise(r => setTimeout(r, 0));
-    expect(await tick()).toBe(0);
-    expect(sent.at(-1)).toEqual(['app_used']);
+    k.analytics.choose({ usage: true });
+    const install = k.analytics.installId();
+    k.analytics.record(RUN, record(0));
+    await k.tick();
+    k.analytics.choose({ usage: false });
+    expect(signals[0]!.aborted).toBe(true);
+    // The receiver may have the batch: it is asked to forget the ID.
+    expect(k.kept().forgetting).toEqual([install]);
+    answer(503);
+    await settle();
+    expect(k.waits()).toEqual([0]);
+    await k.tick();
+    expect(urls).toEqual([`${URL}/batch`, `${URL}/forget`]);
+    answer(503);
+    await settle();
+    expect(k.waits()).toEqual([RETRY_MS[0]]);
   });
 
-  it('drops a batch the receiver refuses, since it never becomes valid', async () => {
-    const { analytics, replies, tick, kept } = setup();
-    analytics.choose({ usage: true });
-    analytics.record('ai_requested');
-    replies.push(400);
-    await tick();
-    expect(kept().waiting).toEqual([]);
-    expect(await tick()).toBeNull();
-  });
-
-  it('sends what waited since the last launch, and drops it all when usage data is turned off', async () => {
+  it('sends what waited since the last launch shortly after den-kit starts', async () => {
     const first = setup();
     first.analytics.choose({ usage: true });
-    first.analytics.record('app_used');
+    first.analytics.record(RUN, record(0));
+    first.analytics.record(RUN, record(1, { name: 'ai.request' }), true);
     first.analytics.dispose();
-    const next = setup({}, first.directory);
+    const next = setup({ version: '1.1.0' }, first.directory);
+    next.analytics.record(NEXT, record(0));
     next.analytics.start();
-    expect(await next.tick()).toBe(5000);
-    expect(next.posts[0]!.records.map(r => r.event)).toEqual(['app_used']);
-
-    next.analytics.record('code_part_added');
-    next.analytics.choose({ usage: false });
-    expect(next.kept().waiting).toEqual([]);
-    expect(await next.tick()).toBeNull();
-    expect(next.posts).toHaveLength(1);
+    expect(await next.tick()).toBe(START_AFTER_MS);
+    expect(next.posts.map(p => [p.body.run, p.body.app.version, p.body.records])).toEqual([
+      [RUN, '1.0.0', [record(0), record(1, { name: 'ai.request' })]],
+      [NEXT, '1.1.0', [record(0)]],
+    ]);
+    expect(next.files()).toEqual([`${NEXT}.ndjson`]);
   });
 
-  it('does not try again when usage data is turned off while a batch is on its way', async () => {
-    let reply!: (status: number) => void;
-    const { analytics, tick } = setup({ post: () => new Promise<number>(r => (reply = r)) });
-    analytics.choose({ usage: true });
-    analytics.record('ai_requested');
-    await tick();
-    analytics.choose({ usage: false });
-    reply(503);
-    await new Promise(r => setTimeout(r, 0));
-    expect(await tick()).toBeNull();
+  it('removes what an earlier launch left when usage data is not allowed', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'den-kit-analytics-'));
+    new UsageStore({
+      directory: join(directory, 'usage'),
+      app: APP,
+      install: () => '3f2c8f8e-6c1d-4b7a-9a52-0d2f4e6a8c10',
+    }).add(RUN, record(0));
+    const k = setup({}, directory);
+    expect(k.files()).toEqual([]);
+    k.analytics.start();
+    expect(k.waits()).toEqual([]);
   });
 
-  it('keeps at most MAX_WAITING events, dropping the oldest', () => {
-    const { analytics, kept } = setup();
-    analytics.choose({ usage: true });
-    for (let i = 0; i < MAX_WAITING + 5; i++) analytics.record('ai_requested');
-    expect(kept().waiting).toHaveLength(MAX_WAITING);
+  it('counts the records let go of unsent because too many waited, and says the count once', () => {
+    const k = setup({ maxStored: 2 });
+    k.analytics.choose({ usage: true });
+    for (let seq = 0; seq < 5; seq++) k.analytics.record(RUN, record(seq));
+    expect(k.kept().dropped).toBe(3);
+    // The count outlasts den-kit.
+    const next = setup({ maxStored: 1 }, k.directory);
+    expect(next.analytics.dropped()).toBe(4);
+    expect(next.analytics.dropped()).toBe(0);
+    expect(next.kept().dropped).toBe(0);
   });
 
   it('reads past a damaged file: nothing answered, nothing sent', () => {
@@ -234,13 +344,75 @@ describe('desktop analytics', () => {
     expect(analytics.installId()).toBeNull();
   });
 
+  it('keeps only what it knows of a file it did not write', async () => {
+    const write = (kept: unknown) => {
+      const directory = mkdtempSync(join(tmpdir(), 'den-kit-analytics-'));
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, 'analytics.json'), JSON.stringify(kept));
+      return setup({}, directory);
+    };
+    // Allowed usage data always has an ID to go out with.
+    const allowed = write({
+      choice: { usage: true, other: true },
+      installId: 'not an ID',
+      sent: 'yes',
+      forgetting: ['x', id(1), id(1), 7],
+      dropped: -4,
+    });
+    expect(allowed.analytics.choice()).toEqual({ usage: true });
+    expect(allowed.analytics.installId()).toMatch(ID);
+    expect(allowed.kept()).toMatchObject({ sent: false, forgetting: [id(1)], dropped: 0 });
+    // An ID kept beside a no is not used.
+    const refused = write({ choice: { usage: false }, installId: id(2), sent: true });
+    expect(refused.analytics.installId()).toBeNull();
+    // The receiver is asked about the last 50 IDs at most.
+    const many = write({ choice: {}, forgetting: Array.from({ length: 60 }, (_, n) => id(n)) });
+    many.analytics.start();
+    await many.tick();
+    expect(many.posts.map(p => (p.body as { install: string }).install)).toEqual(
+      Array.from({ length: 50 }, (_, n) => id(n + 10)),
+    );
+  });
+
   it('gives up on the last try before quitting after its time', async () => {
-    const { analytics } = setup({ post: () => new Promise<number>(() => {}) });
+    const { analytics } = setup({ post: () => new Promise(() => {}) });
     analytics.choose({ usage: true });
-    analytics.record('work_exported');
+    analytics.record(RUN, record(0));
     const started = Date.now();
     await analytics.flush(50);
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('says which den-kit a launch ran in with only what a batch may hold', () => {
+    expect(usageApp('1.0.0', 'macOS 26.2', 'arm64')).toEqual(APP);
+    expect(
+      usageApp(
+        '1.2.3-beta.1+build 7',
+        'Linux 6.8.0-45-generic #45~22.04.1-Ubuntu SMP x86_64',
+        'x86/64',
+      ),
+    ).toEqual({
+      version: '1.2.3-beta.1+build7',
+      os: 'Linux 6.8.0-45-generic 4522.04.1-Ubuntu SMP',
+      arch: 'x8664',
+      host: 'desktop',
+    });
+    expect(usageApp('', '  ', '')).toEqual({
+      version: '0',
+      os: 'unknown',
+      arch: 'unknown',
+      host: 'desktop',
+    });
+    for (const text of [
+      '',
+      ' ',
+      'a'.repeat(200),
+      'ö ü',
+      'a b c d e f',
+      `${'a'.repeat(47)} b`,
+      '{"x":1}',
+    ])
+      expect(appProblem(usageApp(text, text, text)), text).toBeNull();
   });
 
   it('names the OS as people know it', () => {

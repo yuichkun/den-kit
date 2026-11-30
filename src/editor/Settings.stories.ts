@@ -48,7 +48,8 @@ const analytics: Analytics = {
   choice: async () => ({ usage: true, crashes: false }),
   choose: async () => {},
   installId: async () => '3f2c8f8e-5b7a-4c1e-9d2a-6b0e4f1a7c55',
-  record: () => {},
+  record: async () => {},
+  dropped: async () => 0,
 };
 
 /** The Settings dialog with what the host provides. */
