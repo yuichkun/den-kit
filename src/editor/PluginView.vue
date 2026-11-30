@@ -181,6 +181,10 @@ function startMove(id: string, e: PointerEvent, handle?: Handle) {
   if (!props.edit || e.button !== 0) return;
   e.preventDefault();
   e.stopPropagation();
+  // The focus moves as on a click, before the selection does: a field being typed in commits to what it was typed for.
+  // The AI prompt keeps its cursor: what is pressed goes along with the request being written.
+  if (!document.activeElement?.closest('[data-testid=ai-panel]'))
+    stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus();
   menu.value = null;
   if (!handle) pick(id, e);
   const ids = handle ? [id] : [...selected.value];
@@ -232,6 +236,7 @@ function backgroundDown(e: PointerEvent) {
   )
     return;
   menu.value = null;
+  stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus(); // as in startMove
   const p0 = designPoint(e.clientX, e.clientY);
   const before = e.shiftKey ? [...selected.value] : [];
   if (!e.shiftKey) session.select([]);

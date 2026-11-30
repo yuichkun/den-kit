@@ -727,4 +727,44 @@ describe('building the plugin screen by hand', () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
+
+  it('a number typed in the inspector lands on what it was typed for when a press on the plugin moves the selection', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await kit(page, k =>
+      k.commit(
+        [20, 300].map(x => ({
+          op: 'addElement',
+          element: {
+            kind: 'shape',
+            shape: 'rect',
+            style: { fill: [{ kind: 'color', color: 'accent' }] },
+            rect: { x, y: 20, w: 80, h: 60 },
+          },
+        })),
+      ),
+    );
+    const x = '[data-testid=plugin-inspector] .number-field:has(.unit:text-is("x")) input';
+    const xs = async () => (await els(page)).map(e => e.rect.x);
+    await page.click('[data-shield=shape1]');
+    await page.fill(x, '123');
+    await page.click('[data-shield=shape2]');
+    assert.deepEqual(await kit(page, k => k.selection.value), ['shape2']);
+    assert.deepEqual(await xs(), [123, 300]);
+    // A press on the empty plugin clears the selection: the number still lands first.
+    await page.fill(x, '77');
+    const panel = (await page.locator('[data-testid=panel]').boundingBox())!;
+    await page.mouse.click(panel.x + panel.width - 10, panel.y + panel.height - 10);
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    assert.deepEqual(await xs(), [123, 77]);
+    // Writing to the AI, a press picks what the request is about and the prompt keeps the cursor.
+    await page.keyboard.press('Control+k');
+    await page.waitForFunction(() => document.activeElement?.matches('[data-testid=ai-input]'));
+    await page.click('[data-shield=shape1]');
+    assert.deepEqual(await kit(page, k => k.selection.value), ['shape1']);
+    assert.ok(await page.evaluate(() => document.activeElement?.matches('[data-testid=ai-input]')));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 });
