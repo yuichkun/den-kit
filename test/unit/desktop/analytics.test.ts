@@ -313,7 +313,11 @@ describe('desktop analytics', () => {
 
   it('removes what an earlier launch left when usage data is not allowed', () => {
     const directory = mkdtempSync(join(tmpdir(), 'den-kit-analytics-'));
-    new UsageStore({ directory: join(directory, 'usage'), app: APP }).add(RUN, record(0));
+    new UsageStore({
+      directory: join(directory, 'usage'),
+      app: APP,
+      install: () => '3f2c8f8e-6c1d-4b7a-9a52-0d2f4e6a8c10',
+    }).add(RUN, record(0));
     const k = setup({}, directory);
     expect(k.files()).toEqual([]);
     k.analytics.start();

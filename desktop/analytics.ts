@@ -147,6 +147,7 @@ export class DesktopAnalytics {
     this.store = new UsageStore({
       directory: join(options.directory, 'usage'),
       app: usageApp(options.version, options.os, options.arch),
+      install: () => (this.kept.choice.usage === true ? this.kept.installId : null),
       max: options.maxStored,
       dropped: records => this.keep({ ...this.kept, dropped: this.kept.dropped + records }),
     });

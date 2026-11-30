@@ -1,15 +1,17 @@
 // The usage records that wait to be sent (desktop/usage/sender.ts sends them), kept in the
 // app's data folder so that they outlast a crash and a launch without a network: one file for
 // each launch, usage/<the launch's ID>.ndjson, which only grows while den-kit runs. Its first
-// line says which den-kit the launch ran in. Each line after it is a record (marked `open`
-// when it is of something that has begun, until the record of its end takes its place) or the
-// numbers of the records that no longer wait.
+// line says which install the launch's records are of and which den-kit it ran in. Each line
+// after it is a record (marked `open` when it is of something that has begun, until the record
+// of its end takes its place) or the numbers of the records that no longer wait.
 //
 // A file found when den-kit starts is of a launch that is over: all it holds may go, also what
-// began and never ended, and the file is removed once nothing in it waits. The records of the
-// launch that runs are in memory too, so a data folder that refuses a write loses nothing
-// while den-kit runs, and one that refuses to remove a file only keeps it. At most
-// MAX_STORED_RECORDS wait; past that the oldest are let go of and counted.
+// began and never ended, and the file is removed once nothing in it waits. A launch of an
+// install other than the one that sends now is removed unsent: records kept for an install ID
+// the person let go of never come back. A file the data folder does not let go of is emptied
+// instead. The records of the launch that runs are in memory too, so a data folder that
+// refuses a write loses nothing while den-kit runs. At most MAX_STORED_RECORDS wait; past that
+// the oldest are let go of and counted.
 import {
   appendFileSync,
   mkdirSync,
@@ -41,6 +43,8 @@ interface Held {
 }
 interface Run {
   id: string;
+  /** The install the records are of: they go out only with its ID. */
+  install: string;
   app: UsageApp;
   /** Nothing more comes for it. */
   over: boolean;
@@ -66,6 +70,8 @@ export interface UsageStoreOptions {
   directory: string;
   /** The den-kit that runs now, as its launches' records say. */
   app: UsageApp;
+  /** The install's ID that records go out with now; null while none may go. */
+  install: () => string | null;
   max?: number;
   /** Called with how many records were let go of unsent because too many waited. */
   dropped?: (records: number) => void;
@@ -82,13 +88,16 @@ function parse(line: string | undefined): unknown {
   }
 }
 
-/** Remove a file; false when the data folder does not let go of it. */
-function remove(file: string): boolean {
+/** Remove a file, or empty it when the data folder does not let go of it. */
+function discard(file: string) {
   try {
     rmSync(file, { force: true });
-    return true;
   } catch {
-    return false;
+    try {
+      writeFileSync(file, '');
+    } catch {
+      /* it stays, and a launch of another install is never sent */
+    }
   }
 }
 
@@ -105,11 +114,14 @@ function readRun(file: string, id: string): Run | null {
     !isObject(head) ||
     head.v !== USAGE_BATCH_VERSION ||
     head.run !== id ||
+    typeof head.install !== 'string' ||
+    !UUID.test(head.install) ||
     appProblem(head.app) !== null
   )
     return null;
   const run: Run = {
     id,
+    install: head.install,
     app: head.app as UsageApp,
     over: true,
     held: new Map(),
@@ -136,6 +148,7 @@ const began = (run: Run) => run.held.values().next().value?.record.at ?? '';
 export class UsageStore {
   private readonly directory: string;
   private readonly app: UsageApp;
+  private readonly install: () => string | null;
   private readonly max: number;
   private readonly dropped: (records: number) => void;
   /** The launches with their records, the oldest first. */
@@ -146,6 +159,7 @@ export class UsageStore {
   constructor(options: UsageStoreOptions) {
     this.directory = options.directory;
     this.app = options.app;
+    this.install = options.install;
     this.max = options.max ?? MAX_STORED_RECORDS;
     this.dropped = options.dropped ?? (() => undefined);
     this.load();
@@ -164,13 +178,18 @@ export class UsageStore {
     return sendable;
   }
 
-  /** Keep a record of the launch `run`. One with the number of a record that waits takes its place. */
+  /**
+   * Keep a record of the launch `run`, while there is an install to send it with. One with the
+   * number of a record that waits takes its place.
+   */
   add(run: string, record: UsageRecord, open = false) {
     let entry = this.runs.get(run);
     if (!entry) {
-      entry = { id: run, app: this.app, over: false, held: new Map(), opens: 0, lines: 0 };
+      const install = this.install();
+      if (!install) return;
+      entry = { id: run, install, app: this.app, over: false, held: new Map(), opens: 0, lines: 0 };
       this.runs.set(run, entry);
-      this.append(entry, { v: USAGE_BATCH_VERSION, run, app: this.app });
+      this.append(entry, { v: USAGE_BATCH_VERSION, run, install, app: this.app });
     }
     const before = entry.held.get(record.seq);
     if (before?.open) entry.opens--;
@@ -219,7 +238,7 @@ export class UsageStore {
     } catch {
       return; // there is no folder, so there are no files
     }
-    for (const name of names) if (OURS.test(name)) remove(join(this.directory, name));
+    for (const name of names) if (OURS.test(name)) discard(join(this.directory, name));
   }
 
   private file(run: string) {
@@ -233,13 +252,14 @@ export class UsageStore {
     } catch {
       return;
     }
+    const install = this.install();
     const runs: Run[] = [];
     for (const name of names) {
       if (!OURS.test(name)) continue;
       const id = FILE.exec(name)?.[1];
       const run = id && UUID.test(id) ? readRun(join(this.directory, name), id) : null;
-      if (run?.held.size) runs.push(run);
-      else remove(join(this.directory, name));
+      if (run?.held.size && run.install === install) runs.push(run);
+      else discard(join(this.directory, name));
     }
     runs.sort((a, b) => (began(a) < began(b) ? -1 : began(a) > began(b) ? 1 : 0));
     for (const run of runs) {
@@ -274,8 +294,8 @@ export class UsageStore {
     this.count -= seqs.length;
     if (run.over && !run.held.size) {
       this.runs.delete(run.id);
-      // A file that stays says that nothing in it waits.
-      if (remove(this.file(run.id))) return;
+      discard(this.file(run.id));
+      return;
     }
     this.append(run, { gone: seqs });
     if (run.lines >= COMPACT_LINES && run.lines > 4 * (run.held.size + 1)) this.compact(run);
@@ -295,7 +315,9 @@ export class UsageStore {
 
   /** Write a launch's file again with only what waits. */
   private compact(run: Run) {
-    const lines = [JSON.stringify({ v: USAGE_BATCH_VERSION, run: run.id, app: run.app })];
+    const lines = [
+      JSON.stringify({ v: USAGE_BATCH_VERSION, run: run.id, install: run.install, app: run.app }),
+    ];
     for (const held of run.held.values())
       lines.push(JSON.stringify(held.open ? { r: held.record, open: true } : { r: held.record }));
     const file = this.file(run.id);

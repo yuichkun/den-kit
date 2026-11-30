@@ -27,6 +27,7 @@ import {
 const URL = 'https://usage.example.com/v1';
 const APP: UsageApp = { version: '1.0.0', os: 'macOS 26.2', arch: 'arm64', host: 'desktop' };
 const INSTALL = '3f2c8f8e-6c1d-4b7a-9a52-0d2f4e6a8c10';
+const install = () => INSTALL;
 const RUN = '0b7d8a52-33f4-4e0b-9c44-1f1f6f0f2a10';
 const BEFORE = '5c1f2b6e-8a47-4d3c-b1f0-2e9d7a6c4b38';
 const START = Date.parse('2026-12-01T10:00:00.000Z');
@@ -55,12 +56,16 @@ type Reply = number | Answer | Error | 'later';
 function setup(
   options: { directory?: string; install?: string | null; forgetting?: string[] } = {},
 ) {
-  const store = new UsageStore({ directory: options.directory ?? folder(), app: APP });
   const state = {
     install: options.install === undefined ? INSTALL : options.install,
     forgetting: options.forgetting ?? [],
     sending: 0,
   };
+  const store = new UsageStore({
+    directory: options.directory ?? folder(),
+    app: APP,
+    install: () => state.install,
+  });
   const scheduled: Array<{ ms: number; run: () => void; cleared: boolean }> = [];
   const posts: Array<{ url: string; body: UsageBatch; bytes: number; signal: AbortSignal }> = [];
   const replies: Reply[] = [];
@@ -180,7 +185,7 @@ describe('sending the usage records that wait', () => {
 
   it('sends what a launch before left shortly after den-kit starts, with the den-kit it ran in', async () => {
     const directory = folder();
-    const earlier = new UsageStore({ directory, app: { ...APP, version: '0.9.0' } });
+    const earlier = new UsageStore({ directory, app: { ...APP, version: '0.9.0' }, install });
     earlier.add(BEFORE, record(0));
     earlier.add(BEFORE, record(1, { name: 'ai.request' }), true);
     const k = setup({ directory });
@@ -198,7 +203,7 @@ describe('sending the usage records that wait', () => {
     expect(k.waits()).toEqual([]);
 
     // Also when a record of the launch that runs came first.
-    new UsageStore({ directory, app: APP }).add(BEFORE, record(0));
+    new UsageStore({ directory, app: APP, install }).add(BEFORE, record(0));
     const late = setup({ directory });
     late.add(1);
     expect(late.waits()).toEqual([SEND_AFTER_MS]);
@@ -333,7 +338,7 @@ describe('sending the usage records that wait', () => {
 
   it('sends all that waits before den-kit closes, also what began and did not end', async () => {
     const directory = folder();
-    new UsageStore({ directory, app: APP }).add(BEFORE, record(0));
+    new UsageStore({ directory, app: APP, install }).add(BEFORE, record(0));
     const k = setup({ directory });
     k.add(MAX_BATCH_RECORDS + 1);
     k.add(1, seq => record(seq, { name: 'ai.request' }), true);
@@ -361,7 +366,7 @@ describe('sending the usage records that wait', () => {
     expect(k.posts).toHaveLength(1);
     expect(k.posts[0]!.signal.aborted).toBe(true);
     k.sender.dispose();
-    expect(new UsageStore({ directory, app: APP }).next(10)).toMatchObject({
+    expect(new UsageStore({ directory, app: APP, install }).next(10)).toMatchObject({
       run: RUN,
       over: true,
       records: [record(0)],
@@ -452,7 +457,7 @@ describe('sending the usage records that wait', () => {
 
   it('sends nothing while there is no install ID', async () => {
     const directory = folder();
-    new UsageStore({ directory, app: APP }).add(BEFORE, record(0));
+    new UsageStore({ directory, app: APP, install }).add(BEFORE, record(0));
     const k = setup({ directory, install: null });
     k.sender.start();
     k.add(MAX_BATCH_RECORDS);

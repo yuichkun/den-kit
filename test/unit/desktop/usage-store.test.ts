@@ -19,6 +19,7 @@ import { UsageStore, type UsageStoreOptions } from '../../../desktop/usage/store
 import type { UsageApp, UsageRecord } from '../../../src/host/usage-batch.ts';
 
 const APP: UsageApp = { version: '1.0.0', os: 'macOS 26.2', arch: 'arm64', host: 'desktop' };
+const INSTALL = '3f2c8f8e-6c1d-4b7a-9a52-0d2f4e6a8c10';
 const RUN = '0b7d8a52-33f4-4e0b-9c44-1f1f6f0f2a10';
 const NEXT = '5c1f2b6e-8a47-4d3c-b1f0-2e9d7a6c4b38';
 const record = (seq: number, more: Partial<UsageRecord> = {}): UsageRecord => ({
@@ -30,7 +31,7 @@ const record = (seq: number, more: Partial<UsageRecord> = {}): UsageRecord => ({
 });
 const folder = () => join(mkdtempSync(join(tmpdir(), 'den-kit-usage-')), 'usage');
 const open = (directory: string, options: Partial<UsageStoreOptions> = {}) =>
-  new UsageStore({ directory, app: APP, ...options });
+  new UsageStore({ directory, app: APP, install: () => INSTALL, ...options });
 const lines = (directory: string, run: string) =>
   readFileSync(join(directory, `${run}.ndjson`), 'utf8')
     .trimEnd()
@@ -46,7 +47,7 @@ describe('the usage records that wait', () => {
     store.add(RUN, record(0));
     store.add(RUN, record(1, { name: 'ai.request' }), true);
     expect(lines(directory, RUN)).toEqual([
-      { v: 1, run: RUN, app: APP },
+      { v: 1, run: RUN, install: INSTALL, app: APP },
       { r: record(0) },
       { r: record(1, { name: 'ai.request' }), open: true },
     ]);
@@ -125,7 +126,7 @@ describe('the usage records that wait', () => {
   it('reads past what is not a record, and removes a file that is not a launch', () => {
     const directory = folder();
     mkdirSync(directory, { recursive: true });
-    const head = JSON.stringify({ v: 1, run: RUN, app: APP });
+    const head = JSON.stringify({ v: 1, run: RUN, install: INSTALL, app: APP });
     writeFileSync(
       join(directory, `${RUN}.ndjson`),
       [
@@ -176,6 +177,35 @@ describe('the usage records that wait', () => {
     store.clear();
     expect(store.waiting).toBe(0);
     expect(readdirSync(directory).toSorted()).toEqual([`${RUN}.ndjson`, `${NEXT}.ndjson`]);
+  });
+
+  it('sends a launch only with the install its records are of', () => {
+    const directory = folder();
+    open(directory).add(RUN, record(0));
+    // The person turned usage data off and on again, which made another install ID.
+    const other = '8b4d2f6a-0c1e-4d3b-a5f7-9e8d7c6b5a40';
+    expect(open(directory, { install: () => other }).waiting).toBe(0);
+    expect(readdirSync(directory)).toEqual([]);
+    // While no install ID may send, nothing is kept.
+    const off = open(directory, { install: () => null });
+    off.add(RUN, record(0));
+    expect(off.waiting).toBe(0);
+    expect(readdirSync(directory)).toEqual([]);
+  });
+
+  it('lets nothing it cleared come back when the data folder keeps the files', () => {
+    const directory = folder();
+    open(directory).add(RUN, record(0));
+    const store = open(directory);
+    // Its files can be written to but not removed, unless den-kit runs as root.
+    chmodSync(directory, 0o500);
+    try {
+      store.clear();
+    } finally {
+      chmodSync(directory, 0o700);
+    }
+    expect(open(directory).waiting).toBe(0);
+    expect(readdirSync(directory)).toEqual([]);
   });
 
   it('does not send again what was sent when the data folder keeps its file', () => {
@@ -238,7 +268,7 @@ describe('the usage records that wait', () => {
     expect(sent).toHaveLength(2100);
     store.gone(RUN, sent.slice(0, 2099));
     expect(lines(directory, RUN)).toEqual([
-      { v: 1, run: RUN, app: APP },
+      { v: 1, run: RUN, install: INSTALL, app: APP },
       { r: record(2099) },
       { r: record(2100, { name: 'ai.request' }), open: true },
     ]);
