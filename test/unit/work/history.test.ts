@@ -112,6 +112,27 @@ describe('undo steps', () => {
     expect(w.state.history.size).toBe(4);
   });
 
+  it('a drag does not become one step across an AI edit of the same thing; undoing everything gives back the start', () => {
+    const w = work();
+    const start = value(w.state.doc, 'filter1', 'cutoff');
+    w.edit([{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 300 }], PERSON, {
+      gesture: 'drag-1',
+    });
+    w.edit([{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 450 }], lead, {
+      group: 'rq1',
+    });
+    w.edit([{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 600 }], PERSON, {
+      gesture: 'drag-1',
+    });
+    expect(w.state.history.entries().map(t => t.group ?? t.gesture)).toEqual([
+      'drag-1',
+      'rq1',
+      'drag-1',
+    ]);
+    while (w.state.history.size) w.undo();
+    expect(value(w.state.doc, 'filter1', 'cutoff')).toBe(start);
+  });
+
   it('an AI request is one step, its sub-agents included, even when the person edits in between', () => {
     const w = work();
     const before = structuredClone(w.state.doc);
