@@ -149,6 +149,24 @@ describe("a work's conversation", () => {
     llm.dispose();
   });
 
+  it('a request running when a fresh start is undone stops, and leaves the conversation that comes back alone', async () => {
+    const storage = new HostStorage();
+    const t = new FakeLlmTransport();
+    const s = session(storage, t);
+    const llm = new LlmController(s, new AiRequests(s), t as unknown as LlmTransport);
+    const key = `den-kit:conversation:${s.doc.value.id}`;
+    s.keepConversation('th-1');
+    s.loadStarter('pad');
+    const o = llm.run('a slow pad'); // a request about the starter…
+    s.undo(); // …taken back before the runtime said which conversation it opened
+    expect(t.last('llm.stop')).toEqual({ t: 'llm.stop', id: o.id });
+    t.event(o.id, { kind: 'thread', thread: 'th-2', fresh: false });
+    t.done(o.id, 'interrupted');
+    await tick();
+    expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-1', 'th-1']);
+    llm.dispose();
+  });
+
   it('a conversation read back pairs what the person said with what the AI said', () => {
     expect(
       earlierLines([

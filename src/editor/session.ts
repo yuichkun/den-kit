@@ -209,7 +209,7 @@ export class KitSession {
   private stylusTold = false;
   /** Marks sent with a request (dimmed until it ends): mark id → request id. */
   readonly sentMarks = shallowRef<Record<string, string>>({});
-  /** Increments whenever the whole document is replaced (load, import, recall) so views can re-fit. */
+  /** Increments whenever the whole document is replaced (load, import, recall, and undoing or redoing one) so views can re-fit. */
   readonly loadEpoch = ref(0);
   /** Where the bytes of the work's assets are kept (the host's storage), and the URLs the page shows them with. */
   readonly assets: AssetStore;
@@ -874,7 +874,7 @@ export class KitSession {
     this.doc.value = r.doc;
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
-    this.swapConversation(r.tx.id);
+    this.replacedAgain(r.tx);
     if (r.kept.length)
       this.toast(
         'info',
@@ -889,16 +889,21 @@ export class KitSession {
       this.doc.value = r.doc;
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
-      this.swapConversation(r.tx.id);
+      this.replacedAgain(r.tx);
       for (const l of this.historyListeners) l('redo', r.tx);
     }
     return r?.tx ?? null;
   }
-  /** Undoing or redoing a fresh start brings back the conversation it left, and keeps the one open for the way back. */
-  private swapConversation(step: string) {
-    if (!this.conversationBack.has(step)) return;
-    const back = this.conversationBack.get(step) ?? null;
-    this.conversationBack.set(step, this.conversation.value);
+  /**
+   * Undoing or redoing a replacement makes the whole patch another again: views re-fit, a request about the patch
+   * that was there stops, and a fresh start brings back the conversation it left (keeping the open one for the way back).
+   */
+  private replacedAgain(tx: Transaction) {
+    if (!tx.replaced) return;
+    this.loadEpoch.value++;
+    if (!this.conversationBack.has(tx.id)) return;
+    const back = this.conversationBack.get(tx.id) ?? null;
+    this.conversationBack.set(tx.id, this.conversation.value);
     this.keepConversation(back);
   }
   onTransaction(listener: TransactionListener) {

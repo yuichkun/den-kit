@@ -916,7 +916,12 @@ export class LlmController {
     switch (event.kind) {
       case 'thread':
         if (lead) {
-          if (this.session.doc.value.id === turn.work) this.session.keepConversation(event.thread);
+          // A request about a patch that was replaced since (or brought back by an undo) leaves the conversation alone.
+          if (
+            this.session.doc.value.id === turn.work &&
+            this.session.loadEpoch.value === turn.epoch
+          )
+            this.session.keepConversation(event.thread);
           if (event.fresh)
             this.step(
               turn,
