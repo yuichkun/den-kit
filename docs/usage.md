@@ -45,7 +45,8 @@ while AI works. `Esc` stops a request; applied changes remain available to undo.
 request, including the work of any sub-agents it starts, normally forms one undo step;
 manual edits during that request keep their own undo steps. Each work has one
 conversation: when you open the work again, the next request goes on from it. Loading a
-starter over the work starts a new conversation.
+starter or importing a work file over the work starts a new conversation; undoing that goes
+back to the earlier one.
 
 ## Common shortcuts
 

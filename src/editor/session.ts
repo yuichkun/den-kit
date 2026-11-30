@@ -220,6 +220,8 @@ export class KitSession {
   private fontFaces = new Map<string, FontFace>();
   private listeners = new Set<TransactionListener>();
   private historyListeners = new Set<HistoryListener>();
+  /** By the step of a fresh start: the conversation undoing or redoing that step goes back to. */
+  private conversationBack = new Map<string, string | null>();
   private compileSerial = 0;
   private compileTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -308,6 +310,7 @@ export class KitSession {
 
   replace(doc: PatchDocument, label: string, undoable = true, author: Author = { kind: 'human' }) {
     const previous = this.doc.value;
+    const step = randomId('tx');
     // An undoable replacement (the person loads a starter, an example, an import) keeps the work.
     const id = undoable ? previous.id : doc.id;
     // Another work: this window holds it now (and lets go of the one before), and its conversation is read.
@@ -315,10 +318,14 @@ export class KitSession {
       void this.lock.claim(id);
       this.conversation.value = null;
       void this.readConversation(id);
-    } else if (undoable && author.kind === 'human') this.keepConversation(null); // a fresh start talks afresh
+    } else if (undoable && author.kind === 'human') {
+      // A fresh start talks afresh; undoing it goes back to the conversation before.
+      this.conversationBack.set(step, this.conversation.value);
+      this.keepConversation(null);
+    }
     if (undoable)
       this.history.record({
-        id: randomId('tx'),
+        id: step,
         author,
         label,
         ops: replaceOps(previous, doc),
@@ -326,7 +333,10 @@ export class KitSession {
         baseRevision: previous.revision,
         replaced: true,
       });
-    else this.history.clear();
+    else {
+      this.history.clear();
+      this.conversationBack.clear();
+    }
     this.historyVersion.value++;
     this.doc.value = {
       ...doc,
@@ -864,6 +874,7 @@ export class KitSession {
     this.doc.value = r.doc;
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
+    this.swapConversation(r.tx.id);
     if (r.kept.length)
       this.toast(
         'info',
@@ -878,9 +889,17 @@ export class KitSession {
       this.doc.value = r.doc;
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
+      this.swapConversation(r.tx.id);
       for (const l of this.historyListeners) l('redo', r.tx);
     }
     return r?.tx ?? null;
+  }
+  /** Undoing or redoing a fresh start brings back the conversation it left, and keeps the one open for the way back. */
+  private swapConversation(step: string) {
+    if (!this.conversationBack.has(step)) return;
+    const back = this.conversationBack.get(step) ?? null;
+    this.conversationBack.set(step, this.conversation.value);
+    this.keepConversation(back);
   }
   onTransaction(listener: TransactionListener) {
     this.listeners.add(listener);
