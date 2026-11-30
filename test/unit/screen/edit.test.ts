@@ -38,6 +38,12 @@ describe('editing the plugin layout', () => {
     expect(nudge({ a: r(390, 290, 20, 20) }, 50, 50, frame)).toEqual({ a: r(392, 292, 20, 20) });
     expect(grow({ a: r(0, 0, 10, 10) }, -20, 5)).toEqual({ a: r(0, 0, 4, 15) });
   });
+  it('a nudged selection moves as one: it stops where the first of its things reaches the edge', () => {
+    expect(nudge({ a: r(0, 100, 100, 40), b: r(200, 100, 100, 40) }, -100, 0, frame)).toEqual({
+      a: r(-92, 100, 100, 40),
+      b: r(108, 100, 100, 40),
+    });
+  });
   it('resizes from any handle; corners can keep the proportions', () => {
     expect(resizeBy(r(10, 10, 100, 50), 'se', 20, 10)).toEqual(r(10, 10, 120, 60));
     expect(resizeBy(r(10, 10, 100, 50), 'nw', 20, 10)).toEqual(r(30, 20, 80, 40));

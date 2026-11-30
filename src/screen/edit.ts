@@ -85,20 +85,24 @@ export function distribute(
   return out;
 }
 
-/** Move by (dx, dy), keeping at least a corner inside the plugin. */
+/** Move all by the same (dx, dy), only as far as keeps at least a corner of each inside the plugin. */
 export function nudge(
   rects: Readonly<Record<string, Rect>>,
   dx: number,
   dy: number,
   frame: Rect,
 ): Record<string, Rect> {
+  const all = Object.values(rects);
+  const x = Math.min(
+    ...all.map(r => frame.w - 8 - r.x),
+    Math.max(...all.map(r => 8 - r.w - r.x), dx),
+  );
+  const y = Math.min(
+    ...all.map(r => frame.h - 8 - r.y),
+    Math.max(...all.map(r => 8 - r.h - r.y), dy),
+  );
   const out: Record<string, Rect> = {};
-  for (const [id, r] of Object.entries(rects))
-    out[id] = {
-      ...r,
-      x: Math.min(frame.w - 8, Math.max(8 - r.w, r.x + dx)),
-      y: Math.min(frame.h - 8, Math.max(8 - r.h, r.y + dy)),
-    };
+  for (const [id, r] of Object.entries(rects)) out[id] = { ...r, x: r.x + x, y: r.y + y };
   return out;
 }
 
