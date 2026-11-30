@@ -41,6 +41,12 @@ export const WORK_LIMITS = {
   files: 2000,
   /** One text file (sources are read and diffed as text). */
   textBytes: 1024 * 1024,
+  /** A picture's width or height, in pixels. */
+  pictureSide: 20000,
+  /** A file source's title, author or licence, in characters. */
+  sourceText: 300,
+  /** A file source's link, in characters. */
+  sourceUrl: 400,
 } as const;
 
 export const ASSETS = 'assets/';
@@ -364,7 +370,11 @@ function readFile(entry: unknown): WorkFile | string {
   const file: ContentFile = { bytes: e.bytes as number, type: e.type };
   if (typeof e.hash === 'string' && HASH.test(e.hash)) file.hash = e.hash;
   for (const k of ['width', 'height'] as const)
-    if (Number.isInteger(e[k]) && (e[k] as number) > 0 && (e[k] as number) <= 16384)
+    if (
+      Number.isInteger(e[k]) &&
+      (e[k] as number) > 0 &&
+      (e[k] as number) <= WORK_LIMITS.pictureSide
+    )
       file[k] = e[k] as number;
   if (typeof e.url === 'string') {
     if (!shippedPath(e.url)) return 'a file shipped with den-kit is a path inside den-kit';
@@ -374,8 +384,13 @@ function readFile(entry: unknown): WorkFile | string {
     const s = e.source as Record<string, unknown>;
     const source: FileSource = {};
     for (const k of ['title', 'author', 'license'] as const)
-      if (typeof s[k] === 'string' && (s[k] as string).length <= 200) source[k] = s[k] as string;
-    if (typeof s.url === 'string' && /^https?:\/\//.test(s.url) && s.url.length <= 400)
+      if (typeof s[k] === 'string' && (s[k] as string).length <= WORK_LIMITS.sourceText)
+        source[k] = s[k] as string;
+    if (
+      typeof s.url === 'string' &&
+      /^https?:\/\//.test(s.url) &&
+      s.url.length <= WORK_LIMITS.sourceUrl
+    )
       source.url = s.url;
     file.source = source;
   }
