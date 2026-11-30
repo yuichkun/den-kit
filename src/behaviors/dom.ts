@@ -27,6 +27,7 @@ export interface ListenOptions {
 
 const keyOf = (e: KeyboardEvent): KeyInput => ({
   key: e.key,
+  code: e.code,
   shift: e.shiftKey,
   repeat: e.repeat,
   command: e.metaKey || e.ctrlKey || e.altKey,

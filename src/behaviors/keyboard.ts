@@ -72,6 +72,7 @@ export class Keyboard {
   /** The C the A key plays. */
   octaveStart: number;
   private held = new Set<number>();
+  /** The note each computer key holds, by its physical key (or its name, when that is not given). */
   private keysDown = new Map<string, number>();
   /** The key each pointer holds. */
   private pointers = new Map<number, number>();
@@ -144,18 +145,23 @@ export class Keyboard {
     }
     const offset = KEY_NOTES[key];
     if (offset === undefined) return false;
-    if (input.repeat || this.keysDown.has(key)) return true;
+    const id = input.code || key;
+    if (input.repeat || this.keysDown.has(id)) return true;
     const note = this.octaveStart + offset;
-    this.keysDown.set(key, note);
+    this.keysDown.set(id, note);
     this.on(note, velocity);
     return true;
   }
-  /** A note ends when its key comes up, with or without Cmd, Ctrl or Alt. */
+  /**
+   * A note ends when its key comes up, with or without Cmd, Ctrl or Alt, and also when Shift or
+   * Option pressed meanwhile give the key another name (";" comes up as ":").
+   */
   keyUp(input: KeyInput): boolean {
     const key = input.key.toLowerCase();
-    const note = this.keysDown.get(key);
+    const id = input.code || key;
+    const note = this.keysDown.get(id);
     if (note === undefined) return KEY_NOTES[key] !== undefined || key === 'z' || key === 'x';
-    this.keysDown.delete(key);
+    this.keysDown.delete(id);
     this.off(note);
     return true;
   }

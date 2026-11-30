@@ -27,13 +27,14 @@ export function computerKeys(options: {
     const before = keyboard.octaveStart;
     keyboard.keyDown({
       key: e.key,
+      code: e.code,
       shift: e.shiftKey,
       repeat: e.repeat,
       command: e.metaKey || e.ctrlKey || e.altKey,
     });
     if (keyboard.octaveStart !== before) options.onOctave?.(keyboard.octaveStart);
   };
-  const up = (e: KeyboardEvent) => keyboard.keyUp({ key: e.key });
+  const up = (e: KeyboardEvent) => keyboard.keyUp({ key: e.key, code: e.code });
   const release = () => keyboard.releaseAll();
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
