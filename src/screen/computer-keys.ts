@@ -1,5 +1,6 @@
 // The computer keys as a musical keyboard, for whoever shows one: the keyboard
-// behavior's rule 8 (src/behaviors/index.ts), heard on the whole page. Keys typed into a text field, and shortcuts
+// behavior's rule 8 (src/behaviors/index.ts), heard on the whole page. Keys typed into a text field, keys a
+// shortcut of the page took first (it prevented their default, as P does for the sketch pen), and shortcuts
 // with Cmd, Ctrl or Alt, are left alone.
 import { Keyboard } from '../behaviors/index.ts';
 
@@ -23,7 +24,7 @@ export function computerKeys(options: {
   const typing = (e: KeyboardEvent) =>
     !!(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]');
   const down = (e: KeyboardEvent) => {
-    if (typing(e)) return;
+    if (e.defaultPrevented || typing(e)) return;
     const before = keyboard.octaveStart;
     keyboard.keyDown({
       key: e.key,
