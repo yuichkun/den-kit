@@ -15,6 +15,7 @@ import {
   overlaps,
   type Change,
   type ChangeKey,
+  type ReadAt,
 } from './changes.ts';
 import {
   applyIntents,
@@ -298,10 +299,11 @@ export interface CommitOptions {
   /** Refuse when the work is not at this revision. */
   expectRevision?: number;
   /**
-   * The revision of the work the author last read. What someone else changed
-   * after it cannot be changed by this commit: it fails and says what changed.
+   * The revision of the work the author last read (or one for each part an
+   * operation changes). What someone else changed after it cannot be changed by
+   * this commit: it fails and says what changed.
    */
-  seen?: number;
+  seen?: ReadAt;
 }
 export type CommitResult =
   | {

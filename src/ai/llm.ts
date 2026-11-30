@@ -27,6 +27,7 @@ import { ref, shallowRef, watch } from 'vue';
 import type { AiSession } from './session.ts';
 import { randomId } from '../work/schema.ts';
 import type { Intent } from '../work/ops.ts';
+import type { ReadAt } from '../work/changes.ts';
 import {
   CompileClient,
   CompileFailure,
@@ -644,7 +645,7 @@ export class LlmController {
     agent: Agent,
     intents: Intent[],
     label: string,
-    seen: number,
+    seen: ReadAt,
   ): { ok: true } | { ok: false; message: string } {
     if (this.turn !== turn || turn.stopping || agent.status !== 'working')
       return { ok: false, message: 'This request was stopped.' };

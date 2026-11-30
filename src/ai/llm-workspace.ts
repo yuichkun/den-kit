@@ -37,6 +37,7 @@ import type { LookResult } from '../screen/look.ts';
 import type { ToolOutput } from '../host/ai.ts';
 import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
 import { textFiles } from '../work/files.ts';
+import { fileOf, type ChangeKey, type ReadAt } from '../work/changes.ts';
 
 export type { PodAccess };
 import { projectPath } from '../workspace/pod-io.ts';
@@ -59,13 +60,14 @@ export interface WorkspaceDeps {
   /** The live patch as it is now. */
   read(): PatchDocument;
   /**
-   * Put checked edits on the live patch as one step of this request. `seen` is the
-   * revision this AI last read: what someone else changed after it is not overwritten.
+   * Put checked edits on the live patch as one step of this request. `seen` is when
+   * this AI last read the work (or each part the edits change): what someone else
+   * changed after it is not overwritten.
    */
   land(
     intents: Intent[],
     label: string,
-    seen: number,
+    seen: ReadAt,
   ): { ok: true } | { ok: false; message: string };
   /** Draw the plugin and look it over (and take a picture when `picture`). */
   look(doc: PatchDocument, picture: boolean): Promise<LookResult>;
@@ -760,7 +762,7 @@ export class LlmWorkspace {
       const held = this.deps.project?.();
       if (held) return { ok: false, message: held };
       const revision = this.deps.read().revision;
-      const landed = this.deps.land(intents, what, this.seenFor(intents));
+      const landed = this.deps.land(intents, what, key => this.readAt(key));
       moved = landed.ok && this.deps.read().revision !== revision;
       return landed;
     });
@@ -790,11 +792,10 @@ export class LlmWorkspace {
     return { ...back, line: lines.join('\n') };
   }
 
-  /** The revision this AI last read the project files these intents change at: when kit_read_file read each, else its request's start. */
-  private seenFor(intents: readonly Intent[]): number {
-    const paths = filesOf(intents);
-    if (!paths?.length) return this.seen;
-    return Math.min(...paths.map(p => this.filesSeen.get(p) ?? this.started));
+  /** When this AI last read the part of the work a key names: a project file when kit_read_file last showed it whole (else at its request's start), the rest when it last read the work. */
+  private readAt(key: ChangeKey): number {
+    const file = fileOf(key);
+    return file === null ? this.seen : (this.filesSeen.get(file) ?? this.started);
   }
 
   /** What the code parts on the plugin say now (errors first), after giving them a moment to reload. */
@@ -1028,17 +1029,6 @@ function appliedTo(doc: PatchDocument, intents: Intent[], catalog: Catalog): Pat
     if (error instanceof OpError) return null;
     throw error;
   }
-}
-
-/** The project files these intents change; null when they change more than files. */
-function filesOf(intents: readonly Intent[]): string[] | null {
-  const paths: string[] = [];
-  for (const o of intents)
-    if (o.op === 'setProjectFiles') paths.push(...Object.keys(o.files));
-    else if (o.op === 'addAsset') paths.push(o.asset.id);
-    else if (o.op === 'replaceAsset' || o.op === 'removeAsset') paths.push(o.id);
-    else return null;
-  return paths;
 }
 
 /** "+ LFO, cable lfo2 → cut1.octaves, filter1.resonance = 2" */

@@ -370,10 +370,10 @@ describe('pod tools', () => {
 });
 
 describe('reading a project file counts as reading it', () => {
-  function request() {
+  function request(run?: Parameters<typeof fakePod>[1]) {
     const session = testSession();
     session.loadStarter('bass');
-    const { pod, state } = fakePod({});
+    const { pod, state } = fakePod({}, run);
     const t = new FakeLlmTransport();
     const llm = new LlmController(session, new AiRequests(session), t as unknown as LlmTransport, {
       stopGraceMs: 200,
@@ -482,6 +482,39 @@ describe('reading a project file counts as reading it', () => {
     });
     expect(textFiles(session.doc.value.files)['src/main.ts']).toBe('person\n');
     expect(state.files['src/main.ts']).toBe('person\n');
+    t.done(o.id);
+  });
+
+  it('each file a command changes is checked against when the AI last read that file', async () => {
+    const { session, state, t, o } = request((_command, files) => {
+      files['src/a.ts'] = 'ai a\n';
+      files['src/b.ts'] = 'ai b\n';
+      return { output: '', exitCode: 0 };
+    });
+    const work = () => textFiles(session.doc.value.files);
+    // The person changes files in the work and the pod.
+    const change = (files: Record<string, string>) => {
+      expect(session.commit([{ op: 'setProjectFiles', files }]).ok).toBe(true);
+      Object.assign(state.files, files);
+      Object.assign(state.base, files);
+    };
+    let n = 0;
+    const read = (path: string) => t.call(o.id, `r${++n}`, 'kit_read_file', { path }, 4000);
+    const run = () => t.call(o.id, `b${++n}`, 'kit_bash', { command: 'edit a and b' }, 4000);
+    // The person changes a.ts and the AI reads it; then the person changes b.ts.
+    change({ 'src/a.ts': 'person a\n' });
+    await read('src/a.ts');
+    change({ 'src/b.ts': 'person b\n' });
+    // b.ts is not read yet: the command is refused, naming b.ts only.
+    const refused = await run();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('file src/b.ts was changed by the person');
+    expect(refused.text).not.toContain('file src/a.ts');
+    expect(work()).toMatchObject({ 'src/a.ts': 'person a\n', 'src/b.ts': 'person b\n' });
+    // Once b.ts is read, the command lands: a.ts was read after the person last changed it.
+    await read('src/b.ts');
+    expect((await run()).success).toBe(true);
+    expect(work()).toMatchObject({ 'src/a.ts': 'ai a\n', 'src/b.ts': 'ai b\n' });
     t.done(o.id);
   });
 });
