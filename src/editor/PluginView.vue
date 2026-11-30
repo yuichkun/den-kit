@@ -15,7 +15,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Intent } from '../work/ops.ts';
 import { THEMES } from '../work/schema.ts';
 import { CONTROL_OF } from '../work/skins.ts';
-import { stackOrder, withGroups, assetsOf } from '../work/ui.ts';
+import { groupOf, stackOrder, withGroups, assetsOf } from '../work/ui.ts';
 import { pluginSpec } from '../screen/build.ts';
 import {
   align,
@@ -168,10 +168,14 @@ function pick(id: string, e: PointerEvent | MouseEvent) {
   } else if (!ids.every(x => selected.value.has(x)) || inside) session.select(ids);
 }
 function step(d: number) {
-  const list = stack.value.filter(selectable);
+  const stop = (id: string) => groupOf(doc.value.ui, id) ?? id;
+  // A group is one stop, where its lowest member is in the stack.
+  const list = stack.value
+    .filter(selectable)
+    .filter((id, k, all) => all.findIndex(x => stop(x) === stop(id)) === k);
   if (!list.length) return;
   const last = [...selected.value].at(-1);
-  const i = last ? list.indexOf(last) : -1;
+  const i = last ? list.findIndex(id => stop(id) === stop(last)) : -1;
   const next = list[(i + d + list.length) % list.length]!;
   session.select(withGroups(doc.value.ui, [next]).filter(selectable));
 }

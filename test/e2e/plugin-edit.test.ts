@@ -767,4 +767,35 @@ describe('building the plugin screen by hand', () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
+
+  it('Tab steps to everything on the plugin, a group as one stop', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await kit(page, k => {
+      k.commit(
+        [20, 120, 220].map(x => ({
+          op: 'addElement',
+          element: {
+            kind: 'shape',
+            shape: 'rect',
+            style: { fill: [{ kind: 'color', color: 'accent' }] },
+            rect: { x, y: 20, w: 60, h: 40 },
+          },
+        })),
+      );
+      k.commit([{ op: 'group', ids: ['shape1', 'shape3'] }]);
+      k.select([]);
+    });
+    const press = async (key: string) => {
+      await page.keyboard.press(key);
+      return kit(page, k => k.selection.value.slice().sort());
+    };
+    assert.deepEqual(await press('Tab'), ['shape1', 'shape3']);
+    assert.deepEqual(await press('Tab'), ['shape2']);
+    assert.deepEqual(await press('Tab'), ['shape1', 'shape3']);
+    assert.deepEqual(await press('Shift+Tab'), ['shape2']);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 });
