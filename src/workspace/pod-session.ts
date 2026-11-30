@@ -7,7 +7,8 @@
 // the AI and the person (logged, with their output), and reads the project back
 // after a command so what changed lands in the document as one step (and undoes
 // with it): text files as they are, assets once they pass the checks a file added
-// by hand passes. What a command did to an asset that does not land is put back.
+// by hand passes. What a command did to an asset that does not land is put back, and
+// so are the text files it changed when the work refuses them.
 //
 // The document is the record; the pod is the workbench. node_modules, .git and
 // dist live only in the pod.
@@ -81,7 +82,7 @@ export interface PodAccess {
   bash(command: string, timeoutMs: number): Promise<PodRunResult>;
   readFile(path: string): Promise<string | null>;
   writeFile(path: string, text: string): Promise<void>;
-  /** Read the project back and keep what changed in the work through `land`, as one step. */
+  /** Read the project back and keep what changed in the work through `land`, as one step; what the work refuses goes back to the work's version. */
   keepChanges(land: Land): Promise<ReadBack>;
   /** The project's folder in the pod. */
   projectDir(): string;
@@ -503,7 +504,7 @@ export class PodSession {
    * Read the project back (after a command, or the AI's write) and keep what changed in the work with `land`, as one
    * step: text files as they are, and the assets a command changed, made under assets/ or removed once they pass
    * the checks a file added by hand passes. What a command did to an asset that does not land is put back, so the
-   * project's assets stay the work's.
+   * project's assets stay the work's; when the work refuses the changes, the text files go back to the work's too.
    */
   async keepChanges(land: Land): Promise<ReadBack> {
     if (!this.host) return { changes: {}, skipped: [] };
@@ -551,6 +552,7 @@ export class PodSession {
       const landed = land(intents);
       if (!landed.ok) {
         await this.putBack([...assets.keys()]);
+        await this.putBackText(files);
         return { changes, skipped, refused: landed.message };
       }
       // The project holds the work's assets as den-kit would have written them.
@@ -983,6 +985,32 @@ export class PodSession {
         timeoutMs: 60_000,
       });
     await this.indexAssets(written, []);
+  }
+
+  /**
+   * Put the work's version of these text files (as read back: path → text, null for deleted) back in the project,
+   * and take out those the work does not have, so that no later read-back keeps what the work refused.
+   */
+  private async putBackText(read: Readonly<Record<string, string | null>>) {
+    if (this.otherWork()) return;
+    const host = this.host!;
+    const wanted = this.wanted();
+    const back = Object.keys(read).filter(path => wanted.get(path) !== read[path]);
+    const gone = back.filter(path => !wanted.has(path));
+    for (const path of back) {
+      const own = wanted.get(path);
+      if (own === undefined) this.known.delete(path);
+      else {
+        await host.writeFile(`${this.projectDir}/${path}`, own);
+        this.known.set(path, own);
+      }
+    }
+    if (gone.length)
+      await host.run(`rm -f -- ${gone.map(q).join(' ')}`, {
+        cwd: this.projectDir,
+        timeoutMs: 60_000,
+      });
+    if (back.some(shown)) this.reloads.value++;
   }
 
   /**

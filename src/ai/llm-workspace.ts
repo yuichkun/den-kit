@@ -3,7 +3,9 @@
 // (validated and compiled), and only an edit that passes lands, at once, as one step
 // of the request; a failing one never lands, and its problems go back to the model.
 // Files the model writes and its commands' changes land as they are, assets once
-// den-kit has checked them (src/workspace/pod-session.ts). The controller
+// den-kit has checked them (src/workspace/pod-session.ts). Who may change what is
+// checked again as anything lands (it can change while an edit compiles or a command
+// runs), and what changes nothing does not count as landed. The controller
 // (src/ai/llm.ts) makes the steps of one request one undo step.
 import { assetsOf, type AssetMeta } from '../work/ui.ts';
 import type { Catalog, PortDef } from '../work/catalog.ts';
@@ -33,14 +35,14 @@ import { checkPlugin, formatPluginIssue } from '../screen/checks.ts';
 import type { LookResult } from '../screen/look.ts';
 
 import type { ToolOutput } from '../host/ai.ts';
-import type { PodAccess } from '../workspace/pod-session.ts';
+import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
+import { textFiles } from '../work/files.ts';
 
 export type { PodAccess };
 import { projectPath } from '../workspace/pod-io.ts';
 
 export type { ToolOutput };
 
-/** What the workspace may do with the pod (the screen project's workbench: bash, git, Node, npm). */
 /** Tools that show the AI the work as it is now. */
 const READS = new Set(['kit_get_patch', 'kit_get_plugin', 'kit_look']);
 
@@ -151,6 +153,8 @@ export class LlmWorkspace {
 
   /** The revision of the work this AI last read (its request, or a tool that reads the work). */
   private seen: number;
+  /** The revision at which this AI last read each project file as the work has it (kit_read_file): that file counts as read then. */
+  private readonly filesSeen = new Map<string, number>();
 
   constructor(deps: WorkspaceDeps) {
     this.deps = deps;
@@ -606,6 +610,14 @@ export class LlmWorkspace {
         );
       report = `Compiled OK in ${(compiled.ms / 1000).toFixed(1)} s.`;
     }
+    // The work, and who holds what, may have changed while it compiled: checked again on the work as it is now.
+    const live = this.deps.read();
+    const now = live === before ? doc : appliedTo(live, intents, catalog);
+    const heldNow = now ? this.deps.scope?.(live, now) : null;
+    if (heldNow) {
+      this.refused++;
+      return reject(heldNow);
+    }
     const landed = this.deps.land(intents, step, this.seen);
     if (!landed.ok) {
       this.steps.push(`${step} — not applied`);
@@ -613,6 +625,10 @@ export class LlmWorkspace {
         success: false,
         text: `Not applied: ${landed.message} Call kit_get_patch to see the patch as it is now, then try again.`,
       };
+    }
+    if (this.deps.read().revision === live.revision) {
+      this.steps.push(`${step} — no change, not applied`);
+      return { success: true, text: 'Nothing changed: the work already is like that.' };
     }
     this.landed++;
     if (screenChanged(before, doc, catalog)) {
@@ -732,16 +748,28 @@ export class LlmWorkspace {
     return pod;
   }
 
-  /** Read the project back and keep what changed in the work (one step of this request); a line for the model. */
-  private async keepProject(pod: PodAccess, what: string): Promise<string> {
-    const { changes, skipped, refused } = await pod.keepChanges(intents =>
-      this.deps.land(intents, what, this.seen),
-    );
+  /** Read the project back and keep what changed in the work (one step of this request): what reading back did, and a line for the model. */
+  private async keepProject(pod: PodAccess, what: string): Promise<ReadBack & { line: string }> {
+    let moved = false;
+    const back = await pod.keepChanges(intents => {
+      // Who holds the screen project may have changed while the command ran.
+      const held = this.deps.project?.();
+      if (held) return { ok: false, message: held };
+      const revision = this.deps.read().revision;
+      const landed = this.deps.land(intents, what, this.seenFor(intents));
+      moved = landed.ok && this.deps.read().revision !== revision;
+      return landed;
+    });
+    const { changes, skipped, refused } = back;
     const paths = Object.keys(changes).sort();
     const lines: string[] = [];
     if (paths.length) {
       const list = paths.map(p => `${p} (${changes[p]})`);
-      if (!refused) {
+      if (refused)
+        lines.push(
+          `The project changed (${list.slice(0, 10).join(', ')}) but could not be kept in the work: ${refused} The project has the work's version of them again: kit_read_file shows a file as the work has it now, and reading it counts as reading that file of the work.`,
+        );
+      else if (moved) {
         this.landed++;
         this.screenTouched = true;
         this.projectTouched = true;
@@ -752,13 +780,17 @@ export class LlmWorkspace {
         lines.push(
           `Kept in the work: ${list.slice(0, 30).join(', ')}${list.length > 30 ? `, and ${list.length - 30} more` : ''}.`,
         );
-      } else
-        lines.push(
-          `The project changed (${list.slice(0, 10).join(', ')}) but could not be kept in the work: ${refused}`,
-        );
+      }
     }
     if (skipped.length) lines.push(`Not kept: ${skipped.slice(0, 10).join('; ')}.`);
-    return lines.join('\n');
+    return { ...back, line: lines.join('\n') };
+  }
+
+  /** The revision this AI last read the project files these intents change at (a file read since counts as read then). */
+  private seenFor(intents: readonly Intent[]): number {
+    const paths = filesOf(intents);
+    if (!paths?.length) return this.seen;
+    return Math.min(...paths.map(p => Math.max(this.seen, this.filesSeen.get(p) ?? this.seen)));
   }
 
   /** What the code parts on the plugin say now (errors first), after giving them a moment to reload. */
@@ -787,7 +819,7 @@ export class LlmWorkspace {
       `ran \`${command.length > 48 ? `${command.slice(0, 47)}…` : command}\`${r.exitCode === 0 ? '' : ` (exit ${r.exitCode ?? 'none'})`}`,
     );
     const kept = await this.keepProject(pod, `ran ${command.slice(0, 40)}`);
-    const news = await this.partNews(pod, kept.startsWith('Kept') ? 1500 : 0);
+    const news = await this.partNews(pod, kept.line.startsWith('Kept') ? 1500 : 0);
     const status = r.timedOut
       ? `stopped after ${seconds} s (give timeout_s for longer commands, up to 600)`
       : r.exitCode === null
@@ -795,12 +827,13 @@ export class LlmWorkspace {
         : `exit ${r.exitCode}`;
     const dev = pod.status();
     return {
-      success: true,
+      // It ran either way (its status says how); it fails when the work refused what it changed.
+      success: !kept.refused,
       text: [
         `$ ${command}`,
         clipEnd(r.output) || '(no output)',
         `[${status} · ${(r.ms / 1000).toFixed(1)} s]`,
-        kept,
+        kept.line,
         news,
         dev.state === 'ready' ? '' : `Dev server: ${dev.state} — ${dev.message}`,
       ]
@@ -820,6 +853,8 @@ export class LlmWorkspace {
         success: false,
         text: `There is no file ${p.path} in the project. (kit_bash "git ls-files" lists them.)`,
       };
+    const live = this.deps.read();
+    if (textFiles(live.files)[p.path] === text) this.filesSeen.set(p.path, live.revision);
     const lines = text.split('\n');
     const a = Math.max(1, Math.floor(from ?? 1)),
       b = Math.min(lines.length, Math.floor(to ?? lines.length));
@@ -848,11 +883,14 @@ export class LlmWorkspace {
     await pod.writeFile(p.path, content);
     const kept = await this.keepProject(pod, `wrote ${p.path}`);
     const news = await this.partNews(pod, p.path.startsWith('src/') ? 1500 : 0);
+    // It fails when the work refused the file or left it out; one the work already has as written is fine.
+    const done =
+      p.path in kept.changes ? !kept.refused : !kept.skipped.some(s => s.startsWith(`${p.path} (`));
     return {
-      success: true,
+      success: done,
       text: [
         `Wrote ${p.path} (${content.split('\n').length} lines).`,
-        kept,
+        kept.line,
         news,
         'Check it with kit_bash "npm run check" (TypeScript) and "npm run lint"; see it with kit_look.',
       ]
@@ -967,6 +1005,27 @@ export class LlmWorkspace {
 
 /** The listening render's sample rate (src/sound/compile/compiler.worker.ts). */
 const LISTEN_RATE = 48000;
+
+/** `doc` with the intents applied; null when they no longer apply (landing them then says why). */
+function appliedTo(doc: PatchDocument, intents: Intent[], catalog: Catalog): PatchDocument | null {
+  try {
+    return applyIntents(doc, intents, catalog).doc;
+  } catch (error) {
+    if (error instanceof OpError) return null;
+    throw error;
+  }
+}
+
+/** The project files these intents change; null when they change more than files. */
+function filesOf(intents: readonly Intent[]): string[] | null {
+  const paths: string[] = [];
+  for (const o of intents)
+    if (o.op === 'setProjectFiles') paths.push(...Object.keys(o.files));
+    else if (o.op === 'addAsset') paths.push(o.asset.id);
+    else if (o.op === 'replaceAsset' || o.op === 'removeAsset') paths.push(o.id);
+    else return null;
+  return paths;
+}
 
 /** "+ LFO, cable lfo2 → cut1.octaves, filter1.resonance = 2" */
 export function describeOps(ops: Intent[], created: string[]): string {

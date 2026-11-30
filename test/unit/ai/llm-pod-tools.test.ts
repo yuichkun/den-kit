@@ -1,6 +1,8 @@
 // The AI's pod tools (kit_bash, kit_read_file, kit_write_file) against a pod
 // stand-in: what they report, what lands in the work (one step of the request),
-// and what they say when there is no pod.
+// what does not (a file the person changed that the AI has not read, a command
+// whose project another agent took meanwhile), and what they say when there is
+// no pod.
 import { textFiles } from '../../../src/work/files.ts';
 import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
@@ -11,8 +13,12 @@ import { KIT_TOOL_NAMES, developerInstructions, toolDeadlineMs } from '../../../
 import { describePlugin, uiReference } from '../../../src/ai/plugin-tools.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
 import type { PartReport } from '../../../src/workspace/pod-session.ts';
+import { AiRequests } from '../../../src/ai/requests.ts';
+import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
+import { testSession } from '../../helpers/test-session.ts';
+import { FakeLlmTransport } from '../../helpers/fake-llm-transport.ts';
 
-/** A pod whose files are a map; commands are scripted by the test. */
+/** A pod whose files are a map; commands are scripted by the test. What the work refuses goes back as the pod was last kept. */
 function fakePod(
   files: Record<string, string>,
   run: (
@@ -59,10 +65,14 @@ function fakePod(
               : ('new' as const),
         ]),
       );
+      const kept = state.base;
       state.base = { ...state.files };
       if (!Object.keys(out).length) return { changes, skipped: [] };
       const r = land([{ op: 'setProjectFiles', files: out }]);
-      return r.ok ? { changes, skipped: [] } : { changes, skipped: [], refused: r.message };
+      if (r.ok) return { changes, skipped: [] };
+      state.files = { ...kept };
+      state.base = { ...kept };
+      return { changes, skipped: [], refused: r.message };
     },
     projectDir: () => '/home/user/work',
     parts: () => state.parts,
@@ -71,7 +81,11 @@ function fakePod(
   return { pod, state };
 }
 
-function workspace(pod?: PodAccess, doc = starter('bass', catalog)) {
+function workspace(
+  pod?: PodAccess,
+  doc = starter('bass', catalog),
+  extra: Partial<WorkspaceDeps> = {},
+) {
   const landed: Array<{ intents: Intent[]; label: string }> = [];
   const live = { doc };
   const deps: WorkspaceDeps = {
@@ -99,6 +113,7 @@ function workspace(pod?: PodAccess, doc = starter('bass', catalog)) {
       ms: 1,
     }),
     pod,
+    ...extra,
   };
   return { ws: new LlmWorkspace(deps), landed, live };
 }
@@ -173,6 +188,7 @@ describe('pod tools', () => {
       };
     };
     const r = await ws.call('kit_bash', { command: 'node gen.mjs' });
+    expect(r.success).toBe(true);
     expect(r.text).toContain(
       'Kept in the work: assets/kick.wav (new), assets/logo.svg (changed), assets/old.png (deleted), src/main.ts (changed).',
     );
@@ -184,9 +200,43 @@ describe('pod tools', () => {
       skipped: [],
       refused: 'The work changed meanwhile.',
     });
-    expect((await ws.call('kit_bash', { command: 'true' })).text).toContain(
-      'The project changed (src/main.ts (changed)) but could not be kept in the work: The work changed meanwhile.',
-    );
+    // The command ran, but what it changed did not land: that fails.
+    expect(await ws.call('kit_bash', { command: 'true' })).toMatchObject({
+      success: false,
+      text: expect.stringContaining(
+        'The project changed (src/main.ts (changed)) but could not be kept in the work: The work changed meanwhile.',
+      ),
+    });
+  });
+  it('a command does not keep its changes when another agent took the screen project while it ran; they do not land later either', async () => {
+    let holder: string | null = null;
+    const { pod, state } = fakePod({ 'src/main.ts': 'work\n' }, (command, files) => {
+      if (command === 'regen') {
+        holder = 'The screen project is held by “Project” while it works. Wait until it is done.';
+        files['src/main.ts'] = 'regenerated\n';
+      }
+      return { output: '', exitCode: 0 };
+    });
+    const doc = applyIntents(
+      starter('bass', catalog),
+      [{ op: 'setProjectFiles', files: { 'src/main.ts': 'work\n' } }],
+      catalog,
+    ).doc;
+    const { ws, landed, live } = workspace(pod, doc, { project: () => holder });
+    expect(await ws.call('kit_bash', { command: 'regen' })).toMatchObject({
+      success: false,
+      text: expect.stringContaining(
+        'could not be kept in the work: The screen project is held by “Project” while it works.',
+      ),
+    });
+    expect(landed).toEqual([]);
+    expect(ws.landed).toBe(0);
+    expect(textFiles(live.doc.files)['src/main.ts']).toBe('work\n');
+    expect(state.files['src/main.ts']).toBe('work\n');
+    // Once the project is free again, the next command keeps nothing of it.
+    holder = null;
+    expect((await ws.call('kit_bash', { command: 'true' })).success).toBe(true);
+    expect(landed).toEqual([]);
   });
   it('a command that runs too long says so', async () => {
     const { pod } = fakePod({}, () => ({ output: 'partial', exitCode: null, timedOut: true }));
@@ -227,6 +277,29 @@ describe('pod tools', () => {
       (await ws.call('kit_write_file', { path: 'src/kit/controls.ts', content: 'x' })).success,
     ).toBe(false);
     expect((await ws.call('kit_write_file', { path: 'a.ts' })).success).toBe(false);
+  });
+  it('kit_write_file fails when the work refuses the file or leaves it out', async () => {
+    const { pod } = fakePod({});
+    const { ws } = workspace(pod);
+    pod.keepChanges = async () => ({
+      changes: { 'src/a.ts': 'new' },
+      skipped: [],
+      refused: 'The work changed meanwhile.',
+    });
+    expect(await ws.call('kit_write_file', { path: 'src/a.ts', content: 'a' })).toMatchObject({
+      success: false,
+      text: expect.stringContaining('could not be kept in the work: The work changed meanwhile.'),
+    });
+    pod.keepChanges = async () => ({ changes: {}, skipped: ['gen.sh (outside assets/)'] });
+    expect(await ws.call('kit_write_file', { path: 'gen.sh', content: 'echo' })).toMatchObject({
+      success: false,
+      text: expect.stringContaining('Not kept: gen.sh (outside assets/).'),
+    });
+    // A file the work already has as written is fine.
+    pod.keepChanges = async () => ({ changes: {}, skipped: [] });
+    expect((await ws.call('kit_write_file', { path: 'src/b.ts', content: 'b' })).success).toBe(
+      true,
+    );
   });
   it('reports how the code parts on the plugin are doing', async () => {
     const { pod, state } = fakePod({ 'src/parts/meter.ts': 'x' });
@@ -293,5 +366,54 @@ describe('pod tools', () => {
     const r = await ws.call('kit_bash', { command: 'ls' });
     expect(r.success).toBe(false);
     expect(r.text).toMatch(/The pod did not start: npm install failed/);
+  });
+});
+
+describe('reading a project file counts as reading it', () => {
+  it("after the person changes a file, the AI's write is refused until it reads that file; reading it covers neither other files nor the patch", async () => {
+    const session = testSession();
+    session.loadStarter('bass');
+    const { pod, state } = fakePod({});
+    const t = new FakeLlmTransport();
+    const llm = new LlmController(session, new AiRequests(session), t as unknown as LlmTransport, {
+      stopGraceMs: 200,
+      deps: {
+        compile: async () => ({ ok: true, ms: 1 }) as Awaited<ReturnType<WorkspaceDeps['compile']>>,
+        pod,
+      },
+    });
+    session.llm = llm;
+    const o = llm.run('change the main file');
+    // After the request started, the person changes two files (in the work and the pod) and a knob.
+    const person = { 'src/main.ts': 'person\n', 'src/b.ts': 'person b\n' };
+    expect(session.commit([{ op: 'setProjectFiles', files: person }]).ok).toBe(true);
+    expect(
+      session.commit([{ op: 'setValue', node: 'filter1', port: 'resonance', value: 2 }]).ok,
+    ).toBe(true);
+    Object.assign(state.files, person);
+    Object.assign(state.base, person);
+    const work = () => textFiles(session.doc.value.files);
+    const write = (id: string, path: string, content: string) =>
+      t.call(o.id, id, 'kit_write_file', { path, content }, 4000);
+    // Not read: the person's file stays, and the AI is told which tool reads it.
+    expect(await write('w1', 'src/main.ts', 'ai\n')).toMatchObject({
+      success: false,
+      text: expect.stringMatching(/after you read the work[\s\S]*kit_read_file/),
+    });
+    expect(work()['src/main.ts']).toBe('person\n');
+    // Read: the write lands.
+    const read = await t.call(o.id, 'r1', 'kit_read_file', { path: 'src/main.ts' }, 4000);
+    expect(read.text).toContain('person');
+    expect((await write('w2', 'src/main.ts', 'ai\n')).success).toBe(true);
+    expect(work()['src/main.ts']).toBe('ai\n');
+    // The other file and the knob were not read.
+    expect((await write('w3', 'src/b.ts', 'ai b\n')).success).toBe(false);
+    expect(work()['src/b.ts']).toBe('person b\n');
+    const knob = await t.call(o.id, 'k1', 'kit_apply_ops', {
+      ops: [{ op: 'setValue', node: 'filter1', port: 'resonance', value: 3 }],
+    });
+    expect(knob.success).toBe(false);
+    expect(session.doc.value.nodes.filter1!.values.resonance).toBe(2);
+    t.done(o.id);
   });
 });
