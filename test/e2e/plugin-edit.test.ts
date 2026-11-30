@@ -798,4 +798,23 @@ describe('building the plugin screen by hand', () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
+
+  it('an empty plugin says how to start in one sentence, on two lines at most', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.keyboard.press('Control+Alt+KeyE');
+    const hint = page.locator('[data-testid=plugin-empty]');
+    await hint.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const lines = await hint.evaluate(el => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      const scale = el.getBoundingClientRect().height / (el as HTMLElement).offsetHeight;
+      const line = parseFloat(getComputedStyle(el).lineHeight);
+      return text.getBoundingClientRect().height / scale / line;
+    });
+    assert.ok(lines <= 2.5, `the hint takes ${lines.toFixed(1)} lines`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 });

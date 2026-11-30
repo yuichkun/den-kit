@@ -798,8 +798,10 @@ const selectionBox = computed(() => {
         </template>
         <template #empty>
           <div class="empty" data-testid="plugin-empty">
-            Nothing on the plugin yet. Press <kbd>⌘E</kbd> to edit, then <kbd>⇧Space</kbd> to add
-            text, shapes, pictures or controls — or in the patch, press “→ Plugin” next to a knob.
+            <p>
+              Nothing on the plugin yet. Press <kbd>⌘E</kbd> to edit, then <kbd>⇧Space</kbd> to add
+              text, shapes, pictures or controls — or in the patch, press “→ Plugin” next to a knob.
+            </p>
           </div>
         </template>
         <template #overlay>
@@ -1050,6 +1052,9 @@ kbd {
   opacity: 0.75;
   font-size: 15px;
   line-height: 1.6;
+}
+.empty p {
+  margin: 0;
 }
 .checks {
   position: absolute;
