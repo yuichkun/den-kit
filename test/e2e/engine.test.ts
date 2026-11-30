@@ -243,6 +243,34 @@ describe('audio engine', () => {
     await page.close();
   });
 
+  it('the test input of an effect stops when an empty patch replaces it', async () => {
+    const { page } = await ready();
+    await kit(page, k => k.loadStarter('chorus'));
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.engine.current?.info.audioIn,
+      null,
+      { timeout: 60000 },
+    );
+    await kit(page, k => k.setInput('chords'));
+    const input = (k: any) => ({
+      timer: !!k.engine.inputTimer,
+      sources: k.engine.inputSources.length,
+      bus: k.engine.inputBus.gain.value,
+    });
+    assert.equal((await kit(page, input)).timer, true, 'the chords play');
+    await kit(page, async k => {
+      const { emptyDocument } = await import('/src/work/schema.ts' as string);
+      k.replace(emptyDocument('Untitled'), 'New patch');
+    });
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.compileStatus.value === 'empty',
+      null,
+      { timeout: 30000 },
+    );
+    assert.deepEqual(await kit(page, input), { timer: false, sources: 0, bus: 0 });
+    await page.close();
+  });
+
   it('runaway feedback is muted, reported and recoverable; the safety stage bounds the output', async () => {
     const { page } = await ready();
     const ok = await kit(

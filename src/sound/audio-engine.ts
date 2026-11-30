@@ -422,6 +422,7 @@ export class AudioEngine {
     live.gain.gain.setValueAtTime(live.gain.gain.value, now);
     live.gain.gain.linearRampToValueAtTime(0, now + 0.03);
     setTimeout(() => this.retire(live), 80);
+    this.applyTestSignal(); // no sound left to hear the test input: it stops
   }
 
   /** Replace the context: the sound stays in the old one until the new one runs, and the old one is then closed. */
