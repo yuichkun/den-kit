@@ -370,7 +370,7 @@ describe('pod tools', () => {
 });
 
 describe('reading a project file counts as reading it', () => {
-  it("after the person changes a file, the AI's write is refused until it reads that file; reading it covers neither other files nor the patch", async () => {
+  function request() {
     const session = testSession();
     session.loadStarter('bass');
     const { pod, state } = fakePod({});
@@ -383,7 +383,11 @@ describe('reading a project file counts as reading it', () => {
       },
     });
     session.llm = llm;
-    const o = llm.run('change the main file');
+    return { session, state, t, o: llm.run('change the main file') };
+  }
+
+  it("after the person changes a file, the AI's write is refused until it reads that file; reading it covers neither other files nor the patch", async () => {
+    const { session, state, t, o } = request();
     // After the request started, the person changes two files (in the work and the pod) and a knob.
     const person = { 'src/main.ts': 'person\n', 'src/b.ts': 'person b\n' };
     expect(session.commit([{ op: 'setProjectFiles', files: person }]).ok).toBe(true);
@@ -414,6 +418,30 @@ describe('reading a project file counts as reading it', () => {
     });
     expect(knob.success).toBe(false);
     expect(session.doc.value.nodes.filter1!.values.resonance).toBe(2);
+    t.done(o.id);
+  });
+
+  it('reading the patch or the plugin does not count as reading a project file; the refusal names the file', async () => {
+    const { session, state, t, o } = request();
+    const person = { 'src/main.ts': 'person\n' };
+    expect(session.commit([{ op: 'setProjectFiles', files: person }]).ok).toBe(true);
+    Object.assign(state.files, person);
+    Object.assign(state.base, person);
+    expect((await t.call(o.id, 'g1', 'kit_get_patch', {}, 4000)).success).toBe(true);
+    expect((await t.call(o.id, 'g2', 'kit_get_plugin', {}, 4000)).success).toBe(true);
+    const written = await t.call(
+      o.id,
+      'w1',
+      'kit_write_file',
+      { path: 'src/main.ts', content: 'ai\n' },
+      4000,
+    );
+    expect(written).toMatchObject({
+      success: false,
+      text: expect.stringContaining('file src/main.ts was changed by the person'),
+    });
+    expect(textFiles(session.doc.value.files)['src/main.ts']).toBe('person\n');
+    expect(state.files['src/main.ts']).toBe('person\n');
     t.done(o.id);
   });
 });

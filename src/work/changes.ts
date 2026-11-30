@@ -63,6 +63,8 @@ export const overlaps = (a: ChangeKey, b: ChangeKey) =>
 
 /** A key in words, for people and the AI. */
 export function describeKey(key: ChangeKey): string {
+  // A file's key is its whole path.
+  if (key.startsWith('file:')) return `file ${key.slice('file:'.length)}`;
   const [head, ...rest] = key.split('/');
   const [kind, id] = head!.split(/:(.*)/s) as [string, string | undefined];
   const what =
@@ -74,11 +76,9 @@ export function describeKey(key: ChangeKey): string {
           ? `${id} on the plugin`
           : kind === 'part'
             ? `part ${id}`
-            : kind === 'file'
-              ? `file ${id}`
-              : kind === 'doc'
-                ? `the work's ${rest.join('/') || 'name'}`
-                : `the plugin's ${rest.join('/')}`;
+            : kind === 'doc'
+              ? `the work's ${rest.join('/') || 'name'}`
+              : `the plugin's ${rest.join('/')}`;
   const field = kind === 'doc' || kind === 'ui' ? '' : rest.join('/');
   return field ? `${what} (${field.replace(/^(value|config|in|out):/, '')})` : what;
 }

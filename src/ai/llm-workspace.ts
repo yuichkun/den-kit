@@ -43,7 +43,7 @@ import { projectPath } from '../workspace/pod-io.ts';
 
 export type { ToolOutput };
 
-/** Tools that show the AI the work as it is now. */
+/** Tools that show the AI the work as it is now, except the project files' text (kit_read_file shows a file). */
 const READS = new Set(['kit_get_patch', 'kit_get_plugin', 'kit_look']);
 
 export interface WorkspaceDeps {
@@ -153,12 +153,14 @@ export class LlmWorkspace {
 
   /** The revision of the work this AI last read (its request, or a tool that reads the work). */
   private seen: number;
+  /** The revision its request started at: the project files count as read then, as none of the tools that read the work shows them. */
+  private readonly started: number;
   /** The revision at which this AI last read each project file as the work has it (kit_read_file): that file counts as read then. */
   private readonly filesSeen = new Map<string, number>();
 
   constructor(deps: WorkspaceDeps) {
     this.deps = deps;
-    this.seen = deps.read().revision;
+    this.seen = this.started = deps.read().revision;
   }
 
   async call(tool: string, args: unknown): Promise<ToolOutput> {
@@ -786,11 +788,11 @@ export class LlmWorkspace {
     return { ...back, line: lines.join('\n') };
   }
 
-  /** The revision this AI last read the project files these intents change at (a file read since counts as read then). */
+  /** The revision this AI last read the project files these intents change at: when kit_read_file read each, else its request's start. */
   private seenFor(intents: readonly Intent[]): number {
     const paths = filesOf(intents);
     if (!paths?.length) return this.seen;
-    return Math.min(...paths.map(p => Math.max(this.seen, this.filesSeen.get(p) ?? this.seen)));
+    return Math.min(...paths.map(p => this.filesSeen.get(p) ?? this.started));
   }
 
   /** What the code parts on the plugin say now (errors first), after giving them a moment to reload. */
