@@ -36,7 +36,7 @@ import type { LookResult } from '../screen/look.ts';
 
 import type { ToolOutput } from '../host/ai.ts';
 import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
-import { textFiles } from '../work/files.ts';
+import { isTextPath, textFiles } from '../work/files.ts';
 import { fileOf, type ChangeKey, type ReadAt } from '../work/changes.ts';
 
 export type { PodAccess };
@@ -155,9 +155,9 @@ export class LlmWorkspace {
 
   /** The revision of the work this AI last read (its request, or a tool that reads the work). */
   private seen: number;
-  /** The revision its request started at: the project files count as read then, as none of the tools that read the work shows them. */
+  /** The revision its request started at: the project's text files count as read then, as none of the tools that read the work shows their text. */
   private readonly started: number;
-  /** The revision at which this AI last read each project file as the work has it (kit_read_file): that file counts as read then. */
+  /** The revision at which this AI last read each project text file as the work has it, or saw that the work has no such file (kit_read_file): that file counts as read then. */
   private readonly filesSeen = new Map<string, number>();
   /** The lines of each project file shown so far (kit_read_file, in parts), while the file stays as it was then. */
   private readonly fileLines = new Map<string, { text: string; shown: Set<number> }>();
@@ -792,10 +792,12 @@ export class LlmWorkspace {
     return { ...back, line: lines.join('\n') };
   }
 
-  /** When this AI last read the part of the work a key names: a project file when kit_read_file last showed it whole (else at its request's start), the rest when it last read the work. */
+  /** When this AI last read the part of the work a key names: a project text file when kit_read_file last showed it (else at its request's start), the rest, assets too, when it last read the work. */
   private readAt(key: ChangeKey): number {
     const file = fileOf(key);
-    return file === null ? this.seen : (this.filesSeen.get(file) ?? this.started);
+    return file !== null && isTextPath(file)
+      ? (this.filesSeen.get(file) ?? this.started)
+      : this.seen;
   }
 
   /** What the code parts on the plugin say now (errors first), after giving them a moment to reload. */
@@ -853,11 +855,15 @@ export class LlmWorkspace {
     const p = projectPath(path, pod.projectDir());
     if (!p.ok) return { success: false, text: p.message };
     const text = await pod.readFile(p.path);
-    if (text === null)
+    if (text === null) {
+      // That the work has no such file is what there is to read (the person may have deleted it).
+      const live = this.deps.read();
+      if (!(p.path in live.files)) this.filesSeen.set(p.path, live.revision);
       return {
         success: false,
         text: `There is no file ${p.path} in the project. (kit_bash "git ls-files" lists them.)`,
       };
+    }
     const lines = text.split('\n');
     const a = Math.max(1, Math.floor(from ?? 1)),
       b = Math.min(lines.length, Math.floor(to ?? lines.length));

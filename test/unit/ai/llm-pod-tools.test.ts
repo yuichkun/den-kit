@@ -4,6 +4,7 @@
 // whose project another agent took meanwhile), and what they say when there is
 // no pod.
 import { textFiles } from '../../../src/work/files.ts';
+import { assetsOf } from '../../../src/work/ui.ts';
 import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
@@ -370,10 +371,11 @@ describe('pod tools', () => {
 });
 
 describe('reading a project file counts as reading it', () => {
-  function request(run?: Parameters<typeof fakePod>[1]) {
+  function request(run?: Parameters<typeof fakePod>[1], keep?: PodAccess['keepChanges']) {
     const session = testSession();
     session.loadStarter('bass');
     const { pod, state } = fakePod({}, run);
+    if (keep) pod.keepChanges = keep;
     const t = new FakeLlmTransport();
     const llm = new LlmController(session, new AiRequests(session), t as unknown as LlmTransport, {
       stopGraceMs: 200,
@@ -515,6 +517,65 @@ describe('reading a project file counts as reading it', () => {
     await read('src/b.ts');
     expect((await run()).success).toBe(true);
     expect(work()).toMatchObject({ 'src/a.ts': 'ai a\n', 'src/b.ts': 'ai b\n' });
+    t.done(o.id);
+  });
+
+  it('seeing that a file the person deleted is gone counts as reading it', async () => {
+    const { session, t, o } = request((_command, files) => {
+      files['src/x.ts'] = 'ai\n';
+      return { output: '', exitCode: 0 };
+    });
+    // After the request started, the person adds a file and deletes it again.
+    expect(session.commit([{ op: 'setProjectFiles', files: { 'src/x.ts': 'person\n' } }]).ok).toBe(
+      true,
+    );
+    expect(session.commit([{ op: 'setProjectFiles', files: { 'src/x.ts': null } }]).ok).toBe(true);
+    const run = (id: string) => t.call(o.id, id, 'kit_bash', { command: 'make x' }, 4000);
+    expect(await run('b1')).toMatchObject({
+      success: false,
+      text: expect.stringContaining('file src/x.ts was changed by the person'),
+    });
+    expect(textFiles(session.doc.value.files)['src/x.ts']).toBeUndefined();
+    // kit_read_file shows that it is gone: the command may make it again.
+    const read = await t.call(o.id, 'r1', 'kit_read_file', { path: 'src/x.ts' }, 4000);
+    expect(read).toMatchObject({
+      success: false,
+      text: expect.stringContaining('no file src/x.ts'),
+    });
+    expect((await run('b2')).success).toBe(true);
+    expect(textFiles(session.doc.value.files)['src/x.ts']).toBe('ai\n');
+    t.done(o.id);
+  });
+
+  it('an asset counts as read when the AI reads the work, which lists the assets', async () => {
+    const asset = {
+      id: 'assets/loop.wav',
+      name: 'loop.wav',
+      mime: 'audio/wav',
+      bytes: 44,
+      hash: `sha256-${'e'.repeat(64)}`,
+    };
+    // The AI's command removes the asset.
+    const { session, t, o } = request(undefined, async land => {
+      const r = land([{ op: 'removeAsset', id: asset.id }]);
+      return {
+        changes: { [asset.id]: 'deleted' },
+        skipped: [],
+        ...(r.ok ? {} : { refused: r.message }),
+      };
+    });
+    // After the request started, the person adds it.
+    expect(session.commit([{ op: 'addAsset', asset }]).ok).toBe(true);
+    const run = (id: string) => t.call(o.id, id, 'kit_bash', { command: 'rm loop' }, 4000);
+    expect(await run('b1')).toMatchObject({
+      success: false,
+      text: expect.stringContaining('file assets/loop.wav was changed by the person'),
+    });
+    expect(assetsOf(session.doc.value.files)[asset.id]).toBeDefined();
+    // kit_get_plugin lists the assets: after it, the command lands.
+    expect((await t.call(o.id, 'g1', 'kit_get_plugin', {}, 4000)).success).toBe(true);
+    expect((await run('b2')).success).toBe(true);
+    expect(assetsOf(session.doc.value.files)[asset.id]).toBeUndefined();
     t.done(o.id);
   });
 });
