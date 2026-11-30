@@ -148,6 +148,12 @@ export function typeOfPath(path: string): { type: string; as?: ReadAs } {
 const starts = (b: Uint8Array, sig: readonly number[], at = 0) =>
   b.length >= at + sig.length && sig.every((v, i) => b[at + i] === v);
 const ascii = (s: string) => [...s].map(c => c.charCodeAt(0));
+// What may come before <svg: an XML declaration, comments, and a DOCTYPE with its entities (as Illustrator
+// writes it). Each comment ends at its first "-->", so a head of many comments is read in one pass.
+const SVG_HEAD =
+  /^(?:<\?xml[^>]*>\s*)?(?:<!--(?:(?!-->)[\s\S])*-->\s*)*(?:<!DOCTYPE\s+svg[^[>]*(?:\[[^\]]*\]\s*)?>\s*)?(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<svg[\s>]/i;
+/** How much of a file its head as text is looked for in (a licence comment and a DOCTYPE's entities fit). */
+const TEXT_HEAD_BYTES = 16384;
 
 /** The formats the bytes are, by their signature (a file is what its first bytes say). */
 export function sniff(bytes: Uint8Array): string[] {
@@ -166,16 +172,17 @@ export function sniff(bytes: Uint8Array): string[] {
   }
   if (starts(bytes, ascii('wOFF'))) out.push('font/woff');
   if (starts(bytes, ascii('wOF2'))) out.push('font/woff2');
-  if (starts(bytes, [0x00, 0x01, 0x00, 0x00]) || starts(bytes, ascii('true'))) out.push('font/ttf');
-  if (starts(bytes, ascii('OTTO'))) out.push('font/otf');
+  // A font's extension does not say what its outlines are (TrueType or CFF): either name fits either.
+  if (starts(bytes, [0x00, 0x01, 0x00, 0x00]) || starts(bytes, ascii('true')))
+    out.push('font/ttf', 'font/otf');
+  if (starts(bytes, ascii('OTTO'))) out.push('font/otf', 'font/ttf');
   if (starts(bytes, ascii('ID3')) || (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0))
     out.push('audio/mpeg');
   if (starts(bytes, ascii('OggS'))) out.push('audio/ogg');
   if (starts(bytes, ascii('fLaC'))) out.push('audio/flac');
   if (starts(bytes, [0x1a, 0x45, 0xdf, 0xa3])) out.push('video/webm');
-  const head = new TextDecoder().decode(bytes.slice(0, 512)).trimStart();
-  if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i.test(head))
-    out.push('image/svg+xml');
+  const head = new TextDecoder().decode(bytes.slice(0, TEXT_HEAD_BYTES)).trimStart();
+  if (SVG_HEAD.test(head)) out.push('image/svg+xml');
   return out;
 }
 
