@@ -18,3 +18,6 @@ export function offerEnter(e: KeyboardEvent): boolean {
   for (const claim of claims) if (claim(e)) return true;
   return false;
 }
+
+/** The start screen is open and has the keys: a listener that hears them before it leaves them alone. */
+export const startScreenOpen = () => !!document.querySelector('[data-testid=start-screen]');

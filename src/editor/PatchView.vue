@@ -28,7 +28,7 @@ import GridPalette from './GridPalette.vue';
 import { signalKind, typeGroup } from './grid-style.ts';
 import { theme } from './theme.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
-import { claimEnter } from './keys.ts';
+import { claimEnter, startScreenOpen } from './keys.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
 
@@ -360,6 +360,7 @@ function onEnter(e: KeyboardEvent): boolean {
     e.defaultPrevented ||
     typing(e) ||
     palette.value ||
+    startScreenOpen() ||
     session.selection.value.length !== 1
   )
     return false;

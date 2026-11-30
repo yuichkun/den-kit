@@ -341,4 +341,50 @@ describe('the start screen', () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
+
+  it('has the keys while open: the work underneath does not hear them', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    // The patch underneath: a selected module, the arrows, Backspace and a note key.
+    await kit(page, k => k.select(['osc1']));
+    const pos = await kit(page, k => JSON.stringify(k.doc.value.nodes.osc1.pos));
+    await page.keyboard.press('Control+Alt+KeyN');
+    await page.waitForSelector('[data-testid=start-screen]');
+    await page.keyboard.press('ArrowDown'); // off the text field, into the works
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.down('a');
+    await page.waitForTimeout(100);
+    assert.deepEqual(await kit(page, k => k.heldNotes.value), [], 'a note key played the work');
+    await page.keyboard.up('a');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
+    assert.equal(await kit(page, k => JSON.stringify(k.doc.value.nodes.osc1?.pos)), pos);
+    // The plugin's Edit underneath: Enter starts a work, and does not open the selected canvas's code.
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.keyboard.press('Control+KeyE');
+    await page.waitForSelector('[data-testid=plugin-edit].active');
+    await page.keyboard.press('Shift+Space');
+    await page.keyboard.type('canvas');
+    await page.waitForSelector('[data-testid=insert-menu] .item.current[data-insert=canvas]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-element=canvas1] canvas');
+    await page.keyboard.press('Control+Alt+KeyN');
+    await page.waitForSelector('[data-testid=start-screen]');
+    // A work with a canvas1 of its own, where that code would open.
+    const at = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-work]')].findIndex(w =>
+        w.querySelector('[data-element=canvas1]'),
+      ),
+    );
+    assert.ok(at >= 0);
+    await page.keyboard.press('ArrowDown');
+    for (let i = 0; i < at; i++) await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('[data-testid=canvas-editor]').count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 });

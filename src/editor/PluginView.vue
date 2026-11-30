@@ -37,7 +37,7 @@ import { partPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
 import { useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
-import { claimEnter } from './keys.ts';
+import { claimEnter, startScreenOpen } from './keys.ts';
 import { controlWriter } from './play.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
@@ -589,6 +589,7 @@ function onEnter(e: KeyboardEvent): boolean {
     menu.value ||
     editingText.value ||
     typing(e) ||
+    startScreenOpen() ||
     selected.value.size !== 1
   )
     return false;

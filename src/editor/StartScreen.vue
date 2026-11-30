@@ -99,13 +99,16 @@ function enter() {
   return start('work', { work: WORKS[work.value], look: chosenLook.value });
 }
 const ORDER: Section[] = ['describe', 'works', 'looks', 'sounds'];
-// Keys are heard on the window, so moving off the text field (it loses focus) keeps them working.
+// It has the keys: they are heard on the document and go no further, so moving off the text field (it
+// loses focus) keeps them working, and the work underneath (its views, the computer keys, the app's
+// shortcuts) never hears them. A dialog over it (Settings) listens on the window and hears them first.
 function focusSection(next: Section) {
   section.value = next;
   if (next === 'describe') void nextTick(() => input.value?.focus());
   else input.value?.blur();
 }
 function key(e: KeyboardEvent) {
+  e.stopPropagation();
   if (e.isComposing) return;
   const typingText = section.value === 'describe' && !!text.value;
   const move = (list: 'works' | 'looks' | 'sounds', d: number) => {
@@ -164,7 +167,7 @@ function key(e: KeyboardEvent) {
   }
 }
 onMounted(() => {
-  window.addEventListener('keydown', key);
+  document.addEventListener('keydown', key, true);
   void nextTick(() => input.value?.focus());
 });
 // On a small window the sheet scrolls: keep what the keys are on in view.
@@ -178,7 +181,7 @@ watch(
         ?.scrollIntoView({ block: 'nearest' }),
     ),
 );
-onBeforeUnmount(() => window.removeEventListener('keydown', key));
+onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
 </script>
 
 <template>
