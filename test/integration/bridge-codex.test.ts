@@ -2,6 +2,8 @@
 // CodexClient ↔ the fake app-server process, which calls den-kit's tools through
 // the bridge's MCP server. Tool calls are answered here with canned results; the
 // browser's real tools are covered in llm-workspace and e2e.
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { createBridge, type Bridge } from '../../bridge/server.ts';
 import {
@@ -263,6 +265,80 @@ describe('Codex start-up and status', () => {
     await until(() => fake.client.status.state === 'ok');
     noViolations(fake);
   });
+
+  it('a request refused as unauthorized reads the account again, asking Codex to refresh the login; still signed in: `ok`, and a new login restarts Codex', async () => {
+    const { bridge, fake } = await setup();
+    const s = await tab(bridge);
+    start(s, 'r1', 'unauthorized please');
+    expect(doneOf((await collect(s, 'r1')).events)).toMatchObject({
+      error: { code: 'unauthorized', fix: expect.stringMatching(/codex:login/) },
+    });
+    const refreshed = () =>
+      fake
+        .sent('account/read')
+        .filter(m => (m.params as { refreshToken?: boolean }).refreshToken === true);
+    await until(() => refreshed().length === 1);
+    expect(fake.client.status.state).toBe('ok');
+    expect(fake.client.chatGPTSignedIn).toBe(true);
+    // `vp run codex:login` saves a new login in the same CODEX_HOME.
+    fake.signIn();
+    await until(() => fake.client.stats.boots === 2 && fake.client.ready);
+    start(s, 'r2', 'wobble the cutoff');
+    expect(doneOf((await collect(s, 'r2')).events)!.status).toBe('completed');
+    noViolations(fake);
+  });
+
+  it('a new login waits for the running requests before restarting Codex; a request that succeeds ends the watch', async () => {
+    const { bridge, fake } = await setup();
+    const s = await tab(bridge);
+    start(s, 'slow', 'silent model');
+    await collect(s, 'slow', canned, { until: e => e.kind === 'started' });
+    start(s, 'r1', 'unauthorized please');
+    await collect(s, 'r1');
+    await until(() => fake.sent('account/read').length === 2);
+    fake.signIn();
+    await new Promise(r => setTimeout(r, 300)); // several auth.json checks (every 50 ms here)
+    expect(fake.client.stats.boots).toBe(1);
+    s.send({ t: 'llm.stop', id: 'slow' });
+    expect(doneOf((await collect(s, 'slow')).events)!.status).toBe('interrupted');
+    await until(() => fake.client.stats.boots === 2 && fake.client.ready);
+
+    start(s, 'r2', 'unauthorized please');
+    await collect(s, 'r2');
+    start(s, 'r3', 'wobble the cutoff');
+    expect(doneOf((await collect(s, 'r3')).events)!.status).toBe('completed');
+    fake.signIn();
+    await new Promise(r => setTimeout(r, 300));
+    expect(fake.client.stats.boots).toBe(2);
+    noViolations(fake);
+  });
+
+  it.each([
+    ['signed out', {}],
+    ['no answer', { FAKE_CODEX_REFRESH: 'error' }],
+  ])(
+    'a request refused as unauthorized, then %s on the account read: `login`, requests say to sign in, and the next login is picked up',
+    async (_, env: Record<string, string>) => {
+      const { bridge, fake } = await setup({ env });
+      const s = await tab(bridge);
+      // Codex dropped the expired login (signed out), or cannot refresh it (no answer).
+      if (!env.FAKE_CODEX_REFRESH) rmSync(join(fake.home, 'auth.json'));
+      start(s, 'r1', 'unauthorized please');
+      expect(doneOf((await collect(s, 'r1')).events)!.error?.code).toBe('unauthorized');
+      await until(() => fake.client.status.state === 'login');
+      expect(fake.client.chatGPTSignedIn).toBe(false);
+      expect(fake.client.status.fix).toContain('vp run codex:login');
+      start(s, 'r2', 'wobble the cutoff');
+      expect(doneOf((await collect(s, 'r2')).events)).toMatchObject({
+        status: 'failed',
+        error: { code: 'login', fix: expect.stringContaining('vp run codex:login') },
+      });
+      fake.signIn();
+      await until(() => fake.client.stats.boots === 2 && fake.client.ready);
+      expect(fake.client.chatGPTSignedIn).toBe(true);
+      noViolations(fake);
+    },
+  );
 
   it('a process that dies at start is restarted, then reported with a fix', async () => {
     const { fake } = await setup({ env: { FAKE_CODEX_FAULT: 'crash-on-start' } });
@@ -949,6 +1025,79 @@ describe('tabs coming and going', () => {
     expect(calls[0]!.tool).toBe('kit_get_patch'); // re-sent after the reconnect
     expect(doneOf(events)!.status).toBe('completed');
     noViolations(fake);
+  });
+
+  it('a request that ends while its tab is briefly away is still listed in the welcome, and its end comes next', async () => {
+    const { bridge, fake } = await setup();
+    const s1 = await tab(bridge, 'tab-r');
+    start(s1, 'r1', 'take a moment please');
+    const call = await s1.nextOf('tool.call');
+    s1.send({ t: 'tool.result', id: 'r1', callId: call.callId, output: canned(call)! });
+    s1.ws.close();
+    await until(() => !fake.client.running('tab-r\u0000r1'));
+    const s2 = await connect(`ws://127.0.0.1:${bridge.port}${WS_PATH}`, ORIGIN);
+    s2.send({ t: 'hello', protocol: PROTOCOL_VERSION, token: bridge.token, tab: 'tab-r' });
+    expect((await s2.nextOf('welcome')).running).toEqual(['r1']);
+    const { events } = await collect(s2, 'r1');
+    expect(events.find(e => e.kind === 'message')).toMatchObject({ text: 'Done after a moment.' });
+    expect(doneOf(events)!.status).toBe('completed');
+    noViolations(fake);
+  });
+
+  it('a new request in a conversation whose earlier request no page follows stops that request, then runs', async () => {
+    const { bridge, fake } = await setup();
+    // The earlier request is this tab's own: the page stopped it while it could not reach the bridge.
+    const a1 = await tab(bridge, 'tab-a');
+    start(a1, 'r1', 'slow please');
+    const first = await collect(a1, 'r1', canned, { until: e => e.kind === 'activity' });
+    const thread = (first.events.find(e => e.kind === 'thread') as { thread: string }).thread;
+    a1.ws.close();
+    const a2 = await tab(bridge, 'tab-a');
+    start(a2, 'r2', 'explain the patch', thread);
+    expect(doneOf((await collect(a2, 'r1')).events)!.status).toBe('interrupted');
+    expect(doneOf((await collect(a2, 'r2')).events)!.status).toBe('completed');
+    expect(fake.sent('turn/interrupt')).toHaveLength(1);
+
+    // The earlier request is a tab's that went away: the page before a reload.
+    start(a2, 'r3', 'slow please', thread);
+    await collect(a2, 'r3', canned, { until: e => e.kind === 'activity' });
+    a2.ws.close();
+    const b = await tab(bridge, 'tab-b');
+    start(b, 'r4', 'explain the patch', thread);
+    expect(doneOf((await collect(b, 'r4')).events)!.status).toBe('completed');
+    expect(fake.sent('turn/interrupt')).toHaveLength(2);
+    noViolations(fake);
+  });
+
+  it('Esc on a request that waits for the earlier one in its conversation ends it without starting it', async () => {
+    const { bridge, fake } = await setup();
+    const a = await tab(bridge, 'tab-a');
+    start(a, 'r1', 'slow please');
+    const first = await collect(a, 'r1', canned, { until: e => e.kind === 'activity' });
+    const thread = (first.events.find(e => e.kind === 'thread') as { thread: string }).thread;
+    a.ws.close();
+    const b = await tab(bridge, 'tab-b');
+    start(b, 'r2', 'explain the patch', thread);
+    b.send({ t: 'llm.stop', id: 'r2' });
+    expect(doneOf((await collect(b, 'r2')).events)!.status).toBe('interrupted');
+    await until(() => !fake.client.running('tab-a\u0000r1'));
+    await new Promise(r => setTimeout(r, 100));
+    expect(fake.sent('turn/start')).toHaveLength(1);
+  });
+
+  it('a request still followed by another open tab is not stopped: the new one in its conversation is refused', async () => {
+    const { bridge, fake } = await setup();
+    const a = await tab(bridge, 'tab-a');
+    start(a, 'r1', 'slow please');
+    const first = await collect(a, 'r1', canned, { until: e => e.kind === 'activity' });
+    const thread = (first.events.find(e => e.kind === 'thread') as { thread: string }).thread;
+    const b = await tab(bridge, 'tab-b');
+    start(b, 'r2', 'explain the patch', thread);
+    expect(doneOf((await collect(b, 'r2')).events)).toMatchObject({
+      status: 'failed',
+      error: { code: 'busy' },
+    });
+    expect(fake.sent('turn/interrupt')).toHaveLength(0);
   });
 
   it('a tab that does not come back has its requests stopped and its conversations closed', async () => {

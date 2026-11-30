@@ -5,8 +5,12 @@
 //
 // LLM requests survive a short disconnect: while a tab is away its messages are
 // kept and pending tool calls are sent again when it says hello under the same
-// tab id (the browser ignores repeats). A tab that stays away for `llmGraceMs`
-// has its requests stopped and its conversations closed.
+// tab id (the browser ignores repeats). The welcome still lists a request that
+// ended while the tab was away, since its end comes with the kept messages. A
+// tab that stays away for `llmGraceMs` has its requests stopped and its
+// conversations closed. A request in a conversation that still runs an earlier
+// request no page follows (this tab's, or one of a tab that is away, such as
+// the page before a reload) stops that request and starts once it has ended.
 //
 // Trust model: a connection must come from den-kit's page's Origin and present
 // the per-launch token in its first message within a few seconds; otherwise it
@@ -130,12 +134,26 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
   // ---- LLM routing (by tab id, which survives reconnects) ----
   const SEP = '\u0000';
   const keyOf = (tabName: string, id: string) => `${tabName}${SEP}${id}`;
+  const tabOf = (key: string) => key.slice(0, key.indexOf(SEP));
   const running = new Map<string, Set<string>>(); // tab id → request keys
   const threads = new Map<string, Set<string>>(); // tab id → conversations
+  const conversationOf = new Map<string, string>(); // running request key → its conversation
+  const waiting = new Map<string, () => void>(); // request key → its start, once the request before it in its conversation ends
+  const afterEnd = new Map<string, Array<() => void>>(); // running request key → what follows its end
   const away = new Map<
     string,
-    { messages: ServerMessage[]; timer: ReturnType<typeof setTimeout> }
+    {
+      messages: ServerMessage[];
+      /** Requests that ended while the tab was away (their end is among `messages`). */
+      ended: Set<string>;
+      timer: ReturnType<typeof setTimeout>;
+    }
   >();
+  /** The running request of a conversation. */
+  const runningIn = (thread: string) => {
+    for (const [key, own] of conversationOf) if (own === thread) return key;
+    return undefined;
+  };
   const add = (map: Map<string, Set<string>>, tabName: string, value: string) => {
     let set = map.get(tabName);
     if (!set) map.set(tabName, (set = new Set()));
@@ -155,13 +173,24 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
     if (a && a.messages.length < 5000) a.messages.push(message);
   }
   function sinkFor(tabName: string, id: string): TurnSink {
+    const key = keyOf(tabName, id);
     return {
       event: (event, agent) => {
-        if (event.kind === 'thread' && !agent) add(threads, tabName, event.thread);
-        if (event.kind === 'done' && !agent) running.get(tabName)?.delete(keyOf(tabName, id));
+        if (event.kind === 'thread' && !agent) {
+          add(threads, tabName, event.thread);
+          if (running.get(tabName)?.has(key)) conversationOf.set(key, event.thread);
+        }
+        let next: Array<() => void> | undefined;
+        if (event.kind === 'done' && !agent) {
+          if (running.get(tabName)?.delete(key)) away.get(tabName)?.ended.add(id);
+          conversationOf.delete(key);
+          next = afterEnd.get(key);
+          afterEnd.delete(key);
+        }
         if (event.kind === 'steered')
           event = { ...event, target: event.target.slice(tabName.length + SEP.length) };
         deliver(tabName, { t: 'llm.event', id, event, ...(agent ? { agent } : {}) });
+        for (const then of next ?? []) then();
       },
       toolCall: call =>
         deliver(tabName, {
@@ -180,14 +209,17 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
     if (!running.get(tabName)?.size && !threads.get(tabName)?.size) return;
     const timer = setTimeout(() => {
       away.delete(tabName);
-      for (const key of running.get(tabName) ?? []) codex.stopTurn(key, 'The editor tab closed.');
+      for (const key of running.get(tabName) ?? []) {
+        waiting.delete(key);
+        codex.stopTurn(key, 'The editor tab closed.');
+      }
       for (const thread of threads.get(tabName) ?? []) codex.forget(thread);
       running.delete(tabName);
       threads.delete(tabName);
       log(`tab ${tabName} did not come back; its LLM requests were stopped`);
     }, llmGraceMs);
     timer.unref?.();
-    away.set(tabName, { messages: [], timer });
+    away.set(tabName, { messages: [], ended: new Set(), timer });
   }
   /** The same tab is back: deliver what it missed and ask again for tool results it never sent. */
   function rejoin(tab: Tab) {
@@ -372,9 +404,13 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
         socket.on('pong', () => {
           if (tab) tab.alive = true;
         });
-        const mine = [...(running.get(parsed.tab) ?? [])].map(key =>
-          key.slice(parsed.tab.length + SEP.length),
-        );
+        // A request that ended while the tab was away is still its own: the end comes next (rejoin).
+        const mine = [
+          ...[...(running.get(parsed.tab) ?? [])].map(key =>
+            key.slice(parsed.tab.length + SEP.length),
+          ),
+          ...(away.get(parsed.tab)?.ended ?? []),
+        ];
         send(socket, {
           t: 'welcome',
           protocol: PROTOCOL_VERSION,
@@ -426,17 +462,43 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
           for (const own of threads.values()) own.delete(message.thread);
           add(threads, tab.tab, message.thread);
         }
-        codex.startTurn(
-          {
-            key,
-            text: message.text,
-            context: message.context,
-            thread: message.thread,
-            instructions: message.instructions,
-            images: message.images,
-          },
-          sinkFor(tab.tab, message.id),
-        );
+        const begin = () => {
+          if (message.thread) conversationOf.set(key, message.thread);
+          codex.startTurn(
+            {
+              key,
+              text: message.text,
+              context: message.context,
+              thread: message.thread,
+              instructions: message.instructions,
+              images: message.images,
+            },
+            sinkFor(tab.tab, message.id),
+          );
+        };
+        // The conversation still runs a request no page follows: this tab's own (stopped while the
+        // bridge could not hear it) or one of a tab that is away (the page before a reload).
+        // It is stopped, and this request starts once it has ended.
+        const before = message.thread ? runningIn(message.thread) : undefined;
+        if (
+          before &&
+          before !== key &&
+          codex.running(before) &&
+          (tabOf(before) === tab.tab || !connected(tabOf(before)))
+        ) {
+          waiting.set(key, begin);
+          afterEnd.set(before, [
+            ...(afterEnd.get(before) ?? []),
+            () => {
+              const start = waiting.get(key);
+              waiting.delete(key);
+              start?.();
+            },
+          ]);
+          codex.stopTurn(before, 'A new request in this conversation took over.');
+          return;
+        }
+        begin();
         return;
       }
       case 'llm.conversation': {
@@ -462,9 +524,15 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
           sinkFor(tab.tab, message.id),
         );
         return;
-      case 'llm.stop':
+      case 'llm.stop': {
+        // A request still waiting for the one before it in its conversation ends without starting.
+        if (waiting.delete(keyOf(tab.tab, message.id))) {
+          sinkFor(tab.tab, message.id).event({ kind: 'done', status: 'interrupted', ms: 0 });
+          return;
+        }
         codex?.stopTurn(keyOf(tab.tab, message.id));
         return;
+      }
       case 'llm.answer': {
         const prefix = keyOf(tab.tab, '');
         if (!codex?.answer(message.question, message.answers, key => key.startsWith(prefix)))
