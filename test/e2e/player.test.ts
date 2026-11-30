@@ -7,8 +7,9 @@
 // the work as it was when the export started: the build's document is the
 // record's without the text files, which only the record keeps. The build plays
 // the whole sound, whatever the editor has soloed. The sound comes back after the
-// browser or device suspends it, and after the audio device closes. Needs den-kit's
-// player build (vp run build makes dist/player/).
+// browser or device suspends it, and after the audio device closes; a build missing
+// one of its files says so instead of offering to play. Needs den-kit's player build
+// (vp run build makes dist/player/).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -479,6 +480,25 @@ describe('the player page', () => {
     await player.keyboard.down('a');
     assert.ok((await peak(player)) > 0.001, 'a note sounds');
     await player.keyboard.up('a');
+    await player.close();
+  });
+
+  it('says a build missing one of its files cannot be played, and what to do, instead of offering to play', async () => {
+    const site = await serve(new Map([...build].filter(([p]) => p !== 'processor.wasm')), ISOLATED);
+    const player = await h.browser.newPage();
+    await player.goto(`${site}/index.html`);
+    await player.waitForFunction(
+      () =>
+        document.querySelector('[data-testid=player]')?.getAttribute('data-state') !== 'loading',
+      null,
+      { timeout: 30000 },
+    );
+    assert.equal(await player.getAttribute('[data-testid=player]', 'data-state'), 'failed');
+    assert.equal(
+      await player.textContent('[data-testid=player-message]'),
+      'This build cannot be played: the server did not send processor.wasm. Put the whole build folder on the server, then reload this page.',
+    );
+    assert.equal(await player.locator('[data-testid=player-start]').count(), 0);
     await player.close();
   });
 });

@@ -71,15 +71,25 @@ const assetUrls = computed(() =>
 const analyser = (probe: number) =>
   probe >= 0 ? (engine.probeAnalysers[probe] ?? null) : engine.outAnalyser;
 
+/** One of the build's own files, or why the build cannot be played without it. */
+async function buildFile(path: string): Promise<Response> {
+  const r = await fetch(path);
+  if (!r.ok)
+    throw new Error(
+      `the server did not send ${path}. Put the whole build folder on the server, then reload this page.`,
+    );
+  return r;
+}
+
 onMounted(async () => {
   try {
-    const manifest = readPlayableManifest(await (await fetch(PLAYABLE_MANIFEST)).json());
+    const manifest = readPlayableManifest(await (await buildFile(PLAYABLE_MANIFEST)).json());
     if ('error' in manifest) throw new Error(manifest.error);
     const read = parseDocument(manifest.document, catalog);
     if (!read.ok) throw new Error(read.error);
     const [moduleSource, wasm] = await Promise.all([
-      fetch(PROCESSOR_MODULE).then(r => r.text()),
-      fetch(PROCESSOR_WASM).then(r => r.arrayBuffer()),
+      buildFile(PROCESSOR_MODULE).then(r => r.text()),
+      buildFile(PROCESSOR_WASM).then(r => r.arrayBuffer()),
     ]);
     artifact = {
       hash: manifest.processor.hash,
