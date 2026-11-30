@@ -243,9 +243,9 @@ describe('making usage records', () => {
     };
     const usage = new Usage(slow, null, h.options);
     usage.allow(true);
-    const flushed: string[] = [];
-    usage.onFlush(why => {
-      flushed.push(why);
+    let flushed = 0;
+    usage.onFlush(() => {
+      flushed++;
       usage.event('view.show', { view: 'code' });
     });
     vi.advanceTimersByTime(90_000);
@@ -256,7 +256,7 @@ describe('making usage records', () => {
     take();
     await vi.advanceTimersByTimeAsync(0);
     expect(stopped).toBe(false); // the record before it was not taken yet
-    expect(flushed).toEqual(['stop']);
+    expect(flushed).toBe(1);
     expect(h.records().map(r => [r.name, r.props])).toEqual([
       ['view.show', { view: 'code' }],
       ['app.stop', { open_ms: 90_000 }],
@@ -705,6 +705,51 @@ describe('what a session records', () => {
       },
       { name: 'app.stop', props: { open_ms: 135_000 } },
     ]);
+    expect(usage.refused).toBe(0);
+  });
+
+  it('ends the minute when another work opens in place of the open one', () => {
+    vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true });
+    const { k, h, usage, next } = recording();
+    next();
+    const first = h.records().at(-1)!.work;
+    usage.tally('inputs');
+    vi.advanceTimersByTime(20_000);
+    k.loadStarter('pad');
+    const started = h.records().at(-1)!.work;
+    usage.tally('notes');
+    vi.advanceTimersByTime(10_000);
+    k.undo();
+    expect(
+      h
+        .records()
+        .slice(-4)
+        .map(r => [r.name, r.at, r.ms, r.props, r.work]),
+    ).toEqual([
+      [
+        'app.active',
+        T0,
+        20_000,
+        { front_ms: 20_000, inputs: 1, notes: 0, sound_ms: 0, part_moves: 0 },
+        first,
+      ],
+      [
+        'work.start',
+        '2026-12-01T10:00:20.000Z',
+        undefined,
+        { how: 'sound', sound: 'pad' },
+        started,
+      ],
+      [
+        'app.active',
+        '2026-12-01T10:00:20.000Z',
+        10_000,
+        { front_ms: 10_000, inputs: 0, notes: 1, sound_ms: 0, part_moves: 0 },
+        started,
+      ],
+      ['undo', '2026-12-01T10:00:30.000Z', undefined, { by: 'person', start: true }, first],
+    ]);
+    expect(started).not.toBe(first);
     expect(usage.refused).toBe(0);
   });
 

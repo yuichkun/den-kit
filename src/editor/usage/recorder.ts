@@ -68,7 +68,7 @@ export class Usage {
   /** The work before and after each start of another work, by the step of the history that made it. */
   private swaps = new Map<string, { before: string | null; after: string }>();
   private tallies = noTallies();
-  private flushers: Array<(why: 'work' | 'stop') => void> = [];
+  private flushers: Array<() => void> = [];
   private handing = new Set<Promise<void>>();
   private stopped = false;
 
@@ -218,7 +218,7 @@ export class Usage {
   /** The person started another work in place of the open one, as the step `tx` of the history. */
   workReplaced(tx: string) {
     if (!this.on.value) return;
-    this.flush('work');
+    this.flush();
     const after = this.uuid();
     this.swaps.set(tx, { before: this.work, after });
     this.keepWork(after);
@@ -226,6 +226,7 @@ export class Usage {
   /** Undo or redo of such a step: the work that is open again. */
   workRestored(kind: 'undo' | 'redo', tx: string) {
     if (!this.on.value) return;
+    this.flush();
     const swap = this.swaps.get(tx);
     this.keepWork((swap && (kind === 'undo' ? swap.before : swap.after)) ?? this.uuid());
   }
@@ -247,8 +248,8 @@ export class Usage {
     );
   }
 
-  /** Called before a work gives way to another and before den-kit stops: what waits to be recorded goes out. */
-  onFlush(flusher: (why: 'work' | 'stop') => void) {
+  /** Called before the open work changes and before den-kit stops: what waits to be recorded goes out. */
+  onFlush(flusher: () => void) {
     this.flushers.push(flusher);
   }
 
@@ -256,7 +257,7 @@ export class Usage {
   async stop() {
     if (this.stopped) return;
     if (this.on.value) {
-      this.flush('stop');
+      this.flush();
       this.event('app.stop', { open_ms: this.openMs() });
     }
     this.stopped = true;
@@ -266,10 +267,10 @@ export class Usage {
     ]);
   }
 
-  private flush(why: 'work' | 'stop') {
+  private flush() {
     for (const flusher of this.flushers) {
       try {
-        flusher(why);
+        flusher();
       } catch {
         /* what it held is not recorded */
       }

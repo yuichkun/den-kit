@@ -322,9 +322,15 @@ describe('desktop interface', () => {
       assert.equal(typeof ended!.record.ms, 'number');
       assert.equal(ended!.record.props.ok, true);
       assert.equal(ended!.record.work, started!.record.work);
-      // The minute's sums: the note played, the sound that came out, the clicks.
-      const [active] = named('app.active');
-      assert.equal(named('app.active').length, 1);
+      // The click that started the work ends the minute of the work before it. The next minute's
+      // sums: the note played, the sound that came out, the clicks.
+      const [before, active] = named('app.active');
+      assert.equal(named('app.active').length, 2);
+      assert.deepEqual(
+        [before!.record.work, before!.record.props.inputs, before!.record.props.notes],
+        [all[0]!.record.work, 1, 0],
+      );
+      assert.equal(active!.record.work, started!.record.work);
       assert.equal(active!.record.props.notes, 1);
       assert.ok((active!.record.props.sound_ms as number) > 0, JSON.stringify(active));
       assert.ok((active!.record.props.inputs as number) >= 2, JSON.stringify(active));

@@ -2,11 +2,13 @@
 // that outlasts den-kit, what of a launch may go while it runs and once it is over, and the
 // oldest let go of when too many wait.
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -149,6 +151,46 @@ describe('the usage records that wait', () => {
     expect(store.next(10)).toMatchObject({ run: RUN, records: [{ seq: 2 }] });
     // A file whose first line names another launch, and one of another version, are removed.
     expect(readdirSync(directory).toSorted()).toEqual([`${RUN}.ndjson`, 'notes.txt']);
+  });
+
+  it('goes on when the data folder does not let go of a file', () => {
+    const directory = folder();
+    open(directory).add(RUN, record(0));
+    // A folder with something in it, where a launch's file would be, is not removed.
+    const stuck = (run: string) => {
+      const path = join(directory, `${run}.ndjson`);
+      rmSync(path, { force: true });
+      mkdirSync(path);
+      writeFileSync(join(path, 'inside'), '');
+    };
+    stuck(NEXT);
+    const store = open(directory);
+    expect(seqs(store)).toEqual([0]);
+    // The file of the launch before becomes one too before its records are let go of.
+    stuck(RUN);
+    store.gone(RUN, store.next(10)!.records);
+    expect(store.waiting).toBe(0);
+    expect(store.next(10)).toBeNull();
+    const third = '9d2c4e6f-1a3b-4c5d-8e7f-0a1b2c3d4e5f';
+    store.add(third, record(0));
+    store.clear();
+    expect(store.waiting).toBe(0);
+    expect(readdirSync(directory).toSorted()).toEqual([`${RUN}.ndjson`, `${NEXT}.ndjson`]);
+  });
+
+  it('does not send again what was sent when the data folder keeps its file', () => {
+    const directory = folder();
+    open(directory).add(RUN, record(0));
+    const store = open(directory);
+    // Its files can be written to but not removed, unless den-kit runs as root.
+    chmodSync(directory, 0o500);
+    try {
+      store.gone(RUN, store.next(10)!.records);
+    } finally {
+      chmodSync(directory, 0o700);
+    }
+    expect(open(directory).waiting).toBe(0);
+    expect(readdirSync(directory)).toEqual([]);
   });
 
   it('lets go of the oldest records when too many wait, and says how many', () => {

@@ -332,9 +332,8 @@ export function watchUsage(
     if (now - minute.clock >= ACTIVE_MS) endMinute();
   }, everyMs);
   stops.push(() => clearInterval(listen));
-  usage.onFlush(why => {
-    if (why === 'stop') endMinute();
-  });
+  // Each minute is of one work.
+  usage.onFlush(endMinute);
 
   // ---- recording begins (at launch, or when the person allows usage data) ------------------
   stops.push(

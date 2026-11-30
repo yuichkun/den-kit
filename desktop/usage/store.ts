@@ -8,8 +8,8 @@
 // A file found when den-kit starts is of a launch that is over: all it holds may go, also what
 // began and never ended, and the file is removed once nothing in it waits. The records of the
 // launch that runs are in memory too, so a data folder that refuses a write loses nothing
-// while den-kit runs. At most MAX_STORED_RECORDS wait; past that the oldest are let go of and
-// counted.
+// while den-kit runs, and one that refuses to remove a file only keeps it. At most
+// MAX_STORED_RECORDS wait; past that the oldest are let go of and counted.
 import {
   appendFileSync,
   mkdirSync,
@@ -79,6 +79,16 @@ function parse(line: string | undefined): unknown {
     return JSON.parse(line ?? '');
   } catch {
     return null; // a line den-kit was stopped in the middle of
+  }
+}
+
+/** Remove a file; false when the data folder does not let go of it. */
+function remove(file: string): boolean {
+  try {
+    rmSync(file, { force: true });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -203,12 +213,13 @@ export class UsageStore {
   clear() {
     this.runs.clear();
     this.count = 0;
+    let names: string[];
     try {
-      for (const name of readdirSync(this.directory))
-        if (OURS.test(name)) rmSync(join(this.directory, name), { force: true });
+      names = readdirSync(this.directory);
     } catch {
-      /* there is no folder, so there are no files */
+      return; // there is no folder, so there are no files
     }
+    for (const name of names) if (OURS.test(name)) remove(join(this.directory, name));
   }
 
   private file(run: string) {
@@ -228,7 +239,7 @@ export class UsageStore {
       const id = FILE.exec(name)?.[1];
       const run = id && UUID.test(id) ? readRun(join(this.directory, name), id) : null;
       if (run?.held.size) runs.push(run);
-      else rmSync(join(this.directory, name), { force: true });
+      else remove(join(this.directory, name));
     }
     runs.sort((a, b) => (began(a) < began(b) ? -1 : began(a) > began(b) ? 1 : 0));
     for (const run of runs) {
@@ -263,8 +274,8 @@ export class UsageStore {
     this.count -= seqs.length;
     if (run.over && !run.held.size) {
       this.runs.delete(run.id);
-      rmSync(this.file(run.id), { force: true });
-      return;
+      // A file that stays says that nothing in it waits.
+      if (remove(this.file(run.id))) return;
     }
     this.append(run, { gone: seqs });
     if (run.lines >= COMPACT_LINES && run.lines > 4 * (run.held.size + 1)) this.compact(run);
