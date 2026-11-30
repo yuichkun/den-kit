@@ -292,6 +292,60 @@ describe('widgets under the mouse', () => {
   });
 });
 
+describe('widgets under the fingers', () => {
+  it('a key or a button held by one finger stays held while another finger turns a knob', async () => {
+    const context = await h.browser.newContext({
+      hasTouch: true,
+      viewport: { width: 800, height: 600 },
+    });
+    const page = await context.newPage();
+    // The ready-made controls on a page of their own, as a touch screen shows them.
+    await page.route(`${h.url}touch.html`, route =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><body style="margin:0">
+          <dk-knob id="k" min="0" max="1" value="0.5" label="K" style="position:absolute;left:600px;top:100px;width:84px;height:96px"></dk-knob>
+          <dk-toggle id="b" momentary label="Push" style="position:absolute;left:100px;top:100px;width:88px;height:88px"></dk-toggle>
+          <dk-keyboard id="kb" style="position:absolute;left:50px;top:350px;width:500px;height:120px;display:block"></dk-keyboard>
+          <script type="module">
+            import { defineWidgets } from '/src/screen/widgets/widgets.ts';
+            defineWidgets();
+            window.__notes = [];
+            document.querySelector('#kb').addEventListener('note', e => window.__notes.push(e.detail.on));
+            window.__ready = true;
+          </script></body>`,
+      }),
+    );
+    await page.goto(`${h.url}touch.html`);
+    await page.waitForFunction(() => (window as any).__ready === true);
+    const fingers = await context.newCDPSession(page);
+    type Finger = { x: number; y: number; id: number };
+    const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: Finger[]) => {
+      await fingers.send('Input.dispatchTouchEvent', { type, touchPoints });
+      await page.waitForTimeout(60);
+    };
+    const knob = { x: 642, y: 130, id: 2 };
+    for (const first of [
+      { x: 70, y: 450, id: 1 }, // a key of the keyboard
+      { x: 144, y: 144, id: 1 }, // the button
+    ]) {
+      const value = await page.locator('#k').getAttribute('value');
+      await touch('touchStart', [first]);
+      await touch('touchStart', [first, knob]);
+      await touch('touchMove', [first, { ...knob, y: 100 }]);
+      const held = await page.evaluate(() => ({
+        notes: (window as any).__notes.slice(),
+        button: document.querySelector('#b')!.getAttribute('value'),
+      }));
+      await touch('touchEnd', []);
+      assert.notEqual(await page.locator('#k').getAttribute('value'), value, 'the knob turns');
+      if (first.y === 450) assert.deepEqual(held.notes, [true], 'the key still sounds');
+      else assert.equal(held.button, 'true', 'the button is still on');
+    }
+    await context.close();
+  });
+});
+
 describe('the start screen', () => {
   it('opens on the first launch only; arrows and Enter start a work (and the sound); ⌥⌘N brings it back; Esc keeps the patch', async () => {
     const { page, errors } = await openKit(h, { startScreen: true, start: false });
