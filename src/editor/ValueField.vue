@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Compact drag-to-change value for an unconnected input (an AudioParam).
 // Horizontal drag changes it (shift = fine), double-click to type (Enter or
-// leaving the field sets it, Esc cancels).
+// leaving the field sets it; Esc or an empty field leaves it as it was).
 import { computed, ref } from 'vue';
 import type { PortDef } from '../work/catalog.ts';
 import { useSession } from './context.ts';
@@ -73,6 +73,7 @@ function startEdit() {
 function finish() {
   if (!editing.value) return; // Esc cancelled: the blur that follows keeps the value
   editing.value = false;
+  if (!text.value.trim()) return; // nothing typed: the value stays (Number('') is 0)
   const v = Number(text.value);
   if (Number.isFinite(v)) set(v);
 }

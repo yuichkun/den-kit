@@ -325,7 +325,7 @@ describe('patch editor', () => {
     await page.close();
   });
 
-  it('a value typed in the inspector is set by Enter and left as it was by Esc', async () => {
+  it('a value typed in the inspector is set by Enter; Esc or an empty field leaves it as it was', async () => {
     const { page, errors } = await fresh();
     await kit(page, k => k.select(['fenv1']));
     const field = '[data-testid=inspector] .value-field[title^="attack:"]';
@@ -339,6 +339,11 @@ describe('patch editor', () => {
     assert.equal(await attack(), before);
     await page.dblclick(field);
     await page.fill(input, '0.2');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(input, { state: 'detached' });
+    assert.equal(await attack(), 0.2);
+    await page.dblclick(field);
+    await page.fill(input, '');
     await page.keyboard.press('Enter');
     await page.waitForSelector(input, { state: 'detached' });
     assert.equal(await attack(), 0.2);
