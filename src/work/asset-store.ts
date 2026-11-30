@@ -34,14 +34,19 @@ async function imageSize(blob: Blob, mime: string): Promise<{ width?: number; he
   }
 }
 
-/** A file name the work can keep: plain characters, its extension kept. */
+/** A file name the work can keep: plain characters, its extension kept ("file" when no other character is plain). */
 export function assetName(name: string): string {
-  const clean = name
-    .trim()
+  const trimmed = name.trim();
+  const dot = trimmed.lastIndexOf('.');
+  // The extension says what the file is (typeOfPath), so it is kept apart from the rest of the name.
+  const ext = dot > 0 && /^\.[A-Za-z0-9]{1,10}$/.test(trimmed.slice(dot)) ? trimmed.slice(dot) : '';
+  const stem = (ext ? trimmed.slice(0, dot) : trimmed)
     .replace(/[^A-Za-z0-9_.@+ -]/g, '-')
-    .replace(/^[.\s-]+/, '')
-    .slice(-80);
-  return clean || 'file';
+    .slice(-(80 - ext.length))
+    // Where a name may start and end (checkPath).
+    .replace(/^[^A-Za-z0-9_@]+/, '')
+    .replace(/[\s.+-]+$/, '');
+  return `${stem || 'file'}${ext}`;
 }
 
 /** `assets/<name>`, numbered when that path is taken. */
