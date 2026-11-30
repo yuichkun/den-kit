@@ -4,13 +4,9 @@ import { fromPosition, toPosition, type Range } from '../behaviors/range.ts';
 
 const digits = (v: number) => {
   const a = Math.abs(v);
-  return a === 0
-    ? '0'
-    : a >= 100
-      ? v.toFixed(0)
-      : a >= 10
-        ? v.toFixed(1)
-        : v.toFixed(a >= 1 ? 2 : 3);
+  const text = a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(a >= 1 ? 2 : 3);
+  // What rounds to zero reads 0, without a sign (a drag can stop a hair below it).
+  return Number(text) === 0 ? '0' : text;
 };
 export function formatValue(value: number, unit: string) {
   const abs = Math.abs(value);

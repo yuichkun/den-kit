@@ -21,6 +21,11 @@ describe('formatValue', () => {
     expect(formatValue(14, 'st')).toBe('14.0 st');
     expect(formatValue(12000, '')).toBe('12.0k');
   });
+  it('reads a value a hair off zero, where a drag to the middle of -1..1 stops, as 0', () => {
+    expect(formatValue(-8.9e-16, '')).toBe('0');
+    expect(formatValue(8.9e-16, '')).toBe('0');
+    expect(formatValue(-1e-9, 's')).toBe('0 ms');
+  });
   it('maps values onto 0..1 and back (log ranges too)', () => {
     expect(toUnit(1000, 100, 10000, true)).toBeCloseTo(0.5);
     expect(fromUnit(0.5, 100, 10000, true)).toBeCloseTo(1000);
