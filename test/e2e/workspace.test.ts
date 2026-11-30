@@ -372,6 +372,10 @@ describe('the start screen', () => {
     await page.keyboard.press('Control+Alt+KeyN');
     await page.locator('[data-work]').first().hover();
     assert.equal(await active(page), 'input[start-describe]');
+    const describeMax = await page.$eval(
+      '[data-testid=start-describe]',
+      e => (e as HTMLInputElement).maxLength,
+    );
     const requestsBefore = h.codex!.sent('turn/start').length;
     await page.keyboard.type('build a bass');
     await page.keyboard.press('Enter');
@@ -385,6 +389,12 @@ describe('the start screen', () => {
       ),
     );
     assert.ok(await page.isVisible('[data-testid=ai-dock]'));
+    // Both prompt fields hold no more than a request carries: nothing is cut unseen.
+    assert.ok(describeMax > 0);
+    assert.equal(
+      describeMax,
+      await page.$eval('[data-testid=ai-input]', e => (e as HTMLTextAreaElement).maxLength),
+    );
     // A later launch with a saved patch does not show it.
     await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
     await kit(page, k => k.saveNow());

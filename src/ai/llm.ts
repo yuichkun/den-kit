@@ -35,7 +35,7 @@ import {
 } from '../sound/compile/compile-client.ts';
 import { RenderClient, type RenderWorkerLike } from '../sound/compile/render-client.ts';
 import type { AI, LlmInbound } from '../host/ai.ts';
-import type { AgentLane, AiRequests, Outcome } from './requests.ts';
+import { MAX_REQUEST, type AgentLane, type AiRequests, type Outcome } from './requests.ts';
 import { developerInstructions } from './llm-spec.ts';
 import { LlmWorkspace, type WorkspaceDeps } from './llm-workspace.ts';
 import { handEdits } from './plugin-tools.ts';
@@ -279,7 +279,7 @@ export class LlmController {
   ): Outcome {
     const line: Outcome = {
       id: randomId('rq'),
-      text: text.trim().slice(0, 600),
+      text: text.trim().slice(0, MAX_REQUEST),
       via: options.via,
       status: 'thinking',
       route: 'llm',

@@ -19,6 +19,9 @@ export type OutcomeStatus =
   | 'merged';
 export type RouteKind = 'llm' | 'none';
 
+/** The most characters a request carries; the prompt fields hold no more, so nothing is cut unseen. */
+export const MAX_REQUEST = 600;
+
 export interface AgentLane {
   id: string;
   name: string;
@@ -170,7 +173,7 @@ export class AiRequests {
     raw: string,
     options: { via?: 'typed' | 'voice'; attached?: Attachment[]; sketch?: SentSketch } = {},
   ): Outcome {
-    const text = raw.trim().slice(0, 600);
+    const text = raw.trim().slice(0, MAX_REQUEST);
     if (text && this.session.llm) return this.session.llm.run(text, options);
     const line: Outcome = {
       id: randomId('rq'),

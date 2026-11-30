@@ -15,6 +15,7 @@ import { pluginSpec } from '../screen/build.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import { WORKS, type Work } from '../screen/showcase/index.ts';
 import { useSession } from './context.ts';
+import { MAX_REQUEST } from '../ai/requests.ts';
 
 const emit = defineEmits<{ (e: 'close', asked: boolean): void; (e: 'settings'): void }>();
 const session = useSession();
@@ -206,6 +207,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
         :class="{ current: section === 'describe' }"
         type="text"
         data-testid="start-describe"
+        :maxlength="MAX_REQUEST"
         placeholder="Describe it — e.g. “a warm acid bass”, “make a bass” — and press Enter"
         autocomplete="off"
         spellcheck="false"

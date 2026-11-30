@@ -421,7 +421,10 @@ describe('while it works', () => {
     expect(t.last('llm.steer')).toMatchObject({ id: add.id, target: o.id });
     session.replace({ ...starter('bass', catalog), id: randomId('patch') }, 'Open', false);
     expect(t.last('llm.stop')).toEqual({ t: 'llm.stop', id: o.id });
-    t.done(add.id, 'failed', { message: 'That request has already finished.', code: 'not-steerable' });
+    t.done(add.id, 'failed', {
+      message: 'That request has already finished.',
+      code: 'not-steerable',
+    });
     t.done(o.id, 'interrupted');
     expect(requests.history.value).toEqual([]);
     expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id]);
@@ -444,7 +447,10 @@ describe('while it works', () => {
     expect(t.last('llm.steer')).toMatchObject({ id: add.id, target: o.id });
     llm.stop();
     // The bridge fails an addition the turn never took in, then ends the turn (bridge/codex/client.ts).
-    t.done(add.id, 'failed', { message: 'That request has already finished.', code: 'not-steerable' });
+    t.done(add.id, 'failed', {
+      message: 'That request has already finished.',
+      code: 'not-steerable',
+    });
     t.done(o.id, 'interrupted');
     expect(line(o.id).status).toBe('stopped');
     expect(line(add.id)).toMatchObject({
@@ -462,7 +468,10 @@ describe('while it works', () => {
     llm.stop();
     expect(line(more.id)).toMatchObject({ status: 'stopped', live: false });
     t.online = true;
-    t.done(more.id, 'failed', { message: 'That request has already finished.', code: 'not-steerable' });
+    t.done(more.id, 'failed', {
+      message: 'That request has already finished.',
+      code: 'not-steerable',
+    });
     expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id, p.id]);
   });
 
