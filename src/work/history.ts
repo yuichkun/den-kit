@@ -1,8 +1,9 @@
 // Undo and redo over author-attributed transactions, and the one way to change a
 // work: commit(). A step of the history can hold many operations. A drag is one
-// step: consecutive transactions with the same gesture id merge. An AI request
-// is one step, its sub-agents included: its transactions share a group and
-// merge into one entry, which moves to the top as the request goes on, so an
+// step: consecutive transactions with the same gesture id merge, also when an AI
+// request's step landed in between (the drag's step then moves to the top). An
+// AI request is one step, its sub-agents included: its transactions share a group
+// and merge into one entry, which moves to the top as the request goes on, so an
 // edit the person makes meanwhile stays a step of its own below it. Undo
 // restores exactly the state each operation replaced, except where someone
 // else changed the same thing later: that later change is kept and reported.
@@ -123,10 +124,15 @@ export class History {
         return;
       }
     }
-    const last = this.undoStack.at(-1);
+    // The drag's step so far: the top one, or one with only other authors' requests above it.
+    const at = tx.gesture
+      ? this.undoStack.findLastIndex(
+          t => t.gesture === tx.gesture || !t.group || sameAuthor(t.author, tx.author),
+        )
+      : -1;
+    const last = at >= 0 ? this.undoStack[at] : undefined;
     if (
       last &&
-      tx.gesture &&
       last.gesture === tx.gesture &&
       sameAuthor(last.author, tx.author) &&
       tx.at - last.at <= this.mergeWindowMs &&
@@ -138,6 +144,10 @@ export class History {
       last.stamps = merged.stamps;
       last.at = tx.at;
       last.merged = [...txIds(last), tx.id];
+      if (at !== this.undoStack.length - 1) {
+        this.undoStack.splice(at, 1);
+        this.undoStack.push(last);
+      }
       return;
     }
     this.undoStack.push({ ...tx, ops: [...tx.ops], stamps });

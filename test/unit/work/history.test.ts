@@ -84,6 +84,34 @@ describe('undo steps', () => {
     expect(w.state.history.size).toBe(0);
   });
 
+  it('a drag stays one step when an AI request lands an edit in the middle of it', () => {
+    const w = work();
+    const start = value(w.state.doc, 'filter1', 'cutoff');
+    w.edit([{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 300 }], PERSON, {
+      gesture: 'drag-1',
+    });
+    w.edit([{ op: 'setValue', node: 'filter1', port: 'resonance', value: 3 }], lead, {
+      group: 'rq1',
+    });
+    w.edit([{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 600 }], PERSON, {
+      gesture: 'drag-1',
+    });
+    expect(w.state.history.entries().map(t => t.group ?? t.gesture)).toEqual(['rq1', 'drag-1']);
+    // One undo takes the whole drag back; the request's edit stays a step of its own.
+    w.undo();
+    expect(value(w.state.doc, 'filter1', 'cutoff')).toBe(start);
+    expect(value(w.state.doc, 'filter1', 'resonance')).toBe(3);
+    // Another edit by the person in between ends the drag's step.
+    w.edit([{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 300 }], PERSON, {
+      gesture: 'drag-2',
+    });
+    w.edit([{ op: 'setValue', node: 'osc1', port: 'frequency', value: 110 }], PERSON);
+    w.edit([{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 600 }], PERSON, {
+      gesture: 'drag-2',
+    });
+    expect(w.state.history.size).toBe(4);
+  });
+
   it('an AI request is one step, its sub-agents included, even when the person edits in between', () => {
     const w = work();
     const before = structuredClone(w.state.doc);
