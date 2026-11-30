@@ -1007,7 +1007,7 @@ export class LlmController {
 
   private finish(turn: Turn, done: Extract<LlmEvent, { kind: 'done' }>) {
     if (this.turn !== turn) return;
-    if (turn.stopping) for (const line of [...this.steering.values()]) this.notAdded(line);
+    if (turn.stopping) for (const line of this.steering.values()) this.notAdded(line);
     // Sub-agents end with the request.
     for (const agent of turn.agents.values())
       if (agent.status === 'working')
