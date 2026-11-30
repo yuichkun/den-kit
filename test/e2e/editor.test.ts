@@ -325,6 +325,27 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('a value typed in the inspector is set by Enter and left as it was by Esc', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => k.select(['fenv1']));
+    const field = '[data-testid=inspector] .value-field[title^="attack:"]';
+    const input = '[data-testid=inspector] .value-input';
+    const attack = () => kit(page, k => k.doc.value.nodes.fenv1.values.attack);
+    const before = await attack();
+    await page.dblclick(field);
+    await page.fill(input, '0.123');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(input, { state: 'detached' });
+    assert.equal(await attack(), before);
+    await page.dblclick(field);
+    await page.fill(input, '0.2');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(input, { state: 'detached' });
+    assert.equal(await attack(), 0.2);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('exposes an input to the plugin and plays it from there; theme and layout edits are undoable', async () => {
     const { page } = await fresh();
     await page.locator('.vue-flow__node[data-id="cut1"] header').click();
