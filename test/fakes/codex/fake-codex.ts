@@ -25,6 +25,8 @@
 //   FAKE_CODEX_LATE_INTERRUPT_MS  reply delay for interrupting a finished turn (real: ~9.5 s)
 //   FAKE_CODEX_LOGIN      success | completed-only | completed-before-save | updated-first | file-first | silent | early-completion | failure | crash | hang-start
 //   FAKE_CODEX_CONFIRM    hang | error | delay: account confirmation after OAuth succeeds
+//   FAKE_CODEX_REFRESH    error: account/read with refreshToken fails (an assumption: how the real
+//                         server answers a refresh it cannot do was not observed)
 //   FAKE_CODEX_ITEMS      refuse: thread/items/list fails (a saved conversation cannot be read back)
 import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -1304,6 +1306,10 @@ async function handle(message: Record<string, unknown>) {
       }
       if (login && !chatGPTLoginCompleted && env.FAKE_CODEX_PRELOGIN_READ_FAILURE === 'late') {
         setTimeout(() => refuse(id, 'Delayed pre-completion read failure'), 200);
+        return;
+      }
+      if (params.refreshToken === true && env.FAKE_CODEX_REFRESH === 'error') {
+        refuse(id, 'Failed to refresh the access token');
         return;
       }
       const account =
