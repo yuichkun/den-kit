@@ -569,7 +569,9 @@ describe('reading a project file counts as reading it', () => {
     const run = (id: string) => t.call(o.id, id, 'kit_bash', { command: 'rm loop' }, 4000);
     expect(await run('b1')).toMatchObject({
       success: false,
-      text: expect.stringContaining('file assets/loop.wav was changed by the person'),
+      text: expect.stringMatching(
+        /file assets\/loop\.wav was changed by the person[\s\S]*an asset counts as read once you read the work again \(kit_get_plugin/,
+      ),
     });
     expect(assetsOf(session.doc.value.files)[asset.id]).toBeDefined();
     // kit_get_plugin lists the assets: after it, the command lands.

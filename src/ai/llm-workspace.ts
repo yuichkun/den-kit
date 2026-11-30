@@ -773,7 +773,7 @@ export class LlmWorkspace {
       const list = paths.map(p => `${p} (${changes[p]})`);
       if (refused)
         lines.push(
-          `The project changed (${list.slice(0, 10).join(', ')}) but could not be kept in the work: ${refused} The project has the work's version of them again: kit_read_file shows a file as the work has it now, and reading it counts as reading that file of the work.`,
+          `The project changed (${list.slice(0, 10).join(', ')}) but could not be kept in the work: ${refused} The project has the work's version of them again. Reading a text file with kit_read_file counts as reading that file of the work; an asset counts as read once you read the work again (kit_get_plugin lists the assets).`,
         );
       else if (moved) {
         this.landed++;
