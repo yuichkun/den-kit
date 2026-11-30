@@ -71,6 +71,8 @@ function apply() {
     { label: `Edit ${props.id} code` },
   );
   if (!r.ok) session.toast('warn', r.error.message);
+  // Apply turns itself off: the code keeps the keys.
+  else source.value?.focus();
 }
 function key(e: KeyboardEvent) {
   if (e.key === 'Tab') {

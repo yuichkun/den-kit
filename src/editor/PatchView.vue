@@ -28,7 +28,7 @@ import GridPalette from './GridPalette.vue';
 import { signalKind, typeGroup } from './grid-style.ts';
 import { theme } from './theme.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
-import { claimEnter, startScreenOpen } from './keys.ts';
+import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
 
@@ -217,8 +217,9 @@ function deleteSelection() {
   selectedEdges.value = [];
   session.select([]);
 }
-// Keys work wherever the focus is (except text fields), so going back from the
-// prompt (Esc) needs no click. Letters go by physical key (e.code).
+// Keys work wherever the focus is (except text fields, and while a code editor is open
+// over the view), so going back from the prompt (Esc) needs no click. Letters go by
+// physical key (e.code).
 const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
@@ -245,7 +246,7 @@ function nudge(dx: number, dy: number) {
   if (!r.ok) session.toast('warn', r.error.message);
 }
 function onKey(e: KeyboardEvent) {
-  if (e.defaultPrevented || typing(e) || palette.value) return;
+  if (e.defaultPrevented || typing(e) || palette.value || codeEditorOpen()) return;
   const mod = e.metaKey || e.ctrlKey;
   if ((e.key === 'Delete' || e.key === 'Backspace') && !mod) {
     deleteSelection();
@@ -361,6 +362,7 @@ function onEnter(e: KeyboardEvent): boolean {
     typing(e) ||
     palette.value ||
     startScreenOpen() ||
+    codeEditorOpen() ||
     session.selection.value.length !== 1
   )
     return false;

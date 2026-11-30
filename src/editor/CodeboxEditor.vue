@@ -19,6 +19,7 @@ const outputs = ref<PortSpec[]>(
   JSON.parse(JSON.stringify(node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }])),
 );
 const issues = computed(() => session.issues.value.filter(i => i.node === props.id));
+const source = ref<InstanceType<typeof CodeArea> | null>(null);
 const dirty = computed(
   () =>
     code.value !== (node.value?.code ?? '') ||
@@ -38,6 +39,8 @@ function apply() {
     { label: `Edit ${props.id} code` },
   );
   if (!r.ok) session.toast('warn', r.error.message);
+  // Apply turns itself off: the code keeps the keys.
+  else source.value?.focus();
 }
 function tab(e: KeyboardEvent) {
   if (e.key === 'Tab') {
@@ -68,6 +71,7 @@ const add = (list: PortSpec[], stem: string) => {
       </header>
       <div class="body">
         <CodeArea
+          ref="source"
           v-model="code"
           language="typescript"
           data-testid="codebox-source"

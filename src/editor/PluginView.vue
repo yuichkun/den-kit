@@ -37,7 +37,7 @@ import { partPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
 import { useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
-import { claimEnter, startScreenOpen } from './keys.ts';
+import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
 import { controlWriter } from './play.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
@@ -516,7 +516,7 @@ function onKey(e: KeyboardEvent) {
     void runCheck();
     return;
   }
-  if (e.defaultPrevented || typing(e) || editingText.value) return;
+  if (e.defaultPrevented || typing(e) || editingText.value || codeEditorOpen()) return;
   if (!props.edit) {
     if (mod && e.code === 'KeyA') e.preventDefault();
     return;
@@ -590,6 +590,7 @@ function onEnter(e: KeyboardEvent): boolean {
     editingText.value ||
     typing(e) ||
     startScreenOpen() ||
+    codeEditorOpen() ||
     selected.value.size !== 1
   )
     return false;

@@ -337,6 +337,39 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it("a canvas's code editor has the keys while open: after Apply they edit the code, and the plugin behind never takes them", async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await page.keyboard.press('Shift+Space');
+    await page.keyboard.type('canvas');
+    await page.waitForSelector('[data-testid=insert-menu] .item.current[data-insert=canvas]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-element=canvas1] canvas');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=canvas-editor]');
+    const rect = await kit(page, k => ({ ...k.doc.value.ui.elements.canvas1.rect }));
+    await page.keyboard.press('End');
+    await page.keyboard.type(' ');
+    await page.click('[data-testid=canvas-apply]');
+    const applied = await page.inputValue('[data-testid=canvas-source]');
+    assert.equal(await kit(page, k => k.doc.value.ui.elements.canvas1.code), applied);
+    await page.keyboard.press('Backspace'); // the space again
+    assert.ok(
+      await kit(page, k => !!k.doc.value.ui.elements.canvas1),
+      'Backspace deleted the canvas',
+    );
+    assert.equal((await page.inputValue('[data-testid=canvas-source]')).length, applied.length - 1);
+    // A click on the editor outside its fields: the arrows and Backspace still leave the canvas alone.
+    await page.click('[data-testid=canvas-editor] header b');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Backspace');
+    await page.waitForTimeout(200);
+    assert.deepEqual(await kit(page, k => k.doc.value.ui.elements.canvas1?.rect ?? null), rect);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('decorations never block the controls under them while playing; lamps follow their switch', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);

@@ -457,6 +457,33 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('codebox: the editor has the keys while open; after Apply they edit the code, and the patch behind never takes them', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => {
+      k.commit([
+        { op: 'addNode', node: { id: 'box1', type: 'kit.codebox', pos: { x: 0, y: 600 } } },
+      ]);
+      k.select(['box1']);
+    });
+    // Opened from the inspector, the focus stays on its button behind the editor.
+    await page.click('[data-testid=inspector] button:text-is("Edit code")');
+    await page.waitForSelector('[data-testid=codebox-editor]');
+    await page.keyboard.press('Backspace');
+    assert.ok(await kit(page, k => !!k.doc.value.nodes.box1), 'Backspace deleted the codebox');
+    const source = page.locator('[data-testid=codebox-source]');
+    await source.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' ');
+    await page.click('[data-testid=codebox-editor] button.primary');
+    const applied = await source.inputValue();
+    assert.equal(await kit(page, k => k.doc.value.nodes.box1?.code), applied);
+    await page.keyboard.press('Backspace'); // the space again
+    assert.equal((await source.inputValue()).length, applied.length - 1);
+    assert.ok(await kit(page, k => !!k.doc.value.nodes.box1), 'Backspace deleted the codebox');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('import refuses broken files with a reason; export → import round-trips; code view highlights the selection', async () => {
     const { page } = await fresh();
     const newer = writeZip([
