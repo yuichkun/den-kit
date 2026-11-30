@@ -1,7 +1,7 @@
 // startEditor, which a host calls with what it provides (src/host). It opens the
 // last work, or the start screen on the very first launch, mounts den-kit's
-// screens, counts den-kit's use as the person allowed it, and saves the record
-// before the host quits.
+// screens, records den-kit's use while the person allows usage data, and saves
+// the record before the host quits.
 import { createApp, h } from 'vue';
 import type { DataKind, Host } from '../host/index.ts';
 import { AiRequests } from '../ai/requests.ts';
@@ -14,7 +14,8 @@ import { kitFiles } from '../screen/kit-files.ts';
 import { CodeParts } from './code-parts.ts';
 import { hostRecords } from './records.ts';
 import { savedTheme, useTheme } from './theme.ts';
-import { countUsage, Usage } from './usage.ts';
+import { Usage, USAGE_WORK_KEY } from './usage/recorder.ts';
+import { watchUsage } from './usage/watch.ts';
 import { unasked } from './data-consent.ts';
 import './styles.ts';
 
@@ -42,7 +43,10 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   unsaved = () =>
     session.toast('warn', 'den-kit could not save your changes; export the work to keep it.');
   // Nothing saved yet (the very first launch): open on the start screen.
-  const firstRun = !session.restore('bass') && !options.noStart;
+  const restored = session.restore('bass');
+  const firstRun = !restored && !options.noStart;
+  // The ID usage records gave the last work is not this work's.
+  if (!restored) records.removeItem(USAGE_WORK_KEY);
   const opened = session.doc.value;
   void session.lock.claim(opened.id).then(ours => {
     if (!ours) session.refused.value = opened.name;
@@ -55,18 +59,20 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   }
   session.pod = new PodSession(session, host.workspace, kitFiles());
   session.codeParts = new CodeParts(session, session.pod, host);
-  // Kinds of data the person has not answered about are asked first; until then, nothing is counted.
+  // Kinds of data the person has not answered about are asked first; until then, nothing is recorded.
   let asking: DataKind[] = [];
   if (host.analytics) {
     const usage = (session.usage = new Usage(host.analytics, records));
     const choice = await host.analytics.choice().catch(() => null);
     if (choice) asking = unasked(host.analytics.kinds, choice);
+    watchUsage(session, usage, { first: !restored });
     if (choice && !asking.length) usage.allow(choice.usage === true);
-    countUsage(session, usage);
   }
   host.lifecycle?.beforeQuit(async () => {
     session.saveNow();
     try {
+      // The last usage records reach the host before it sends what it has.
+      await session.usage?.stop();
       await records.flush();
     } finally {
       await session.pod?.flush();

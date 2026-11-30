@@ -368,6 +368,7 @@ export class LlmController {
     this.turn = turn;
     this.busy.value = true;
     this.requests.upsert(turn.line);
+    this.requests.tell({ kind: 'started', request: turn.id, line: turn.line });
     this.send(turn, line);
     return turn.line;
   }
@@ -483,7 +484,9 @@ export class LlmController {
     if (!line) return;
     if (!this.ready) {
       this.session.releaseSent(line.id, true);
-      this.requests.upsert({ ...line, status: 'failed', live: false, message: this.reason() });
+      const failed: Outcome = { ...line, status: 'failed', live: false, message: this.reason() };
+      this.requests.upsert(failed);
+      this.requests.tell({ kind: 'refused', line: failed });
       this.next();
       return;
     }
@@ -553,7 +556,7 @@ export class LlmController {
       images: !!this.bridge.status.value?.codex.images,
       read: () => this.session.doc.value,
       myParts: () => this.session.myParts.value,
-      land: (intents, label, seen) => this.land(turn, agent, intents, label, seen),
+      land: (intents, label, seen, call) => this.land(turn, agent, intents, label, seen, call),
       compile: async (generated, doc) => {
         try {
           const artifact = await this.compilerFor(agent).compile(
@@ -638,6 +641,7 @@ export class LlmController {
     intents: Intent[],
     label: string,
     seen: number,
+    call?: string,
   ): { ok: true } | { ok: false; message: string } {
     if (this.turn !== turn || turn.stopping || agent.status !== 'working')
       return { ok: false, message: 'This request was stopped.' };
@@ -649,6 +653,7 @@ export class LlmController {
         kind: 'ai-llm',
         take: turn.id,
         trace: agent === turn.lead ? turn.id : `${turn.id}:${agent.id}`,
+        ...(call === undefined ? {} : { call }),
       },
       label: `AI: ${label}`,
       group: turn.id,
@@ -818,6 +823,7 @@ export class LlmController {
         live: false,
         message: '→ added to the running request',
       });
+      this.requests.tell({ kind: 'added', request: this.turn?.id ?? null, line });
       if (this.turn) this.step(this.turn, this.turn.lead, `you added: “${line.text.slice(0, 60)}”`);
     } else if (event.kind === 'done') this.later(line);
   }
@@ -825,7 +831,7 @@ export class LlmController {
   private async toolCall(turn: Turn, agent: Agent, callId: string, tool: string, args: unknown) {
     let pending = agent.calls.get(callId);
     if (!pending) {
-      pending = this.runTool(turn, agent, tool, args);
+      pending = this.runTool(turn, agent, callId, tool, args);
       agent.calls.set(callId, pending);
     }
     let output = await pending;
@@ -842,13 +848,22 @@ export class LlmController {
   private async runTool(
     turn: Turn,
     agent: Agent,
+    callId: string,
     tool: string,
     args: unknown,
   ): Promise<ToolOutput> {
     agent.tools++;
     this.activity(turn, agent, TOOL_ACTIVITY[tool] ?? `${tool}…`);
     const before = agent.ws.steps.length;
-    const output = await agent.ws.call(tool, args);
+    this.requests.tell({
+      kind: 'tool',
+      request: turn.id,
+      call: callId,
+      tool,
+      sub: agent !== turn.lead,
+    });
+    const output = await agent.ws.call(tool, args, callId);
+    this.requests.tell({ kind: 'tool.done', request: turn.id, call: callId, ok: output.success });
     if (this.turn !== turn) return output;
     const added = agent.ws.steps.slice(before);
     if (agent.ws.screenTouched && !turn.line.screen) this.update(turn, { screen: true });
@@ -1038,6 +1053,13 @@ export class LlmController {
     };
     turn.line = line;
     this.requests.upsert(line);
+    this.requests.tell({
+      kind: 'ended',
+      request: turn.id,
+      status: line.status,
+      agents: turn.agents.size,
+      tools: agents.reduce((n, a) => n + a.tools, 0),
+    });
     const end = performance.now();
     const work = agents.reduce((n, a) => n + ((a.ended ?? end) - a.started), 0);
     this.bridge.telemetry({

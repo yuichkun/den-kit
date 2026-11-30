@@ -21,7 +21,8 @@ import { randomId, type PatchDocument } from './schema.ts';
 
 export type Author =
   | { kind: 'human' }
-  | { kind: 'ai-llm'; take: string; trace?: string }
+  /** An AI request (`take`), the agent that made the change (`trace`) and the tool call that landed it (`call`). */
+  | { kind: 'ai-llm'; take: string; trace?: string; call?: string }
   /** A code part or a canvas on the plugin (its element) moved a control: by itself, or as the person played it. */
   | { kind: 'part'; element: string }
   | { kind: 'system'; reason: string };
@@ -229,7 +230,22 @@ const stampsOf = (tx: Transaction) => tx.stamps ?? tx.ops.map(() => tx.baseRevis
 const dependsOn = (tx: Transaction) =>
   `“${tx.label}” cannot be undone yet: later changes depend on it. Undo those first.`;
 
-/** Collapse repeated edits of the same target (a value, a field, an element field, the look…) to first.from → last.to. */
+/** What an operation sets that a drag sets again and again (a value, a field, an element field, the look…); null for any other operation. */
+export function repeatedTarget(op: ResolvedOp): string | null {
+  return op.op === 'setValue'
+    ? `v:${op.node}:${op.port}`
+    : op.op === 'setField'
+      ? `f:${op.node}:${op.field}`
+      : op.op === 'setElement'
+        ? `e:${op.id}:${op.field}`
+        : op.op === 'setUi'
+          ? `u:${op.field}`
+          : op.op === 'setSize'
+            ? 's'
+            : null;
+}
+
+/** Collapse repeated edits of the same target to first.from → last.to. */
 function mergeValueOps(
   ops: ResolvedOp[],
   stamps: number[],
@@ -238,18 +254,7 @@ function mergeValueOps(
   const outStamps: number[] = [];
   const index = new Map<string, number>();
   ops.forEach((op, i) => {
-    const key =
-      op.op === 'setValue'
-        ? `v:${op.node}:${op.port}`
-        : op.op === 'setField'
-          ? `f:${op.node}:${op.field}`
-          : op.op === 'setElement'
-            ? `e:${op.id}:${op.field}`
-            : op.op === 'setUi'
-              ? `u:${op.field}`
-              : op.op === 'setSize'
-                ? 's'
-                : null;
+    const key = repeatedTarget(op);
     if (key && index.has(key)) {
       const at = index.get(key)!;
       out[at] = { ...(out[at] as typeof op), to: (op as { to: unknown }).to } as ResolvedOp;

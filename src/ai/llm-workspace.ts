@@ -59,11 +59,13 @@ export interface WorkspaceDeps {
   /**
    * Put checked edits on the live patch as one step of this request. `seen` is the
    * revision this AI last read: what someone else changed after it is not overwritten.
+   * `call` is the tool call the edits come from, as the runtime names it.
    */
   land(
     intents: Intent[],
     label: string,
     seen: number,
+    call?: string,
   ): { ok: true } | { ok: false; message: string };
   /** Draw the plugin and look it over (and take a picture when `picture`). */
   look(doc: PatchDocument, picture: boolean): Promise<LookResult>;
@@ -157,7 +159,8 @@ export class LlmWorkspace {
     this.seen = deps.read().revision;
   }
 
-  async call(tool: string, args: unknown): Promise<ToolOutput> {
+  /** Run one tool call (`call`: the runtime's id for it, which goes with what it lands). */
+  async call(tool: string, args: unknown, call?: string): Promise<ToolOutput> {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     if (READS.has(tool)) this.seen = this.deps.read().revision;
     try {
@@ -169,9 +172,9 @@ export class LlmWorkspace {
         case 'kit_describe_block':
           return this.describeBlock(String(a.type ?? ''));
         case 'kit_apply_ops':
-          return await this.applyOps(a.ops);
+          return await this.applyOps(a.ops, call);
         case 'kit_write_codebox':
-          return await this.writeCodebox(a);
+          return await this.writeCodebox(a, call);
         case 'kit_listen':
           return await this.listen(
             typeof a.phrase === 'string' ? a.phrase : undefined,
@@ -214,11 +217,12 @@ export class LlmWorkspace {
         case 'kit_view_picture':
           return await this.viewPicture(String(a.id ?? ''));
         case 'kit_import_asset':
-          return await this.importAsset(a);
+          return await this.importAsset(a, call);
         case 'kit_bash':
           return await this.bash(
             typeof a.command === 'string' ? a.command : '',
             typeof a.timeout_s === 'number' ? a.timeout_s : undefined,
+            call,
           );
         case 'kit_read_file':
           return await this.readFile(
@@ -227,7 +231,7 @@ export class LlmWorkspace {
             typeof a.to_line === 'number' ? a.to_line : undefined,
           );
         case 'kit_write_file':
-          return await this.writeFile(a.path, a.content);
+          return await this.writeFile(a.path, a.content, call);
         case 'kit_claim_scope':
           return this.deps.claim
             ? this.deps.claim(args)
@@ -416,7 +420,7 @@ export class LlmWorkspace {
   }
 
   // ---- editing ---------------------------------------------------------------------
-  private async applyOps(ops: unknown): Promise<ToolOutput> {
+  private async applyOps(ops: unknown, call?: string): Promise<ToolOutput> {
     if (!Array.isArray(ops) || !ops.length)
       return { success: false, text: 'ops must be a non-empty array of edit objects.' };
     const { catalog } = this.deps;
@@ -461,11 +465,12 @@ export class LlmWorkspace {
       [...intents, ...moves],
       what,
       `${ops.length} edit${ops.length === 1 ? '' : 's'}${trial.created.length ? ` (new ids: ${trial.created.join(', ')})` : ''}${notes}`,
+      call,
     );
   }
 
   /** A file from a public URL into the work's assets, as one edit of this request. */
-  private async importAsset(a: Record<string, unknown>): Promise<ToolOutput> {
+  private async importAsset(a: Record<string, unknown>, call?: string): Promise<ToolOutput> {
     if (!this.deps.importFile)
       return {
         success: false,
@@ -504,10 +509,11 @@ export class LlmWorkspace {
       intents,
       `imported ${asset.id}`,
       `${asset.id} (${asset.mime}, ${asset.bytes} bytes)`,
+      call,
     );
   }
 
-  private async writeCodebox(a: Record<string, unknown>): Promise<ToolOutput> {
+  private async writeCodebox(a: Record<string, unknown>, call?: string): Promise<ToolOutput> {
     const node = String(a.node ?? '');
     const before = this.deps.read();
     const target = before.nodes[node];
@@ -544,7 +550,7 @@ export class LlmWorkspace {
         };
       throw error;
     }
-    return this.landChecked(before, trial.doc, intents, `wrote codebox ${node}`, 'the code');
+    return this.landChecked(before, trial.doc, intents, `wrote codebox ${node}`, 'the code', call);
   }
 
   /**
@@ -557,6 +563,7 @@ export class LlmWorkspace {
     intents: Intent[],
     step: string,
     what: string,
+    call?: string,
   ): Promise<ToolOutput> {
     const { catalog } = this.deps;
     const reject = (problem: string): ToolOutput => {
@@ -606,7 +613,7 @@ export class LlmWorkspace {
         );
       report = `Compiled OK in ${(compiled.ms / 1000).toFixed(1)} s.`;
     }
-    const landed = this.deps.land(intents, step, this.seen);
+    const landed = this.deps.land(intents, step, this.seen, call);
     if (!landed.ok) {
       this.steps.push(`${step} — not applied`);
       return {
@@ -733,9 +740,9 @@ export class LlmWorkspace {
   }
 
   /** Read the project back and keep what changed in the work (one step of this request); a line for the model. */
-  private async keepProject(pod: PodAccess, what: string): Promise<string> {
+  private async keepProject(pod: PodAccess, what: string, call?: string): Promise<string> {
     const { changes, skipped, refused } = await pod.keepChanges(intents =>
-      this.deps.land(intents, what, this.seen),
+      this.deps.land(intents, what, this.seen, call),
     );
     const paths = Object.keys(changes).sort();
     const lines: string[] = [];
@@ -776,7 +783,7 @@ export class LlmWorkspace {
     return `Code parts on the plugin: ${lines.join('; ')}.`;
   }
 
-  private async bash(command: string, timeoutS?: number): Promise<ToolOutput> {
+  private async bash(command: string, timeoutS?: number, call?: string): Promise<ToolOutput> {
     if (!command.trim())
       return { success: false, text: "Give a command (bash, run in the screen project's folder)." };
     const pod = await this.pod();
@@ -786,7 +793,7 @@ export class LlmWorkspace {
     this.steps.push(
       `ran \`${command.length > 48 ? `${command.slice(0, 47)}…` : command}\`${r.exitCode === 0 ? '' : ` (exit ${r.exitCode ?? 'none'})`}`,
     );
-    const kept = await this.keepProject(pod, `ran ${command.slice(0, 40)}`);
+    const kept = await this.keepProject(pod, `ran ${command.slice(0, 40)}`, call);
     const news = await this.partNews(pod, kept.startsWith('Kept') ? 1500 : 0);
     const status = r.timedOut
       ? `stopped after ${seconds} s (give timeout_s for longer commands, up to 600)`
@@ -833,7 +840,7 @@ export class LlmWorkspace {
     return { success: true, text: `${head}:\n${shown}` };
   }
 
-  private async writeFile(path: unknown, content: unknown): Promise<ToolOutput> {
+  private async writeFile(path: unknown, content: unknown, call?: string): Promise<ToolOutput> {
     const pod = await this.pod();
     if (!('bash' in pod)) return pod;
     const p = projectPath(path, pod.projectDir());
@@ -846,7 +853,7 @@ export class LlmWorkspace {
         text: "src/kit/controls.ts is made by den-kit from the patch (the controls and their ranges); change the patch's controls instead.",
       };
     await pod.writeFile(p.path, content);
-    const kept = await this.keepProject(pod, `wrote ${p.path}`);
+    const kept = await this.keepProject(pod, `wrote ${p.path}`, call);
     const news = await this.partNews(pod, p.path.startsWith('src/') ? 1500 : 0);
     return {
       success: true,

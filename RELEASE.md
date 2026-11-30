@@ -92,10 +92,10 @@ None of this is needed to open or test pull requests.
    the app shows and sends them) to the same environment. Without them, the app neither asks about
    usage data nor sends any.
 
-   | Variable               | Value                                                                |
-   | ---------------------- | -------------------------------------------------------------------- |
-   | `DEN_KIT_USAGE_URL`    | The `https` address that receives usage events                       |
-   | `DEN_KIT_DATA_CONTACT` | The email address where people ask to see or delete their usage data |
+   | Variable               | Value                                                                                                                                                                                                    |
+   | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `DEN_KIT_USAGE_URL`    | The receiver's `https` address, such as `https://usage.example.com/v1`, without a query. What the app sends there, and the answers it expects, are in [desktop/usage/sender.ts](desktop/usage/sender.ts) |
+   | `DEN_KIT_DATA_CONTACT` | The email address where people ask to see or delete their usage data                                                                                                                                     |
 
 5. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
    requests (Settings → General → Features). Protect `main` with pull requests and the `verify` and

@@ -24,10 +24,20 @@ const props = defineProps<{
   lifecycle: Lifecycle | null;
   analytics: Analytics | null;
 }>();
-/** `chosen`: the person changed what den-kit may send; the answers as the host keeps them. */
-const emit = defineEmits<{ close: []; chosen: [choice: DataChoice] }>();
+/**
+ * `chosen`: the person changed what den-kit may send; the answers as the host keeps them.
+ * `changed`: the person chose a theme, or saved the AI's model and effort.
+ */
+const emit = defineEmits<{
+  close: [];
+  chosen: [choice: DataChoice];
+  changed: [what: { item: 'theme'; theme: string } | { item: 'ai' }];
+}>();
 const themeId = ref(savedTheme());
-const chooseTheme = () => useTheme(themeId.value, { keep: true });
+function chooseTheme() {
+  useTheme(themeId.value, { keep: true });
+  emit('changed', { item: 'theme', theme: themeId.value });
+}
 const api = {
   async info(): Promise<SettingsInfo> {
     const [account, app] = await Promise.all([
@@ -89,6 +99,8 @@ async function choose(kind: DataKind, box: HTMLInputElement) {
     await props.analytics!.choose({ [kind]: on });
     choice.value = { ...choice.value, [kind]: on };
     installId.value = await props.analytics!.installId();
+    // Allowing usage data again makes a new ID, which was not copied.
+    copied.value = false;
     emit('chosen', choice.value);
   } catch {
     box.checked = !on;
@@ -147,6 +159,7 @@ async function save() {
   if (!info.value || locked.value) return;
   const settings: AISettings = { model: model.value, effort: effort.value };
   await action(() => api.saveSettings(settings), 'settings');
+  if (saved.value) emit('changed', { item: 'ai' });
 }
 async function reconnect() {
   await action(() => api.reconnectAI(), 'reconnect');

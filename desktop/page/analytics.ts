@@ -1,5 +1,5 @@
 // The desktop app's Analytics (src/host/analytics.ts) in its page: the main process
-// keeps the answers, the install's ID and the events (desktop/analytics.ts), and
+// keeps the answers, the install's ID and the usage records (desktop/analytics.ts), and
 // this asks it over the preload bridge. Null when the build sends nothing.
 import type { Analytics, DataChoice } from '../../src/host/index.ts';
 import type { DesktopAPI } from './api.ts';
@@ -15,9 +15,9 @@ export function desktopAnalytics(shell: DesktopAPI): Analytics | null {
       await shell.analytics({ op: 'choose', choice });
     },
     installId: async () => (await shell.analytics({ op: 'installId' })) as string | null,
-    record: event => {
-      // An event the main process cannot take is not counted; den-kit goes on.
-      shell.analytics({ op: 'record', event }).catch(() => undefined);
+    record: async (run, record, open = false) => {
+      await shell.analytics({ op: 'record', run, record, open });
     },
+    dropped: async () => (await shell.analytics({ op: 'dropped' })) as number,
   };
 }

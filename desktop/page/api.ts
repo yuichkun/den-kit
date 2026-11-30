@@ -5,7 +5,7 @@ import type {
   DataKind,
   PageRect,
   UpdateStatus,
-  UsageEvent,
+  UsageRecord,
 } from '../../src/host/index.ts';
 import type { AIModel, AISettings, CodexStatus } from '../../src/host/ai.ts';
 
@@ -49,7 +49,7 @@ export interface DesktopAPI {
   fetch(url: string, maxBytes: number): Promise<{ bytes: Uint8Array; type: string; url: string }>;
   /** Open or close a work's sandbox origin (desktop/sandbox.ts). */
   sandbox(request: SandboxRequest): Promise<void>;
-  /** The person's answers about the data den-kit may send, the install's ID, and usage events (desktop/analytics.ts). */
+  /** The person's answers about the data den-kit may send, the install's ID, and usage records (desktop/analytics.ts). */
   analytics(request: AnalyticsRequest): Promise<unknown>;
   /** A work's code part tried to reach something it may not. */
   onSandboxRefused(
@@ -63,9 +63,9 @@ export type StorageRequest =
   | { op: 'readContent'; hash: string }
   | { op: 'writeContent'; hash: string; bytes: Uint8Array };
 export type AnalyticsRequest =
-  | { op: 'choice' | 'installId' }
+  | { op: 'choice' | 'installId' | 'dropped' }
   | { op: 'choose'; choice: DataChoice }
-  | { op: 'record'; event: UsageEvent };
+  | { op: 'record'; run: string; record: UsageRecord; open: boolean };
 export type SandboxRequest =
   | {
       op: 'open';

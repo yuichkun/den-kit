@@ -28,7 +28,7 @@ const usage =
     : null;
 if ((env.DEN_KIT_USAGE_URL || env.DEN_KIT_DATA_CONTACT) && !usage)
   throw new Error(
-    'Usage data needs both DEN_KIT_USAGE_URL (an https address) and DEN_KIT_DATA_CONTACT (an email address for requests about the data).',
+    'Usage data needs both DEN_KIT_USAGE_URL (an https address without a query or sign-in details) and DEN_KIT_DATA_CONTACT (an email address for requests about the data).',
   );
 rmSync(staging, { recursive: true, force: true });
 mkdirSync(app, { recursive: true });
