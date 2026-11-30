@@ -138,4 +138,6 @@ files have not changed since.
   from anywhere.
 - The Sampler and a codebox's `audio()` use the first 65,536 samples of a file (about
   1.4 seconds), and the Sampler plays them in mono. `bytes()` reads the first 64 KB.
+- An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its
+  extension: `キック.wav`, named only in Japanese, becomes `file.wav`.
 - Works do not export as DAW plugins.
