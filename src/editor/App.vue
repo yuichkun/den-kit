@@ -5,7 +5,7 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, watch, watchEffect 
 import { SESSION } from './context.ts';
 import { POD } from '../screen/code-frames.ts';
 import { KitSession, MY_PARTS_KEY } from './session.ts';
-import { WORK_FILE_EXTENSION } from '../work/work-file.ts';
+import { workFileName } from '../work/work-file.ts';
 import { WORK_LIMITS } from '../work/files.ts';
 import { COST_LIMITS, formatCpu } from '../work/cost.ts';
 import PatchView from './PatchView.vue';
@@ -344,7 +344,7 @@ async function exportPatch() {
   const blob = new Blob([bytes as BlobPart], { type: 'application/zip' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${session.doc.value.name.replace(/[^\w-]+/g, '_') || 'work'}${WORK_FILE_EXTENSION}`;
+  a.download = workFileName(session.doc.value.name);
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

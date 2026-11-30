@@ -7,7 +7,7 @@ import { applyIntents } from '../../../src/work/ops.ts';
 import { documentHash } from '../../../src/work/persistence.ts';
 import { WORK_LIMITS, sha256 } from '../../../src/work/files.ts';
 import { starter } from '../../../src/work/starters.ts';
-import { readWorkFile, writeWorkFile } from '../../../src/work/work-file.ts';
+import { readWorkFile, workFileName, writeWorkFile } from '../../../src/work/work-file.ts';
 import { readZip, writeZip } from '../../../src/work/zip.ts';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2]);
@@ -56,6 +56,13 @@ async function work() {
 }
 
 describe('the work file', () => {
+  it('is named after the work, with letters and digits of any script kept', () => {
+    expect(workFileName('ベース')).toBe('ベース.denkit');
+    expect(workFileName('カッコいいリード v2')).toBe('カッコいいリード_v2.denkit');
+    expect(workFileName('My Bass')).toBe('My_Bass.denkit');
+    expect(workFileName('Café/Noir: take 2')).toBe('Café_Noir_take_2.denkit');
+    expect(workFileName('♪ ♪')).toBe('work.denkit');
+  });
   it('a written work file reads back as the same work, with its contents', async () => {
     const { doc, hash, contents } = await work();
     const bytes = await writeWorkFile(doc, async h => contents.get(h) ?? null);
