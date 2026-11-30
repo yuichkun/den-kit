@@ -463,6 +463,29 @@ describe('reading a project file counts as reading it', () => {
     t.done(o.id);
   });
 
+  it('a line too long to show by itself is named, and the file does not count as read', async () => {
+    const { session, state, t, o } = request();
+    const person = { 'src/data.ts': `${'x'.repeat(70000)}\nshort\n` };
+    expect(session.commit([{ op: 'setProjectFiles', files: person }]).ok).toBe(true);
+    Object.assign(state.files, person);
+    Object.assign(state.base, person);
+    const read = await t.call(o.id, 'r1', 'kit_read_file', { path: 'src/data.ts' }, 4000);
+    expect(read.text).toContain(
+      'line 1 alone is longer than 60000 characters, so only its start can be shown and this file cannot count as read',
+    );
+    await t.call(o.id, 'r2', 'kit_read_file', { path: 'src/data.ts', from_line: 2 }, 4000);
+    const written = await t.call(
+      o.id,
+      'w1',
+      'kit_write_file',
+      { path: 'src/data.ts', content: 'ai\n' },
+      4000,
+    );
+    expect(written.success).toBe(false);
+    expect(textFiles(session.doc.value.files)['src/data.ts']).toBe(person['src/data.ts']);
+    t.done(o.id);
+  });
+
   it('reading the patch or the plugin does not count as reading a project file; the refusal names the file', async () => {
     const { session, state, t, o } = request();
     const person = { 'src/main.ts': 'person\n' };
@@ -547,37 +570,43 @@ describe('reading a project file counts as reading it', () => {
     t.done(o.id);
   });
 
-  it('an asset counts as read when the AI reads the work, which lists the assets', async () => {
-    const asset = {
-      id: 'assets/loop.wav',
-      name: 'loop.wav',
-      mime: 'audio/wav',
-      bytes: 44,
-      hash: `sha256-${'e'.repeat(64)}`,
-    };
-    // The AI's command removes the asset.
-    const { session, t, o } = request(undefined, async land => {
-      const r = land([{ op: 'removeAsset', id: asset.id }]);
-      return {
-        changes: { [asset.id]: 'deleted' },
-        skipped: [],
-        ...(r.ok ? {} : { refused: r.message }),
+  // A sound, and a file imported with a text file's name (kept as an asset all the same).
+  it.each([
+    { id: 'assets/loop.wav', mime: 'audio/wav' },
+    { id: 'assets/data.json', mime: 'text/plain' },
+  ])(
+    'an asset counts as read when the AI reads the work, which lists the assets ($id)',
+    async kind => {
+      const asset = {
+        ...kind,
+        name: kind.id.split('/').at(-1)!,
+        bytes: 44,
+        hash: `sha256-${'e'.repeat(64)}`,
       };
-    });
-    // After the request started, the person adds it.
-    expect(session.commit([{ op: 'addAsset', asset }]).ok).toBe(true);
-    const run = (id: string) => t.call(o.id, id, 'kit_bash', { command: 'rm loop' }, 4000);
-    expect(await run('b1')).toMatchObject({
-      success: false,
-      text: expect.stringMatching(
-        /file assets\/loop\.wav was changed by the person[\s\S]*an asset counts as read once you read the work again \(kit_get_plugin/,
-      ),
-    });
-    expect(assetsOf(session.doc.value.files)[asset.id]).toBeDefined();
-    // kit_get_plugin lists the assets: after it, the command lands.
-    expect((await t.call(o.id, 'g1', 'kit_get_plugin', {}, 4000)).success).toBe(true);
-    expect((await run('b2')).success).toBe(true);
-    expect(assetsOf(session.doc.value.files)[asset.id]).toBeUndefined();
-    t.done(o.id);
-  });
+      // The AI's command removes the asset.
+      const { session, t, o } = request(undefined, async land => {
+        const r = land([{ op: 'removeAsset', id: asset.id }]);
+        return {
+          changes: { [asset.id]: 'deleted' },
+          skipped: [],
+          ...(r.ok ? {} : { refused: r.message }),
+        };
+      });
+      // After the request started, the person adds it.
+      expect(session.commit([{ op: 'addAsset', asset }]).ok).toBe(true);
+      const run = (id: string) => t.call(o.id, id, 'kit_bash', { command: 'rm it' }, 4000);
+      const refused = await run('b1');
+      expect(refused.success).toBe(false);
+      expect(refused.text).toContain(`file ${asset.id} was changed by the person`);
+      expect(refused.text).toContain(
+        'an asset counts as read once you read the work again (kit_get_plugin',
+      );
+      expect(assetsOf(session.doc.value.files)[asset.id]).toBeDefined();
+      // kit_get_plugin lists the assets: after it, the command lands.
+      expect((await t.call(o.id, 'g1', 'kit_get_plugin', {}, 4000)).success).toBe(true);
+      expect((await run('b2')).success).toBe(true);
+      expect(assetsOf(session.doc.value.files)[asset.id]).toBeUndefined();
+      t.done(o.id);
+    },
+  );
 });

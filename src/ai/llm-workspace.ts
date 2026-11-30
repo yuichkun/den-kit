@@ -36,7 +36,7 @@ import type { LookResult } from '../screen/look.ts';
 
 import type { ToolOutput } from '../host/ai.ts';
 import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
-import { isTextPath, textFiles } from '../work/files.ts';
+import { isText, isTextPath, textFiles } from '../work/files.ts';
 import { fileOf, type ChangeKey, type ReadAt } from '../work/changes.ts';
 
 export type { PodAccess };
@@ -795,7 +795,11 @@ export class LlmWorkspace {
   /** When this AI last read the part of the work a key names: a project text file when kit_read_file last showed it (else at its request's start), the rest, assets too, when it last read the work. */
   private readAt(key: ChangeKey): number {
     const file = fileOf(key);
-    return file !== null && isTextPath(file)
+    if (file === null) return this.seen;
+    // What the work holds there decides (an asset may have a text file's name); a file it does not hold is a text
+    // file when its name is a text file's, as reading the project back makes it.
+    const now = this.deps.read().files[file];
+    return (now ? isText(now) : isTextPath(file))
       ? (this.filesSeen.get(file) ?? this.started)
       : this.seen;
   }
@@ -869,21 +873,28 @@ export class LlmWorkspace {
       b = Math.min(lines.length, Math.floor(to ?? lines.length));
     const shown = lines.slice(a - 1, b).join('\n');
     const cut = shown.length > MAX_FILE_SHOWN;
+    // The last line shown whole.
+    const last = cut ? a + shown.slice(0, MAX_FILE_SHOWN).split('\n').length - 2 : b;
     // The file counts as read once every line of it, as the work has it, was shown whole.
     const live = this.deps.read();
     if (textFiles(live.files)[p.path] === text) {
       let seen = this.fileLines.get(p.path);
       if (seen?.text !== text) this.fileLines.set(p.path, (seen = { text, shown: new Set() }));
-      const last = cut ? a + shown.slice(0, MAX_FILE_SHOWN).split('\n').length - 2 : b;
       for (let line = a; line <= last; line++) seen.shown.add(line);
       if (seen.shown.size >= lines.length) this.filesSeen.set(p.path, live.revision);
     }
     const head = `${p.path} (${lines.length} lines${a > 1 || b < lines.length ? `; lines ${a}–${b}` : ''})`;
-    if (cut)
+    if (cut) {
+      // A line longer than the limit by itself is never shown whole.
+      const how =
+        lines[last]!.length > MAX_FILE_SHOWN
+          ? `line ${last + 1} alone is longer than ${MAX_FILE_SHOWN} characters, so only its start can be shown and this file cannot count as read; read the lines after it with from_line`
+          : 'read it in parts with from_line and to_line';
       return {
         success: true,
-        text: `${head}, too long to show at once: read it in parts with from_line and to_line.\n${shown.slice(0, MAX_FILE_SHOWN)}`,
+        text: `${head}, too long to show at once: ${how}.\n${shown.slice(0, MAX_FILE_SHOWN)}`,
       };
+    }
     return { success: true, text: `${head}:\n${shown}` };
   }
 
