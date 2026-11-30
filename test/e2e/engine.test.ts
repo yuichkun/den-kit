@@ -164,6 +164,31 @@ describe('audio engine', () => {
     await page.close();
   });
 
+  it('a knob turned while a new sound loads is heard once it plays', async () => {
+    const { page } = await ready();
+    const attack = await kit(page, async k => {
+      const engine = k.engine;
+      const load = engine.load;
+      let loaded: Promise<void> = Promise.resolve();
+      let started: () => void = () => {};
+      const loading = new Promise<void>(resolve => (started = resolve));
+      engine.load = (...args: unknown[]) => {
+        engine.load = load;
+        loaded = load.apply(engine, args);
+        started();
+        return loaded;
+      };
+      k.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'sine' }]);
+      await loading;
+      k.commit([{ op: 'setValue', node: 'aenv1', port: 'attack', value: 2 }]);
+      await loaded;
+      await new Promise(r => setTimeout(r, 100));
+      return engine.current.node.params.aenv1_attack.value;
+    });
+    assert.equal(attack, 2);
+    await page.close();
+  });
+
   it('a burst of structural edits ends on the latest patch with few compiles', async () => {
     const { page } = await ready();
     const started = await kit(page, k => k.compiler.stats.started);

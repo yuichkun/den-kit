@@ -118,6 +118,8 @@ export class AudioEngine {
   private incoming: Node | null = null;
   private healthMuted = false;
   private loadSerial = 0;
+  /** The values the newest load began with, kept up to date until its node plays. */
+  private loadingValues: Record<string, number> | null = null;
   /** The context being replaced: loads wait for it, so that one replacement serves them all. */
   private rotating: Promise<void> | null = null;
   /** Where a host runs the audio: a context it made that does not run yet. The next start goes on with it. */
@@ -254,6 +256,7 @@ export class AudioEngine {
   async load(artifact: Artifact, info: LoadInfo): Promise<void> {
     if (!this.ctx || !this.master) throw new Error('Audio is not running.');
     const serial = ++this.loadSerial;
+    this.loadingValues = info.values;
     if (
       !this.rotating &&
       this.stats.registrations >= this.options.rotateAfter &&
@@ -363,6 +366,9 @@ export class AudioEngine {
     this.current = live;
     this.incoming = null;
     this.incomingSent = null;
+    this.loadingValues = null;
+    // The node was made with the values the load began with; knobs may have moved since.
+    for (const [name, value] of Object.entries(info.values)) this.applyParam(live, name, value);
     // Send held notes once the new node has started, including keys pressed while it was loading.
     if (info.voices)
       for (const [note, velocities] of this.held)
@@ -453,13 +459,15 @@ export class AudioEngine {
 
   setParam(name: string, value: number) {
     this.retryAfterChange();
-    for (const live of [this.current, ...this.fading]) {
-      const param = live?.node.params[name];
-      if (!param || !live) continue;
-      const v = Math.fround(Math.max(param.minValue, Math.min(param.maxValue, value)));
-      param.setValueAtTime(v, live.ctx.currentTime);
-    }
+    for (const live of [this.current, ...this.fading]) if (live) this.applyParam(live, name, value);
     if (this.current) this.current.info.values[name] = value;
+    if (this.loadingValues) this.loadingValues[name] = value;
+  }
+  private applyParam(live: Live, name: string, value: number) {
+    const param = live.node.params[name];
+    if (!param) return;
+    const v = Math.fround(Math.max(param.minValue, Math.min(param.maxValue, value)));
+    param.setValueAtTime(v, live.ctx.currentTime);
   }
 
   /** What the asset slots should hold now: anything that changed is decoded and sent, without recompiling. */
