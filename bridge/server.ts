@@ -213,7 +213,11 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
         waiting.delete(key);
         codex.stopTurn(key, 'The editor tab closed.');
       }
-      for (const thread of threads.get(tabName) ?? []) codex.forget(thread);
+      for (const thread of threads.get(tabName) ?? []) {
+        codex.forget(thread);
+        // Codex let go of the conversation: a later request in it does not wait for the one stopped above.
+        for (const [key, own] of conversationOf) if (own === thread) conversationOf.delete(key);
+      }
       running.delete(tabName);
       threads.delete(tabName);
       log(`tab ${tabName} did not come back; its LLM requests were stopped`);

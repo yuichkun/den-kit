@@ -1110,6 +1110,22 @@ describe('tabs coming and going', () => {
     await until(() => fake.sent('thread/unsubscribe').length === 1, 3000);
   });
 
+  it('once a tab that went away has its conversation closed, a request in it from another tab starts at once', async () => {
+    const { bridge, fake } = await setup({ graceMs: 200 });
+    const a = await tab(bridge, 'tab-gone');
+    start(a, 'r1', 'slow please');
+    const first = await collect(a, 'r1', canned, { until: e => e.kind === 'activity' });
+    const thread = (first.events.find(e => e.kind === 'thread') as { thread: string }).thread;
+    a.ws.close();
+    const b = await tab(bridge, 'tab-b');
+    await until(() => fake.sent('thread/unsubscribe').length === 1, 3000);
+    start(b, 'r2', 'explain the patch', thread);
+    // Not after the stopped request's end, which Codex no longer reports for a closed conversation.
+    expect(doneOf((await collect(b, 'r2', canned, { timeoutMs: 4000 })).events)!.status).toBe(
+      'completed',
+    );
+  });
+
   it('only the asking tab can answer its question or deliver its tool results', async () => {
     const { bridge } = await setup();
     const a = await tab(bridge, 'tab-a');
