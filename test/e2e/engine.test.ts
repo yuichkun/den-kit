@@ -115,6 +115,23 @@ describe('audio engine', () => {
     await page.close();
   });
 
+  it('the same note held from two places at once sounds until the last one lets go', async () => {
+    const { page } = await ready();
+    // A computer key and a click on the keyboard, or two MIDI devices: each holds the note on its own.
+    await kit(page, k => {
+      k.noteOn(48, 100);
+      k.noteOn(48, 100);
+      k.noteOff(48);
+    });
+    assert.deepEqual(await kit(page, k => k.engine.heldNotes), [48]);
+    assert.ok((await outputPeak(page)) > 0.005, 'still sounding while one place holds the note');
+    await kit(page, k => k.noteOff(48));
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await kit(page, k => k.engine.heldNotes), []);
+    assert.ok((await outputPeak(page)) < 0.002, 'quiet once both let go');
+    await page.close();
+  });
+
   it('value edits reach the AudioParam without recompiling', async () => {
     const { page } = await ready();
     const started = await kit(page, k => k.compiler.stats.started);

@@ -99,7 +99,8 @@ export class AudioEngine {
   };
   private current: Live | null = null;
   private fading: Live[] = [];
-  private held = new Map<number, number>();
+  /** The velocity of each press still down, per note, oldest first. */
+  private held = new Map<number, number[]>();
   private urls = new Map<string, { moduleUrl: string; wasmUrl: string }>();
   private testSignal: TestSignal = 'chords';
   private inputBus: GainNode | null = null;
@@ -364,8 +365,9 @@ export class AudioEngine {
     this.incomingSent = null;
     // Send held notes once the new node has started, including keys pressed while it was loading.
     if (info.voices)
-      for (const [note, velocity] of this.held)
-        node.midi.midi?.send({ type: 'noteOn', channel: 0, note, velocity } as never);
+      for (const [note, velocities] of this.held)
+        for (const velocity of velocities)
+          node.midi.midi?.send({ type: 'noteOn', channel: 0, note, velocity } as never);
     this.stats.swaps++;
     this.retryAfterChange(); // a new patch gets a fresh chance if the old one had to be muted
     if (previous) {
@@ -526,18 +528,27 @@ export class AudioEngine {
       this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.01);
   }
 
+  // A note held from two places at once (a computer key and a click, two MIDI devices) is two presses, each with
+  // its own note-on and note-off: the patch's voices pair each note-off with the oldest press of that note.
   noteOn(note: number, velocity = 100) {
     if (note < 0 || note > 127) return;
-    this.held.set(note, velocity);
+    this.held.set(note, [...(this.held.get(note) ?? []), velocity]);
     this.send({ type: 'noteOn', channel: 0, note, velocity });
   }
   noteOff(note: number) {
-    if (!this.held.delete(note)) return;
+    const presses = this.held.get(note);
+    if (!presses) return;
+    presses.shift();
+    if (!presses.length) this.held.delete(note);
     this.send({ type: 'noteOff', channel: 0, note, velocity: 0 });
   }
   allNotesOff() {
-    for (const note of Array.from(this.held.keys())) this.noteOff(note);
+    this.releaseHeld();
     this.send({ type: 'cc', channel: 0, controller: 123, value: 0 });
+  }
+  /** Every press of every held note ends. */
+  private releaseHeld() {
+    for (const note of Array.from(this.held.keys())) while (this.held.has(note)) this.noteOff(note);
   }
   get heldNotes() {
     return [...this.held.keys()];
@@ -807,7 +818,7 @@ export class AudioEngine {
   stopPhrase() {
     for (const t of this.phraseTimers) clearTimeout(t);
     this.phraseTimers = [];
-    for (const note of Array.from(this.held.keys())) this.noteOff(note);
+    this.releaseHeld();
   }
 
   async dispose() {
