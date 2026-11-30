@@ -376,6 +376,13 @@ describe('the start screen', () => {
       '[data-testid=start-describe]',
       e => (e as HTMLInputElement).maxLength,
     );
+    // A longer description pasted in stops at the limit, and the screen says so.
+    assert.equal(await page.locator('[data-testid=start-limit]').count(), 0);
+    await page.keyboard.insertText('a warm bass '.repeat(Math.ceil(describeMax / 10)));
+    assert.equal((await page.inputValue('[data-testid=start-describe]')).length, describeMax);
+    assert.ok(await page.isVisible('[data-testid=start-limit]'));
+    await page.fill('[data-testid=start-describe]', '');
+    assert.equal(await page.locator('[data-testid=start-limit]').count(), 0);
     const requestsBefore = h.codex!.sent('turn/start').length;
     await page.keyboard.type('build a bass');
     await page.keyboard.press('Enter');
@@ -395,6 +402,12 @@ describe('the start screen', () => {
       describeMax,
       await page.$eval('[data-testid=ai-input]', e => (e as HTMLTextAreaElement).maxLength),
     );
+    await page.focus('[data-testid=ai-input]');
+    await page.keyboard.insertText('more warmth '.repeat(Math.ceil(describeMax / 10)));
+    assert.equal((await page.inputValue('[data-testid=ai-input]')).length, describeMax);
+    assert.ok(await page.isVisible('[data-testid=ai-limit]'));
+    await page.fill('[data-testid=ai-input]', '');
+    assert.equal(await page.locator('[data-testid=ai-limit]').count(), 0);
     // A later launch with a saved patch does not show it.
     await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
     await kit(page, k => k.saveNow());

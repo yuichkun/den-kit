@@ -633,6 +633,9 @@ defineExpose({ focus });
       <div class="prompt-foot">
         <span v-if="preparing" class="spin" />
         <span class="hint">Enter send</span>
+        <span v-if="text.length >= MAX_REQUEST" class="hint" data-testid="ai-limit"
+          >Up to {{ MAX_REQUEST }} characters</span
+        >
         <span class="grow" />
       </div>
     </form>

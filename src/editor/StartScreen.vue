@@ -214,6 +214,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
         @focus="section = 'describe'"
         @input="section = 'describe'"
       />
+      <div v-if="text.length >= MAX_REQUEST" class="hint limit" data-testid="start-limit">
+        Up to {{ MAX_REQUEST }} characters
+      </div>
       <div class="or">
         or start from a work <span class="hint">← → ↑ ↓ choose · Tab: the look · Enter: start</span>
       </div>
@@ -382,6 +385,9 @@ h1 {
 .hint {
   color: var(--text-muted);
   font-size: 13px;
+}
+.limit {
+  margin: 6px 4px 0;
 }
 .works {
   display: grid;
