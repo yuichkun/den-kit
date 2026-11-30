@@ -3,7 +3,10 @@
 // open the last work before anything is drawn, and writes each change through at
 // once; `flush` waits until every write has reached the host (before the app
 // quits or restarts). A write the host refuses is said at once (`failed`), and
-// `flush` fails while a record is not kept.
+// `flush` fails while a record is not kept. A record the host has but could not
+// give back is never written over, and no record is when the host could not say
+// which it has: it stays as it was for the next start, and a change to it is said
+// as not kept.
 import type { Storage } from '../host/index.ts';
 import type { StorageLike } from './session.ts';
 
@@ -12,6 +15,8 @@ export interface HostRecords extends StorageLike {
   flush(): Promise<void>;
   /** Read a key again (another window changed it). */
   refresh(key: string): Promise<void>;
+  /** Whether a record the host keeps could not be read, so it is left as it was. */
+  unread(): boolean;
 }
 
 export async function hostRecords(
@@ -20,17 +25,27 @@ export async function hostRecords(
   failed: (key: string) => void = () => undefined,
 ): Promise<HostRecords> {
   const values = new Map<string, string>();
+  // Keys whose record the host has but could not give back; when it could not list them, every key.
+  const unread = new Set<string>();
+  let listed = true;
+  let keys: string[] = [];
   try {
-    for (const key of await storage.keys(prefix)) {
+    keys = await storage.keys(prefix);
+  } catch {
+    listed = false;
+  }
+  for (const key of keys) {
+    try {
       const value = await storage.read(key);
       if (value !== null) values.set(key, value);
+    } catch {
+      unread.add(key);
     }
-  } catch {
-    /* nothing could be read: the editor starts on a starter */
   }
+  const held = (key: string) => !listed || unread.has(key);
   // The newest value of each key waits here until it is written; null removes it.
   const pending = new Map<string, string | null>();
-  /** Keys whose last write the host refused. */
+  /** Keys whose last change is not kept: the host refused it, or the key is held. */
   const unkept = new Set<string>();
   let writing: Promise<void> = Promise.resolve();
   const drain = () => {
@@ -50,17 +65,24 @@ export async function hostRecords(
     });
     return writing;
   };
+  const change = (key: string, value: string | null) => {
+    if (held(key)) {
+      unkept.add(key);
+      failed(key);
+      return;
+    }
+    pending.set(key, value);
+    void drain();
+  };
   return {
     getItem: key => values.get(key) ?? null,
     setItem(key, value) {
       values.set(key, value);
-      pending.set(key, value);
-      void drain();
+      change(key, value);
     },
     removeItem(key) {
       values.delete(key);
-      pending.set(key, null);
-      void drain();
+      change(key, null);
     },
     flush: async () => {
       while (pending.size) await drain();
@@ -69,9 +91,17 @@ export async function hostRecords(
     },
     async refresh(key) {
       if (pending.has(key)) return;
-      const value = await storage.read(key).catch(() => null);
+      let value: string | null;
+      try {
+        value = await storage.read(key);
+      } catch {
+        return; // a read that fails says nothing about the record: what was read before stays
+      }
       if (value === null) values.delete(key);
       else values.set(key, value);
+      // Read now: what is in memory is what the host keeps.
+      if (listed && unread.delete(key)) unkept.delete(key);
     },
+    unread: () => !listed || unread.size > 0,
   };
 }

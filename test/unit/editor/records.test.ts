@@ -78,4 +78,65 @@ describe("the editor's records", () => {
     expect(s.data.get('den-kit:autosave')).toBe('three');
     expect(s.writes.length).toBeLessThanOrEqual(2);
   });
+
+  it('a record the host cannot give back is left as it was, and a change to it is said as not kept', async () => {
+    const s = storage({ 'den-kit:work': 'my work', 'den-kit:my-parts': 'parts' });
+    const read = s.read;
+    s.read = async key => {
+      if (key === 'den-kit:work') throw new Error('EBUSY');
+      return read(key);
+    };
+    const failed: string[] = [];
+    const records = await hostRecords(s, 'den-kit:', key => failed.push(key));
+    expect(records.unread()).toBe(true);
+    // The other records read and write as usual.
+    expect(records.getItem('den-kit:my-parts')).toBe('parts');
+    records.setItem('den-kit:my-parts', 'more parts');
+    // The editor finds no work and saves a starter: the work the host keeps stays.
+    expect(records.getItem('den-kit:work')).toBeNull();
+    records.setItem('den-kit:work', 'a starter');
+    records.removeItem('den-kit:work');
+    await expect(records.flush()).rejects.toThrow(/den-kit:work/);
+    expect(failed).toEqual(['den-kit:work', 'den-kit:work']);
+    expect(s.data.get('den-kit:work')).toBe('my work');
+    expect(s.data.get('den-kit:my-parts')).toBe('more parts');
+  });
+
+  it('no record is written over when the host cannot say which it has', async () => {
+    const s = storage({ 'den-kit:work': 'my work' });
+    s.keys = async () => {
+      throw new URIError('URI malformed');
+    };
+    const failed: string[] = [];
+    const records = await hostRecords(s, 'den-kit:', key => failed.push(key));
+    expect(records.unread()).toBe(true);
+    records.setItem('den-kit:work', 'a starter');
+    await expect(records.flush()).rejects.toThrow(/den-kit:work/);
+    expect(failed).toEqual(['den-kit:work']);
+    expect(s.data.get('den-kit:work')).toBe('my work');
+  });
+
+  it('a refresh whose read fails keeps what was read; one that reads lets the record be written again', async () => {
+    const s = storage({ 'den-kit:my-parts': 'parts' });
+    let broken = true;
+    const read = s.read;
+    s.read = async key => {
+      if (broken) throw new Error('EMFILE');
+      return read(key);
+    };
+    const records = await hostRecords(s, 'den-kit:');
+    expect(records.getItem('den-kit:my-parts')).toBeNull();
+    await records.refresh('den-kit:my-parts');
+    expect(records.unread()).toBe(true);
+    broken = false;
+    await records.refresh('den-kit:my-parts');
+    expect(records.unread()).toBe(false);
+    expect(records.getItem('den-kit:my-parts')).toBe('parts');
+    broken = true;
+    await records.refresh('den-kit:my-parts');
+    expect(records.getItem('den-kit:my-parts')).toBe('parts');
+    records.setItem('den-kit:my-parts', 'more parts');
+    await records.flush();
+    expect(s.data.get('den-kit:my-parts')).toBe('more parts');
+  });
 });

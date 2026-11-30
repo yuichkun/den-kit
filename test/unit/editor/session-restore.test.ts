@@ -1,7 +1,9 @@
 // Opening the work the editor saved: the same document as when it was saved, its
 // revision included; within a session the revision only goes up.
 import { describe, expect, it } from 'vite-plus/test';
-import { KitSession, type StorageLike } from '../../../src/editor/session.ts';
+import { hostRecords } from '../../../src/editor/records.ts';
+import { KitSession, RECORD_PREFIX, type StorageLike } from '../../../src/editor/session.ts';
+import type { Storage } from '../../../src/host/index.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { writeWorkFile } from '../../../src/work/work-file.ts';
@@ -66,5 +68,37 @@ describe('opening the saved work', () => {
     // Loading a starter over it is a later revision.
     again.replace({ ...starter('pad', catalog), id: 'other' }, 'Pad');
     expect(again.doc.value.revision).toBe(saved.revision + 1);
+  });
+
+  it('a saved work the host cannot give back at start is not saved over', async () => {
+    const data = new Map<string, string>();
+    let unreadable = false;
+    const host: Storage = {
+      read: async key => {
+        if (unreadable) throw new Error('EBUSY');
+        return data.get(key) ?? null;
+      },
+      write: async (key, value) => void data.set(key, value),
+      remove: async key => void data.delete(key),
+      keys: async prefix => [...data.keys()].filter(k => k.startsWith(prefix)),
+      readContent: async () => null,
+      writeContent: async () => undefined,
+    };
+    const records = await hostRecords(host, RECORD_PREFIX);
+    const first = session(records);
+    first.restore('bass');
+    first.commit([{ op: 'setName', name: 'My song' }]);
+    first.saveNow();
+    await records.flush();
+    const saved = [...data.values()].join();
+
+    unreadable = true;
+    const later = await hostRecords(host, RECORD_PREFIX);
+    const again = session(later);
+    expect(again.restore('bass')).toBe(false);
+    again.saveNow();
+    await expect(later.flush()).rejects.toThrow(/Not saved/);
+    expect([...data.values()].join()).toBe(saved);
+    expect(saved).toContain('My song');
   });
 });

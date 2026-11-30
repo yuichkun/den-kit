@@ -40,6 +40,11 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
     session.toast('warn', 'den-kit could not save your changes; export the work to keep it.');
   // Nothing saved yet (the very first launch): open on the start screen.
   const firstRun = !session.restore('bass') && !options.noStart;
+  if (records.unread())
+    session.toast(
+      'error',
+      'den-kit could not read some of what it saved, so it leaves that as it was and saves no changes over it. Reopen den-kit to try again.',
+    );
   const opened = session.doc.value;
   void session.lock.claim(opened.id).then(ours => {
     if (!ours) session.refused.value = opened.name;
