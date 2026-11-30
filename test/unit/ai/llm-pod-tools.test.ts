@@ -421,6 +421,46 @@ describe('reading a project file counts as reading it', () => {
     t.done(o.id);
   });
 
+  it('a file counts as read once every line of it was shown, in one read or in parts', async () => {
+    const { session, state, t, o } = request();
+    const long = 'x'.repeat(40000);
+    const person = { 'src/main.ts': `${long}\n${long}\n` };
+    expect(session.commit([{ op: 'setProjectFiles', files: person }]).ok).toBe(true);
+    Object.assign(state.files, person);
+    Object.assign(state.base, person);
+    let n = 0;
+    const read = (from?: number, to?: number) =>
+      t.call(
+        o.id,
+        `r${++n}`,
+        'kit_read_file',
+        { path: 'src/main.ts', from_line: from, to_line: to },
+        4000,
+      );
+    const write = async () =>
+      (
+        await t.call(
+          o.id,
+          `w${++n}`,
+          'kit_write_file',
+          { path: 'src/main.ts', content: 'ai\n' },
+          4000,
+        )
+      ).success;
+    // Too long to show at once: the second line is cut, so the file is not read yet.
+    expect((await read()).text).toContain('too long to show at once');
+    expect(await write()).toBe(false);
+    // Only the first line again: still not all of it.
+    await read(1, 1);
+    expect(await write()).toBe(false);
+    expect(textFiles(session.doc.value.files)['src/main.ts']).toBe(person['src/main.ts']);
+    // The rest: now every line was shown.
+    await read(2, 3);
+    expect(await write()).toBe(true);
+    expect(textFiles(session.doc.value.files)['src/main.ts']).toBe('ai\n');
+    t.done(o.id);
+  });
+
   it('reading the patch or the plugin does not count as reading a project file; the refusal names the file', async () => {
     const { session, state, t, o } = request();
     const person = { 'src/main.ts': 'person\n' };

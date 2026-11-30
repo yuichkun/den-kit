@@ -157,6 +157,8 @@ export class LlmWorkspace {
   private readonly started: number;
   /** The revision at which this AI last read each project file as the work has it (kit_read_file): that file counts as read then. */
   private readonly filesSeen = new Map<string, number>();
+  /** The lines of each project file shown so far (kit_read_file, in parts), while the file stays as it was then. */
+  private readonly fileLines = new Map<string, { text: string; shown: Set<number> }>();
 
   constructor(deps: WorkspaceDeps) {
     this.deps = deps;
@@ -855,17 +857,25 @@ export class LlmWorkspace {
         success: false,
         text: `There is no file ${p.path} in the project. (kit_bash "git ls-files" lists them.)`,
       };
-    const live = this.deps.read();
-    if (textFiles(live.files)[p.path] === text) this.filesSeen.set(p.path, live.revision);
     const lines = text.split('\n');
     const a = Math.max(1, Math.floor(from ?? 1)),
       b = Math.min(lines.length, Math.floor(to ?? lines.length));
     const shown = lines.slice(a - 1, b).join('\n');
+    const cut = shown.length > MAX_FILE_SHOWN;
+    // The file counts as read once every line of it, as the work has it, was shown whole.
+    const live = this.deps.read();
+    if (textFiles(live.files)[p.path] === text) {
+      let seen = this.fileLines.get(p.path);
+      if (seen?.text !== text) this.fileLines.set(p.path, (seen = { text, shown: new Set() }));
+      const last = cut ? a + shown.slice(0, MAX_FILE_SHOWN).split('\n').length - 2 : b;
+      for (let line = a; line <= last; line++) seen.shown.add(line);
+      if (seen.shown.size >= lines.length) this.filesSeen.set(p.path, live.revision);
+    }
     const head = `${p.path} (${lines.length} lines${a > 1 || b < lines.length ? `; lines ${a}–${b}` : ''})`;
-    if (shown.length > 60000)
+    if (cut)
       return {
         success: true,
-        text: `${head}, too long to show at once: read it in parts with from_line and to_line.\n${shown.slice(0, 60000)}`,
+        text: `${head}, too long to show at once: read it in parts with from_line and to_line.\n${shown.slice(0, MAX_FILE_SHOWN)}`,
       };
     return { success: true, text: `${head}:\n${shown}` };
   }
@@ -1007,6 +1017,8 @@ export class LlmWorkspace {
 
 /** The listening render's sample rate (src/sound/compile/compiler.worker.ts). */
 const LISTEN_RATE = 48000;
+/** The most of a project file one kit_read_file shows. */
+const MAX_FILE_SHOWN = 60000;
 
 /** `doc` with the intents applied; null when they no longer apply (landing them then says why). */
 function appliedTo(doc: PatchDocument, intents: Intent[], catalog: Catalog): PatchDocument | null {
