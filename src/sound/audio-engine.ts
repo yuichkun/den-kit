@@ -411,8 +411,9 @@ export class AudioEngine {
     this.stats.disposed++;
   }
 
-  /** Stop the current sound (patch has nothing to compile). */
+  /** Stop the current sound and drop any sound still loading (patch has nothing to compile). */
   unload() {
+    this.loadSerial++;
     if (!this.current) return;
     const live = this.current;
     this.current = null;

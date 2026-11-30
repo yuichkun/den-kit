@@ -271,6 +271,29 @@ describe('audio engine', () => {
     await page.close();
   });
 
+  it('a sound still loading when the patch empties is not heard', async () => {
+    const { page } = await ready();
+    const hasNode = await kit(page, async k => {
+      const g = k.generated.value;
+      k.engine.noteOn(48, 100);
+      const loading = k.engine.load(k.compiler.cached(g.hash), {
+        values: { ...g.values },
+        voices: !!g.voices,
+        audioIn: g.audioIn,
+        probes: g.probes.length,
+      });
+      // The patch empties before the load ends, as when Out is deleted: nothing to play.
+      k.engine.unload();
+      await loading;
+      await new Promise(r => setTimeout(r, 200));
+      return k.engine.hasNode;
+    });
+    assert.equal(hasNode, false);
+    assert.ok((await outputPeak(page)) < 0.002, 'quiet');
+    await kit(page, k => k.engine.noteOff(48));
+    await page.close();
+  });
+
   it('runaway feedback is muted, reported and recoverable; the safety stage bounds the output', async () => {
     const { page } = await ready();
     const ok = await kit(
