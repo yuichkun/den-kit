@@ -476,6 +476,39 @@ describe('patch editor', () => {
     assert.ok((await page.locator('[data-testid=code-view] .line .hljs-keyword').count()) > 10);
     await page.close();
   });
+  it('an import that fails says why, and the same file can be chosen again', async () => {
+    const { page } = await fresh();
+    const exported: number[] = await kit(page, async k => Array.from(await k.exportWork()));
+    await kit(page, k => k.loadStarter('chorus'));
+    const file = {
+      name: 'bass.denkit',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(exported),
+    };
+    // Something goes wrong while the file is read.
+    await kit(page, k => {
+      k.importWork = async () => {
+        throw new Error('the file could not be read');
+      };
+    });
+    await page.setInputFiles('[data-testid=import-file]', file);
+    await page.waitForFunction(() =>
+      (window as any).__kit.toasts.value.some(
+        (t: { text: string }) => t.text === 'Import failed: the file could not be read',
+      ),
+    );
+    // The choice is emptied, so the same file can be chosen again.
+    assert.equal(
+      await page
+        .locator('[data-testid=import-file]')
+        .evaluate(input => (input as HTMLInputElement).files?.length),
+      0,
+    );
+    await kit(page, k => delete k.importWork);
+    await page.setInputFiles('[data-testid=import-file]', file);
+    await page.waitForFunction(() => (window as any).__kit.doc.value.name === 'Bass');
+    await page.close();
+  });
   it('a work opens in one window: a second window says so and saves nothing; once the first closes it opens again', async () => {
     const context = await h.browser.newContext();
     const a = await context.newPage();

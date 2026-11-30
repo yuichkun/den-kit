@@ -1394,16 +1394,32 @@ export class KitSession {
       this.toast('error', `Import refused: ${read.error}`);
       return false;
     }
-    for (const data of read.contents.values()) await this.assets.put(data);
+    // The work opens only once its files' contents are kept.
+    try {
+      for (const data of read.contents.values()) await this.assets.put(data);
+    } catch (error) {
+      this.toast(
+        'error',
+        `Import refused: its files could not be kept (${error instanceof Error ? error.message : String(error)}).`,
+      );
+      return false;
+    }
     this.replace(read.doc, 'Import');
     this.report(read.report);
     // The code parts as the work file has them built show until the workspace runs them.
     const parts = Object.entries(read.build).filter(([path]) => path.startsWith(PARTS_FOLDER));
     if (parts.length && this.codeParts)
-      await this.codeParts.keep(
-        Object.fromEntries(parts.map(([path, data]) => [path.slice(PARTS_FOLDER.length), data])),
-        this.codeParts.builtFrom(),
-      );
+      await this.codeParts
+        .keep(
+          Object.fromEntries(parts.map(([path, data]) => [path.slice(PARTS_FOLDER.length), data])),
+          this.codeParts.builtFrom(),
+        )
+        .catch((error: unknown) =>
+          this.toast(
+            'warn',
+            `The code parts as the work file has them built could not be kept (${error instanceof Error ? error.message : String(error)}); they show once the workspace builds them.`,
+          ),
+        );
     return true;
   }
   importText(text: string): boolean {

@@ -350,16 +350,25 @@ async function exportPatch() {
 }
 async function importPatch(e: Event) {
   menu.value = false;
-  const file = (e.target as HTMLInputElement).files?.[0];
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  // Emptied first, so the same file can be chosen again whatever happens to this one.
+  input.value = '';
   if (!file) return;
   // Read nothing larger than a work file can be (its files and its playable build).
   if (file.size > WORK_LIMITS.workBytes * 2) {
     session.toast('error', `Import refused: ${file.name} is larger than a work file can be.`);
     return;
   }
-  if (await session.importWork(new Uint8Array(await file.arrayBuffer())))
-    name.value = session.doc.value.name;
-  (e.target as HTMLInputElement).value = '';
+  try {
+    if (await session.importWork(new Uint8Array(await file.arrayBuffer())))
+      name.value = session.doc.value.name;
+  } catch (error) {
+    session.toast(
+      'error',
+      `Import failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 </script>
 

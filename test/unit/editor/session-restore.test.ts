@@ -5,6 +5,9 @@ import { hostRecords } from '../../../src/editor/records.ts';
 import { KitSession, RECORD_PREFIX, type StorageLike } from '../../../src/editor/session.ts';
 import type { Storage } from '../../../src/host/index.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
+import { AssetStore } from '../../../src/work/asset-store.ts';
+import { sha256 } from '../../../src/work/files.ts';
+import { applyIntents } from '../../../src/work/ops.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { writeWorkFile } from '../../../src/work/work-file.ts';
 
@@ -16,9 +19,10 @@ function memoryStorage(): StorageLike {
     removeItem: key => void data.delete(key),
   };
 }
-const session = (storage: StorageLike) =>
+const session = (storage: StorageLike, assets?: AssetStore) =>
   new KitSession({
     storage,
+    assets,
     createWorker: () =>
       ({
         postMessage() {},
@@ -49,6 +53,28 @@ describe('importing a work file', () => {
     expect(here.doc.value.name).toBe('Elsewhere');
     expect(here.doc.value.id).toBe(id);
     expect(claims.filter(c => c !== id)).toEqual([]);
+  });
+  it('is refused with the reason when its files cannot be kept, and the work stays as it was', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2]);
+    const hash = await sha256(png);
+    const asset = { id: 'assets/dot.png', name: 'dot.png', mime: 'image/png', bytes: 14, hash };
+    const doc = applyIntents(starter('bass', catalog), [{ op: 'addAsset', asset }], catalog).doc;
+    const file = await writeWorkFile(doc, async () => png);
+    const full = new AssetStore({
+      readContent: async () => null,
+      writeContent: async () => {
+        throw new Error('the disk is full');
+      },
+    });
+    const here = session(memoryStorage(), full);
+    here.restore('pad');
+    const before = here.doc.value;
+    expect(await here.importWork(file)).toBe(false);
+    expect(here.doc.value).toBe(before);
+    expect(here.history.canUndo).toBe(false);
+    expect(here.toasts.value.map(t => t.text)).toContain(
+      'Import refused: its files could not be kept (the disk is full).',
+    );
   });
 });
 
