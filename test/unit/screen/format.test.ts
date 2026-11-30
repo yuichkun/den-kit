@@ -26,4 +26,10 @@ describe('formatValue', () => {
     expect(fromUnit(0.5, 100, 10000, true)).toBeCloseTo(1000);
     expect(toUnit(5, 0, 10, false)).toBe(0.5);
   });
+  it('maps a range whose min is above its max where the control moves on it', () => {
+    expect(toUnit(0.25, 1, 0, false)).toBe(0.75);
+    expect(toUnit(2, 1, 0, false)).toBe(0);
+    expect(toUnit(1000, 10000, 100, true)).toBeCloseTo(0.5);
+    expect(fromUnit(0.75, 1, 0, false)).toBe(0.25);
+  });
 });
