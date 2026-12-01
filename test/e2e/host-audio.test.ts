@@ -1,9 +1,9 @@
 // den-kit's sound inside a host's own audio (src/host, HostAudio), in the
 // development host with a stand-in (test/fakes/host-audio.ts, through
 // KIT_HOST_AUDIO): the sound starts as den-kit opens, in the contexts the host
-// makes; an effect hears the host's audio; the output leaves as the patch puts it
-// out; den-kit waits while the host's audio does not run; and the host hears
-// once that the sound is in place.
+// makes; an effect hears the host's audio, which stays open from one patch to
+// the next; the output leaves as the patch puts it out; den-kit waits while the
+// host's audio does not run; and the host hears once that the sound is in place.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser, type Page } from 'playwright';
@@ -193,7 +193,9 @@ describe("den-kit's sound inside a host's audio", () => {
     assert.deepEqual(await streams(page), { opened: before.opened + 1, live: 1 });
     // Of two openings at once, den-kit keeps the later one and stops the other.
     await kit(page, k => {
+      k.setInput('off');
       k.setInput('input');
+      k.setInput('off');
       k.setInput('input');
     });
     await page.waitForFunction(
@@ -213,6 +215,57 @@ describe("den-kit's sound inside a host's audio", () => {
     await reopenWith(page, 'Opens as an effect');
     await waitTold(page);
     assert.deepEqual(await told(page), [{ running: true, loaded: true, streams: 1 }]);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it("the host's audio stays open from one patch to the next; den-kit opens it again in a replaced context, and once it has ended", async () => {
+    const { page, errors } = await open({ query: '?rotateAfter=2' });
+    await waitCompiled(page);
+    await kit(page, k => k.loadStarter('chorus'));
+    await loaded(page);
+    await kit(page, k => k.engine.settled());
+    const before = await streams(page);
+    assert.deepEqual(before, { opened: 1, live: 1 });
+    const stats = (): Promise<{ swaps: number; rotations: number }> =>
+      kit(page, k => ({ ...k.engine.stats }));
+    const start = await stats();
+    /** A new patch for the effect: the input straight to the output, or with left and right the other way round. */
+    const passThrough = async (swapped: boolean) => {
+      await page.evaluate(swapped => {
+        const [left, right] = swapped ? ['right', 'left'] : ['left', 'right'];
+        (window as unknown as K).__kit.commit(
+          [
+            ['left', left],
+            ['right', right],
+          ].map(([to, from]) => ({
+            op: 'connect',
+            from: { node: 'in1', port: from },
+            to: { node: 'out1', port: to },
+            replace: true,
+          })),
+        );
+      }, swapped);
+      await loaded(page);
+      await kit(page, k => k.engine.settled());
+    };
+    for (let n = 0; n < 4; n++) await passThrough(n % 2 === 1);
+    const changed = await stats();
+    assert.equal(changed.swaps, start.swaps + 4);
+    // Some of the four patches came in the same context, and some in one that replaced it.
+    const replaced = changed.rotations - start.rotations;
+    assert.ok(replaced >= 1 && replaced < 4, `contexts replaced: ${replaced}`);
+    assert.deepEqual(await streams(page), { opened: 1 + replaced, live: 1 });
+    const heard = await outputLoudest(page);
+    assert.ok(Math.abs(heard.hz - 1000) < 60, `loudest at ${heard.hz} Hz`);
+    // The host ends the stream: the next patch opens the input again.
+    await page.evaluate(() => {
+      for (const track of (window as unknown as K).__hostAudio.streams.at(-1).getTracks())
+        track.stop();
+    });
+    await passThrough(false);
+    assert.equal((await stats()).rotations, changed.rotations);
+    assert.deepEqual(await streams(page), { opened: 2 + replaced, live: 1 });
     assert.deepEqual(errors, []);
     await page.close();
   });

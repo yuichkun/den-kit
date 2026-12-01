@@ -1,9 +1,10 @@
 // Live audio: one 48 kHz AudioContext, compiled artifacts swapped in with a short
-// crossfade, held notes re-sent across swaps, knob values applied as AudioParams,
-// assets decoded and sent to the processor that reads them, and a safety stage
-// (clipper + health mute) in front of the speakers. Where a host runs the audio
-// (EngineHost), the output leaves as the patch puts it out, with the health mute
-// alone, and nothing that needs the host's audio to run has a time limit.
+// crossfade, held notes re-sent and the audio input kept open across swaps, knob
+// values applied as AudioParams, assets decoded and sent to the processor that
+// reads them, and a safety stage (clipper + health mute) in front of the speakers.
+// Where a host runs the audio (EngineHost), the output leaves as the patch puts it
+// out, with the health mute alone, and nothing that needs the host's audio to run
+// has a time limit.
 import { createNode, type CompiledProcessor, type UnworkletNode } from '@unworklet/core';
 import { makeWorkletNamespaceFromMeta } from '@unworklet/core/worklet';
 import type { Artifact } from './compile/protocol.ts';
@@ -105,6 +106,8 @@ export class AudioEngine {
   private inputTimer: ReturnType<typeof setInterval> | null = null;
   private inputSources: AudioScheduledSourceNode[] = [];
   private liveInput: { stream: MediaStream; source: MediaStreamAudioSourceNode } | null = null;
+  /** The context the audio input is open in, or is being opened for. */
+  private liveInputFor: AudioContext | null = null;
   /** Goes up each time the audio input is opened or let go of: an opening that finishes after that is dropped. */
   private liveInputSerial = 0;
   private guitar: AudioBuffer | null = null;
@@ -632,6 +635,7 @@ export class AudioEngine {
     }
     this.inputSources = [];
     this.liveInputSerial++;
+    this.liveInputFor = null;
     if (this.liveInput) {
       this.liveInput.source.disconnect();
       for (const t of this.liveInput.stream.getTracks()) t.stop();
@@ -646,6 +650,7 @@ export class AudioEngine {
   private async startLiveInput(bus: GainNode, ctx: AudioContext) {
     const hosted = this.options.host;
     const serial = ++this.liveInputSerial;
+    this.liveInputFor = ctx;
     try {
       const stream = hosted
         ? await hosted.openInput()
@@ -660,6 +665,8 @@ export class AudioEngine {
       source.connect(bus);
       this.liveInput = { stream, source };
     } catch (error) {
+      // The next patch, or the next pick of the input, opens it again.
+      if (serial === this.liveInputSerial) this.liveInputFor = null;
       this.events.error?.(
         `The audio input could not be opened (${error instanceof Error ? error.message : String(error)}). ${hosted ? 'Pick a test input.' : 'Allow the microphone for this page, or pick a test input.'}`,
       );
@@ -667,9 +674,19 @@ export class AudioEngine {
   }
 
   private applyTestSignal() {
-    this.stopTestSignal();
     const ctx = this.ctx,
       bus = this.inputBus;
+    // The audio input stays open from one patch to the next: opening it again leaves a gap in what an effect hears.
+    // One whose tracks have all ended is opened again.
+    if (
+      ctx &&
+      this.testSignal === 'input' &&
+      this.current?.info.audioIn &&
+      this.liveInputFor === ctx &&
+      (!this.liveInput || this.liveInput.stream.active)
+    )
+      return;
+    this.stopTestSignal();
     if (!ctx || !bus || !this.current?.info.audioIn || this.testSignal === 'off') {
       if (bus) bus.gain.value = 0;
       return;

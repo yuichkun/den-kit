@@ -542,16 +542,18 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
     await waitCompiled(page);
     await page.waitForFunction(() => (window as unknown as K).__kit.midiState.value === 'denied');
     assert.equal(await kit(page, k => k.input.value), 'chords');
+    const loaded = () =>
+      page.waitForFunction(
+        () => {
+          const k = (window as unknown as K).__kit;
+          return k.engine.currentHash === k.generated.value.hash;
+        },
+        null,
+        { timeout: 60000 },
+      );
     await kit(page, k => k.loadStarter('chorus'));
     await settle(page);
-    await page.waitForFunction(
-      () => {
-        const k = (window as unknown as K).__kit;
-        return k.engine.currentHash === k.generated.value.hash;
-      },
-      null,
-      { timeout: 60000 },
-    );
+    await loaded();
     let peak = 0;
     for (let i = 0; i < 20 && peak <= 0.005; i++) peak = await outputPeak(page);
     assert.ok(peak > 0.005, 'the test material sounds through the effect');
@@ -581,6 +583,20 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
       for (let i = 1; i < bins.length; i++) if (bins[i]! > bins[best]!) best = i;
       return Math.abs((best * a.context.sampleRate) / a.fftSize - 1000) < 60;
     });
+    // The input stays open from one patch to the next: den-kit does not ask for it again.
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'connect',
+          from: { node: 'in1', port: 'left' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]),
+    );
+    await loaded();
+    await kit(page, k => k.engine.settled());
+    assert.deepEqual(await asked(page).then(a => [a.audio.length, a.live]), [1, 1]);
     // Picking something else lets go of the input.
     await page.selectOption('[data-testid=test-signal]', 'off');
     assert.equal((await asked(page)).live, 0);

@@ -148,7 +148,8 @@ export interface HostAudio {
   createContext(options: AudioContextOptions): AudioContext | Promise<AudioContext>;
   /**
    * Opens the audio an effect processes when the audio input is picked: a stream of its own for each call, whose
-   * tracks den-kit stops when it lets go of them.
+   * tracks den-kit stops when it lets go of them. den-kit keeps a stream from one patch to the next, and opens one
+   * again in a context that replaces the one it was opened in.
    */
   openInput(): Promise<MediaStream>;
   /**
