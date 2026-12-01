@@ -7,7 +7,10 @@
 // window.__holdHostAudio set before the page loads).
 import type { HostAudio } from '../../src/host/index.ts';
 
-type Kit = { engine: { running: boolean; hasNode: boolean } };
+type Kit = {
+  engine: { running: boolean; currentHash: string | null };
+  generated: { value: { hash: string } };
+};
 const page = window as unknown as {
   __hostAudio: typeof state;
   __holdHostAudio?: boolean;
@@ -32,7 +35,7 @@ const state = {
   asked: [] as AudioContextOptions[],
   /** Every stream den-kit opened, oldest first. */
   streams: [] as MediaStream[],
-  /** What den-kit had in place each time it said its sound is: audio running, a patch loaded, streams open. */
+  /** What den-kit had in place each time it said its sound is: audio running, the work's patch loaded, streams open. */
   ready: [] as Array<{ running: boolean; loaded: boolean; streams: number }>,
   /** Holds the clock of every context still, or lets it run again. */
   hold(still: boolean) {
@@ -65,8 +68,12 @@ const hostAudio: HostAudio = {
     return out.stream;
   },
   ready() {
-    const engine = page.__kit?.engine;
-    state.ready.push({ running: !!engine?.running, loaded: !!engine?.hasNode, streams: live() });
+    const kit = page.__kit;
+    state.ready.push({
+      running: !!kit?.engine.running,
+      loaded: !!kit && kit.engine.currentHash === kit.generated.value.hash,
+      streams: live(),
+    });
   },
 };
 export default hostAudio;

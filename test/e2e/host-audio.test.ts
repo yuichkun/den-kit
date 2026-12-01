@@ -365,6 +365,33 @@ describe("den-kit's sound inside a host's audio", () => {
     await page.close();
   });
 
+  it('a sound compiled while the context was stopped is loaded once it runs again, before the host hears', async () => {
+    const { page, errors } = await open({ initScript: 'window.__holdHostAudio = true;' });
+    await waitCompiled(page);
+    const run = (on: boolean) =>
+      page.evaluate(async on => {
+        const ctx: AudioContext = (window as unknown as K).__hostAudio.contexts[0];
+        await (on ? ctx.resume() : ctx.suspend());
+      }, on);
+    await run(false);
+    await loaded(page);
+    // The sound changes while the context is stopped: den-kit compiles it and keeps the one it has.
+    const before = await kit(page, k => k.engine.currentHash);
+    await changeSound(page, 9);
+    assert.equal(await kit(page, k => k.engine.currentHash), before);
+    assert.deepEqual(await told(page), []);
+    await page.evaluate(() => (window as unknown as K).__hostAudio.hold(false));
+    await run(true);
+    await waitTold(page);
+    assert.deepEqual(await told(page), [{ running: true, loaded: true, streams: 0 }]);
+    assert.equal(
+      await kit(page, k => k.engine.currentHash),
+      await kit(page, k => k.generated.value.hash),
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('with nothing to play, the host still hears that the sound is in place', async () => {
     const { page, errors } = await open();
     await waitCompiled(page);

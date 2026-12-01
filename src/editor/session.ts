@@ -248,8 +248,7 @@ export class KitSession {
             state: (state, message) => {
               this.engineState.value = state;
               this.engineMessage.value = message;
-              // A context that stopped while the sound got in place has the host told once it runs again.
-              if (state === 'running') void this.tellHostReady();
+              if (state === 'running') void this.hostedSoundRuns();
             },
             health: (message, muted) => {
               this.healthMuted.value = muted;
@@ -1127,6 +1126,30 @@ export class KitSession {
     void this.ensureAudio(false).then(ok => {
       if (ok) void this.connectMidi();
     });
+  }
+
+  /**
+   * A host's context may stop and run again with no click. When it runs, the sound that was compiled while it did
+   * not is loaded, and a host that has not been told that the sound is in place is told.
+   */
+  private async hostedSoundRuns() {
+    if (!this.host?.audio) return;
+    const artifact = this.compiler.cached(this.generated.value.hash);
+    // A compile or a load on its way brings its own sound in.
+    if (
+      artifact &&
+      artifact.hash !== this.engine.currentHash &&
+      !this.soundWork &&
+      !this.compileTimer
+    ) {
+      this.soundWork++;
+      try {
+        await this.loadIntoEngine(artifact);
+      } finally {
+        this.soundWork--;
+      }
+    }
+    void this.tellHostReady();
   }
 
   /**
