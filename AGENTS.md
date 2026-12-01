@@ -115,9 +115,10 @@ The repository and GitHub are public.
    anything it adds that the list does not cover.
 6. When CI passes and the latest Codex review has no open findings, ask @yuichkun for a
    review: as a review request on the pull request, or in chat when the pull request is
-   @yuichkun's own. A change to how a story looks keeps the Chromatic checks red until
-   @yuichkun approves it in Chromatic's UI Review: say in the pull request which stories
-   changed and why. Only @yuichkun merges pull requests and publishes releases.
+   @yuichkun's own. Say in the pull request which stories change how they look and why:
+   @yuichkun adds the `chromatic` label to check a pull request's look in Chromatic before
+   it merges ([docs/development.md](docs/development.md#storybook)). Do not add the label
+   yourself. Only @yuichkun merges pull requests and publishes releases.
 
 ## Review guidelines
 

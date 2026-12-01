@@ -89,11 +89,11 @@ None of this is needed to open or test pull requests.
    and `APPLE_TEAM_ID`, and leave the three `APPLE_API_*` secrets empty.
 
 5. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
-   requests (Settings → General → Features). Protect `main` with pull requests and the `verify` and
-   `desktop-package` checks, and make sure tag rules allow the workflow to create `v*` tags. A
-   maintainer reviews every release pull request before merging it. The ruleset requires no
-   approvals, because GitHub does not let authors approve their own pull requests. Who merges is
-   set in [AGENTS.md](AGENTS.md#pull-requests), not by the ruleset.
+   requests (Settings → General → Features). Protect `main` with pull requests and the `verify`,
+   `desktop-package` and `UI Tests` checks, and make sure tag rules allow the workflow to create
+   `v*` tags. A maintainer reviews every release pull request before merging it. The ruleset
+   requires no approvals, because GitHub does not let authors approve their own pull requests. Who
+   merges is set in [AGENTS.md](AGENTS.md#pull-requests), not by the ruleset.
    Do not require branches to be up to date before merging. The CI on `main` catches changes
    that break each other, and the Release workflow refuses to publish unless the merge matches the
    reviewed release pull request, so only release pull requests need updating first (step 5 of

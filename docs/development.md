@@ -140,15 +140,20 @@ and Tile Light. `vp run test:stories` runs every story in Chromium, a control's 
 each base theme and those of den-kit's screens once in each of den-kit's themes: its
 `play` function and an accessibility check, which fails the test unless the story
 file sets `a11y: { test: 'todo' }`. `vp run storybook:build` builds a static Storybook
-into `dist/storybook/`.
+into `dist/storybook/`, with the `preview-stats.json` that Chromatic reads to find the
+stories a change affects.
 
-Every push publishes the built Storybook to [Chromatic](https://www.chromatic.com/docs/)
-([.github/workflows/chromatic.yml](../.github/workflows/chromatic.yml)), with a snapshot
+[Chromatic](https://www.chromatic.com/docs/)
+([.github/workflows/chromatic.yml](../.github/workflows/chromatic.yml)) takes a snapshot
 of each control's story in each base theme and of each story of den-kit's screens in
-each of den-kit's themes. On a pull request, Chromatic's UI Review shows each changed
-story beside the base branch's, to comment on and approve, and reports to the pull
-request as the UI Review and UI Tests checks. The workflow needs the
-`CHROMATIC_PROJECT_TOKEN` secret.
+each of den-kit's themes, and compares it with the last accepted one. It tests `main`
+after every merge, taking new snapshots only of the stories that depend on changed files
+(TurboSnap), accepts what changed as `main`'s new baselines, and comments on the merged
+pull request when snapshots changed. It tests a pull request only while the pull
+request has the `chromatic` label: every push then takes all the snapshots again, and
+the UI Tests check stays pending until the changes are accepted in Chromatic. Without
+the label, the workflow passes the UI Tests check without taking snapshots. The
+workflow needs the `CHROMATIC_PROJECT_TOKEN` secret.
 
 A control's stories are in `<control>.stories.ts` beside it. A part of den-kit's screens
 has its stories in `<Component>.stories.ts` beside it, tagged `editor`, and
