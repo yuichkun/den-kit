@@ -1,10 +1,10 @@
 // The development host: den-kit in a browser tab from `vp run dev`, with the AI
 // bridge that `dev` starts and BrowserPod with the developer's own key (.env),
-// or the stand-in pod of the e2e harness, and with the live input of the module
-// KIT_LIVE_INPUT names. Developers see the runtime's own messages and the
-// commands that fix the setup.
+// or the stand-in pod of the e2e harness, and with its sound inside the audio of
+// the module KIT_HOST_AUDIO names. Developers see the runtime's own messages and
+// the commands that fix the setup.
 import bridgeConfig from 'virtual:kit-bridge';
-import liveInput from 'virtual:kit-live-input';
+import audio from 'virtual:kit-host-audio';
 import podConfig from 'virtual:kit-pod';
 import type { Host, PodFactory } from '../src/host/index.ts';
 import { startEditor } from '../src/editor/start.ts';
@@ -56,7 +56,7 @@ const host: Host = {
   sandbox: bridgeConfig.token ? devSandbox(bridgeConfig.token, bridgeConfig.port) : null,
   fetch: null,
   screenCapture: tabCapture(),
-  liveInput,
+  audio,
   consent: null,
   lifecycle: null,
 };

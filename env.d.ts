@@ -15,9 +15,9 @@ declare module 'virtual:kit-pod' {
   const pod: { apiKey: string | null; fakeUrl: string | null };
   export default pod;
 }
-declare module 'virtual:kit-live-input' {
-  const liveInput: import('./src/host/index.ts').LiveInput | null;
-  export default liveInput;
+declare module 'virtual:kit-host-audio' {
+  const audio: import('./src/host/index.ts').HostAudio | null;
+  export default audio;
 }
 declare module 'virtual:kit-types' {
   const snapshot: import('./src/sound/compile/type-project.ts').TypeFiles;

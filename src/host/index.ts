@@ -24,8 +24,8 @@ export interface Host {
   fetch: Fetch | null;
   /** Pictures of den-kit as the person sees it, or null when the host cannot take them. */
   screenCapture: ScreenCapture | null;
-  /** Audio and notes the host plays into den-kit, or null when den-kit opens the computer's input devices itself. */
-  liveInput: LiveInput | null;
+  /** den-kit's sound inside the host's own audio, or null when den-kit plays through the computer's devices. */
+  audio: HostAudio | null;
   /** Asking for and keeping the person's consent to analytics, or null when nothing is sent. */
   consent: Consent | null;
   /** Updates, quitting and restarting, or null when the host does not manage them. */
@@ -134,22 +134,28 @@ export interface ScreenCapture {
 }
 
 /**
- * What the host plays into den-kit in place of the computer's input devices, such as the track and the MIDI of a
- * DAW that den-kit runs inside. For a part that is null, den-kit opens the computer's devices through the Web APIs.
+ * What a host provides when it runs den-kit's sound inside its own audio, such as a DAW that den-kit is a plugin
+ * of. With it, den-kit starts its sound as it opens, without waiting for a click; an effect hears the host's audio
+ * from the start; the output leaves den-kit as the patch puts it out, at full level and unclipped; and nothing that
+ * needs the host's audio to run has a time limit, because the host may hold its audio still for any length of time.
  */
-export interface LiveInput {
+export interface HostAudio {
   /**
-   * Opens the audio an effect processes when the person picks the audio input: a stream of its own for each call,
-   * whose tracks den-kit stops when it lets go of them.
+   * Makes the AudioContext den-kit's sound runs in, from the options den-kit asks for. den-kit calls it when its
+   * sound starts and each time it replaces the context, and resumes and closes the contexts it gets. A context
+   * that does not run yet stays in use: den-kit goes on with it once it runs, or after a click.
    */
-  audio: (() => Promise<MediaStream>) | null;
-  /** Calls `play` for each note as it is played, until the function it returns is called. */
-  notes: ((play: (note: LiveNote) => void) => () => void) | null;
-}
-/** A key by its MIDI note number: pressed with `velocity` 1 to 127, released with `velocity` 0. */
-export interface LiveNote {
-  note: number;
-  velocity: number;
+  createContext(options: AudioContextOptions): AudioContext | Promise<AudioContext>;
+  /**
+   * Opens the audio an effect processes when the audio input is picked: a stream of its own for each call, whose
+   * tracks den-kit stops when it lets go of them.
+   */
+  openInput(): Promise<MediaStream>;
+  /**
+   * den-kit calls it once, when the sound of the work it opened with is in place: the context runs, and the patch
+   * is loaded with its assets and the audio input it hears, or there is nothing to play.
+   */
+  ready(): void;
 }
 
 export interface Consent {

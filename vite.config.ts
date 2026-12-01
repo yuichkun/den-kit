@@ -166,11 +166,11 @@ function kitVirtual(): Plugin {
       // from the dev server: a build never carries it. KIT_FAKE_POD_URL is set only by the e2e harness (a test stand-in).
       if (id === '\0virtual:kit-pod')
         return `export default ${JSON.stringify(serving ? { apiKey: process.env.BROWSERPOD_API_KEY || null, fakeUrl: process.env.KIT_FAKE_POD_URL || null } : { apiKey: null, fakeUrl: null })};`;
-      // The development host's live input (src/host, LiveInput): the default export of the module KIT_LIVE_INPUT
-      // names, bundled with what it imports so that it can live anywhere on the developer's computer. Only from
-      // the dev server, which bundles it once: a build never carries it.
-      if (id === '\0virtual:kit-live-input') {
-        const file = serving && process.env.KIT_LIVE_INPUT;
+      // The audio the development host's sound runs inside (src/host, HostAudio): the default export of the module
+      // KIT_HOST_AUDIO names, bundled with what it imports so that it can live anywhere on the developer's computer.
+      // Only from the dev server, which bundles it once: a build never carries it.
+      if (id === '\0virtual:kit-host-audio') {
+        const file = serving && process.env.KIT_HOST_AUDIO;
         if (!file) return 'export default null;';
         const result = await build({
           entryPoints: [resolve(kit, file)],

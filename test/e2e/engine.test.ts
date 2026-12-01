@@ -509,7 +509,7 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
     await page.close();
   });
 
-  it("without a host's live input, an effect hears the computer's audio input once it is picked, and den-kit asks the browser for MIDI", async () => {
+  it("without a host's audio, an effect hears the computer's audio input once it is picked, and den-kit asks the browser for MIDI", async () => {
     type Asked = { audio: Array<{ constraints: unknown; stream: MediaStream }>; midi: number };
     const asked = (page: Page): Promise<{ audio: unknown[]; live: number; midi: number }> =>
       page.evaluate(() => {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // What an effect patch hears while you try it: test material, or the audio
 // input: the computer's (a guitar through an interface, a microphone), or the one
-// the host passes in.
+// a host that runs the audio passes in.
 import type { TestSignal } from '../sound/audio-engine.ts';
 import { useSession } from './context.ts';
 
@@ -11,7 +11,7 @@ const INPUTS: Array<[TestSignal, string]> = [
   ['chords', 'Chords'],
   ['drums', 'Drums'],
   ['noise', 'Noise'],
-  ['input', session.host?.liveInput?.audio ? 'Audio input' : 'Audio input (mic / line)'],
+  ['input', session.host?.audio ? 'Audio input' : 'Audio input (mic / line)'],
   ['off', 'Silence'],
 ];
 </script>
