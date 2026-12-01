@@ -62,8 +62,9 @@ Development settings in a local `.env` file:
 
 `KIT_HOST_AUDIO` names a module whose default export is a `HostAudio`
 (`src/host/index.ts`): the development host then runs den-kit's sound inside that
-module's audio, as a host such as a DAW does. The development server bundles it once,
-with what it imports; restart `vp run dev` after you change it.
+module's audio, as a host such as a DAW does. The module runs before the page's load
+event. The development server bundles it once, with what it imports; restart
+`vp run dev` after you change it.
 
 ### Project workspace
 

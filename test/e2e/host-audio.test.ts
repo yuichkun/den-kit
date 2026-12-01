@@ -130,6 +130,11 @@ describe("den-kit's sound inside a host's audio", () => {
     assert.deepEqual(await page.evaluate(() => (window as unknown as K).__hostAudio.asked), [
       { sampleRate: 48000, latencyHint: 'interactive' },
     ]);
+    // The host's module ran before the page had loaded.
+    assert.notEqual(
+      await page.evaluate(() => (window as unknown as K).__hostAudio.ranAt),
+      'complete',
+    );
     await waitTold(page);
     assert.deepEqual(await told(page), [{ running: true, loaded: true, streams: 0 }]);
     await kit(page, k => k.engine.noteOn(48, 100));

@@ -25,6 +25,8 @@ const live = () =>
   state.streams.filter(s => s.getTracks().some(t => t.readyState === 'live')).length;
 
 const state = {
+  /** How far the page had loaded when this module ran. */
+  ranAt: document.readyState,
   /** Every context den-kit asked for, oldest first, and the options it asked with. */
   contexts: [] as AudioContext[],
   asked: [] as AudioContextOptions[],
