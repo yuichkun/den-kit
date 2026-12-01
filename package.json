@@ -18,7 +18,7 @@
     "test:desktop": "node --test --test-concurrency=1 test/desktop/*.test.ts",
     "test:stories": "vp test run --project 'stories-*'",
     "storybook": "storybook dev --port 6006 --no-open",
-    "storybook:build": "storybook build --output-dir dist/storybook",
+    "storybook:build": "storybook build --output-dir dist/storybook --stats-json",
     "build": "vp run typecheck && vp build && vp build --config vite.player.config.ts",
     "desktop:build": "vp run build && node scripts/build-desktop.ts",
     "desktop:run": "node scripts/run-desktop.ts",

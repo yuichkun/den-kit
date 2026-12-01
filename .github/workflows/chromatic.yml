@@ -1,17 +1,55 @@
 name: Chromatic
-# Publishes the Storybook of every push to Chromatic for review; docs/development.md (Storybook) says what it does.
-on: push
+# Tests the Storybook in Chromatic on main after each merge, and on a pull request only while it has
+# the chromatic label; docs/development.md (Storybook) says what it does.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 permissions:
   contents: read
 jobs:
+  # Without the label, the required UI Tests check passes without taking snapshots.
+  not-tested:
+    if: >-
+      github.event_name == 'pull_request'
+      && !contains(github.event.pull_request.labels.*.name, 'chromatic')
+      && ((github.event.action != 'labeled' && github.event.action != 'unlabeled')
+        || github.event.label.name == 'chromatic')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA"
+          -f state=success -f context='UI Tests'
+          -f description='Not tested: add the chromatic label to test this pull request'
   storybook:
+    if: >-
+      github.event_name == 'push'
+      || (contains(github.event.pull_request.labels.*.name, 'chromatic')
+        && ((github.event.action != 'labeled' && github.event.action != 'unlabeled')
+          || github.event.label.name == 'chromatic'))
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    # A newer push to the same pull request replaces a run that has not finished.
+    concurrency:
+      group: chromatic-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Chromatic reads the git history to find the build each snapshot is compared with.
           fetch-depth: 0
+          # On a pull request, the pushed commit rather than GitHub's merge with main, as Chromatic's docs advise.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
@@ -20,7 +58,25 @@ jobs:
       - run: npm ci
       - run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
       - run: vp run storybook:build
-      - uses: chromaui/action@5bcadb5104b09e360e210c54f95a7437c2d82bab # v18.13.3
+      - id: chromatic
+        uses: chromaui/action@5bcadb5104b09e360e210c54f95a7437c2d82bab # v18.13.3
         with:
           projectToken: ${{ secrets.CHROMATIC_PROJECT_TOKEN }}
           storybookBuildDir: dist/storybook
+          # TurboSnap only on main: Chromatic's TurboSnap docs say it does not work with the pull_request event.
+          onlyChanged: ${{ github.event_name == 'push' }}
+          # main keeps what was merged as its baselines, so a labeled pull request shows only its own changes.
+          autoAcceptChanges: main
+      - name: Tell the merged pull request that snapshots changed
+        # A string such as 'undefined' compares as not a number, so only a real count above 0 posts.
+        if: github.event_name == 'push' && steps.chromatic.outputs.changeCount > 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COUNT: ${{ steps.chromatic.outputs.changeCount }}
+          BUILD: ${{ steps.chromatic.outputs.buildUrl }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
+              -f body="This merge changed $COUNT snapshots on main, and Chromatic accepted them as the new baselines: $BUILD"
+          fi
