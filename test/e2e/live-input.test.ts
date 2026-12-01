@@ -81,6 +81,23 @@ describe('live input from the host', () => {
       before.opened,
     );
     assert.deepEqual(await streams(page), { opened: before.opened + 1, live: 1 });
+    // Of two openings at once, den-kit keeps the later one and stops the other.
+    await kit(page, k => {
+      k.setInput('input');
+      k.setInput('input');
+    });
+    await page.waitForFunction(
+      opened => (window as unknown as K).__liveInput.streams.length === opened + 3,
+      before.opened,
+    );
+    await page.waitForFunction(
+      () =>
+        (window as unknown as K).__liveInput.streams.filter((s: MediaStream) =>
+          s.getTracks().some(t => t.readyState === 'live'),
+        ).length === 1,
+      null,
+      { timeout: 5000 },
+    );
     assert.deepEqual(errors, []);
     await page.close();
   });

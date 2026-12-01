@@ -93,6 +93,8 @@ export class AudioEngine {
   private inputTimer: ReturnType<typeof setInterval> | null = null;
   private inputSources: AudioScheduledSourceNode[] = [];
   private liveInput: { stream: MediaStream; source: MediaStreamAudioSourceNode } | null = null;
+  /** Goes up each time the audio input is opened or let go of: an opening that finishes after that is dropped. */
+  private liveInputSerial = 0;
   private guitar: AudioBuffer | null = null;
   private phraseTimers: Array<ReturnType<typeof setTimeout>> = [];
   private healthTimes: number[] = [];
@@ -555,6 +557,7 @@ export class AudioEngine {
       s.disconnect();
     }
     this.inputSources = [];
+    this.liveInputSerial++;
     if (this.liveInput) {
       this.liveInput.source.disconnect();
       for (const t of this.liveInput.stream.getTracks()) t.stop();
@@ -568,13 +571,14 @@ export class AudioEngine {
    */
   private async startLiveInput(bus: GainNode, ctx: AudioContext) {
     const hosted = this.options.openInput;
+    const serial = ++this.liveInputSerial;
     try {
       const stream = hosted
         ? await hosted()
         : await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
           });
-      if (this.testSignal !== 'input' || this.ctx !== ctx) {
+      if (serial !== this.liveInputSerial || this.ctx !== ctx) {
         for (const t of stream.getTracks()) t.stop();
         return;
       }
