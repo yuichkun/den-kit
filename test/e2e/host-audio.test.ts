@@ -292,6 +292,26 @@ describe("den-kit's sound inside a host's audio", () => {
     await page.close();
   });
 
+  it('when the context stops before the sound is in place, the host hears once it runs again', async () => {
+    const { page, errors } = await open({ initScript: 'window.__holdHostAudio = true;' });
+    await waitCompiled(page);
+    const run = (on: boolean) =>
+      page.evaluate(async on => {
+        const ctx: AudioContext = (window as unknown as K).__hostAudio.contexts[0];
+        await (on ? ctx.resume() : ctx.suspend());
+      }, on);
+    // The sound waits for the host's clock when the host stops the context.
+    await run(false);
+    await loaded(page);
+    assert.equal(await kit(page, k => k.engineState.value), 'suspended');
+    assert.deepEqual(await told(page), []);
+    await run(true);
+    await waitTold(page);
+    assert.deepEqual(await told(page), [{ running: true, loaded: true, streams: 0 }]);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('with nothing to play, the host still hears that the sound is in place', async () => {
     const { page, errors } = await open();
     await waitCompiled(page);

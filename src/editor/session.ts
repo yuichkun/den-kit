@@ -248,6 +248,8 @@ export class KitSession {
             state: (state, message) => {
               this.engineState.value = state;
               this.engineMessage.value = message;
+              // A context that stopped while the sound got in place has the host told once it runs again.
+              if (state === 'running') void this.tellHostReady();
             },
             health: (message, muted) => {
               this.healthMuted.value = muted;
@@ -1100,10 +1102,10 @@ export class KitSession {
   }
 
   async enableAudio(asked = true) {
-    const ok = await this.engine.start(asked);
-    if (!ok) return false;
+    // Counted from before the start: the engine says that it runs before the sound is loaded.
     this.soundWork++;
     try {
+      if (!(await this.engine.start(asked))) return false;
       const artifact = this.compiler.cached(this.generated.value.hash);
       if (artifact) await this.loadIntoEngine(artifact);
       // A compile already on its way loads itself once audio runs; do not start a second one.
