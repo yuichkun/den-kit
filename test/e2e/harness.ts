@@ -294,6 +294,74 @@ export async function outputPeak(page: Page, ms = 300): Promise<number> {
   }, ms);
 }
 
+/**
+ * What the patch puts out and what reaches the speakers over the same `frames` frames, sample for sample: the left
+ * and right channel of each, taken where the engine's two analysers sit.
+ */
+export async function recordOutput(
+  page: Page,
+  frames: number,
+): Promise<{ patch: [number[], number[]]; speakers: [number[], number[]] }> {
+  return page.evaluate(async frames => {
+    const w = window as unknown as {
+      __kit: {
+        engine: { ctx: AudioContext; rawAnalyser: AnalyserNode; outAnalyser: AnalyserNode };
+      };
+      kitE2eRecorders?: number;
+    };
+    const { ctx, rawAnalyser, outAnalyser } = w.__kit.engine;
+    // A processor name can be registered once in a context, so each recording has its own.
+    const name = `kit-e2e-recorder-${(w.kitE2eRecorders = (w.kitE2eRecorders ?? 0) + 1)}`;
+    // Both taps arrive in one process() call, so they line up; the first quanta pass while the taps connect.
+    const source = `registerProcessor(${JSON.stringify(name)}, class extends AudioWorkletProcessor {
+      constructor(options) {
+        super();
+        this.frames = options.processorOptions.frames;
+        this.skip = 8;
+        this.taken = 0;
+        this.data = [0, 1, 2, 3].map(() => new Float32Array(this.frames));
+      }
+      process(inputs) {
+        if (this.skip-- > 0) return true;
+        const n = Math.min(128, this.frames - this.taken);
+        for (let k = 0; k < 4; k++) {
+          const channel = inputs[k >> 1][k & 1];
+          if (channel) this.data[k].set(channel.subarray(0, n), this.taken);
+        }
+        this.taken += n;
+        if (this.taken < this.frames) return true;
+        this.port.postMessage(this.data);
+        return false;
+      }
+    });`;
+    const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+    await ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    const recorder = new AudioWorkletNode(ctx, name, {
+      numberOfInputs: 2,
+      numberOfOutputs: 1,
+      channelCount: 2,
+      channelCountMode: 'explicit',
+      processorOptions: { frames },
+    });
+    const recorded = new Promise<Float32Array[]>(resolve => {
+      recorder.port.onmessage = event => resolve(event.data as Float32Array[]);
+    });
+    // A node is rendered only on a path to the destination; the silent gain keeps the recorder unheard.
+    const sink = new GainNode(ctx, { gain: 0 });
+    recorder.connect(sink).connect(ctx.destination);
+    rawAnalyser.connect(recorder, 0, 0);
+    outAnalyser.connect(recorder, 0, 1);
+    const data = await recorded;
+    rawAnalyser.disconnect(recorder);
+    outAnalyser.disconnect(recorder);
+    recorder.disconnect();
+    sink.disconnect();
+    const [patchL, patchR, speakersL, speakersR] = data.map(channel => Array.from(channel));
+    return { patch: [patchL!, patchR!], speakers: [speakersL!, speakersR!] };
+  }, frames);
+}
+
 /** The loudest frequency of the output over the next half second, from the engine's analyser. */
 export async function outputLoudest(page: Page): Promise<{ hz: number; db: number }> {
   return page.evaluate(async () => {

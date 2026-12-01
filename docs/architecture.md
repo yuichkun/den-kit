@@ -110,8 +110,8 @@ the sound to `screen`.
   the MIDI and audio input devices ([Interfaces](#interfaces), Live input). An effect
   processes the audio input or a test signal that den-kit plays to try it; audio assets
   reach a patch through a Sampler or a codebox.
-- The output passes a safety stage, a limiter, a clipper and a mute for broken audio, before
-  it reaches the speakers. Sound a code part plays on its own does not pass it.
+- The output passes a safety stage, a clipper and a mute for broken audio, before it reaches
+  the speakers. Sound a code part plays on its own does not pass it.
 
 ## The work
 

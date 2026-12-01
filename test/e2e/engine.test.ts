@@ -11,6 +11,7 @@ import {
   openKit,
   outputLoudest,
   outputPeak,
+  recordOutput,
   reloadKit,
   startAudio,
   startHarness,
@@ -126,6 +127,23 @@ describe('audio engine', () => {
       return (k.engine as any).current.node.params.gain1_gain.value;
     });
     assert.ok(Math.abs(value - 0.5) < 1e-6, `param value ${value}`);
+    await page.close();
+  });
+
+  it('what the patch puts out reaches the speakers at the output volume, with no delay and nothing else changed', async () => {
+    const { page } = await ready();
+    await kit(page, k => k.engine.noteOn(48, 100));
+    await page.waitForTimeout(200);
+    const { patch, speakers } = await recordOutput(page, 9600);
+    const volume = await kit(page, k => k.engine.volume);
+    const peak = Math.max(...patch.flat().map(Math.abs));
+    // Sounding, and under the level where the clipper starts to act.
+    assert.ok(peak > 0.01 && peak * volume < 0.9, `patch peak ${peak}`);
+    let worst = 0;
+    for (const channel of [0, 1])
+      for (let i = 0; i < patch[channel]!.length; i++)
+        worst = Math.max(worst, Math.abs(speakers[channel]![i]! - patch[channel]![i]! * volume));
+    assert.ok(worst < 1e-5, `the speakers differ from the patch by up to ${worst}`);
     await page.close();
   });
 

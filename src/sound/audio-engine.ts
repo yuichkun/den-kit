@@ -1,7 +1,7 @@
 // Live audio: one 48 kHz AudioContext, compiled artifacts swapped in with a short
 // crossfade, held notes re-sent across swaps, knob values applied as AudioParams,
 // assets decoded and sent to the processor that reads them, and a safety stage
-// (limiter + clipper + health mute) in front of the speakers.
+// (clipper + health mute) in front of the speakers.
 import { createNode, type CompiledProcessor, type UnworkletNode } from '@unworklet/core';
 import { makeWorkletNamespaceFromMeta } from '@unworklet/core/worklet';
 import type { Artifact } from './compile/protocol.ts';
@@ -163,13 +163,6 @@ export class AudioEngine {
     this.stats.registrations = 0;
     this.rawAnalyser = new AnalyserNode(ctx, { fftSize: 2048 });
     this.master = new GainNode(ctx, { gain: this.volume });
-    const limiter = new DynamicsCompressorNode(ctx, {
-      threshold: -3,
-      knee: 0,
-      ratio: 20,
-      attack: 0.001,
-      release: 0.1,
-    });
     const curve = new Float32Array(1025).map((_, i) =>
       Math.max(-0.98, Math.min(0.98, (i / 512 - 1) * 1)),
     );
@@ -177,7 +170,6 @@ export class AudioEngine {
     this.outAnalyser = new AnalyserNode(ctx, { fftSize: 2048 });
     this.rawAnalyser
       .connect(this.master)
-      .connect(limiter)
       .connect(clip)
       .connect(this.outAnalyser)
       .connect(ctx.destination);
