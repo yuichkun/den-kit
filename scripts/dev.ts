@@ -77,6 +77,10 @@ try {
   console.log(
     `  Pod → ${process.env.BROWSERPOD_API_KEY ? `BrowserPod, key ${maskSecret(process.env.BROWSERPOD_API_KEY)} (starts in the page when a work needs it)` : 'off (put BROWSERPOD_API_KEY in .env to give the AI a pod: bash, git, Node, npm)'}`,
   );
+  if (process.env.KIT_LIVE_INPUT)
+    console.log(
+      `  Live input → ${process.env.KIT_LIVE_INPUT} (in place of the computer's MIDI and audio input)`,
+    );
   if (codex) {
     // Start Codex after the editor is up; its state shows in the editor (and here).
     let last = '';

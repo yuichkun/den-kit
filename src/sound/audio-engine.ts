@@ -9,7 +9,10 @@ import { testSignal as testSignalData } from './analysis.ts';
 import { slotPayload, type AssetLoad } from './assets.ts';
 
 export type EngineState = 'off' | 'starting' | 'running' | 'suspended' | 'error';
-/** What an effect patch hears: test material, the computer's audio input (`input`: a microphone or a line in), or nothing. */
+/**
+ * What an effect patch hears: test material, the audio input (`input`: the computer's, a microphone or a line in,
+ * or the one the host passes in), or nothing.
+ */
 export type TestSignal = 'off' | 'chords' | 'drums' | 'noise' | 'guitar' | 'input';
 
 export interface LoadInfo {
@@ -43,6 +46,8 @@ export interface EngineOptions {
   /** Rotate the AudioContext after this many module registrations (Web Audio cannot unload modules). */
   rotateAfter?: number;
   crossfadeMs?: number;
+  /** Opens the audio input a host passes in (src/host, LiveInput) in place of the computer's. */
+  openInput?: (() => Promise<MediaStream>) | null;
 }
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -107,6 +112,7 @@ export class AudioEngine {
       createContext: () => new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' }),
       rotateAfter: options.rotateAfter ?? 40,
       crossfadeMs: options.crossfadeMs ?? 30,
+      openInput: options.openInput ?? null,
       ...(options.createContext ? { createContext: options.createContext } : {}),
     };
   }
@@ -556,12 +562,18 @@ export class AudioEngine {
     }
   }
 
-  /** The computer's audio input, unprocessed (no echo cancelling, noise suppression or automatic gain). */
+  /**
+   * The audio input: the one the host passes in, or else the computer's, unprocessed (no echo cancelling, noise
+   * suppression or automatic gain).
+   */
   private async startLiveInput(bus: GainNode, ctx: AudioContext) {
+    const hosted = this.options.openInput;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
+      const stream = hosted
+        ? await hosted()
+        : await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+          });
       if (this.testSignal !== 'input' || this.ctx !== ctx) {
         for (const t of stream.getTracks()) t.stop();
         return;
@@ -571,7 +583,7 @@ export class AudioEngine {
       this.liveInput = { stream, source };
     } catch (error) {
       this.events.error?.(
-        `The audio input could not be opened (${error instanceof Error ? error.message : String(error)}). Allow the microphone for this page, or pick a test input.`,
+        `The audio input could not be opened (${error instanceof Error ? error.message : String(error)}). ${hosted ? 'Pick a test input.' : 'Allow the microphone for this page, or pick a test input.'}`,
       );
     }
   }

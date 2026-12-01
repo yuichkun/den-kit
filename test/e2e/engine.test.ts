@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import type { Page } from 'playwright';
 import {
   openKit,
+  outputLoudest,
   outputPeak,
   reloadKit,
   startAudio,
@@ -487,6 +488,85 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
       'the overlay explains it',
     );
     assert.equal(await kit(page, k => k.compileStatus.value), 'ok');
+    await page.close();
+  });
+
+  it("without a host's live input, an effect hears the computer's audio input once it is picked, and den-kit asks the browser for MIDI", async () => {
+    type Asked = { audio: Array<{ constraints: unknown; stream: MediaStream }>; midi: number };
+    const asked = (page: Page): Promise<{ audio: unknown[]; live: number; midi: number }> =>
+      page.evaluate(() => {
+        const a = (window as unknown as { __asked: Asked }).__asked;
+        return {
+          audio: a.audio.map(o => o.constraints),
+          live: a.audio.filter(o => o.stream.getTracks().some(t => t.readyState === 'live')).length,
+          midi: a.midi,
+        };
+      });
+    // The computer's input is a 1 kHz tone here; the browser refuses MIDI.
+    const { page, errors } = await openKit(h, {
+      initScript: `
+        window.__asked = { audio: [], midi: 0 };
+        navigator.mediaDevices.getUserMedia = async constraints => {
+          const context = new AudioContext();
+          await context.resume();
+          const out = context.createMediaStreamDestination();
+          const tone = new OscillatorNode(context, { frequency: 1000 });
+          tone.connect(new GainNode(context, { gain: 0.2 })).connect(out);
+          tone.start();
+          window.__asked.audio.push({ constraints, stream: out.stream });
+          return out.stream;
+        };
+        navigator.requestMIDIAccess = () => {
+          window.__asked.midi++;
+          return Promise.reject(new Error('refused'));
+        };`,
+    });
+    await waitCompiled(page);
+    await page.waitForFunction(() => (window as unknown as K).__kit.midiState.value === 'denied');
+    assert.equal(await kit(page, k => k.input.value), 'chords');
+    await kit(page, k => k.loadStarter('chorus'));
+    await settle(page);
+    await page.waitForFunction(
+      () => {
+        const k = (window as unknown as K).__kit;
+        return k.engine.currentHash === k.generated.value.hash;
+      },
+      null,
+      { timeout: 60000 },
+    );
+    let peak = 0;
+    for (let i = 0; i < 20 && peak <= 0.005; i++) peak = await outputPeak(page);
+    assert.ok(peak > 0.005, 'the test material sounds through the effect');
+    assert.ok((await outputLoudest(page)).hz < 800, 'the test material is lower than the tone');
+    assert.deepEqual(await asked(page), { audio: [], live: 0, midi: 1 });
+    await page.click('[data-testid=view-plugin]');
+    assert.equal(
+      await page.locator('[data-testid=test-signal] option[value=input]').textContent(),
+      'Audio input (mic / line)',
+    );
+    await page.selectOption('[data-testid=test-signal]', 'input');
+    await page.waitForFunction(
+      () => (window as unknown as { __asked: Asked }).__asked.audio.length === 1,
+    );
+    assert.deepEqual(await asked(page), {
+      audio: [
+        { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
+      ],
+      live: 1,
+      midi: 1,
+    });
+    await page.waitForFunction(() => {
+      const a: AnalyserNode = (window as unknown as K).__kit.engine.outAnalyser;
+      const bins = new Float32Array(a.frequencyBinCount);
+      a.getFloatFrequencyData(bins);
+      let best = 0;
+      for (let i = 1; i < bins.length; i++) if (bins[i]! > bins[best]!) best = i;
+      return Math.abs((best * a.context.sampleRate) / a.fftSize - 1000) < 60;
+    });
+    // Picking something else lets go of the input.
+    await page.selectOption('[data-testid=test-signal]', 'off');
+    assert.equal((await asked(page)).live, 0);
+    assert.deepEqual(errors, []);
     await page.close();
   });
 

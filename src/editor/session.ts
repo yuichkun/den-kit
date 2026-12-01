@@ -166,7 +166,7 @@ export class KitSession {
   /** Notes held from the on-screen keyboard, the computer keyboard or MIDI (for the keyboard display). */
   readonly heldNotes = ref<number[]>([]);
   readonly midiState = ref<'off' | 'on' | 'denied' | 'unsupported'>('off');
-  /** What an effect patch hears (test material or the computer's audio input). */
+  /** What an effect patch hears (test material or the audio input); the audio input from the start where the host passes it in. */
   readonly input = ref<TestSignal>('chords');
   readonly generated = shallowRef<Generated>(generate(this.doc.value, catalog));
   readonly validation = computed(() => validate(this.doc.value, catalog));
@@ -256,9 +256,10 @@ export class KitSession {
             },
             error: message => this.toast('error', `Audio: ${message}`),
           },
-          { rotateAfter: options.rotateAfter },
+          { rotateAfter: options.rotateAfter, openInput: this.host?.liveInput?.audio },
         ),
     );
+    if (this.host?.liveInput?.audio) this.setInput('input');
     this.compilerOptions = {
       createWorker: () => (options.createWorker ?? (() => new CompilerWorker()))() as never,
       timeoutMs: options.compileTimeoutMs,
@@ -1111,9 +1112,20 @@ export class KitSession {
   }
 
   private midiAccess: Promise<void> | null = null;
-  /** Listen to every MIDI input (asked once, after the first click; refusing is fine). */
+  /**
+   * Listen to the notes the host passes in, or else to every MIDI input (asked once, after the first click;
+   * refusing is fine).
+   */
   connectMidi(): Promise<void> {
     this.midiAccess ??= (async () => {
+      const hosted = this.host?.liveInput?.notes;
+      if (hosted) {
+        hosted(({ note, velocity }) =>
+          velocity > 0 ? this.noteOn(note, velocity) : this.noteOff(note),
+        );
+        this.midiState.value = 'on';
+        return;
+      }
       const nav = navigator as Navigator & { requestMIDIAccess?: () => Promise<MIDIAccess> };
       if (!nav.requestMIDIAccess) {
         this.midiState.value = 'unsupported';

@@ -24,6 +24,8 @@ export interface Host {
   fetch: Fetch | null;
   /** Pictures of den-kit as the person sees it, or null when the host cannot take them. */
   screenCapture: ScreenCapture | null;
+  /** Audio and notes the host plays into den-kit, or null when den-kit opens the computer's input devices itself. */
+  liveInput: LiveInput | null;
   /** Asking for and keeping the person's consent to analytics, or null when nothing is sent. */
   consent: Consent | null;
   /** Updates, quitting and restarting, or null when the host does not manage them. */
@@ -129,6 +131,25 @@ export interface ScreenCapture {
   picture(rect: PageRect, maxSide: number, wanted: () => boolean): Promise<Picture>;
   /** Sharing ended from outside den-kit (the browser's own Stop sharing). */
   onEnded(listener: () => void): () => void;
+}
+
+/**
+ * What the host plays into den-kit in place of the computer's input devices, such as the track and the MIDI of a
+ * DAW that den-kit runs inside. For a part that is null, den-kit opens the computer's devices through the Web APIs.
+ */
+export interface LiveInput {
+  /**
+   * Opens the audio an effect processes when the person picks the audio input: a stream of its own for each call,
+   * whose tracks den-kit stops when it lets go of them.
+   */
+  audio: (() => Promise<MediaStream>) | null;
+  /** Calls `play` for each note as it is played, until the function it returns is called. */
+  notes: ((play: (note: LiveNote) => void) => () => void) | null;
+}
+/** A key by its MIDI note number: pressed with `velocity` 1 to 127, released with `velocity` 0. */
+export interface LiveNote {
+  note: number;
+  velocity: number;
 }
 
 export interface Consent {

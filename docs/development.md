@@ -58,6 +58,12 @@ Development settings in a local `.env` file:
 | `KIT_CODEX`        | `off` runs without the AI.                              |
 | `KIT_CODEX_HOME`   | Use another Codex home, such as `~/.codex`.             |
 | `KIT_CODEX_BIN`    | Run another Codex binary than the pinned one.           |
+| `KIT_LIVE_INPUT`   | A module that is the host's live input (see below).     |
+
+`KIT_LIVE_INPUT` names a module whose default export is a `LiveInput`
+(`src/host/index.ts`): the notes and audio a host plays into den-kit in place of the
+computer's MIDI and audio input devices. The development server bundles it once, with
+what it imports; restart `vp run dev` after you change it.
 
 ### Project workspace
 

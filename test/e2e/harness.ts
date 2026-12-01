@@ -294,6 +294,20 @@ export async function outputPeak(page: Page, ms = 300): Promise<number> {
   }, ms);
 }
 
+/** The loudest frequency of the output over the next half second, from the engine's analyser. */
+export async function outputLoudest(page: Page): Promise<{ hz: number; db: number }> {
+  return page.evaluate(async () => {
+    const a = (window as unknown as { __kit: { engine: { outAnalyser: AnalyserNode } } }).__kit
+      .engine.outAnalyser;
+    const bins = new Float32Array(a.frequencyBinCount);
+    await new Promise(r => setTimeout(r, 500));
+    a.getFloatFrequencyData(bins);
+    let best = 0;
+    for (let i = 1; i < bins.length; i++) if (bins[i]! > bins[best]!) best = i;
+    return { hz: (best * a.context.sampleRate) / a.fftSize, db: bins[best]! };
+  });
+}
+
 export async function waitCompiled(page: Page, timeout = 60000) {
   await page.waitForFunction(
     () => {
