@@ -1128,8 +1128,9 @@ export class KitSession {
   }
 
   /**
-   * Tell a host that runs the audio, once, that the sound of the work den-kit opened with is in place: audio
-   * runs, no compile or load is on its way, and the assets and the audio input the sound waits for have arrived.
+   * Tell a host that runs the audio, once, that den-kit has done its part for the sound of the work it opened with
+   * (src/host, HostAudio.ready): audio runs, no compile or load is on its way, whether the last one ended well or
+   * not, and the assets and the audio input the sound waits for have arrived.
    */
   private async tellHostReady() {
     const inPlace = () =>

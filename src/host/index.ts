@@ -152,8 +152,10 @@ export interface HostAudio {
    */
   openInput(): Promise<MediaStream>;
   /**
-   * den-kit calls it once, when the sound of the work it opened with is in place: the context runs, and the patch
-   * is loaded with its assets and the audio input it hears, or there is nothing to play.
+   * den-kit calls it once, when it has done its part for the sound of the work it opened with: the context runs,
+   * and the patch is loaded with its assets and the audio input it hears. A work with nothing to play, or with a
+   * patch that does not compile or load, has it called too: den-kit shows the person what is wrong, and a host
+   * that waits for this call does not wait for a patch to be fixed.
    */
   ready(): void;
 }

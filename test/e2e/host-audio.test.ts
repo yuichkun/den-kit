@@ -304,6 +304,36 @@ describe("den-kit's sound inside a host's audio", () => {
     await page.close();
   });
 
+  it('with a patch that does not compile, the host still hears from den-kit, which says what is wrong', async () => {
+    const { page } = await open();
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        { op: 'setName', name: 'Does not compile' },
+        {
+          op: 'addNode',
+          node: {
+            id: 'box1',
+            type: 'kit.codebox',
+            code: "import { defineSubgraph } from '@unworklet/core';\nexport default defineSubgraph(() => ({ tick(i) { return { out: i.in.mul( } } }));",
+          },
+        },
+        {
+          op: 'connect',
+          from: { node: 'box1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]),
+    );
+    await reopenWith(page, 'Does not compile');
+    await waitTold(page);
+    assert.equal(await kit(page, k => k.compileStatus.value), 'error');
+    assert.ok((await kit(page, k => k.compileIssues.value)).some((i: any) => i.node === 'box1'));
+    assert.deepEqual(await told(page), [{ running: true, loaded: false, streams: 0 }]);
+    await page.close();
+  });
+
   it('a replaced context comes from the host too; den-kit closes the old one and does not tell the host again', async () => {
     const { page, errors } = await open({ query: '?rotateAfter=2' });
     await waitTold(page);
