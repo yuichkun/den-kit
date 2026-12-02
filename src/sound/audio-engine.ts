@@ -1,7 +1,10 @@
 // Live audio: one 48 kHz AudioContext, compiled artifacts swapped in with a short
-// crossfade, held notes re-sent across swaps, knob values applied as AudioParams,
-// assets decoded and sent to the processor that reads them, and a safety stage
-// (limiter + clipper + health mute) in front of the speakers.
+// crossfade, held notes re-sent and the audio input kept open across swaps, knob
+// values applied as AudioParams, assets decoded and sent to the processor that
+// reads them, and a safety stage (clipper + health mute) in front of the speakers.
+// Where a host runs the audio (EngineHost), the output leaves as the patch puts it
+// out, with the health mute alone, and nothing that needs the host's audio to run
+// has a time limit.
 import { createNode, type CompiledProcessor, type UnworkletNode } from '@unworklet/core';
 import { makeWorkletNamespaceFromMeta } from '@unworklet/core/worklet';
 import type { Artifact } from './compile/protocol.ts';
@@ -9,7 +12,10 @@ import { testSignal as testSignalData } from './analysis.ts';
 import { slotPayload, type AssetLoad } from './assets.ts';
 
 export type EngineState = 'off' | 'starting' | 'running' | 'suspended' | 'error';
-/** What an effect patch hears: test material, the computer's audio input (`input`: a microphone or a line in), or nothing. */
+/**
+ * What an effect patch hears: test material, the audio input (`input`: the computer's, a microphone or a line in,
+ * or the one the host passes in), or nothing.
+ */
 export type TestSignal = 'off' | 'chords' | 'drums' | 'noise' | 'guitar' | 'input';
 
 export interface LoadInfo {
@@ -36,13 +42,22 @@ export interface EngineEvents {
   state?: (state: EngineState, message: string) => void;
   health?: (message: string, muted: boolean) => void;
   error?: (message: string) => void;
+  /** The context a start left waiting has begun to run: a start now succeeds. */
+  startable?: () => void;
+}
+
+/** A host that runs the sound inside its own audio (src/host, HostAudio): it makes the contexts and passes the audio input in. */
+export interface EngineHost {
+  createContext(options: AudioContextOptions): AudioContext | Promise<AudioContext>;
+  openInput(): Promise<MediaStream>;
 }
 
 export interface EngineOptions {
-  createContext?: () => AudioContext;
   /** Rotate the AudioContext after this many module registrations (Web Audio cannot unload modules). */
   rotateAfter?: number;
   crossfadeMs?: number;
+  /** The host that runs the audio, or null when the sound plays through the computer's devices. */
+  host?: EngineHost | null;
 }
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -62,15 +77,18 @@ function timeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T
   });
 }
 
+const OFF = 'Audio is off. It starts on the first click or key press.';
+
 export class AudioEngine {
   state: EngineState = 'off';
-  message = 'Audio is off. It starts on the first click or key press.';
+  message = OFF;
   ctx: AudioContext | null = null;
   master: GainNode | null = null;
   rawAnalyser: AnalyserNode | null = null;
   outAnalyser: AnalyserNode | null = null;
   probeAnalysers: AnalyserNode[] = [];
-  volume = 0.5;
+  /** The output volume: half where den-kit plays through the computer's devices, full where a host runs the audio. */
+  volume: number;
   readonly stats = {
     created: 0,
     disposed: 0,
@@ -88,6 +106,10 @@ export class AudioEngine {
   private inputTimer: ReturnType<typeof setInterval> | null = null;
   private inputSources: AudioScheduledSourceNode[] = [];
   private liveInput: { stream: MediaStream; source: MediaStreamAudioSourceNode } | null = null;
+  /** The context the audio input is open in, or is being opened for. */
+  private liveInputFor: AudioContext | null = null;
+  /** Goes up each time the audio input is opened or let go of: an opening that finishes after that is dropped. */
+  private liveInputSerial = 0;
   private guitar: AudioBuffer | null = null;
   private phraseTimers: Array<ReturnType<typeof setTimeout>> = [];
   private healthTimes: number[] = [];
@@ -95,6 +117,12 @@ export class AudioEngine {
   private incoming: Node | null = null;
   private healthMuted = false;
   private loadSerial = 0;
+  /** The context being replaced: loads wait for it, so that one replacement serves them all. */
+  private rotating: Promise<void> | null = null;
+  /** Where a host runs the audio: a context it made that does not run yet. The next start goes on with it. */
+  private unstarted: AudioContext | null = null;
+  /** Assets on their way to a processor, and an audio input being opened. */
+  private unsettled = new Set<Promise<void>>();
   private assetLoads: AssetLoad[] = [];
   private decoded = new Map<string, Promise<AudioBuffer | null>>();
   private incomingSent: Map<string, string> | null = null;
@@ -104,11 +132,11 @@ export class AudioEngine {
   constructor(events: EngineEvents = {}, options: EngineOptions = {}) {
     this.events = events;
     this.options = {
-      createContext: () => new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' }),
       rotateAfter: options.rotateAfter ?? 40,
       crossfadeMs: options.crossfadeMs ?? 30,
-      ...(options.createContext ? { createContext: options.createContext } : {}),
+      host: options.host ?? null,
     };
+    this.volume = this.options.host ? 1 : 0.5;
   }
 
   private setState(state: EngineState, message: string) {
@@ -117,8 +145,12 @@ export class AudioEngine {
     this.events.state?.(state, message);
   }
 
-  /** Must be called from a user gesture. Safe to call repeatedly. */
-  async start(): Promise<boolean> {
+  /**
+   * Safe to call repeatedly. Must be called from a user gesture, except where a host runs the audio: there it is
+   * also called as den-kit opens, with `asked` false. A host's context that does not run yet is not a failure:
+   * den-kit goes back to waiting for a click, keeps the context, and says when it begins to run (`startable`).
+   */
+  async start(asked = true): Promise<boolean> {
     if (this.ctx && this.ctx.state === 'running') return true;
     if (this.ctx && this.ctx.state === 'suspended') {
       try {
@@ -132,14 +164,25 @@ export class AudioEngine {
     }
     this.setState('starting', 'Starting audio…');
     try {
-      const ctx = this.options.createContext();
-      if (ctx.sampleRate !== 48000) {
-        await ctx.close().catch(() => {});
-        throw new Error(
-          `den-kit needs a 48 kHz AudioContext; this device gave ${ctx.sampleRate} Hz. Set your audio output to 48 kHz and reload.`,
-        );
+      const kept = this.unstarted?.state === 'closed' ? null : this.unstarted;
+      const ctx = kept ?? (await this.makeContext());
+      if (!this.options.host) {
+        await timeout(ctx.resume(), 3000, 'Audio did not resume (the browser may need a click).');
+      } else {
+        await Promise.race([ctx.resume().catch(() => {}), wait(3000)]);
+        if (ctx.state !== 'running') {
+          if (this.unstarted !== ctx) {
+            this.unstarted = ctx;
+            ctx.addEventListener('statechange', () => {
+              if (this.unstarted === ctx && ctx.state === 'running') this.events.startable?.();
+            });
+          }
+          if (asked) this.setState('error', "The host's audio has not started.");
+          else this.setState('off', OFF);
+          return false;
+        }
+        this.unstarted = null;
       }
-      await timeout(ctx.resume(), 3000, 'Audio did not resume (the browser may need a click).');
       this.attachContext(ctx);
       this.setState('running', 'Audio running.');
       return true;
@@ -149,30 +192,38 @@ export class AudioEngine {
     }
   }
 
+  /** A 48 kHz context, from the host where it runs the audio; not yet asked to run. */
+  private async makeContext(): Promise<AudioContext> {
+    const options: AudioContextOptions = { sampleRate: 48000, latencyHint: 'interactive' };
+    const host = this.options.host;
+    const ctx = host ? await host.createContext(options) : new AudioContext(options);
+    if (ctx.sampleRate !== 48000) {
+      await ctx.close().catch(() => {});
+      throw new Error(
+        host
+          ? `den-kit needs a 48 kHz AudioContext; the host gave ${ctx.sampleRate} Hz.`
+          : `den-kit needs a 48 kHz AudioContext; this device gave ${ctx.sampleRate} Hz. Set your audio output to 48 kHz and reload.`,
+      );
+    }
+    return ctx;
+  }
+
   private attachContext(ctx: AudioContext) {
     this.ctx = ctx;
     this.urls.clear();
     this.stats.registrations = 0;
     this.rawAnalyser = new AnalyserNode(ctx, { fftSize: 2048 });
     this.master = new GainNode(ctx, { gain: this.volume });
-    const limiter = new DynamicsCompressorNode(ctx, {
-      threshold: -3,
-      knee: 0,
-      ratio: 20,
-      attack: 0.001,
-      release: 0.1,
-    });
-    const curve = new Float32Array(1025).map((_, i) =>
-      Math.max(-0.98, Math.min(0.98, (i / 512 - 1) * 1)),
-    );
-    const clip = new WaveShaperNode(ctx, { curve, oversample: 'none' });
     this.outAnalyser = new AnalyserNode(ctx, { fftSize: 2048 });
-    this.rawAnalyser
-      .connect(this.master)
-      .connect(limiter)
-      .connect(clip)
-      .connect(this.outAnalyser)
-      .connect(ctx.destination);
+    let last: AudioNode = this.rawAnalyser.connect(this.master);
+    // The computer's speakers get the output clipped; a host that runs the audio gets it as the patch puts it out.
+    if (!this.options.host) {
+      const curve = new Float32Array(1025).map((_, i) =>
+        Math.max(-0.98, Math.min(0.98, (i / 512 - 1) * 1)),
+      );
+      last = last.connect(new WaveShaperNode(ctx, { curve, oversample: 'none' }));
+    }
+    last.connect(this.outAnalyser).connect(ctx.destination);
     this.inputBus = new GainNode(ctx, { gain: 0 });
     ctx.onstatechange = () => {
       if (this.ctx !== ctx) return;
@@ -202,8 +253,17 @@ export class AudioEngine {
   async load(artifact: Artifact, info: LoadInfo): Promise<void> {
     if (!this.ctx || !this.master) throw new Error('Audio is not running.');
     const serial = ++this.loadSerial;
-    if (this.stats.registrations >= this.options.rotateAfter && !this.urls.has(artifact.hash))
-      await this.rotate();
+    if (
+      !this.rotating &&
+      this.stats.registrations >= this.options.rotateAfter &&
+      !this.urls.has(artifact.hash)
+    )
+      this.rotating = this.rotate().finally(() => {
+        this.rotating = null;
+      });
+    if (this.rotating) await this.rotating;
+    if (serial !== this.loadSerial || !this.ctx) return; // a newer load won, or the engine was let go of
+    const hosted = !!this.options.host;
     const ctx = this.ctx;
     let urls = this.urls.get(artifact.hash);
     if (!urls) {
@@ -236,11 +296,9 @@ export class AudioEngine {
       },
       () => {},
     );
-    const node = (await timeout(
-      pending,
-      15000,
-      'The audio worklet did not become ready in 15 s.',
-    )) as Node;
+    const node = (await (hosted
+      ? pending
+      : timeout(pending, 15000, 'The audio worklet did not become ready in 15 s.'))) as Node;
     this.stats.created++;
     if (serial !== this.loadSerial || this.ctx !== ctx) return; // a newer load won; the late node was disposed above
     const gain = new GainNode(ctx, { gain: 0 });
@@ -254,7 +312,7 @@ export class AudioEngine {
     const sent = new Map<string, string>();
     this.incomingSent = sent;
     this.assetLoads = info.assets ?? [];
-    void this.sendAssets(node, sent);
+    this.settling(this.sendAssets(node, sent));
     node.outputs.main!.connect(gain);
     gain.connect(this.rawAnalyser!);
     if (info.audioIn && node.inputs.main) this.inputBus!.connect(node.inputs.main);
@@ -270,7 +328,8 @@ export class AudioEngine {
       });
     this.attachProbes(node, info.probes);
     const live: Live = { node, gain, artifact, info, ctx, sent };
-    // Wall time is not audio time: a newly resumed device may take longer to start rendering.
+    // Wall time is not audio time: a newly resumed device may take longer to start rendering, and a host may hold
+    // its audio still for any length of time.
     const rendered = ctx.currentTime + 256 / ctx.sampleRate;
     const renderDeadline = performance.now() + 3000;
     while (
@@ -279,14 +338,15 @@ export class AudioEngine {
       serial === this.loadSerial &&
       this.ctx === ctx
     ) {
-      if (performance.now() >= renderDeadline) {
+      const late = performance.now() >= renderDeadline;
+      if (late && !hosted) {
         if (this.incoming === node) this.incoming = null;
         node.dispose();
         gain.disconnect();
         this.stats.disposed++;
         throw new Error('The audio device did not start rendering.');
       }
-      await wait(4);
+      await wait(late ? 50 : 4);
     }
     if (serial !== this.loadSerial || this.ctx !== ctx) {
       if (this.incoming === node) this.incoming = null;
@@ -356,9 +416,24 @@ export class AudioEngine {
     setTimeout(() => this.retire(live), 80);
   }
 
+  /** Replace the context: the sound stays in the old one until the new one runs, and the old one is then closed. */
   private async rotate() {
     const old = this.ctx;
     this.stats.rotations++;
+    const ctx = await this.makeContext();
+    try {
+      await (this.options.host
+        ? ctx.resume()
+        : timeout(ctx.resume(), 3000, 'Audio did not resume after rotating the audio context.'));
+    } catch (error) {
+      await ctx.close().catch(() => {});
+      throw error;
+    }
+    // Let go of meanwhile (dispose): the new context has no use.
+    if (this.ctx !== old) {
+      await ctx.close().catch(() => {});
+      return;
+    }
     for (const live of Array.from(this.fading)) this.retire(live);
     if (this.current) {
       this.fading.push(this.current);
@@ -370,8 +445,6 @@ export class AudioEngine {
       URL.revokeObjectURL(wasmUrl);
     }
     this.stopTestSignal();
-    const ctx = this.options.createContext();
-    await timeout(ctx.resume(), 3000, 'Audio did not resume after rotating the audio context.');
     this.attachContext(ctx);
     await old?.close().catch(() => {});
   }
@@ -390,8 +463,20 @@ export class AudioEngine {
   /** What the asset slots should hold now: anything that changed is decoded and sent, without recompiling. */
   setAssets(loads: AssetLoad[]) {
     this.assetLoads = loads;
-    if (this.current) void this.sendAssets(this.current.node, this.current.sent);
-    if (this.incoming && this.incomingSent) void this.sendAssets(this.incoming, this.incomingSent);
+    if (this.current) this.settling(this.sendAssets(this.current.node, this.current.sent));
+    if (this.incoming && this.incomingSent)
+      this.settling(this.sendAssets(this.incoming, this.incomingSent));
+  }
+
+  private settling(work: Promise<void>) {
+    const done = () => this.unsettled.delete(work);
+    this.unsettled.add(work);
+    work.then(done, done);
+  }
+
+  /** Resolves once no asset is on its way to a processor and no audio input is being opened. */
+  async settled(): Promise<void> {
+    while (this.unsettled.size) await Promise.allSettled(this.unsettled);
   }
 
   private async sendAssets(node: Node, sent: Map<string, string>) {
@@ -549,6 +634,8 @@ export class AudioEngine {
       s.disconnect();
     }
     this.inputSources = [];
+    this.liveInputSerial++;
+    this.liveInputFor = null;
     if (this.liveInput) {
       this.liveInput.source.disconnect();
       for (const t of this.liveInput.stream.getTracks()) t.stop();
@@ -556,13 +643,21 @@ export class AudioEngine {
     }
   }
 
-  /** The computer's audio input, unprocessed (no echo cancelling, noise suppression or automatic gain). */
+  /**
+   * The audio input: the one the host passes in, or else the computer's, unprocessed (no echo cancelling, noise
+   * suppression or automatic gain).
+   */
   private async startLiveInput(bus: GainNode, ctx: AudioContext) {
+    const hosted = this.options.host;
+    const serial = ++this.liveInputSerial;
+    this.liveInputFor = ctx;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
-      if (this.testSignal !== 'input' || this.ctx !== ctx) {
+      const stream = hosted
+        ? await hosted.openInput()
+        : await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+          });
+      if (serial !== this.liveInputSerial || this.ctx !== ctx) {
         for (const t of stream.getTracks()) t.stop();
         return;
       }
@@ -570,23 +665,35 @@ export class AudioEngine {
       source.connect(bus);
       this.liveInput = { stream, source };
     } catch (error) {
+      // The next patch, or the next pick of the input, opens it again.
+      if (serial === this.liveInputSerial) this.liveInputFor = null;
       this.events.error?.(
-        `The audio input could not be opened (${error instanceof Error ? error.message : String(error)}). Allow the microphone for this page, or pick a test input.`,
+        `The audio input could not be opened (${error instanceof Error ? error.message : String(error)}). ${hosted ? 'Pick a test input.' : 'Allow the microphone for this page, or pick a test input.'}`,
       );
     }
   }
 
   private applyTestSignal() {
-    this.stopTestSignal();
     const ctx = this.ctx,
       bus = this.inputBus;
+    // The audio input stays open from one patch to the next: opening it again leaves a gap in what an effect hears.
+    // One whose tracks have all ended is opened again.
+    if (
+      ctx &&
+      this.testSignal === 'input' &&
+      this.current?.info.audioIn &&
+      this.liveInputFor === ctx &&
+      (!this.liveInput || this.liveInput.stream.active)
+    )
+      return;
+    this.stopTestSignal();
     if (!ctx || !bus || !this.current?.info.audioIn || this.testSignal === 'off') {
       if (bus) bus.gain.value = 0;
       return;
     }
     bus.gain.value = 1;
     if (this.testSignal === 'input') {
-      void this.startLiveInput(bus, ctx);
+      this.settling(this.startLiveInput(bus, ctx));
       return;
     }
     if (this.testSignal === 'guitar') {
@@ -720,6 +827,8 @@ export class AudioEngine {
     this.urls.clear();
     await this.ctx?.close().catch(() => {});
     this.ctx = null;
+    await this.unstarted?.close().catch(() => {});
+    this.unstarted = null;
     this.setState('off', 'Audio is off.');
   }
 }

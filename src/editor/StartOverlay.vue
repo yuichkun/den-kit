@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Browsers only allow sound after a click or key press, so den-kit opens behind
 // a full-screen overlay: the first click or key starts audio (and MIDI) and the
-// overlay goes away. It comes back only when sound cannot run.
+// overlay goes away. It comes back only when sound cannot run. Where a host runs
+// the audio, the sound starts on its own, and the overlay goes away once it runs.
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { useSession } from './context.ts';
 

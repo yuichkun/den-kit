@@ -14,7 +14,7 @@ import { bundledPackages } from './scripts/licenses.ts';
 import { build } from 'esbuild';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const kit = dirname(fileURLToPath(import.meta.url));
@@ -166,6 +166,22 @@ function kitVirtual(): Plugin {
       // from the dev server: a build never carries it. KIT_FAKE_POD_URL is set only by the e2e harness (a test stand-in).
       if (id === '\0virtual:kit-pod')
         return `export default ${JSON.stringify(serving ? { apiKey: process.env.BROWSERPOD_API_KEY || null, fakeUrl: process.env.KIT_FAKE_POD_URL || null } : { apiKey: null, fakeUrl: null })};`;
+      // The audio the development host's sound runs inside (src/host, HostAudio): the default export of the module
+      // KIT_HOST_AUDIO names, bundled with what it imports so that it can live anywhere on the developer's computer.
+      // Only from the dev server, which bundles it once: a build never carries it.
+      if (id === '\0virtual:kit-host-audio') {
+        const file = serving && process.env.KIT_HOST_AUDIO;
+        if (!file) return 'export default null;';
+        const result = await build({
+          entryPoints: [resolve(kit, file)],
+          bundle: true,
+          write: false,
+          platform: 'browser',
+          format: 'esm',
+          target: 'es2022',
+        });
+        return result.outputFiles[0]!.text;
+      }
     },
   };
 }
@@ -205,6 +221,9 @@ export default defineConfig({
     // Cross-origin isolation: the pod (BrowserPod) needs SharedArrayBuffer.
     headers: ISOLATION,
     fs: { allow: [kit] },
+    // Codex's home (bridge/codex/process.ts): the plugins Codex writes there hold tsconfig.json files, and Vite
+    // reloads every open page when a tsconfig.json it watches changes. Nothing den-kit serves comes from there.
+    watch: { ignored: ['**/.codex-home/**'] },
     proxy: {
       '/__kit/ws': { target: `ws://127.0.0.1:${bridgePort}`, ws: true },
       '/__kit/token': { target: `http://127.0.0.1:${bridgePort}` },

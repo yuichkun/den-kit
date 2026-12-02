@@ -61,5 +61,6 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
     }
   });
   createApp({ render: () => h(App, { session, firstRun }) }).mount(options.mount);
+  session.startHostedSound();
   return session;
 }

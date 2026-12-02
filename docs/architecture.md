@@ -108,8 +108,12 @@ the sound to `screen`.
   use the standard Web APIs. The host decides which devices den-kit may use, through the
   permissions it gives these APIs. An effect processes the audio input or a test signal that
   den-kit plays to try it; audio assets reach a patch through a Sampler or a codebox.
-- The output passes a safety stage, a limiter, a clipper and a mute for broken audio, before
-  it reaches the speakers. Sound a code part plays on its own does not pass it.
+- The output passes a safety stage, a clipper and a mute for broken audio, before it reaches
+  the speakers. Sound a code part plays on its own does not pass it.
+- A host may run den-kit's sound inside its own audio, as a DAW does for a plugin
+  ([Interfaces](#interfaces), Host audio). den-kit then starts its sound as it opens, an
+  effect hears the host's audio, and the output leaves den-kit as the patch puts it out: at
+  full level and unclipped, with the mute for broken audio alone.
 
 ## The work
 
@@ -218,6 +222,7 @@ the sound to `screen`.
 | Sandbox        | An origin for each work, apart from den-kit's, that serves its code parts and the assets they read, keeps their frames from navigating away, and lets through only the origins and devices the person allowed, WebRTC and DNS prefetching included | The app's local server under a host name for each work, and the window's settings for what response headers do not cover                                                                                                   |
 | Fetch          | Getting a file from a URL for asset import, from public addresses only and up to a size limit                                                                                                                                                      | The main process                                                                                                                                                                                                           |
 | Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                                                                          | A capture of the app's own window                                                                                                                                                                                          |
+| Host audio     | An AudioContext for den-kit's sound inside the host's own audio, the audio an effect processes, and a call from den-kit once it has started its sound, as in a DAW that den-kit is a plugin of                                                     | Not provided: den-kit plays through the computer's devices                                                                                                                                                                 |
 | Consent        | Asking at first launch, sending analytics only with consent, and keeping the choice when the person makes an account                                                                                                                               | Not provided: den-kit sends no analytics                                                                                                                                                                                   |
 | Lifecycle      | Updates that download in the background and install on quit, and saving before a restart                                                                                                                                                           | electron-updater                                                                                                                                                                                                           |
 

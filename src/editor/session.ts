@@ -166,7 +166,7 @@ export class KitSession {
   /** Notes held from the on-screen keyboard, the computer keyboard or MIDI (for the keyboard display). */
   readonly heldNotes = ref<number[]>([]);
   readonly midiState = ref<'off' | 'on' | 'denied' | 'unsupported'>('off');
-  /** What an effect patch hears (test material or the computer's audio input). */
+  /** What an effect patch hears (test material or the audio input); the audio input from the start where a host runs the audio. */
   readonly input = ref<TestSignal>('chords');
   readonly generated = shallowRef<Generated>(generate(this.doc.value, catalog));
   readonly validation = computed(() => validate(this.doc.value, catalog));
@@ -248,6 +248,7 @@ export class KitSession {
             state: (state, message) => {
               this.engineState.value = state;
               this.engineMessage.value = message;
+              if (state === 'running') void this.hostedSoundRuns();
             },
             health: (message, muted) => {
               this.healthMuted.value = muted;
@@ -255,10 +256,12 @@ export class KitSession {
               this.healthMessage.value = muted ? message : '';
             },
             error: message => this.toast('error', `Audio: ${message}`),
+            startable: () => this.startHostedSound(),
           },
-          { rotateAfter: options.rotateAfter },
+          { rotateAfter: options.rotateAfter, host: this.host?.audio },
         ),
     );
+    if (this.host?.audio) this.setInput('input');
     this.compilerOptions = {
       createWorker: () => (options.createWorker ?? (() => new CompilerWorker()))() as never,
       timeoutMs: options.compileTimeoutMs,
@@ -991,8 +994,22 @@ export class KitSession {
     }
   }
 
+  /** Compiles and loads of the sound on their way: a host that runs the audio is told once there are none. */
+  private soundWork = 0;
+  private hostTold = false;
+
   /** Compile the current document and swap it in. Old sound keeps playing on failure. */
   async compileNow(): Promise<Artifact | null> {
+    this.soundWork++;
+    try {
+      return await this.compileAndLoad();
+    } finally {
+      this.soundWork--;
+      void this.tellHostReady();
+    }
+  }
+
+  private async compileAndLoad(): Promise<Artifact | null> {
     const doc = this.doc.value,
       generated = this.generated.value;
     if (!generated.source) {
@@ -1071,24 +1088,84 @@ export class KitSession {
   }
 
   private audioStarting: Promise<boolean> | null = null;
-  /** Start audio once (concurrent callers share the attempt); true when it runs. Call from a user gesture. */
-  ensureAudio(): Promise<boolean> {
+  /**
+   * Start audio once (concurrent callers share the attempt); true when it runs. Call from a user gesture, or with
+   * `asked` false where a host runs the audio and nobody asked.
+   */
+  ensureAudio(asked = true): Promise<boolean> {
     if (this.engine.running) return Promise.resolve(true);
-    this.audioStarting ??= this.enableAudio().finally(() => {
+    this.audioStarting ??= this.enableAudio(asked).finally(() => {
       this.audioStarting = null;
     });
     return this.audioStarting;
   }
 
-  async enableAudio() {
-    const ok = await this.engine.start();
-    if (!ok) return false;
-    const artifact = this.compiler.cached(this.generated.value.hash);
-    if (artifact) await this.loadIntoEngine(artifact);
-    // A compile already on its way loads itself once audio runs; do not start a second one.
-    else if (this.compileStatus.value !== 'compiling' && this.compileStatus.value !== 'waiting')
-      await this.compileNow();
+  async enableAudio(asked = true) {
+    // Counted from before the start: the engine says that it runs before the sound is loaded.
+    this.soundWork++;
+    try {
+      if (!(await this.engine.start(asked))) return false;
+      const artifact = this.compiler.cached(this.generated.value.hash);
+      if (artifact) await this.loadIntoEngine(artifact);
+      // A compile already on its way loads itself once audio runs; do not start a second one.
+      else if (this.compileStatus.value !== 'compiling' && this.compileStatus.value !== 'waiting')
+        await this.compileNow();
+    } finally {
+      this.soundWork--;
+      void this.tellHostReady();
+    }
     return true;
+  }
+
+  /**
+   * Where a host runs the audio (src/host, HostAudio), the sound starts with no click to wait for: as den-kit
+   * opens, and when a context that did not run yet begins to. MIDI follows, as after a click.
+   */
+  startHostedSound() {
+    if (!this.host?.audio) return;
+    void this.ensureAudio(false).then(ok => {
+      if (ok) void this.connectMidi();
+    });
+  }
+
+  /**
+   * A host's context may stop and run again with no click. When it runs, the sound that was compiled while it did
+   * not is loaded, and a host that has not been told that the sound is in place is told.
+   */
+  private async hostedSoundRuns() {
+    if (!this.host?.audio) return;
+    const artifact = this.compiler.cached(this.generated.value.hash);
+    // A compile or a load on its way brings its own sound in.
+    if (
+      artifact &&
+      artifact.hash !== this.engine.currentHash &&
+      !this.soundWork &&
+      !this.compileTimer
+    ) {
+      this.soundWork++;
+      try {
+        await this.loadIntoEngine(artifact);
+      } finally {
+        this.soundWork--;
+      }
+    }
+    void this.tellHostReady();
+  }
+
+  /**
+   * Tell a host that runs the audio, once, that den-kit has done its part for the sound of the work it opened with
+   * (src/host, HostAudio.ready): audio runs, no compile or load is on its way, whether the last one ended well or
+   * not, and the assets and the audio input the sound waits for have arrived.
+   */
+  private async tellHostReady() {
+    const inPlace = () =>
+      !this.hostTold && this.engine.running && !this.soundWork && !this.compileTimer;
+    if (!this.host?.audio || !inPlace()) return;
+    await this.engine.settled();
+    // What began meanwhile tells the host when it ends.
+    if (!inPlace()) return;
+    this.hostTold = true;
+    this.host.audio.ready();
   }
 
   // ---- Playing ------------------------------------------------------------------------
@@ -1111,7 +1188,7 @@ export class KitSession {
   }
 
   private midiAccess: Promise<void> | null = null;
-  /** Listen to every MIDI input (asked once, after the first click; refusing is fine). */
+  /** Listen to every MIDI input (asked once, when the sound starts; refusing is fine). */
   connectMidi(): Promise<void> {
     this.midiAccess ??= (async () => {
       const nav = navigator as Navigator & { requestMIDIAccess?: () => Promise<MIDIAccess> };

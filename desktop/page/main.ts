@@ -93,6 +93,7 @@ const host: Host = {
   sandbox: desktopSandbox(shell),
   fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },
   screenCapture: windowCapture(rect => shell.capturePage(rect)),
+  audio: null,
   consent: null,
   lifecycle,
 };
