@@ -86,9 +86,10 @@ try {
     // Start Codex after the editor is up; its state shows in the editor (and here).
     let last = '';
     codex.onStatus(s => {
+      const { effort, speed } = codex.choice;
       const line =
         s.state === 'ok'
-          ? `LLM ready: ${s.model ?? 'Codex'}${s.plan ? ` (ChatGPT ${s.plan})` : ''}`
+          ? `LLM ready: ${s.model ?? 'Codex'}${s.plan ? ` (ChatGPT ${s.plan})` : ''} · effort ${effort} · speed ${speed}`
           : s.state === 'login'
             ? `LLM: Codex is not signed in → ${s.fix ?? ''}`
             : s.state === 'error'

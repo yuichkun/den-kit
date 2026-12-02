@@ -756,6 +756,31 @@ describe('pictures, token counts, effort and speed', () => {
       expect.stringMatching(/KIT_CODEX_SPEED=priority is not offered for GPT-6-Luna/),
     );
   });
+  it('names the model, effort and speed the next request uses', async () => {
+    const choiceOf = async (
+      client: Partial<CodexClientOptions>,
+      settings?: { model: string; effort: string; speed: string },
+    ) => {
+      const { fake } = await setup({ client });
+      if (settings) await fake.client.configure(settings);
+      return fake.client.choice;
+    };
+    // Nothing chosen: the default model with its own effort, at the standard speed.
+    expect(await choiceOf({})).toEqual({
+      model: 'GPT-6.1-Sol',
+      effort: "low (the model's default)",
+      speed: 'Standard',
+    });
+    expect(await choiceOf({ effort: 'medium', speed: 'priority' })).toEqual({
+      model: 'GPT-6.1-Sol',
+      effort: 'medium',
+      speed: 'Fast',
+    });
+    // As requests ask: a saved choice, "ultra" left out, and a speed the model lacks as Standard.
+    expect(await choiceOf({}, { model: 'gpt-6-luna', effort: 'ultra', speed: 'priority' })).toEqual(
+      { model: 'GPT-6-Luna', effort: "low (the model's default)", speed: 'Standard' },
+    );
+  });
 });
 
 describe("the runtime's sub-agents", () => {
