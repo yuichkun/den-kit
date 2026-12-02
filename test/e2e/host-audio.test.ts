@@ -2,9 +2,10 @@
 // development host with a stand-in (test/fakes/host-audio.ts, through
 // KIT_HOST_AUDIO): the sound starts as den-kit opens, in the contexts the host
 // makes; an effect hears the host's audio, which stays open from one patch to
-// the next; the output leaves as the patch puts it out, and Empty passes the
-// host's audio through as it comes in; den-kit waits while the host's audio does
-// not run; and the host hears once that the sound is in place.
+// the next and is let go of when nothing is left to play; the output leaves as
+// the patch puts it out, and Empty passes the host's audio through as it comes
+// in; den-kit waits while the host's audio does not run, and drops a sound that
+// waits when the patch empties; and the host hears once that the sound is in place.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser, type Page } from 'playwright';
@@ -108,6 +109,18 @@ const loaded = (page: Page) =>
     null,
     { timeout: 60000 },
   );
+/** Replaces the work's patch with one that has nothing to play. */
+async function emptyPatch(page: Page) {
+  await kit(page, async k => {
+    const { emptyDocument } = await import('/src/work/schema.ts' as string);
+    k.replace(emptyDocument('Untitled'), 'New patch');
+  });
+  await page.waitForFunction(
+    () => (window as unknown as K).__kit.compileStatus.value === 'empty',
+    null,
+    { timeout: 30000 },
+  );
+}
 /** Opens the page again with the work as it is now. */
 async function reopenWith(page: Page, name: string) {
   await kit(page, k => k.saveNow());
@@ -445,6 +458,43 @@ describe("den-kit's sound inside a host's audio", () => {
     await waitTold(page);
     assert.equal(await kit(page, k => k.compileStatus.value), 'empty');
     assert.deepEqual(await told(page), [{ running: true, loaded: false, streams: 0 }]);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it("with nothing left to play, den-kit lets go of the host's audio, and opens it again for the next patch that hears it", async () => {
+    const { page, errors } = await open();
+    await waitCompiled(page);
+    await kit(page, k => k.loadStarter('chorus'));
+    await loaded(page);
+    await kit(page, k => k.engine.settled());
+    assert.deepEqual(await streams(page), { opened: 1, live: 1 });
+    await emptyPatch(page);
+    assert.deepEqual(await streams(page), { opened: 1, live: 0 });
+    await kit(page, k => k.loadStarter('chorus'));
+    await loaded(page);
+    await kit(page, k => k.engine.settled());
+    assert.deepEqual(await streams(page), { opened: 2, live: 1 });
+    const heard = await outputLoudest(page);
+    assert.ok(Math.abs(heard.hz - 1000) < 60, `loudest at ${heard.hz} Hz`);
+    assert.deepEqual(await errorToasts(page), []);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it("a sound waiting for the host's audio to run is not heard once the patch empties meanwhile", async () => {
+    const { page, errors } = await open();
+    await waitCompiled(page);
+    await loaded(page);
+    const before = await kit(page, k => k.engine.currentHash);
+    await page.evaluate(() => (window as unknown as K).__hostAudio.hold(true));
+    await changeSound(page, 9);
+    assert.equal(await kit(page, k => k.engine.currentHash), before);
+    await emptyPatch(page);
+    await page.evaluate(() => (window as unknown as K).__hostAudio.hold(false));
+    await page.waitForTimeout(1000);
+    assert.equal(await kit(page, k => k.engine.hasNode), false);
+    assert.deepEqual(await errorToasts(page), []);
     assert.deepEqual(errors, []);
     await page.close();
   });
