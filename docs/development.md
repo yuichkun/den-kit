@@ -62,6 +62,8 @@ Development settings in a local `.env` file:
 | `KIT_HOST_AUDIO`   | A module whose audio the sound runs inside (see below).                                           |
 
 When the AI is ready, the terminal shows the model, reasoning effort and speed that requests use.
+**Settings** in the editor changes them until `vp run dev` stops; each start uses the variables
+above.
 
 `KIT_HOST_AUDIO` names a module whose default export is a `HostAudio`
 (`src/host/index.ts`): the development host then runs den-kit's sound inside that

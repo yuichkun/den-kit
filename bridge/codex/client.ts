@@ -22,6 +22,7 @@ import type {
   TokenUsage,
   ToolOutput,
 } from '../protocol.ts';
+import type { AISettings } from '../../src/host/ai.ts';
 import { toolDeadlineMs, toolsFor, type ToolSpec } from '../../src/ai/llm-spec.ts';
 import type { Telemetry } from '../telemetry.ts';
 import { MCP_TOKEN_ENV } from '../mcp.ts';
@@ -409,6 +410,14 @@ export class CodexClient {
   get models(): Model[] {
     return this.modelCatalog.map(m => ({ ...m }));
   }
+  /** The model, effort and speed asked for ('' leaves each to Codex and the model). */
+  get settings(): AISettings {
+    return {
+      model: this.options.model?.trim() ?? '',
+      effort: this.options.effort?.trim() ?? '',
+      speed: this.options.speed?.trim() ?? '',
+    };
+  }
   /**
    * What the next request asks for, by the names in model/list: the model, the reasoning effort
    * (the model's own when none is chosen) and the speed (Standard unless the model offers the
@@ -612,7 +621,7 @@ export class CodexClient {
     await this.peer.request('account/logout', undefined, { timeoutMs: this.timeouts.requestMs });
     await this.retry();
   }
-  async configure(settings: { model: string; effort: string; speed: string }) {
+  async configure(settings: AISettings) {
     if (this.busy) throw new Error('Finish the current AI request before changing settings.');
     if (this.signingIn || this.canceling || this.pendingCancellation)
       throw new Error('Complete or cancel ChatGPT sign-in before changing settings.');

@@ -122,6 +122,7 @@ function storyAI(): AI {
       retrying: message => message,
       skippedQuestion: null,
     },
+    settings: null,
     account: null,
   };
 }

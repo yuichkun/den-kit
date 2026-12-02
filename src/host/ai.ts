@@ -128,15 +128,24 @@ export interface AIWording {
   skippedQuestion: string | null;
 }
 
-/** The person's AI account as den-kit shows it: signed in or not, the model, how hard it thinks and how fast it answers. */
+/** The person's account with the AI's provider as den-kit shows it: signed in or not. */
 export interface AIAccountInfo {
-  settings: AISettings;
-  models: AIModel[];
   codex: CodexStatus;
   aiBusy: boolean;
   signedIn: boolean;
   login: 'idle' | 'starting' | 'waiting' | 'checking' | 'canceling' | 'complete' | 'error';
   loginError?: string;
+}
+/** The model, how hard it thinks and how fast it answers, as den-kit shows them. */
+export interface AISettingsInfo {
+  settings: AISettings;
+  models: AIModel[];
+  /** The runtime's state: the settings wait while it starts. */
+  codex: CodexStatus;
+  /** A request is running: the settings wait until it ends. */
+  aiBusy: boolean;
+  /** What the host says about the settings, such as how long a choice lasts. */
+  note?: string;
 }
 export interface AISettings {
   model: string;
@@ -159,10 +168,16 @@ export interface AIModel {
   speeds: AISpeed[];
 }
 
-/** Signing in and choosing a model inside den-kit, when the host lets the person do that here. */
+/** Choosing the model, how hard it thinks and how fast it answers inside den-kit, when the host lets the person do that here. */
+export interface AISettingsControl {
+  /** Null while there is nothing to choose (the AI is off or out of reach). */
+  info(): Promise<AISettingsInfo | null>;
+  save(settings: AISettings): Promise<AISettingsInfo>;
+}
+
+/** Signing in to the AI's provider inside den-kit, when the host lets the person do that here. */
 export interface AIAccount {
   info(): Promise<AIAccountInfo>;
-  saveSettings(settings: AISettings): Promise<AIAccountInfo>;
   signIn(): Promise<void>;
   cancelSignIn(): Promise<void>;
   signOut(): Promise<void>;
@@ -203,6 +218,8 @@ export interface AI {
   codexRetry(): boolean;
   telemetry(record: Record<string, unknown>): void;
   readonly wording: AIWording;
-  /** Null when the person signs in and picks a model outside den-kit. */
+  /** Null when the person picks the model, its effort and speed outside den-kit. */
+  readonly settings: AISettingsControl | null;
+  /** Null when the person signs in outside den-kit. */
   readonly account: AIAccount | null;
 }

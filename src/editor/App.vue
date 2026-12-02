@@ -54,7 +54,8 @@ watch(
   },
 );
 const starting = ref(!!props.firstRun);
-// What the host lets the person manage here: the AI account and model, and updates.
+// What the host lets the person manage here: the AI's settings and account, and updates.
+const aiSettings = session.host?.ai?.settings ?? null;
 const account = session.host?.ai?.account ?? null;
 const lifecycle = session.host?.lifecycle ?? null;
 const settingsOpen = ref(false);
@@ -543,6 +544,7 @@ async function importPatch(e: Event) {
     />
     <Settings
       v-if="settingsOpen"
+      :settings="aiSettings"
       :account="account"
       :lifecycle="lifecycle"
       @close="settingsOpen = false"

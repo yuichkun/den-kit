@@ -7,6 +7,9 @@ import type {
   AI,
   AIAccount,
   AIConnection,
+  AISettings,
+  AISettingsControl,
+  AISettingsInfo,
   AIWording,
   ConversationLine,
   LlmInbound,
@@ -38,7 +41,12 @@ export interface SocketLike {
 export interface BridgeClientOptions {
   /** How this host words what happens to requests. */
   wording: AIWording;
-  /** Signing in and choosing a model in den-kit, when this host offers it. */
+  /**
+   * Choosing the model, effort and speed in den-kit, when this host offers it: its own way, or 'bridge'
+   * when the bridge lets the page choose them (bridge/server.ts, settingsControl).
+   */
+  settings?: AISettingsControl | 'bridge' | null;
+  /** Signing in in den-kit, when this host offers it. */
   account?: AIAccount | null;
   /** Per-launch token injected by `dev` (virtual:kit-bridge); null when no bridge was started. */
   token: string | null;
@@ -72,12 +80,25 @@ export class BridgeClient implements AI {
   /** Conversation reads waiting for their answer. */
   private readWaits = new Map<string, (lines: ConversationLine[] | null) => void>();
   private reads = 0;
+  /** settings.get and settings.save waiting for their answer. */
+  private settingsWaits = new Map<
+    string,
+    { done: (info: AISettingsInfo | null) => void; fail: (error: Error) => void }
+  >();
+  private settingsRequests = 0;
 
   readonly wording: AIWording;
+  readonly settings: AISettingsControl | null;
   readonly account: AIAccount | null;
 
   constructor(options: BridgeClientOptions) {
     this.wording = options.wording;
+    this.settings =
+      options.settings === 'bridge'
+        ? options.token
+          ? this.bridgeSettings()
+          : null
+        : (options.settings ?? null);
     this.account = options.account ?? null;
     this.token = options.token;
     this.url = options.url ?? defaultUrl();
@@ -149,6 +170,47 @@ export class BridgeClient implements AI {
         clearTimeout(timer);
         this.readWaits.delete(id);
         resolve(null);
+      }
+    });
+  }
+  /** The AI settings through the bridge: nothing to choose while it is out of reach. */
+  private bridgeSettings(): AISettingsControl {
+    return {
+      info: async () => (this.online ? this.askSettings({ t: 'settings.get' }, 10_000) : null),
+      save: async settings => {
+        const info = await this.askSettings({ t: 'settings.save', settings }, 90_000);
+        if (!info) throw new Error('The AI is off.');
+        return info;
+      },
+    };
+  }
+  private askSettings(
+    message: { t: 'settings.get' } | { t: 'settings.save'; settings: AISettings },
+    timeoutMs: number,
+  ): Promise<AISettingsInfo | null> {
+    const id = `settings-${++this.settingsRequests}`;
+    return new Promise((resolve, reject) => {
+      const settle = () => {
+        clearTimeout(timer);
+        this.settingsWaits.delete(id);
+      };
+      const timer = setTimeout(() => {
+        settle();
+        reject(new Error('The AI bridge did not answer.'));
+      }, timeoutMs);
+      this.settingsWaits.set(id, {
+        done: info => {
+          settle();
+          resolve(info);
+        },
+        fail: error => {
+          settle();
+          reject(error);
+        },
+      });
+      if (!this.post({ ...message, id })) {
+        settle();
+        reject(new Error('The AI bridge is offline.'));
       }
     });
   }
@@ -249,8 +311,13 @@ export class BridgeClient implements AI {
           done?.(message.lines);
           return;
         }
+        case 'settings':
+          this.settingsWaits.get(message.id)?.done(message.info);
+          return;
         case 'error':
-          if (message.ref)
+          if (message.ref && this.settingsWaits.has(message.ref))
+            this.settingsWaits.get(message.ref)!.fail(new Error(message.message));
+          else if (message.ref)
             for (const l of this.llmListeners)
               l({ t: 'error', message: message.message, ref: message.ref });
           else if (!welcomed) this.detail.value = message.message;

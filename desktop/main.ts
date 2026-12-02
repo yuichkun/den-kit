@@ -25,7 +25,8 @@ import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo, DesktopSettings } from './page/api.ts';
 import type { PageRect } from '../src/host/index.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
-import { readSettings, validatedSettings, writeSettings } from './settings.ts';
+import { readSettings, writeSettings } from './settings.ts';
+import { aiModels, checkedSettings } from '../bridge/codex/settings.ts';
 import { allowedPermission, workPermission } from './permissions.ts';
 import { FileStorage } from './storage.ts';
 import { FetchRefused, fetchPublic } from './fetch.ts';
@@ -95,13 +96,7 @@ function info(): DesktopInfo {
     codex: codex.status,
     aiBusy: codex.busy,
     chatGPTSignedIn: codex.chatGPTSignedIn,
-    models: codex.models.map(m => ({
-      id: m.id,
-      name: m.displayName,
-      isDefault: m.isDefault,
-      efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort).filter(e => e !== 'ultra'),
-      speeds: m.serviceTiers.map(t => ({ id: t.id, name: t.name, description: t.description })),
-    })),
+    models: aiModels(codex.models),
     podConfigured: !!operator.browserPodKey,
     login: codex.login.state,
     loginError: codex.login.error,
@@ -316,20 +311,7 @@ async function start() {
     else throw new Error('Unknown sandbox operation.');
   });
   handle('den-kit:settings', async value => {
-    const next = validatedSettings(value);
-    if (next.model && !codex.models.some(m => m.id === next.model || m.model === next.model))
-      throw new Error('Select a model from the available list.');
-    const model = next.model
-      ? codex.models.find(m => m.id === next.model || m.model === next.model)
-      : codex.models.find(m => m.isDefault);
-    if (
-      next.effort &&
-      model &&
-      !model.supportedReasoningEfforts.some(e => e.reasoningEffort === next.effort)
-    )
-      throw new Error('This model does not support that reasoning effort.');
-    if (next.speed && model && !model.serviceTiers.some(t => t.id === next.speed))
-      throw new Error('This model does not offer that speed.');
+    const next = checkedSettings(value, codex.models);
     if (codex.busy) throw new Error('Finish the current AI request before changing settings.');
     if (signInPending(codex.login.state))
       throw new Error('Complete or cancel ChatGPT sign-in before changing settings.');

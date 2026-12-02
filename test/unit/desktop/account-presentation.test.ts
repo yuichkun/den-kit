@@ -3,55 +3,74 @@ import {
   accountActions,
   accountStatus,
   settingsError,
+  settingsLocked,
   speedChoice,
 } from '../../../src/editor/settings-presentation.ts';
-import type { AIAccountInfo, AIModel } from '../../../src/host/ai.ts';
+import type { AIAccountInfo, AIModel, AISettingsInfo } from '../../../src/host/ai.ts';
 
 const account = (
   login: AIAccountInfo['login'],
   state: AIAccountInfo['codex']['state'],
   signedIn = false,
-) => ({ login, codex: { state }, signedIn, aiBusy: false });
+): AIAccountInfo => ({ login, codex: { state }, signedIn, aiBusy: false });
+/** The AI settings beside that account, as a host that offers both reports them. */
+const ai = (a: AIAccountInfo): AISettingsInfo => ({
+  settings: { model: '', effort: '', speed: '' },
+  models: [],
+  codex: a.codex,
+  aiBusy: a.aiBusy,
+});
+const both = (a: AIAccountInfo) => ({ ai: ai(a), account: a });
 
 describe('ChatGPT account presentation', () => {
   it.each(['starting', 'waiting', 'checking', 'canceling'] as const)(
     'offers cancellation and locks settings during %s',
     login => {
-      expect(accountActions(account(login, 'login'), false)).toMatchObject({
+      expect(accountActions(account(login, 'login'))).toMatchObject({
         cancel: true,
-        locked: true,
         signIn: false,
         signOut: false,
         reconnect: false,
       });
+      expect(settingsLocked(both(account(login, 'login')), false)).toBe(true);
       expect(accountStatus('login', login)).toMatch(/Starting|Waiting|Confirming|Canceling/);
     },
   );
 
   it('unlocks a failed sign-in, including a failed account check with an existing account', () => {
-    expect(accountActions(account('error', 'login'), false)).toMatchObject({
-      locked: false,
+    expect(accountActions(account('error', 'login'))).toMatchObject({
       signIn: true,
       cancel: false,
     });
-    expect(accountActions(account('error', 'error', true), false)).toMatchObject({
+    expect(settingsLocked(both(account('error', 'login')), false)).toBe(false);
+    expect(accountActions(account('error', 'error', true))).toMatchObject({
       reconnect: true,
       cancel: false,
     });
-    expect(accountActions(account('complete', 'ok', true), false)).toMatchObject({
+    expect(accountActions(account('complete', 'ok', true))).toMatchObject({
       signOut: true,
-      locked: false,
       signIn: false,
       cancel: false,
     });
+    expect(settingsLocked(both(account('complete', 'ok', true)), false)).toBe(false);
     expect(accountStatus('ok', 'complete', true)).toBe('Signed in');
   });
 
   it('keeps settings locked during startup or an AI request', () => {
-    expect(accountActions(account('idle', 'starting'), false).locked).toBe(true);
-    expect(accountActions({ ...account('complete', 'ok', true), aiBusy: true }, false).locked).toBe(
+    expect(settingsLocked(both(account('idle', 'starting')), false)).toBe(true);
+    expect(settingsLocked(both({ ...account('complete', 'ok', true), aiBusy: true }), false)).toBe(
       true,
     );
+  });
+
+  it('locks the AI settings without an account while there is nothing to choose or Settings is busy', () => {
+    const ready = ai(account('idle', 'ok'));
+    expect(settingsLocked({ ai: ready, account: null }, false)).toBe(false);
+    expect(settingsLocked({ ai: ready, account: null }, true)).toBe(true);
+    expect(settingsLocked({ ai: null, account: null }, false)).toBe(true);
+    expect(
+      settingsLocked({ ai: { ...ready, codex: { state: 'starting' } }, account: null }, false),
+    ).toBe(true);
   });
 
   it.each([
