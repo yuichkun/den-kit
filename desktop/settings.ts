@@ -1,26 +1,11 @@
-// The app's settings (the AI model, reasoning effort and speed), checked and kept in
-// the app's data folder.
+// The app's settings (the AI model, reasoning effort and speed), kept in the app's data
+// folder. bridge/codex/settings.ts checks them.
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
+import { validatedSettings } from '../bridge/codex/settings.ts';
 import type { DesktopSettings } from './page/api.ts';
 
 export const DEFAULT_SETTINGS: DesktopSettings = { model: '', effort: '', speed: '' };
-export function validatedSettings(value: unknown): DesktopSettings {
-  if (!value || typeof value !== 'object') throw new Error('Invalid settings.');
-  const s = value as Partial<DesktopSettings>;
-  if (typeof s.model !== 'string' || s.model.length > 120 || !/^[\w.:-]*$/.test(s.model))
-    throw new Error('Invalid model.');
-  if (
-    typeof s.effort !== 'string' ||
-    !['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(s.effort)
-  )
-    throw new Error('Invalid reasoning effort.');
-  // No speed is the standard speed, so a file from a version without the setting keeps its model and effort.
-  const speed = s.speed ?? '';
-  if (typeof speed !== 'string' || speed.length > 120 || !/^[\w.:-]*$/.test(speed))
-    throw new Error('Invalid speed.');
-  return { model: s.model, effort: s.effort, speed };
-}
 export function readSettings(directory: string): DesktopSettings {
   try {
     return validatedSettings(JSON.parse(readFileSync(join(directory, 'settings.json'), 'utf8')));

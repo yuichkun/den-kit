@@ -48,7 +48,7 @@ describe("den-kit's theme", () => {
       'Tile cables curve',
     );
 
-    // The development host has no AI account; Settings still opens, with the theme.
+    // Without the AI there is nothing else to manage here; Settings still opens, with the theme.
     await page.click('[data-testid=desktop-settings-open]');
     await page.selectOption('[data-testid=settings-theme]', 'plate-dark');
     assert.equal(await theme(page), 'plate-dark');

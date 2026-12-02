@@ -29,6 +29,7 @@ async function setup(
     client?: Partial<CodexClientOptions>;
     graceMs?: number;
     start?: boolean;
+    settingsControl?: { note?: string };
   } = {},
 ) {
   const fake = fakeCodex(options);
@@ -43,6 +44,7 @@ async function setup(
     origins: [ORIGIN],
     codex: fake.client,
     llmGraceMs: options.graceMs ?? 30000,
+    settingsControl: options.settingsControl,
   });
   cleanups.push(async () => {
     await bridge.close();
@@ -780,6 +782,97 @@ describe('pictures, token counts, effort and speed', () => {
     expect(await choiceOf({}, { model: 'gpt-6-luna', effort: 'ultra', speed: 'priority' })).toEqual(
       { model: 'GPT-6-Luna', effort: "low (the model's default)", speed: 'Standard' },
     );
+  });
+});
+
+describe('AI settings through the bridge', () => {
+  const settingsOf = async (s: TestSocket, id: string) => {
+    for (;;) {
+      const m = (await s.next(10000)) as ServerMessage;
+      if ((m.t === 'settings' && m.id === id) || (m.t === 'error' && m.ref === id)) return m;
+    }
+  };
+  it('the page reads the settings and Codex models, and a saved choice reaches the next request', async () => {
+    const { bridge, fake } = await setup({
+      client: { effort: 'low' },
+      settingsControl: { note: 'Until the bridge stops.' },
+    });
+    const s = await tab(bridge);
+    s.send({ t: 'settings.get', id: 'g1' });
+    const first = await settingsOf(s, 'g1');
+    expect(first).toMatchObject({
+      t: 'settings',
+      info: {
+        settings: { model: '', effort: 'low', speed: '' },
+        codex: { state: 'ok' },
+        aiBusy: false,
+        note: 'Until the bridge stops.',
+      },
+    });
+    expect((first as Extract<ServerMessage, { t: 'settings' }>).info!.models).toEqual([
+      expect.objectContaining({
+        id: 'gpt-6.1-sol',
+        name: 'GPT-6.1-Sol',
+        isDefault: true,
+        efforts: ['low', 'medium'],
+        speeds: [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }],
+      }),
+      expect.objectContaining({ id: 'gpt-6-luna', efforts: ['low'], speeds: [] }),
+    ]);
+    const choice = { model: 'gpt-6.1-sol', effort: 'medium', speed: 'priority' };
+    s.send({ t: 'settings.save', id: 's1', settings: choice });
+    expect(await settingsOf(s, 's1')).toMatchObject({ t: 'settings', info: { settings: choice } });
+    expect(fake.client.settings).toEqual(choice);
+    await until(() => fake.client.ready);
+    start(s, 'v1', 'explain');
+    await collect(s, 'v1');
+    expect(fake.sent('thread/start').at(-1)!.params).toMatchObject({ model: 'gpt-6.1-sol' });
+    expect(fake.sent('turn/start').at(-1)!.params).toMatchObject({
+      effort: 'medium',
+      serviceTier: 'priority',
+    });
+    noViolations(fake);
+  });
+  it('refuses what the model does not offer, a change during a request, and pages of a bridge that does not allow it', async () => {
+    const { bridge } = await setup({ settingsControl: {} });
+    const s = await tab(bridge);
+    s.send({ t: 'settings.save', id: 's0', settings: { model: 'x'.repeat(121), effort: '' } });
+    expect(await s.nextOf('error')).toMatchObject({ message: 'bad settings.save' });
+    s.send({
+      t: 'settings.save',
+      id: 's1',
+      settings: { model: 'gpt-6-luna', effort: '', speed: 'priority' },
+    });
+    expect(await settingsOf(s, 's1')).toMatchObject({
+      t: 'error',
+      message: 'This model does not offer that speed.',
+    });
+    s.send({ t: 'settings.save', id: 's2', settings: { model: 'other', effort: '', speed: '' } });
+    expect(await settingsOf(s, 's2')).toMatchObject({ t: 'error', message: /Select a model/ });
+    // A slow request waits for an addition: it is still running when the change arrives.
+    start(s, 'w1', 'slow please');
+    await collect(s, 'w1', canned, { until: e => e.kind === 'started' });
+    s.send({ t: 'settings.save', id: 's3', settings: { model: '', effort: '', speed: '' } });
+    expect(await settingsOf(s, 's3')).toMatchObject({
+      t: 'error',
+      message: /Finish the current AI request/,
+    });
+    const closed = await setup();
+    const other = await tab(closed.bridge, 'tab-b');
+    other.send({ t: 'settings.get', id: 'g1' });
+    expect(await settingsOf(other, 'g1')).toMatchObject({
+      t: 'error',
+      message: /does not let the page change AI settings/,
+    });
+  });
+  it('with the AI off, there is nothing to choose and nothing to save', async () => {
+    const bridge = await createBridge({ origins: [ORIGIN], settingsControl: {} });
+    cleanups.push(() => bridge.close());
+    const s = await tab(bridge);
+    s.send({ t: 'settings.get', id: 'g1' });
+    expect(await settingsOf(s, 'g1')).toEqual({ t: 'settings', id: 'g1', info: null });
+    s.send({ t: 'settings.save', id: 's1', settings: { model: '', effort: '', speed: '' } });
+    expect(await settingsOf(s, 's1')).toMatchObject({ t: 'error', message: /AI is off/ });
   });
 });
 

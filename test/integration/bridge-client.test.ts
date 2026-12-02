@@ -204,6 +204,56 @@ describe('BridgeClient', () => {
     expect(inbound).toEqual(messages);
   });
 
+  it("chooses the AI settings through the bridge when the host says so, apart from the LLM's messages", async () => {
+    const info = {
+      settings: { model: '', effort: '', speed: '' },
+      models: [],
+      codex: { state: 'ok' as const },
+      aiBusy: false,
+      note: 'Until the bridge stops.',
+    };
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    cleanup.push(() => new Promise<void>(r => wss.close(() => r())));
+    wss.on('connection', ws =>
+      ws.on('message', raw => {
+        const incoming = JSON.parse(String(raw));
+        const reply = (message: ServerMessage) => ws.send(JSON.stringify(message));
+        if (incoming.t === 'hello')
+          reply({
+            t: 'welcome',
+            protocol: PROTOCOL_VERSION,
+            bridge: 'test',
+            status: { codex: { state: 'ok' } },
+          });
+        else if (incoming.t === 'settings.get') reply({ t: 'settings', id: incoming.id, info });
+        else if (incoming.t === 'settings.save')
+          reply({ t: 'error', ref: incoming.id, message: 'This model does not offer that speed.' });
+      }),
+    );
+    await new Promise(r => wss.once('listening', r));
+    const port = (wss.address() as { port: number }).port;
+    const c = client({ port, token: 't' }, { settings: 'bridge' });
+    const inbound: LlmInbound[] = [];
+    c.onLlm(message => inbound.push(message));
+    // Out of reach: nothing to choose, and nothing can be saved.
+    expect(await c.settings!.info()).toBeNull();
+    await expect(c.settings!.save(info.settings)).rejects.toThrow(/offline/);
+    c.start();
+    await until(() => c.online);
+    inbound.length = 0;
+    expect(await c.settings!.info()).toEqual(info);
+    await expect(
+      c.settings!.save({ model: 'luna', effort: '', speed: 'priority' }),
+    ).rejects.toThrow('This model does not offer that speed.');
+    expect(inbound).toEqual([]);
+    // No bridge, nothing to choose through it; a host's own way is used as it is.
+    expect(
+      new BridgeClient({ wording: developerWording, token: null, settings: 'bridge' }).settings,
+    ).toBeNull();
+    const own = { info: async () => info, save: async () => info };
+    expect(client({ port, token: 't' }, { settings: own }).settings).toBe(own);
+  });
+
   it('forwards telemetry once online and drops it quietly while offline', async () => {
     const { bridge } = await setup();
     const c = client(bridge);

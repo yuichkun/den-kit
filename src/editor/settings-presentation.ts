@@ -1,10 +1,15 @@
-// What den-kit's Settings say and offer about the AI account and updates, from
-// what the host reports (src/host). Pure functions, unit-tested in Node.
-import type { AIAccountInfo, AIModel, AISpeed, CodexStatus } from '../host/ai.ts';
+// What den-kit's Settings say and offer about the AI's settings and account and about
+// updates, from what the host reports (src/host). Pure functions, unit-tested in Node.
+import type { AIAccountInfo, AIModel, AISettingsInfo, AISpeed, CodexStatus } from '../host/ai.ts';
 import type { UpdateStatus } from '../host/index.ts';
 
-/** What Settings show: the AI account (when the host lets the person manage it here), the version and updates. */
-export interface SettingsInfo extends AIAccountInfo {
+/**
+ * What Settings show: the AI's settings and the person's account with its provider (each null when the
+ * host does not let the person manage it here, or there is nothing to choose now), the version and updates.
+ */
+export interface SettingsInfo {
+  ai: AISettingsInfo | null;
+  account: AIAccountInfo | null;
   version: string;
   update?: UpdateStatus;
 }
@@ -36,19 +41,26 @@ export function accountStatus(
 }
 
 /** Recovery stays available after every terminal state, including a failed refresh. */
-export function accountActions(
-  info: Pick<AIAccountInfo, 'login' | 'codex' | 'signedIn' | 'aiBusy'>,
-  busy: boolean,
-) {
+export function accountActions(info: Pick<AIAccountInfo, 'login' | 'codex' | 'signedIn'>) {
   const pending = signInPending(info.login);
   const available = info.codex.state === 'ok' || info.codex.state === 'login';
   return {
-    locked: busy || pending || info.aiBusy || info.codex.state === 'starting',
     signIn: !pending && available && !info.signedIn,
     cancel: pending,
     signOut: !pending && available && info.signedIn,
     reconnect: !pending && (info.codex.state === 'error' || info.codex.state === 'off'),
   };
+}
+
+/** The AI settings wait while there is nothing to choose, the AI starts or answers a request, or sign-in runs. */
+export function settingsLocked(info: Pick<SettingsInfo, 'ai' | 'account'>, busy: boolean) {
+  return (
+    busy ||
+    !info.ai ||
+    info.ai.aiBusy ||
+    info.ai.codex.state === 'starting' ||
+    (!!info.account && signInPending(info.account.login))
+  );
 }
 
 /** What the Updates section says and offers; null hides it (development and isolated checks). */

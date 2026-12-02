@@ -1,16 +1,16 @@
-// Settings (Settings.vue) in Storybook: the theme in every host, and the ChatGPT account, AI
-// settings and updates in a host that lets the person manage them in den-kit.
+// Settings (Settings.vue) in Storybook: the theme in every host, and the AI's settings, the
+// ChatGPT account and updates in the hosts that let the person manage them in den-kit.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, waitFor } from 'storybook/test';
-import type { AIAccount, AIAccountInfo } from '../host/ai.ts';
+import type { AIAccount, AIAccountInfo, AISettingsControl, AISettingsInfo } from '../host/ai.ts';
 import type { Lifecycle } from '../host/index.ts';
 import Settings from './Settings.vue';
 import { editorParameters, mount, storySession } from './story-frame.ts';
 import { theme, useTheme } from './theme.ts';
 
-/** Signed in with ChatGPT Plus, with two models to choose from; the default one also answers faster. */
-const info: AIAccountInfo = {
+/** Two models to choose from; the default one also answers faster. */
+const ai: AISettingsInfo = {
   settings: { model: '', effort: '', speed: '' },
   models: [
     {
@@ -24,17 +24,31 @@ const info: AIAccountInfo = {
   ],
   codex: { state: 'ok', plan: 'Plus' },
   aiBusy: false,
+};
+const settings: AISettingsControl = { info: async () => ai, save: async () => ai };
+/** Signed in with ChatGPT Plus. */
+const info: AIAccountInfo = {
+  codex: { state: 'ok', plan: 'Plus' },
+  aiBusy: false,
   signedIn: true,
   login: 'idle',
 };
 const account: AIAccount = {
   info: async () => info,
-  saveSettings: async () => info,
   signIn: async () => {},
   cancelSignIn: async () => {},
   signOut: async () => {},
   reconnect: async () => info,
   openUsage: async () => {},
+};
+/** The development host keeps a choice until it stops, and says so. */
+const development: AISettingsInfo = {
+  ...ai,
+  note: 'A choice here lasts until `vp run dev` stops. To keep it, set KIT_CODEX_MODEL, KIT_CODEX_EFFORT or KIT_CODEX_SPEED in .env.',
+};
+const developmentSettings: AISettingsControl = {
+  info: async () => development,
+  save: async () => development,
 };
 /** An update downloaded and ready to install. */
 const lifecycle: Lifecycle = {
@@ -47,7 +61,11 @@ const lifecycle: Lifecycle = {
 };
 
 /** The Settings dialog with what the host provides. */
-const dialog = (host: { account: AIAccount | null; lifecycle: Lifecycle | null }): StoryObj => ({
+const dialog = (host: {
+  settings: AISettingsControl | null;
+  account: AIAccount | null;
+  lifecycle: Lifecycle | null;
+}): StoryObj => ({
   render: () => {
     // Settings shows the person's choice: the theme picked in the toolbar is kept as it.
     useTheme(theme.value.id, { keep: true });
@@ -81,8 +99,15 @@ const meta = {
 export default meta;
 type Story = StoryObj;
 
-/** A host where the person signs in outside den-kit, such as the development host: the theme. */
-export const Theme: Story = dialog({ account: null, lifecycle: null });
+/** A host that lets the person manage nothing else in den-kit: the theme. */
+export const Theme: Story = dialog({ settings: null, account: null, lifecycle: null });
 
 /** The desktop app: the theme, the ChatGPT account and AI settings, and an update to install. */
-export const Account: Story = dialog({ account, lifecycle });
+export const Account: Story = dialog({ settings, account, lifecycle });
+
+/** The development host: the theme, and AI settings that last until `vp run dev` stops. */
+export const DevelopmentHost: Story = dialog({
+  settings: developmentSettings,
+  account: null,
+  lifecycle: null,
+});

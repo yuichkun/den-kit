@@ -1,15 +1,16 @@
 <script setup lang="ts">
 // Settings: the theme of den-kit's own screens, and what the host lets the person manage
-// there: the AI account and model, and updates. Every host has the theme; the rest shows
-// when the host provides it.
+// there: the AI's model, effort and speed, the AI account, and updates. Every host has the
+// theme; the rest shows when the host provides it.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { AIAccount, AISettings } from '../host/ai.ts';
+import type { AIAccount, AISettings, AISettingsControl } from '../host/ai.ts';
 import type { Lifecycle } from '../host/index.ts';
 import {
   accountActions,
   accountStatus,
   effortLabel,
   settingsError,
+  settingsLocked,
   speedChoice,
   updatePresentation,
   withTimeout,
@@ -18,19 +19,26 @@ import {
 } from './settings-presentation.ts';
 import { THEMES, savedTheme, useTheme } from './theme.ts';
 
-const props = defineProps<{ account: AIAccount | null; lifecycle: Lifecycle | null }>();
+const props = defineProps<{
+  settings: AISettingsControl | null;
+  account: AIAccount | null;
+  lifecycle: Lifecycle | null;
+}>();
 const emit = defineEmits<{ close: [] }>();
 const themeId = ref(savedTheme());
 const chooseTheme = () => useTheme(themeId.value, { keep: true });
+/** The host offers something besides the theme. */
+const managed = !!(props.settings || props.account || props.lifecycle);
 const api = {
   async info(): Promise<SettingsInfo> {
-    const [account, app] = await Promise.all([
-      props.account!.info(),
-      props.lifecycle?.info() ?? Promise.resolve({ version: '', update: undefined }),
+    const [ai, account, app] = await Promise.all([
+      props.settings?.info() ?? null,
+      props.account?.info() ?? null,
+      props.lifecycle?.info() ?? { version: '', update: undefined },
     ]);
-    return { ...account, ...app };
+    return { ai, account, ...app };
   },
-  saveSettings: (settings: AISettings) => props.account!.saveSettings(settings),
+  saveSettings: (settings: AISettings) => props.settings!.save(settings),
   signIn: () => props.account!.signIn(),
   cancelSignIn: () => props.account!.cancelSignIn(),
   signOut: () => props.account!.signOut(),
@@ -51,26 +59,30 @@ const error = ref('');
 const loadError = ref('');
 const saved = ref(false);
 const loading = ref(true);
+/** The choices start from the host's settings, once, when they first arrive. */
+let chosen = false;
 let timer: ReturnType<typeof setInterval> | undefined;
 let refreshId = 0;
 let disposed = false;
 let refreshing = false;
+const models = computed(() => info.value?.ai?.models ?? []);
 const efforts = computed(
-  () =>
-    info.value?.models.find(m => (model.value ? m.id === model.value : m.isDefault))?.efforts ?? [],
+  () => models.value.find(m => (model.value ? m.id === model.value : m.isDefault))?.efforts ?? [],
 );
-const speeds = computed(() => speedChoice(info.value?.models ?? [], model.value, speed.value));
+const speeds = computed(() => speedChoice(models.value, model.value, speed.value));
 const shownSpeed = computed({
   get: () => speeds.value.value,
   set: (value: string) => {
     speed.value = value;
   },
 });
-const controls = computed(() => (info.value ? accountActions(info.value, busy.value) : null));
-const locked = computed(() => controls.value?.locked ?? true);
+const controls = computed(() => (info.value?.account ? accountActions(info.value.account) : null));
+const locked = computed(() => (info.value ? settingsLocked(info.value, busy.value) : true));
+/** A request is running: the AI settings and the restart wait for it. */
+const aiBusy = computed(() => !!(info.value?.ai?.aiBusy || info.value?.account?.aiBusy));
 const update = computed(() => updatePresentation(info.value?.update));
 
-async function refresh(first = false) {
+async function refresh() {
   const id = ++refreshId;
   refreshing = true;
   try {
@@ -78,10 +90,11 @@ async function refresh(first = false) {
     if (disposed || id !== refreshId) return;
     info.value = next;
     loadError.value = '';
-    if (first) {
-      model.value = info.value.settings.model;
-      effort.value = info.value.settings.effort;
-      speed.value = info.value.settings.speed;
+    if (next.ai && !chosen) {
+      chosen = true;
+      model.value = next.ai.settings.model;
+      effort.value = next.ai.settings.effort;
+      speed.value = next.ai.settings.speed;
     }
   } catch (e) {
     if (!disposed && id === refreshId) loadError.value = settingsError(e, 'load');
@@ -152,16 +165,16 @@ function keys(e: KeyboardEvent) {
 }
 onMounted(() => {
   window.addEventListener('keydown', keys, true);
-  if (!props.account) {
+  if (!managed) {
     loading.value = false;
     void nextTick().then(() => dialog.value?.focus());
     return;
   }
-  void refresh(true)
+  void refresh()
     .then(() => nextTick())
     .then(() => dialog.value?.focus());
   timer = setInterval(() => {
-    if (!refreshing) void refresh(!info.value);
+    if (!refreshing) void refresh();
   }, 1500);
 });
 onBeforeUnmount(() => {
@@ -198,121 +211,132 @@ onBeforeUnmount(() => {
           The theme changes how den-kit looks. Each work's plugin screen keeps its own look.
         </p>
       </div>
-      <div v-if="info" class="settings-body">
-        <h3>ChatGPT</h3>
-        <p data-testid="desktop-account" role="status">
-          {{ accountStatus(info.codex.state, info.login, info.signedIn)
-          }}<span v-if="info.signedIn && info.codex.state === 'ok' && info.codex.plan">
-            · {{ info.codex.plan }}</span
-          >
-        </p>
-        <p class="help">
-          When you use ChatGPT, your requests and relevant work content are sent to OpenAI and use
-          your account's allowance.
-        </p>
-        <div class="actions">
-          <button
-            v-if="controls?.signIn"
-            :disabled="busy || info.aiBusy"
-            data-testid="desktop-sign-in"
-            @click="action(() => api.signIn(), 'sign-in')"
-          >
-            Sign in with ChatGPT
-          </button>
-          <button
-            v-if="controls?.reconnect"
-            :disabled="busy || info.aiBusy"
-            data-testid="desktop-reconnect"
-            @click="reconnect"
-          >
-            Reconnect AI
-          </button>
-          <template v-if="controls?.cancel"
-            ><span v-if="info.login === 'waiting'">Complete sign-in in your browser.</span
-            ><button
-              :disabled="busy || info.login === 'canceling'"
-              @click="action(() => api.cancelSignIn(), 'sign-in')"
+      <div v-if="info && (info.account || info.ai || update || info.version)" class="settings-body">
+        <template v-if="info.account">
+          <h3>ChatGPT</h3>
+          <p data-testid="desktop-account" role="status">
+            {{ accountStatus(info.account.codex.state, info.account.login, info.account.signedIn)
+            }}<span
+              v-if="
+                info.account.signedIn &&
+                info.account.codex.state === 'ok' &&
+                info.account.codex.plan
+              "
             >
-              Cancel sign-in
-            </button></template
-          >
-          <template v-if="controls?.signOut"
-            ><button :disabled="busy" @click="action(() => api.openUsage(), 'usage')">
-              Manage usage</button
-            ><button
-              :disabled="busy || info.aiBusy"
-              data-testid="desktop-sign-out"
-              @click="action(() => api.signOut(), 'sign-out')"
+              · {{ info.account.codex.plan }}</span
             >
-              Sign out
-            </button></template
-          >
-        </div>
-        <p v-if="info.loginError" class="settings-error">
-          {{ settingsError(info.loginError, 'sign-in') }}
-        </p>
-        <h3>AI settings</h3>
-        <label
-          >Model<select
-            v-model="model"
-            data-testid="desktop-model"
-            :disabled="locked"
-            @change="changeModel"
-          >
-            <option value="">Default</option>
-            <option v-for="m in info.models" :key="m.id" :value="m.id">{{ m.name }}</option>
-          </select></label
-        >
-        <label
-          >Reasoning effort<select
-            v-model="effort"
-            data-testid="desktop-effort"
-            :disabled="locked"
-            @change="saved = false"
-          >
-            <option value="">Default</option>
-            <option v-for="e in efforts" :key="e" :value="e">{{ effortLabel(e) }}</option>
-          </select></label
-        >
-        <template v-if="speeds.show">
-          <label
-            >Speed<select
-              v-model="shownSpeed"
-              data-testid="desktop-speed"
-              :disabled="locked || !speeds.speeds.length"
-              @change="saved = false"
-            >
-              <option value="">Standard</option>
-              <option v-for="s in speeds.speeds" :key="s.id" :value="s.id">{{ s.name }}</option>
-            </select></label
-          >
-          <p v-for="s in speeds.speeds" :key="s.id" class="help">
-            {{ s.name }}: {{ s.description }}
           </p>
-          <p v-if="!speeds.speeds.length" class="help">
-            This model offers only the standard speed.
+          <p class="help">
+            When you use ChatGPT, your requests and relevant work content are sent to OpenAI and use
+            your account's allowance.
+          </p>
+          <div class="actions">
+            <button
+              v-if="controls?.signIn"
+              :disabled="busy || info.account.aiBusy"
+              data-testid="desktop-sign-in"
+              @click="action(() => api.signIn(), 'sign-in')"
+            >
+              Sign in with ChatGPT
+            </button>
+            <button
+              v-if="controls?.reconnect"
+              :disabled="busy || info.account.aiBusy"
+              data-testid="desktop-reconnect"
+              @click="reconnect"
+            >
+              Reconnect AI
+            </button>
+            <template v-if="controls?.cancel"
+              ><span v-if="info.account.login === 'waiting'">Complete sign-in in your browser.</span
+              ><button
+                :disabled="busy || info.account.login === 'canceling'"
+                @click="action(() => api.cancelSignIn(), 'sign-in')"
+              >
+                Cancel sign-in
+              </button></template
+            >
+            <template v-if="controls?.signOut"
+              ><button :disabled="busy" @click="action(() => api.openUsage(), 'usage')">
+                Manage usage</button
+              ><button
+                :disabled="busy || info.account.aiBusy"
+                data-testid="desktop-sign-out"
+                @click="action(() => api.signOut(), 'sign-out')"
+              >
+                Sign out
+              </button></template
+            >
+          </div>
+          <p v-if="info.account.loginError" class="settings-error">
+            {{ settingsError(info.account.loginError, 'sign-in') }}
           </p>
         </template>
-        <div class="actions">
-          <button :disabled="locked" data-testid="desktop-settings-save" @click="save">
-            Save settings</button
-          ><span v-if="saved" role="status"
-            >Saved. Your next AI request will use these settings.</span
+        <template v-if="info.ai">
+          <h3>AI settings</h3>
+          <label
+            >Model<select
+              v-model="model"
+              data-testid="desktop-model"
+              :disabled="locked"
+              @change="changeModel"
+            >
+              <option value="">Default</option>
+              <option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }}</option>
+            </select></label
           >
-        </div>
-        <p v-if="info.aiBusy" class="help">
-          You can change AI settings when the current request finishes.
-        </p>
-        <p v-else-if="controls?.cancel" class="help">
-          Complete or cancel sign-in before changing AI settings.
-        </p>
+          <label
+            >Reasoning effort<select
+              v-model="effort"
+              data-testid="desktop-effort"
+              :disabled="locked"
+              @change="saved = false"
+            >
+              <option value="">Default</option>
+              <option v-for="e in efforts" :key="e" :value="e">{{ effortLabel(e) }}</option>
+            </select></label
+          >
+          <template v-if="speeds.show">
+            <label
+              >Speed<select
+                v-model="shownSpeed"
+                data-testid="desktop-speed"
+                :disabled="locked || !speeds.speeds.length"
+                @change="saved = false"
+              >
+                <option value="">Standard</option>
+                <option v-for="s in speeds.speeds" :key="s.id" :value="s.id">{{ s.name }}</option>
+              </select></label
+            >
+            <p v-for="s in speeds.speeds" :key="s.id" class="help">
+              {{ s.name }}: {{ s.description }}
+            </p>
+            <p v-if="!speeds.speeds.length" class="help">
+              This model offers only the standard speed.
+            </p>
+          </template>
+          <div class="actions">
+            <button :disabled="locked" data-testid="desktop-settings-save" @click="save">
+              Save settings</button
+            ><span v-if="saved" role="status"
+              >Saved. Your next AI request will use these settings.</span
+            >
+          </div>
+          <p v-if="info.ai.note" class="help" data-testid="settings-note">{{ info.ai.note }}</p>
+          <p v-if="aiBusy" class="help">
+            You can change AI settings when the current request finishes.
+          </p>
+          <p v-else-if="controls?.cancel" class="help">
+            Complete or cancel sign-in before changing AI settings.
+          </p>
+        </template>
         <template v-if="update">
           <h3>Updates</h3>
           <p data-testid="desktop-update" role="status">{{ update.text }}</p>
           <div v-if="update.install || update.check" class="actions">
             <button
               v-if="update.install"
-              :disabled="busy || info.aiBusy"
+              :disabled="busy || aiBusy"
               data-testid="desktop-update-install"
               @click="action(() => api.installUpdate(), 'update-install')"
             >
@@ -327,15 +351,15 @@ onBeforeUnmount(() => {
               Check for updates
             </button>
           </div>
-          <p v-if="update.install && info.aiBusy" class="help">
+          <p v-if="update.install && aiBusy" class="help">
             You can restart when the current AI request finishes. Your work is saved before den-kit
             restarts.
           </p>
           <p v-else-if="update.install" class="help">Your work is saved before den-kit restarts.</p>
         </template>
-        <footer>den-kit {{ info.version }}</footer>
+        <footer v-if="info.version">den-kit {{ info.version }}</footer>
       </div>
-      <p v-else-if="account && loading" class="settings-body" role="status">Loading settings…</p>
+      <p v-else-if="managed && loading" class="settings-body" role="status">Loading settings…</p>
       <p v-if="error || loadError" class="settings-error" role="alert">{{ error || loadError }}</p>
     </section>
   </div>

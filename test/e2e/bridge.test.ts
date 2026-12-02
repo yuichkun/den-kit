@@ -44,6 +44,49 @@ describe('AI bridge in the browser', () => {
     await page.close();
   });
 
+  it('Settings chooses the model, effort and speed through the bridge, and the next request uses them', async () => {
+    const { page, errors } = await openKit(h);
+    await page.waitForFunction(() => (window as unknown as K).__kit.bridge.codexReady);
+    await page.click('[data-testid=desktop-settings-open]');
+    const dialog = page.locator('[data-testid=desktop-settings]');
+    await page.locator('[data-testid=desktop-model] option[value="gpt-6.1-sol"]').waitFor({
+      state: 'attached',
+    });
+    // Signing in stays outside den-kit here; what the host says about a choice is shown.
+    assert.equal(await page.locator('[data-testid=desktop-account]').count(), 0);
+    assert.match(
+      await page.locator('[data-testid=settings-note]').innerText(),
+      /lasts until the test ends/,
+    );
+    await page.selectOption('[data-testid=desktop-model]', 'gpt-6.1-sol');
+    await page.selectOption('[data-testid=desktop-effort]', 'medium');
+    await page.selectOption('[data-testid=desktop-speed]', 'priority');
+    await page.click('[data-testid=desktop-settings-save]');
+    await dialog.getByText('Saved. Your next AI request will use these settings.').waitFor();
+    assert.deepEqual(h.codex!.client.settings, {
+      model: 'gpt-6.1-sol',
+      effort: 'medium',
+      speed: 'priority',
+    });
+    await page.keyboard.press('Escape');
+    // Codex starts again with the new settings before the next request.
+    await page.waitForFunction(() => (window as unknown as K).__kit.bridge.codexReady);
+    const sent = h.codex!.sent('turn/start').length;
+    await page.fill('[data-testid=ai-input]', 'brighter');
+    await page.press('[data-testid=ai-input]', 'Enter');
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.requests.history.value.at(-1)?.status === 'applied',
+    );
+    assert.equal(h.codex!.sent('turn/start').length, sent + 1);
+    const params = h.codex!.sent('turn/start').at(-1)!.params as Record<string, unknown>;
+    assert.deepEqual(
+      { effort: params.effort, serviceTier: params.serviceTier },
+      { effort: 'medium', serviceTier: 'priority' },
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a bridge restart (new token, same port) reconnects without a reload; editing never stops', async () => {
     const { page, errors } = await openKit(h);
     await waitBridge(page, 'online');

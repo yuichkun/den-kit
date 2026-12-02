@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
-import { readSettings, validatedSettings, writeSettings } from '../../../desktop/settings.ts';
+import { readSettings, writeSettings } from '../../../desktop/settings.ts';
 
 describe('desktop settings', () => {
   it('persists only the chosen settings and rejects malformed values', () => {
@@ -16,10 +16,9 @@ describe('desktop settings', () => {
         'effort',
         'speed',
       ]);
-      expect(() => validatedSettings({ ...value, effort: 'invented' })).toThrow();
-      expect(() => validatedSettings({ ...value, model: '../../other' })).toThrow();
-      expect(() => validatedSettings({ ...value, speed: '../../other' })).toThrow('speed');
-      expect(() => validatedSettings({ ...value, speed: 2 })).toThrow('speed');
+      expect(() => writeSettings(dir, { ...value, effort: 'invented' })).toThrow();
+      expect(() => writeSettings(dir, { ...value, model: '../../other' })).toThrow();
+      expect(readSettings(dir)).toEqual(value);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

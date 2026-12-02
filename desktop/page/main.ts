@@ -5,7 +5,12 @@
 // origins, files from URLs); this file turns them into the Host (src/host) and
 // starts the editor.
 import type { Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
-import type { AIAccount, AIAccountInfo } from '../../src/host/ai.ts';
+import type {
+  AIAccount,
+  AIAccountInfo,
+  AISettingsControl,
+  AISettingsInfo,
+} from '../../src/host/ai.ts';
 import { startEditor } from '../../src/editor/start.ts';
 import { BridgeClient } from './bridge-client.ts';
 import { desktopStorage } from './storage.ts';
@@ -24,9 +29,17 @@ const listen = (event: string, listener: () => void) => {
   window.addEventListener(event, listener);
   return () => window.removeEventListener(event, listener);
 };
-const accountInfo = (info: DesktopInfo): AIAccountInfo => ({
+const settingsInfo = (info: DesktopInfo): AISettingsInfo => ({
   settings: info.settings,
   models: info.models,
+  codex: info.codex,
+  aiBusy: info.aiBusy,
+});
+const settings: AISettingsControl = {
+  info: async () => settingsInfo(await shell.info()),
+  save: async choice => settingsInfo(await shell.saveSettings(choice)),
+};
+const accountInfo = (info: DesktopInfo): AIAccountInfo => ({
   codex: info.codex,
   aiBusy: info.aiBusy,
   signedIn: info.chatGPTSignedIn,
@@ -35,7 +48,6 @@ const accountInfo = (info: DesktopInfo): AIAccountInfo => ({
 });
 const account: AIAccount = {
   info: async () => accountInfo(await shell.info()),
-  saveSettings: async settings => accountInfo(await shell.saveSettings(settings)),
   signIn: () => shell.signIn(),
   cancelSignIn: () => shell.cancelSignIn(),
   signOut: () => shell.signOut(),
@@ -87,7 +99,7 @@ const workspace: PodFactory = apiKey
     };
 const host: Host = {
   storage: desktopStorage(shell),
-  ai: new BridgeClient({ token: shell.runtime.token, wording: desktopWording, account }),
+  ai: new BridgeClient({ token: shell.runtime.token, wording: desktopWording, settings, account }),
   account: null,
   workspace,
   sandbox: desktopSandbox(shell),

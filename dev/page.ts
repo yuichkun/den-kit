@@ -49,7 +49,12 @@ const workspace: PodFactory = podConfig.fakeUrl
 const host: Host = {
   storage: browserStorage(),
   // Without a token (no bridge was started) the AI says it is offline and the editor works on.
-  ai: new BridgeClient({ token: bridgeConfig.token, wording: developerWording }),
+  // Settings chooses the model, effort and speed through the bridge (scripts/dev.ts lets it).
+  ai: new BridgeClient({
+    token: bridgeConfig.token,
+    wording: developerWording,
+    settings: 'bridge',
+  }),
   account: null,
   workspace,
   // Code parts load from each work's own origin on the bridge (none without a bridge).

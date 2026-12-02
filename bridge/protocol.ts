@@ -2,7 +2,14 @@
 // behind a local bridge (desktop/ and dev/). The request and event types are the
 // AI interface's (src/host/ai.ts); this file adds the wire messages. Dependency-free
 // and erasable-only, so the Node bridge (type stripping) and the page share it.
-import type { AIStatus, ConversationLine, LlmEvent, ToolOutput } from '../src/host/ai.ts';
+import type {
+  AISettings,
+  AISettingsInfo,
+  AIStatus,
+  ConversationLine,
+  LlmEvent,
+  ToolOutput,
+} from '../src/host/ai.ts';
 import {
   MAX_INSTRUCTIONS,
   MAX_LLM_IMAGES,
@@ -25,7 +32,7 @@ export { MAX_INSTRUCTIONS, MAX_LLM_IMAGES, MAX_LLM_TEXT, MAX_TOOL_IMAGE, MAX_TOO
 /** The bridge's status message. */
 export type BridgeStatus = AIStatus;
 
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 export const WS_PATH = '/__kit/ws';
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
@@ -73,7 +80,13 @@ export type ClientMessage =
   | { t: 'llm.forget'; thread: string }
   | { t: 'tool.result'; id: string; callId: string; output: ToolOutput }
   /** Restart Codex now (after signing in, or after an error). */
-  | { t: 'codex.retry' };
+  | { t: 'codex.retry' }
+  /**
+   * The model, effort and speed, where the bridge lets the page choose them (BridgeOptions.settingsControl):
+   * answered with `settings`, or an `error` whose ref is `id`.
+   */
+  | { t: 'settings.get'; id: string }
+  | { t: 'settings.save'; id: string; settings: AISettings };
 
 export type ServerMessage =
   /** `running`: this tab's LLM requests the bridge still knows (after a reconnect, others were lost). */
@@ -88,6 +101,8 @@ export type ServerMessage =
   | { t: 'tool.call'; id: string; callId: string; tool: string; args: unknown; agent?: string }
   /** A conversation's lines (null: it could not be read). */
   | { t: 'conversation'; id: string; lines: ConversationLine[] | null }
+  /** The AI settings after settings.get or settings.save (null: the AI is off, nothing to choose). */
+  | { t: 'settings'; id: string; info: AISettingsInfo | null }
   | { t: 'error'; message: string; ref?: string };
 
 export function isObject(value: unknown): value is Record<string, unknown> {
@@ -233,6 +248,27 @@ export function parseClientMessage(raw: string): ClientMessage | { error: string
     }
     case 'codex.retry':
       return { t: 'codex.retry' };
+    case 'settings.get':
+      return isId(data.id) ? { t: 'settings.get', id: data.id } : { error: 'bad settings.get' };
+    case 'settings.save': {
+      const s = data.settings;
+      // The shape only: the bridge checks the values against what Codex offers (bridge/codex/settings.ts).
+      if (
+        !isId(data.id) ||
+        !isObject(s) ||
+        ![s.model, s.effort, s.speed].every(v => typeof v === 'string' && v.length <= 120)
+      )
+        return { error: 'bad settings.save' };
+      return {
+        t: 'settings.save',
+        id: data.id,
+        settings: {
+          model: s.model as string,
+          effort: s.effort as string,
+          speed: s.speed as string,
+        },
+      };
+    }
     default:
       return { error: `unknown message type "${String(data.t)}"` };
   }

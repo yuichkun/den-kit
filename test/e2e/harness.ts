@@ -70,6 +70,8 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
         refused: () => undefined,
       }),
       sandboxControl: true,
+      // As in `vp run dev`: Settings chooses the AI's model, effort and speed through the bridge.
+      settingsControl: { note: 'A choice here lasts until the test ends.' },
     });
     process.env.KIT_BRIDGE_TOKEN = bridge.token;
     process.env.KIT_BRIDGE_PORT = String(bridge.port);

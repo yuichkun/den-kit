@@ -29,6 +29,7 @@ import {
 } from './protocol.ts';
 import { Telemetry } from './telemetry.ts';
 import type { CodexClient, TurnSink } from './codex/client.ts';
+import { checkedSettings, settingsInfo } from './codex/settings.ts';
 import { MCP_PATH, mcpHandler } from './mcp.ts';
 import type { SandboxServer, SandboxWork } from '../desktop/sandbox.ts';
 
@@ -59,6 +60,12 @@ export interface BridgeOptions {
    * bridge's token), as the desktop app's page does through its preload bridge.
    */
   sandboxControl?: boolean;
+  /**
+   * The development host: the page chooses the model, effort and speed through the bridge (settings.get,
+   * settings.save), as the desktop app's page does through its preload bridge. A choice lasts until the
+   * bridge stops; `note` tells the person so.
+   */
+  settingsControl?: { note?: string };
 }
 
 interface Tab {
@@ -479,6 +486,34 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       case 'codex.retry':
         void codex?.retry();
         return;
+      case 'settings.get':
+      case 'settings.save':
+        void aiSettings(tab.socket, message);
+        return;
+    }
+  }
+
+  /** settings.get and settings.save: answer with the settings, or an error that names the request. */
+  async function aiSettings(
+    socket: WebSocket,
+    message: Extract<ClientMessage, { t: 'settings.get' | 'settings.save' }>,
+  ) {
+    const control = options.settingsControl;
+    const answer = () =>
+      codex ? { ...settingsInfo(codex), ...(control?.note ? { note: control.note } : {}) } : null;
+    try {
+      if (!control) throw new Error('This bridge does not let the page change AI settings.');
+      if (message.t === 'settings.save') {
+        if (!codex) throw new Error('The AI is off (KIT_CODEX=off).');
+        await codex.configure(checkedSettings(message.settings, codex.models));
+      }
+      send(socket, { t: 'settings', id: message.id, info: answer() });
+    } catch (error) {
+      send(socket, {
+        t: 'error',
+        message: error instanceof Error ? error.message : String(error),
+        ref: message.id,
+      });
     }
   }
 

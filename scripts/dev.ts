@@ -49,6 +49,10 @@ try {
     // The works' code parts load from the bridge's port under each work's own host name.
     sandbox: devSandbox(),
     sandboxControl: true,
+    // Settings in the page chooses the model, effort and speed until dev stops; each start uses .env.
+    settingsControl: {
+      note: 'A choice here lasts until `vp run dev` stops. To keep it, set KIT_CODEX_MODEL, KIT_CODEX_EFFORT or KIT_CODEX_SPEED in .env.',
+    },
     log: line => console.log(`  [bridge] ${line}`),
   });
 } catch (error) {
