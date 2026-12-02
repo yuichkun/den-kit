@@ -333,15 +333,11 @@ describe('desktop ChatGPT account', () => {
     });
     await f.client.start();
     const actions = () =>
-      accountActions(
-        {
-          login: f.client.login.state,
-          codex: f.client.status,
-          signedIn: f.client.chatGPTSignedIn,
-          aiBusy: f.client.busy,
-        },
-        false,
-      );
+      accountActions({
+        login: f.client.login.state,
+        codex: f.client.status,
+        signedIn: f.client.chatGPTSignedIn,
+      });
     expect(actions()).toMatchObject({ signIn: false, signOut: true });
     rmSync(join(f.home, 'auth.json')); // Codex dropped the expired login
     const events: LlmEvent[] = [];
