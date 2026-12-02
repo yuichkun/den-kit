@@ -409,6 +409,28 @@ export class CodexClient {
   get models(): Model[] {
     return this.modelCatalog.map(m => ({ ...m }));
   }
+  /**
+   * What the next request asks for, by the names in model/list: the model, the reasoning effort
+   * (the model's own when none is chosen) and the speed (Standard unless the model offers the
+   * chosen one).
+   */
+  get choice(): { model: string; effort: string; speed: string } {
+    const wanted = this.options.model?.trim();
+    const model = wanted
+      ? this.modelCatalog.find(m => m.id === wanted || m.model === wanted)
+      : (this.modelCatalog.find(m => m.isDefault) ?? this.modelCatalog[0]);
+    const tier = this.serviceTier();
+    return {
+      model: model?.displayName ?? wanted ?? 'the default model',
+      effort:
+        this.chosenEffort() ??
+        (model ? `${model.defaultReasoningEffort} (the model's default)` : "the model's default"),
+      speed:
+        tier === 'default'
+          ? 'Standard'
+          : (model?.serviceTiers.find(t => t.id === tier)?.name ?? tier),
+    };
+  }
   get login() {
     return {
       state: this.canceling ? ('canceling' as const) : this.signInState,
@@ -1596,19 +1618,19 @@ export class CodexClient {
   }
 
   /** KIT_CODEX_EFFORT, except "ultra": that runs sub-agents by Codex's own rules, outside den-kit's limits. */
-  private effort(): string | undefined {
+  private chosenEffort(): string | undefined {
     const effort = this.options.effort?.trim();
-    if (!effort) return undefined;
-    if (effort.toLowerCase() === 'ultra') {
-      if (!this.warnedUltra) {
-        this.warnedUltra = true;
-        this.log(
-          "codex: KIT_CODEX_EFFORT=ultra is not sent (it runs sub-agents by Codex's own rules, outside den-kit's limits). Using the model's default effort.",
-        );
-      }
-      return undefined;
+    return effort && effort.toLowerCase() !== 'ultra' ? effort : undefined;
+  }
+  /** The effort a turn sends (chosenEffort), saying once why "ultra" is not sent. */
+  private effort(): string | undefined {
+    if (this.options.effort?.trim().toLowerCase() === 'ultra' && !this.warnedUltra) {
+      this.warnedUltra = true;
+      this.log(
+        "codex: KIT_CODEX_EFFORT=ultra is not sent (it runs sub-agents by Codex's own rules, outside den-kit's limits). Using the model's default effort.",
+      );
     }
-    return effort;
+    return this.chosenEffort();
   }
   private warnedUltra = false;
   /**

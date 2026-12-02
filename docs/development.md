@@ -61,6 +61,8 @@ Development settings in a local `.env` file:
 | `KIT_CODEX_BIN`    | Run another Codex binary than the pinned one.                                                     |
 | `KIT_HOST_AUDIO`   | A module whose audio the sound runs inside (see below).                                           |
 
+When the AI is ready, the terminal shows the model, reasoning effort and speed that requests use.
+
 `KIT_HOST_AUDIO` names a module whose default export is a `HostAudio`
 (`src/host/index.ts`): the development host then runs den-kit's sound inside that
 module's audio, as a host such as a DAW does. The module runs before the page's load
