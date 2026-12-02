@@ -2,8 +2,9 @@
 // development host with a stand-in (test/fakes/host-audio.ts, through
 // KIT_HOST_AUDIO): the sound starts as den-kit opens, in the contexts the host
 // makes; an effect hears the host's audio, which stays open from one patch to
-// the next; the output leaves as the patch puts it out; den-kit waits while the
-// host's audio does not run; and the host hears once that the sound is in place.
+// the next; the output leaves as the patch puts it out, and Empty passes the
+// host's audio through as it comes in; den-kit waits while the host's audio does
+// not run; and the host hears once that the sound is in place.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser, type Page } from 'playwright';
@@ -314,6 +315,45 @@ describe("den-kit's sound inside a host's audio", () => {
       for (let i = 0; i < patch[channel]!.length; i++)
         worst = Math.max(worst, Math.abs(speakers[channel]![i]! - patch[channel]![i]!));
     assert.equal(worst, 0, 'the speakers get the very samples the patch puts out');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it("Empty on the start screen passes the host's audio through as it comes in", async () => {
+    const { page, errors } = await open();
+    await waitCompiled(page);
+    await page.keyboard.press('Control+Alt+KeyN');
+    await page.waitForSelector('[data-testid=start-screen]');
+    await page.click('[data-card=empty]');
+    await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
+    assert.deepEqual(
+      await kit(page, k =>
+        Object.values<any>(k.doc.value.edges).map(
+          (e: any) => `${e.from.node}.${e.from.port} → ${e.to.node}.${e.to.port}`,
+        ),
+      ),
+      ['in1.left → out1.left', 'in1.right → out1.right'],
+    );
+    await waitCompiled(page);
+    await loaded(page);
+    // The stand-in passes its tone in at 0.5: it leaves at 0.5 on both channels.
+    await page.waitForFunction(
+      () => {
+        const a: AnalyserNode = (window as unknown as K).__kit.engine.outAnalyser;
+        const data = new Float32Array(a.fftSize);
+        a.getFloatTimeDomainData(data);
+        return data.some(v => Math.abs(v) > 0.4);
+      },
+      null,
+      { timeout: 30000 },
+    );
+    const { speakers } = await recordOutput(page, 9600);
+    for (const channel of [0, 1]) {
+      const peak = Math.max(...speakers[channel]!.map(Math.abs));
+      assert.ok(Math.abs(peak - 0.5) < 0.02, `channel ${channel}: peak ${peak}`);
+    }
+    const heard = await outputLoudest(page);
+    assert.ok(Math.abs(heard.hz - 1000) < 60, `loudest at ${heard.hz} Hz`);
     assert.deepEqual(errors, []);
     await page.close();
   });

@@ -1,5 +1,5 @@
 // References, not audio goldens: the starters built from modules must reproduce
-// den's own engines sample for sample.
+// den's own engines sample for sample, and Empty its audio input.
 import { describe, expect, it, beforeAll } from 'vite-plus/test';
 import { renderOffline } from '@unworklet/offline';
 import {
@@ -25,7 +25,7 @@ import { delayFx } from '@denaudio/den/delay-fx';
 import { chorusSettings, rhythmicDelaySettings } from '@denaudio/den/delay-settings';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
-import { starter } from '../../src/work/starters.ts';
+import { emptyStarter, starter } from '../../src/work/starters.ts';
 import { PHRASES, phraseEvents } from '../../src/sound/phrases.ts';
 import { evaluate } from '../../src/sound/compile/evaluate.ts';
 import { loadRegistry } from '../helpers/registry.ts';
@@ -164,4 +164,30 @@ describe('starter delays reproduce a direct delayFx processor', () => {
         });
     });
   }
+});
+
+describe('Empty passes its audio input through', () => {
+  it('left to left and right to right, sample for sample, at full level and unclipped', async () => {
+    const generated = generate(emptyStarter(catalog), catalog);
+    const { processor } = evaluate(generated.source, registry);
+    const frames = 48000;
+    const left = new Float32Array(frames),
+      right = new Float32Array(frames);
+    let seed = 7654321;
+    for (let i = 0; i < frames; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      // Up to 1.5 in the second half, where a clipper would act.
+      left[i] = (seed / 2 ** 32 - 0.5) * (i < 24000 ? 0.5 : 3);
+      right[i] = Math.sin(i * 0.031) * 0.8;
+    }
+    const kit = await renderOffline(processor, {
+      sampleRate: 48000,
+      duration: 1,
+      inputs: { main: [left, right] },
+      params: params(generated.values),
+    });
+    const [outLeft, outRight] = kit.outputs.main!;
+    expect(compare(outLeft!, left)).toEqual({ max: 0, first: -1 });
+    expect(compare(outRight!, right)).toEqual({ max: 0, first: -1 });
+  });
 });

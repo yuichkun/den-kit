@@ -1,5 +1,6 @@
 // Starter patches: den's CANDIDATE instrument/delay settings rebuilt from
-// modules. They double as the codegen yardstick (equivalence tests against den's
+// modules, and the plain starts (a part; Empty, the audio input straight to Out).
+// The den settings double as the codegen yardstick (equivalence tests against den's
 // createInstrument/delayFx). Values come from den's instrument and delay
 // settings (@denaudio/den); the audio is CANDIDATE, never an approved golden.
 import type { Catalog } from './catalog.ts';
@@ -198,6 +199,21 @@ export function starter(id: StarterId, catalog: Catalog): PatchDocument {
     case 'rhythmic':
       return build('Rhythmic Delay', catalog, delay('rhythmic'));
   }
+}
+
+/**
+ * Empty: Audio In wired straight to Out, left to left and right to right, so the
+ * audio input passes through unchanged until something goes in between.
+ */
+export function emptyStarter(catalog: Catalog, name = 'Untitled'): PatchDocument {
+  const intents = [
+    add('in1', 'kit.audioIn', 0, 100),
+    add('out1', 'kit.out', 300, 100),
+    wire('in1.left', 'out1.left'),
+    wire('in1.right', 'out1.right'),
+  ];
+  const doc = applyIntents(emptyDocument(name), intents, catalog).doc;
+  return withLayout({ ...doc, revision: 0 }, catalog);
 }
 
 /**

@@ -8,7 +8,7 @@
 import { assetsOf } from '../work/ui.ts';
 import { shippedPath } from '../work/files.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { STARTERS, partStarter, type StarterId } from '../work/starters.ts';
+import { STARTERS, emptyStarter, partStarter, type StarterId } from '../work/starters.ts';
 import { emptyDocument, type PatchDocument } from '../work/schema.ts';
 import { generate } from '../sound/codegen.ts';
 import { pluginSpec } from '../screen/build.ts';
@@ -66,6 +66,7 @@ async function start(
   options: { work?: Work; look?: Work; sound?: StarterId | 'empty' | 'part' } = {},
 ) {
   const request = text.value.trim();
+  const name = request ? request.slice(0, 40) : 'Untitled';
   void session.ensureAudio().then(ok => {
     if (ok) void session.connectMidi();
   }); // picking is the click that may start sound
@@ -85,7 +86,9 @@ async function start(
     options.sound !== 'part'
   )
     session.loadStarter(options.sound);
-  else session.replace(emptyDocument(request ? request.slice(0, 40) : 'Untitled'), 'New patch');
+  else if (kind === 'sound' && options.sound === 'empty')
+    session.replace(emptyStarter(session.catalog, name), 'New patch');
+  else session.replace(emptyDocument(name), 'New patch');
   const asked = (kind === 'describe' || part) && !!request;
   emit('close', asked);
   if (asked) await session.requests?.run(request, { via: 'typed' });
