@@ -10,6 +10,7 @@ import {
   accountStatus,
   effortLabel,
   settingsError,
+  speedChoice,
   updatePresentation,
   withTimeout,
   type SettingsAction,
@@ -43,6 +44,8 @@ const previousFocus = document.activeElement as HTMLElement | null;
 const info = ref<SettingsInfo | null>(null);
 const model = ref('');
 const effort = ref('');
+/** The person's speed: kept while they look at a model without it, which shows the standard speed. */
+const speed = ref('');
 const busy = ref(false);
 const error = ref('');
 const loadError = ref('');
@@ -56,6 +59,13 @@ const efforts = computed(
   () =>
     info.value?.models.find(m => (model.value ? m.id === model.value : m.isDefault))?.efforts ?? [],
 );
+const speeds = computed(() => speedChoice(info.value?.models ?? [], model.value, speed.value));
+const shownSpeed = computed({
+  get: () => speeds.value.value,
+  set: (value: string) => {
+    speed.value = value;
+  },
+});
 const controls = computed(() => (info.value ? accountActions(info.value, busy.value) : null));
 const locked = computed(() => controls.value?.locked ?? true);
 const update = computed(() => updatePresentation(info.value?.update));
@@ -71,6 +81,7 @@ async function refresh(first = false) {
     if (first) {
       model.value = info.value.settings.model;
       effort.value = info.value.settings.effort;
+      speed.value = info.value.settings.speed;
     }
   } catch (e) {
     if (!disposed && id === refreshId) loadError.value = settingsError(e, 'load');
@@ -99,7 +110,11 @@ async function action(fn: () => Promise<unknown>, kind: SettingsAction) {
 }
 async function save() {
   if (!info.value || locked.value) return;
-  const settings: AISettings = { model: model.value, effort: effort.value };
+  const settings: AISettings = {
+    model: model.value,
+    effort: effort.value,
+    speed: shownSpeed.value,
+  };
   await action(() => api.saveSettings(settings), 'settings');
 }
 async function reconnect() {
@@ -259,6 +274,25 @@ onBeforeUnmount(() => {
             <option v-for="e in efforts" :key="e" :value="e">{{ effortLabel(e) }}</option>
           </select></label
         >
+        <template v-if="speeds.show">
+          <label
+            >Speed<select
+              v-model="shownSpeed"
+              data-testid="desktop-speed"
+              :disabled="locked || !speeds.speeds.length"
+              @change="saved = false"
+            >
+              <option value="">Standard</option>
+              <option v-for="s in speeds.speeds" :key="s.id" :value="s.id">{{ s.name }}</option>
+            </select></label
+          >
+          <p v-for="s in speeds.speeds" :key="s.id" class="help">
+            {{ s.name }}: {{ s.description }}
+          </p>
+          <p v-if="!speeds.speeds.length" class="help">
+            This model offers only the standard speed.
+          </p>
+        </template>
         <div class="actions">
           <button :disabled="locked" data-testid="desktop-settings-save" @click="save">
             Save settings</button

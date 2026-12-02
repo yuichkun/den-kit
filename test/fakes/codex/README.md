@@ -16,7 +16,8 @@ and a dead proxy, so no model was ever called. The fake copies them.
 - Notifications carry an extra top-level `emittedAtMs`.
 - Not signed in: `account/read` → `{account:null, requiresOpenaiAuth:true}`;
   `account/rateLimits/read` → error "codex account authentication required to read rate limits";
-  `model/list` still works (bundled catalog; default `gpt-6.1-sol`, text+image, effort `low`).
+  `model/list` still works (bundled catalog; default `gpt-6.1-sol`, text+image, effort `low`,
+  Fast as the service tier `priority`).
 - `thread/start` with den-kit's parameters (ephemeral, `environments: []`,
   read-only, approval `never`, `config` disabling web search and the
   apps/plugins/multi-agent/shell features, dynamic tools) is accepted with

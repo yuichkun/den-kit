@@ -128,7 +128,7 @@ export interface AIWording {
   skippedQuestion: string | null;
 }
 
-/** The person's AI account as den-kit shows it: signed in or not, the model and how hard it thinks. */
+/** The person's AI account as den-kit shows it: signed in or not, the model, how hard it thinks and how fast it answers. */
 export interface AIAccountInfo {
   settings: AISettings;
   models: AIModel[];
@@ -141,12 +141,22 @@ export interface AIAccountInfo {
 export interface AISettings {
   model: string;
   effort: string;
+  /** One of the model's speeds, by id; '' is the standard speed. */
+  speed: string;
+}
+/** A speed besides the standard one, as the runtime names and describes it. */
+export interface AISpeed {
+  id: string;
+  name: string;
+  description: string;
 }
 export interface AIModel {
   id: string;
   name: string;
   isDefault: boolean;
   efforts: string[];
+  /** Empty when only the standard speed is offered. */
+  speeds: AISpeed[];
 }
 
 /** Signing in and choosing a model inside den-kit, when the host lets the person do that here. */

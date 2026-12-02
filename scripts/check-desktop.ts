@@ -260,7 +260,9 @@ try {
     console.log(JSON.stringify({ nativeSignIn: 'started and canceled' }));
   }
   // Seed a previously saved setting, then save the settings through the UI.
-  await page.evaluate(() => window.denKitShell!.saveSettings({ model: '', effort: 'low' }));
+  await page.evaluate(() =>
+    window.denKitShell!.saveSettings({ model: '', effort: 'low', speed: '' }),
+  );
   await page.getByRole('button', { name: 'Close settings' }).click();
   await page.click('[data-testid=desktop-settings-open]');
   await waitForShell(page, info => !info.aiBusy);
