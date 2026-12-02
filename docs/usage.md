@@ -45,7 +45,8 @@ while AI works. `Esc` stops a request; applied changes remain available to undo.
 request, including the work of any sub-agents it starts, normally forms one undo step;
 manual edits during that request keep their own undo steps. Each work has one
 conversation: when you open the work again, the next request goes on from it. Loading a
-starter over the work starts a new conversation.
+starter or importing a work file over the work starts a new conversation; undoing that goes
+back to the earlier one.
 
 ## Common shortcuts
 
@@ -137,4 +138,6 @@ files have not changed since.
   from anywhere.
 - The Sampler and a codebox's `audio()` use the first 65,536 samples of a file (about
   1.4 seconds), and the Sampler plays them in mono. `bytes()` reads the first 64 KB.
+- An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its
+  extension: `キック.wav`, named only in Japanese, becomes `file.wav`.
 - Works do not export as DAW plugins.

@@ -1,7 +1,8 @@
 // One conversation per work, kept by the runtime: den-kit keeps only which
 // conversation (the runtime's id) is the work's, in the host's storage, goes on
-// with it after a reload, shows what was said earlier by reading it from the
-// runtime, and tells the AI what the person did by hand since its last turn.
+// with it after a reload or an undone fresh start, shows what was said earlier by
+// reading it from the runtime, and tells the AI what the person did by hand since
+// its last turn.
 import { describe, expect, it } from 'vite-plus/test';
 import { AiRequests, earlierLines } from '../../../src/ai/requests.ts';
 import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
@@ -107,6 +108,63 @@ describe("a work's conversation", () => {
     expect(s.conversation.value).toBeNull();
     await tick();
     expect([...storage.data.keys()]).toEqual([]);
+  });
+
+  it('undoing a fresh start goes back to the conversation before it, and redoing it to the one after', async () => {
+    const storage = new HostStorage();
+    const t = new FakeLlmTransport();
+    t.conversations.set('th-1', [
+      { who: 'person', text: 'make a bass' },
+      { who: 'ai', text: 'A bass it is.' },
+    ]);
+    t.conversations.set('th-2', [
+      { who: 'person', text: 'a slow pad' },
+      { who: 'ai', text: 'Slowed the attack.' },
+    ]);
+    const s = session(storage, t);
+    const requests = new AiRequests(s);
+    const llm = new LlmController(s, requests, t as unknown as LlmTransport);
+    const key = `den-kit:conversation:${s.doc.value.id}`;
+    s.keepConversation('th-1');
+    s.loadStarter('pad'); // a starter loaded over the work…
+    const o = llm.run('a slow pad'); // …and a request about it, in another conversation
+    t.event(o.id, { kind: 'thread', thread: 'th-2', fresh: false });
+    t.event(o.id, { kind: 'message', text: 'Slowed the attack.' });
+    t.done(o.id);
+    await tick();
+    s.undo();
+    await tick();
+    expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-1', 'th-1']);
+    expect(requests.history.value).toEqual([]);
+    expect(requests.earlier.value.map(e => e.text)).toEqual(['make a bass']);
+    s.redo();
+    await tick();
+    expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-2', 'th-2']);
+    expect(requests.earlier.value.map(e => e.text)).toEqual(['a slow pad']);
+    s.undo();
+    await tick();
+    expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-1', 'th-1']);
+    llm.run('darker');
+    expect(t.last('llm.start')).toMatchObject({ thread: 'th-1', text: 'darker' });
+    llm.dispose();
+  });
+
+  it('a request running when a fresh start is undone stops, and leaves the conversation that comes back alone', async () => {
+    const storage = new HostStorage();
+    const t = new FakeLlmTransport();
+    const s = session(storage, t);
+    const llm = new LlmController(s, new AiRequests(s), t as unknown as LlmTransport);
+    const key = `den-kit:conversation:${s.doc.value.id}`;
+    s.keepConversation('th-1');
+    s.loadStarter('pad');
+    const o = llm.run('a slow pad'); // a request about the starter…
+    s.undo(); // …taken back before the runtime said which conversation it opened
+    expect(t.last('llm.stop')).toEqual({ t: 'llm.stop', id: o.id });
+    t.event(o.id, { kind: 'thread', thread: 'th-2', fresh: false });
+    t.done(o.id, 'interrupted');
+    await tick();
+    expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-1', 'th-1']);
+    llm.dispose();
   });
 
   it('a conversation read back pairs what the person said with what the AI said', () => {

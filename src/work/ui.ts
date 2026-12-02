@@ -1007,8 +1007,11 @@ export function checkAsset(v: unknown): AssetMeta {
       bad('bad-asset', 'An asset hash is sha256- and 64 hex digits.');
     out.hash = a.hash;
   }
-  if (a.width !== undefined) out.width = Math.round(num(a.width, 1, 20000, 'width'));
-  if (a.height !== undefined) out.height = Math.round(num(a.height, 1, 20000, 'height'));
+  // The same limits as a work read again (readFiles), so what is added is kept when the work reopens.
+  if (a.width !== undefined)
+    out.width = Math.round(num(a.width, 1, WORK_LIMITS.pictureSide, 'width'));
+  if (a.height !== undefined)
+    out.height = Math.round(num(a.height, 1, WORK_LIMITS.pictureSide, 'height'));
   if (a.url !== undefined) {
     const url = str(a.url, 300, 'asset url');
     // Only den-kit's own files: no other site is ever fetched for a patch.
@@ -1023,7 +1026,12 @@ export function checkAsset(v: unknown): AssetMeta {
     const s = a.source as Record<string, unknown>,
       source: AssetSource = {};
     for (const key of ['title', 'author', 'url', 'license'] as const)
-      if (s[key] !== undefined) source[key] = str(s[key], 300, `source ${key}`);
+      if (s[key] !== undefined)
+        source[key] = str(
+          s[key],
+          key === 'url' ? WORK_LIMITS.sourceUrl : WORK_LIMITS.sourceText,
+          `source ${key}`,
+        );
     if (source.url && !/^https?:\/\//.test(source.url))
       bad('bad-asset', 'source url must be an http(s) link.');
     out.source = source;

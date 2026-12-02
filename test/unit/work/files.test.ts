@@ -70,6 +70,40 @@ describe("the work's files", () => {
     expect(sniff(text('hello'))).toEqual([]);
   });
 
+  it('takes an SVG with a DOCTYPE and its entities before <svg (as Illustrator writes it)', async () => {
+    const entities = Array.from(
+      { length: 8 },
+      (_, i) => `\t<!ENTITY ns_${i} "http://ns.adobe.com/Example${i}/1.0/">\n`,
+    ).join('');
+    const svg = text(
+      '<?xml version="1.0" encoding="utf-8"?>\n' +
+        '<!-- Generator: Adobe Illustrator 16.0.0, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->\n' +
+        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n' +
+        entities +
+        ']>\n' +
+        '<!-- a comment after the DOCTYPE -->\n' +
+        '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>\n',
+    );
+    expect(svg.length).toBeGreaterThan(512);
+    expect((await checkFile('assets/logo.svg', svg, sha256)).ok).toBe(true);
+    expect(sniff(text('<!DOCTYPE html [ <!ENTITY a "b"> ]>\n<svg></svg>'))).toEqual([]);
+  });
+
+  it('reads a head of many comments in one pass', () => {
+    const started = performance.now();
+    expect(sniff(text(`${'<!---->'.repeat(30)}<html>`))).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('takes an OpenType font named .otf or .ttf, whichever outlines it has', async () => {
+    const trueType = new Uint8Array([0x00, 0x01, 0x00, 0x00, 0x00, 0x0a]);
+    const cff = text('OTTO\u0000\u000a');
+    for (const font of [trueType, cff])
+      for (const path of ['assets/display.otf', 'assets/display.ttf'])
+        expect((await checkFile(path, font, sha256)).ok).toBe(true);
+    expect((await checkFile('assets/display.otf', PNG, sha256)).ok).toBe(false);
+  });
+
   it('keeps paths plain and inside the work', () => {
     expect(checkPath('assets/wood grain.jpg')).toBeNull();
     for (const bad of [

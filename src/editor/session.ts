@@ -209,7 +209,7 @@ export class KitSession {
   private stylusTold = false;
   /** Marks sent with a request (dimmed until it ends): mark id → request id. */
   readonly sentMarks = shallowRef<Record<string, string>>({});
-  /** Increments whenever the whole document is replaced (load, import, recall) so views can re-fit. */
+  /** Increments whenever the whole document is replaced (load, import, recall, and undoing or redoing one) so views can re-fit. */
   readonly loadEpoch = ref(0);
   /** Where the bytes of the work's assets are kept (the host's storage), and the URLs the page shows them with. */
   readonly assets: AssetStore;
@@ -220,6 +220,8 @@ export class KitSession {
   private fontFaces = new Map<string, FontFace>();
   private listeners = new Set<TransactionListener>();
   private historyListeners = new Set<HistoryListener>();
+  /** By the step of a fresh start: the conversation undoing or redoing that step goes back to. */
+  private conversationBack = new Map<string, string | null>();
   private compileSerial = 0;
   private compileTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -308,6 +310,7 @@ export class KitSession {
 
   replace(doc: PatchDocument, label: string, undoable = true, author: Author = { kind: 'human' }) {
     const previous = this.doc.value;
+    const step = randomId('tx');
     // An undoable replacement (the person loads a starter, an example, an import) keeps the work.
     const id = undoable ? previous.id : doc.id;
     // Another work: this window holds it now (and lets go of the one before), and its conversation is read.
@@ -315,10 +318,14 @@ export class KitSession {
       void this.lock.claim(id);
       this.conversation.value = null;
       void this.readConversation(id);
-    } else if (undoable && author.kind === 'human') this.keepConversation(null); // a fresh start talks afresh
+    } else if (undoable && author.kind === 'human') {
+      // A fresh start talks afresh; undoing it goes back to the conversation before.
+      this.conversationBack.set(step, this.conversation.value);
+      this.keepConversation(null);
+    }
     if (undoable)
       this.history.record({
-        id: randomId('tx'),
+        id: step,
         author,
         label,
         ops: replaceOps(previous, doc),
@@ -326,7 +333,10 @@ export class KitSession {
         baseRevision: previous.revision,
         replaced: true,
       });
-    else this.history.clear();
+    else {
+      this.history.clear();
+      this.conversationBack.clear();
+    }
     this.historyVersion.value++;
     this.doc.value = {
       ...doc,
@@ -864,6 +874,7 @@ export class KitSession {
     this.doc.value = r.doc;
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
+    this.replacedAgain(r.tx);
     if (r.kept.length)
       this.toast(
         'info',
@@ -878,9 +889,22 @@ export class KitSession {
       this.doc.value = r.doc;
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
+      this.replacedAgain(r.tx);
       for (const l of this.historyListeners) l('redo', r.tx);
     }
     return r?.tx ?? null;
+  }
+  /**
+   * Undoing or redoing a replacement makes the whole patch another again: views re-fit, a request about the patch
+   * that was there stops, and a fresh start brings back the conversation it left (keeping the open one for the way back).
+   */
+  private replacedAgain(tx: Transaction) {
+    if (!tx.replaced) return;
+    this.loadEpoch.value++;
+    if (!this.conversationBack.has(tx.id)) return;
+    const back = this.conversationBack.get(tx.id) ?? null;
+    this.conversationBack.set(tx.id, this.conversation.value);
+    this.keepConversation(back);
   }
   onTransaction(listener: TransactionListener) {
     this.listeners.add(listener);
@@ -1375,16 +1399,32 @@ export class KitSession {
       this.toast('error', `Import refused: ${read.error}`);
       return false;
     }
-    for (const data of read.contents.values()) await this.assets.put(data);
+    // The work opens only once its files' contents are kept.
+    try {
+      for (const data of read.contents.values()) await this.assets.put(data);
+    } catch (error) {
+      this.toast(
+        'error',
+        `Import refused: its files could not be kept (${error instanceof Error ? error.message : String(error)}).`,
+      );
+      return false;
+    }
     this.replace(read.doc, 'Import');
     this.report(read.report);
     // The code parts as the work file has them built show until the workspace runs them.
     const parts = Object.entries(read.build).filter(([path]) => path.startsWith(PARTS_FOLDER));
     if (parts.length && this.codeParts)
-      await this.codeParts.keep(
-        Object.fromEntries(parts.map(([path, data]) => [path.slice(PARTS_FOLDER.length), data])),
-        this.codeParts.builtFrom(),
-      );
+      await this.codeParts
+        .keep(
+          Object.fromEntries(parts.map(([path, data]) => [path.slice(PARTS_FOLDER.length), data])),
+          this.codeParts.builtFrom(),
+        )
+        .catch((error: unknown) =>
+          this.toast(
+            'warn',
+            `The code parts as the work file has them built could not be kept (${error instanceof Error ? error.message : String(error)}); they show once the workspace builds them.`,
+          ),
+        );
     return true;
   }
   importText(text: string): boolean {

@@ -1,8 +1,13 @@
 // Opening the work the editor saved: the same document as when it was saved, its
 // revision included; within a session the revision only goes up.
 import { describe, expect, it } from 'vite-plus/test';
-import { KitSession, type StorageLike } from '../../../src/editor/session.ts';
+import { hostRecords } from '../../../src/editor/records.ts';
+import { KitSession, RECORD_PREFIX, type StorageLike } from '../../../src/editor/session.ts';
+import type { Storage } from '../../../src/host/index.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
+import { AssetStore } from '../../../src/work/asset-store.ts';
+import { sha256 } from '../../../src/work/files.ts';
+import { applyIntents } from '../../../src/work/ops.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { writeWorkFile } from '../../../src/work/work-file.ts';
 
@@ -14,9 +19,10 @@ function memoryStorage(): StorageLike {
     removeItem: key => void data.delete(key),
   };
 }
-const session = (storage: StorageLike) =>
+const session = (storage: StorageLike, assets?: AssetStore) =>
   new KitSession({
     storage,
+    assets,
     createWorker: () =>
       ({
         postMessage() {},
@@ -48,6 +54,28 @@ describe('importing a work file', () => {
     expect(here.doc.value.id).toBe(id);
     expect(claims.filter(c => c !== id)).toEqual([]);
   });
+  it('is refused with the reason when its files cannot be kept, and the work stays as it was', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2]);
+    const hash = await sha256(png);
+    const asset = { id: 'assets/dot.png', name: 'dot.png', mime: 'image/png', bytes: 14, hash };
+    const doc = applyIntents(starter('bass', catalog), [{ op: 'addAsset', asset }], catalog).doc;
+    const file = await writeWorkFile(doc, async () => png);
+    const full = new AssetStore({
+      readContent: async () => null,
+      writeContent: async () => {
+        throw new Error('the disk is full');
+      },
+    });
+    const here = session(memoryStorage(), full);
+    here.restore('pad');
+    const before = here.doc.value;
+    expect(await here.importWork(file)).toBe(false);
+    expect(here.doc.value).toBe(before);
+    expect(here.history.canUndo).toBe(false);
+    expect(here.toasts.value.map(t => t.text)).toContain(
+      'Import refused: its files could not be kept (the disk is full).',
+    );
+  });
 });
 
 describe('opening the saved work', () => {
@@ -66,5 +94,37 @@ describe('opening the saved work', () => {
     // Loading a starter over it is a later revision.
     again.replace({ ...starter('pad', catalog), id: 'other' }, 'Pad');
     expect(again.doc.value.revision).toBe(saved.revision + 1);
+  });
+
+  it('a saved work the host cannot give back at start is not saved over', async () => {
+    const data = new Map<string, string>();
+    let unreadable = false;
+    const host: Storage = {
+      read: async key => {
+        if (unreadable) throw new Error('EBUSY');
+        return data.get(key) ?? null;
+      },
+      write: async (key, value) => void data.set(key, value),
+      remove: async key => void data.delete(key),
+      keys: async prefix => [...data.keys()].filter(k => k.startsWith(prefix)),
+      readContent: async () => null,
+      writeContent: async () => undefined,
+    };
+    const records = await hostRecords(host, RECORD_PREFIX);
+    const first = session(records);
+    first.restore('bass');
+    first.commit([{ op: 'setName', name: 'My song' }]);
+    first.saveNow();
+    await records.flush();
+    const saved = [...data.values()].join();
+
+    unreadable = true;
+    const later = await hostRecords(host, RECORD_PREFIX);
+    const again = session(later);
+    expect(again.restore('bass')).toBe(false);
+    again.saveNow();
+    await expect(later.flush()).rejects.toThrow(/Not saved/);
+    expect([...data.values()].join()).toBe(saved);
+    expect(saved).toContain('My song');
   });
 });

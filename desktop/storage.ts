@@ -1,6 +1,7 @@
 // The host's Storage (src/host) in the desktop app: files in the app's data
 // folder, written by the main process. Text records live in records/ (one file a
-// key; the key is den-kit's own and is percent-encoded into the file name), and
+// key; the key is den-kit's own and is percent-encoded into the file name, and a
+// file there whose name den-kit did not make this way is left out), and
 // the contents of work files in contents/ by their SHA-256. A record is written to
 // a temporary file and renamed, so a quit or crash never leaves half of one; a
 // content is checked against its hash before it is kept.
@@ -56,10 +57,18 @@ export class FileStorage {
   }
 
   keys(prefix: string): string[] {
-    return readdirSync(this.records)
-      .filter(name => name.endsWith('.txt'))
-      .map(name => decodeURIComponent(name.slice(0, -4)))
-      .filter(key => key.startsWith(prefix));
+    const keys: string[] = [];
+    for (const name of readdirSync(this.records)) {
+      if (!name.endsWith('.txt')) continue;
+      let key: string;
+      try {
+        key = decodeURIComponent(name.slice(0, -4));
+      } catch {
+        continue;
+      }
+      if (`${encodeURIComponent(key)}.txt` === name && key.startsWith(prefix)) keys.push(key);
+    }
+    return keys;
   }
 
   /** The bytes of a content, or null when it is not kept here. */

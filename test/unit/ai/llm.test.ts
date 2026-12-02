@@ -377,6 +377,21 @@ describe('while it works', () => {
     });
   });
 
+  it('undoing a load stops it, and nothing more lands on the patch that comes back', async () => {
+    session.loadStarter('pad');
+    const o = llm.run('wobble');
+    session.undo();
+    expect(t.last('llm.stop')).toEqual({ t: 'llm.stop', id: o.id });
+    const r = await t.call(o.id, 'c1', 'kit_apply_ops', WOBBLE);
+    expect(r.success).toBe(false);
+    expect(session.doc.value.nodes.lfo2).toBeUndefined();
+    t.done(o.id, 'interrupted');
+    expect(line(o.id)).toMatchObject({
+      status: 'stopped',
+      message: 'A different patch was loaded, so it stopped.',
+    });
+  });
+
   it('Codex questions are never put to the user: answered empty at once, and it goes on', async () => {
     const o = llm.run('ask me');
     t.event(o.id, {

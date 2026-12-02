@@ -112,6 +112,12 @@ export class AiRequests {
     });
     void this.readEarlier();
     session.onHistory((kind, tx) => {
+      // Undoing or redoing a fresh start opens the conversation it left (what was said there shows).
+      if (tx.replaced && tx.author.kind === 'human') {
+        clear();
+        void this.readEarlier();
+        return;
+      }
       if (tx.author.kind !== 'ai-llm') return;
       const past = this.history.value.find(
         o => o.txId === tx.id || (tx.author.kind === 'ai-llm' && o.id === tx.author.take),

@@ -1,6 +1,6 @@
 // The desktop app's Storage: records and contents as files in the app's data folder.
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
@@ -35,6 +35,16 @@ describe('desktop storage', () => {
     expect(storage.read('den-kit:work:a')).toBeNull();
     // A second instance reads what the first wrote (after a restart).
     expect(new FileStorage(dir).read('den-kit:conversation:a')).toBe('thread-1');
+  });
+
+  it('leaves out a file in records/ whose name den-kit did not make, and still lists the rest', () => {
+    const { dir, storage } = store();
+    storage.write('den-kit:editor:work', 'my work');
+    // Put there by hand or by another program: not percent-encoding, or not as den-kit encodes a key.
+    writeFileSync(join(dir, 'records', 'den-kit 100%.txt'), 'x');
+    writeFileSync(join(dir, 'records', 'den-kit:editor:copy.txt'), 'x');
+    expect(storage.keys('den-kit')).toEqual(['den-kit:editor:work']);
+    expect(storage.read('den-kit:editor:work')).toBe('my work');
   });
 
   it('keeps contents by their hash and refuses bytes that do not match it', () => {

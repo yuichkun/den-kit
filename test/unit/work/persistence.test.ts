@@ -8,7 +8,7 @@ import {
   serializeDocument,
 } from '../../../src/work/persistence.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
-import { WORK_LIMITS } from '../../../src/work/files.ts';
+import { WORK_LIMITS, sha256 } from '../../../src/work/files.ts';
 import { STARTERS, starter } from '../../../src/work/starters.ts';
 
 describe('persistence', () => {
@@ -101,5 +101,43 @@ describe('persistence', () => {
     const read = readSaveRecord(makeSaveRecord(doc, 1), catalog);
     if (!read.ok) throw new Error(read.error);
     expect(read.doc.files).toEqual(doc.files);
+  });
+  it('an asset reads back with everything it was added with (a picture side, a source at its limits)', async () => {
+    const doc = applyIntents(
+      starter('bass', catalog),
+      [
+        {
+          op: 'addAsset',
+          asset: {
+            id: 'assets/knob-strip.png',
+            name: 'knob-strip.png',
+            mime: 'image/png',
+            bytes: 1,
+            hash: await sha256(new Uint8Array([1])),
+            // A knob's frames one above another: a tall strip.
+            width: 150,
+            height: WORK_LIMITS.pictureSide,
+            source: {
+              title: 't'.repeat(WORK_LIMITS.sourceText),
+              author: 'a'.repeat(WORK_LIMITS.sourceText),
+              license: 'l'.repeat(WORK_LIMITS.sourceText),
+              url: `https://example.com/${'u'.repeat(WORK_LIMITS.sourceUrl - 20)}`,
+            },
+          },
+        },
+      ],
+      catalog,
+    ).doc;
+    const added = doc.files['assets/knob-strip.png'];
+    expect(added).toMatchObject({
+      height: WORK_LIMITS.pictureSide,
+      source: { license: 'l'.repeat(WORK_LIMITS.sourceText) },
+    });
+    const saved = readSaveRecord(makeSaveRecord(doc, 1), catalog);
+    if (!saved.ok) throw new Error(saved.error);
+    expect(saved.doc.files['assets/knob-strip.png']).toEqual(added);
+    const exported = parseDocument(serializeDocument(doc), catalog);
+    if (!exported.ok) throw new Error(exported.error);
+    expect(exported.doc.files['assets/knob-strip.png']).toEqual(added);
   });
 });
