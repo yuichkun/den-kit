@@ -64,6 +64,7 @@ import {
   type TokenUsageBreakdown,
   type TurnError,
   type TurnNotification,
+  type TurnStartParams,
   type TurnStartResponse,
   type UserInput,
 } from './protocol.ts';
@@ -88,6 +89,8 @@ export interface CodexClientOptions {
   model?: string;
   /** KIT_CODEX_EFFORT (low, medium, high, …); default: the model's own. */
   effort?: string;
+  /** KIT_CODEX_SPEED: one of the model's serviceTiers in model/list (priority is Fast); default: the standard speed. */
+  speed?: string;
   /** den-kit's MCP server, where its tools are (the bridge sets it before Codex starts). */
   mcp?: { url: string; token: string };
   telemetry?: Telemetry;
@@ -326,6 +329,8 @@ export class CodexClient {
   private booting: Promise<void> | null = null;
   private restarting: Promise<void> | null = null;
   private modelId: string | null = null;
+  /** The speeds the model offers (model/list); null when it is not in the list. */
+  private modelSpeeds: string[] | null = null;
   private threads = new Map<string, ThreadState>();
   private turns = new Map<string, TurnState>();
   private calls = new Map<string, TurnState>();
@@ -585,12 +590,13 @@ export class CodexClient {
     await this.peer.request('account/logout', undefined, { timeoutMs: this.timeouts.requestMs });
     await this.retry();
   }
-  async configure(settings: { model: string; effort: string }) {
+  async configure(settings: { model: string; effort: string; speed: string }) {
     if (this.busy) throw new Error('Finish the current AI request before changing settings.');
     if (this.signingIn || this.canceling || this.pendingCancellation)
       throw new Error('Complete or cancel ChatGPT sign-in before changing settings.');
     this.options.model = settings.model || undefined;
     this.options.effort = settings.effort || undefined;
+    this.options.speed = settings.speed || undefined;
     await this.retry();
   }
   onStatus(listener: (status: CodexStatus) => void) {
@@ -959,6 +965,12 @@ export class CodexClient {
     this.modelId = wanted || null; // without an override Codex uses its own default
     if (wanted && !found)
       this.log(`codex: KIT_CODEX_MODEL=${wanted} is not in model/list; using it anyway`);
+    this.modelSpeeds = found ? found.serviceTiers.map(t => t.id) : null;
+    const speed = this.options.speed?.trim();
+    if (speed && this.modelSpeeds && !this.modelSpeeds.includes(speed))
+      this.log(
+        `codex: KIT_CODEX_SPEED=${speed} is not offered for ${found!.displayName}; using the standard speed`,
+      );
     return {
       label: found?.displayName ?? wanted ?? 'default model',
       images: !!found?.inputModalities.includes('image'),
@@ -1235,7 +1247,8 @@ export class CodexClient {
             threadId: thread.id,
             input: userInput(request.text, request.images, request.context),
             ...(effort ? { effort } : {}),
-          },
+            serviceTier: this.serviceTier(),
+          } satisfies TurnStartParams,
           { timeoutMs: this.timeouts.requestMs },
         );
         if (turn.done) return;
@@ -1598,6 +1611,15 @@ export class CodexClient {
     return effort;
   }
   private warnedUltra = false;
+  /**
+   * KIT_CODEX_SPEED when the model offers it (or is not in model/list), otherwise "default", Codex's
+   * standard speed. The standard speed is asked for by name, so the faster default some models have
+   * in model/list (defaultServiceTier) never decides it.
+   */
+  private serviceTier(): string {
+    const speed = this.options.speed?.trim();
+    return speed && (!this.modelSpeeds || this.modelSpeeds.includes(speed)) ? speed : 'default';
+  }
 
   private clearTurnWait(turn: TurnState) {
     if (turn.retryTimer) clearTimeout(turn.retryTimer);

@@ -33,6 +33,7 @@ const codex =
         kitRoot: root,
         model: process.env.KIT_CODEX_MODEL,
         effort: process.env.KIT_CODEX_EFFORT,
+        speed: process.env.KIT_CODEX_SPEED,
         telemetry,
         log: line => console.log(`  [bridge] ${line}`),
       });

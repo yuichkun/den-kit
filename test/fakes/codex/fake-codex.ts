@@ -355,7 +355,7 @@ const MODELS = [
     supportsPersonality: false,
     multiAgentVersion: 'v2',
     additionalSpeedTiers: ['fast'],
-    serviceTiers: [],
+    serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }],
     defaultServiceTier: null,
     availableAccessPrograms: null,
     isDefault: true,

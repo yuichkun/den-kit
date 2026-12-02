@@ -100,6 +100,7 @@ function info(): DesktopInfo {
       name: m.displayName,
       isDefault: m.isDefault,
       efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort).filter(e => e !== 'ultra'),
+      speeds: m.serviceTiers.map(t => ({ id: t.id, name: t.name, description: t.description })),
     })),
     podConfigured: !!operator.browserPodKey,
     login: codex.login.state,
@@ -231,6 +232,7 @@ async function start() {
     },
     model: settings.model || undefined,
     effort: settings.effort || undefined,
+    speed: settings.speed || undefined,
     loginInstruction: 'Open Settings and choose Sign in with ChatGPT.',
   });
   storage = new FileStorage(join(data, 'storage'));
@@ -326,6 +328,8 @@ async function start() {
       !model.supportedReasoningEfforts.some(e => e.reasoningEffort === next.effort)
     )
       throw new Error('This model does not support that reasoning effort.');
+    if (next.speed && model && !model.serviceTiers.some(t => t.id === next.speed))
+      throw new Error('This model does not offer that speed.');
     if (codex.busy) throw new Error('Finish the current AI request before changing settings.');
     if (signInPending(codex.login.state))
       throw new Error('Complete or cancel ChatGPT sign-in before changing settings.');

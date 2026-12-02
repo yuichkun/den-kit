@@ -1,10 +1,10 @@
-// The app's settings (the AI model and reasoning effort), checked and kept in the
-// app's data folder.
+// The app's settings (the AI model, reasoning effort and speed), checked and kept in
+// the app's data folder.
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DesktopSettings } from './page/api.ts';
 
-export const DEFAULT_SETTINGS: DesktopSettings = { model: '', effort: '' };
+export const DEFAULT_SETTINGS: DesktopSettings = { model: '', effort: '', speed: '' };
 export function validatedSettings(value: unknown): DesktopSettings {
   if (!value || typeof value !== 'object') throw new Error('Invalid settings.');
   const s = value as Partial<DesktopSettings>;
@@ -15,7 +15,11 @@ export function validatedSettings(value: unknown): DesktopSettings {
     !['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(s.effort)
   )
     throw new Error('Invalid reasoning effort.');
-  return { model: s.model, effort: s.effort };
+  // No speed is the standard speed, so a file from a version without the setting keeps its model and effort.
+  const speed = s.speed ?? '';
+  if (typeof speed !== 'string' || speed.length > 120 || !/^[\w.:-]*$/.test(speed))
+    throw new Error('Invalid speed.');
+  return { model: s.model, effort: s.effort, speed };
 }
 export function readSettings(directory: string): DesktopSettings {
   try {

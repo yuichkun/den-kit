@@ -49,16 +49,17 @@ available alongside the required AI workflow.
 
 Development settings in a local `.env` file:
 
-| Variable           | Purpose                                                 |
-| ------------------ | ------------------------------------------------------- |
-| `KIT_CODEX_MODEL`  | Override the default Codex model.                       |
-| `KIT_CODEX_EFFORT` | Set a reasoning effort supported by the selected model. |
-| `KIT_PORT`         | Editor port; defaults to `5180`.                        |
-| `KIT_BRIDGE_PORT`  | Local AI bridge port; defaults to `5181`.               |
-| `KIT_CODEX`        | `off` runs without the AI.                              |
-| `KIT_CODEX_HOME`   | Use another Codex home, such as `~/.codex`.             |
-| `KIT_CODEX_BIN`    | Run another Codex binary than the pinned one.           |
-| `KIT_HOST_AUDIO`   | A module whose audio the sound runs inside (see below). |
+| Variable           | Purpose                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------- |
+| `KIT_CODEX_MODEL`  | Override the default Codex model.                                                                 |
+| `KIT_CODEX_EFFORT` | Set a reasoning effort supported by the selected model.                                           |
+| `KIT_CODEX_SPEED`  | Set a speed the selected model offers, such as `priority` (Fast); defaults to the standard speed. |
+| `KIT_PORT`         | Editor port; defaults to `5180`.                                                                  |
+| `KIT_BRIDGE_PORT`  | Local AI bridge port; defaults to `5181`.                                                         |
+| `KIT_CODEX`        | `off` runs without the AI.                                                                        |
+| `KIT_CODEX_HOME`   | Use another Codex home, such as `~/.codex`.                                                       |
+| `KIT_CODEX_BIN`    | Run another Codex binary than the pinned one.                                                     |
+| `KIT_HOST_AUDIO`   | A module whose audio the sound runs inside (see below).                                           |
 
 `KIT_HOST_AUDIO` names a module whose default export is a `HostAudio`
 (`src/host/index.ts`): the development host then runs den-kit's sound inside that

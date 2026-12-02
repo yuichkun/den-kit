@@ -10,10 +10,10 @@ look.
 
 ## The macOS app
 
-Use **Settings** (`⌘,`) in the app to sign in to ChatGPT and choose a model and
-reasoning effort. ChatGPT sign-in is required for AI requests, which use the signed-in
-account's ChatGPT plan. BrowserPod is required and configured by the build: app users do
-not enter a separate key.
+Use **Settings** (`⌘,`) in the app to sign in to ChatGPT and choose a model, reasoning
+effort and speed. ChatGPT sign-in is required for AI requests, which use the signed-in
+account's ChatGPT plan. The model and the plan decide which speeds Settings offers.
+BrowserPod is required and configured by the build: app users do not enter a separate key.
 
 The desktop app's interface is in English, and it bundles only English localizations, so menus and dialogs provided by macOS and Chromium
 also appear in English.

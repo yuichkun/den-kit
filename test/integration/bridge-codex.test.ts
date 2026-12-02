@@ -649,7 +649,7 @@ describe('a turn', () => {
   });
 });
 
-describe('pictures, token counts and effort', () => {
+describe('pictures, token counts, effort and speed', () => {
   it('pictures come with a request and with an addition to it', async () => {
     const { bridge, fake } = await setup();
     const s = await tab(bridge);
@@ -729,6 +729,32 @@ describe('pictures, token counts and effort', () => {
     start(s, 'e1', 'explain');
     await collect(s, 'e1');
     expect(fake.sent('turn/start')[0]!.params).not.toHaveProperty('effort');
+  });
+  it('asks for the chosen speed when the model offers it, and for the standard speed otherwise', async () => {
+    const speedOf = async (
+      client: Partial<CodexClientOptions>,
+      settings?: { model: string; effort: string; speed: string },
+    ) => {
+      const { bridge, fake } = await setup({ client });
+      if (settings) await fake.client.configure(settings);
+      const s = await tab(bridge);
+      start(s, 'v1', 'explain');
+      await collect(s, 'v1');
+      noViolations(fake);
+      return (fake.sent('turn/start')[0]!.params as { serviceTier?: unknown }).serviceTier;
+    };
+    // The default model offers Fast ("priority"); GPT-6-Luna offers only the standard speed.
+    expect(await speedOf({ speed: 'priority' })).toBe('priority');
+    expect(await speedOf({}, { model: '', effort: '', speed: 'priority' })).toBe('priority');
+    // The standard speed is asked for by name, not left to the model's own default.
+    expect(await speedOf({})).toBe('default');
+    const log: string[] = [];
+    expect(
+      await speedOf({ model: 'gpt-6-luna', speed: 'priority', log: line => log.push(line) }),
+    ).toBe('default');
+    expect(log).toContainEqual(
+      expect.stringMatching(/KIT_CODEX_SPEED=priority is not offered for GPT-6-Luna/),
+    );
   });
 });
 

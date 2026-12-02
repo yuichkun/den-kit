@@ -1,6 +1,6 @@
 // What den-kit's Settings say and offer about the AI account and updates, from
 // what the host reports (src/host). Pure functions, unit-tested in Node.
-import type { AIAccountInfo, CodexStatus } from '../host/ai.ts';
+import type { AIAccountInfo, AIModel, AISpeed, CodexStatus } from '../host/ai.ts';
 import type { UpdateStatus } from '../host/index.ts';
 
 /** What Settings show: the AI account (when the host lets the person manage it here), the version and updates. */
@@ -109,6 +109,7 @@ export function settingsError(error: unknown, action: SettingsAction): string {
     if (/invalid model|select a model/i.test(detail)) return 'Choose a model from the list.';
     if (/reasoning effort/i.test(detail))
       return 'Choose a reasoning effort supported by this model.';
+    if (/speed/i.test(detail)) return 'Choose a speed this model offers.';
     return 'Settings could not be saved. Try again.';
   }
   if (action === 'sign-in') {
@@ -128,6 +129,24 @@ export function settingsError(error: unknown, action: SettingsAction): string {
     return 'The update could not be installed now. It installs the next time you quit den-kit.';
   }
   return 'Settings are unavailable. Close this window and try again.';
+}
+
+/**
+ * The Speed setting for a model ('' is the default model): the speeds the model offers, the one to
+ * show (the person's choice when the model offers it, otherwise the standard speed, '') and whether
+ * to show the setting (some model offers a speed besides the standard one).
+ */
+export function speedChoice(
+  models: AIModel[],
+  model: string,
+  chosen: string,
+): { show: boolean; speeds: AISpeed[]; value: string } {
+  const speeds = models.find(m => (model ? m.id === model : m.isDefault))?.speeds ?? [];
+  return {
+    show: models.some(m => m.speeds.length > 0),
+    speeds,
+    value: speeds.some(s => s.id === chosen) ? chosen : '',
+  };
 }
 
 export function effortLabel(value: string): string {

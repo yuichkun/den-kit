@@ -9,12 +9,18 @@ import Settings from './Settings.vue';
 import { editorParameters, mount, storySession } from './story-frame.ts';
 import { theme, useTheme } from './theme.ts';
 
-/** Signed in with ChatGPT Plus, with two models to choose from. */
+/** Signed in with ChatGPT Plus, with two models to choose from; the default one also answers faster. */
 const info: AIAccountInfo = {
-  settings: { model: '', effort: '' },
+  settings: { model: '', effort: '', speed: '' },
   models: [
-    { id: 'large', name: 'Large', isDefault: true, efforts: ['low', 'medium', 'high'] },
-    { id: 'small', name: 'Small', isDefault: false, efforts: ['low', 'medium'] },
+    {
+      id: 'large',
+      name: 'Large',
+      isDefault: true,
+      efforts: ['low', 'medium', 'high'],
+      speeds: [{ id: 'fast', name: 'Fast', description: '2x speed, increased usage' }],
+    },
+    { id: 'small', name: 'Small', isDefault: false, efforts: ['low', 'medium'], speeds: [] },
   ],
   codex: { state: 'ok', plan: 'Plus' },
   aiBusy: false,

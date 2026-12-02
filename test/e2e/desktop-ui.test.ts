@@ -7,15 +7,22 @@ import { openKit, startAudio, startHarness, type Harness } from './harness.ts';
 
 const info = (overrides: Partial<DesktopInfo> = {}): DesktopInfo => ({
   version: '0.1.0',
-  settings: { model: '', effort: '' },
+  settings: { model: '', effort: '', speed: '' },
   models: [
     {
       id: 'gpt-6.1-sol',
       name: 'GPT-6.1-Codex',
       isDefault: true,
       efforts: ['low', 'medium', 'high'],
+      speeds: [{ id: 'priority', name: 'Fast', description: '2x speed, increased usage' }],
     },
-    { id: 'gpt-6-luna', name: 'GPT-6-Luna', isDefault: false, efforts: ['low', 'medium'] },
+    {
+      id: 'gpt-6-luna',
+      name: 'GPT-6-Luna',
+      isDefault: false,
+      efforts: ['low', 'medium'],
+      speeds: [],
+    },
   ],
   codex: { state: 'login', detail: 'Codex is not signed in.', fix: 'Run vp run codex:login.' },
   podConfigured: true,
@@ -215,7 +222,7 @@ describe('desktop interface', () => {
           ?.textContent?.includes('Saved'),
       );
       assert.deepEqual(await page.evaluate(() => (window as any).__desktopTest.saved), [
-        { model: 'gpt-6-luna', effort: 'low' },
+        { model: 'gpt-6-luna', effort: 'low', speed: '' },
       ]);
       await page.getByRole('button', { name: 'Close settings' }).click();
       await page.click('[data-testid=desktop-settings-open]');
@@ -229,6 +236,96 @@ describe('desktop interface', () => {
         await page.locator('[data-testid=desktop-settings]').innerText(),
         /BrowserPod|Escentier|copy the conversation|fork/i,
       );
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('offers a faster speed only with a model that has one, and saves the speed it shows', async () => {
+    const { page, errors } = await openKit(h, {
+      path: 'desktop.html',
+      initScript: nativeAPI(
+        h.bridge!.token,
+        info({ codex: { state: 'ok', plan: 'plus', model: 'GPT-6.1-Sol' }, chatGPTSignedIn: true }),
+      ),
+    });
+    const speed = page.locator('[data-testid=desktop-speed]');
+    const dialog = page.locator('[data-testid=desktop-settings]');
+    const saved = () => page.evaluate(() => (window as any).__desktopTest.saved);
+    const save = async (count: number) => {
+      await page.click('[data-testid=desktop-settings-save]');
+      await page.waitForFunction(n => (window as any).__desktopTest.saved.length === n, count);
+    };
+    try {
+      await page.click('[data-testid=desktop-settings-open]');
+      await speed.waitFor();
+      // The default model has Fast: Standard first, and what each speed means, as the runtime says it.
+      assert.equal(await speed.inputValue(), '');
+      assert.deepEqual(await speed.locator('option').allTextContents(), ['Standard', 'Fast']);
+      assert.match(await dialog.innerText(), /Fast: 2x speed, increased usage/);
+      await page.selectOption('[data-testid=desktop-speed]', 'priority');
+
+      // A model without Fast shows the standard speed and says why the setting cannot change.
+      await page.selectOption('[data-testid=desktop-model]', 'gpt-6-luna');
+      assert.equal(await speed.isDisabled(), true);
+      assert.equal(await speed.inputValue(), '');
+      assert.match(await dialog.innerText(), /This model offers only the standard speed\./);
+      assert.doesNotMatch(await dialog.innerText(), /Fast: 2x speed/);
+      // Back on a model with Fast, the person's choice is still there.
+      await page.selectOption('[data-testid=desktop-model]', 'gpt-6.1-sol');
+      assert.equal(await speed.isEnabled(), true);
+      assert.equal(await speed.inputValue(), 'priority');
+
+      // Saving keeps only what the chosen model offers.
+      await page.selectOption('[data-testid=desktop-model]', 'gpt-6-luna');
+      await save(1);
+      await page.selectOption('[data-testid=desktop-model]', 'gpt-6.1-sol');
+      await page.selectOption('[data-testid=desktop-speed]', 'priority');
+      await save(2);
+      assert.deepEqual(await saved(), [
+        { model: 'gpt-6-luna', effort: '', speed: '' },
+        { model: 'gpt-6.1-sol', effort: '', speed: 'priority' },
+      ]);
+      await page.getByRole('button', { name: 'Close settings' }).click();
+      await page.click('[data-testid=desktop-settings-open]');
+      await page.waitForFunction(
+        () =>
+          (document.querySelector('[data-testid=desktop-speed]') as HTMLSelectElement)?.value ===
+          'priority',
+      );
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('leaves the speed out when no model offers one besides the standard speed', async () => {
+    const standardOnly = info().models.map(m => ({ ...m, speeds: [] }));
+    const { page, errors } = await openKit(h, {
+      path: 'desktop.html',
+      initScript: nativeAPI(
+        h.bridge!.token,
+        info({
+          codex: { state: 'ok', plan: 'free', model: 'GPT-6.1-Sol' },
+          chatGPTSignedIn: true,
+          models: standardOnly,
+        }),
+      ),
+    });
+    try {
+      await page.click('[data-testid=desktop-settings-open]');
+      await page.locator('[data-testid=desktop-effort]').waitFor();
+      assert.equal(await page.locator('[data-testid=desktop-speed]').count(), 0);
+      assert.doesNotMatch(
+        await page.locator('[data-testid=desktop-settings]').innerText(),
+        /Speed|standard speed/,
+      );
+      await page.click('[data-testid=desktop-settings-save]');
+      await page.waitForFunction(() => (window as any).__desktopTest.saved.length === 1);
+      assert.deepEqual(await page.evaluate(() => (window as any).__desktopTest.saved), [
+        { model: '', effort: '', speed: '' },
+      ]);
       assert.deepEqual(errors, []);
     } finally {
       await page.close();
@@ -301,7 +398,12 @@ describe('desktop interface', () => {
     try {
       await page.click('[data-testid=desktop-settings-open]');
       await page.locator('[data-testid=desktop-model]').waitFor();
-      for (const id of ['desktop-model', 'desktop-effort', 'desktop-settings-save'])
+      for (const id of [
+        'desktop-model',
+        'desktop-effort',
+        'desktop-speed',
+        'desktop-settings-save',
+      ])
         assert.equal(await page.locator(`[data-testid=${id}]`).isDisabled(), true, id);
       await page.evaluate(() => {
         (window as any).__desktopTest.info.aiBusy = false;
@@ -311,7 +413,12 @@ describe('desktop interface', () => {
           !(document.querySelector('[data-testid=desktop-settings-save]') as HTMLButtonElement)
             ?.disabled,
       );
-      for (const id of ['desktop-model', 'desktop-effort', 'desktop-settings-save'])
+      for (const id of [
+        'desktop-model',
+        'desktop-effort',
+        'desktop-speed',
+        'desktop-settings-save',
+      ])
         assert.equal(await page.locator(`[data-testid=${id}]`).isEnabled(), true, id);
       assert.deepEqual(await page.evaluate(() => (window as any).__desktopTest.saved), []);
     } finally {

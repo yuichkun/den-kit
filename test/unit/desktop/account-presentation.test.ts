@@ -3,8 +3,9 @@ import {
   accountActions,
   accountStatus,
   settingsError,
+  speedChoice,
 } from '../../../src/editor/settings-presentation.ts';
-import type { AIAccountInfo } from '../../../src/host/ai.ts';
+import type { AIAccountInfo, AIModel } from '../../../src/host/ai.ts';
 
 const account = (
   login: AIAccountInfo['login'],
@@ -59,5 +60,47 @@ describe('ChatGPT account presentation', () => {
     ['The browser could not open', 'The sign-in page could not be opened. Try again.'],
   ])('gives actionable recovery for %s', (error, message) => {
     expect(settingsError(error, 'sign-in')).toBe(message);
+  });
+});
+
+describe('the Speed setting', () => {
+  const fast = { id: 'priority', name: 'Fast', description: '2x speed, increased usage' };
+  const model = (id: string, isDefault: boolean, speeds: AIModel['speeds']): AIModel => ({
+    id,
+    name: id,
+    isDefault,
+    efforts: ['low'],
+    speeds,
+  });
+  const models = [model('sol', true, [fast]), model('luna', false, [])];
+
+  it("offers the model's speeds, the default model's when none is chosen", () => {
+    expect(speedChoice(models, '', '')).toEqual({ show: true, speeds: [fast], value: '' });
+    expect(speedChoice(models, 'sol', 'priority')).toEqual({
+      show: true,
+      speeds: [fast],
+      value: 'priority',
+    });
+  });
+
+  it('shows the standard speed for a model without the chosen speed, and the choice again for one with it', () => {
+    expect(speedChoice(models, 'luna', 'priority')).toEqual({ show: true, speeds: [], value: '' });
+    expect(speedChoice(models, 'sol', 'priority').value).toBe('priority');
+    // A speed the model no longer offers (the plan changed) shows as the standard speed.
+    expect(speedChoice(models, 'sol', 'ultrafast').value).toBe('');
+  });
+
+  it('hides the setting when no model offers a speed besides the standard one', () => {
+    expect(speedChoice([model('luna', true, [])], '', '').show).toBe(false);
+    expect(speedChoice([], '', '').show).toBe(false);
+  });
+
+  it('explains a speed the model does not offer', () => {
+    expect(settingsError(new Error('This model does not offer that speed.'), 'settings')).toBe(
+      'Choose a speed this model offers.',
+    );
+    expect(settingsError(new Error('Invalid speed.'), 'settings')).toBe(
+      'Choose a speed this model offers.',
+    );
   });
 });

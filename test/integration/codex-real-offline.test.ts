@@ -88,12 +88,19 @@ describe.skipIf(isProblem(command))('the real pinned Codex app-server (offline)'
       expect(
         await peer.request('account/read', { refreshToken: false }, { timeoutMs: 20000 }),
       ).toMatchObject({ account: null, requiresOpenaiAuth: true });
-      const models = await peer.request<{ data: Array<{ isDefault: boolean }> }>(
-        'model/list',
-        { limit: 100 },
-        { timeoutMs: 20000 },
-      );
+      const models = await peer.request<{
+        data: Array<{ isDefault: boolean; serviceTiers: unknown[] }>;
+      }>('model/list', { limit: 100 }, { timeoutMs: 20000 });
       expect(models.data.some(m => m.isDefault)).toBe(true);
+      // The speeds den-kit offers: each model lists its own, by id, name and description.
+      expect(models.data.some(m => m.serviceTiers.length > 0)).toBe(true);
+      for (const m of models.data)
+        for (const tier of m.serviceTiers)
+          expect(tier).toEqual({
+            id: expect.any(String),
+            name: expect.any(String),
+            description: expect.any(String),
+          });
 
       const started = await peer.request<ThreadStartResponse>(
         'thread/start',
@@ -122,10 +129,17 @@ describe.skipIf(isProblem(command))('the real pinned Codex app-server (offline)'
       const threadId = started.thread.id;
       const turn = await peer.request<TurnStartResponse>(
         'turn/start',
-        { threadId, input: [text('hello')], effort: 'low' },
+        { threadId, input: [text('hello')], effort: 'low', serviceTier: 'default' },
         { timeoutMs: 20000 },
       );
       expect(turn.turn.status).toBe('inProgress');
+      // "default", the standard speed den-kit asks for, comes without a warning.
+      await new Promise(r => setTimeout(r, 200));
+      expect(
+        notifications.filter(
+          n => n.method === 'warning' && /service tier/i.test(JSON.stringify(n.params)),
+        ),
+      ).toEqual([]);
       expect(
         await peer.request(
           'turn/steer',

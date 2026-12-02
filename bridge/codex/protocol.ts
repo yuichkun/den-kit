@@ -60,6 +60,8 @@ export interface Model {
   inputModalities: Array<'text' | 'image' | 'audio'>;
   defaultReasoningEffort: string;
   supportedReasoningEfforts: Array<{ reasoningEffort: string; description: string }>;
+  /** Speeds besides the standard one ("priority" is Fast); a turn asks for one by id. */
+  serviceTiers: Array<{ id: string; name: string; description: string }>;
 }
 export interface ModelListResponse {
   data: Model[];
@@ -142,6 +144,8 @@ export interface TurnStartParams {
   threadId: string;
   input: UserInput[];
   effort?: string | null;
+  /** One of the model's serviceTiers, or "default" for the standard speed; it stays for later turns. */
+  serviceTier?: string | null;
 }
 export type TurnStatus = 'completed' | 'interrupted' | 'failed' | 'inProgress';
 /** "usageLimitExceeded", { httpConnectionFailed: { httpStatusCode } }, … */
