@@ -20,7 +20,7 @@ export type OutcomeStatus =
 export type RouteKind = 'llm' | 'none';
 
 /** The most characters a request carries; the prompt fields hold no more, so nothing is cut unseen. */
-export const MAX_REQUEST = 600;
+export const MAX_REQUEST = 1000;
 
 export interface AgentLane {
   id: string;
