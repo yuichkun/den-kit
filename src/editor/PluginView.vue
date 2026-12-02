@@ -15,7 +15,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Intent } from '../work/ops.ts';
 import { THEMES } from '../work/schema.ts';
 import { CONTROL_OF } from '../work/skins.ts';
-import { stackOrder, withGroups, assetsOf } from '../work/ui.ts';
+import { groupOf, stackOrder, withGroups, assetsOf } from '../work/ui.ts';
 import { pluginSpec } from '../screen/build.ts';
 import {
   align,
@@ -37,7 +37,7 @@ import { partPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
 import { useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
-import { claimEnter } from './keys.ts';
+import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
 import { controlWriter } from './play.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
@@ -168,10 +168,14 @@ function pick(id: string, e: PointerEvent | MouseEvent) {
   } else if (!ids.every(x => selected.value.has(x)) || inside) session.select(ids);
 }
 function step(d: number) {
-  const list = stack.value.filter(selectable);
+  const stop = (id: string) => groupOf(doc.value.ui, id) ?? id;
+  // A group is one stop, where its lowest member is in the stack.
+  const list = stack.value
+    .filter(selectable)
+    .filter((id, k, all) => all.findIndex(x => stop(x) === stop(id)) === k);
   if (!list.length) return;
   const last = [...selected.value].at(-1);
-  const i = last ? list.indexOf(last) : -1;
+  const i = last ? list.findIndex(id => stop(id) === stop(last)) : -1;
   const next = list[(i + d + list.length) % list.length]!;
   session.select(withGroups(doc.value.ui, [next]).filter(selectable));
 }
@@ -181,6 +185,10 @@ function startMove(id: string, e: PointerEvent, handle?: Handle) {
   if (!props.edit || e.button !== 0) return;
   e.preventDefault();
   e.stopPropagation();
+  // The focus moves as on a click, before the selection does: a field being typed in commits to what it was typed for.
+  // The AI prompt keeps its cursor: what is pressed goes along with the request being written.
+  if (!document.activeElement?.closest('[data-testid=ai-panel]'))
+    stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus();
   menu.value = null;
   if (!handle) pick(id, e);
   const ids = handle ? [id] : [...selected.value];
@@ -232,6 +240,7 @@ function backgroundDown(e: PointerEvent) {
   )
     return;
   menu.value = null;
+  stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus(); // as in startMove
   const p0 = designPoint(e.clientX, e.clientY);
   const before = e.shiftKey ? [...selected.value] : [];
   if (!e.shiftKey) session.select([]);
@@ -507,7 +516,7 @@ function onKey(e: KeyboardEvent) {
     void runCheck();
     return;
   }
-  if (e.defaultPrevented || typing(e) || editingText.value) return;
+  if (e.defaultPrevented || typing(e) || editingText.value || codeEditorOpen()) return;
   if (!props.edit) {
     if (mod && e.code === 'KeyA') e.preventDefault();
     return;
@@ -580,6 +589,8 @@ function onEnter(e: KeyboardEvent): boolean {
     menu.value ||
     editingText.value ||
     typing(e) ||
+    startScreenOpen() ||
+    codeEditorOpen() ||
     selected.value.size !== 1
   )
     return false;
@@ -789,8 +800,10 @@ const selectionBox = computed(() => {
         </template>
         <template #empty>
           <div class="empty" data-testid="plugin-empty">
-            Nothing on the plugin yet. Press <kbd>⌘E</kbd> to edit, then <kbd>⇧Space</kbd> to add
-            text, shapes, pictures or controls — or in the patch, press “→ Plugin” next to a knob.
+            <p>
+              Nothing on the plugin yet. Press <kbd>⌘E</kbd> to edit, then <kbd>⇧Space</kbd> to add
+              text, shapes, pictures or controls — or in the patch, press “→ Plugin” next to a knob.
+            </p>
           </div>
         </template>
         <template #overlay>
@@ -1041,6 +1054,9 @@ kbd {
   opacity: 0.75;
   font-size: 15px;
   line-height: 1.6;
+}
+.empty p {
+  margin: 0;
 }
 .checks {
   position: absolute;

@@ -3,7 +3,8 @@
 // the work's screen, drawn by `screen`, and its compiled sound, loaded by `sound`.
 // Nothing compiles here and nothing is saved: a value moved on the screen is the
 // player's own state (the sound follows it), never the work's record. The sound
-// starts when the person clicks; the computer keys and MIDI play notes. The code
+// starts when the person clicks, and comes back on any click or key after the
+// browser or device suspends it; the computer keys and MIDI play notes. The code
 // parts come from their own origin, named by ?parts=: never from the player's
 // origin, where they could reach the player.
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
@@ -37,6 +38,8 @@ let artifact: Artifact | null = null;
 const engine = new AudioEngine({
   state: (s, text) => {
     message.value = s === 'error' || s === 'suspended' ? text : '';
+    // The audio device closed under the sound: Click to play starts it on a new one.
+    if (s === 'error' && state.value === 'playing') state.value = 'ready';
   },
 });
 const partsAt = ref<string | null>(null);
@@ -68,15 +71,25 @@ const assetUrls = computed(() =>
 const analyser = (probe: number) =>
   probe >= 0 ? (engine.probeAnalysers[probe] ?? null) : engine.outAnalyser;
 
+/** One of the build's own files, or why the build cannot be played without it. */
+async function buildFile(path: string): Promise<Response> {
+  const r = await fetch(path);
+  if (!r.ok)
+    throw new Error(
+      `the server did not send ${path}. Put the whole build folder on the server, then reload this page.`,
+    );
+  return r;
+}
+
 onMounted(async () => {
   try {
-    const manifest = readPlayableManifest(await (await fetch(PLAYABLE_MANIFEST)).json());
+    const manifest = readPlayableManifest(await (await buildFile(PLAYABLE_MANIFEST)).json());
     if ('error' in manifest) throw new Error(manifest.error);
     const read = parseDocument(manifest.document, catalog);
     if (!read.ok) throw new Error(read.error);
     const [moduleSource, wasm] = await Promise.all([
-      fetch(PROCESSOR_MODULE).then(r => r.text()),
-      fetch(PROCESSOR_WASM).then(r => r.arrayBuffer()),
+      buildFile(PROCESSOR_MODULE).then(r => r.text()),
+      buildFile(PROCESSOR_WASM).then(r => r.arrayBuffer()),
     ]);
     artifact = {
       hash: manifest.processor.hash,
@@ -167,6 +180,15 @@ async function start() {
   }
 }
 
+/** Sound the browser or device suspended comes back on a click anywhere or a key press, as its message says. */
+function resume(e: PointerEvent | KeyboardEvent) {
+  if (state.value !== 'playing' || engine.state !== 'suspended') return;
+  if ('key' in e && (e.metaKey || e.ctrlKey)) return;
+  void start();
+}
+window.addEventListener('pointerdown', resume, true);
+window.addEventListener('keydown', resume, true);
+
 /** A control moved: the player's own state changes, and the sound follows. */
 function change(widget: string, values: Record<string, number | boolean>) {
   if (!doc.value || !generated.value) return;
@@ -220,6 +242,8 @@ function listenToMidi() {
   values: () => generated.value?.values ?? {},
 };
 onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', resume, true);
+  window.removeEventListener('keydown', resume, true);
   keys.stop();
   midi?.inputs.forEach(input => (input.onmidimessage = null));
   void engine.dispose();

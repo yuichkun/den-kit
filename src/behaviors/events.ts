@@ -20,6 +20,8 @@ export interface WheelInput {
 /** A key, as KeyboardEvent.key names it. */
 export interface KeyInput {
   key: string;
+  /** The physical key (KeyboardEvent.code): it keeps its name when Shift or Option change the key's. */
+  code?: string;
   shift?: boolean;
   /** Held down and repeating. */
   repeat?: boolean;

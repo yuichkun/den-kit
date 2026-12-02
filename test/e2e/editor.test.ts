@@ -325,6 +325,32 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('a value typed in the inspector is set by Enter; Esc or an empty field leaves it as it was', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => k.select(['fenv1']));
+    const field = '[data-testid=inspector] .value-field[title^="attack:"]';
+    const input = '[data-testid=inspector] .value-input';
+    const attack = () => kit(page, k => k.doc.value.nodes.fenv1.values.attack);
+    const before = await attack();
+    await page.dblclick(field);
+    await page.fill(input, '0.123');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(input, { state: 'detached' });
+    assert.equal(await attack(), before);
+    await page.dblclick(field);
+    await page.fill(input, '0.2');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(input, { state: 'detached' });
+    assert.equal(await attack(), 0.2);
+    await page.dblclick(field);
+    await page.fill(input, '');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(input, { state: 'detached' });
+    assert.equal(await attack(), 0.2);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('exposes an input to the plugin and plays it from there; theme and layout edits are undoable', async () => {
     const { page } = await fresh();
     await page.locator('.vue-flow__node[data-id="cut1"] header').click();
@@ -428,6 +454,33 @@ describe('patch editor', () => {
     await page.click('[data-testid=codebox-editor] button.primary');
     assert.equal((await waitCompiled(page)).status, 'ok');
     assert.match(await kit(page, k => k.generated.value.source), /tanh\(\)/);
+    await page.close();
+  });
+
+  it('codebox: the editor has the keys while open; after Apply they edit the code, and the patch behind never takes them', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => {
+      k.commit([
+        { op: 'addNode', node: { id: 'box1', type: 'kit.codebox', pos: { x: 0, y: 600 } } },
+      ]);
+      k.select(['box1']);
+    });
+    // Opened from the inspector, the focus stays on its button behind the editor.
+    await page.click('[data-testid=inspector] button:text-is("Edit code")');
+    await page.waitForSelector('[data-testid=codebox-editor]');
+    await page.keyboard.press('Backspace');
+    assert.ok(await kit(page, k => !!k.doc.value.nodes.box1), 'Backspace deleted the codebox');
+    const source = page.locator('[data-testid=codebox-source]');
+    await source.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' ');
+    await page.click('[data-testid=codebox-editor] button.primary');
+    const applied = await source.inputValue();
+    assert.equal(await kit(page, k => k.doc.value.nodes.box1?.code), applied);
+    await page.keyboard.press('Backspace'); // the space again
+    assert.equal((await source.inputValue()).length, applied.length - 1);
+    assert.ok(await kit(page, k => !!k.doc.value.nodes.box1), 'Backspace deleted the codebox');
+    assert.deepEqual(errors, []);
     await page.close();
   });
 

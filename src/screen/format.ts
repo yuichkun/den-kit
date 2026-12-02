@@ -1,13 +1,12 @@
-// How a control's value reads as text (knob readouts, bound text on the plugin).
+// How a control's value reads as text (knob readouts, bound text on the plugin),
+// and where it sits along the control's travel.
+import { fromPosition, toPosition, type Range } from '../behaviors/range.ts';
+
 const digits = (v: number) => {
   const a = Math.abs(v);
-  return a === 0
-    ? '0'
-    : a >= 100
-      ? v.toFixed(0)
-      : a >= 10
-        ? v.toFixed(1)
-        : v.toFixed(a >= 1 ? 2 : 3);
+  const text = a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(a >= 1 ? 2 : 3);
+  // What rounds to zero reads 0, without a sign (a drag can stop a hair below it).
+  return Number(text) === 0 ? '0' : text;
 };
 export function formatValue(value: number, unit: string) {
   const abs = Math.abs(value);
@@ -18,15 +17,18 @@ export function formatValue(value: number, unit: string) {
   return unit ? `${text} ${unit}` : text;
 }
 
-/** 0..1 position of `value`; out-of-range values sit at the ends. */
+const rangeOf = (min: number, max: number, log: boolean): Range => ({
+  min,
+  max,
+  scale: log ? 'log' : 'linear',
+});
+/** 0..1 position of `value`, where the control's behavior puts it (min may be above max); out-of-range values sit at the ends. */
 export function toUnit(value: number, min: number, max: number, log: boolean) {
-  if (!(max > min) || !Number.isFinite(value)) return 0;
-  const v = Math.min(max, Math.max(min, value));
-  if (log && min > 0) return Math.log(v / min) / Math.log(max / min);
-  return (v - min) / (max - min);
+  if (!(Math.abs(max - min) > 0) || !Number.isFinite(value)) return 0;
+  // Into the range first: a log range has no position for 0 and below.
+  const v = Math.min(Math.max(min, max), Math.max(Math.min(min, max), value));
+  return toPosition(rangeOf(min, max, log), v);
 }
 export function fromUnit(u: number, min: number, max: number, log: boolean) {
-  const t = Math.min(1, Math.max(0, u));
-  if (log && min > 0) return min * (max / min) ** t;
-  return min + (max - min) * t;
+  return fromPosition(rangeOf(min, max, log), u);
 }

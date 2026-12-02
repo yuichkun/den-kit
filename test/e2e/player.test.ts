@@ -6,13 +6,16 @@
 // control changes only the player's own state. The record and the build are of
 // the work as it was when the export started: the build's document is the
 // record's without the text files, which only the record keeps. The build plays
-// the whole sound, whatever the editor has soloed. Needs den-kit's player build
+// the whole sound, whatever the editor has soloed. The sound comes back after the
+// browser or device suspends it, and after the audio device closes; a build missing
+// one of its files says so instead of offering to play. Needs den-kit's player build
 // (vp run build makes dist/player/).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { extname, join } from 'node:path';
+import type { Page } from 'playwright';
 import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
@@ -384,4 +387,118 @@ describe('the playable build', () => {
       await page.close();
     },
   );
+});
+
+describe('the player page', () => {
+  const ISOLATED = {
+    'cross-origin-opener-policy': 'same-origin',
+    'cross-origin-embedder-policy': 'require-corp',
+  };
+  /** The starter's playable build (it has no code parts). */
+  let build: Map<string, Uint8Array>;
+  before(async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    const file = entriesOf(
+      await page.evaluate(async () =>
+        Array.from((await (window as any).__kit.exportWork()) as Uint8Array),
+      ),
+    );
+    build = new Map(
+      [...file]
+        .filter(([p]) => p.startsWith('build/'))
+        .map(([p, d]) => [p.slice('build/'.length), d] as const),
+    );
+    await page.close();
+  });
+  const waitPlaying = (player: Page) =>
+    player.waitForFunction(
+      () =>
+        document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'playing',
+      null,
+      { timeout: 30000 },
+    );
+  /** The player page, its sound started. */
+  async function playing(): Promise<Page> {
+    const site = await serve(build, ISOLATED);
+    const player = await h.browser.newPage();
+    await player.goto(`${site}/index.html`);
+    await player.click('[data-testid=player-start]');
+    await waitPlaying(player);
+    return player;
+  }
+  /** The loudest output sample over 200 ms. */
+  const peak = (player: Page) =>
+    player.evaluate(async () => {
+      const a = (window as any).__player.engine.outAnalyser as AnalyserNode;
+      const data = new Float32Array(a.fftSize);
+      let max = 0;
+      for (let i = 0; i < 10; i++) {
+        a.getFloatTimeDomainData(data);
+        for (const s of data) max = Math.max(max, Math.abs(s));
+        await new Promise(r => setTimeout(r, 20));
+      }
+      return max;
+    });
+  /** The browser or device suspends the sound, as when another app takes the device. */
+  async function suspend(player: Page) {
+    await player.evaluate(() => (window as any).__player.engine.ctx.suspend());
+    await player.waitForSelector('[data-testid=player-message]');
+    assert.match(
+      (await player.textContent('[data-testid=player-message]')) ?? '',
+      /Click anywhere or press a key to resume\./,
+    );
+  }
+  const resumed = (player: Page) =>
+    player.waitForFunction(() => (window as any).__player.engine.ctx.state === 'running', null, {
+      timeout: 10000,
+    });
+
+  it('brings the sound back on a click anywhere or a key press after the browser or device suspends it', async () => {
+    const player = await playing();
+    await suspend(player);
+    await player.mouse.click(10, 10);
+    await resumed(player);
+    await player.waitForSelector('[data-testid=player-message]', { state: 'detached' });
+    // A note key brings the sound back and plays its note.
+    await suspend(player);
+    await player.keyboard.down('a');
+    await resumed(player);
+    assert.ok((await peak(player)) > 0.001, 'the note sounds');
+    await player.keyboard.up('a');
+    await player.close();
+  });
+
+  it('offers Click to play again after the audio device closes', async () => {
+    const player = await playing();
+    // The device goes away under the sound: the player did not close it.
+    await player.evaluate(() => (window as any).__player.engine.ctx.close());
+    await player.waitForSelector('[data-testid=player-start]');
+    assert.equal(await player.textContent('[data-testid=player-message]'), 'Audio device closed.');
+    await player.click('[data-testid=player-start]');
+    await waitPlaying(player);
+    await player.keyboard.down('a');
+    assert.ok((await peak(player)) > 0.001, 'a note sounds');
+    await player.keyboard.up('a');
+    await player.close();
+  });
+
+  it('says a build missing one of its files cannot be played, and what to do, instead of offering to play', async () => {
+    const site = await serve(new Map([...build].filter(([p]) => p !== 'processor.wasm')), ISOLATED);
+    const player = await h.browser.newPage();
+    await player.goto(`${site}/index.html`);
+    await player.waitForFunction(
+      () =>
+        document.querySelector('[data-testid=player]')?.getAttribute('data-state') !== 'loading',
+      null,
+      { timeout: 30000 },
+    );
+    assert.equal(await player.getAttribute('[data-testid=player]', 'data-state'), 'failed');
+    assert.equal(
+      await player.textContent('[data-testid=player-message]'),
+      'This build cannot be played: the server did not send processor.wasm. Put the whole build folder on the server, then reload this page.',
+    );
+    assert.equal(await player.locator('[data-testid=player-start]').count(), 0);
+    await player.close();
+  });
 });

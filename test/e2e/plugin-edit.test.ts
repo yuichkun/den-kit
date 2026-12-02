@@ -337,6 +337,39 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it("a canvas's code editor has the keys while open: after Apply they edit the code, and the plugin behind never takes them", async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await page.keyboard.press('Shift+Space');
+    await page.keyboard.type('canvas');
+    await page.waitForSelector('[data-testid=insert-menu] .item.current[data-insert=canvas]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-element=canvas1] canvas');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=canvas-editor]');
+    const rect = await kit(page, k => ({ ...k.doc.value.ui.elements.canvas1.rect }));
+    await page.keyboard.press('End');
+    await page.keyboard.type(' ');
+    await page.click('[data-testid=canvas-apply]');
+    const applied = await page.inputValue('[data-testid=canvas-source]');
+    assert.equal(await kit(page, k => k.doc.value.ui.elements.canvas1.code), applied);
+    await page.keyboard.press('Backspace'); // the space again
+    assert.ok(
+      await kit(page, k => !!k.doc.value.ui.elements.canvas1),
+      'Backspace deleted the canvas',
+    );
+    assert.equal((await page.inputValue('[data-testid=canvas-source]')).length, applied.length - 1);
+    // A click on the editor outside its fields: the arrows and Backspace still leave the canvas alone.
+    await page.click('[data-testid=canvas-editor] header b');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Backspace');
+    await page.waitForTimeout(200);
+    assert.deepEqual(await kit(page, k => k.doc.value.ui.elements.canvas1?.rect ?? null), rect);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('decorations never block the controls under them while playing; lamps follow their switch', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
@@ -724,6 +757,96 @@ describe('building the plugin screen by hand', () => {
     );
     assert.equal(await button.getAttribute('value'), 'false');
     await page.keyboard.up(' ');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a number typed in the inspector lands on what it was typed for when a press on the plugin moves the selection', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await kit(page, k =>
+      k.commit(
+        [20, 300].map(x => ({
+          op: 'addElement',
+          element: {
+            kind: 'shape',
+            shape: 'rect',
+            style: { fill: [{ kind: 'color', color: 'accent' }] },
+            rect: { x, y: 20, w: 80, h: 60 },
+          },
+        })),
+      ),
+    );
+    const x = '[data-testid=plugin-inspector] .number-field:has(.unit:text-is("x")) input';
+    const xs = async () => (await els(page)).map(e => e.rect.x);
+    await page.click('[data-shield=shape1]');
+    await page.fill(x, '123');
+    await page.click('[data-shield=shape2]');
+    assert.deepEqual(await kit(page, k => k.selection.value), ['shape2']);
+    assert.deepEqual(await xs(), [123, 300]);
+    // A press on the empty plugin clears the selection: the number still lands first.
+    await page.fill(x, '77');
+    const panel = (await page.locator('[data-testid=panel]').boundingBox())!;
+    await page.mouse.click(panel.x + panel.width - 10, panel.y + panel.height - 10);
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    assert.deepEqual(await xs(), [123, 77]);
+    // Writing to the AI, a press picks what the request is about and the prompt keeps the cursor.
+    await page.keyboard.press('Control+k');
+    await page.waitForFunction(() => document.activeElement?.matches('[data-testid=ai-input]'));
+    await page.click('[data-shield=shape1]');
+    assert.deepEqual(await kit(page, k => k.selection.value), ['shape1']);
+    assert.ok(await page.evaluate(() => document.activeElement?.matches('[data-testid=ai-input]')));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('Tab steps to everything on the plugin, a group as one stop', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await kit(page, k => {
+      k.commit(
+        [20, 120, 220].map(x => ({
+          op: 'addElement',
+          element: {
+            kind: 'shape',
+            shape: 'rect',
+            style: { fill: [{ kind: 'color', color: 'accent' }] },
+            rect: { x, y: 20, w: 60, h: 40 },
+          },
+        })),
+      );
+      k.commit([{ op: 'group', ids: ['shape1', 'shape3'] }]);
+      k.select([]);
+    });
+    const press = async (key: string) => {
+      await page.keyboard.press(key);
+      return kit(page, k => k.selection.value.slice().sort());
+    };
+    assert.deepEqual(await press('Tab'), ['shape1', 'shape3']);
+    assert.deepEqual(await press('Tab'), ['shape2']);
+    assert.deepEqual(await press('Tab'), ['shape1', 'shape3']);
+    assert.deepEqual(await press('Shift+Tab'), ['shape2']);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('an empty plugin says how to start in one sentence, on two lines at most', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.keyboard.press('Control+Alt+KeyE');
+    const hint = page.locator('[data-testid=plugin-empty]');
+    await hint.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const lines = await hint.evaluate(el => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      const scale = el.getBoundingClientRect().height / (el as HTMLElement).offsetHeight;
+      const line = parseFloat(getComputedStyle(el).lineHeight);
+      return text.getBoundingClientRect().height / scale / line;
+    });
+    assert.ok(lines <= 2.5, `the hint takes ${lines.toFixed(1)} lines`);
     assert.deepEqual(errors, []);
     await page.close();
   });

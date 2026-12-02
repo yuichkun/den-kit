@@ -115,6 +115,23 @@ describe('audio engine', () => {
     await page.close();
   });
 
+  it('the same note held from two places at once sounds until the last one lets go', async () => {
+    const { page } = await ready();
+    // A computer key and a click on the keyboard, or two MIDI devices: each holds the note on its own.
+    await kit(page, k => {
+      k.noteOn(48, 100);
+      k.noteOn(48, 100);
+      k.noteOff(48);
+    });
+    assert.deepEqual(await kit(page, k => k.engine.heldNotes), [48]);
+    assert.ok((await outputPeak(page)) > 0.005, 'still sounding while one place holds the note');
+    await kit(page, k => k.noteOff(48));
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await kit(page, k => k.engine.heldNotes), []);
+    assert.ok((await outputPeak(page)) < 0.002, 'quiet once both let go');
+    await page.close();
+  });
+
   it('value edits reach the AudioParam without recompiling', async () => {
     const { page } = await ready();
     const started = await kit(page, k => k.compiler.stats.started);
@@ -144,6 +161,31 @@ describe('audio engine', () => {
       for (let i = 0; i < patch[channel]!.length; i++)
         worst = Math.max(worst, Math.abs(speakers[channel]![i]! - patch[channel]![i]! * volume));
     assert.ok(worst < 1e-5, `the speakers differ from the patch by up to ${worst}`);
+    await page.close();
+  });
+
+  it('a knob turned while a new sound loads is heard once it plays', async () => {
+    const { page } = await ready();
+    const attack = await kit(page, async k => {
+      const engine = k.engine;
+      const load = engine.load;
+      let loaded: Promise<void> = Promise.resolve();
+      let started: () => void = () => {};
+      const loading = new Promise<void>(resolve => (started = resolve));
+      engine.load = (...args: unknown[]) => {
+        engine.load = load;
+        loaded = load.apply(engine, args);
+        started();
+        return loaded;
+      };
+      k.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'sine' }]);
+      await loading;
+      k.commit([{ op: 'setValue', node: 'aenv1', port: 'attack', value: 2 }]);
+      await loaded;
+      await new Promise(r => setTimeout(r, 100));
+      return engine.current.node.params.aenv1_attack.value;
+    });
+    assert.equal(attack, 2);
     await page.close();
   });
 
@@ -198,6 +240,57 @@ describe('audio engine', () => {
     );
     assert.ok((await outputPeak(page)) > 0.005, 'sounding after rotation');
     assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('the test input of an effect stops when an empty patch replaces it', async () => {
+    const { page } = await ready();
+    await kit(page, k => k.loadStarter('chorus'));
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.engine.current?.info.audioIn,
+      null,
+      { timeout: 60000 },
+    );
+    await kit(page, k => k.setInput('chords'));
+    const input = (k: any) => ({
+      timer: !!k.engine.inputTimer,
+      sources: k.engine.inputSources.length,
+      bus: k.engine.inputBus.gain.value,
+    });
+    assert.equal((await kit(page, input)).timer, true, 'the chords play');
+    await kit(page, async k => {
+      const { emptyDocument } = await import('/src/work/schema.ts' as string);
+      k.replace(emptyDocument('Untitled'), 'New patch');
+    });
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.compileStatus.value === 'empty',
+      null,
+      { timeout: 30000 },
+    );
+    assert.deepEqual(await kit(page, input), { timer: false, sources: 0, bus: 0 });
+    await page.close();
+  });
+
+  it('a sound still loading when the patch empties is not heard', async () => {
+    const { page } = await ready();
+    const hasNode = await kit(page, async k => {
+      const g = k.generated.value;
+      k.engine.noteOn(48, 100);
+      const loading = k.engine.load(k.compiler.cached(g.hash), {
+        values: { ...g.values },
+        voices: !!g.voices,
+        audioIn: g.audioIn,
+        probes: g.probes.length,
+      });
+      // The patch empties before the load ends, as when Out is deleted: nothing to play.
+      k.engine.unload();
+      await loading;
+      await new Promise(r => setTimeout(r, 200));
+      return k.engine.hasNode;
+    });
+    assert.equal(hasNode, false);
+    assert.ok((await outputPeak(page)) < 0.002, 'quiet');
+    await kit(page, k => k.engine.noteOff(48));
     await page.close();
   });
 

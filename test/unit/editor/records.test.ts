@@ -1,5 +1,6 @@
 // The editor's records live in the host's storage: read once when the editor
-// starts, written through after each change, flushed before the app quits.
+// starts, written through after each change, flushed before the app quits, and
+// read again when another window may have changed one.
 import { describe, expect, it } from 'vite-plus/test';
 import { hostRecords } from '../../../src/editor/records.ts';
 import type { Storage } from '../../../src/host/index.ts';
@@ -8,25 +9,36 @@ function storage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
   const writes: string[] = [];
   let gate: Promise<void> = Promise.resolve();
-  const s: Storage & { data: Map<string, string>; writes: string[]; hold(p: Promise<void>): void } =
-    {
-      data,
-      writes,
-      hold: p => (gate = p),
-      read: async key => data.get(key) ?? null,
-      write: async (key, value) => {
-        await gate;
-        writes.push(key);
-        data.set(key, value);
-      },
-      remove: async key => {
-        await gate;
-        data.delete(key);
-      },
-      keys: async prefix => [...data.keys()].filter(k => k.startsWith(prefix)),
-      readContent: async () => null,
-      writeContent: async () => undefined,
-    };
+  let readGate: Promise<void> = Promise.resolve();
+  const s: Storage & {
+    data: Map<string, string>;
+    writes: string[];
+    hold(p: Promise<void>): void;
+    holdReads(p: Promise<void>): void;
+  } = {
+    data,
+    writes,
+    hold: p => (gate = p),
+    holdReads: p => (readGate = p),
+    // What the storage holds when the read starts.
+    read: async key => {
+      const value = data.get(key) ?? null;
+      await readGate;
+      return value;
+    },
+    write: async (key, value) => {
+      await gate;
+      writes.push(key);
+      data.set(key, value);
+    },
+    remove: async key => {
+      await gate;
+      data.delete(key);
+    },
+    keys: async prefix => [...data.keys()].filter(k => k.startsWith(prefix)),
+    readContent: async () => null,
+    writeContent: async () => undefined,
+  };
   return s;
 }
 
@@ -138,5 +150,31 @@ describe("the editor's records", () => {
     records.setItem('den-kit:my-parts', 'more parts');
     await records.flush();
     expect(s.data.get('den-kit:my-parts')).toBe('more parts');
+  });
+
+  it("reading a record again brings another window's change, never an older value over one made here", async () => {
+    const s = storage({ 'den-kit:parts': 'old' });
+    const records = await hostRecords(s, 'den-kit:');
+    s.data.set('den-kit:parts', 'from another window');
+    await records.refresh('den-kit:parts');
+    expect(records.getItem('den-kit:parts')).toBe('from another window');
+    // A change made while the read is on its way.
+    let read!: () => void;
+    s.holdReads(new Promise<void>(r => (read = r)));
+    const refreshed = records.refresh('den-kit:parts');
+    records.setItem('den-kit:parts', 'new');
+    read();
+    await refreshed;
+    expect(records.getItem('den-kit:parts')).toBe('new');
+    // A read that starts while a change is still being written.
+    let write!: () => void;
+    s.hold(new Promise<void>(r => (write = r)));
+    records.setItem('den-kit:parts', 'newer');
+    await new Promise(r => setTimeout(r, 0)); // the write has started
+    await records.refresh('den-kit:parts');
+    expect(records.getItem('den-kit:parts')).toBe('newer');
+    write();
+    await records.flush();
+    expect(s.data.get('den-kit:parts')).toBe('newer');
   });
 });

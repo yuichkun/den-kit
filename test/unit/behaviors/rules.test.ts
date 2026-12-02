@@ -246,6 +246,27 @@ describe('rule 8: the musical keyboard', () => {
     kb.keyUp({ key: 'a', command: true });
     expect(kb.notes).toEqual([]);
   });
+  it('a note ends when its key comes up, also when Shift or Option give the key another name meanwhile', () => {
+    const kb = new Keyboard(layout, 60);
+    const r = record(kb);
+    kb.keyDown({ key: ';', code: 'Semicolon' });
+    kb.keyUp({ key: ':', code: 'Semicolon' }); // Shift pressed meanwhile
+    kb.keyDown({ key: 'a', code: 'KeyA' });
+    kb.keyUp({ key: 'å', code: 'KeyA' }); // Option, on a Mac
+    // The note is the key's name: on AZERTY, A sits where Q is on QWERTY, and plays C.
+    kb.keyDown({ key: 'a', code: 'KeyQ' });
+    expect(kb.notes).toEqual([60]);
+    kb.keyUp({ key: 'a', code: 'KeyQ' });
+    expect(kb.notes).toEqual([]);
+    expect(r.values().map(v => [v.note, v.velocity])).toEqual([
+      [76, 100],
+      [76, 0],
+      [60, 100],
+      [60, 0],
+      [60, 100],
+      [60, 0],
+    ]);
+  });
   it('dragging across the keys plays each key it reaches', () => {
     const kb = new Keyboard(layout, 60);
     const r = record(kb);

@@ -14,7 +14,7 @@ import { attachmentsOf, type Attachment } from '../ai/attachments.ts';
 import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
 import { useSession } from './context.ts';
-import { offerEnter } from './keys.ts';
+import { offerEnter, startScreenOpen } from './keys.ts';
 import { sketchSummary, type SketchView } from '../ai/sketch.ts';
 import { takeSketch } from './sketch-send.ts';
 
@@ -242,7 +242,7 @@ const inOtherField = (e: Event) =>
   !!(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]');
 
 function keydown(e: KeyboardEvent) {
-  if (document.querySelector('[data-testid=start-screen]')) return; // the start screen has the keys
+  if (startScreenOpen()) return;
   if (e.isComposing || e.keyCode === 229) return; // Japanese input: Space converts, Enter confirms
   const mod = e.metaKey || e.ctrlKey;
   if (mod && !e.altKey && e.code === 'KeyK') {

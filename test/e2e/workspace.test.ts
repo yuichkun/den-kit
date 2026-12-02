@@ -292,6 +292,60 @@ describe('widgets under the mouse', () => {
   });
 });
 
+describe('widgets under the fingers', () => {
+  it('a key or a button held by one finger stays held while another finger turns a knob', async () => {
+    const context = await h.browser.newContext({
+      hasTouch: true,
+      viewport: { width: 800, height: 600 },
+    });
+    const page = await context.newPage();
+    // The ready-made controls on a page of their own, as a touch screen shows them.
+    await page.route(`${h.url}touch.html`, route =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><body style="margin:0">
+          <dk-knob id="k" min="0" max="1" value="0.5" label="K" style="position:absolute;left:600px;top:100px;width:84px;height:96px"></dk-knob>
+          <dk-toggle id="b" momentary label="Push" style="position:absolute;left:100px;top:100px;width:88px;height:88px"></dk-toggle>
+          <dk-keyboard id="kb" style="position:absolute;left:50px;top:350px;width:500px;height:120px;display:block"></dk-keyboard>
+          <script type="module">
+            import { defineWidgets } from '/src/screen/widgets/widgets.ts';
+            defineWidgets();
+            window.__notes = [];
+            document.querySelector('#kb').addEventListener('note', e => window.__notes.push(e.detail.on));
+            window.__ready = true;
+          </script></body>`,
+      }),
+    );
+    await page.goto(`${h.url}touch.html`);
+    await page.waitForFunction(() => (window as any).__ready === true);
+    const fingers = await context.newCDPSession(page);
+    type Finger = { x: number; y: number; id: number };
+    const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: Finger[]) => {
+      await fingers.send('Input.dispatchTouchEvent', { type, touchPoints });
+      await page.waitForTimeout(60);
+    };
+    const knob = { x: 642, y: 130, id: 2 };
+    for (const first of [
+      { x: 70, y: 450, id: 1 }, // a key of the keyboard
+      { x: 144, y: 144, id: 1 }, // the button
+    ]) {
+      const value = await page.locator('#k').getAttribute('value');
+      await touch('touchStart', [first]);
+      await touch('touchStart', [first, knob]);
+      await touch('touchMove', [first, { ...knob, y: 100 }]);
+      const held = await page.evaluate(() => ({
+        notes: (window as any).__notes.slice(),
+        button: document.querySelector('#b')!.getAttribute('value'),
+      }));
+      await touch('touchEnd', []);
+      assert.notEqual(await page.locator('#k').getAttribute('value'), value, 'the knob turns');
+      if (first.y === 450) assert.deepEqual(held.notes, [true], 'the key still sounds');
+      else assert.equal(held.button, 'true', 'the button is still on');
+    }
+    await context.close();
+  });
+});
+
 describe('the start screen', () => {
   it('opens on the first launch only; arrows and Enter start a work (and the sound); ⌥⌘N brings it back; Esc keeps the patch', async () => {
     const { page, errors } = await openKit(h, { startScreen: true, start: false });
@@ -338,6 +392,52 @@ describe('the start screen', () => {
     await page.waitForFunction(() => (window as any).__kit !== undefined);
     await page.waitForSelector('[data-testid=start-overlay]');
     assert.equal(await page.$('[data-testid=start-screen]'), null);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('has the keys while open: the work underneath does not hear them', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    // The patch underneath: a selected module, the arrows, Backspace and a note key.
+    await kit(page, k => k.select(['osc1']));
+    const pos = await kit(page, k => JSON.stringify(k.doc.value.nodes.osc1.pos));
+    await page.keyboard.press('Control+Alt+KeyN');
+    await page.waitForSelector('[data-testid=start-screen]');
+    await page.keyboard.press('ArrowDown'); // off the text field, into the works
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.down('a');
+    await page.waitForTimeout(100);
+    assert.deepEqual(await kit(page, k => k.heldNotes.value), [], 'a note key played the work');
+    await page.keyboard.up('a');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
+    assert.equal(await kit(page, k => JSON.stringify(k.doc.value.nodes.osc1?.pos)), pos);
+    // The plugin's Edit underneath: Enter starts a work, and does not open the selected canvas's code.
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.keyboard.press('Control+KeyE');
+    await page.waitForSelector('[data-testid=plugin-edit].active');
+    await page.keyboard.press('Shift+Space');
+    await page.keyboard.type('canvas');
+    await page.waitForSelector('[data-testid=insert-menu] .item.current[data-insert=canvas]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-element=canvas1] canvas');
+    await page.keyboard.press('Control+Alt+KeyN');
+    await page.waitForSelector('[data-testid=start-screen]');
+    // A work with a canvas1 of its own, where that code would open.
+    const at = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-work]')].findIndex(w =>
+        w.querySelector('[data-element=canvas1]'),
+      ),
+    );
+    assert.ok(at >= 0);
+    await page.keyboard.press('ArrowDown');
+    for (let i = 0; i < at; i++) await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('[data-testid=canvas-editor]').count(), 0);
     assert.deepEqual(errors, []);
     await page.close();
   });

@@ -56,6 +56,17 @@ after(async () => {
 });
 
 describe('sketching for the AI', () => {
+  it('P picks up the pen without playing the note the key plays', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.keyboard.down('p');
+    await page.waitForSelector('[data-testid=ink-bar]');
+    assert.deepEqual(await kit(page, k => k.heldNotes.value), []);
+    await page.keyboard.up('p');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it(
     'circle a knob and leave a note on the plugin: the AI gets them in words and in a picture; the marks wait, then go',
     { timeout: 180000 },

@@ -18,3 +18,10 @@ export function offerEnter(e: KeyboardEvent): boolean {
   for (const claim of claims) if (claim(e)) return true;
   return false;
 }
+
+/** The start screen is open and has the keys: a listener that hears them before it leaves them alone. */
+export const startScreenOpen = () => !!document.querySelector('[data-testid=start-screen]');
+
+/** A code editor (a canvas's, a codebox's) is open over the views: they leave the keys alone until it closes. */
+export const codeEditorOpen = () =>
+  !!document.querySelector('[data-testid=canvas-editor], [data-testid=codebox-editor]');

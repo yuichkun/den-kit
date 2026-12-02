@@ -13,7 +13,7 @@ import type { StorageLike } from './session.ts';
 export interface HostRecords extends StorageLike {
   /** Settles when every change so far has reached the host's storage; rejects while a record could not be kept. */
   flush(): Promise<void>;
-  /** Read a key again (another window changed it). */
+  /** Read a key again (another window changed it); a change made here that is still on its way, or made during the read, stays. */
   refresh(key: string): Promise<void>;
   /** Whether a record the host keeps could not be read, so it is left as it was. */
   unread(): boolean;
@@ -45,6 +45,10 @@ export async function hostRecords(
   const held = (key: string) => !listed || unread.has(key);
   // The newest value of each key waits here until it is written; null removes it.
   const pending = new Map<string, string | null>();
+  /** The key being written now. */
+  let inFlight: string | undefined;
+  /** How many times each key was changed here: a read that started before a change is older. */
+  const changes = new Map<string, number>();
   /** Keys whose last change is not kept: the host refused it, or the key is held. */
   const unkept = new Set<string>();
   let writing: Promise<void> = Promise.resolve();
@@ -52,6 +56,7 @@ export async function hostRecords(
     writing = writing.then(async () => {
       for (const [key, value] of pending) {
         pending.delete(key);
+        inFlight = key;
         try {
           if (value === null) await storage.remove(key);
           else await storage.write(key, value);
@@ -60,12 +65,15 @@ export async function hostRecords(
           // The storage keeps the last record it had: say so (the person can export the work).
           unkept.add(key);
           failed(key);
+        } finally {
+          inFlight = undefined;
         }
       }
     });
     return writing;
   };
   const change = (key: string, value: string | null) => {
+    changes.set(key, (changes.get(key) ?? 0) + 1);
     if (held(key)) {
       unkept.add(key);
       failed(key);
@@ -90,13 +98,15 @@ export async function hostRecords(
       if (unkept.size) throw new Error(`Not saved: ${[...unkept].join(', ')}.`);
     },
     async refresh(key) {
-      if (pending.has(key)) return;
+      if (pending.has(key) || inFlight === key) return;
+      const before = changes.get(key);
       let value: string | null;
       try {
         value = await storage.read(key);
       } catch {
         return; // a read that fails says nothing about the record: what was read before stays
       }
+      if (changes.get(key) !== before) return; // changed here while it was read: that change stays
       if (value === null) values.delete(key);
       else values.set(key, value);
       // Read now: what is in memory is what the host keeps.

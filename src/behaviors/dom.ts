@@ -27,12 +27,13 @@ export interface ListenOptions {
 
 const keyOf = (e: KeyboardEvent): KeyInput => ({
   key: e.key,
+  code: e.code,
   shift: e.shiftKey,
   repeat: e.repeat,
   command: e.metaKey || e.ctrlKey || e.altKey,
 });
 
-/** Feed an element's input to a behavior; returns a function that stops it. The element takes keyboard focus. */
+/** Feed an element's input to a behavior; returns a function that stops it. The element takes keyboard focus when pressed. */
 export function listen(
   element: HTMLElement,
   behavior: InputTaker,
@@ -55,7 +56,9 @@ export function listen(
     const box = options.box?.(r) ?? { width: r.width, height: r.height };
     behavior.fit?.(box.width, box.height);
     behavior.pointerDown?.(at(e));
-    element.focus({ preventScroll: true });
+    // Only a first finger takes the focus: taken by a second one, it would make the control the first
+    // one holds let go.
+    if (e.isPrimary) element.focus({ preventScroll: true });
   };
   const move = (e: PointerEvent) => behavior.pointerMove?.(at(e));
   const up = (e: PointerEvent) => behavior.pointerUp?.(at(e));
