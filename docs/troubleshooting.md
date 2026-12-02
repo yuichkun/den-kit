@@ -76,6 +76,10 @@ it cannot, it says **den-kit could not save your changes; export the work to kee
 the work right away with **Patch** → **Export**, and choose where to save the work file.
 den-kit tries to save again with each change you make, and says so again each time it cannot.
 
+When den-kit says as it opens that it **could not read some of what it saved**, what it saved
+stays as it was: den-kit saves no changes over it, and says that it could not save them. Quit
+den-kit and open it again to read it again.
+
 ## den-kit does not update
 
 [The macOS app](usage.md#the-macos-app) says how updates download and install. **Settings** →
