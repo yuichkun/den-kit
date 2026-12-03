@@ -10,7 +10,9 @@ import type { AIStatus, LlmEvent, LlmInbound, ToolOutput } from '../../../src/ho
 import { developerWording } from '../../../dev/ai-wording.ts';
 import type { WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
-import { clone } from '../../../src/work/schema.ts';
+import { clone, randomId } from '../../../src/work/schema.ts';
+import { starter } from '../../../src/work/starters.ts';
+import { catalog } from '../../../src/sound/blocks/index.ts';
 import type { KitSession } from '../../../src/editor/session.ts';
 import { testSession } from '../../helpers/test-session.ts';
 
@@ -350,17 +352,37 @@ describe('while it works', () => {
     expect(llm.busy.value).toBe(false);
   });
 
-  it('⌘Z on what the running request did stops it', async () => {
+  it('⌘Z on what the running request did stops it; its line says it was undone, and redo takes that back', async () => {
     const o = llm.run('wobble');
     await t.call(o.id, 'c1', 'kit_apply_ops', WOBBLE);
     session.undo();
     expect(t.last('llm.stop')).toEqual({ t: 'llm.stop', id: o.id });
+    expect(line(o.id)).toMatchObject({ undone: true, activity: 'stopping…' });
     t.done(o.id, 'interrupted');
     expect(line(o.id)).toMatchObject({
       status: 'stopped',
       message: 'You undid its edit, so it stopped.',
+      undone: true,
     });
+    // Its edits do not stay: nothing tells the person to press ⌘Z for them.
+    expect(line(o.id).note).toBeUndefined();
     expect(session.doc.value.nodes.lfo2).toBeUndefined();
+    session.redo();
+    expect(line(o.id).undone).toBe(false);
+    expect(session.doc.value.nodes.lfo2).toBeDefined();
+  });
+
+  it('undo and redo while it is stopping: the line ends as the edits stand', async () => {
+    const o = llm.run('wobble');
+    await t.call(o.id, 'c1', 'kit_apply_ops', WOBBLE);
+    session.undo();
+    session.redo();
+    t.done(o.id, 'interrupted');
+    expect(line(o.id)).toMatchObject({
+      status: 'stopped',
+      undone: false,
+      note: expect.stringMatching(/stays; ⌘Z takes it back/),
+    });
   });
 
   it('loading another patch stops it, and nothing more lands on the new patch', async () => {
@@ -390,6 +412,83 @@ describe('while it works', () => {
       status: 'stopped',
       message: 'A different patch was loaded, so it stopped.',
     });
+  });
+
+  it('opening another work stops it; that work shows none of it, and what waited for it does not run', async () => {
+    const o = llm.run('wobble');
+    await t.call(o.id, 'c1', 'kit_apply_ops', WOBBLE);
+    const add = llm.run('and make it darker');
+    expect(t.last('llm.steer')).toMatchObject({ id: add.id, target: o.id });
+    session.replace({ ...starter('bass', catalog), id: randomId('patch') }, 'Open', false);
+    expect(t.last('llm.stop')).toEqual({ t: 'llm.stop', id: o.id });
+    t.done(add.id, 'failed', {
+      message: 'That request has already finished.',
+      code: 'not-steerable',
+    });
+    t.done(o.id, 'interrupted');
+    expect(requests.history.value).toEqual([]);
+    expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id]);
+    expect(llm.running).toBe(false);
+
+    // A request sent while it was stopping waited for it: it was about the old work too.
+    const p = llm.run('wobble');
+    llm.stop();
+    const next = llm.run('brighter');
+    expect(line(next.id).message).toMatch(/waits for the running request to stop/);
+    session.replace({ ...starter('pad', catalog), id: randomId('patch') }, 'Open', false);
+    t.done(p.id, 'interrupted');
+    expect(requests.history.value).toEqual([]);
+    expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id, p.id]);
+  });
+
+  it('Esc while something is still being added: the addition does not run afterwards, and its line says so', () => {
+    const o = llm.run('wobble the cutoff');
+    const add = llm.run('and make it darker');
+    expect(t.last('llm.steer')).toMatchObject({ id: add.id, target: o.id });
+    llm.stop();
+    // The bridge fails an addition the turn never took in, then ends the turn (bridge/codex/client.ts).
+    t.done(add.id, 'failed', {
+      message: 'That request has already finished.',
+      code: 'not-steerable',
+    });
+    t.done(o.id, 'interrupted');
+    expect(line(o.id).status).toBe('stopped');
+    expect(line(add.id)).toMatchObject({
+      status: 'stopped',
+      live: false,
+      message: 'Not added: the request was stopped first.',
+    });
+    expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id]);
+    expect(llm.running).toBe(false);
+
+    // Stopped while the bridge is out of reach: the addition still waiting ends with the request.
+    const p = llm.run('wobble the cutoff');
+    const more = llm.run('and wider');
+    t.online = false;
+    llm.stop();
+    expect(line(more.id)).toMatchObject({ status: 'stopped', live: false });
+    t.online = true;
+    t.done(more.id, 'failed', {
+      message: 'That request has already finished.',
+      code: 'not-steerable',
+    });
+    expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id, p.id]);
+  });
+
+  it('stopped while the bridge could not hear it: once back, the request is stopped there too', () => {
+    const o = llm.run('wobble the cutoff');
+    t.online = false;
+    expect(llm.stop()).toBe(true);
+    expect(line(o.id).status).toBe('stopped');
+    t.online = true;
+    // The bridge still runs it; the page runs nothing now.
+    t.emit({ t: 'welcome', running: [o.id] });
+    expect(t.sent.filter(m => m.t === 'llm.stop')).toEqual([{ t: 'llm.stop', id: o.id }]);
+    // A request the page still runs is left alone.
+    const p = llm.run('wobble again');
+    t.emit({ t: 'welcome', running: [p.id] });
+    expect(t.sent.filter(m => m.t === 'llm.stop')).toHaveLength(1);
+    expect(line(p.id).status).toBe('thinking');
   });
 
   it('Codex questions are never put to the user: answered empty at once, and it goes on', async () => {

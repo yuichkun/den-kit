@@ -9,9 +9,12 @@
 // running turn. Each work has one conversation, which the runtime keeps: den-kit
 // keeps only which conversation is the work's (src/ai/session.ts), and a request
 // goes on with it. What the person attached, sketched and looks at comes along as
-// den-kit's notes. Esc stops the request (what already landed stays, ⌘Z takes it
-// back); loading another work, or undoing the request's edit while it runs, stops
-// it too. The runtime never gets to ask the person: questions are answered empty.
+// den-kit's notes. Esc stops the request, and what was still being added to it
+// does not run (what already landed stays, ⌘Z takes it back); loading another
+// work, or undoing the request's edit while it runs, stops it too. A request is
+// shown only in the panel of the work it is about. A request this page stopped
+// while the bridge could not hear it is stopped there once the page is back. The
+// runtime never gets to ask the person: questions are answered empty.
 //
 // Sub-agents are the runtime's: the request's AI starts them, and den-kit knows
 // them by the runtime's id on their tool calls. A sub-agent says what it will
@@ -24,6 +27,7 @@ import { ref, shallowRef, watch } from 'vue';
 import type { AiSession } from './session.ts';
 import { randomId } from '../work/schema.ts';
 import type { Intent } from '../work/ops.ts';
+import type { ReadAt } from '../work/changes.ts';
 import {
   CompileClient,
   CompileFailure,
@@ -32,7 +36,7 @@ import {
 } from '../sound/compile/compile-client.ts';
 import { RenderClient, type RenderWorkerLike } from '../sound/compile/render-client.ts';
 import type { AI, LlmInbound } from '../host/ai.ts';
-import type { AgentLane, AiRequests, Outcome } from './requests.ts';
+import { MAX_REQUEST, type AgentLane, type AiRequests, type Outcome } from './requests.ts';
 import { developerInstructions } from './llm-spec.ts';
 import { LlmWorkspace, type WorkspaceDeps } from './llm-workspace.ts';
 import { handEdits } from './plugin-tools.ts';
@@ -226,7 +230,14 @@ export class LlmController {
       watch(
         () => session.loadEpoch.value,
         () => {
-          if (this.turn) this.stop('A different patch was loaded, so it stopped.');
+          const turn = this.turn;
+          if (!turn) return;
+          // What waited for the request was about the old work too.
+          if (session.doc.value.id !== turn.work) {
+            this.steering.clear();
+            this.queue = [];
+          }
+          this.stop('A different patch was loaded, so it stopped.');
         },
         { flush: 'sync' },
       ),
@@ -234,13 +245,10 @@ export class LlmController {
     // ⌘Z on what the running request just did: the person does not want it to go on.
     this.stopWatching.push(
       session.onHistory((kind, tx) => {
-        if (
-          kind === 'undo' &&
-          tx.author.kind === 'ai-llm' &&
-          this.turn &&
-          tx.author.take === this.turn.id
-        )
-          this.stop('You undid its edit, so it stopped.');
+        const turn = this.turn;
+        if (!turn || tx.author.kind !== 'ai-llm' || tx.author.take !== turn.id) return;
+        this.update(turn, { undone: kind === 'undo' });
+        if (kind === 'undo') this.stop('You undid its edit, so it stopped.');
       }),
     );
   }
@@ -272,7 +280,7 @@ export class LlmController {
   ): Outcome {
     const line: Outcome = {
       id: randomId('rq'),
-      text: text.trim().slice(0, 600),
+      text: text.trim().slice(0, MAX_REQUEST),
       via: options.via,
       status: 'thinking',
       route: 'llm',
@@ -637,7 +645,7 @@ export class LlmController {
     agent: Agent,
     intents: Intent[],
     label: string,
-    seen: number,
+    seen: ReadAt,
   ): { ok: true } | { ok: false; message: string } {
     if (this.turn !== turn || turn.stopping || agent.status !== 'working')
       return { ok: false, message: 'This request was stopped.' };
@@ -768,8 +776,11 @@ export class LlmController {
   // ---- from the host -------------------------------------------------------------------
   private inbound(m: LlmInbound) {
     if (m.t === 'welcome') {
-      // Back after a disconnect: a request the host no longer knows was lost (it restarted).
       const turn = this.turn;
+      // Back after a disconnect: a request the host still runs that this page does not (it was
+      // stopped here while the host could not hear it) is stopped there too.
+      for (const id of m.running) if (id !== turn?.id) this.bridge.llmStop(id);
+      // A request the host no longer knows was lost (it restarted).
       if (turn && !m.running.includes(turn.id)) {
         // What was being added to it runs as new requests.
         const steers = [...this.steering.values()];
@@ -819,7 +830,22 @@ export class LlmController {
         message: '→ added to the running request',
       });
       if (this.turn) this.step(this.turn, this.turn.lead, `you added: “${line.text.slice(0, 60)}”`);
-    } else if (event.kind === 'done') this.later(line);
+    } else if (event.kind === 'done') {
+      // Too late for the request: it runs next, unless the request was stopped.
+      if (this.turn?.stopping) this.notAdded(line);
+      else this.later(line);
+    }
+  }
+
+  /** An addition to a request that was stopped before it took the addition in: it does not run. */
+  private notAdded(line: Outcome) {
+    this.steering.delete(line.id);
+    this.requests.upsert({
+      ...line,
+      status: 'stopped',
+      live: false,
+      message: 'Not added: the request was stopped first.',
+    });
   }
 
   private async toolCall(turn: Turn, agent: Agent, callId: string, tool: string, args: unknown) {
@@ -982,6 +1008,7 @@ export class LlmController {
 
   private finish(turn: Turn, done: Extract<LlmEvent, { kind: 'done' }>) {
     if (this.turn !== turn) return;
+    if (turn.stopping) for (const line of this.steering.values()) this.notAdded(line);
     // Sub-agents end with the request.
     for (const agent of turn.agents.values())
       if (agent.status === 'working')
@@ -1004,6 +1031,8 @@ export class LlmController {
         ?.commit(`den-kit AI: ${label ?? turn.line.text}`)
         .catch(() => undefined);
     const status = turn.stopping && done.status === 'completed' ? 'interrupted' : done.status;
+    // What it changed stays, unless the person already took it back.
+    const kept = landed && !turn.line.undone;
     // The request is over: its marks go, unless it did nothing with them (then they are new marks for another try).
     this.session.releaseSent(turn.id, status !== 'completed' && !landed);
     this.syncLanes(turn);
@@ -1015,7 +1044,7 @@ export class LlmController {
         ms,
         label: landed ? label : undefined,
         message: turn.stopNote ?? this.bridge.wording.stopped(done.error),
-        note: landed ? KEPT : 'Nothing was changed.',
+        note: kept ? KEPT : landed ? undefined : 'Nothing was changed.',
       });
     else {
       const failure = this.bridge.wording.failure(done.error);
@@ -1025,7 +1054,7 @@ export class LlmController {
         label: landed ? label : undefined,
         message: failure.message,
         fix: failure.fix,
-        note: landed ? KEPT : undefined,
+        note: kept ? KEPT : undefined,
       });
     }
     this.next();
@@ -1042,7 +1071,7 @@ export class LlmController {
       ...patch,
     };
     turn.line = line;
-    this.requests.upsert(line);
+    this.show(turn);
     const end = performance.now();
     const work = agents.reduce((n, a) => n + ((a.ended ?? end) - a.started), 0);
     this.bridge.telemetry({
@@ -1117,7 +1146,12 @@ export class LlmController {
   private update(turn: Turn, patch: Partial<Outcome>) {
     if (this.turn !== turn) return;
     turn.line = { ...turn.line, ...patch, ms: Math.round(performance.now() - turn.started) };
-    this.requests.upsert(turn.line);
+    this.show(turn);
+  }
+
+  /** The request's line, in the panel of the work it is about (another work's panel does not show it). */
+  private show(turn: Turn) {
+    if (this.session.doc.value.id === turn.work) this.requests.upsert(turn.line);
   }
 }
 

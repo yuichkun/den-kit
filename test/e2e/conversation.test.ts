@@ -185,14 +185,14 @@ describe('attachments and the conversation', () => {
       await page.locator('[data-testid=ai-earlier]').innerText(),
       /Earlier in this work's conversation: 2 requests/,
     );
-    // The next request goes on with the same conversation.
+    // The next request goes on with the same conversation (it changes the release back: "more" again would change nothing).
     await page.click('[data-testid=start-overlay]').catch(() => undefined);
     await page.keyboard.press('Control+k');
-    await page.keyboard.type('more');
+    await page.keyboard.type('longer release');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => {
       const o = (window as any).__kit.requests.history.value.at(-1);
-      return o?.text === 'more' && o.status === 'applied';
+      return o?.text === 'longer release' && o.status === 'applied';
     });
     const after = h.codex!.sent('turn/start').at(-1) as { params: { threadId: string } };
     assert.equal(after.params.threadId, thread, 'after a reload, the conversation goes on');

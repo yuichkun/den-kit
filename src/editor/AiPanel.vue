@@ -9,7 +9,7 @@
 // words and as a picture (the chip above the prompt; × rubs them out). The lines
 // are the conversation about this patch; a patch opened before keeps its own, folded.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { AgentLane, AiRequests, Outcome } from '../ai/requests.ts';
+import { MAX_REQUEST, type AgentLane, type AiRequests, type Outcome } from '../ai/requests.ts';
 import { attachmentsOf, type Attachment } from '../ai/attachments.ts';
 import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
@@ -621,7 +621,7 @@ defineExpose({ focus });
         rows="1"
         data-testid="ai-input"
         placeholder="Ask anything"
-        maxlength="600"
+        :maxlength="MAX_REQUEST"
         autocomplete="off"
         spellcheck="false"
         @input="
@@ -633,6 +633,9 @@ defineExpose({ focus });
       <div class="prompt-foot">
         <span v-if="preparing" class="spin" />
         <span class="hint">Enter send</span>
+        <span v-if="text.length >= MAX_REQUEST" class="hint" data-testid="ai-limit"
+          >Up to {{ MAX_REQUEST }} characters</span
+        >
         <span class="grow" />
       </div>
     </form>

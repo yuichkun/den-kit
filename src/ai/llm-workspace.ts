@@ -3,7 +3,9 @@
 // (validated and compiled), and only an edit that passes lands, at once, as one step
 // of the request; a failing one never lands, and its problems go back to the model.
 // Files the model writes and its commands' changes land as they are, assets once
-// den-kit has checked them (src/workspace/pod-session.ts). The controller
+// den-kit has checked them (src/workspace/pod-session.ts). Who may change what is
+// checked again as anything lands (it can change while an edit compiles or a command
+// runs), and what changes nothing does not count as landed. The controller
 // (src/ai/llm.ts) makes the steps of one request one undo step.
 import { assetsOf, type AssetMeta } from '../work/ui.ts';
 import type { Catalog, PortDef } from '../work/catalog.ts';
@@ -33,15 +35,16 @@ import { checkPlugin, formatPluginIssue } from '../screen/checks.ts';
 import type { LookResult } from '../screen/look.ts';
 
 import type { ToolOutput } from '../host/ai.ts';
-import type { PodAccess } from '../workspace/pod-session.ts';
+import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
+import { isText, isTextPath, textFiles } from '../work/files.ts';
+import { fileOf, type ChangeKey, type ReadAt } from '../work/changes.ts';
 
 export type { PodAccess };
 import { projectPath } from '../workspace/pod-io.ts';
 
 export type { ToolOutput };
 
-/** What the workspace may do with the pod (the screen project's workbench: bash, git, Node, npm). */
-/** Tools that show the AI the work as it is now. */
+/** Tools that show the AI the work as it is now, except the project files' text (kit_read_file shows a file). */
 const READS = new Set(['kit_get_patch', 'kit_get_plugin', 'kit_look']);
 
 export interface WorkspaceDeps {
@@ -57,13 +60,14 @@ export interface WorkspaceDeps {
   /** The live patch as it is now. */
   read(): PatchDocument;
   /**
-   * Put checked edits on the live patch as one step of this request. `seen` is the
-   * revision this AI last read: what someone else changed after it is not overwritten.
+   * Put checked edits on the live patch as one step of this request. `seen` is when
+   * this AI last read the work (or each part the edits change): what someone else
+   * changed after it is not overwritten.
    */
   land(
     intents: Intent[],
     label: string,
-    seen: number,
+    seen: ReadAt,
   ): { ok: true } | { ok: false; message: string };
   /** Draw the plugin and look it over (and take a picture when `picture`). */
   look(doc: PatchDocument, picture: boolean): Promise<LookResult>;
@@ -151,10 +155,16 @@ export class LlmWorkspace {
 
   /** The revision of the work this AI last read (its request, or a tool that reads the work). */
   private seen: number;
+  /** The revision its request started at: the project's text files count as read then, as none of the tools that read the work shows their text. */
+  private readonly started: number;
+  /** The revision at which this AI last read each project text file as the work has it, or saw that the work has no such file (kit_read_file): that file counts as read then. */
+  private readonly filesSeen = new Map<string, number>();
+  /** The lines of each project file shown so far (kit_read_file, in parts), while the file stays as it was then. */
+  private readonly fileLines = new Map<string, { text: string; shown: Set<number> }>();
 
   constructor(deps: WorkspaceDeps) {
     this.deps = deps;
-    this.seen = deps.read().revision;
+    this.seen = this.started = deps.read().revision;
   }
 
   async call(tool: string, args: unknown): Promise<ToolOutput> {
@@ -606,6 +616,14 @@ export class LlmWorkspace {
         );
       report = `Compiled OK in ${(compiled.ms / 1000).toFixed(1)} s.`;
     }
+    // The work, and who holds what, may have changed while it compiled: checked again on the work as it is now.
+    const live = this.deps.read();
+    const now = live === before ? doc : appliedTo(live, intents, catalog);
+    const heldNow = now ? this.deps.scope?.(live, now) : null;
+    if (heldNow) {
+      this.refused++;
+      return reject(heldNow);
+    }
     const landed = this.deps.land(intents, step, this.seen);
     if (!landed.ok) {
       this.steps.push(`${step} — not applied`);
@@ -613,6 +631,10 @@ export class LlmWorkspace {
         success: false,
         text: `Not applied: ${landed.message} Call kit_get_patch to see the patch as it is now, then try again.`,
       };
+    }
+    if (this.deps.read().revision === live.revision) {
+      this.steps.push(`${step} — no change, not applied`);
+      return { success: true, text: 'Nothing changed: the work already is like that.' };
     }
     this.landed++;
     if (screenChanged(before, doc, catalog)) {
@@ -732,16 +754,28 @@ export class LlmWorkspace {
     return pod;
   }
 
-  /** Read the project back and keep what changed in the work (one step of this request); a line for the model. */
-  private async keepProject(pod: PodAccess, what: string): Promise<string> {
-    const { changes, skipped, refused } = await pod.keepChanges(intents =>
-      this.deps.land(intents, what, this.seen),
-    );
+  /** Read the project back and keep what changed in the work (one step of this request): what reading back did, and a line for the model. */
+  private async keepProject(pod: PodAccess, what: string): Promise<ReadBack & { line: string }> {
+    let moved = false;
+    const back = await pod.keepChanges(intents => {
+      // Who holds the screen project may have changed while the command ran.
+      const held = this.deps.project?.();
+      if (held) return { ok: false, message: held };
+      const revision = this.deps.read().revision;
+      const landed = this.deps.land(intents, what, key => this.readAt(key));
+      moved = landed.ok && this.deps.read().revision !== revision;
+      return landed;
+    });
+    const { changes, skipped, refused } = back;
     const paths = Object.keys(changes).sort();
     const lines: string[] = [];
     if (paths.length) {
       const list = paths.map(p => `${p} (${changes[p]})`);
-      if (!refused) {
+      if (refused)
+        lines.push(
+          `The project changed (${list.slice(0, 10).join(', ')}) but could not be kept in the work: ${refused} The project has the work's version of them again. Reading a text file with kit_read_file counts as reading that file of the work; an asset counts as read once you read the work again (kit_get_plugin lists the assets).`,
+        );
+      else if (moved) {
         this.landed++;
         this.screenTouched = true;
         this.projectTouched = true;
@@ -752,13 +786,22 @@ export class LlmWorkspace {
         lines.push(
           `Kept in the work: ${list.slice(0, 30).join(', ')}${list.length > 30 ? `, and ${list.length - 30} more` : ''}.`,
         );
-      } else
-        lines.push(
-          `The project changed (${list.slice(0, 10).join(', ')}) but could not be kept in the work: ${refused}`,
-        );
+      }
     }
     if (skipped.length) lines.push(`Not kept: ${skipped.slice(0, 10).join('; ')}.`);
-    return lines.join('\n');
+    return { ...back, line: lines.join('\n') };
+  }
+
+  /** When this AI last read the part of the work a key names: a project text file when kit_read_file last showed it (else at its request's start), the rest, assets too, when it last read the work. */
+  private readAt(key: ChangeKey): number {
+    const file = fileOf(key);
+    if (file === null) return this.seen;
+    // What the work holds there decides (an asset may have a text file's name); a file it does not hold is a text
+    // file when its name is a text file's, as reading the project back makes it.
+    const now = this.deps.read().files[file];
+    return (now ? isText(now) : isTextPath(file))
+      ? (this.filesSeen.get(file) ?? this.started)
+      : this.seen;
   }
 
   /** What the code parts on the plugin say now (errors first), after giving them a moment to reload. */
@@ -787,7 +830,7 @@ export class LlmWorkspace {
       `ran \`${command.length > 48 ? `${command.slice(0, 47)}…` : command}\`${r.exitCode === 0 ? '' : ` (exit ${r.exitCode ?? 'none'})`}`,
     );
     const kept = await this.keepProject(pod, `ran ${command.slice(0, 40)}`);
-    const news = await this.partNews(pod, kept.startsWith('Kept') ? 1500 : 0);
+    const news = await this.partNews(pod, kept.line.startsWith('Kept') ? 1500 : 0);
     const status = r.timedOut
       ? `stopped after ${seconds} s (give timeout_s for longer commands, up to 600)`
       : r.exitCode === null
@@ -795,12 +838,13 @@ export class LlmWorkspace {
         : `exit ${r.exitCode}`;
     const dev = pod.status();
     return {
-      success: true,
+      // It ran either way (its status says how); it fails when the work refused what it changed.
+      success: !kept.refused,
       text: [
         `$ ${command}`,
         clipEnd(r.output) || '(no output)',
         `[${status} · ${(r.ms / 1000).toFixed(1)} s]`,
-        kept,
+        kept.line,
         news,
         dev.state === 'ready' ? '' : `Dev server: ${dev.state} — ${dev.message}`,
       ]
@@ -815,21 +859,42 @@ export class LlmWorkspace {
     const p = projectPath(path, pod.projectDir());
     if (!p.ok) return { success: false, text: p.message };
     const text = await pod.readFile(p.path);
-    if (text === null)
+    if (text === null) {
+      // That the work has no such file is what there is to read (the person may have deleted it).
+      const live = this.deps.read();
+      if (!(p.path in live.files)) this.filesSeen.set(p.path, live.revision);
       return {
         success: false,
         text: `There is no file ${p.path} in the project. (kit_bash "git ls-files" lists them.)`,
       };
+    }
     const lines = text.split('\n');
     const a = Math.max(1, Math.floor(from ?? 1)),
       b = Math.min(lines.length, Math.floor(to ?? lines.length));
     const shown = lines.slice(a - 1, b).join('\n');
+    const cut = shown.length > MAX_FILE_SHOWN;
+    // The last line shown whole.
+    const last = cut ? a + shown.slice(0, MAX_FILE_SHOWN).split('\n').length - 2 : b;
+    // The file counts as read once every line of it, as the work has it, was shown whole.
+    const live = this.deps.read();
+    if (textFiles(live.files)[p.path] === text) {
+      let seen = this.fileLines.get(p.path);
+      if (seen?.text !== text) this.fileLines.set(p.path, (seen = { text, shown: new Set() }));
+      for (let line = a; line <= last; line++) seen.shown.add(line);
+      if (seen.shown.size >= lines.length) this.filesSeen.set(p.path, live.revision);
+    }
     const head = `${p.path} (${lines.length} lines${a > 1 || b < lines.length ? `; lines ${a}–${b}` : ''})`;
-    if (shown.length > 60000)
+    if (cut) {
+      // A line longer than the limit by itself is never shown whole.
+      const how =
+        lines[last]!.length > MAX_FILE_SHOWN
+          ? `line ${last + 1} alone is longer than ${MAX_FILE_SHOWN} characters, so only its start can be shown and this file cannot count as read; read the lines after it with from_line`
+          : 'read it in parts with from_line and to_line';
       return {
         success: true,
-        text: `${head}, too long to show at once: read it in parts with from_line and to_line.\n${shown.slice(0, 60000)}`,
+        text: `${head}, too long to show at once: ${how}.\n${shown.slice(0, MAX_FILE_SHOWN)}`,
       };
+    }
     return { success: true, text: `${head}:\n${shown}` };
   }
 
@@ -848,11 +913,14 @@ export class LlmWorkspace {
     await pod.writeFile(p.path, content);
     const kept = await this.keepProject(pod, `wrote ${p.path}`);
     const news = await this.partNews(pod, p.path.startsWith('src/') ? 1500 : 0);
+    // It fails when the work refused the file or left it out; one the work already has as written is fine.
+    const done =
+      p.path in kept.changes ? !kept.refused : !kept.skipped.some(s => s.startsWith(`${p.path} (`));
     return {
-      success: true,
+      success: done,
       text: [
         `Wrote ${p.path} (${content.split('\n').length} lines).`,
-        kept,
+        kept.line,
         news,
         'Check it with kit_bash "npm run check" (TypeScript) and "npm run lint"; see it with kit_look.',
       ]
@@ -967,6 +1035,18 @@ export class LlmWorkspace {
 
 /** The listening render's sample rate (src/sound/compile/compiler.worker.ts). */
 const LISTEN_RATE = 48000;
+/** The most of a project file one kit_read_file shows. */
+const MAX_FILE_SHOWN = 60000;
+
+/** `doc` with the intents applied; null when they no longer apply (landing them then says why). */
+function appliedTo(doc: PatchDocument, intents: Intent[], catalog: Catalog): PatchDocument | null {
+  try {
+    return applyIntents(doc, intents, catalog).doc;
+  } catch (error) {
+    if (error instanceof OpError) return null;
+    throw error;
+  }
+}
 
 /** "+ LFO, cable lfo2 → cut1.octaves, filter1.resonance = 2" */
 export function describeOps(ops: Intent[], created: string[]): string {

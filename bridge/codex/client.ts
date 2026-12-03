@@ -4,8 +4,11 @@
 //
 // Lifecycle: start → initialize → account/read → model/list → ok. Not signed in
 // → `login` (the client watches CODEX_HOME/auth.json and restarts when it
-// appears). The process exiting → every running request fails with a clear
-// message and the process restarts with backoff.
+// changes). A request refused as unauthorized → the account is read again
+// (Codex may refresh the login): signed out → `login`; still signed in → `ok`,
+// and auth.json is watched until a request succeeds. The process exiting →
+// every running request fails with a clear message and the process restarts
+// with backoff.
 //
 // Every server request is answered (an unanswered one stalls the turn): requests
 // for powers den-kit never grants are declined, anything unknown gets an error.
@@ -101,7 +104,10 @@ export interface CodexClientOptions {
   timeouts?: Partial<Timeouts>;
   restart?: Partial<{ baseMs: number; maxMs: number; maxFailures: number }>;
   authPollMs?: number;
-  /** Maximum time to complete browser sign-in, including account confirmation. */
+  /**
+   * Maximum time to complete browser sign-in. An account confirmation already under way when it passes
+   * still decides (its requests have their own deadlines).
+   */
   loginTimeoutMs?: number;
   /** Desktop UI supplies its own sign-in instructions instead of a terminal command. */
   loginInstruction?: string;
@@ -365,6 +371,9 @@ export class CodexClient {
   private loginTimer: ReturnType<typeof setTimeout> | null = null;
   private loginPoll: ReturnType<typeof setInterval> | null = null;
   private earlyLogin: { loginId: string; success: boolean; error?: string } | null = null;
+  /** A request was refused as unauthorized and none has succeeded since (the login may have expired). */
+  private loginRejected = false;
+  private loginRecheck: Promise<void> | null = null;
   private accountRefreshing: {
     peer: RpcPeer;
     attempt: number;
@@ -472,15 +481,24 @@ export class CodexClient {
     this.signInState = 'starting';
     this.signInError = undefined;
     this.earlyLogin = null;
-    this.loginTimer = setTimeout(
-      () => {
-        if (this.authAttempt !== attempt) return;
-        const id = this.loginId;
-        this.finishSignIn('error', 'ChatGPT sign-in timed out. Try signing in again.');
-        if (this.peer === peer) void this.cancelLogin(peer, id);
-      },
-      this.options.loginTimeoutMs ?? 5 * 60_000,
-    );
+    const expire = () => {
+      if (this.authAttempt !== attempt) return;
+      // Codex finished the browser sign-in and its account is being read: that read decides.
+      const reading = this.accountRefreshing;
+      if (
+        this.signInState === 'checking' &&
+        reading?.peer === peer &&
+        reading.attempt === attempt
+      ) {
+        void reading.promise.then(expire);
+        return;
+      }
+      const id = this.loginId;
+      this.finishSignIn('error', 'ChatGPT sign-in timed out. Try signing in again.');
+      // Codex may have saved the login just as time ran out: read the account once the flow is stopped.
+      if (this.peer === peer) void this.cancelLogin(peer, id).then(() => this.refreshAccount());
+    };
+    this.loginTimer = setTimeout(expire, this.options.loginTimeoutMs ?? 5 * 60_000);
     this.loginTimer.unref?.();
     try {
       const response = await peer.request<{ type: string; loginId: string; authUrl: string }>(
@@ -705,6 +723,7 @@ export class CodexClient {
     this.earlyLogin = null;
     this.signInState = state;
     this.signInError = error;
+    if (state === 'complete') this.loginRejected = false;
     if (this.statusValue.state === 'login' && !this.stopped && this.peer) this.watchAuth();
   }
 
@@ -775,7 +794,7 @@ export class CodexClient {
           });
           if (!this.signingIn) this.watchAuth();
         } else {
-          this.stopAuthWatch();
+          if (!this.loginRejected) this.stopAuthWatch();
           const plan = account.account?.type === 'chatgpt' ? account.account.planType : undefined;
           this.setStatus({
             state: 'ok',
@@ -837,6 +856,7 @@ export class CodexClient {
   private async boot() {
     if (this.stopped) return;
     this.chatGPTAccount = false;
+    this.loginRejected = false;
     this.setStatus({ state: 'starting', detail: 'Starting Codex…' });
     const command = this.options.command ?? resolveCodex(this.options.kitRoot, this.options.env);
     if (isProblem(command)) {
@@ -951,9 +971,7 @@ export class CodexClient {
         this.setStatus({
           state: 'login',
           detail: 'Codex is not signed in.',
-          fix:
-            this.options.loginInstruction ??
-            `Run \`${LOGIN_COMMAND}\` once in another terminal (it opens ChatGPT sign-in); den-kit picks it up by itself.`,
+          fix: this.signInFix,
           ...base,
         });
         this.watchAuth();
@@ -1028,7 +1046,21 @@ export class CodexClient {
     });
   }
 
-  /** Signed out: restart Codex as soon as a login lands in CODEX_HOME. */
+  private get signInFix() {
+    return (
+      this.options.loginInstruction ??
+      `Run \`${LOGIN_COMMAND}\` once in another terminal (it opens ChatGPT sign-in); den-kit picks it up by itself.`
+    );
+  }
+  /** The fix for a request refused as unauthorized. */
+  private get reloginFix() {
+    return this.options.loginInstruction ?? `Run \`${LOGIN_COMMAND}\` again, then retry.`;
+  }
+
+  /**
+   * Signed out, or a request was refused as unauthorized: restart Codex as soon as a login lands in
+   * CODEX_HOME and no request is running.
+   */
   private watchAuth() {
     if (this.authTimer) return;
     const file = join(this.home.path, 'auth.json');
@@ -1042,11 +1074,17 @@ export class CodexClient {
     };
     const before = stamp();
     this.authTimer = setInterval(() => {
-      if (this.statusValue.state !== 'login') {
+      if (this.statusValue.state !== 'login' && !this.loginRejected) {
         this.stopAuthWatch();
         return;
       }
-      if (stamp() !== before && !this.signingIn && !this.canceling && !this.pendingCancellation) {
+      if (
+        stamp() !== before &&
+        !this.busy &&
+        !this.signingIn &&
+        !this.canceling &&
+        !this.pendingCancellation
+      ) {
         this.stopAuthWatch();
         this.log('codex: external login detected, restarting');
         void this.retry();
@@ -1059,6 +1097,55 @@ export class CodexClient {
       clearInterval(this.authTimer);
       this.authTimer = null;
     }
+  }
+
+  /**
+   * A request was refused as unauthorized: the login expired or was revoked. The account is read again,
+   * asking Codex to refresh the login (den-kit never sees the tokens). Signed out, or no answer: `login`,
+   * so the person is offered sign-in. Still signed in: `ok`. Either way auth.json is watched, so a new
+   * login (another `codex login`) restarts Codex.
+   */
+  private recheckLogin() {
+    const peer = this.peer;
+    if (!peer || this.signingIn || this.canceling || this.pendingCancellation) return;
+    this.loginRejected = true;
+    this.watchAuth();
+    if (this.loginRecheck) return;
+    const task = (async () => {
+      let signedOut = true;
+      try {
+        const account = await peer.request<GetAccountResponse>(
+          'account/read',
+          { refreshToken: true },
+          { timeoutMs: this.timeouts.requestMs },
+        );
+        signedOut = !account.account && account.requiresOpenaiAuth !== false;
+      } catch (error) {
+        this.log(
+          `codex: account check after an unauthorized request failed: ${describeRpcError(error)}`,
+        );
+      }
+      if (
+        !signedOut ||
+        this.peer !== peer ||
+        this.statusValue.state !== 'ok' ||
+        this.signingIn ||
+        this.canceling ||
+        this.pendingCancellation
+      )
+        return;
+      this.chatGPTAccount = false;
+      this.setStatus({
+        state: 'login',
+        model: this.statusValue.model,
+        images: this.statusValue.images,
+        detail: 'Codex is not signed in.',
+        fix: this.signInFix,
+      });
+    })().finally(() => {
+      if (this.loginRecheck === task) this.loginRecheck = null;
+    });
+    this.loginRecheck = task;
   }
 
   private onExit(
@@ -1624,6 +1711,8 @@ export class CodexClient {
       error: error?.code ?? error?.message,
     });
     turn.sink.event({ kind: 'done', status, ...(error ? { error } : {}), ms });
+    if (status === 'completed') this.loginRejected = false;
+    else if (error?.code === 'unauthorized') this.recheckLogin();
   }
 
   /** KIT_CODEX_EFFORT, except "ultra": that runs sub-agents by Codex's own rules, outside den-kit's limits. */
@@ -1915,14 +2004,7 @@ export class CodexClient {
               ? 'failed'
               : 'completed';
         if (status === 'failed')
-          this.finish(
-            t,
-            'failed',
-            explainCodexError(
-              n.turn?.error ?? t.error,
-              `Run \`${LOGIN_COMMAND}\` again, then retry.`,
-            ),
-          );
+          this.finish(t, 'failed', explainCodexError(n.turn?.error ?? t.error, this.reloginFix));
         else
           this.finish(
             t,
@@ -1980,14 +2062,7 @@ export class CodexClient {
         const t = this.turnOf(n.threadId);
         if (!t) return;
         if (n.willRetry) this.retrying(t, n.error);
-        else
-          this.failTurn(
-            t,
-            explainCodexError(
-              n.error,
-              this.options.loginInstruction ?? `Run \`${LOGIN_COMMAND}\` again, then retry.`,
-            ),
-          );
+        else this.failTurn(t, explainCodexError(n.error, this.reloginFix));
         return;
       }
       case 'serverRequest/resolved': {

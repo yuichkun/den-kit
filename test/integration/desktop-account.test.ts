@@ -1,5 +1,9 @@
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { fakeCodex, type FakeCodex } from '../helpers/fake-codex.ts';
+import { accountActions } from '../../src/editor/settings-presentation.ts';
+import type { LlmEvent } from '../../bridge/protocol.ts';
 
 const fakes: FakeCodex[] = [];
 afterEach(async () => {
@@ -270,6 +274,89 @@ describe('desktop ChatGPT account', () => {
     await f.client.signIn();
     expect(f.client.login.state).toBe('waiting');
     await f.client.cancelSignIn();
+  });
+
+  it('lets an account confirmation under way at the deadline decide: the saved login is signed in', async () => {
+    const f = setup({
+      signedIn: false,
+      // The browser finishes at 300 ms; the account read that confirms it answers 150 ms later.
+      env: {
+        FAKE_CODEX_LOGIN: 'success',
+        FAKE_CODEX_LOGIN_DELAY_MS: '300',
+        FAKE_CODEX_CONFIRM: 'delay',
+      },
+      client: { loginTimeoutMs: 400, authPollMs: 5000 },
+    });
+    await f.client.start();
+    await f.client.signIn();
+    await until(() => f.client.login.state === 'complete');
+    expect(f.client.login.error).toBeUndefined();
+    expect(f.client.ready).toBe(true);
+    expect(f.client.chatGPTSignedIn).toBe(true);
+    expect(f.sent('account/login/cancel')).toHaveLength(0);
+    expect(f.client.stats.boots).toBe(1);
+  });
+
+  it('finds a login Codex saved without telling den-kit just before the deadline', async () => {
+    const f = setup({
+      signedIn: false,
+      env: { FAKE_CODEX_LOGIN: 'silent', FAKE_CODEX_LOGIN_DELAY_MS: '100' },
+      client: { loginTimeoutMs: 300, authPollMs: 5000 },
+    });
+    await f.client.start();
+    await f.client.signIn();
+    await until(() => f.sent('account/login/cancel').length === 1);
+    await until(() => f.client.login.state === 'complete');
+    expect(f.client.ready).toBe(true);
+    expect(f.client.chatGPTSignedIn).toBe(true);
+    expect(f.client.stats.boots).toBe(1);
+  });
+
+  it('after a timed-out sign-in, picks up a login saved later in CODEX_HOME', async () => {
+    const f = setup({ signedIn: false, client: { loginTimeoutMs: 160 } });
+    await f.client.start();
+    await f.client.signIn();
+    await until(() => f.client.login.error?.includes('timed out') === true);
+    await until(() => f.sent('account/login/cancel').length === 1);
+    await new Promise(r => setTimeout(r, 200));
+    expect(f.client.status.state).toBe('login');
+    f.signIn(); // another `codex login`
+    await until(() => f.client.ready);
+    expect(f.client.stats.boots).toBe(2);
+    expect(f.client.chatGPTSignedIn).toBe(true);
+  });
+
+  it('offers sign-in again when a request is refused as unauthorized and Codex reports the login gone', async () => {
+    const f = setup({
+      env: { FAKE_CODEX_LOGIN: 'success' },
+      client: { loginInstruction: 'Open Settings.' },
+    });
+    await f.client.start();
+    const actions = () =>
+      accountActions({
+        login: f.client.login.state,
+        codex: f.client.status,
+        signedIn: f.client.chatGPTSignedIn,
+      });
+    expect(actions()).toMatchObject({ signIn: false, signOut: true });
+    rmSync(join(f.home, 'auth.json')); // Codex dropped the expired login
+    const events: LlmEvent[] = [];
+    f.client.startTurn(
+      { key: 'r1', text: 'unauthorized please', instructions: 'You are a test.' },
+      { event: e => events.push(e), toolCall: () => undefined },
+    );
+    await until(() => f.client.status.state === 'login');
+    expect(events.find(e => e.kind === 'done')).toMatchObject({
+      error: { code: 'unauthorized', fix: 'Open Settings.' },
+    });
+    expect(f.client.chatGPTSignedIn).toBe(false);
+    expect(f.client.status.fix).toBe('Open Settings.');
+    expect(actions()).toMatchObject({ signIn: true, signOut: false });
+    await f.client.signIn();
+    await until(() => f.client.ready);
+    expect(f.client.login.state).toBe('complete');
+    expect(f.client.chatGPTSignedIn).toBe(true);
+    expect(f.violations()).toEqual([]);
   });
 
   it('reports a failed browser sign-in without leaving settings locked', async () => {

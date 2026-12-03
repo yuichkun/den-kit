@@ -1027,6 +1027,16 @@ const scenarios: Scenario[] = [
       void r;
     },
   },
+  {
+    // Reads the patch, then answers a moment later (a tab can drop and come back meanwhile).
+    name: 'pause',
+    match: /take a moment/i,
+    async run(t) {
+      await t.call('kit_get_patch', {});
+      await t.sleep(600);
+      await t.say('Done after a moment.');
+    },
+  },
 ];
 
 export default scenarios;

@@ -15,6 +15,7 @@ import { pluginSpec } from '../screen/build.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import { WORKS, type Work } from '../screen/showcase/index.ts';
 import { useSession } from './context.ts';
+import { MAX_REQUEST } from '../ai/requests.ts';
 
 const emit = defineEmits<{ (e: 'close', asked: boolean): void; (e: 'settings'): void }>();
 const session = useSession();
@@ -206,12 +207,16 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
         :class="{ current: section === 'describe' }"
         type="text"
         data-testid="start-describe"
+        :maxlength="MAX_REQUEST"
         placeholder="Describe it — e.g. “a warm acid bass”, “make a bass” — and press Enter"
         autocomplete="off"
         spellcheck="false"
         @focus="section = 'describe'"
         @input="section = 'describe'"
       />
+      <div v-if="text.length >= MAX_REQUEST" class="hint limit" data-testid="start-limit">
+        Up to {{ MAX_REQUEST }} characters
+      </div>
       <div class="or">
         or start from a work <span class="hint">← → ↑ ↓ choose · Tab: the look · Enter: start</span>
       </div>
@@ -380,6 +385,9 @@ h1 {
 .hint {
   color: var(--text-muted);
   font-size: 13px;
+}
+.limit {
+  margin: 6px 4px 0;
 }
 .works {
   display: grid;

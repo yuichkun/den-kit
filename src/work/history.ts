@@ -1,13 +1,22 @@
 // Undo and redo over author-attributed transactions, and the one way to change a
 // work: commit(). A step of the history can hold many operations. A drag is one
-// step: consecutive transactions with the same gesture id merge. An AI request
-// is one step, its sub-agents included: its transactions share a group and
-// merge into one entry, which moves to the top as the request goes on, so an
+// step: consecutive transactions with the same gesture id merge, also when an AI
+// request's step that changed none of what the drag changes landed in between
+// (the drag's step then moves to the top). An AI request is one step, its sub-agents included: its transactions share a group
+// and merge into one entry, which moves to the top as the request goes on, so an
 // edit the person makes meanwhile stays a step of its own below it. Undo
 // restores exactly the state each operation replaced, except where someone
 // else changed the same thing later: that later change is kept and reported.
 import type { Catalog } from './catalog.ts';
-import { ChangeLog, describeKey, type Change, type ChangeKey } from './changes.ts';
+import {
+  ChangeLog,
+  describeKey,
+  keysOf,
+  overlaps,
+  type Change,
+  type ChangeKey,
+  type ReadAt,
+} from './changes.ts';
 import {
   applyIntents,
   applyResolvedOps,
@@ -123,10 +132,23 @@ export class History {
         return;
       }
     }
-    const last = this.undoStack.at(-1);
+    // The drag's step so far: the top one, or one with only other authors' requests above it that
+    // change none of what the drag changes (undone in either order, they then give the same work).
+    let at = tx.gesture
+      ? this.undoStack.findLastIndex(
+          t => t.gesture === tx.gesture || !t.group || sameAuthor(t.author, tx.author),
+        )
+      : -1;
+    if (at >= 0 && at < this.undoStack.length - 1) {
+      const drag = [...this.undoStack[at]!.ops, ...tx.ops].flatMap(keysOf);
+      const crossed = this.undoStack
+        .slice(at + 1)
+        .some(t => t.ops.some(o => keysOf(o).some(k => drag.some(d => overlaps(k, d)))));
+      if (crossed) at = -1;
+    }
+    const last = at >= 0 ? this.undoStack[at] : undefined;
     if (
       last &&
-      tx.gesture &&
       last.gesture === tx.gesture &&
       sameAuthor(last.author, tx.author) &&
       tx.at - last.at <= this.mergeWindowMs &&
@@ -138,6 +160,10 @@ export class History {
       last.stamps = merged.stamps;
       last.at = tx.at;
       last.merged = [...txIds(last), tx.id];
+      if (at !== this.undoStack.length - 1) {
+        this.undoStack.splice(at, 1);
+        this.undoStack.push(last);
+      }
       return;
     }
     this.undoStack.push({ ...tx, ops: [...tx.ops], stamps });
@@ -273,10 +299,11 @@ export interface CommitOptions {
   /** Refuse when the work is not at this revision. */
   expectRevision?: number;
   /**
-   * The revision of the work the author last read. What someone else changed
-   * after it cannot be changed by this commit: it fails and says what changed.
+   * The revision of the work the author last read (or one for each part an
+   * operation changes). What someone else changed after it cannot be changed by
+   * this commit: it fails and says what changed.
    */
-  seen?: number;
+  seen?: ReadAt;
 }
 export type CommitResult =
   | {
