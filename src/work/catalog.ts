@@ -109,8 +109,8 @@ export interface ConfigDef {
 export interface CallSpec {
   /** Positional args by port id, or one object arg whose fields are port ids. */
   args: ReadonlyArray<PortId | { object: readonly PortId[] }>;
-  /** A scalar return becomes this output port; a record maps output port → record field. */
-  returns: PortId | Readonly<Record<PortId, string>>;
+  /** A scalar return becomes this output port; a record maps output port → record field, or to two fields for their mean. */
+  returns: PortId | Readonly<Record<PortId, string | readonly [string, string]>>;
 }
 
 export interface DenBinding {
@@ -126,7 +126,11 @@ export interface DenBinding {
   mapConfig?: (config: Record<string, ConfigValue>) => Record<string, unknown>;
   /** Approximate state bytes for one instance (validation budget). */
   memoryBytes?: (config: Record<string, ConfigValue>, sampleRate: number) => number;
-  /** Asset configs, by the den constructor key that takes the samples loaded from them. */
+  /**
+   * Asset configs, by the den constructor key that takes the samples loaded from them. den plays
+   * one channel, so a block with assets runs twice, once on each channel of its sounds: its
+   * return fields are `left.<field>` and `right.<field>`.
+   */
   assets?: Readonly<Record<string, string>>;
 }
 

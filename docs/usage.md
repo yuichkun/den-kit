@@ -74,8 +74,8 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 
 Add an audio file as an asset, then add a **Sampler** module and choose the file under
 **Files** in the inspector. The Sampler plays the file each time its gate opens (in a
-voice, on each note), or loops it while the gate is open. Choosing another file does not
-recompile. A codebox reads assets with `import { audio, bytes } from '@den-kit/assets'`,
+voice, on each note), or loops it while the gate is open. **L** and **R** carry the file's
+two channels, and **Mono** their mean. Choosing another file does not recompile. A codebox reads assets with `import { audio, bytes } from '@den-kit/assets'`,
 naming each file by its path written out, such as `audio('assets/kick.wav')`.
 
 ## Saving and backups
@@ -137,7 +137,7 @@ files have not changed since.
   from BrowserPod's hosts and the addresses allowed for the work, in a browser
   from anywhere.
 - The Sampler and a codebox's `audio()` use the first 65,536 samples of a file (about
-  1.4 seconds), and the Sampler plays them in mono. `bytes()` reads the first 64 KB.
+  1.4 seconds). `bytes()` reads the first 64 KB.
 - An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its
   extension: `キック.wav`, named only in Japanese, becomes `file.wav`.
 - Works do not export as DAW plugins.
