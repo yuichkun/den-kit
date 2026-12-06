@@ -475,6 +475,7 @@ The patch model
   export default defineSubgraph(() => ({ tick(i: { in: Node<'f32'>; drive: Node<'f32'> }) { return { out: i.in.mul(i.drive).tanh() }; } }));
   Declare its ports with kit_write_codebox; inputs become knobs when unconnected.
 - Audio assets in the sound: a Sampler (den.samplePlayer) plays one; set its sound config to the asset's path (assets/…): it plays the first 65,536 frames (about 1.4 s), mixed to mono. A codebox reads assets with import { audio, bytes } from '@den-kit/assets', the path written out: audio('assets/kick.wav').read(channel, position) gives a sample (two channels, 0 outside the sound), bytes('assets/table.bin').at(index) a byte.
+- Beats: a Step Sequencer (kit.stepSequencer) loops rows of sixteenth-note steps at its bpm. Each step is a gate input named by row and number (a1 … a16, b1 …): turn steps on and off with setValue (true or false); kit_get_patch shows each row as x (on) and - (off). Connect a row's output (a, b, …) to the gate of a Sampler for each drum sound.
 
 Parts (build small, listen, then reuse)
 - A part is a piece of patch defined once and used in several places (kit.part nodes; each use has its own parameter values). Nodes inside a part have "inside": "<part id>"; kit_get_patch lists every part, its uses, inputs, parameters, outputs and what is inside.
