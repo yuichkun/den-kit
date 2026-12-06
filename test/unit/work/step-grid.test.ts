@@ -34,6 +34,18 @@ describe('the step grid', () => {
     expect(hidden).toBe(0);
   });
 
+  it('puts a step with a cable in on the edge, so the cable has an end', () => {
+    const cabled = new Set(['b3']);
+    expect(visibleInputs(catalog, sequencer(), cabled, false).shown.map(p => p.id)).toContain('b3');
+    expect(visibleInputs(catalog, sequencer(), cabled, true).shown.map(p => p.id)).toEqual([
+      'bpm',
+      'swing',
+      'run',
+      'reset',
+      'b3',
+    ]);
+  });
+
   it('makes the module as wide as its steps and as tall as its rows', () => {
     const small = moduleBox(catalog, sequencer({ rows: 4, steps: 16 }));
     const big = moduleBox(catalog, sequencer({ rows: 8, steps: 32 }));

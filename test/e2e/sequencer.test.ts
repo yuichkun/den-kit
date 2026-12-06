@@ -139,4 +139,43 @@ describe('the step sequencer', () => {
     assert.equal(await kit(page, k => k.doc.value.nodes.seq1.values.a1), true);
     assert.deepEqual(errors, []);
   });
+
+  it('shows a cable into a step: its end on the module, and the inspector takes it out', async () => {
+    const { page, errors } = await openKit(h, {});
+    await waitCompiled(page);
+    assert.equal(
+      await kit(
+        page,
+        k =>
+          k.commit([
+            {
+              op: 'addNode',
+              node: { id: 'seq1', type: 'kit.stepSequencer', pos: { x: 240, y: 720 } },
+            },
+            { op: 'addNode', node: { id: 'cmp1', type: 'kit.compare', pos: { x: 0, y: 720 } } },
+            {
+              op: 'connect',
+              from: { node: 'cmp1', port: 'out' },
+              to: { node: 'seq1', port: 'b3' },
+            },
+          ]).ok,
+      ),
+      true,
+    );
+    const handle = '[data-node="seq1"] .vue-flow__handle[data-handleid="b3"]';
+    await page.waitForSelector(handle, { state: 'attached' });
+    assert.equal(await page.locator('[data-node="seq1"] [data-step="b3"]').isDisabled(), true);
+    await kit(page, k => k.select(['seq1']));
+    const row = page.locator('[data-testid=inspector] .row', {
+      has: page.locator('label', { hasText: /^b3$/ }),
+    });
+    await row.locator('button[title="Disconnect"]').click();
+    assert.equal(
+      await kit(page, k => Object.values(k.doc.value.edges).some((e: any) => e.to.node === 'seq1')),
+      false,
+    );
+    await page.waitForSelector(handle, { state: 'detached' });
+    assert.equal(await page.locator('[data-node="seq1"] [data-step="b3"]').isDisabled(), false);
+    assert.deepEqual(errors, []);
+  });
 });

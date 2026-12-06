@@ -40,7 +40,7 @@ export const STEP = { width: 14, row: 24, group: 4 } as const;
 export const gridWidth = (steps: number) =>
   steps * STEP.width + Math.floor(Math.max(0, steps - 1) / 4) * STEP.group;
 
-/** Inputs drawn on the module edge (audio, gates, face params, connected); the rest live in the inspector, and a grid's steps on the module. */
+/** Inputs drawn on the module edge (audio, gates, face params, connected); the rest live in the inspector. A grid's steps are on the module; one with a cable in is on the edge too, so the cable has an end. */
 export function visibleInputs(
   catalog: Catalog,
   node: PatchNode,
@@ -49,7 +49,9 @@ export function visibleInputs(
 ): { shown: PortDef[]; hidden: number } {
   const def = catalog.find(node.type);
   const steps = new Set(catalog.grid(node).flat());
-  const all = catalog.inputs(node).filter(p => !p.hidden && !steps.has(p.id));
+  const all = catalog
+    .inputs(node)
+    .filter(p => !p.hidden && (!steps.has(p.id) || connected.has(p.id)));
   if (expanded || !def) return { shown: all, hidden: 0 };
   const face = new Set(catalog.face(node));
   const shown = all.filter(
