@@ -140,6 +140,44 @@ describe('the step sequencer', () => {
     assert.deepEqual(errors, []);
   });
 
+  it('inside a part, a step that is a parameter of the part reads and sets the value of the use', async () => {
+    const { page, errors } = await openKit(h, {});
+    await waitCompiled(page);
+    await kit(page, k => {
+      for (const ops of [
+        [{ op: 'addNode', node: { id: 'seq1', type: 'kit.stepSequencer', pos: { x: 0, y: 720 } } }],
+        [{ op: 'makePart', ids: ['seq1'], name: 'Beat' }],
+        [{ op: 'addParam', part: 'beat', node: 'seq1', port: 'a1' }],
+      ]) {
+        const r = k.commit(ops);
+        if (!r.ok) throw r.error;
+      }
+    });
+    const use = await kit(
+      page,
+      k => (Object.values(k.doc.value.nodes) as any[]).find(n => n.part === 'beat').id,
+    );
+    assert.ok(await page.evaluate(id => (window as any).__kit.enterPart(id), use));
+    const step = '[data-node="seq1"] [data-step="a1"]';
+    await page.waitForSelector(step, { state: 'attached' });
+    const param = await kit(
+      page,
+      k => k.doc.value.parts.beat.params.find((p: any) => p.port === 'a1').id,
+    );
+    const value = () =>
+      page.evaluate(
+        ([id, port]) => (window as any).__kit.doc.value.nodes[id!].values[port!],
+        [use, param],
+      );
+    await page.dispatchEvent(step, 'click');
+    assert.equal(await value(), true);
+    assert.equal(await page.getAttribute(step, 'aria-pressed'), 'true');
+    await page.dispatchEvent(step, 'click');
+    assert.equal(await value(), false);
+    assert.equal(await page.getAttribute(step, 'aria-pressed'), 'false');
+    assert.deepEqual(errors, []);
+  });
+
   it('shows a cable into a step: its end on the module, and the inspector takes it out', async () => {
     const { page, errors } = await openKit(h, {});
     await waitCompiled(page);

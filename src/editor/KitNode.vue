@@ -88,9 +88,14 @@ const faceKnobs = computed(() =>
     .filter(p => faceSet.value.has(p.id) && !connected.value.has(p.id) && p.type === 'signal'),
 );
 const grid = computed(() => session.catalog.grid(node.value));
+/** Whether a step of the grid is on: inside a part, for the use we came through when the step is one of its parameters. */
+const stepOn = (id: string) => {
+  const param = paramOf({ id, type: 'gate' });
+  const own = param ? session.doc.value.nodes[useHere.value!]?.values[param.id] : undefined;
+  return !!(own ?? node.value.values[id]);
+};
 /** Turns a step of the grid on or off. */
-const toggleStep = (id: string) =>
-  commitValue({ id, type: 'gate' }, !node.value.values[id], undefined);
+const toggleStep = (id: string) => commitValue({ id, type: 'gate' }, !stepOn(id));
 const worst = computed(() =>
   props.data.issues.some(i => i.severity === 'error')
     ? 'error'
@@ -327,11 +332,11 @@ const voiceText = computed(() =>
               v-for="(step, k) in row"
               :key="step"
               class="step"
-              :class="{ on: !!node.values[step], lead: k > 0 && k % 4 === 0 }"
+              :class="{ on: stepOn(step), lead: k > 0 && k % 4 === 0 }"
               :style="{ width: `${STEP.width - 2}px` }"
               :data-step="step"
               :aria-label="`Step ${step}`"
-              :aria-pressed="!!node.values[step]"
+              :aria-pressed="stepOn(step)"
               :disabled="connected.has(step)"
               :title="connected.has(step) ? `${step} follows its cable` : step"
               @click.stop="toggleStep(step)"
