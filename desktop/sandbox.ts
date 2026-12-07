@@ -221,7 +221,8 @@ export class SandboxServer {
         "default-src 'self'",
         "script-src 'self' 'wasm-unsafe-eval'",
         "worker-src 'self' blob:",
-        `connect-src 'self'${allowed.map(o => ` ${o}`).join('')}`,
+        // blob: is only what the frame made itself (kit.asset hands a part a file's bytes that way).
+        `connect-src 'self' blob:${allowed.map(o => ` ${o}`).join('')}`,
         "img-src 'self' data: blob:",
         "media-src 'self' data: blob:",
         "font-src 'self' data:",

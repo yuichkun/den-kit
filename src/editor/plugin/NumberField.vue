@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // A number that commits on Enter or when leaving the field; ↑/↓ step (Shift ×10) and commit at once.
 import { ref, watch } from 'vue';
+import { composing } from '../keys.ts';
 
 const props = defineProps<{
   value?: number;
@@ -52,7 +53,7 @@ function key(e: KeyboardEvent) {
       :data-committed="shown(value)"
       :aria-label="label"
       @change="commit"
-      @keydown.enter="commit"
+      @keydown.enter="!composing($event) && commit()"
       @keydown="key"
     /><span v-if="unit" class="unit">{{ unit }}</span></span
   >

@@ -61,6 +61,7 @@ import {
 } from '../sound/compile/compile-client.ts';
 import type { Artifact } from '../sound/compile/protocol.ts';
 import { AudioEngine, type EngineState, type TestSignal } from '../sound/audio-engine.ts';
+import { listenToMidi } from '../sound/midi-input.ts';
 import {
   makeSaveRecord,
   readSaveRecord,
@@ -122,6 +123,13 @@ const MY_PARTS_FULL =
   'My parts could not be saved: there is no space left to keep them. Remove parts you no longer need from My parts and try again.';
 /** Whether a stylus draws where it touches nothing ("off" when the person turned it off). */
 const STYLUS_KEY = `${RECORD_PREFIX}stylus-draws`;
+/** One change to a sketch: a mark drawn, or marks rubbed out (each with its place among the view's marks). */
+interface MarkStep {
+  drew?: string;
+  rubbed?: Array<{ mark: Mark; at: number }>;
+}
+/** How many changes to a sketch ⌘Z can take back. */
+const MARK_STEPS = 100;
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -215,6 +223,10 @@ export class KitSession {
   private stylusTold = false;
   /** Marks sent with a request (dimmed until it ends): mark id → request id. */
   readonly sentMarks = shallowRef<Record<string, string>>({});
+  /** The sketch's own undo history, per view and place (never the work's): what was drawn or rubbed out. */
+  private readonly markSteps = shallowRef<Record<string, { done: MarkStep[]; undone: MarkStep[] }>>(
+    {},
+  );
   /** Increments whenever the whole document is replaced (load, import, recall, and undoing or redoing one) so views can re-fit. */
   readonly loadEpoch = ref(0);
   /** Where the bytes of the work's assets are kept (the host's storage), and the URLs the page shows them with. */
@@ -228,6 +240,8 @@ export class KitSession {
   private historyListeners = new Set<HistoryListener>();
   /** By the step of a fresh start: the id of the work on its other side (undoing or redoing the step swaps them). */
   private workBack = new Map<string, string>();
+  /** By the step that laid the sketch under the plugin: the marks undoing it brings back (redoing rubs them out again). */
+  private marksBack = new Map<string, Mark[]>();
   private compileSerial = 0;
   private compileTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -337,6 +351,7 @@ export class KitSession {
     else {
       this.history.clear();
       this.workBack.clear();
+      this.marksBack.clear();
     }
     this.historyVersion.value++;
     this.doc.value = {
@@ -353,6 +368,7 @@ export class KitSession {
     // Marks were about the patch that was there.
     this.sketch.value = { plugin: [], patch: [] };
     this.sentMarks.value = {};
+    this.markSteps.value = {};
     this.inking.value = null;
     this.loadEpoch.value++;
     this.afterChange(true);
@@ -738,6 +754,7 @@ export class KitSession {
       ...(at ? { where: at } : {}),
     };
     this.sketch.value = { ...this.sketch.value, [view]: [...this.sketch.value[view], added] };
+    this.recordMarks(view, { drew: added.id });
     return added;
   }
   updateMark(view: SketchView, id: string, patch: Partial<Mark>) {
@@ -752,14 +769,103 @@ export class KitSession {
       [view]: this.sketch.value[view].filter(m => m.id !== id),
     };
   }
-  /** Take back the last mark here not sent yet. */
+  /** The person rubs out marks here (the eraser, 🗑): ⌘Z while drawing brings them back. */
+  rubOut(view: SketchView, ids: readonly string[]) {
+    const gone = new Set(ids);
+    const rubbed = this.sketch.value[view].flatMap((mark, at) =>
+      gone.has(mark.id) ? [{ mark, at }] : [],
+    );
+    if (!rubbed.length) return;
+    this.sketch.value = {
+      ...this.sketch.value,
+      [view]: this.sketch.value[view].filter(m => !gone.has(m.id)),
+    };
+    this.recordMarks(view, { rubbed });
+  }
+  private recordMarks(view: SketchView, step: MarkStep) {
+    const key = `${view}:${this.markPlace(view)}`;
+    const steps = this.markSteps.value[key];
+    this.markSteps.value = {
+      ...this.markSteps.value,
+      [key]: { done: [...(steps?.done ?? []), step].slice(-MARK_STEPS), undone: [] },
+    };
+  }
+  /**
+   * Whether a step can be taken back (`back`) or done again now: a drawn mark still there and not sent, marks rubbed
+   * out that are still gone (or, to do it again, all there and none sent). Steps that cannot are passed over.
+   */
+  private markStepFits(view: SketchView, step: MarkStep, back: boolean): boolean {
+    const there = new Set(this.sketch.value[view].map(m => m.id));
+    if (step.drew !== undefined)
+      return back
+        ? there.has(step.drew) && !this.sentMarks.value[step.drew]
+        : !there.has(step.drew);
+    // Doing a rubbing out again never takes a mark a request is working with.
+    return step.rubbed!.every(r =>
+      back ? !there.has(r.mark.id) : there.has(r.mark.id) && !this.sentMarks.value[r.mark.id],
+    );
+  }
+  /** Put marks back in their places; one whose number another mark there took since gets the next number. */
+  private putBack(view: SketchView, back: ReadonlyArray<{ mark: Mark; at: number }>) {
+    const marks = [...this.sketch.value[view]];
+    for (const { mark, at } of back) {
+      const there = marks.filter(m => (m.where ?? '') === (mark.where ?? ''));
+      const n = there.some(m => m.n === mark.n)
+        ? there.reduce((max, m) => Math.max(max, m.n), 0) + 1
+        : mark.n;
+      marks.splice(Math.min(at, marks.length), 0, n === mark.n ? mark : { ...mark, n });
+    }
+    this.sketch.value = { ...this.sketch.value, [view]: marks };
+  }
+  private markStep(view: SketchView, back: boolean): MarkStep | null {
+    const key = `${view}:${this.markPlace(view)}`;
+    const steps = this.markSteps.value[key];
+    if (!steps) return null;
+    // Steps passed over stay: a mark a request has may come back to the sketch when the request ends.
+    const from = [...(back ? steps.done : steps.undone)];
+    const at = from.findLastIndex(step => this.markStepFits(view, step, back));
+    if (at < 0) return null;
+    const [step] = from.splice(at, 1) as [MarkStep];
+    const to = [...(back ? steps.undone : steps.done), step];
+    this.markSteps.value = {
+      ...this.markSteps.value,
+      [key]: back ? { done: from, undone: to } : { done: to, undone: from },
+    };
+    return step;
+  }
+  /** Take back the last change to the sketch here: a drawn mark goes, marks rubbed out come back. */
   undoMark(view: SketchView): boolean {
-    const last = [...this.marksHere(view)].reverse().find(m => !this.sentMarks.value[m.id]);
-    if (!last) return false;
-    this.removeMark(view, last.id);
+    const step = this.markStep(view, true);
+    if (!step) return false;
+    if (step.drew !== undefined) {
+      const at = this.sketch.value[view].findIndex(m => m.id === step.drew);
+      // Kept as it is now (a note's text), to draw it again.
+      step.rubbed = [{ mark: this.sketch.value[view][at]!, at }];
+      this.removeMark(view, step.drew);
+    } else this.putBack(view, step.rubbed!);
     return true;
   }
-  /** Rub out the marks here (all, or only those not sent yet). */
+  /** Do again the change to the sketch here that ⌘Z took back. */
+  redoMark(view: SketchView): boolean {
+    const step = this.markStep(view, false);
+    if (!step) return false;
+    const gone = new Set(step.rubbed!.map(r => r.mark.id));
+    if (step.drew !== undefined) this.putBack(view, step.rubbed!);
+    else
+      this.sketch.value = {
+        ...this.sketch.value,
+        [view]: this.sketch.value[view].filter(m => !gone.has(m.id)),
+      };
+    return true;
+  }
+  /** Whether ⌘Z (`back`) or ⇧⌘Z has a change to the sketch here to take back or do again. */
+  hasMarkStep(view: SketchView, back = true): boolean {
+    const steps = this.markSteps.value[`${view}:${this.markPlace(view)}`];
+    return (
+      !!steps && (back ? steps.done : steps.undone).some(s => this.markStepFits(view, s, back))
+    );
+  }
+  /** Rub out the marks here (all, or only those not sent yet); not a change ⌘Z takes back (see `rubOut`). */
   clearSketch(view: SketchView, onlyUnsent = false) {
     const here = new Set(
       this.marksHere(view)
@@ -845,11 +951,13 @@ export class KitSession {
     });
   }
 
-  /** Apply intents as one transaction (work's commit()). Returns the resolved ops, or the error. */
+  /** Apply intents as one transaction (work's commit()). Returns the resolved ops and the step's id, or the error. */
   commit(
     intents: Intent[],
     options: CommitOptions = {},
-  ): { ok: true; ops: ResolvedOp[]; created: string[] } | { ok: false; error: OpError } {
+  ):
+    | { ok: true; ops: ResolvedOp[]; created: string[]; step?: string }
+    | { ok: false; error: OpError } {
     const r = commitWork(this.history, this.doc.value, intents, catalog, options);
     if (!r.ok) return r;
     if (!r.tx) return { ok: true, ops: [], created: r.created };
@@ -857,7 +965,7 @@ export class KitSession {
     this.doc.value = r.doc;
     this.afterChange(r.ops.some(isStructural), r.ops);
     for (const listener of this.listeners) listener(r.tx, r.doc);
-    return { ok: true, ops: r.ops, created: r.created };
+    return { ok: true, ops: r.ops, created: r.created, step: r.tx.id };
   }
 
   /** Undo the last step; what someone else changed after it stays (and is said in a toast). */
@@ -875,6 +983,7 @@ export class KitSession {
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
     if (r.tx.replaced) this.loadEpoch.value++;
+    this.marksAgain(r.tx, true);
     if (r.kept.length)
       this.toast(
         'info',
@@ -890,6 +999,7 @@ export class KitSession {
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
       if (r.tx.replaced) this.loadEpoch.value++;
+      this.marksAgain(r.tx, false);
       for (const l of this.historyListeners) l('redo', r.tx);
     }
     return r?.tx ?? null;
@@ -915,6 +1025,28 @@ export class KitSession {
     });
     this.conversation.value = null;
     void this.readConversation(id);
+  }
+  /** Undoing (`back`) the step that laid the sketch under the plugin brings its marks back; redoing rubs them out again. */
+  private marksAgain(tx: Transaction, back: boolean) {
+    const marks = (tx.merged ?? [tx.id]).map(id => this.marksBack.get(id)).find(Boolean);
+    if (!marks) return;
+    const gone = new Set(marks.map(m => m.id));
+    const others = this.sketch.value.plugin.filter(m => !gone.has(m.id));
+    if (!back) {
+      this.sketch.value = { ...this.sketch.value, plugin: others };
+      return;
+    }
+    // A mark whose number one drawn since took gets the next number.
+    const returned: Mark[] = [];
+    for (const mark of marks) {
+      const there = [...others, ...returned];
+      returned.push(
+        there.some(m => m.n === mark.n)
+          ? { ...mark, n: there.reduce((max, m) => Math.max(max, m.n), 0) + 1 }
+          : mark,
+      );
+    }
+    this.sketch.value = { ...this.sketch.value, plugin: [...others, ...returned] };
   }
   onTransaction(listener: TransactionListener) {
     this.listeners.add(listener);
@@ -1207,12 +1339,13 @@ export class KitSession {
     this.input.value = kind;
     this.engine.setTestSignal(kind);
   }
-  noteOn(note: number, velocity = 100) {
-    this.engine.noteOn(note, velocity);
+  /** `source` names the MIDI input a note came from; see sound/midi-input.ts. */
+  noteOn(note: number, velocity = 100, source?: string) {
+    this.engine.noteOn(note, velocity, source);
     this.heldNotes.value = this.engine.heldNotes;
   }
-  noteOff(note: number) {
-    this.engine.noteOff(note);
+  noteOff(note: number, source?: string) {
+    this.engine.noteOff(note, source);
     this.heldNotes.value = this.engine.heldNotes;
   }
   /** Stop everything (⌘.): release notes and reset DSP state. */
@@ -1232,24 +1365,25 @@ export class KitSession {
       }
       try {
         const access = await nav.requestMIDIAccess();
-        const bind = () => {
-          for (const input of access.inputs.values())
-            input.onmidimessage = m => this.onMidi(m.data);
-        };
-        bind();
-        access.onstatechange = bind;
+        listenToMidi(access, {
+          noteOn: (note, velocity, source) => this.noteOn(note, velocity, source),
+          noteOff: (note, source) => this.noteOff(note, source),
+          release: source => {
+            this.engine.releaseSource(source);
+            this.heldNotes.value = this.engine.heldNotes;
+          },
+          allNotesOff: () => {
+            this.engine.allNotesOff();
+            this.heldNotes.value = this.engine.heldNotes;
+          },
+          allSoundOff: () => this.panic(),
+        });
         this.midiState.value = 'on';
       } catch {
         this.midiState.value = 'denied';
       }
     })();
     return this.midiAccess;
-  }
-  private onMidi(data: Uint8Array | null) {
-    const [status = 0, a = 0, b = 0] = data ?? [];
-    const type = status & 0xf0;
-    if (type === 0x90 && b > 0) this.noteOn(a, b);
-    else if (type === 0x80 || (type === 0x90 && b === 0)) this.noteOff(a);
   }
 
   // ---- Assets ---------------------------------------------------------------------
@@ -1301,8 +1435,18 @@ export class KitSession {
     } else this.fontFaces.delete(asset.id);
   }
 
-  /** Add a dropped file as an asset of the patch (one undo step); null when it is refused. */
-  async addAssetFile(file: Blob & { name?: string }): Promise<AssetMeta | null> {
+  /**
+   * Add a dropped file as an asset of the patch, in one undo step with what `then` does with it (its intents, under
+   * its label; `committed` is told that step's id as it is taken); null when it is refused.
+   */
+  async addAssetFile(
+    file: Blob & { name?: string },
+    then?: {
+      label: string;
+      intents: (asset: AssetMeta) => Intent[];
+      committed?: (step: string) => void;
+    },
+  ): Promise<AssetMeta | null> {
     let meta: AssetMeta;
     try {
       meta = await this.assets.add(file, path => !!this.doc.value.files[path]);
@@ -1310,15 +1454,51 @@ export class KitSession {
       this.toast('warn', error instanceof Error ? error.message : String(error));
       return null;
     }
-    if (!assetsOf(this.doc.value.files)[meta.id]) {
-      const r = this.commit([{ op: 'addAsset', asset: meta }], { label: `Add ${meta.name}` });
+    const intents: Intent[] = [
+      ...(assetsOf(this.doc.value.files)[meta.id]
+        ? []
+        : [{ op: 'addAsset' as const, asset: meta }]),
+      ...(then?.intents(meta) ?? []),
+    ];
+    if (intents.length) {
+      const r = this.commit(intents, { label: then?.label ?? `Add ${meta.name}` });
       if (!r.ok) {
         this.toast('warn', r.error.message);
         return null;
       }
+      if (r.step) then?.committed?.(r.step);
     }
     await this.syncAssets();
     return assetsOf(this.doc.value.files)[meta.id] ?? meta;
+  }
+  /**
+   * Lay the sketch on the plugin under it as a picture to build on (one undo step with adding the picture's file),
+   * and rub out the marks it was drawn from that were not sent: undoing the step brings them back. False when it is
+   * refused.
+   */
+  async laySketchUnder(png: Blob): Promise<boolean> {
+    const drawn = this.unsentMarks('plugin');
+    let laid = false;
+    await this.addAssetFile(new File([png], 'sketch.png', { type: 'image/png' }), {
+      label: 'Sketch under the plugin',
+      intents: asset => [
+        { op: 'setUnderlay', underlay: { asset: asset.id, opacity: 0.6, visible: true } },
+      ],
+      // With the step itself, so that nothing else done meanwhile (a request's edit) takes the marks.
+      committed: step => {
+        laid = true;
+        const ids = new Set(drawn.map(m => m.id));
+        const rubbed = this.sketch.value.plugin.filter(
+          m => ids.has(m.id) && !this.sentMarks.value[m.id],
+        );
+        this.sketch.value = {
+          ...this.sketch.value,
+          plugin: this.sketch.value.plugin.filter(m => !rubbed.includes(m)),
+        };
+        this.marksBack.set(step, rubbed);
+      },
+    });
+    return laid;
   }
 
   /**

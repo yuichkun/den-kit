@@ -21,6 +21,7 @@ import StartScreen from './StartScreen.vue';
 import PluginInspector from './plugin/PluginInspector.vue';
 import CanvasEditor from './plugin/CanvasEditor.vue';
 import Settings from './Settings.vue';
+import { composing } from './keys.ts';
 
 const props = defineProps<{
   session: KitSession;
@@ -206,6 +207,7 @@ function keys(e: KeyboardEvent) {
   if (
     field instanceof HTMLInputElement &&
     e.key === 'Escape' &&
+    !composing(e) &&
     field.closest('[data-testid=plugin-inspector], [data-testid=inspector]')
   ) {
     e.preventDefault();

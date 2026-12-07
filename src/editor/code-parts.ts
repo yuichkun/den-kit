@@ -10,7 +10,7 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import type { Allowed, Device, Host } from '../host/index.ts';
 import type { CodePartSource } from '../screen/code-frames.ts';
 import type { PodSession } from '../workspace/pod-session.ts';
-import { isContent, typeOfPath, type WorkFile } from '../work/files.ts';
+import { assetText, isContent, typeOfPath, type WorkFile } from '../work/files.ts';
 import { canonicalJson, hashString } from '../work/hash.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import { networkOrigin } from '../work/ui.ts';
@@ -139,6 +139,7 @@ export class CodeParts {
         const file = session.doc.value.files[path];
         return sandbox && isContent(file) && file.hash ? sandbox.fileUrl(work(), path) : null;
       },
+      fileText: path => assetText(session.doc.value.files, path),
     };
     watch(
       () => session.doc.value.id,
