@@ -1676,6 +1676,7 @@ function defaultStem(type: string): string {
     sampleAndHold: 'sh',
     curvedAdsr: 'adsr',
     musicalLfo: 'mlfo',
+    stepSequencer: 'seq',
   };
   return short[name] ?? name;
 }

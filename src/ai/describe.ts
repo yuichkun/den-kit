@@ -66,9 +66,13 @@ export function describePatch(
       .join(' ');
     const ins: string[] = [],
       knobs: string[] = [];
+    // A grid reads as one line per row: x for a step that is on, - for one that is off.
+    const grid = catalog.grid(node);
+    const steps = new Set(grid.flat());
     for (const port of catalog.inputs(node)) {
       const edge = edgesInto(doc, node.id, port.id)[0];
       if (edge) ins.push(`${port.id}←${edge.from.node}.${edge.from.port}`);
+      else if (steps.has(port.id)) continue;
       else if (Object.hasOwn(node.values, port.id) && !port.hidden) {
         const param = node.inside
           ? doc.parts[node.inside]?.params.find(p => p.node === node.id && p.port === port.id)
@@ -92,6 +96,10 @@ export function describePatch(
     if (config) bits.push(`[${config}]`);
     if (ins.length) bits.push(`in: ${ins.join(', ')}`);
     if (knobs.length) bits.push(`knobs: ${knobs.join(', ')}`);
+    if (grid.length)
+      bits.push(
+        `steps (${grid[0]![0]} … ${grid.at(-1)!.at(-1)}): ${grid.map(row => `${row[0]!.replace(/\d+$/, '')}=${row.map(id => (node.values[id] ? 'x' : '-')).join('')}`).join(' ')}`,
+      );
     if (outs.length) bits.push(`out: ${outs.join(', ')}`);
     if (node.panel) bits.push('(on panel)');
     if (def.kind === 'codebox') bits.push(`code: ${(node.code ?? '').split('\n').length} lines`);
