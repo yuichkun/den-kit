@@ -2,7 +2,8 @@
 // run as copies (×N badge, stacked box, thick cable, Σ where it is summed) and
 // it plays; spreading a knob draws a bar per copy, and moving the spread or
 // drawing the bars changes the sound without recompiling and undoes in one
-// step; a count too big to build is refused with a reason while the last
+// step; an emptied count or amount field leaves the value as it was; a count
+// too big to build is refused with a reason while the last
 // sound plays on; Splay and Copy number are in the palette.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -121,6 +122,39 @@ describe('copies (×N)', () => {
     assert.equal(await compiles(page), started, 'spreading plays live: no recompile');
     await page.keyboard.press('Control+KeyZ');
     assert.equal(await kit(page, k => k.doc.value.nodes.filter1.spread.resonance.kind), 'random');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('an emptied count or amount field leaves the value as it was; a typed number out of range shows what was set', async () => {
+    const { page, errors } = await fresh();
+    await select(page, 'osc1');
+    await page.click('[data-testid=stack-section] [data-count="8"]');
+    const count = page.locator('[data-testid=stack-count]');
+    const osc = () => kit(page, k => k.doc.value.nodes.osc1);
+    await count.fill('');
+    await count.press('Enter');
+    assert.equal((await osc()).count, 8, 'an empty count leaves ×8');
+    assert.equal(await count.inputValue(), '8');
+    await page.click('[data-testid=stack-section] [data-count="1"]');
+    await count.fill('-3');
+    await count.press('Enter');
+    assert.equal(await kit(page, k => k.doc.value.nodes.osc1.count ?? 1), 1);
+    assert.equal(await count.inputValue(), '1', 'the field shows the count it was held at');
+    await count.fill('2.6');
+    await count.press('Enter');
+    assert.equal((await osc()).count, 3);
+    assert.equal(await count.inputValue(), '3');
+
+    await page.click('[data-testid=stack-section] [data-count="4"]');
+    await page.selectOption('[data-spread-kind=frequency]', 'range');
+    const amount = page.locator('[data-spread=frequency] .amount input.num');
+    const before = (await osc()).spread.frequency.amount;
+    assert.ok(before > 0, `a range spread starts with an amount (${before})`);
+    await amount.fill('');
+    await amount.press('Enter');
+    assert.equal((await osc()).spread.frequency.amount, before, 'an empty amount leaves it');
+    assert.equal(await amount.inputValue(), String(before));
     assert.deepEqual(errors, []);
     await page.close();
   });

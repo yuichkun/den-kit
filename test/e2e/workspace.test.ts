@@ -352,6 +352,8 @@ describe('the start screen', () => {
     await page.waitForSelector('[data-testid=start-screen]');
     assert.equal(await page.$('[data-testid=start-overlay]'), null, 'one screen at a time');
     assert.equal(await active(page), 'input[start-describe]');
+    // On the first launch there is no patch of the person's to lose, so it does not say it replaces one.
+    assert.equal(await page.$('[data-testid=start-replaces]'), null);
     await page.keyboard.press('ArrowRight'); // from the text to the works
     await page.keyboard.press('ArrowRight'); // the second work
     await page.keyboard.press('Enter');
@@ -365,6 +367,11 @@ describe('the start screen', () => {
     const before = await kit(page, k => k.doc.value.revision);
     await page.keyboard.press('Control+Alt+KeyN');
     await page.waitForSelector('[data-testid=start-screen]');
+    // den-kit keeps one work: asked for again, it says starting replaces the patch.
+    assert.equal(
+      (await page.textContent('[data-testid=start-replaces]'))?.trim(),
+      'Starting replaces the current patch.',
+    );
     await page.keyboard.press('Escape');
     await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
     assert.equal(await kit(page, k => k.doc.value.revision), before);

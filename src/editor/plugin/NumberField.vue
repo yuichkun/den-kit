@@ -9,6 +9,8 @@ const props = defineProps<{
   step?: number;
   placeholder?: string;
   unit?: string;
+  /** The field's name, where no label in its row names it. */
+  label?: string;
 }>();
 const emit = defineEmits<{ (e: 'update', value: number | null): void }>();
 const shown = (v: number | undefined) =>
@@ -48,6 +50,7 @@ function key(e: KeyboardEvent) {
       :placeholder="placeholder"
       spellcheck="false"
       :data-committed="shown(value)"
+      :aria-label="label"
       @change="commit"
       @keydown.enter="commit"
       @keydown="key"

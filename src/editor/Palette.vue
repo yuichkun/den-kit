@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The search popup (Tab on the patch) for adding a block, a control or a part by name.
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, useId } from 'vue';
 import type { NodeDef } from '../work/catalog.ts';
 import { partUses } from '../work/parts.ts';
 import { useSession } from './context.ts';
@@ -88,13 +88,22 @@ const matches = computed<Entry[]>(() => {
     )
     .map(x => x.d);
 });
+const list = useId();
+const optionId = (i: number) => `${list}-${i}`;
 onMounted(() => nextTick(() => input.value?.focus()));
+/** The arrow keys move through the matches from the field; the list scrolls to keep the one picked in view. */
+const show = () =>
+  nextTick(() =>
+    document.getElementById(optionId(active.value))?.scrollIntoView({ block: 'nearest' }),
+  );
 function key(e: KeyboardEvent) {
   if (e.key === 'ArrowDown') {
     active.value = Math.min(matches.value.length - 1, active.value + 1);
+    void show();
     e.preventDefault();
   } else if (e.key === 'ArrowUp') {
     active.value = Math.max(0, active.value - 1);
+    void show();
     e.preventDefault();
   } else if (e.key === 'Enter' && matches.value[active.value])
     emit('pick', matches.value[active.value]!.type);
@@ -109,17 +118,25 @@ function key(e: KeyboardEvent) {
       v-model="query"
       type="text"
       placeholder="Add a block… (osc, filter, delay, knob)"
+      role="combobox"
+      aria-label="Add a block"
+      aria-autocomplete="list"
+      aria-expanded="true"
+      :aria-controls="list"
+      :aria-activedescendant="matches.length ? optionId(active) : undefined"
       data-testid="palette-search"
       @input="active = 0"
       @keydown="key"
     />
-    <ul>
+    <ul :id="list" role="listbox" aria-label="Matches">
       <!-- prettier-ignore -->
-      <li v-for="(d, i) in matches" :key="d.type" :class="{ active: i === active }" :data-type="d.type" @mouseenter="active = i" @click="emit('pick', d.type)">
+      <li v-for="(d, i) in matches" :id="optionId(i)" :key="d.type" role="option" :aria-selected="i === active" :class="{ active: i === active }" :data-type="d.type" @mouseenter="active = i" @click="emit('pick', d.type)">
         <b>{{ d.title }}</b> <span class="cat">{{ d.category === 'mine' ? 'my part' : d.category }}</span>
         <div class="muted">{{ d.summary }}</div>
       </li>
-      <li v-if="!matches.length" class="muted">No block matches “{{ query }}”.</li>
+      <li v-if="!matches.length" class="muted" role="option" aria-disabled="true">
+        No block matches “{{ query }}”.
+      </li>
     </ul>
   </div>
 </template>
