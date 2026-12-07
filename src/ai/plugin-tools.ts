@@ -8,7 +8,7 @@ import type { Transaction } from '../work/history.ts';
 import { OpError, applyIntents, type Intent } from '../work/ops.ts';
 import { FaceError, faceIntents, screenPartIntents } from '../screen/faces.ts';
 import type { PatchDocument, XY } from '../work/schema.ts';
-import { bundleHash, latest, type Library } from '../work/library.ts';
+import { bundleHash, latest, placedUnchanged, type Library } from '../work/library.ts';
 import { bundleIds } from '../work/part-ops.ts';
 import {
   CONTROL_KINDS,
@@ -515,7 +515,8 @@ export function expandOps(
       return;
     }
     if (op.op === 'placeMyPart') {
-      // A part from My parts comes in with ids fixed now (free here, and not named by the other edits), so it lands as tried.
+      // As the person places one: another use when the patch, as the edits before it leave it, has that version
+      // unchanged; else it comes in with ids fixed now (free there, and not named by the other edits), so it lands as tried.
       const entry = context.myParts?.parts[String(op.id ?? '')];
       if (!entry)
         throw new OpError(
@@ -528,17 +529,43 @@ export function expandOps(
               .join(', ') || 'none yet'
           } (kit_list_blocks lists them).`,
         );
+      let here = doc;
+      if (intents.length) {
+        try {
+          here = applyIntents(doc, intents, catalog).doc;
+        } catch {
+          /* the edit itself will say what is wrong */
+        }
+      }
+      const placed = placedUnchanged(here, entry);
+      if (placed) {
+        intents.push({
+          op: 'addNode',
+          node: {
+            type: 'kit.part',
+            part: placed.id,
+            ...(typeof op.node === 'string' ? { id: op.node } : {}),
+            ...(typeof op.inside === 'string' ? { inside: op.inside } : {}),
+            ...(op.pos && typeof op.pos === 'object' ? { pos: op.pos as XY } : {}),
+          },
+        });
+        origin.push(at);
+        return;
+      }
       const v = latest(entry);
+      // A placeMyPart's own id names the My part, not anything in the patch.
       const named = new Set(
         ops.flatMap(o => {
           const x = (o && typeof o === 'object' ? o : {}) as Record<string, unknown>;
           const n = x.node as Record<string, unknown> | undefined;
-          return [x.id, x.node, n && typeof n === 'object' ? n.id : undefined].filter(
-            (s): s is string => typeof s === 'string',
-          );
+          return [
+            x.op === 'placeMyPart' ? undefined : x.id,
+            x.node,
+            n && typeof n === 'object' ? n.id : undefined,
+          ].filter((s): s is string => typeof s === 'string');
         }),
       );
-      const ids = bundleIds(doc, v.bundle, {}, undefined, named);
+      const ids = bundleIds(here, v.bundle, {}, undefined, named);
       intents.push({
         op: 'importPart',
         bundle: v.bundle,

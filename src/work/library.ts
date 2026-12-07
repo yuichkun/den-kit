@@ -176,6 +176,18 @@ export function bundleHash(bundle: PartBundle): string {
   return hashString(canonicalJson(shape));
 }
 
+/** The part of `doc` that is `entry`'s newest version, unchanged: placing `entry` again adds a use of it. */
+export function placedUnchanged(doc: PatchDocument, entry: MyPart): PartDef | undefined {
+  const last = latest(entry);
+  const hash = bundleHash(last.bundle);
+  return Object.values(doc.parts).find(
+    p =>
+      p.from?.id === entry.id &&
+      p.from.version === last.version &&
+      bundleHash(extractBundle(doc, p.id)) === hash,
+  );
+}
+
 export interface SaveResult {
   library: Library;
   entry: MyPart;
