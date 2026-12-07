@@ -515,8 +515,17 @@ export function flatten(
       });
     return refs[k % w]!;
   };
-  /** The expanded outputs that carry what (ctx, ref) puts out: one per copy of its source (a thick cable has several), none when nothing does. */
-  const sourceOf = (ctx: Ctx, ref: PortRef, seen: ReadonlySet<string> = new Set()): PortRef[] => {
+  /**
+   * The expanded outputs that carry what (ctx, ref) puts out: one per copy of its source (a thick
+   * cable has several), none when nothing does. `all`: the input the cable ends at takes gates from
+   * copies when all of them are on, also where a part's input or output combines them on the way.
+   */
+  const sourceOf = (
+    ctx: Ctx,
+    ref: PortRef,
+    seen: ReadonlySet<string> = new Set(),
+    all = false,
+  ): PortRef[] => {
     const key = `${ctx.prefix}${ref.node}.${ref.port}`;
     if (seen.has(key)) {
       report({
@@ -538,10 +547,10 @@ export function flatten(
       const e = p && ctx.parent.into.get(`${ctx.instance.id}.${p.id}`);
       if (!e) return [];
       const parent = ctx.parent,
-        refs = sourceOf(parent, e.from, next);
+        refs = sourceOf(parent, e.from, next, all);
       return refs.length
         ? [
-            pick(refs, ctx.k, ctx.n, () => mixdown(parent, e.from, refs, e.id), {
+            pick(refs, ctx.k, ctx.n, () => mixdown(parent, e.from, refs, e.id, all), {
               ctx: parent,
               node: ctx.instance.id,
               port: p!.id,
@@ -556,10 +565,10 @@ export function flatten(
         const child = childOf(ctx, n, k);
         const o = child?.part!.outputs.find(q => q.id === ref.port);
         const e = o && child!.into.get(`${o.node}.in`);
-        const inner = e ? sourceOf(child!, e.from, next) : [];
+        const inner = e ? sourceOf(child!, e.from, next, all) : [];
         if (!inner.length) return [];
         // A thick cable into a part's output is summed there: a part's outputs are thin (the use's copies make them thick).
-        refs.push(inner.length === 1 ? inner[0]! : mixdown(child!, e!.from, inner, e!.id));
+        refs.push(inner.length === 1 ? inner[0]! : mixdown(child!, e!.from, inner, e!.id, all));
       }
       return refs;
     }
@@ -719,7 +728,8 @@ export function flatten(
       }
       return;
     }
-    const refs = sourceOf(ctx, e.from);
+    const all = catalog.input(target, e.to.port)?.merge === 'all';
+    const refs = sourceOf(ctx, e.from, new Set(), all);
     if (!refs.length) return;
     if (target.type === 'kit.splay' && e.to.port === 'in' && refs.length > 1) {
       // Splay takes every copy of a thick cable.
@@ -730,7 +740,6 @@ export function flatten(
       );
       return;
     }
-    const all = catalog.input(target, e.to.port)?.merge === 'all';
     for (let k = 0; k < m; k++)
       addEdge(
         tag(k),
