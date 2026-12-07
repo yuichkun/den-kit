@@ -972,7 +972,7 @@ textarea {
   margin: 8px 0 2px;
   font-size: 12px;
   color: var(--text-muted);
-  text-transform: uppercase;
+  text-transform: var(--case-control);
   letter-spacing: 0.06em;
 }
 .grid3 {
