@@ -86,7 +86,8 @@ const CASES: Array<[string, (id: string) => Intent, string, string?]> = [
   ],
   [
     'addElement of a kind',
-    id => ({ op: 'addElement', element: { kind: id, rect } }),
+    // Not a kind the type allows: the refusal is what is checked.
+    id => ({ op: 'addElement', element: { kind: id, rect } }) as unknown as Intent,
     'bad-value',
     'element kind must be one of',
   ],
