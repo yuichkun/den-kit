@@ -129,6 +129,8 @@ export interface StorageLike {
   removeItem(key: string): void;
   /** Read a key again, when another window may have changed it. */
   refresh?(key: string): Promise<void>;
+  /** Whether the last change to a key reached the storage, for a storage that writes later (a setItem that does not throw). */
+  kept?(key: string): Promise<boolean>;
 }
 
 export class KitSession {
@@ -303,12 +305,32 @@ export class KitSession {
         for (const i of read.report) this.toast('warn', i.message);
         return true;
       }
-      // Keep the broken record for recovery and tell the user.
-      this.storage?.setItem(`${AUTOSAVE_KEY}:broken:${Date.now()}`, raw);
-      this.toast(
-        'warn',
-        `Autosave could not be read (${read.error}); a copy was kept and a starter patch was loaded.`,
-      );
+      // Keep the broken record for recovery and tell the user. Nothing is saved over it until its copy is kept, and
+      // nothing ever is when the copy cannot be kept.
+      this.unreadHeld = true;
+      const copy = `${AUTOSAVE_KEY}:broken:${Date.now()}`;
+      let kept: Promise<boolean>;
+      try {
+        this.storage?.setItem(copy, raw);
+        kept = this.storage?.kept?.(copy) ?? Promise.resolve(true);
+      } catch {
+        kept = Promise.resolve(false);
+      }
+      void kept.then(ok => {
+        if (!ok) {
+          this.toast(
+            'error',
+            `Autosave could not be read (${read.error}), and den-kit could not keep a copy of it, so it saves nothing over it. Export this work to keep it.`,
+          );
+          return;
+        }
+        this.unreadHeld = false;
+        this.toast(
+          'warn',
+          `Autosave could not be read (${read.error}); a copy was kept and a starter patch was loaded.`,
+        );
+        this.scheduleSave();
+      });
     }
     this.replace({ ...starter(fallback, catalog), id: randomId('patch') }, 'Starter', false);
     return false;
@@ -1388,6 +1410,8 @@ export class KitSession {
   }
 
   // ---- Persistence --------------------------------------------------------------
+  /** The saved record could not be read when the work opened: it is not saved over while its copy is not kept. */
+  private unreadHeld = false;
   private scheduleSave() {
     if (!this.storage || this.refused.value) return;
     if (this.saveTimer) clearTimeout(this.saveTimer);
@@ -1400,6 +1424,7 @@ export class KitSession {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
+    if (this.unreadHeld) return;
     try {
       this.storage.setItem(AUTOSAVE_KEY, JSON.stringify(makeSaveRecord(this.doc.value)));
     } catch (error) {
