@@ -4,7 +4,8 @@
 // Nothing compiles here and nothing is saved: a value moved on the screen is the
 // player's own state (the sound follows it), never the work's record. The sound
 // starts when the person clicks, and comes back on any click or key after the
-// browser or device suspends it; the computer keys and MIDI play notes. The code
+// browser or device suspends it; the computer keys and MIDI play notes. The work's
+// assets the server does not send are named on the page, and the rest plays. The code
 // parts come from their own origin, named by ?parts=: never from the player's
 // origin, where they could reach the player.
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
@@ -31,6 +32,22 @@ import {
 
 const state = ref<'loading' | 'ready' | 'starting' | 'playing' | 'failed'>('loading');
 const message = ref('');
+/** The work's assets the server did not send: the rest of the work plays and shows without them. */
+const missing = ref<string[]>([]);
+const shown = computed(() => {
+  if (!missing.value.length || state.value === 'failed') return message.value;
+  const names =
+    missing.value.length === 1
+      ? missing.value[0]
+      : `${missing.value.slice(0, -1).join(', ')} and ${missing.value.at(-1)}`;
+  const it = missing.value.length === 1 ? 'it' : 'them';
+  return [
+    message.value,
+    `The server did not send ${names}, so the work plays without ${it}. Put the whole build folder on the server, then reload this page.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+});
 const doc = shallowRef<PatchDocument | null>(null);
 const generated = shallowRef<Generated | null>(null);
 const held = ref<number[]>([]);
@@ -81,6 +98,23 @@ async function buildFile(path: string): Promise<Response> {
   return r;
 }
 
+/** Ask the server for each of the work's assets, as its sound and screen will. */
+async function checkAssets(work: PatchDocument) {
+  const paths = Object.keys(assetsOf(work.files));
+  const sent = await Promise.all(
+    paths.map(path =>
+      fetch(path).then(
+        r => {
+          void r.body?.cancel();
+          return r.ok;
+        },
+        () => false,
+      ),
+    ),
+  );
+  missing.value = paths.filter((_, i) => !sent[i]);
+}
+
 onMounted(async () => {
   try {
     const manifest = readPlayableManifest(await (await buildFile(PLAYABLE_MANIFEST)).json());
@@ -90,6 +124,7 @@ onMounted(async () => {
     const [moduleSource, wasm] = await Promise.all([
       buildFile(PROCESSOR_MODULE).then(r => r.text()),
       buildFile(PROCESSOR_WASM).then(r => r.arrayBuffer()),
+      checkAssets(read.doc),
     ]);
     artifact = {
       hash: manifest.processor.hash,
@@ -272,7 +307,7 @@ onBeforeUnmount(() => {
     >
       {{ state === 'starting' ? 'Starting…' : 'Click to play' }}
     </button>
-    <p v-if="message" class="message" data-testid="player-message">{{ message }}</p>
+    <p v-if="shown" class="message" data-testid="player-message">{{ shown }}</p>
   </div>
 </template>
 

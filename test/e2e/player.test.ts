@@ -8,7 +8,8 @@
 // record's without the text files, which only the record keeps. The build plays
 // the whole sound, whatever the editor has soloed. The sound comes back after the
 // browser or device suspends it, and after the audio device closes; a build missing
-// one of its files says so instead of offering to play. Needs den-kit's player build
+// one of its files says so instead of offering to play, and a build missing some of
+// the work's assets names them and plays the rest. Needs den-kit's player build
 // (vp run build makes dist/player/).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -564,6 +565,80 @@ describe('the player page', () => {
       'This build cannot be played: the server did not send processor.wasm. Put the whole build folder on the server, then reload this page.',
     );
     assert.equal(await player.locator('[data-testid=player-start]').count(), 0);
+    await player.close();
+  });
+
+  it("names the work's assets the server did not send, and plays the rest", async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    // A short sound and a picture, in the work's files.
+    const wav = new Uint8Array(44 + 800);
+    const view = new DataView(wav.buffer);
+    const text = (at: number, s: string) =>
+      [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    text(0, 'RIFF');
+    view.setUint32(4, 36 + 800, true);
+    text(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, 8000, true);
+    view.setUint32(28, 16000, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    text(36, 'data');
+    view.setUint32(40, 800, true);
+    const exported = await page.evaluate(
+      async ([wav, logo]) => {
+        const k = (window as any).__kit;
+        const add = async (data: BlobPart, name: string, type: string) =>
+          (await k.addAssetFile(new File([data], name, { type })))?.id;
+        const ids = [
+          await add(new Uint8Array(wav as number[]), 'tone.wav', 'audio/wav'),
+          await add(logo as string, 'logo.svg', 'image/svg+xml'),
+        ];
+        return { ids, bytes: Array.from((await k.exportWork()) as Uint8Array) };
+      },
+      [Array.from(wav), LOGO] as const,
+    );
+    await page.close();
+    assert.deepEqual(exported.ids, ['assets/tone.wav', 'assets/logo.svg']);
+    const whole = new Map(
+      [...entriesOf(exported.bytes)]
+        .filter(([p]) => p.startsWith('build/'))
+        .map(([p, d]) => [p.slice('build/'.length), d] as const),
+    );
+    const ready = (player: Page) =>
+      player.waitForFunction(
+        () =>
+          document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'ready',
+        null,
+        { timeout: 30000 },
+      );
+    // Served whole: nothing to say.
+    const all = await h.browser.newPage();
+    await all.goto(`${await serve(whole, ISOLATED)}/index.html`);
+    await ready(all);
+    assert.equal(await all.locator('[data-testid=player-message]').count(), 0);
+    await all.close();
+    // Served without them: the page names them, and the rest plays.
+    const site = await serve(
+      new Map([...whole].filter(([p]) => p !== 'assets/tone.wav' && p !== 'assets/logo.svg')),
+      ISOLATED,
+    );
+    const player = await h.browser.newPage();
+    await player.goto(`${site}/index.html`);
+    await ready(player);
+    const said =
+      'The server did not send assets/logo.svg and assets/tone.wav, so the work plays without them. Put the whole build folder on the server, then reload this page.';
+    assert.equal(await player.textContent('[data-testid=player-message]'), said);
+    await player.click('[data-testid=player-start]');
+    await waitPlaying(player);
+    assert.equal(await player.textContent('[data-testid=player-message]'), said);
+    await player.keyboard.down('a');
+    await player.waitForTimeout(200);
+    assert.ok((await peak(player)) > 0.001, 'a note sounds');
+    await player.keyboard.up('a');
     await player.close();
   });
 });
