@@ -15,7 +15,7 @@ import type { Artifact } from '../sound/compile/protocol.ts';
 import type { AssetLoad } from '../sound/assets.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import { pluginSpec } from '../screen/build.ts';
-import { POD, type CodePartSource } from '../screen/code-frames.ts';
+import { POD, type CodePartReport, type CodePartSource } from '../screen/code-frames.ts';
 import { computerKeys } from '../screen/computer-keys.ts';
 import { applyIntents, type Intent } from '../work/ops.ts';
 import { parseDocument } from '../work/persistence.ts';
@@ -44,6 +44,33 @@ const engine = new AudioEngine({
 });
 const partsAt = ref<string | null>(null);
 const partsMessage = ref('');
+/** What the page says about the code parts' address, for the whole page: a part's own box may be too small to read it. */
+const partsNotice = ref('');
+/** How long a part's page may take to say hello before its address counts as wrong. */
+const PART_LOAD_MS = 10000;
+const partTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let partsHeard = false;
+/** A part's page started loading (it says hello when it has), or got further. */
+function partReport(element: string, patch: Partial<CodePartReport>) {
+  clearTimeout(partTimers.get(element));
+  partTimers.delete(element);
+  // Anything from the page but the start of its load: the page is there.
+  if (patch.state !== 'loading' || patch.at) {
+    partsHeard = true;
+    return;
+  }
+  const from = partsAt.value;
+  partTimers.set(
+    element,
+    setTimeout(() => {
+      // Some part's page loaded from this address: it is right, whatever holds this one back.
+      if (partsHeard || partsAt.value !== from || !from) return;
+      partsNotice.value = `The code parts did not load from ${from}. Check that the build's ${PARTS_FOLDER} folder is served there, then reload this page.`;
+      partsMessage.value = `did not load from ${from}. Check that the build's ${PARTS_FOLDER} folder is served there.`;
+      partsAt.value = null;
+    }, PART_LOAD_MS),
+  );
+}
 // The code parts' pages, from their own origin; this player never edits them.
 const parts: CodePartSource = {
   available: true,
@@ -52,7 +79,7 @@ const parts: CodePartSource = {
   message: partsMessage,
   reloads: ref(0),
   ensure: async () => undefined,
-  report: () => undefined,
+  report: partReport,
 };
 provide(POD, parts);
 
@@ -104,10 +131,13 @@ onMounted(async () => {
     doc.value = read.doc;
     generated.value = generate(read.doc, catalog);
     partsAt.value = partsAddress(new URLSearchParams(location.search).get('parts'));
-    if (!partsAt.value)
+    if (!partsAt.value) {
       partsMessage.value = manifest.parts
         ? `serve the build's ${PARTS_FOLDER} folder from another origin and open this page with ?parts= and its address.`
         : 'this build has no code parts.';
+      if (manifest.parts)
+        partsNotice.value = `To show the code parts, serve the build's ${PARTS_FOLDER} folder from another origin and open this page with ?parts= and its address.`;
+    }
     state.value = 'ready';
   } catch (error) {
     state.value = 'failed';
@@ -245,6 +275,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', resume, true);
   window.removeEventListener('keydown', resume, true);
   keys.stop();
+  for (const timer of partTimers.values()) clearTimeout(timer);
   midi?.inputs.forEach(input => (input.onmidimessage = null));
   void engine.dispose();
 });
@@ -252,6 +283,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="player" data-testid="player" :data-state="state">
+    <p v-if="partsNotice" class="notice" data-testid="player-parts-message">{{ partsNotice }}</p>
     <PluginWindow
       v-if="spec"
       class="window"
@@ -306,6 +338,21 @@ body,
   border-radius: 8px;
   border: 0;
   cursor: pointer;
+}
+.notice {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.75);
+  color: #fff;
+  font:
+    14px system-ui,
+    sans-serif;
+  text-align: center;
 }
 .message {
   position: absolute;
