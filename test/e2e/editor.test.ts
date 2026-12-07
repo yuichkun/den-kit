@@ -366,6 +366,35 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('a time knob and its inspector field turn on a log scale from 1 ms, like the plugin knobs', async () => {
+    const { page } = await fresh();
+    const attack = () => kit(page, k => k.doc.value.nodes.aenv1.values.attack);
+    await kit(page, k =>
+      k.commit([{ op: 'setValue', node: 'aenv1', port: 'attack', value: 0.01 }]),
+    );
+    // One wheel notch is 2% of the knob: from 1 ms to 5 s on a log scale, 10 ms becomes about 12 ms.
+    const knob = page.locator('.vue-flow__node[data-id="aenv1"] .grid-knob.big svg').first();
+    const box = (await knob.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -100);
+    const turned = await attack();
+    assert.ok(turned > 0.01 && turned < 0.013, `attack after a wheel notch: ${turned}`);
+    // Dragging the inspector field 10 px (240 px is the whole range) moves it by a step of the same kind.
+    await kit(page, k =>
+      k.commit([{ op: 'setValue', node: 'aenv1', port: 'attack', value: 0.01 }]),
+    );
+    await kit(page, k => k.select(['aenv1']));
+    const field = page.locator('[data-testid=inspector] .value-field[title^="attack:"]');
+    const at = (await field.boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width / 2 + 10, at.y + at.height / 2, { steps: 5 });
+    await page.mouse.up();
+    const dragged = await attack();
+    assert.ok(dragged > 0.01 && dragged < 0.02, `attack after a 10 px drag: ${dragged}`);
+    await page.close();
+  });
+
   it('a value typed in the inspector is set by Enter; Esc or an empty field leaves it as it was', async () => {
     const { page, errors } = await fresh();
     await kit(page, k => k.select(['fenv1']));
