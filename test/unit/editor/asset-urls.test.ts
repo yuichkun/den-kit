@@ -104,6 +104,55 @@ describe("the URLs of the work's pictures and fonts", () => {
     expect(reads).toEqual([meta!.hash]);
   });
 
+  it('a URL let go of while its contents were read is not shown once undo brings them back', async () => {
+    const contents = new Map<string, Uint8Array>();
+    /** Lets the read that is held go on; the next read is held while `holdNext` says so. */
+    let release = () => {};
+    let holdNext = false;
+    const k = new KitSession({
+      storage: null,
+      createWorker: () =>
+        ({
+          postMessage() {},
+          terminate() {},
+          onmessage: null,
+          onerror: null,
+          onmessageerror: null,
+        }) as never,
+      engine: { setParam() {}, setAssets() {}, unload() {}, running: false } as never,
+      assets: new AssetStore({
+        readContent: async hash => {
+          if (holdNext) {
+            holdNext = false;
+            await new Promise<void>(resolve => (release = resolve));
+          }
+          return contents.get(hash) ?? null;
+        },
+        writeContent: async (hash, bytes) => void contents.set(hash, bytes),
+      }),
+    });
+    k.restore('bass');
+    await k.addAssetFile(picture('red'));
+    const remove = () =>
+      expect(k.commit([{ op: 'removeAsset', id: 'assets/logo.svg' }]).ok).toBe(true);
+    remove();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    // Undo brings the file back, and its contents are read from the storage, slowly.
+    holdNext = true;
+    k.undo();
+    const slow = k.syncAssets();
+    // Removed again and brought back again while that read is on its way: this time they come at once.
+    remove();
+    k.undo();
+    await k.syncAssets();
+    expect(text(await shown(k, 'assets/logo.svg'))).toContain('red');
+    // The slow read ends: what the page shows still shows the file.
+    release();
+    await slow;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(text(await shown(k, 'assets/logo.svg'))).toContain('red');
+  });
+
   it("a font at a path that holds other contents is registered again, once, under the path's families", async () => {
     const k = session();
     const fonts = new Set<object>();

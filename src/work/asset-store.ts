@@ -82,6 +82,8 @@ export class AssetStore {
   private readonly storage: ContentStorage | null;
   private memory = new Map<string, Uint8Array>();
   private urls = new Map<string, Promise<string | null>>();
+  /** The object URLs made here that are not let go of: one let go of shows nothing. */
+  private readonly live = new Set<string>();
   /** The hashes the open work names (`use`); null until told, when memory keeps every content. */
   private inUse: Set<string> | null = null;
   /** Every hash kept, read or named by the open work this session: a start's sweep leaves them, as a record may not name them yet. */
@@ -116,7 +118,11 @@ export class AssetStore {
     for (const [hash, url] of this.urls)
       if (!inUse.has(hash)) {
         this.urls.delete(hash);
-        void url.then(made => made && URL.revokeObjectURL(made));
+        void url.then(made => {
+          if (!made) return;
+          this.live.delete(made);
+          URL.revokeObjectURL(made);
+        });
       }
   }
 
@@ -225,15 +231,26 @@ export class AssetStore {
     if (!hash) return null;
     let url = this.urls.get(hash);
     if (!url) {
-      url = this.bytes(hash).then(bytes =>
-        bytes ? URL.createObjectURL(new Blob([bytes as BlobPart], { type: meta.mime })) : null,
-      );
+      url = this.bytes(hash).then(bytes => {
+        // Let go of while the contents were read (the work stopped naming them): no URL for them.
+        if (!bytes || this.urls.get(hash) !== url) return null;
+        const made = URL.createObjectURL(new Blob([bytes as BlobPart], { type: meta.mime }));
+        this.live.add(made);
+        return made;
+      });
       this.urls.set(hash, url);
       // Contents that are not here yet may come later: they are looked for again then.
-      const forget = () => void this.urls.delete(hash);
+      const forget = () => {
+        if (this.urls.get(hash) === url) this.urls.delete(hash);
+      };
       url.then(made => made || forget(), forget);
     }
     return url;
+  }
+
+  /** Whether a URL `url` gave still shows its contents: one let go of, as the work stopped naming them, does not. */
+  shows(url: string): boolean {
+    return !url.startsWith('blob:') || this.live.has(url);
   }
 
   /** The asset as a data: URL (to carry it inside a My parts file). */

@@ -1446,6 +1446,10 @@ export class KitSession {
     stale.forEach((asset, i) => {
       if (!now[asset.id] || assetSource(now[asset.id]!) !== assetSource(asset)) return;
       const url = urls[i];
+      // A URL let go of meanwhile (the contents left the work and came back) is left to the call their return made,
+      // as is a path that call shows already.
+      if (url ? !this.assets.shows(url) : this.assetSources.get(asset.id) === assetSource(asset))
+        return;
       // Contents not here (yet) show nothing rather than what the path held before.
       if (!url) {
         delete next[asset.id];
