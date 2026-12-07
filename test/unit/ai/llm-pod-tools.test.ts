@@ -598,9 +598,7 @@ describe('reading a project file counts as reading it', () => {
       const refused = await run('b1');
       expect(refused.success).toBe(false);
       expect(refused.text).toContain(`file ${asset.id} was changed by the person`);
-      expect(refused.text).toContain(
-        'an asset counts as read once you read the work again (kit_get_plugin',
-      );
+      expect(refused.text).toContain('an asset counts as read once kit_get_plugin lists it');
       expect(assetsOf(session.doc.value.files)[asset.id]).toBeDefined();
       // kit_get_plugin lists the assets: after it, the command lands.
       expect((await t.call(o.id, 'g1', 'kit_get_plugin', {}, 4000)).success).toBe(true);

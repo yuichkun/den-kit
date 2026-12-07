@@ -37,7 +37,8 @@ const text = ref('');
 const input = ref<HTMLTextAreaElement | null>(null);
 const list = ref<HTMLElement | null>(null);
 const turns = computed(() => requests.history.value);
-const latestId = computed(() => turns.value.at(-1)?.id);
+// A line added to a running request is never the latest: the request it went into is.
+const latestId = computed(() => turns.value.findLast(o => o.status !== 'merged')?.id);
 const showEarlier = ref(false);
 // ---- attachments: the selection, minus what was left out for this request ----
 const session = useSession();
@@ -111,12 +112,15 @@ const SKETCH_REQUEST = 'Do what my sketch shows.';
 const preparing = ref(false);
 
 async function send(value: string) {
+  // The marks of the request being sent are taken once its sketch is drawn: until then Enter waits, and what is typed stays.
+  if (preparing.value) return;
   const request = value.trim();
   text.value = ''; // the request moves to the history; the prompt is ready for the next one
   resize();
   const sketched = sketchParts.value.length > 0;
   if (!request && !sketched) return;
   emit('request');
+  pinned = true; // a request sent ends the reading: its line shows
   let attached = attachments.value.length ? attachments.value.map(a => ({ ...a })) : undefined;
   leftOut.value = []; // left out of that request only
   const taken = sketched ? await sketchNow() : null;
@@ -151,7 +155,7 @@ async function sketchNow() {
   }
 }
 
-// Keep the newest line in view while it changes (unless the user scrolled up to read).
+// Keep the newest line in view while it changes (unless the person scrolled up to read, until they send a request).
 let pinned = true;
 function onScroll() {
   const el = list.value;
@@ -767,6 +771,7 @@ kbd {
 .ask {
   color: var(--text-primary);
   font-size: 16px;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .answer {

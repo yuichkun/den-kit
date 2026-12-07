@@ -10,6 +10,7 @@ import type { WidgetSpec } from './spec.ts';
 import PluginCanvas from './PluginCanvas.vue';
 import PluginCode from './PluginCode.vue';
 import { LEVEL, type Meters } from './meters.ts';
+import { wholeText } from '../work/text.ts';
 
 const props = defineProps<{
   element: UiElement;
@@ -21,6 +22,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   (e: 'set', id: string, values: Record<string, number | boolean>, gesture: string): void;
+  /** A canvas's error (null once it draws), with the line of its code when known. */
+  (e: 'canvasStatus', error: string | null, line?: number): void;
 }>();
 const meters = inject<Ref<Meters> | null>(LEVEL, null);
 const el = computed(() => props.element);
@@ -76,7 +79,7 @@ const lit = computed(() =>
 const ledColor = computed(() => (el.value.kind === 'led' ? cssColor(el.value.color) : ''));
 const svgSrc = computed(() =>
   el.value.kind === 'svg'
-    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(el.value.svg)}`
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(wholeText(el.value.svg))}`
     : '',
 );
 const stroke = computed(() =>
@@ -152,6 +155,7 @@ const stroke = computed(() =>
       :controls="controls"
       :play="play"
       @set="(id, values, gesture) => emit('set', id, values, gesture)"
+      @status="(error, line) => emit('canvasStatus', error, line)"
     />
     <PluginCode
       v-else-if="el.kind === 'code'"

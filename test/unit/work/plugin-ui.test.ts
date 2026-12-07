@@ -216,6 +216,18 @@ describe('the plugin screen: decorations', () => {
     ); // a picture is not a font
     expect(add({ kind: 'svg', svg: '<script>alert(1)</script>' }).code).toBe('bad-svg');
     expect(add({ kind: 'canvas', code: 'function draw() {}' }).code).toBe('bad-code');
+    expect(add({ kind: 'canvas', code: 'export const draw = () => {};' }).code).toBe('bad-code');
+    // The draw function exported under the default name is a default export too.
+    expect(
+      apply(doc, {
+        op: 'addElement',
+        element: {
+          kind: 'canvas',
+          code: 'function draw(ctx, f) {}\nexport { draw as default };',
+          rect: { x: 0, y: 0, w: 10, h: 10 },
+        } as never,
+      }).created,
+    ).toEqual(['canvas1']);
     expect(add({ kind: 'led', bind: 'ghost' }).code).toBe('unknown-node');
     expect(add({ kind: 'text', text: 'x', bind: '@level' }).code).toBe('bad-bind');
     expect(add({ kind: 'blob' })).toMatchObject({
@@ -406,6 +418,18 @@ describe('the plugin screen: stacking and groups', () => {
     doc = undoes(doc, { op: 'ungroup', id: 'pair' }).doc;
     expect(doc.ui.groups).toEqual({});
   });
+  it('grouping exactly the members of a group changes nothing, so a part face keeps its id; another id renames it', () => {
+    let doc = four();
+    doc = apply(doc, { op: 'group', ids: ['a', 'b'] }).doc;
+    expect(apply(doc, { op: 'group', ids: ['b', 'a'] }).ops).toEqual([]);
+    doc = apply(doc, { op: 'group', ids: ['k1', 'k2'], id: 'tone1Face' }).doc;
+    expect(apply(doc, { op: 'group', ids: ['k2', 'k1'] }).ops).toEqual([]);
+    expect(apply(doc, { op: 'group', ids: ['k1', 'k2'], id: 'tone1Face' }).ops).toEqual([]);
+    expect(apply(doc, { op: 'group', ids: ['k1', 'k2'], id: 'pair' }).doc.ui.groups).toEqual({
+      group1: ['a', 'b'],
+      pair: ['k1', 'k2'],
+    });
+  });
 });
 
 describe('the plugin screen: look, widget styles, size, assets, underlay', () => {
@@ -584,6 +608,25 @@ describe('the plugin screen: look, widget styles, size, assets, underlay', () =>
         'assets/wood.jpg'
       ],
     ).toBeUndefined();
+  });
+  it('a rename keeps from the name what a file name can keep, as adding a file does, and refuses a name with none of it', () => {
+    const doc = base();
+    const renamed = (name: string) =>
+      Object.keys(
+        assetsOf(apply(doc, { op: 'updateAsset', id: wood.id, set: { name } }).doc.files),
+      );
+    expect(renamed('1キック')).toEqual(['assets/1.jpg']);
+    expect(renamed('Oak オーク')).toEqual(['assets/Oak.jpg']);
+    expect(renamed('<b>oak</b>')).toEqual(['assets/b-oak--b.jpg']);
+    expect(renamed('../oak')).toEqual(['assets/oak.jpg']);
+    expect(renamed('x'.repeat(250))).toEqual([`assets/${'x'.repeat(80)}.jpg`]);
+    for (const name of ['オーク', '🌳', 'オーク.jpg', '.', '..']) {
+      const e = failure(() => apply(doc, { op: 'updateAsset', id: wood.id, set: { name } }));
+      expect(e.message, name).toBe(
+        `"${name.replace(/\.jpg$/, '')}" has no character a file name can keep.`,
+      );
+      expect(e.hint).toContain('ASCII letters, digits, spaces and _ . @ + -');
+    }
   });
   it("replaceAsset puts other contents in an asset's place: its path, type, source and licence stay, and it undoes", () => {
     const doc = base();

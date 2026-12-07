@@ -12,10 +12,12 @@ export interface PointerInput {
   /** Which pointer: each finger on a touch screen is its own. */
   pointer?: number;
 }
-/** One wheel notch: up (toward the user's screen top) is positive. */
+/** A wheel turn: up (toward the user's screen top) is positive. */
 export interface WheelInput {
   up: boolean;
   shift?: boolean;
+  /** How many notches the turn is worth (default 1); a trackpad sends small fractions of one. */
+  notches?: number;
 }
 /** A key, as KeyboardEvent.key names it. */
 export interface KeyInput {

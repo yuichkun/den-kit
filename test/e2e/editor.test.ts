@@ -16,6 +16,16 @@ after(async () => {
 // Run fn(window.__kit) in the page (serialized; no closures over test variables).
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
+/** Lets the browser draw a few frames, so it updates what is under a resting mouse. */
+const frames = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>(r => {
+        let n = 3;
+        const tick = () => (--n ? requestAnimationFrame(tick) : r());
+        requestAnimationFrame(tick);
+      }),
+  );
 // Order-independent document snapshot (undo restores content; record key order may differ).
 const snapshot = (page: Page) =>
   kit(page, k => {
@@ -88,6 +98,46 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('the search popup adds the top match after typing, even with the mouse resting over the list; moving the mouse still picks a row', async () => {
+    const { page, errors } = await fresh();
+    await page.locator('[data-testid=patch-view]').click({ position: { x: 20, y: 20 } });
+    await page.keyboard.press('Tab');
+    await page.waitForSelector('[data-testid=palette-search]');
+    const list = (await page.locator('.palette ul').boundingBox())!;
+    await page.mouse.move(list.x + list.width / 2, list.y + Math.min(list.height, 300) * 0.6);
+    const active = () => page.locator('.palette li.active').getAttribute('data-type');
+    const row = (i: number) => page.locator('.palette li[data-type]').nth(i);
+    for (const c of 'delay') {
+      await page.keyboard.type(c);
+      await frames(page);
+      assert.equal(
+        await active(),
+        await row(0).getAttribute('data-type'),
+        `after "${c}" the top row is chosen`,
+      );
+    }
+    const second = (await row(1).boundingBox())!;
+    await page.mouse.move(second.x + 10, second.y + second.height / 2);
+    assert.equal(await active(), await row(1).getAttribute('data-type'));
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('y');
+    await frames(page);
+    const top = await row(0).getAttribute('data-type');
+    assert.equal(await active(), top);
+    const types = () =>
+      kit(page, k => Object.values<any>(k.doc.value.nodes).map((n: any) => n.type));
+    const before = await types();
+    await page.keyboard.press('Enter');
+    const after = await types();
+    assert.equal(after.length, before.length + 1);
+    assert.equal(
+      after.filter((t: string) => t === top).length,
+      before.filter((t: string) => t === top).length + 1,
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('patches by dragging between ports; cycles are refused; replacing an input is one undo step', async () => {
     const { page } = await fresh();
     await kit(page, k =>
@@ -135,6 +185,62 @@ describe('patch editor', () => {
     );
     await page.keyboard.press('Control+z');
     assert.equal(await snapshot(page), before);
+    await page.close();
+  });
+
+  it('a cable lands only between an output and an input: output on output or input on input does nothing', async () => {
+    const { page } = await fresh();
+    await kit(page, k =>
+      k.commit([
+        { op: 'addNode', node: { id: 'lfo9', type: 'den.lfo', pos: { x: 0, y: 700 } } },
+        { op: 'addNode', node: { id: 'lfo8', type: 'den.lfo', pos: { x: 0, y: 860 } } },
+        { op: 'addNode', node: { id: 'gain9', type: 'kit.gain', pos: { x: 300, y: 700 } } },
+        { op: 'addNode', node: { id: 'gain8', type: 'kit.gain', pos: { x: 300, y: 860 } } },
+      ]),
+    );
+    await page.evaluate(`window.__kit.loadEpoch.value++`);
+    await page.waitForTimeout(500);
+    const toasts = () => page.locator('[data-testid=toast]').allInnerTexts();
+    const said = await toasts();
+    const before = await snapshot(page);
+    await dragBetween(
+      page,
+      await handle(page, 'lfo9', 'out', 'source'),
+      await handle(page, 'lfo8', 'out', 'source'),
+    );
+    await dragBetween(
+      page,
+      await handle(page, 'gain9', 'in', 'target'),
+      await handle(page, 'gain8', 'in', 'target'),
+    );
+    assert.equal(await snapshot(page), before);
+    assert.deepEqual(await toasts(), said);
+    // From an input to an output connects, as from the output to the input.
+    await dragBetween(
+      page,
+      await handle(page, 'gain9', 'in', 'target'),
+      await handle(page, 'lfo9', 'out', 'source'),
+    );
+    assert.ok(
+      await kit(page, k =>
+        Object.values<any>(k.doc.value.edges).some(
+          (e: any) =>
+            e.from.node === 'lfo9' &&
+            e.from.port === 'out' &&
+            e.to.node === 'gain9' &&
+            e.to.port === 'in',
+        ),
+      ),
+    );
+    // An input with a cable, dragged to another input: its cable stays where it was.
+    const plugged = await snapshot(page);
+    await dragBetween(
+      page,
+      await handle(page, 'gain9', 'in', 'target'),
+      await handle(page, 'gain8', 'in', 'target'),
+    );
+    assert.equal(await snapshot(page), plugged);
+    assert.deepEqual(await toasts(), said);
     await page.close();
   });
 
@@ -200,6 +306,49 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('Delete removes only what the view shows: a part made from a box keeps the cables inside it', async () => {
+    const { page } = await fresh();
+    const node = (id: string) => page.locator(`.vue-flow__node[data-id="${id}"]`);
+    const depth = (await node('fdepth1').boundingBox())!,
+      cut = (await node('cut1').boundingBox())!;
+    // A box from the empty canvas above Filter Depth over it and Cutoff Mod picks their cables too.
+    await dragBetween(
+      page,
+      { x: depth.x + 4, y: depth.y - 20 },
+      { x: cut.x + cut.width / 2, y: depth.y + depth.height / 2 },
+    );
+    assert.deepEqual((await kit(page, k => k.selection.value)).sort(), ['cut1', 'fdepth1']);
+    await page.keyboard.press('ControlOrMeta+KeyG');
+    const part: string = await kit(page, k => k.doc.value.nodes[k.selection.value[0]].part);
+    // A second use of the part, so that its definition stays when the first use goes.
+    await page.evaluate(
+      p =>
+        (window as any).__kit.commit([
+          { op: 'addNode', node: { type: 'kit.part', part: p, pos: { x: 0, y: 600 } } },
+        ]),
+      part,
+    );
+    const inside = () =>
+      kit(page, k =>
+        Object.values<any>(k.doc.value.edges)
+          .filter((e: any) => k.doc.value.nodes[e.from.node]?.inside)
+          .map((e: any) => `${e.from.node}.${e.from.port}->${e.to.node}.${e.to.port}`)
+          .sort(),
+      );
+    const cables = await inside();
+    assert.ok(cables.includes('fdepth1.out->cut1.octaves'), cables.join(', '));
+    await page.keyboard.press('Delete');
+    assert.equal(
+      await kit(
+        page,
+        k => Object.values<any>(k.doc.value.nodes).filter((n: any) => n.type === 'kit.part').length,
+      ),
+      1,
+    );
+    assert.deepEqual(await inside(), cables);
+    await page.close();
+  });
+
   it('draws each module where the work puts it, from the first frame; a dragged one lands on the grid', async () => {
     // Every place each module is drawn at, as the page shows it.
     const { page } = await openKit(h, {
@@ -258,6 +407,48 @@ describe('patch editor', () => {
     await page.keyboard.press('Shift+Digit1');
     await page.waitForTimeout(600);
     assert.equal(await view(), opened);
+    await page.close();
+  });
+
+  it('fits every module in view, also one far from the others, on Shift+1 and when the work opens', async () => {
+    const { page } = await fresh();
+    await kit(page, k =>
+      k.commit([{ op: 'addNode', node: { id: 'far9', type: 'den.lfo', pos: { x: 6000, y: 0 } } }]),
+    );
+    await page.waitForSelector('.vue-flow__node[data-id="far9"]');
+    const outside = () =>
+      page.evaluate(() => {
+        const view = document.querySelector('[data-testid=patch-view]')!.getBoundingClientRect();
+        return [...document.querySelectorAll<HTMLElement>('.vue-flow__node')]
+          .filter(n => {
+            const b = n.getBoundingClientRect();
+            return (
+              b.left < view.left ||
+              b.right > view.right ||
+              b.top < view.top ||
+              b.bottom > view.bottom
+            );
+          })
+          .map(n => n.dataset.id);
+      });
+    await page.keyboard.press('Shift+Digit1');
+    await page.waitForTimeout(600);
+    assert.deepEqual(await outside(), []);
+    // Zoomed in, the view zooms out again as far as the fit, and no further.
+    await page.keyboard.press('Shift+Digit0');
+    await page.waitForTimeout(400);
+    const pane = page.locator('[data-testid=patch-view]');
+    const box = (await pane.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.down('Control');
+    for (let i = 0; i < 40; i++) await page.mouse.wheel(0, 200);
+    await page.keyboard.up('Control');
+    await page.waitForTimeout(300);
+    assert.deepEqual(await outside(), []);
+    // The work opened again: its first view shows every module too.
+    await kit(page, k => k.loadEpoch.value++);
+    await page.waitForTimeout(800);
+    assert.deepEqual(await outside(), []);
     await page.close();
   });
 
@@ -347,6 +538,57 @@ describe('patch editor', () => {
     await inside.close();
   });
 
+  it('modules selected with a box keep their knobs and clicks, also when a later selection is made', async () => {
+    const { page } = await fresh();
+    const node = (id: string) => page.locator(`.vue-flow__node[data-id="${id}"]`);
+    const env = (await node('fenv1').boundingBox())!,
+      depth = (await node('fdepth1').boundingBox())!;
+    // A box from the empty canvas above Filter Env over it and Filter Depth.
+    await dragBetween(
+      page,
+      { x: env.x - 10, y: env.y - 20 },
+      { x: depth.x + depth.width / 2, y: env.y + env.height / 2 },
+    );
+    assert.deepEqual((await kit(page, k => k.selection.value)).sort(), ['fdepth1', 'fenv1']);
+    const pos = () => kit(page, k => [k.doc.value.nodes.fenv1.pos, k.doc.value.nodes.fdepth1.pos]);
+    const at = await pos();
+    const turn = async () => {
+      const knob = (await node('fenv1').locator('.grid-knob.big svg').first().boundingBox())!;
+      await dragBetween(
+        page,
+        { x: knob.x + knob.width / 2, y: knob.y + knob.height / 2 },
+        { x: knob.x + knob.width / 2, y: knob.y - 40 },
+      );
+    };
+    const attack0 = await kit(page, k => k.doc.value.nodes.fenv1.values.attack);
+    await turn();
+    assert.ok((await kit(page, k => k.doc.value.nodes.fenv1.values.attack)) > attack0);
+    assert.deepEqual(await pos(), at);
+    // ⌘-click takes one module out of the selection.
+    await node('fdepth1')
+      .locator('header')
+      .click({ modifiers: ['ControlOrMeta'] });
+    assert.deepEqual(await kit(page, k => k.selection.value), ['fenv1']);
+    // After a click on empty canvas, ⌘A selects every module, and their knobs still turn.
+    await page.mouse.click(env.x - 10, env.y - 20);
+    await page.keyboard.press('ControlOrMeta+KeyA');
+    const attack1 = await kit(page, k => k.doc.value.nodes.fenv1.values.attack);
+    await turn();
+    assert.ok((await kit(page, k => k.doc.value.nodes.fenv1.values.attack)) > attack1);
+    assert.deepEqual(await pos(), at);
+    // Dragging one of the selected modules by its title still moves them all.
+    const title = (await node('fenv1').locator('header').boundingBox())!;
+    await dragBetween(
+      page,
+      { x: title.x + 20, y: title.y + 8 },
+      { x: title.x + 20, y: title.y + 8 + 48 },
+    );
+    const [envAt, depthAt] = await pos();
+    assert.ok(envAt.y > at[0].y);
+    assert.equal(depthAt.y - at[1].y, envAt.y - at[0].y);
+    await page.close();
+  });
+
   it('turning a face knob changes the AudioParam value without recompiling, as one undo step', async () => {
     const { page } = await fresh();
     const started = await kit(page, k => k.compiler.stats.started);
@@ -404,6 +646,35 @@ describe('patch editor', () => {
     assert.equal(await kit(page, k => k.history.size), size1 + 2);
     await page.keyboard.press('Control+z');
     assert.deepEqual(await values(), [resTurned, values0[1]]);
+    await page.close();
+  });
+
+  it('a time knob and its inspector field turn on a log scale from 1 ms, like the plugin knobs', async () => {
+    const { page } = await fresh();
+    const attack = () => kit(page, k => k.doc.value.nodes.aenv1.values.attack);
+    await kit(page, k =>
+      k.commit([{ op: 'setValue', node: 'aenv1', port: 'attack', value: 0.01 }]),
+    );
+    // One wheel notch is 2% of the knob: from 1 ms to 5 s on a log scale, 10 ms becomes about 12 ms.
+    const knob = page.locator('.vue-flow__node[data-id="aenv1"] .grid-knob.big svg').first();
+    const box = (await knob.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -100);
+    const turned = await attack();
+    assert.ok(turned > 0.01 && turned < 0.013, `attack after a wheel notch: ${turned}`);
+    // Dragging the inspector field 10 px (240 px is the whole range) moves it by a step of the same kind.
+    await kit(page, k =>
+      k.commit([{ op: 'setValue', node: 'aenv1', port: 'attack', value: 0.01 }]),
+    );
+    await kit(page, k => k.select(['aenv1']));
+    const field = page.locator('[data-testid=inspector] .value-field[title^="attack:"]');
+    const at = (await field.boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width / 2 + 10, at.y + at.height / 2, { steps: 5 });
+    await page.mouse.up();
+    const dragged = await attack();
+    assert.ok(dragged > 0.01 && dragged < 0.02, `attack after a 10 px drag: ${dragged}`);
     await page.close();
   });
 
@@ -514,6 +785,101 @@ describe('patch editor', () => {
     assert.equal((await partOf(part)).name, 'Tone');
     assert.equal(await name.inputValue(), 'Tone');
     assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a name the work changes while it is typed is not saved over it; Esc leaves a description as it was; a number typed for a module is kept for it', async () => {
+    const { page, errors } = await fresh();
+    const label = page.locator('[data-testid=inspector] .row:has(label:text-is("Label")) input');
+    const labelOf = (id: string) =>
+      page.evaluate(id => (window as any).__kit.doc.value.nodes[id].label ?? null, id);
+    const select = (id: string) => page.locator(`.vue-flow__node[data-id="${id}"] header`).click();
+    const typeIn = async (field: typeof label, text: string) => {
+      await field.click();
+      await page.keyboard.press('ControlOrMeta+KeyA');
+      await page.keyboard.type(text);
+    };
+    const pane = page.locator('[data-testid=patch-view]');
+    const empty = { x: 500, y: 600 };
+    const named = (name: string) =>
+      page.evaluate(
+        name =>
+          (window as any).__kit.commit([{ op: 'setLabel', node: 'filter1', label: name }], {
+            author: { kind: 'ai-llm', take: 't1' },
+          }).ok,
+        name,
+      );
+    // The AI names the module while the person types a name: the field shows the AI's, and leaving it saves nothing over it.
+    for (const [leave, name] of [
+      ['Enter', 'AI one'],
+      ['Tab', 'AI two'],
+      ['a press on the patch', 'AI three'],
+    ] as const) {
+      await select('filter1');
+      await typeIn(label, 'Mine');
+      assert.equal(await named(name), true);
+      assert.equal(await label.inputValue(), name);
+      if (leave === 'a press on the patch') await pane.click({ position: empty });
+      else await page.keyboard.press(leave);
+      assert.equal(await labelOf('filter1'), name, leave);
+    }
+    // What is typed after that is saved as usual.
+    await select('filter1');
+    await typeIn(label, 'Mine');
+    assert.equal(await named('AI four'), true);
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    await page.keyboard.press('Enter');
+    assert.equal(await labelOf('filter1'), 'AI four!');
+    // A number typed in a setting's field and left by a press on the empty patch is saved for its module.
+    await select('voice1');
+    const held = page.locator('[data-testid=inspector] [data-config=heldCapacity]');
+    await typeIn(held, '24');
+    await pane.click({ position: empty });
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    assert.equal(await kit(page, k => k.doc.value.nodes.voice1.config.heldCapacity), 24);
+    // A part's description: Esc leaves it as it was.
+    await select('filter1');
+    await page.keyboard.press('ControlOrMeta+KeyG');
+    await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
+    const part: string = await kit(page, k => k.doc.value.nodes[k.selection.value[0]].part);
+    const describing = page.locator('[data-testid=part-doc]');
+    await typeIn(describing, 'A draft');
+    await page.keyboard.press('Escape');
+    assert.equal(await describing.inputValue(), '');
+    await pane.click({ position: empty });
+    assert.equal(
+      await page.evaluate(id => (window as any).__kit.doc.value.parts[id].doc ?? null, part),
+      null,
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it("the inspector shows each input's value with its unit once, and its → Plugin button inside the panel", async () => {
+    const { page } = await fresh();
+    await kit(page, k => k.select(['fenv1']));
+    const rows = page.locator('[data-testid=inspector] .row:has(.value-field)');
+    await rows.first().waitFor();
+    assert.deepEqual(
+      (await rows.allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()),
+      [
+        'attack 0.003 s → Plugin',
+        'decay 0.180 s → Plugin',
+        'sustain 0.200 → Plugin',
+        'release 0.120 s → Plugin',
+      ],
+    );
+    for (const id of ['fenv1', 'gain1', 'cut1']) {
+      await page.evaluate(m => (window as any).__kit.select([m]), id);
+      const outside = await page.evaluate(() => {
+        const panel = document.querySelector('[data-testid=inspector]')!.getBoundingClientRect();
+        return [...document.querySelectorAll('[data-testid=inspector] button[data-expose]')]
+          .filter(b => b.getBoundingClientRect().right > panel.right)
+          .map(b => (b as HTMLElement).dataset.expose);
+      });
+      assert.deepEqual(outside, [], id);
+    }
     await page.close();
   });
 

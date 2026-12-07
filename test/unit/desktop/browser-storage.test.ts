@@ -95,7 +95,8 @@ function database(full: () => boolean = () => false) {
           put: (value: unknown, key: string) =>
             request(r => {
               if (full()) {
-                r.error = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+                // As Chromium raises it: a QuotaExceededError with no message.
+                r.error = new DOMException('', 'QuotaExceededError');
                 r.onerror?.();
                 return false;
               }
@@ -122,7 +123,7 @@ function database(full: () => boolean = () => false) {
               return;
             }
             if (failed) {
-              tx.error = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+              tx.error = new DOMException('', 'QuotaExceededError');
               tx.onerror?.();
               tx.onabort?.();
             } else tx.oncomplete?.();
@@ -179,7 +180,10 @@ describe("the development host's storage", () => {
     const { factory } = database(() => full);
     const storage = browserStorage(records(), factory);
     const bytes = new Uint8Array([1, 2, 3]);
-    await expect(storage.writeContent('sha256-a', bytes)).rejects.toThrow(/quota/i);
+    // Said in words a person can act on, though the browser's error has none.
+    await expect(storage.writeContent('sha256-a', bytes)).rejects.toThrow(
+      'There is no space left to keep this file; free some space and try again.',
+    );
     expect(await browserStorage(records(), factory).readContent('sha256-a')).toBeNull();
     full = false;
     await storage.writeContent('sha256-a', bytes);
@@ -206,7 +210,9 @@ describe("the development host's storage", () => {
     let full = true;
     const { factory } = database(() => full);
     const storage = browserStorage(records(), factory);
-    await expect(storage.write('den-kit:editor:work', 'a')).rejects.toThrow(/quota/i);
+    await expect(storage.write('den-kit:editor:work', 'a')).rejects.toMatchObject({
+      name: 'QuotaExceededError',
+    });
     expect(await storage.read('den-kit:editor:work')).toBeNull();
     full = false;
     await storage.write('den-kit:editor:work', 'a');
