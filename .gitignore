@@ -6,6 +6,7 @@ release/
 .env.*
 !.env.example
 .codex-home/
+.web-ai/
 .logs/
 test-results/
 .DS_Store

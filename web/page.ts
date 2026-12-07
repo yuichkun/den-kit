@@ -1,16 +1,18 @@
 // The web host: den-kit as a page anyone opens in a browser, built into static
 // files (web.html) that a server sends with the headers web/server.ts sets. The
-// page holds no key and reaches no server of its own, so it provides what a
-// browser alone can: works in the browser's storage and pictures of its tab. It
-// has no AI, no workspace and no sandbox, so code parts do not show here.
+// page holds no key, so it provides what a browser alone can: works in the
+// browser's storage and pictures of its tab. It has an AI only for a person with
+// an access code, on a server that runs one (web/ai.ts). It has no workspace and
+// no sandbox, so code parts do not show here.
 import type { Host } from '../src/host/index.ts';
 import { startEditor } from '../src/editor/start.ts';
 import { browserStorage } from '../desktop/page/storage.ts';
 import { tabCapture } from '../dev/tab-capture.ts';
+import { webAI } from './ai.ts';
 
 const host: Host = {
   storage: browserStorage(),
-  ai: null,
+  ai: await webAI(),
   account: null,
   workspace: {
     kind: null,

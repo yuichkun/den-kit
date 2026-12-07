@@ -144,6 +144,28 @@ and `KIT_WEB_BIND` to where the server listens behind a proxy that ends TLS. Any
 static server works when it sends the compile worker's script with the header that
 `web/server.ts` sets; without it, patches with a codebox do not compile.
 
+### With the AI
+
+`vp run web:ai` serves the same build with an AI for the people who hold an access code. It
+runs the AI bridge and Codex on the server, so it needs a machine that stays up, and it reads
+the same `KIT_WEB_*` variables. Whoever runs it pays for the AI's use:
+
+1. Sign Codex in with an API key made for this server, with a spending limit set at the
+   provider: `printenv OPENAI_API_KEY | vp run codex:login -- --with-api-key`. The key stays in
+   Codex's own store (`.codex-home`, or `KIT_CODEX_HOME`). The server keeps the AI off while
+   Codex is signed in with ChatGPT, because that sign-in is one person's own.
+2. Make access codes: `KIT_WEB_ORIGIN=https://… vp run web:ai-codes -- 50` prints one link for
+   each person and writes the codes' hashes to the access file (`.web-ai/access.json`, or
+   `KIT_WEB_AI_ACCESS`). The links are shown only this once.
+3. Set the limits in the access file, and `"open": true`. The header of `web/ai-gate.ts`
+   explains each field.
+4. Run `vp run web:ai` behind a proxy that ends TLS and passes WebSockets on.
+
+The server reads the access file again within seconds of a change: delete a code's line to
+take that access away, set `"open": false` or a `"closes"` time to stop every request, and
+stop the server or revoke the key to end all use. `usage.json` beside the access file holds
+what each code has used.
+
 ## Storybook
 
 [Storybook](https://storybook.js.org/docs) shows the plugin's ready-made controls
@@ -216,7 +238,7 @@ integration and e2e tests need the build.
 Run suites separately with `vp run test:unit`, `vp run test:integration`, and
 `vp run test:e2e`. Unit tests (`test/unit`, a folder per module) cover a module's own
 logic, integration tests run modules together in Node (compiling blocks, the AI bridge,
-the pod, the desktop app's server, the web host's server), and e2e tests drive the editor in Chromium. Run one
+the pod, the desktop app's server, the web host's server and its AI), and e2e tests drive the editor in Chromium. Run one
 file with `vp test run <file>`, or `node --test <file>` for an e2e file. `vp run test:stories` runs the controls' stories
 ([Storybook](#storybook)). `vp run test:desktop` checks the works' sandbox in Electron
 (what a code part can reach, its frame, WebRTC, DNS prefetching and devices); CI

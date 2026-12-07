@@ -66,7 +66,8 @@ work imports none of these modules: a code part imports the kit, which includes 
 and any npm package; a codebox uses the unworklet core API and the asset API; a canvas's
 drawing code gets only the frame its worker passes in (`src/screen/canvas.worker.ts`). The desktop app (`desktop/`), the development
 host that `vp run dev` serves (`dev/`) and the web host (`web/`) implement `host`; the first two
-run the local AI bridge in `bridge/`, which connects den-kit's tools to the agent runtime.
+run the local AI bridge in `bridge/`, which connects den-kit's tools to the agent runtime, and
+the web host reaches the same bridge on a server.
 
 ## How a change moves
 
@@ -230,6 +231,10 @@ the sound to `screen`.
 
 The desktop app in `desktop/` is the host this repository ships; the [README](../README.md)
 says which systems it is released for. The web host in `web/` is static files for a browser: it
-provides Storage (the browser's own) and Screen capture (a shared tab), and nothing that needs a
-server of its own or a key, so it has no AI, no workspace and no sandbox. A host elsewhere, such as inside Suara Portal,
-implements the same interfaces.
+provides Storage (the browser's own) and Screen capture (a shared tab), and holds no key, so it
+has no workspace and no sandbox. It provides AI only where its server runs one
+(`web/ai-server.ts`): the bridge and the agent runtime run on that server, which holds the
+provider's key, and a gate in front of them lets in only people with an access code, limits what
+each code and all of them together may use, and can close at any time
+([principles 1 and 2](principles.md)). The tools still run in the page, so the server holds no
+work. A host elsewhere, such as inside Suara Portal, implements the same interfaces.
