@@ -27,7 +27,6 @@ import {
   FONT_TOKENS,
   LIMITS,
   TOKEN_DOC,
-  isFontAsset,
   isImageAsset,
   stackOrder,
   type ColorToken,
@@ -35,6 +34,7 @@ import {
   type Look,
   type TokenName,
   type UiElement,
+  type AssetMeta,
   assetsOf,
 } from '../work/ui.ts';
 import { PICTURE_DOC, SHOWCASE_ASSETS } from '../screen/showcase/assets.ts';
@@ -42,7 +42,7 @@ import { WORKS, findWork, lookIntents } from '../screen/showcase/index.ts';
 import { ControlError, controlFor, type ControlType } from '../screen/controls.ts';
 import { formatValue } from '../screen/format.ts';
 import { CANVAS_CURSORS } from '../screen/canvas-api.ts';
-import { partNames, textFiles } from '../work/files.ts';
+import { partNames, textFiles, typeOfPath, type ReadAs } from '../work/files.ts';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
 const rectText = (r: { x: number; y: number; w: number; h: number }) =>
@@ -173,7 +173,7 @@ export function describePlugin(
   const assets = Object.values(assetsOf(doc.files));
   lines.push(
     '',
-    `Assets in this patch: ${assets.length ? assets.map(a => `${a.id} (${isFontAsset(a) ? 'font' : 'picture'}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''})`).join('; ') : 'none'}. Bundled pictures can be used by id (kit_ui_reference "pictures").`,
+    `Assets in this patch: ${assets.length ? assets.map(a => `${a.id} (${assetKind(a)}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''})`).join('; ') : 'none'}. Bundled pictures can be used by id (kit_ui_reference "pictures").`,
   );
   const parts = partNames(doc.files);
   const sources = Object.keys(textFiles(doc.files));
@@ -199,6 +199,18 @@ function elementLine(el: UiElement): string {
     shown.code = `${clip(el.code.replace(/\s+/g, ' '), 160)} — whole code: kit_get_plugin {"canvas":"${el.id}"}${/\bpointer\s*\(/.test(el.code) ? '; it takes the mouse' : ''}`;
   if (el.kind === 'svg') shown.svg = clip(el.svg, 160);
   return JSON.stringify(shown);
+}
+
+const ASSET_KINDS: Record<ReadAs, string> = {
+  image: 'picture',
+  font: 'font',
+  audio: 'sound',
+  video: 'video',
+};
+/** What an asset is, in kit_get_plugin's words: what den-kit reads it as, or its media type. */
+function assetKind(a: AssetMeta): string {
+  const as = typeOfPath(a.id).as;
+  return as ? ASSET_KINDS[as] : `file, ${a.mime}`;
 }
 
 function widgetLine(doc: PatchDocument, catalog: Catalog, id: string): string {

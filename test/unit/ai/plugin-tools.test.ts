@@ -94,6 +94,30 @@ describe('kit_get_plugin', () => {
     expect(() => describePlugin(doc, catalog, { canvas: 'nope' })).toThrow(/Canvases: canvas1/);
   });
 
+  it('names each asset by what it is: picture, font, sound, video, or another file with its type', () => {
+    const h = (n: number) => `sha256-${String(n).repeat(64)}`;
+    const base = starter('bass', catalog);
+    const doc: PatchDocument = {
+      ...base,
+      files: {
+        ...base.files,
+        'assets/photo.png': { hash: h(1), bytes: 10, type: 'image/png', width: 4, height: 3 },
+        'assets/face.woff2': { hash: h(2), bytes: 10, type: 'font/woff2' },
+        'assets/loop.wav': { hash: h(3), bytes: 10, type: 'audio/wav' },
+        'assets/clip.mp4': { hash: h(4), bytes: 10, type: 'video/mp4' },
+        'assets/table.bin': { hash: h(5), bytes: 10, type: 'application/octet-stream' },
+        'assets/scene.glb': { hash: h(6), bytes: 10, type: 'model/gltf-binary' },
+      },
+    };
+    const text = describePlugin(doc, catalog);
+    expect(text).toContain('assets/photo.png (picture 4×3)');
+    expect(text).toContain('assets/face.woff2 (font)');
+    expect(text).toContain('assets/loop.wav (sound)');
+    expect(text).toContain('assets/clip.mp4 (video)');
+    expect(text).toContain('assets/table.bin (file, application/octet-stream)');
+    expect(text).toContain('assets/scene.glb (file, model/gltf-binary)');
+  });
+
   it('a plain patch: nothing on the plugin yet, theme tokens, controls kept off the plugin listed', () => {
     let doc = starter('bass', catalog);
     expect(describePlugin(doc, catalog)).toContain('(nothing yet)');
