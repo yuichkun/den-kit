@@ -6,7 +6,8 @@
 // its size and whether the plugin plays, and every frame the sound and the
 // controls' values; the part sends back the controls it moves (one drag, or one
 // burst of moves, is one ⌘Z step, as with a canvas), its errors and console lines
-// (the AI reads them), and a picture of itself when den-kit looks at the plugin. A
+// (the AI reads them), a picture of itself when den-kit looks at the plugin, and the keys
+// it did not use, of which den-kit takes only a few while the part has the focus (part-keys.ts). A
 // broken part shows its error in its box; the rest of the plugin keeps playing. The frame runs scripts
 // on its own origin and nothing more (no popups, forms or leaving the frame), and
 // may use only the devices the person allowed for this work. Messages count only
@@ -16,6 +17,7 @@ import { COLOR_TOKENS, FONT_TOKENS, tokenVar, type CodeElement } from '../work/u
 import { toUnit } from './format.ts';
 import { TAP } from './meters.ts';
 import { CODE_FRAMES, POD } from './code-frames.ts';
+import { partKey } from './part-keys.ts';
 import type { AssetUrl } from './css.ts';
 import type { WidgetSpec } from './spec.ts';
 
@@ -218,22 +220,13 @@ function onMessage(e: MessageEvent) {
       return;
     }
     case 'key': {
-      // A key pressed while the part has the focus, which it did not use: den-kit's shortcuts and keyboard get it.
+      // A key the person pressed in the part, which the part did not use: den-kit takes only the few src/screen/part-keys.ts lists.
       if (props.preview) return;
-      const init: KeyboardEventInit = {
-        key: String(m.key ?? ''),
-        code: String(m.code ?? ''),
-        metaKey: !!m.meta,
-        ctrlKey: !!m.ctrl,
-        shiftKey: !!m.shift,
-        altKey: !!m.alt,
-        repeat: !!m.repeat,
-        bubbles: true,
-        cancelable: true,
-      };
-      (box.value ?? window).dispatchEvent(
-        new KeyboardEvent(m.kind === 'keyup' ? 'keyup' : 'keydown', init),
-      );
+      const key = partKey(m, {
+        focused: document.hasFocus() && document.activeElement === frame.value,
+        active: navigator.userActivation?.isActive === true,
+      });
+      if (key) (box.value ?? window).dispatchEvent(new KeyboardEvent(key.type, key));
       return;
     }
     case 'asset': {

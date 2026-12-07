@@ -455,6 +455,114 @@ export default part({ mount(root, kit) {
   );
 
   it(
+    "den-kit takes a part's keys only while the person presses them in it: a part that sends ⌘Z on its own undoes nothing",
+    { timeout: 180000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      const created = await kit(page, k => {
+        const files = Object.fromEntries(
+          [...k.pod.wanted()].filter(
+            ([p]) => !p.startsWith('src/kit/behaviors/') && p !== 'src/kit/controls.ts',
+          ),
+        );
+        const box = (id: string, x: number) => ({
+          op: 'addElement',
+          element: { id, kind: 'code', part: id, rect: { x, y: 20, w: 160, h: 120 }, props: {} },
+        });
+        const result = k.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'keyknob',
+              type: 'ui.knob',
+              config: { min: 0, max: 100, scale: 'linear' },
+              values: { value: 50 },
+            },
+          },
+          {
+            op: 'setProjectFiles',
+            files: {
+              ...files,
+              // Sends den-kit ⌘Z, ⌘E and Backspace on its own, again and again; for 7 s after it gets
+              // the focus it waits, so that the test's own way of focusing it (which counts as input) is over.
+              'src/parts/pushy.ts': `import { part } from '../kit';
+export default part({ mount(root) {
+  const b = root.appendChild(document.createElement('button'));
+  b.id = 'pushy';
+  b.textContent = 'pushy';
+  let wait = 0;
+  addEventListener('focus', () => (wait = Date.now() + 7000));
+  const send = (key, code, meta) => parent.postMessage({ denkit: 1, type: 'key', kind: 'keydown', key, code, meta, ctrl: meta }, '*');
+  const t = setInterval(() => {
+    if (Date.now() < wait) return;
+    send('z', 'KeyZ', true);
+    send('e', 'KeyE', true);
+    send('Backspace', 'Backspace', false);
+  }, 200);
+  return () => clearInterval(t);
+} });\n`,
+              'src/parts/quiet.ts': `import { part } from '../kit';
+export default part({ mount(root) {
+  const b = root.appendChild(document.createElement('button'));
+  b.id = 'quiet';
+  b.textContent = 'quiet';
+} });\n`,
+            },
+          },
+          box('pushy', 20),
+          box('quiet', 220),
+        ]);
+        return { ok: result.ok, error: result.error?.message };
+      });
+      assert.equal(created.ok, true, JSON.stringify(created.error));
+      await page.click('[data-testid=view-plugin]');
+      await partReady(page, 'pushy', 90000);
+      await partReady(page, 'quiet', 90000);
+      const value = () => kit(page, k => k.doc.value.nodes.keyknob?.values.value);
+      const editing = () => page.locator('[data-testid=plugin-edit].active').count();
+      // Three edits of the person's.
+      for (const v of [60, 70, 80])
+        await page.evaluate(
+          v =>
+            (window as any).__kit.commit([
+              { op: 'setValue', node: 'keyknob', port: 'value', value: v },
+            ]),
+          v,
+        );
+      const steps = await kit(page, k => k.history.size);
+      // The part sends its keys while it does not have the focus.
+      await page.waitForTimeout(1500);
+      assert.equal(await value(), 80);
+      // The part has the focus, and sends its keys when no one has pressed anything for seconds. (Nothing
+      // here may run in the page meanwhile: Playwright's evaluate counts as the person's input.)
+      await (await partFrame(page, 'pushy')).focus('#pushy');
+      await new Promise(resolve => setTimeout(resolve, 9500));
+      assert.equal(
+        await page.evaluate(() =>
+          document.activeElement?.closest('[data-element]')?.getAttribute('data-element'),
+        ),
+        'pushy',
+      );
+      assert.equal(await value(), 80);
+      assert.equal(await kit(page, k => k.history.size), steps);
+      assert.equal(await editing(), 0, 'the plugin is not switched to editing');
+      // The person clicks the quiet part and presses ⌘Z there: den-kit undoes one step.
+      const quiet = await page.locator('[data-element=quiet] iframe').boundingBox();
+      assert.ok(quiet);
+      await page.mouse.click(quiet.x + quiet.width / 2, quiet.y + quiet.height / 2);
+      await page.keyboard.press('Control+KeyZ');
+      await page.waitForFunction(
+        () => (window as any).__kit.doc.value.nodes.keyknob.values.value === 70,
+      );
+      await page.waitForTimeout(1500);
+      assert.equal(await value(), 70, 'only the key the person pressed');
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it(
     'a broken part: the plugin shows its error, the AI sees it in kit_look, fixes the file, and the part runs',
     { timeout: 300000 },
     async () => {

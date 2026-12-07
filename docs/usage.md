@@ -115,7 +115,9 @@ you allow it: a work lists the addresses its code parts need, each with a reason
 AI can add to the list), and **Network and devices for code parts** in the Project tab
 allows them, and the microphone, camera and MIDI, for that work on this computer. What
 you allow is not saved in the work, so a work you receive asks again. A code part makes
-no sound until you click it. While the project tools are not running, the macOS app shows
+no sound until you click it. While a code part has the focus, only the computer keys that
+play notes, `⌘Z`, `⇧⌘Z`, `⌘Y` and `⌘.` reach den-kit; click outside the part for other
+shortcuts. While the project tools are not running, the macOS app shows
 code parts as den-kit last built them, when the work was exported or imported, if their
 files have not changed since.
 

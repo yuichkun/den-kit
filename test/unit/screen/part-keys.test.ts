@@ -1,0 +1,81 @@
+// The keys den-kit takes from a code part: only while the part has the focus, a key going down only
+// with a person's recent input, and only the keys for playing notes, undo and redo, and stopping notes.
+import { describe, expect, it } from 'vite-plus/test';
+import { partKey, type PartKeyMessage } from '../../../src/screen/part-keys.ts';
+
+const person = { focused: true, active: true };
+const down = (m: PartKeyMessage) => ({ kind: 'keydown', key: '', code: '', ...m });
+
+describe('the keys den-kit takes from a code part', () => {
+  it('takes the computer keys that play notes and move the octave', () => {
+    for (const [key, code] of [
+      ['a', 'KeyA'],
+      ['w', 'KeyW'],
+      [';', 'Semicolon'],
+      ['z', 'KeyZ'],
+      ['x', 'KeyX'],
+      ['A', 'KeyA'],
+    ])
+      expect(partKey(down({ key, code }), person)).toMatchObject({
+        type: 'keydown',
+        key,
+        code,
+        bubbles: true,
+      });
+    expect(partKey({ kind: 'keyup', key: 'a', code: 'KeyA' }, person)?.type).toBe('keyup');
+  });
+
+  it('takes undo, redo and the key that stops every note, with Cmd or Ctrl', () => {
+    const undo = partKey(down({ key: 'z', code: 'KeyZ', meta: true }), person);
+    expect(undo).toMatchObject({ type: 'keydown', code: 'KeyZ', metaKey: true, shiftKey: false });
+    expect(
+      partKey(down({ key: 'Z', code: 'KeyZ', meta: true, shift: true }), person),
+    ).toMatchObject({ shiftKey: true });
+    expect(partKey(down({ key: 'y', code: 'KeyY', ctrl: true }), person)).not.toBeNull();
+    expect(partKey(down({ key: '.', code: 'Period', meta: true }), person)).not.toBeNull();
+  });
+
+  it("ignores den-kit's other shortcuts and keys", () => {
+    for (const m of [
+      { key: 'e', code: 'KeyE', meta: true }, // Plugin edit
+      { key: 'e', code: 'KeyE', meta: true, alt: true },
+      { key: 'j', code: 'KeyJ', meta: true }, // the AI panel
+      { key: 'n', code: 'KeyN', meta: true, alt: true }, // New
+      { key: 'z', code: 'KeyZ', meta: true, alt: true },
+      { key: 'y', code: 'KeyY', ctrl: true, shift: true },
+      { key: 'Backspace', code: 'Backspace' }, // deletes the selection
+      { key: 'Delete', code: 'Delete' },
+      { key: 'Escape', code: 'Escape' },
+      { key: 'Enter', code: 'Enter' },
+      { key: 'Tab', code: 'Tab' },
+      { key: ' ', code: 'Space', shift: true },
+      { key: 'a', code: 'KeyA', meta: true }, // select all
+      { key: 'a', code: 'KeyA', alt: true },
+      { key: 'v', code: 'KeyV', ctrl: true },
+      { key: 'b', code: 'KeyB' },
+    ])
+      expect(partKey(down(m), person), JSON.stringify(m)).toBeNull();
+  });
+
+  it('ignores every key while the part does not have the focus', () => {
+    const away = { focused: false, active: true };
+    expect(partKey(down({ key: 'z', code: 'KeyZ', meta: true }), away)).toBeNull();
+    expect(partKey(down({ key: 'a', code: 'KeyA' }), away)).toBeNull();
+    expect(partKey({ kind: 'keyup', key: 'a', code: 'KeyA' }, away)).toBeNull();
+  });
+
+  it("ignores a key going down without a person's recent input, but lets a key come up", () => {
+    const idle = { focused: true, active: false };
+    expect(partKey(down({ key: 'z', code: 'KeyZ', meta: true }), idle)).toBeNull();
+    expect(partKey(down({ key: 'a', code: 'KeyA' }), idle)).toBeNull();
+    // A note held longer than the input counts as recent still ends.
+    expect(partKey({ kind: 'keyup', key: 'a', code: 'KeyA' }, idle)?.type).toBe('keyup');
+  });
+
+  it('takes only the fields it knows, of their own types', () => {
+    expect(
+      partKey(down({ key: 'z', code: 'KeyZ', meta: 'yes', ctrl: 1 } as PartKeyMessage), person),
+    ).toMatchObject({ metaKey: false, ctrlKey: false, type: 'keydown' }); // the octave key, not undo
+    expect(partKey(down({ key: { toString: () => 'a' }, code: 'KeyA' }), person)).toBeNull();
+  });
+});
