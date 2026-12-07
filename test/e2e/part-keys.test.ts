@@ -24,20 +24,24 @@ async function partFrame(page: Page, part: string, timeout = 60000): Promise<Fra
 // keys on, and that notes the keys and the blurs it gets.
 const PART = `import { CONTROLS, behaviors, part } from '../kit';
 export default part({ mount(root, kit) {
-  const seen = ((window as any).seen = { keys: [] as string[], blurs: 0 });
+  const seen = ((window as any).seen = { keys: [] as string[], blurs: 0, clicks: 0 });
   const pad = root.appendChild(document.createElement('div'));
   pad.id = 'pad';
   pad.tabIndex = 0;
-  Object.assign(pad.style, { position: 'absolute', inset: '0 0 66% 0' });
+  Object.assign(pad.style, { position: 'absolute', left: '0', top: '0', width: '240px', height: '48px' });
   const dial = root.appendChild(document.createElement('div'));
   dial.id = 'dial';
-  Object.assign(dial.style, { position: 'absolute', inset: '34% 0 34% 0' });
+  Object.assign(dial.style, { position: 'absolute', left: '0', top: '48px', width: '240px', height: '48px' });
+  const button = root.appendChild(document.createElement('button'));
+  button.id = 'button';
+  Object.assign(button.style, { position: 'absolute', left: '0', top: '96px', width: '240px', height: '48px', boxSizing: 'border-box' });
+  button.addEventListener('click', () => seen.clicks++);
   const knob = behaviors.createKnob(CONTROLS.k1);
   kit.bind(knob, 'k1');
   behaviors.listen(dial, knob);
   const field = root.appendChild(document.createElement('input'));
   field.id = 'field';
-  Object.assign(field.style, { position: 'absolute', inset: '66% 0 0 0' });
+  Object.assign(field.style, { position: 'absolute', left: '0', top: '144px', width: '240px', height: '48px', boxSizing: 'border-box' });
   pad.addEventListener('keydown', e => seen.keys.push((e.ctrlKey ? 'ctrl+' : '') + e.key));
   pad.addEventListener('blur', () => seen.blurs++);
   pad.addEventListener('pointerdown', () => {
@@ -104,6 +108,19 @@ describe('keys and code parts', () => {
         timeout: 90000,
       });
       const f = await partFrame(page, 'keys');
+      // Where an element of the part is on screen. The plugin is drawn scaled to fit, so the place comes from
+      // the frame's own box: the part's elements are four bands of a fifth of its height each, from the top.
+      const spot = async (id: 'pad' | 'dial' | 'button' | 'field') => {
+        const box = await page.locator('[data-element=keys1] iframe').boundingBox();
+        assert.ok(box);
+        const band = ['pad', 'dial', 'button', 'field'].indexOf(id);
+        return {
+          x: box.x,
+          y: box.y + (box.height * band) / 5,
+          width: box.width,
+          height: box.height / 5,
+        };
+      };
       const value = () => kit(page, k => k.doc.value.nodes.k1.values.value);
       const steps = () => kit(page, k => k.history.size);
       const focus = () =>
@@ -124,7 +141,7 @@ describe('keys and code parts', () => {
       const before = await steps();
 
       // The person presses the part; the part sends ⌘Z on its own for the next second and a half.
-      const pad = await f.locator('#pad').boundingBox();
+      const pad = await spot('pad');
       assert.ok(pad);
       await page.mouse.click(pad.x + pad.width / 2, pad.y + pad.height / 2);
       await page.waitForTimeout(2000);
@@ -152,7 +169,7 @@ describe('keys and code parts', () => {
 
       // A control of the part made with den-kit's behaviors takes the keys the person presses after pressing it
       // (rule 4: an arrow key moves 1% of the range).
-      const dial = await f.locator('#dial').boundingBox();
+      const dial = await spot('dial');
       assert.ok(dial);
       await page.mouse.click(dial.x + dial.width / 2, dial.y + dial.height / 2);
       await page.waitForTimeout(500);
@@ -163,7 +180,7 @@ describe('keys and code parts', () => {
       );
 
       // A text field in the part keeps the focus and the keys typed in it: den-kit sees none.
-      const field = await f.locator('#field').boundingBox();
+      const field = await spot('field');
       assert.ok(field);
       await page.mouse.click(field.x + field.width / 2, field.y + field.height / 2);
       await page.waitForTimeout(500);
@@ -173,6 +190,23 @@ describe('keys and code parts', () => {
       await page.waitForTimeout(500);
       assert.equal(await value(), 51);
       assert.equal(await steps(), before);
+
+      // A button of the part is pressed with Space after it is pressed with the mouse.
+      const button = await spot('button');
+      assert.ok(button);
+      await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+      await page.waitForTimeout(500);
+      assert.equal(await focus(), 'box');
+      await page.keyboard.press('Space');
+      await f.waitForFunction(() => (window as any).seen.clicks === 2);
+
+      // When the plugin is laid out, the part hears that what it held is let go.
+      await page.mouse.click(pad.x + pad.width / 2, pad.y + pad.height / 2);
+      await page.waitForTimeout(2000);
+      const blurs = await f.evaluate(() => (window as any).seen.blurs);
+      await page.keyboard.press('Control+e');
+      await f.waitForFunction(b => (window as any).seen.blurs === b + 1, blurs);
+      await page.keyboard.press('Control+e');
       assert.deepEqual(errors, []);
       await page.close();
     },

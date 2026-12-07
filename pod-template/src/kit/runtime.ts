@@ -147,9 +147,11 @@ window.addEventListener('message', (e: MessageEvent) => {
   if (e.source !== window.parent || (host !== '*' && e.origin !== host)) return;
   const m = e.data as { denkit?: number; type?: string } & Record<string, unknown>;
   if (!m || m.denkit !== 1) return;
-  if (m.type === 'key')
-    (kept ?? document.activeElement ?? document.body).dispatchEvent(
-      new KeyboardEvent(m.kind === 'keyup' ? 'keyup' : 'keydown', {
+  if (m.type === 'key') {
+    const target = kept ?? document.activeElement ?? document.body;
+    const up = m.kind === 'keyup';
+    const used = !target.dispatchEvent(
+      new KeyboardEvent(up ? 'keyup' : 'keydown', {
         key: String(m.key ?? ''),
         code: String(m.code ?? ''),
         metaKey: !!m.meta,
@@ -161,7 +163,18 @@ window.addEventListener('message', (e: MessageEvent) => {
         cancelable: true,
       }),
     );
-  else if (m.type === 'blur' && kept) {
+    // A button, link or checkbox is pressed with Enter (going down) or Space (coming up), as with a real key.
+    if (
+      !used &&
+      !m.repeat &&
+      target instanceof HTMLElement &&
+      target.matches(
+        'button, a[href], summary, input:is([type=button], [type=checkbox], [type=radio])',
+      ) &&
+      ((m.key === 'Enter' && !up) || (m.key === ' ' && up))
+    )
+      target.click();
+  } else if (m.type === 'blur' && kept) {
     lose(kept);
     kept = null;
   }

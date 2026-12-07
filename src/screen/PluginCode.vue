@@ -269,9 +269,23 @@ function picture(): Promise<string | null> {
   });
 }
 
+/** The keys a browser scrolls a page with. */
+const SCROLLS = new Set([
+  ' ',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'PageUp',
+  'PageDown',
+  'Home',
+  'End',
+]);
 /** A key the person pressed while the part's box has the focus: den-kit acts on it as on any key, and the part gets a copy. */
 function relayKey(e: KeyboardEvent) {
   if (!e.isTrusted || e.target !== box.value || !relays || props.preview || !props.play) return;
+  // The key is for the part: it does not also scroll den-kit's page.
+  if (SCROLLS.has(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) e.preventDefault();
   post({
     type: 'key',
     kind: e.type,
@@ -376,7 +390,11 @@ watch(
 );
 watch(
   () => props.play,
-  () => post({ type: 'mode', mode: mode() }),
+  play => {
+    post({ type: 'mode', mode: mode() });
+    // The part gets no more keys while it is laid out: what it holds down is let go.
+    if (!play && relays) post({ type: 'blur' });
+  },
 );
 watch(
   () => JSON.stringify(controls().ranges),
