@@ -5,6 +5,7 @@ import { computed, nextTick, onMounted, ref } from 'vue';
 import { INSERTABLES } from '../../screen/inserts.ts';
 import { isImageAsset, assetsOf } from '../../work/ui.ts';
 import { useSession } from '../context.ts';
+import { composing } from '../keys.ts';
 
 const emit = defineEmits<{ (e: 'pick', key: string, asset?: string): void; (e: 'close'): void }>();
 const session = useSession();
@@ -32,6 +33,7 @@ const rows = computed(() => {
     : all;
 });
 function key(e: KeyboardEvent) {
+  if (composing(e)) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
@@ -42,7 +44,7 @@ function key(e: KeyboardEvent) {
   } else if (e.key === 'ArrowUp') {
     e.preventDefault();
     current.value = Math.max(0, current.value - 1);
-  } else if (e.key === 'Enter' && !e.isComposing) {
+  } else if (e.key === 'Enter') {
     e.preventDefault();
     const r = rows.value[current.value];
     if (r) emit('pick', r.key, r.asset);
