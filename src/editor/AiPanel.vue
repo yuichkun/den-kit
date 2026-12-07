@@ -739,12 +739,6 @@ kbd {
   border-radius: var(--radius-panel);
   background: var(--app-chrome);
   border-left: 3px solid var(--line-subtle);
-  opacity: 0.8;
-}
-.turn.latest,
-.turn.live {
-  opacity: 1;
-  background: var(--app-chrome);
 }
 .turn.s-applied {
   border-left-color: var(--state-ok);

@@ -414,7 +414,14 @@ async function importPatch(e: Event) {
     <div v-show="!focusMode" class="toolbar">
       <div class="group">
         <span class="logo"><i v-for="k in 8" :key="k" /></span><b>den-kit</b
-        ><input v-model="name" class="name" type="text" data-testid="patch-name" @change="rename" />
+        ><input
+          v-model="name"
+          class="name"
+          type="text"
+          aria-label="Patch name"
+          data-testid="patch-name"
+          @change="rename"
+        />
       </div>
       <div class="patch-menu">
         <button data-testid="patch-menu" :class="{ open: menu }" @click="menu = !menu">
