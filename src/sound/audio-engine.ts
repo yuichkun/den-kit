@@ -27,7 +27,7 @@ export const PARAM_GLIDE_SECONDS = 0.015;
 
 export interface LoadInfo {
   values: Record<string, number>;
-  /** AudioParams that take a new value at once, where a value in between means nothing: gates, and pitch in steps. */
+  /** AudioParams the load sets at once, where a value in between means nothing: gates, and pitch in steps. */
   stepped?: readonly string[];
   voices: boolean;
   audioIn: boolean;
@@ -377,7 +377,8 @@ export class AudioEngine {
     this.incomingSent = null;
     this.loadingValues = null;
     // The node was made with the values the load began with; knobs may have moved since.
-    for (const [name, value] of Object.entries(info.values)) this.applyParam(live, name, value);
+    for (const [name, value] of Object.entries(info.values))
+      this.applyParam(live, name, value, !!info.stepped?.includes(name));
     // Send held notes once the new node has started, including keys pressed while it was loading.
     if (info.voices)
       for (const [note, velocities] of this.held)
@@ -468,18 +469,20 @@ export class AudioEngine {
     await old?.close().catch(() => {});
   }
 
-  setParam(name: string, value: number) {
+  /** A new value for an AudioParam: `stepped` (see LoadInfo) sets it at once, anything else glides to it. */
+  setParam(name: string, value: number, stepped = false) {
     this.retryAfterChange();
-    for (const live of [this.current, ...this.fading]) if (live) this.applyParam(live, name, value);
+    for (const live of [this.current, ...this.fading])
+      if (live) this.applyParam(live, name, value, stepped);
     if (this.current) this.current.info.values[name] = value;
     if (this.loadingValues) this.loadingValues[name] = value;
   }
-  private applyParam(live: Live, name: string, value: number) {
+  private applyParam(live: Live, name: string, value: number, stepped: boolean) {
     const param = live.node.params[name];
     if (!param) return;
     const v = Math.fround(Math.max(param.minValue, Math.min(param.maxValue, value)));
     const now = live.ctx.currentTime;
-    if (live.info.stepped?.includes(name)) {
+    if (stepped) {
       param.cancelScheduledValues(now);
       param.setValueAtTime(v, now);
       return;

@@ -208,8 +208,9 @@ function change(widget: string, values: Record<string, number | boolean>) {
   doc.value = applyIntents(doc.value, intents, catalog).doc;
   const g = generated.value;
   const next = currentValues(doc.value, catalog, g);
+  const stepped = steppedParams(g);
   for (const [name, value] of Object.entries(next))
-    if (g.values[name] !== value) engine.setParam(name, value);
+    if (g.values[name] !== value) engine.setParam(name, value, stepped.includes(name));
   generated.value = { ...g, values: next };
 }
 
