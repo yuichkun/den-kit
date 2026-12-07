@@ -389,14 +389,6 @@ export function generate(
   for (const id of codeboxIds) {
     const inlined = inlineCodebox(id, node(id).code ?? '');
     issues.push(...inlined.issues);
-    for (const path of [...inlined.assets.audio, ...inlined.assets.bytes])
-      if (!doc.files[path])
-        issues.push({
-          severity: 'warning',
-          code: 'missing-asset',
-          node: id,
-          message: `${id} reads "${path}", which is not in the work, so it reads nothing.`,
-        });
     inlined.assets.audio.forEach(p => boxAudio.add(p));
     inlined.assets.bytes.forEach(p => boxBytes.add(p));
     top.push(`// ${id}: codebox`);
