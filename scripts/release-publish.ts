@@ -1,5 +1,6 @@
-// Publishes the signed macOS packages and the Windows installer as a GitHub Release. Safe to re-run: a draft is completed, a published
-// release is only verified. Assets go to a draft first because published releases are immutable.
+// Publishes the signed macOS packages, and the Windows installer when the build made one, as a GitHub
+// Release. Safe to re-run: a draft is completed, a published release is only verified. Assets go to a
+// draft first because published releases are immutable.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -50,8 +51,6 @@ function main() {
   const files = releaseFiles(readdirSync(dir)).map(name => join(dir, name));
   if (!files.some(file => file.endsWith('latest-mac.yml')))
     throw new Error('latest-mac.yml is missing; updates would not find this release.');
-  if (!files.some(file => file.endsWith('-win-x64.exe')))
-    throw new Error('The Windows installer is missing.');
   const gh = (...args: string[]) =>
     execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
   // The release pull request's title and description become the release title and notes. They are read as data.
