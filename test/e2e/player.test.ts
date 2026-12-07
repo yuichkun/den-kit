@@ -20,6 +20,7 @@ import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './ha
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { parseDocument } from '../../src/work/persistence.ts';
+import { PLAYER_FOLDER } from '../../src/work/playable.ts';
 import { assetFontFamilies } from '../../src/work/ui.ts';
 import { readZip } from '../../src/work/zip.ts';
 
@@ -307,6 +308,70 @@ describe('the playable build', () => {
         0,
       );
       await same.close();
+      await page.close();
+    },
+  );
+
+  it(
+    "keeps the player's own files: a work's assets named like them stay the work's, and the build plays",
+    { timeout: 300000 },
+    async () => {
+      const manifest = JSON.parse(
+        readFileSync(join(kitRoot, 'dist/player/manifest.json'), 'utf8'),
+      ) as Record<string, { file: string; css?: string[] }>;
+      const entry = manifest['player.html']!;
+      const own = [entry.file, ...(entry.css ?? [])];
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      // An asset under each name of the player's script and style.
+      const names = own.map(path => path.slice(path.lastIndexOf('/') + 1));
+      const exported = await page.evaluate(async names => {
+        const k = (window as any).__kit;
+        const ids = [];
+        for (const name of names)
+          ids.push(
+            (
+              await k.addAssetFile(
+                new File(['document.documentElement.dataset.fromAsset = "1";'], name, {
+                  type: 'text/javascript',
+                }),
+              )
+            )?.id,
+          );
+        const bytes = Array.from((await k.exportWork()) as Uint8Array);
+        return { ids, bytes, toasts: k.toasts.value.map((t: { text: string }) => t.text) };
+      }, names);
+      assert.deepEqual(
+        exported.ids,
+        names.map(name => `assets/${name}`),
+      );
+      assert.deepEqual(exported.toasts, []);
+      const file = entriesOf(exported.bytes);
+      const build = new Map(
+        [...file]
+          .filter(([p]) => p.startsWith('build/'))
+          .map(([p, d]) => [p.slice('build/'.length), d] as const),
+      );
+      // The player's files are den-kit's, apart from every file of the work.
+      for (const path of own) {
+        const bytes = build.get(path);
+        assert.ok(
+          bytes && Buffer.from(bytes).equals(readFileSync(join(kitRoot, 'dist/player', path))),
+          `${path} is the player's own (${bytes?.length} bytes)`,
+        );
+        assert.ok(path.startsWith(PLAYER_FOLDER), `${path} is in the player's folder`);
+      }
+      for (const id of exported.ids) assert.ok(build.has(id), `${id} is in the build`);
+      const site = await serve(build, {});
+      const player = await h.browser.newPage();
+      await player.goto(`${site}/index.html`);
+      await player.waitForSelector('[data-testid=player]', { timeout: 30000 });
+      assert.equal(
+        await player.evaluate(() => document.documentElement.dataset.fromAsset),
+        undefined,
+      );
+      await player.close();
+      assert.deepEqual(errors, []);
       await page.close();
     },
   );

@@ -1,5 +1,5 @@
 // Building a plugin screen by hand, in the browser. Adding things from the
-// keyboard, editing text in place, aligning, grouping, stacking, undo; pictures
+// keyboard, editing text in place, aligning, grouping, stacking, copying, undo; pictures
 // dropped onto the plugin become assets and travel inside an export, and a
 // dropped sound becomes an asset for a Sampler; canvases
 // draw, and a broken or endless one is stopped without taking the page down; a
@@ -48,7 +48,7 @@ async function pluginEdit(page: Page) {
 }
 
 describe('building the plugin screen by hand', () => {
-  it('adds, edits, aligns, groups and stacks from the keyboard; every step undoes', async () => {
+  it('adds, edits, aligns, groups, stacks and copies from the keyboard; every step undoes', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await pluginEdit(page);
@@ -112,6 +112,20 @@ describe('building the plugin screen by hand', () => {
     assert.equal(await kit(page, k => k.doc.value.ui.order.at(-1)), 'shape2');
     await page.keyboard.press('Control+Shift+KeyG');
     assert.deepEqual(await kit(page, k => k.doc.value.ui.groups), {});
+    // ⌘C then ⌘V, and ⌘D, copy what is selected, each as one undo step; the copy becomes the selection.
+    await page.click('[data-shield=shape2]');
+    await page.keyboard.press('Control+KeyC');
+    await page.keyboard.press('Control+KeyV');
+    assert.equal((await els(page)).length, 4);
+    await page.keyboard.press('Control+KeyD');
+    list = await els(page);
+    assert.equal(list.length, 5);
+    const [copy, ...more] = await kit(page, k => k.selection.value);
+    assert.deepEqual([more, list.find(e => e.id === copy)?.kind], [[], 'shape']);
+    assert.ok(!['text1', 'shape1', 'shape2'].includes(copy), copy);
+    await page.keyboard.press('Control+KeyZ');
+    await page.keyboard.press('Control+KeyZ');
+    assert.equal((await els(page)).length, 3);
     // Delete removes decorations; undo brings them back with their text.
     await page.keyboard.press('Control+KeyA');
     await page.keyboard.press('Delete');
@@ -656,7 +670,9 @@ describe('building the plugin screen by hand', () => {
     );
     await page.keyboard.press('Control+KeyZ');
     assert.equal(await kit(page, k => k.doc.value.ui.look.tokens.accent), undefined);
-    // Start screen: a work, then Tab to the looks and pick another work's look.
+    // Start screen: a work, then Tab to the looks and pick another work's look. Keys only: the pointer
+    // rests off the works, which it would pick by hovering.
+    await page.mouse.move(0, 0);
     await page.keyboard.press('Control+Alt+KeyN');
     await page.waitForSelector('[data-testid=start-screen]');
     await page.keyboard.press('ArrowDown'); // to the works (the first is picked)
@@ -790,6 +806,75 @@ describe('building the plugin screen by hand', () => {
     );
     assert.equal(await button.getAttribute('value'), 'false');
     await page.keyboard.up(' ');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('Enter presses a focused button or switch and leaves the focus on it (rule 6); elsewhere it goes to the AI input', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'eb',
+            type: 'ui.button',
+            label: 'EB',
+            pos: { x: -300, y: 200 },
+            panel: { x: 200, y: 20, w: 90, h: 44 },
+          },
+        },
+        {
+          op: 'addNode',
+          node: {
+            id: 'et',
+            type: 'ui.toggle',
+            label: 'ET',
+            pos: { x: -300, y: 300 },
+            panel: { x: 200, y: 80, w: 90, h: 44 },
+          },
+        },
+      ]),
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    const value = (id: string): Promise<unknown> =>
+      page.evaluate(id => (window as any).__kit.doc.value.nodes[id].values.value, id);
+    const becomes = (id: string, v: boolean) =>
+      page.waitForFunction(
+        ([id, v]) => (window as any).__kit.doc.value.nodes[id].values.value === v,
+        [id, v] as const,
+        { timeout: 5000 },
+      );
+    const focused = () =>
+      page.evaluate(
+        () =>
+          (document.activeElement as HTMLElement | null)
+            ?.closest?.('[data-widget]')
+            ?.getAttribute('data-widget') ?? document.activeElement?.getAttribute('data-testid'),
+      );
+    // The button is on while Enter holds it, and lets go when Enter goes up.
+    await page.click('[data-widget=eb] dk-toggle');
+    await becomes('eb', false);
+    await page.keyboard.down('Enter');
+    await becomes('eb', true);
+    assert.equal(await focused(), 'eb');
+    await page.keyboard.up('Enter');
+    await becomes('eb', false);
+    // The switch changes with each Enter and keeps the focus, so Space still presses it.
+    await page.click('[data-widget=et] dk-toggle');
+    await becomes('et', true);
+    await page.keyboard.press('Enter');
+    await becomes('et', false);
+    assert.equal(await focused(), 'et');
+    await page.keyboard.press('Space');
+    await becomes('et', true);
+    assert.equal(await page.inputValue('[data-testid=ai-input]'), '');
+    // Enter with no control focused still goes to the AI input.
+    await page.locator('[data-widget=et] dk-toggle').blur();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.matches('[data-testid=ai-input]'));
+    assert.equal(await value('et'), true);
     assert.deepEqual(errors, []);
     await page.close();
   });
