@@ -106,6 +106,10 @@ export class History {
   entries(): readonly Transaction[] {
     return this.undoStack;
   }
+  /** The steps undone that redo brings back, the next one last. */
+  redoEntries(): readonly Transaction[] {
+    return this.redoStack;
+  }
 
   /** Record an applied transaction; `revision` is the work's revision after it. Empty transactions are ignored. */
   record(tx: Transaction, revision = tx.baseRevision + 1) {

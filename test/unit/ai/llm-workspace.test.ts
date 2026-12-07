@@ -303,6 +303,39 @@ describe('LlmWorkspace', () => {
     expect(ws.landed).toBe(0);
   });
 
+  it('kit_write_codebox renames a port given was, as the editor does, and names the cables a removed port drops', async () => {
+    const { ws, state, landed } = workspace();
+    expect((await ws.call('kit_apply_ops', { ops: BOX })).success).toBe(true);
+    const code = (input: string) =>
+      `import { defineSubgraph, type Node } from '@unworklet/core';\nexport default defineSubgraph(() => ({ tick(i: { ${input}: Node<'f32'> }) { return { out: i.${input} }; } }));`;
+    const renamed = await ws.call('kit_write_codebox', {
+      node: 'box1',
+      code: code('src'),
+      inputs: [{ id: 'src', type: 'signal', was: 'in' }],
+      outputs: [{ id: 'out', type: 'signal' }],
+    });
+    expect(renamed.success).toBe(true);
+    expect(renamed.text).not.toMatch(/Disconnected/);
+    expect(landed.at(-1)!.intents).toHaveLength(1); // one step: one ⌘Z
+    const into = () =>
+      Object.values(state.live.edges)
+        .filter(e => e.to.node === 'box1')
+        .map(e => `${e.from.node}.${e.from.port}->${e.to.port}`);
+    expect(into()).toEqual(['gain1.out->src']);
+
+    const replaced = await ws.call('kit_write_codebox', {
+      node: 'box1',
+      code: code('x'),
+      inputs: [{ id: 'x', type: 'signal' }],
+      outputs: [{ id: 'out', type: 'signal' }],
+    });
+    expect(replaced.success).toBe(true);
+    expect(replaced.text).toMatch(
+      /Disconnected \(their box1 port is gone\): gain1\.out → box1\.src\..*was/,
+    );
+    expect(into()).toEqual([]);
+  });
+
   it('kit_write_codebox needs an existing codebox', async () => {
     const { ws } = workspace();
     expect(
