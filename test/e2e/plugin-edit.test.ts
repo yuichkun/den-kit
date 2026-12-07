@@ -954,4 +954,60 @@ describe('building the plugin screen by hand', () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
+
+  it('in Edit mode a press anywhere on a control picks it up, a black key of a keyboard too; in Play the key plays', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'keys', type: 'ui.keyboard', panel: { x: 20, y: 20, w: 400, h: 120 } },
+        },
+      ]),
+    );
+    await pluginEdit(page);
+    // The middle of the first black key, as the page draws it.
+    const black = await page.evaluate(() => {
+      const keyboard = document.querySelector('[data-widget=keys] dk-keyboard')!;
+      const key = keyboard.shadowRoot!.querySelector<HTMLElement>('.b')!;
+      const r = key.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, note: Number(key.dataset.note) };
+    });
+    assert.equal(
+      await page.evaluate(
+        ({ x, y }) => (document.elementFromPoint(x, y) as HTMLElement | null)?.dataset.shield,
+        black,
+      ),
+      'keys',
+      'the edit layer is on top of the black key',
+    );
+    const before = await kit(page, k => k.doc.value.nodes.keys.panel.x);
+    await page.mouse.move(black.x, black.y);
+    await page.mouse.down();
+    assert.deepEqual(await kit(page, k => k.heldNotes.value), [], 'no note plays in Edit mode');
+    await page.mouse.move(black.x + 40, black.y + 10, { steps: 5 });
+    await page.mouse.up();
+    assert.deepEqual(await kit(page, k => k.selection.value), ['keys']);
+    assert.ok(
+      (await kit(page, k => k.doc.value.nodes.keys.panel.x)) > before,
+      'the keyboard moved',
+    );
+    // In Play mode the same black key plays its note.
+    await page.keyboard.press('Control+KeyE');
+    await page.waitForSelector('[data-testid=plugin-edit]:not(.active)');
+    const moved = await page.evaluate(() => {
+      const key = document
+        .querySelector('[data-widget=keys] dk-keyboard')!
+        .shadowRoot!.querySelector<HTMLElement>('.b')!;
+      const r = key.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    await page.mouse.move(moved.x, moved.y);
+    await page.mouse.down();
+    await page.waitForFunction(n => (window as any).__kit.heldNotes.value.includes(n), black.note);
+    await page.mouse.up();
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 });
