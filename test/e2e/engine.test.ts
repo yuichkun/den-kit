@@ -13,6 +13,7 @@ import {
   outputPeak,
   recordOutput,
   reloadKit,
+  savedRecord,
   startAudio,
   startHarness,
   waitCompiled,
@@ -1052,15 +1053,7 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
       k.saveNow();
     });
     // The host keeps the record (here: the page's own storage), written through after each change.
-    const kept = await page.waitForFunction(
-      () => {
-        const r = localStorage.getItem('den-kit:editor:work');
-        return r && r.includes('Persist me') ? r : null;
-      },
-      null,
-      { timeout: 10000 },
-    );
-    const written = (await kept.jsonValue()) as string;
+    const written = await savedRecord(page, 'den-kit:editor:work', 'Persist me');
     await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
     await reloadKit(page);
     await page.waitForFunction(
@@ -1096,11 +1089,9 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
     );
     assert.equal(await kit(second, k => k.doc.value.name), 'Bass');
     // The broken record is kept next to the record, written through to the host.
-    await second.waitForFunction(
-      () => Object.keys(localStorage).some(key => key.startsWith('den-kit:editor:work:broken:')),
-      null,
-      { timeout: 10000 },
-    );
+    const brokenKeys = () => kit(second, k => k.host.storage.keys('den-kit:editor:work:broken:'));
+    for (const start = Date.now(); !(await brokenKeys()).length; await second.waitForTimeout(100))
+      assert.ok(Date.now() - start < 10000, 'the broken record is kept');
     await context.close();
   });
 

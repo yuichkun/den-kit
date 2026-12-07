@@ -16,6 +16,7 @@ import {
   outputPeak,
   recordOutput,
   reloadKit,
+  savedRecord,
   startHarness,
   waitCompiled,
   type Harness,
@@ -124,11 +125,7 @@ async function emptyPatch(page: Page) {
 /** Opens the page again with the work as it is now. */
 async function reopenWith(page: Page, name: string) {
   await kit(page, k => k.saveNow());
-  await page.waitForFunction(
-    name => localStorage.getItem('den-kit:editor:work')?.includes(name),
-    name,
-    { timeout: 10000 },
-  );
+  await savedRecord(page, 'den-kit:editor:work', name);
   await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
   await reloadKit(page);
   await page.waitForFunction(() => (window as unknown as K).__kit !== undefined, null, {
