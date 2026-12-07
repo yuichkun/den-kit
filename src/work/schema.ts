@@ -252,6 +252,11 @@ export function edgesOf(doc: PatchDocument, node: NodeId): PatchEdge[] {
   return Object.values(doc.edges).filter(e => e.from.node === node || e.to.node === node);
 }
 
+/** The entry a record holds for `key` itself, never one every object has (such as `constructor`). */
+export function own<T>(record: Readonly<Record<string, T>>, key: unknown): T | undefined {
+  return typeof key === 'string' && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
 /** Deep clone of plain JSON data. JSON (not structuredClone) so UI proxies (Vue reactive objects) clone too. */
 export function clone<T>(value: T): T {
   return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);

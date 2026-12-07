@@ -6,6 +6,7 @@
 import { computed } from 'vue';
 import type { PortDef } from '../work/catalog.ts';
 import { formatCpu } from '../work/cost.ts';
+import { partView } from '../work/parts.ts';
 import {
   MAX_COUNT,
   SPREAD_KINDS,
@@ -72,7 +73,11 @@ function typeCount(e: Event) {
 const spreadOf = (p: PortDef) => props.node.spread?.[p.id];
 /** The node as the patch has it right after a commit (the prop catches up on the next render). */
 const latest = () => session.doc.value.nodes[props.node.id] ?? props.node;
-const base = (p: PortDef) => Number(props.node.values[p.id] ?? p.default ?? 0);
+/** The node as the patch view shows it: inside a part, a knob that is one of its parameters has the value of the use we came through, which is what plays. */
+const shown = computed(
+  () => partView(session.doc.value, session.partPath.value).nodes[props.node.id] ?? props.node,
+);
+const base = (p: PortDef) => Number(shown.value.values[p.id] ?? p.default ?? 0);
 function setSpread(p: PortDef, spread: Spread | null, gesture?: string) {
   commit([{ op: 'setSpread', node: props.node.id, port: p.id, spread }], {
     gesture,

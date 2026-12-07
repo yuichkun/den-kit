@@ -1,9 +1,11 @@
 // Main-thread side of compilation. One compile in flight; newer requests replace
 // the queued one (latest wins), so a burst of edits compiles at most twice and a
 // stale artifact can never overwrite a newer patch. A hung worker (e.g. a
-// codebox infinite loop at build time) is terminated and replaced.
+// codebox infinite loop at build time) is terminated and replaced. Problems are
+// reported on the patch as drawn, not on the expanded ids the compiler sees.
 import type { Generated } from '../codegen.ts';
 import type { Issue } from '../../work/issues.ts';
+import { mapIssue } from '../../work/parts.ts';
 import type { Artifact, CompileRequest, CompileResponse } from './protocol.ts';
 
 export interface WorkerLike {
@@ -177,7 +179,13 @@ export class CompileClient {
       job.resolve(data.result);
     } else {
       this.stats.failed++;
-      job.reject(new CompileFailure(data.error.message, data.error.issues ?? [], 'error'));
+      job.reject(
+        new CompileFailure(
+          data.error.message,
+          onDrawnPatch(data.error.issues ?? [], job.generated),
+          'error',
+        ),
+      );
     }
     this.pump();
   }
@@ -192,12 +200,15 @@ export class CompileClient {
     job.reject(
       new CompileFailure(
         `Compilation timed out after ${Math.round(this.options.timeoutMs / 1000)} s.${codebox.length ? ' Check codebox code for endless loops at build time.' : ''}`,
-        codebox.map(node => ({
-          severity: 'warning' as const,
-          code: 'compile-timeout',
-          node,
-          message: 'Compilation timed out; this codebox may loop forever while building.',
-        })),
+        onDrawnPatch(
+          codebox.map(node => ({
+            severity: 'warning' as const,
+            code: 'compile-timeout',
+            node,
+            message: 'Compilation timed out; this codebox may loop forever while building.',
+          })),
+          job.generated,
+        ),
         'timeout',
       ),
     );
@@ -263,4 +274,30 @@ export function compileInputs(
       outputs: generated.boxes[node]?.outputs ?? [],
     })),
   };
+}
+
+/**
+ * Problems the compiler found on the expanded patch (copies and the insides of parts
+ * have their own ids there), on the patch as drawn: `node` is what the main patch
+ * shows and `path` goes inside. A problem in code that several codeboxes share is
+ * given to each of them, and copies of one module (×N) get it once.
+ */
+export function onDrawnPatch(
+  issues: readonly Issue[],
+  generated: Pick<Generated, 'origin' | 'boxes'>,
+): Issue[] {
+  const flat = { expanded: Object.keys(generated.origin).length > 0, origin: generated.origin };
+  const seen = new Set<string>();
+  const out: Issue[] = [];
+  for (const issue of issues) {
+    const copies = (issue.node && generated.boxes[issue.node]?.copies) || [issue.node];
+    for (const node of copies) {
+      const mapped = mapIssue(node === undefined ? issue : { ...issue, node }, flat);
+      const key = JSON.stringify(mapped);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(mapped);
+    }
+  }
+  return out;
 }

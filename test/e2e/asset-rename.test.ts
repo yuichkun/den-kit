@@ -1,6 +1,8 @@
 // Renaming an asset in the browser: the Name field edits the name without its
 // extension, so a sound stays a sound a Sampler can play, and a name with
-// another kind's extension is refused with a toast.
+// another kind's extension is refused with a toast. A name keeps what a file
+// name can keep, as when the file is added; one with none of it is refused,
+// and the toast says what a name may hold.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -99,5 +101,28 @@ describe('renaming an asset', () => {
     const select = page.locator('[data-testid=inspector] select').first();
     assert.equal(await select.inputValue(), 'assets/kick.wav');
     assert.deepEqual(await select.locator('option').allTextContents(), ['—', 'kick.wav']);
+  });
+
+  it('keeps what a file name can keep from a name in another script, and says what a name may hold', async () => {
+    const { page } = await openKit(h, {});
+    await waitCompiled(page);
+    await addFiles(page);
+    await page.click('[data-testid=view-plugin]');
+    await page.click('[data-testid=plugin-edit]');
+    await page.click('[data-asset="assets/tone.wav"]');
+    const name = page.locator('[data-testid=asset-detail] [data-field=name]');
+    // A name only in Japanese keeps nothing: refused, and the toast says what a name may hold.
+    await name.fill('キック');
+    await name.press('Enter');
+    await page.waitForSelector('[data-testid=toast]:has-text("ASCII letters, digits, spaces")');
+    assert.deepEqual(Object.keys(await assets(page)).sort(), ['assets/pic.png', 'assets/tone.wav']);
+    // A name with some of it keeps that, as a file added with this name would.
+    await name.fill('Kick 2 キック');
+    await name.press('Enter');
+    assert.deepEqual(Object.keys(await assets(page)).sort(), [
+      'assets/Kick 2.wav',
+      'assets/pic.png',
+    ]);
+    assert.equal(await name.inputValue(), 'Kick 2');
   });
 });

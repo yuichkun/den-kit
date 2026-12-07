@@ -4,10 +4,13 @@
 import { useTouches } from './touches.ts';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
+  ConnectionMode,
   SelectionMode,
   VueFlow,
   useVueFlow,
   useHandle,
+  getRectOfNodes,
+  getTransformForBounds,
   type Connection,
   type FitViewParams,
   type NodeDragEvent,
@@ -20,7 +23,7 @@ import '@vue-flow/core/dist/theme-default.css';
 import { createsCycle } from '../work/scope.ts';
 import type { Intent } from '../work/ops.ts';
 import type { PatchEdge } from '../work/schema.ts';
-import { expandedId } from '../work/parts.ts';
+import { scopeHere } from '../work/parts.ts';
 import { copiesOf } from '../work/stacks.ts';
 import { useSession } from './context.ts';
 import KitNode from './KitNode.vue';
@@ -30,6 +33,7 @@ import GridPalette from './GridPalette.vue';
 import { signalKind, typeGroup } from './grid-style.ts';
 import { theme } from './theme.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
+import { clearSpot } from './placement.ts';
 import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
@@ -78,10 +82,7 @@ const nodes = computed(() => {
   const doc = session.doc.value;
   const path = session.partPath.value;
   const v = session.validation.value;
-  const scopeOf = (id: string) =>
-    (path.length
-      ? v.flatAnalysis.scope.get(expandedId(doc, path, id, session.catalog))
-      : v.analysis.scope.get(id)) ?? 'global';
+  const scopeOf = (id: string) => scopeHere(doc, session.catalog, path, id, v);
   const connected = new Map<string, string[]>();
   for (const e of Object.values(doc.edges))
     (connected.get(e.to.node) ?? connected.set(e.to.node, []).get(e.to.node)!).push(e.to.port);
@@ -264,14 +265,14 @@ function onEdgesChange(changes: EdgeChange[]) {
     }
   selectedEdges.value = [...set].filter(id => session.doc.value.edges[id]);
 }
+/** Deletes the selected cables and modules the view shows: one selected before it went out of view, such as a cable now inside a part, stays. */
 function deleteSelection() {
+  const shown = (id: string) => !!session.doc.value.nodes[id] && here(session.doc.value.nodes[id]!);
   const intents: Intent[] = [
     ...selectedEdges.value
-      .filter(id => session.doc.value.edges[id])
+      .filter(id => session.doc.value.edges[id] && shown(session.doc.value.edges[id]!.from.node))
       .map(id => ({ op: 'disconnect' as const, id })),
-    ...session.selection.value
-      .filter(id => session.doc.value.nodes[id])
-      .map(id => ({ op: 'removeNode' as const, id })),
+    ...session.selection.value.filter(shown).map(id => ({ op: 'removeNode' as const, id })),
   ];
   // Disconnects of edges that removeNode also removes would fail; drop them.
   const removing = new Set(session.selection.value);
@@ -284,6 +285,11 @@ function deleteSelection() {
   if (filtered.length) commit(filtered, 'Delete');
   selectedEdges.value = [];
   session.select([]);
+}
+/** What was just added becomes the whole selection: a cable selected before is let go, so Delete takes only it. */
+function selectAdded(ids: string[]) {
+  selectedEdges.value = [];
+  session.select(ids);
 }
 // Keys work wherever the focus is (except text fields, and while a code editor is open
 // over the view), so going back from the prompt (Esc) needs no click. Letters go by
@@ -474,14 +480,14 @@ function openPalette(event?: MouseEvent) {
   const p = gridAt({ x: (box?.left ?? 0) + x, y: (box?.top ?? 0) + y });
   palette.value = { x, y, flowX: p.x, flowY: p.y };
 }
-/** Add a module (or a use of a part: `part:<id>`) where the view is: in the main patch or inside the part shown. */
+/** Add a module (or a use of a part: `part:<id>`) where the view is: in the main patch or inside the part shown; beside any module already on that spot. */
 function addAt(type: string, x: number, y: number) {
-  const pos = onGrid({ x, y });
   const inside = session.scope.value;
+  const pos = clearSpot(session.doc.value, inside, onGrid({ x, y }));
   if (type.startsWith('mine:')) {
     // From My parts: its definition comes into this patch (or another use of it, when it is already here).
     const r = session.placeMyPart(type.slice(5), { pos, inside });
-    if (r.ok) session.select(r.created);
+    if (r.ok) selectAdded(r.created);
     else session.toast('warn', r.message);
     return;
   }
@@ -489,7 +495,7 @@ function addAt(type: string, x: number, y: number) {
     ? { type: 'kit.part', part: type.slice(5), pos, inside }
     : { type, pos, inside };
   const r = commit([{ op: 'addNode', node }], `Add ${type}`);
-  if (r.ok) session.select(r.created);
+  if (r.ok) selectAdded(r.created);
 }
 function addAtCenter(type: string) {
   const box = wrapper.value?.getBoundingClientRect();
@@ -497,9 +503,7 @@ function addAtCenter(type: string) {
     x: (box?.left ?? 0) + (box?.width ?? 800) / 2 - 60,
     y: (box?.top ?? 0) + (box?.height ?? 600) / 2,
   });
-  // Nudge so repeated clicks do not stack exactly.
-  const n = Object.keys(session.doc.value.nodes).length % 6;
-  addAt(type, p.x + n * 24, p.y + n * 24);
+  addAt(type, p.x, p.y);
 }
 function onDrop(e: DragEvent) {
   const p = gridAt({ x: e.clientX, y: e.clientY });
@@ -518,7 +522,7 @@ function onDrop(e: DragEvent) {
 /** Sound files dropped on the patch: each becomes an asset and a Sampler that plays it. */
 async function addSounds(files: File[], at: Point) {
   const created = await session.addSamplers(files, at, session.scope.value);
-  if (created.length) session.select(created);
+  if (created.length) selectAdded(created);
 }
 function pick(type: string) {
   const at = palette.value;
@@ -535,6 +539,17 @@ const measured = computed(
       return !!node?.dimensions.width && !!node.dimensions.height && !!node.handleBounds;
     }),
 );
+/**
+ * How far the view zooms out: to 20%, or as far as it takes to see every module shown, with the
+ * widest padding a fit uses, so that a fit always shows them all.
+ */
+const minZoom = computed(() => {
+  const { width, height } = flow.dimensions.value;
+  const drawn = flow.getNodes.value.filter(n => n.dimensions.width && n.dimensions.height);
+  if (!width || !height || !drawn.length) return 0.2;
+  const all = getTransformForBounds(getRectOfNodes(drawn), width, height, 0, 1, 0.12);
+  return Math.min(0.2, all.zoom);
+});
 /** The fit waiting for the modules to be drawn; a later one replaces it. */
 const waitingFit = shallowRef<FitViewParams | null>(null);
 let unmounted = false;
@@ -605,6 +620,18 @@ const patchBoxes = () =>
       },
     ]),
   );
+/** Out of sight: the modules where they are now, at the sizes the patch last drew them (added since, or once the work is replaced: the usual size). */
+function keptBoxes() {
+  const sizes = patchBoxes();
+  const epoch = session.loadEpoch.value;
+  return () =>
+    Object.fromEntries(
+      Object.values(session.doc.value.nodes).map(n => {
+        const size = session.loadEpoch.value === epoch ? sizes[n.id] : undefined;
+        return [n.id, { x: n.pos.x, y: n.pos.y, w: size?.w ?? 160, h: size?.h ?? 100 }];
+      }),
+    );
+}
 /** Drawing on the patch: the pen is in hand while the person looks at the patch. */
 const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'patch');
 onMounted(() => {
@@ -620,7 +647,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
   window.removeEventListener('keydown', onEnter, true);
   if (session.viewDetails === viewDetails) session.viewDetails = null;
-  if (session.patchBoxes === patchBoxes) session.patchBoxes = null;
+  if (session.patchBoxes === patchBoxes) session.patchBoxes = keptBoxes();
 });
 defineExpose({ openPalette, fit });
 </script>
@@ -638,7 +665,7 @@ defineExpose({ openPalette, fit });
       @drop="onDrop"
     >
       <!-- Like a drawing app: dragging on empty canvas selects; two fingers (or the wheel) pan, a pinch (or ⌘ + wheel) zooms,
-         the middle button drags the view. -->
+         the middle button drags the view. A cable lands only between an output and an input. -->
       <VueFlow
         id="den-kit"
         :nodes="nodes"
@@ -646,7 +673,7 @@ defineExpose({ openPalette, fit });
         :apply-default="false"
         :delete-key-code="null"
         :pan-activation-key-code="null"
-        :min-zoom="0.2"
+        :min-zoom="minZoom"
         :max-zoom="2"
         :selection-key-code="true"
         :pan-on-drag="[1, 2]"
@@ -654,6 +681,7 @@ defineExpose({ openPalette, fit });
         :zoom-on-pinch="true"
         :selection-mode="SelectionMode.Partial"
         :multi-selection-key-code="['Shift', 'Meta', 'Control']"
+        :connection-mode="ConnectionMode.Strict"
         :is-valid-connection="isValidConnection"
         :zoom-on-double-click="false"
         :connect-on-click="false"
@@ -685,7 +713,7 @@ defineExpose({ openPalette, fit });
       <InkToolbar v-if="inking" view="patch" />
       <Palette
         v-if="palette"
-        :style="{ left: `${palette.x}px`, top: `${palette.y}px` }"
+        :at="{ x: palette.x, y: palette.y }"
         @pick="pick"
         @close="palette = null"
       />
@@ -767,9 +795,12 @@ defineExpose({ openPalette, fit });
   border: 1px solid var(--selection);
   background: color-mix(in srgb, var(--selection) 12%, transparent);
 }
+/* The frame Vue Flow draws around modules selected with a box only shows them: the modules'
+   knobs, ports and titles under it keep the mouse (dragging one of them moves the selection). */
 .patch-view .vue-flow__nodesselection-rect {
   border: 1px dashed color-mix(in srgb, var(--selection) 60%, transparent);
   background: transparent;
+  pointer-events: none;
 }
 .patch-view .crumbs {
   position: absolute;

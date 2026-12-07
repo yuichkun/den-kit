@@ -34,7 +34,7 @@ export function targetsOn(session: KitSession, view: SketchView): Target[] {
   if (view === 'plugin')
     return pluginTargets(doc, type => session.catalog.find(type)?.kind === 'widget');
   const here = Object.values(doc.nodes).filter(n => n.inside === session.scope.value);
-  // The patch view knows the boxes it draws; without it, where the modules sit (at their usual size).
+  // The patch view knows the boxes it draws (out of sight, the sizes it last drew); without it, where the modules sit (at their usual size).
   const boxes: Record<string, Box> =
     session.patchBoxes?.() ??
     Object.fromEntries(here.map(n => [n.id, { x: n.pos.x, y: n.pos.y, w: 160, h: 100 }]));
