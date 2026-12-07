@@ -129,6 +129,8 @@ export const dataUrl = (bytes: Uint8Array, mime: string) => {
   return `data:${mime};base64,${btoa(s)}`;
 };
 const issueKey = (i: Issue) => `${i.code}|${i.node ?? ''}|${i.port ?? ''}|${i.edge ?? ''}`;
+/** A warning differs by what it says too (a codebox reading another missing path). */
+const warningKey = (i: Issue) => `${issueKey(i)}|${i.message}`;
 const TOOLS =
   'kit_get_patch, kit_list_blocks, kit_describe_block, kit_apply_ops, kit_write_codebox, kit_listen, kit_get_plugin, kit_ui_reference, kit_view_picture, kit_look, kit_bash, kit_read_file, kit_write_file, kit_claim_scope, kit_finish';
 /** Kept of a command's output for the model (the end, where errors are). */
@@ -564,7 +566,8 @@ export class LlmWorkspace {
 
   /**
    * Check `doc` (the live patch with the edit tried on it): no new validation
-   * errors, and it compiles. Then land the edit; otherwise report and land nothing.
+   * errors, and it compiles. Then land the edit and say the warnings it adds; otherwise
+   * report and land nothing.
    */
   private async landChecked(
     before: PatchDocument,
@@ -586,14 +589,12 @@ export class LlmWorkspace {
       this.refused++;
       return reject(held);
     }
-    const existing = new Set(
-      validate(before, catalog)
-        .issues.filter(i => i.severity === 'error')
-        .map(issueKey),
-    );
-    const problems = validate(doc, catalog).issues.filter(
-      i => i.severity === 'error' && !existing.has(issueKey(i)),
-    );
+    const was = validate(before, catalog).issues,
+      found = validate(doc, catalog).issues;
+    const existing = new Set(was.filter(i => i.severity === 'error').map(issueKey));
+    const problems = found.filter(i => i.severity === 'error' && !existing.has(issueKey(i)));
+    const warned = new Set(was.map(warningKey));
+    const warnings = found.filter(i => i.severity === 'warning' && !warned.has(warningKey(i)));
     if (problems.length)
       return reject(`It would not validate:\n${problems.slice(0, 12).map(formatIssue).join('\n')}`);
     const generated = generate(doc, catalog);
@@ -647,7 +648,10 @@ export class LlmWorkspace {
       this.screenTouched = true;
     }
     this.steps.push(generated.source ? `${step} ✓` : step);
-    return { success: true, text: `Applied ${what}; it is live now. ${report}` };
+    const warn = warnings.length
+      ? `\nWarnings it adds:\n${warnings.slice(0, 12).map(formatIssue).join('\n')}`
+      : '';
+    return { success: true, text: `Applied ${what}; it is live now. ${report}${warn}` };
   }
 
   // ---- looking ---------------------------------------------------------------------------

@@ -397,6 +397,71 @@ describe('audio assets in the sound', () => {
     await page.close();
   });
 
+  it('a codebox reading a path that is not in the work is marked on the patch and in its Problems', async () => {
+    const page = await ready();
+    await addWav(page, 'Kick.wav', 0.5);
+    const code = (
+      path: string,
+    ) => `import { defineSubgraph, f64, state, type Node } from '@unworklet/core';
+import { audio } from '@den-kit/assets';
+
+export default defineSubgraph((config: { sampleRate: number }) => {
+  const tone = audio('${path}');
+  const position = state.f64(0).named('position');
+  return {
+    tick(i: { in: Node<'f32'> }) {
+      const p = position.read();
+      position.write(p.add(1).mod(f64(tone.length()).max(1)));
+      return { out: tone.read(0, p) };
+    },
+  };
+});
+`;
+    let added = false;
+    for (const [path, near] of [
+      ['assets/kick.wav', 'assets/Kick.wav'],
+      ['Kick.wav', 'assets/Kick.wav'],
+    ] as const) {
+      const ops: unknown[] = added
+        ? [{ op: 'setCode', node: 'box1', code: code(path) }]
+        : [
+            {
+              op: 'addNode',
+              node: { id: 'box1', type: 'kit.codebox', code: code(path), pos: { x: 0, y: 600 } },
+            },
+            {
+              op: 'connect',
+              from: { node: 'box1', port: 'out' },
+              to: { node: 'out1', port: 'left' },
+              replace: true,
+            },
+          ];
+      added = true;
+      const r: { ok: boolean; error?: unknown } = await page.evaluate(
+        ops => (window as unknown as K).__kit.commit(ops),
+        ops,
+      );
+      assert.equal(r.ok, true, JSON.stringify(r.error));
+      await settle(page);
+      const issues = await kit(page, k =>
+        k.issues.value.filter((i: { node?: string }) => i.node === 'box1'),
+      );
+      assert.equal(issues.length, 1, JSON.stringify(issues));
+      assert.equal(issues[0].code, 'missing-asset');
+      assert.equal(issues[0].line, 5);
+      assert.ok(issues[0].message.includes(`"${path}"`), issues[0].message);
+      assert.ok(issues[0].message.includes(`"${near}"`), issues[0].message);
+      await page.locator('.vue-flow__node[data-id="box1"] .badge').waitFor();
+      await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
+      const problem = page.locator('[data-testid=codebox-issue]').first();
+      await problem.waitFor();
+      assert.match(await problem.innerText(), /L5[\s\S]*not in the work/);
+      await page.keyboard.press('Escape');
+      await page.locator('[data-testid=codebox-editor]').waitFor({ state: 'detached' });
+    }
+    await page.close();
+  });
+
   it('broken audio (NaN) is reported and muted before the speakers', async () => {
     const page = await ready();
     const code = `import { defineSubgraph, f32, type Node } from '@unworklet/core';
