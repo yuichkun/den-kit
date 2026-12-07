@@ -44,6 +44,7 @@ import { formatValue } from '../screen/format.ts';
 import { CANVAS_CURSORS } from '../screen/canvas-api.ts';
 import { partNames, textFiles, typeOfPath, type ReadAs } from '../work/files.ts';
 import { fieldOf, within, type Line } from './shown.ts';
+import { pageOf, type Page, type Row } from './pages.ts';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
 const rectText = (r: { x: number; y: number; w: number; h: number }) =>
@@ -78,15 +79,15 @@ function skinText(control: ControlKind, skin: Skin | undefined, from: string): s
  * Everything on the plugin, back to front, as one line each (exact fields as
  * JSON, so an edit can start from them), with the look, the controls kept off
  * the plugin, groups and assets. `canvas` returns one canvas element's whole code.
+ * A screen too long for one answer goes on in pages: `from` is the entry a page starts at.
  */
 export function describePlugin(
   doc: PatchDocument,
   catalog: Catalog,
   options: PluginOptions = {},
 ): string {
-  return pluginLines(doc, catalog, options)
-    .map(l => l.text)
-    .join('\n');
+  const one = pluginSource(doc, catalog, options);
+  return one ? one.map(l => l.text).join('\n') : pluginPage(doc, catalog, options).text;
 }
 interface PluginOptions {
   /** One canvas's code. */
@@ -101,18 +102,20 @@ interface PluginOptions {
     string,
     { state: string; error?: string }
   >;
+  /** The entry the page starts at (1: the first page). */
+  from?: number;
 }
 
 /**
- * describePlugin's lines, each with what of the work it shows whole: the look,
- * the decorations and the controls' places, looks and values (src/ai/shown.ts).
- * Not a canvas's code or a long SVG unless shown alone, nor the project files' text.
+ * One source of the plugin alone, when the options ask for one (`canvas`, `element`,
+ * `look`): its lines, each with what of the work it shows whole (src/ai/shown.ts).
+ * Null when they ask for the listing.
  */
-export function pluginLines(
+export function pluginSource(
   doc: PatchDocument,
   catalog: Catalog,
   options: PluginOptions = {},
-): Line[] {
+): Line[] | null {
   if (options.canvas) {
     const el = doc.ui.elements[options.canvas];
     if (!el || el.kind !== 'canvas')
@@ -164,10 +167,27 @@ export function pluginLines(
         covers: key => key === 'ui/look',
       },
     ];
+  return null;
+}
+
+/**
+ * The page of the plugin's listing that starts at entry `options.from`, with what of
+ * the work it shows whole: the look, the decorations and the controls' places, looks
+ * and values. Not a canvas's code or a long SVG (pluginSource shows those alone), nor
+ * the project files' text.
+ */
+export function pluginPage(
+  doc: PatchDocument,
+  catalog: Catalog,
+  options: PluginOptions = {},
+): Page {
   const base = THEME_TOKENS[doc.panel.theme] ?? THEME_TOKENS.graphite;
   const look = doc.ui.look;
-  const lines: Line[] = [];
+  const lines: Row[] = [];
   const add = (text: string, covers?: Line['covers']) => lines.push({ text, covers });
+  /** A line that is an entry of a list, which a later page goes on with when the screen is too long for one answer. */
+  const entry = (list: string, text: string, covers?: Line['covers']) =>
+    lines.push({ text, covers, list });
   add(
     `Plugin "${doc.name}": ${doc.panel.width}×${doc.panel.height} px (design pixels; it scales to the window). Base theme: ${doc.panel.theme}.`,
     key => key === 'doc/name' || key === 'doc/size' || key === 'doc/theme',
@@ -214,8 +234,8 @@ export function pluginLines(
     .filter(n => n.panel && isWidget(doc, catalog, n.id))
     .map(n => n.id);
   const order = stackOrder(doc.ui, placed);
-  // The short facts come before the long list, so a cut leaves them whole; each line of the list is also read alone
-  // with "element".
+  // The short facts are lines of the first page, whatever the lists leave out of it; each entry of the lists is also
+  // read alone with "element".
   const unplaced = new Set(
     Object.values(doc.nodes)
       .filter(n => !n.panel && isWidget(doc, catalog, n.id))
@@ -223,7 +243,7 @@ export function pluginLines(
   );
   add('');
   add(
-    `On the plugin, back to front: ${order.join(', ') || 'nothing yet'}.`,
+    `The order on the plugin, back to front: ${order.join(', ') || 'nothing yet'}. One of them alone, whole: kit_get_plugin {"element":"<id>"}.`,
     // The order, that a decoration not in it is gone, and that a control not in it is not placed.
     key =>
       key === 'ui/order' ||
@@ -242,17 +262,19 @@ export function pluginLines(
     // Every asset, and that one not listed is not there; groups that are not there, likewise.
     key => key.startsWith('file:') || (key === 'ui/groups' && !groups.length),
   );
+  const worn = wornSkins(doc, catalog);
   add('');
-  add('Each, back to front (one alone: kit_get_plugin {"element":"<id>"}):');
+  add(`On the plugin, back to front${worn}:`);
   if (!order.length) add(' (nothing yet)');
   for (const id of order) {
     const el = doc.ui.elements[id];
     if (el)
-      add(
+      entry(
+        'plugin',
         ` ${elementLine(el)}${el.kind === 'code' && options.parts?.[id] ? ` — ${options.parts[id]!.state}${options.parts[id]!.error ? `: ${clip(options.parts[id]!.error!, 300)}` : ''}` : ''}`,
         elementShown(el),
       );
-    else add(` ${widgetLine(doc, catalog, id)}`, widgetShown(doc, id));
+    else entry('plugin', ` ${widgetLine(doc, catalog, id)}`, widgetShown(doc, id));
   }
   const off = Object.values(doc.nodes).filter(
     n =>
@@ -260,11 +282,11 @@ export function pluginLines(
       isWidget(doc, catalog, n.id) &&
       !['ui.keyboard', 'ui.scope', 'ui.meter'].includes(n.type),
   );
-  if (off.length)
-    add(
-      `\nControls in the patch but not on the plugin (put one on with setPanel; a canvas can move them with f.set): ${off.map(n => widgetLine(doc, catalog, n.id)).join(' · ')}`,
-      key => off.some(n => widgetShown(doc, n.id)(key)),
-    );
+  if (off.length) {
+    add('');
+    add(`${OFF_PLUGIN} (put one on with setPanel; a canvas can move them with f.set):`);
+    for (const n of off) entry('off', ` ${widgetLine(doc, catalog, n.id)}`, widgetShown(doc, n.id));
+  }
   const parts = partNames(doc.files);
   const sources = Object.keys(textFiles(doc.files));
   add('');
@@ -275,13 +297,43 @@ export function pluginLines(
   );
   if (options.problems) {
     add('');
-    add(
-      options.problems.length
-        ? `Problems found by the checks:\n${options.problems.map(p => ` - ${p}`).join('\n')}`
-        : 'The checks found no problems.',
-    );
+    add(options.problems.length ? `${PROBLEMS}:` : 'The checks found no problems.');
+    for (const p of options.problems) entry('problems', ` - ${p}`);
   }
-  return lines;
+  const entries = lines.filter(l => l.list !== undefined).length;
+  const shown = pageOf(lines, options.from ?? 1, {
+    lists: {
+      plugin: {
+        noun: 'things on the plugin',
+        title: `On the plugin, back to front${worn} (continued):`,
+      },
+      off: { noun: 'controls not on the plugin', title: `${OFF_PLUGIN} (continued):` },
+      problems: { noun: 'problems', title: `${PROBLEMS} (continued):` },
+    },
+    continued: `Plugin "${doc.name}", continued`,
+    call: n => `kit_get_plugin {"from": ${n}}`,
+  });
+  if (shown === null)
+    throw new Error(
+      `There is no entry ${options.from}: the plugin lists ${entries} (what is on it, the controls not on it, then the problems). kit_get_plugin without "from" starts at the first.`,
+    );
+  return shown;
+}
+const OFF_PLUGIN = 'Controls in the patch but not on the plugin';
+const PROBLEMS = 'Problems found by the checks';
+
+/** The skins controls wear from the look or the built-in ones, said once rather than on every control. */
+function wornSkins(doc: PatchDocument, catalog: Catalog): string {
+  const kinds = new Set(
+    Object.values(doc.nodes)
+      .filter(n => !n.style?.skin && isWidget(doc, catalog, n.id) && CONTROL_OF[n.type])
+      .map(n => CONTROL_OF[n.type]!),
+  );
+  const look = doc.ui.look.skins;
+  const worn = CONTROL_KINDS.filter(k => kinds.has(k)).map(
+    k => `${k} ${skinText(k, look[k], look[k] ? 'look' : 'default')}`,
+  );
+  return worn.length ? ` (a control with no "skin" of its own wears: ${worn.join('; ')})` : '';
 }
 
 /** How much of the look's CSS kit_get_plugin shows ("look" shows all of it). */
@@ -335,11 +387,8 @@ function widgetLine(doc: PatchDocument, catalog: Catalog, id: string): string {
   const control = CONTROL_OF[n.type]!;
   const out: Record<string, unknown> = { id, control, label: n.label ?? id };
   if (n.panel) out.panel = n.panel;
-  out.skin = skinText(
-    control,
-    n.style?.skin ?? doc.ui.look.skins[control],
-    n.style?.skin ? 'own' : doc.ui.look.skins[control] ? 'look' : 'default',
-  );
+  // A skin from the look or the built-in one is said once, before the list (wornSkins).
+  if (n.style?.skin) out.skin = skinText(control, n.style.skin, 'own');
   const { skin: _skin, ...style } = n.style ?? {};
   if (Object.keys(style).length) out.style = style;
   if (n.type === 'ui.knob' || n.type === 'ui.slider') {
