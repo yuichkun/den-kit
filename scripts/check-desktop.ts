@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { packagedMacApp } from './desktop-paths.ts';
+import { packagedApp as defaultPackagedApp, packagedLayout } from './desktop-paths.ts';
 import { waitForShell } from './desktop-shell.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -24,12 +24,12 @@ const appIndex = process.argv.indexOf('--app');
 const appPath = appIndex < 0 ? undefined : process.argv[appIndex + 1];
 if (
   appIndex >= 0 &&
-  (!appPath ||
-    appPath.startsWith('--') ||
-    !existsSync(join(resolve(appPath), 'Contents/MacOS/den-kit')))
+  (!appPath || appPath.startsWith('--') || !existsSync(packagedLayout(resolve(appPath)).executable))
 )
-  throw new Error('--app requires the path of a built den-kit.app bundle.');
-const packagedApp = appPath ? resolve(appPath) : packagedMacApp(root);
+  throw new Error(
+    '--app requires the path of a built den-kit.app bundle, or of the unpacked app folder on Windows.',
+  );
+const packagedApp = appPath ? packagedLayout(resolve(appPath)) : defaultPackagedApp(root);
 const profile = mkdtempSync(join(tmpdir(), 'den-kit-electron-check-'));
 const real = process.argv.includes('--real');
 const packaged = process.argv.includes('--packaged') || !!appPath;
@@ -46,7 +46,7 @@ if (aiPod && (!real || quick)) throw new Error('--ai-pod requires --real without
 const operator = JSON.parse(
   readFileSync(
     packaged
-      ? join(packagedApp, 'Contents/Resources/operator.json')
+      ? join(packagedApp.resources, 'operator.json')
       : join(root, '.desktop-build/resources/operator.json'),
     'utf8',
   ),
@@ -71,7 +71,7 @@ const checkPort = await new Promise<number>((resolvePort, reject) => {
 });
 const launch = () =>
   electron.launch({
-    ...(packaged ? { executablePath: join(packagedApp, 'Contents/MacOS/den-kit') } : {}),
+    ...(packaged ? { executablePath: packagedApp.executable } : {}),
     args: [
       ...(packaged ? [] : [join(root, '.desktop-build/app')]),
       '--use-fake-device-for-media-stream',
@@ -199,6 +199,12 @@ try {
     false,
     'The ordinary app menu must not expose developer tools.',
   );
+  if (process.platform !== 'darwin')
+    assert.deepEqual(
+      menuRoles.filter(role => ['hide', 'hideothers', 'unhide'].includes(role.toLowerCase())),
+      [],
+      'Hiding apps is a macOS command.',
+    );
   // Help → Licenses shows the app's licenses.html in a window of its own.
   await app.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()

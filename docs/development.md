@@ -120,9 +120,21 @@ The build bundles the BrowserPod key, and it can be extracted from the app. Buil
 must supply a key they are authorized to distribute.
 
 The local packaging command creates an **unsigned, unnotarized** app for your
-Mac's architecture. The packaging scripts build macOS apps only. Signed releases follow
-[RELEASE.md](../RELEASE.md).
+Mac's architecture. Signed releases follow [RELEASE.md](../RELEASE.md).
 `vp run desktop:icons` renders the app icon from the logo again.
+
+### Build the Windows app
+
+On Windows (x64), install dependencies and set `BROWSERPOD_API_KEY` as for the Mac, then
+run `vp run desktop:package:win`. The unsigned app is written to `release/win-unpacked/`,
+and `vp run desktop:check` verifies it with an isolated profile, as on the Mac. Try it the
+same way, with its own data folder and port:
+
+```sh
+KIT_DESKTOP_USER_DATA="$(mktemp -d)" KIT_DESKTOP_CHECK_PORT=5299 release/win-unpacked/den-kit.exe
+```
+
+`vp run desktop:run` and `vp run desktop:clean` are for the Mac only.
 
 ### Reset the app's data
 
@@ -210,11 +222,11 @@ the pod, the desktop app's server), and e2e tests drive the editor in Chromium. 
 file with `vp test run <file>`, or `node --test <file>` for an e2e file. `vp run test:stories` runs the controls' stories
 ([Storybook](#storybook)). `vp run test:desktop` checks the works' sandbox in Electron
 (what a code part can reach, its frame, WebRTC, DNS prefetching and devices); CI
-runs it on macOS. Browser tests need Chromium; `CHROMIUM_PATH` can select an
+runs it on macOS and Windows. Browser tests need Chromium; `CHROMIUM_PATH` can select an
 existing installation. Automated regression tests use model and pod substitutes
 rather than paid AI or BrowserPod services. Pod tests execute local commands
 and may download npm dependencies.
 
-After building the macOS bundle, `vp run desktop:check` verifies it with an
+After building the macOS bundle or the Windows app, `vp run desktop:check` verifies it with an
 isolated profile. `vp run desktop:check --real` additionally uses local
 ChatGPT authentication and real BrowserPod resources, consuming service usage.

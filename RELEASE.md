@@ -2,8 +2,8 @@
 
 den-kit follows the release-PR model of [den](https://github.com/yuichkun/den/blob/main/RELEASE.md)
 and [unworklet](https://github.com/yuichkun/unworklet/blob/main/RELEASE.md): you prepare and review a
-release pull request, and merging it builds, signs, notarizes and publishes the macOS app to GitHub
-Releases. Ordinary pull requests and merges never publish anything.
+release pull request, and merging it builds, signs, notarizes and publishes the macOS app, with the
+unsigned Windows installer, to GitHub Releases. Ordinary pull requests and merges never publish anything.
 
 ## Prepare a release
 
@@ -18,7 +18,8 @@ Releases. Ordinary pull requests and merges never publish anything.
 4. Open the pull request with the title `vX.Y.Z — <headline>`. Its description becomes the public
    release notes, so make it the new CHANGELOG section, without the pull request template's sections.
 5. Wait for all checks, including **desktop-package**, which builds unsigned packages for both
-   architectures. Bring the branch up to date with `main` and review again if it changes. Merge only
+   Mac architectures, and **desktop-package-windows**, which builds the Windows installer and starts
+   the packaged app. Bring the branch up to date with `main` and review again if it changes. Merge only
    when the release is ready to publish.
 
 ## What the Release workflow does
@@ -42,11 +43,15 @@ unworklet publish without such secrets, so they run on the pull request event.
    runtime, notarizes the apps with `notarytool` and staples their tickets, and verifies them with
    `codesign`, `stapler` and `spctl`. electron-builder runs `scripts/notarize.ts` after signing each
    app; its own notarization is turned off because it gives up on the first dropped connection while
-   stapling. This is the only job that can read the signing, notarization and BrowserPod secrets, and
-   it cannot write to the repository.
-4. **publish** runs without any of those secrets. It rechecks the source and tags, tags the checked
-   commit, creates a draft release, attaches the `.dmg`, `.zip`, `.blockmap` and `latest-mac.yml`
-   files, and then publishes the release as the latest one.
+   stapling. This is the only job that can read the signing and notarization secrets, and it cannot
+   write to the repository.
+4. **build-windows** runs on Windows in the `release` environment, beside build. It builds the x64
+   installer with the BrowserPod key, without signing (there is no Windows signing identity yet), and
+   checks it. build and build-windows are the only jobs that can read the BrowserPod key, and neither
+   can write to the repository.
+5. **publish** runs without any of those secrets. It rechecks the source and tags, tags the checked
+   commit, creates a draft release, attaches the `.dmg`, `.zip`, `.blockmap`, `latest-mac.yml` and
+   Windows `.exe` files, and then publishes the release as the latest one.
 
 The publish job reads the pull request's title and description through the GitHub API. They become the
 release title and notes as data, never as shell code.
@@ -109,7 +114,7 @@ None of this is needed to open or test pull requests.
   them, or for apps that are not signed with a Developer ID, it skips notarization.
 - `vp run desktop:check-artifacts release [--signed | --notarized]` checks the output: both
   architectures, the update feed, the bundled Codex CLI, and optionally the signature and
-  notarization.
+  notarization. On Windows it checks the x64 installer and the unpacked app with its Codex CLI.
 - `vp run desktop:check-update` proves the update path end to end. After `vp run desktop:build`, it
   builds the current version and the next two patch versions for this Mac, installs the oldest into a
   temporary folder and serves the others from `127.0.0.1`. It checks that den-kit installs the first

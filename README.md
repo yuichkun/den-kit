@@ -18,8 +18,8 @@ it there.
 
 ## Get den-kit
 
-Signed builds for macOS (Apple silicon and Intel) are on
-[GitHub Releases](https://github.com/yuichkun/den-kit/releases).
+Signed builds for macOS (Apple silicon and Intel) and an unsigned installer for Windows
+(x64) are on [GitHub Releases](https://github.com/yuichkun/den-kit/releases).
 
 ## Documentation
 

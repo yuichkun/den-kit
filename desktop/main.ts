@@ -459,10 +459,15 @@ async function start() {
             click: () => window?.webContents.send('den-kit:open-settings'),
           },
           { type: 'separator' },
-          { role: 'hide' },
-          { role: 'hideOthers' },
-          { role: 'unhide' },
-          { type: 'separator' },
+          // Hiding apps is macOS's own; Windows has no such commands.
+          ...(process.platform === 'darwin'
+            ? ([
+                { role: 'hide' },
+                { role: 'hideOthers' },
+                { role: 'unhide' },
+                { type: 'separator' },
+              ] as const)
+            : []),
           { role: 'quit' },
         ],
       },

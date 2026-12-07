@@ -93,19 +93,23 @@ describe('release publication', () => {
     name => `assets/${name}`,
   );
 
-  it('publishes only the packages and the update feed', () => {
+  it('publishes only the packages, the Windows installer and the Mac update feed', () => {
     expect(
       releaseFiles([
         'den-kit-0.2.0-arm64.zip',
         'builder-debug.yml',
         'latest-mac.yml',
+        'latest.yml',
         'den-kit-0.2.0-arm64.zip.blockmap',
         'mac-arm64',
+        'win-unpacked',
         'den-kit-0.2.0-x64.dmg',
+        'den-kit-0.2.0-win-x64.exe',
       ]),
     ).toEqual([
       'den-kit-0.2.0-arm64.zip',
       'den-kit-0.2.0-arm64.zip.blockmap',
+      'den-kit-0.2.0-win-x64.exe',
       'den-kit-0.2.0-x64.dmg',
       'latest-mac.yml',
     ]);

@@ -1,6 +1,6 @@
 # Using den-kit
 
-den-kit runs as the macOS app or in a current version of Chrome. The Plugin view is an
+den-kit runs as the macOS app, as the Windows app, or in a current version of Chrome. The Plugin view is an
 instrument's interface inside den-kit.
 
 Click the start overlay to enable audio and MIDI.
@@ -26,6 +26,18 @@ else, the app offers to move itself there.
 
 **Help** → **Licenses** shows den-kit's license and the licenses of the software it
 includes.
+
+## The Windows app
+
+The Windows app works like the macOS app, with `Ctrl` in place of `⌘`, and has these
+differences:
+
+- The installer (`den-kit-X.Y.Z-win-x64.exe`) is not signed yet, so Windows shows "Windows
+  protected your PC" before the first start. Choose **More info**, then **Run anyway**. It
+  installs den-kit for your Windows account only and needs no administrator.
+- It does not look for updates. To update, download the new installer and run it; your
+  works and settings are kept.
+- It is built for x64 PCs. Windows on Arm runs it under emulation.
 
 ## Basic workflow
 
@@ -87,7 +99,8 @@ work's playable build when den-kit can make one. A file may hold at most 100 MB
 (a text file 1 MB), and a work at most 2,000 files and 500 MB together.
 
 The macOS app stores its data in
-`~/Library/Application Support/den-kit/`. Its local server uses port `5247`;
+`~/Library/Application Support/den-kit/`, and the Windows app in `%APPDATA%\den-kit\`.
+The app's local server uses port `5247`;
 if another process occupies that port, close it before opening den-kit.
 
 ## Playing a work outside den-kit

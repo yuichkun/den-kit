@@ -46,6 +46,27 @@ mac:
     NSAudioCaptureUsageDescription: den-kit uses audio input when you choose it.
 dmg:
   writeUpdateInfo: false
+win:
+  # electron-builder makes the .ico from the 1024px PNG.
+  icon: build/icon.png
+  # "win-" keeps the Windows files apart from the Mac ones in the same release.
+  artifactName: den-kit-${version}-win-${arch}.${ext}
+  # licenses.html links to Electron's notices beside it, where the Mac app has them; on Windows Electron keeps
+  # them beside den-kit.exe.
+  extraResources:
+    - from: node_modules/electron/dist/LICENSES.chromium.html
+      to: LICENSES.chromium.html
+  # x64 only: Windows on Arm runs it under emulation. Not signed yet, so Windows warns before the first start,
+  # and the app does not look for updates on Windows (desktop/main.ts).
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  # A per-user install, so installing needs no administrator.
+  oneClick: true
+  perMachine: false
+  # Without updates on Windows, there is no latest.yml or blockmap to publish.
+  differentialPackage: false
 publish:
   provider: github
   owner: yuichkun
