@@ -4,9 +4,10 @@
 // overlay goes away. It comes back only when sound cannot run. Where a host runs
 // the audio, the sound starts on its own, and the overlay goes away once it runs.
 import { computed, onBeforeUnmount, onMounted } from 'vue';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 
 const session = useSession();
+const keyName = useKeys();
 const state = computed(() => session.engineState.value);
 const visible = computed(() => state.value !== 'running');
 async function start() {
@@ -44,9 +45,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', key, true));
         <ul class="hints">
           <li><kbd>Enter</kbd> type a request</li>
           <li><kbd>A</kbd>–<kbd>K</kbd> play</li>
-          <li><kbd>⌘Z</kbd> undo</li>
-          <li><kbd>⌥⌘E</kbd> patch ⇄ plugin</li>
-          <li><kbd>⌥⌘N</kbd> new</li>
+          <li>
+            <kbd>{{ keyName('mod+Z') }}</kbd> undo
+          </li>
+          <li>
+            <kbd>{{ keyName('mod+alt+E') }}</kbd> patch ⇄ plugin
+          </li>
+          <li>
+            <kbd>{{ keyName('mod+alt+N') }}</kbd> new
+          </li>
         </ul>
       </template>
       <template v-else-if="state === 'suspended'">

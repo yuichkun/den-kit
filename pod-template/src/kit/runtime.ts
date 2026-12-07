@@ -96,7 +96,7 @@ if (import.meta.hot) {
   import.meta.hot.on('vite:ws:connect', () => post({ type: 'hmr', state: 'connected' }));
 }
 
-// Keys the part does not use go on to den-kit (⌘Z, the computer keyboard's notes, Space…), so clicking a
+// Keys the part does not use go on to den-kit (undo, the computer keyboard's notes, Space…), so clicking a
 // part does not take the keyboard away. A part that uses a key calls preventDefault() on it.
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));

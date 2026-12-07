@@ -1,12 +1,15 @@
-// What a host provides to den-kit (docs/architecture.md, "Interfaces"): types only;
-// the AI interface's size limits are imported from ai.ts. den-kit's modules use a Host and never ask
+// What a host provides to den-kit (docs/architecture.md, "Interfaces"): types only; the
+// AI interface's size limits (ai.ts) and the ways of naming keys a host picks from
+// (keys.ts) are imported from their own files. den-kit's modules use a Host and never ask
 // which host they run in (docs/principles.md, principle 4). A feature some hosts lack
 // is a null here (for the workspace, a null `kind`), never a check for a host. Each
 // host implements these outside src/.
 import type { AI } from './ai.ts';
+import type { KeyNames } from './keys.ts';
 import type { PodFactory } from './workspace.ts';
 
 export type * from './ai.ts';
+export type * from './keys.ts';
 export type * from './workspace.ts';
 
 export interface Host {
@@ -30,6 +33,8 @@ export interface Host {
   consent: Consent | null;
   /** Updates, quitting and restarting, or null when the host does not manage them. */
   lifecycle: Lifecycle | null;
+  /** The names of the keys on the person's keyboard, for the shortcuts den-kit shows (keys.ts). */
+  keys: KeyNames;
 }
 
 /** Text records by key (keys are den-kit's own), and the contents of work files by hash. */
