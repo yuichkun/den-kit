@@ -8,7 +8,8 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
  * The person's own edits after `since` (ms), in a few words: "Panel Cutoff ×3, Move,
  * Connect lfo1 → filter1", and what a code part or canvas moved, with its element
  * ("Panel Cutoff ×40 by reels1"). Undone edits are not in the history any more, so
- * they do not show; loads and AI edits are not theirs.
+ * they do not show; loads and AI edits are not theirs, and what came before a load
+ * was done to the patch it replaced.
  */
 export function handEditsSince(
   entries: readonly Transaction[],
@@ -17,6 +18,7 @@ export function handEditsSince(
 ): string | null {
   const counts = new Map<string, number>();
   for (const tx of entries) {
+    if (tx.replaced) counts.clear();
     if (tx.at <= since || tx.replaced) continue;
     const label =
       tx.author.kind === 'human'

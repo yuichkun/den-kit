@@ -256,4 +256,36 @@ describe('what the AI is told when a request goes on', () => {
       }) as unknown as Transaction;
     expect(handEditsSince([moved(20), moved(30)], 10)).toBe('Panel Cutoff by reels1 ×2');
   });
+
+  it('not the edits made before a load: they were made to the patch it replaced', () => {
+    const tx = (label: string, at: number, replaced = false): Transaction =>
+      ({
+        id: label,
+        label,
+        at,
+        author: { kind: 'human' },
+        ops: [],
+        ...(replaced ? { replaced } : {}),
+      }) as unknown as Transaction;
+    expect(
+      handEditsSince([tx('Add LFO', 5), tx('Start from a starter', 10, true), tx('Move', 20)], 0),
+    ).toBe('Move');
+    expect(handEditsSince([tx('Add LFO', 5), tx('Start from a starter', 10, true)], 0)).toBeNull();
+  });
+
+  it('a new conversation after a starter is loaded hears nothing of the edits to the patch before', () => {
+    const t = new FakeLlmTransport();
+    const s = session(new HostStorage(), t);
+    const requests = new AiRequests(s);
+    const llm = new LlmController(s, requests, t as unknown as LlmTransport);
+    s.loadStarter('bass');
+    const edit = s.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'sine' }], {
+      label: 'Waveform of osc1',
+    });
+    expect(edit.ok).toBe(true);
+    s.loadStarter('pad');
+    llm.run('a slow pad');
+    expect(String(t.last('llm.start')!.context)).not.toMatch(/edited by hand/);
+    llm.dispose();
+  });
 });
