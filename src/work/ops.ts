@@ -41,6 +41,7 @@ import {
   edgesOf,
   nextEdgeId,
   nextNodeId,
+  own,
   type ConfigValue,
   type EdgeId,
   type NodeId,
@@ -61,10 +62,12 @@ import {
 } from './schema.ts';
 import { checkSpread, spreadable, stackable } from './stacks.ts';
 import {
+  FILE_NAME_RULE,
   WORK_LIMITS,
   checkPath,
   isTextPath,
   overLimits,
+  plainFileName,
   renamedFile,
   splitFileName,
   typeOfPath,
@@ -93,6 +96,7 @@ import {
   type Underlay,
   type WidgetStyle,
 } from './ui.ts';
+import { cutText } from './text.ts';
 
 /** A node to add. `inside` puts it in a part; a part (kit.part) names its definition in `part`. `iface` is worked out, never given. */
 export type NewNode = Partial<Omit<PatchNode, 'type'>> & { type: string };
@@ -345,22 +349,34 @@ const validRect = (r: unknown): r is PanelRect =>
   (r as PanelRect).w > 0 &&
   (r as PanelRect).h > 0;
 
-function validPorts(ports: unknown): ports is { inputs: PortSpec[]; outputs: PortSpec[] } {
-  if (!ports || typeof ports !== 'object') return false;
+/** Why codebox ports cannot be used, in the terms of the codebox editor's fields; null when they can. */
+function portsProblem(ports: unknown): string | null {
+  const shape = 'Codebox ports are {inputs, outputs}, each a list of {id, type: "signal"|"gate"}.';
+  if (!ports || typeof ports !== 'object') return shape;
   const p = ports as { inputs?: unknown; outputs?: unknown };
-  const ok = (list: unknown) =>
-    Array.isArray(list) &&
-    list.length <= 16 &&
-    list.every(
-      s =>
-        s &&
-        typeof s === 'object' &&
-        PORT_ID_PATTERN.test(s.id) &&
-        (s.type === 'signal' || s.type === 'gate'),
-    ) &&
-    new Set(list.map(s => s.id)).size === list.length;
-  return ok(p.inputs) && ok(p.outputs);
+  for (const [side, list] of [
+    ['input', p.inputs],
+    ['output', p.outputs],
+  ] as const) {
+    if (!Array.isArray(list)) return shape;
+    if (list.length > 16) return `A codebox has up to 16 ${side}s.`;
+    const seen = new Set<string>();
+    for (const s of list as unknown[]) {
+      if (!s || typeof s !== 'object') return shape;
+      const { id, type } = s as { id?: unknown; type?: unknown };
+      if (typeof id !== 'string' || !PORT_ID_PATTERN.test(id)) {
+        const name = typeof id === 'string' ? [...id].slice(0, 40).join('') : String(id);
+        return `The ${side} name "${name}" must be letters A–Z and digits, starting with a letter (up to 32).`;
+      }
+      if (type !== 'signal' && type !== 'gate') return `The ${side} "${id}" is a signal or a gate.`;
+      if (seen.has(id)) return `Two ${side}s are named "${id}".`;
+      seen.add(id);
+    }
+  }
+  return null;
 }
+const validPorts = (ports: unknown): ports is { inputs: PortSpec[]; outputs: PortSpec[] } =>
+  portsProblem(ports) === null;
 
 /** Mutable working copy used while applying one transaction. */
 class Draft {
@@ -588,7 +604,7 @@ export function applyIntents(
 /** An asset config names one of the work's assets, of the kind it takes, or nothing. */
 function checkAssetConfig(draft: Draft, c: ConfigDef, value: ConfigValue | undefined) {
   if (c.kind !== 'asset' || value === '' || typeof value !== 'string') return;
-  if (!draft.doc.files[value])
+  if (!own(draft.doc.files, value))
     fail(
       'unknown-asset',
       `No asset "${value}".`,
@@ -599,7 +615,8 @@ function checkAssetConfig(draft: Draft, c: ConfigDef, value: ConfigValue | undef
 }
 
 function requireNode(draft: Draft, id: unknown): PatchNode {
-  if (typeof id !== 'string' || !draft.doc.nodes[id]) {
+  const node = own(draft.doc.nodes, id);
+  if (!node) {
     const known = Object.keys(draft.doc.nodes).sort();
     fail(
       'unknown-node',
@@ -607,7 +624,7 @@ function requireNode(draft: Draft, id: unknown): PatchNode {
       known.length ? `Existing nodes: ${known.join(', ')}` : 'The patch is empty.',
     );
   }
-  return draft.doc.nodes[id];
+  return node!;
 }
 
 function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
@@ -667,7 +684,9 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         config,
         values: {},
       };
-      if (spec.label) node.label = String(spec.label).slice(0, 80);
+      if (spec.label !== undefined && spec.label !== null && typeof spec.label !== 'string')
+        fail('bad-intent', 'label is text.');
+      if (spec.label) node.label = cutText(spec.label, 80);
       if (spec.inside !== undefined) node.inside = spec.inside;
       if (def.kind === 'part') {
         node.part = spec.part!;
@@ -679,16 +698,12 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           spec.ports && validPorts(spec.ports)
             ? clone(spec.ports)
             : { inputs: [{ id: 'in', type: 'signal' }], outputs: [{ id: 'out', type: 'signal' }] };
-        if (spec.ports && !validPorts(spec.ports))
-          fail(
-            'bad-ports',
-            'Codebox ports must be up to 16 unique ids per side, each {id, type: "signal"|"gate"}.',
-          );
+        if (spec.ports && !validPorts(spec.ports)) fail('bad-ports', portsProblem(spec.ports)!);
         if (node.code.length > MAX_CODE)
           fail('too-large', `Codebox source is limited to ${MAX_CODE} characters.`);
       }
       if (def.kind === 'comment')
-        node.text = typeof spec.text === 'string' ? spec.text.slice(0, 2000) : '';
+        node.text = typeof spec.text === 'string' ? cutText(spec.text, 2000) : '';
       if (spec.panel !== undefined && spec.panel !== null) {
         if (!validRect(spec.panel))
           fail('bad-panel', 'panel must be {x,y,w,h} with positive size.');
@@ -809,14 +824,25 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'disconnect': {
-      const edge = draft.doc.edges[intent.id];
+      const edge = own(draft.doc.edges, intent.id);
       if (!edge) fail('unknown-edge', `No edge "${intent.id}".`);
       draft.apply({ op: 'removeEdge', edge });
       return;
     }
     case 'disconnectInput': {
-      requireNode(draft, intent.to?.node);
-      for (const edge of edgesInto(draft.doc, intent.to.node, intent.to.port))
+      const node = requireNode(draft, intent.to?.node);
+      if (typeof intent.to.port !== 'string')
+        fail('bad-intent', 'disconnectInput needs to: {node, port}, the input to free.');
+      if (!catalog.input(node, intent.to.port))
+        fail(
+          'unknown-port',
+          `${node.id} has no input "${intent.to.port}".`,
+          `Inputs: ${catalog
+            .inputs(node)
+            .map(p => p.id)
+            .join(', ')}`,
+        );
+      for (const edge of edgesInto(draft.doc, node.id, intent.to.port))
         draft.apply({ op: 'removeEdge', edge });
       return;
     }
@@ -880,10 +906,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       if (intent.code.length > MAX_CODE)
         fail('too-large', `Codebox source is limited to ${MAX_CODE} characters.`);
       if (intent.ports !== undefined && !validPorts(intent.ports))
-        fail(
-          'bad-ports',
-          'Codebox ports must be up to 16 unique ids per side, each {id, type: "signal"|"gate"}.',
-        );
+        fail('bad-ports', portsProblem(intent.ports)!);
       if (intent.code !== node.code)
         draft.apply({
           op: 'setField',
@@ -929,7 +952,9 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
     }
     case 'setLabel': {
       const node = requireNode(draft, intent.node);
-      const to = intent.label ? String(intent.label).slice(0, 80) : undefined;
+      if (intent.label !== undefined && intent.label !== null && typeof intent.label !== 'string')
+        fail('bad-intent', 'label is text (or null to remove it).');
+      const to = intent.label ? cutText(intent.label, 80) : undefined;
       if (node.label === to) return;
       draft.apply({ op: 'setField', node: node.id, field: 'label', from: node.label, to });
       return;
@@ -938,13 +963,10 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       const node = requireNode(draft, intent.node);
       if (catalog.get(node.type).kind !== 'comment')
         fail('not-comment', `${node.id} is not a comment.`);
-      draft.apply({
-        op: 'setField',
-        node: node.id,
-        field: 'text',
-        from: node.text,
-        to: String(intent.text).slice(0, 2000),
-      });
+      if (typeof intent.text !== 'string') fail('bad-intent', 'text must be a string.');
+      const to = cutText(intent.text, 2000);
+      if (to === node.text) return;
+      draft.apply({ op: 'setField', node: node.id, field: 'text', from: node.text, to });
       return;
     }
     case 'setPanel': {
@@ -966,7 +988,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
     }
     case 'setName': {
       if (typeof intent.name !== 'string') fail('bad-value', 'A name is text.');
-      const name = intent.name.trim().slice(0, 80) || 'Untitled';
+      const name = cutText(intent.name.trim(), 80) || 'Untitled';
       if (name !== draft.doc.name)
         draft.apply({ op: 'setDoc', field: 'name', from: draft.doc.name, to: name });
       return;
@@ -995,8 +1017,8 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return updateElement(draft, intent.id, intent.set);
     case 'setRect': {
       const rect = checkRect(intent.rect);
-      if (draft.doc.ui.elements[intent.id]) return updateElement(draft, intent.id, { rect });
-      const node = draft.doc.nodes[intent.id];
+      if (own(draft.doc.ui.elements, intent.id)) return updateElement(draft, intent.id, { rect });
+      const node = own(draft.doc.nodes, intent.id);
       if (!node) fail('unknown-id', `Nothing called "${intent.id}" on the plugin.`);
       if (catalog.get(node!.type).kind !== 'widget')
         fail('not-widget', `${node!.id} is not a UI widget; only widgets appear on the plugin.`);
@@ -1021,12 +1043,19 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
     case 'arrange':
       return arrange(draft, intent.ids, intent.to);
     case 'group': {
-      const ids = [...new Set(intent.ids ?? [])];
+      if (!Array.isArray(intent.ids))
+        fail('bad-intent', 'group needs ids: the things on the plugin to group.');
+      const ids = [...new Set(intent.ids)];
       const stack = new Set(stackIds(draft));
       for (const id of ids) if (!stack.has(id)) fail('unknown-id', `"${id}" is not on the plugin.`);
       // A part's face (`<use>Face`) is a group even when it is one control.
       if (ids.length < (typeof intent.id === 'string' && intent.id.endsWith('Face') ? 1 : 2))
         fail('bad-intent', 'A group needs two or more things.');
+      // Exactly the members of a group: nothing changes, and the group keeps its id (a face stays `<use>Face`).
+      const same = Object.entries(draft.doc.ui.groups).find(
+        ([, members]) => members.length === ids.length && members.every(m => ids.includes(m)),
+      );
+      if (same && (intent.id === undefined || intent.id === same[0])) return;
       const id = intent.id ?? nextNodeId(draft.doc, 'group');
       if (!NODE_ID_PATTERN.test(id))
         fail('bad-id', `Group id "${id}" must match ${NODE_ID_PATTERN}.`);
@@ -1039,7 +1068,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'ungroup': {
-      if (!draft.doc.ui.groups[intent.id])
+      if (!own(draft.doc.ui.groups, intent.id))
         fail(
           'unknown-id',
           `No group "${intent.id}".`,
@@ -1119,20 +1148,29 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'updateAsset': {
-      const old = assetsOf(draft.doc.files)[intent.id];
+      const old = own(assetsOf(draft.doc.files), intent.id);
       if (!old) fail('unknown-asset', `No asset "${intent.id}".`);
+      if (!intent.set || typeof intent.set !== 'object')
+        fail('bad-intent', 'updateAsset needs set: {name?, source?}.');
       const next: Record<string, unknown> = { ...old! };
       if (intent.set?.source !== undefined) {
         if (intent.set.source === null) delete next.source;
         else next.source = intent.set.source;
       }
       if (intent.set?.name !== undefined) {
-        const typed = String(intent.set.name)
-          .trim()
-          .replace(/[^A-Za-z0-9_.@+ -]/g, '-');
+        if (typeof intent.set.name !== 'string') fail('bad-value', 'An asset name is text.');
+        const typed = intent.set.name.trim();
         if (!typed) fail('bad-value', 'An asset needs a name.');
+        // Kept as a file's name is kept when it is added; a name with nothing to keep is refused.
+        const plain = plainFileName(typed);
+        if (!plain.stem)
+          fail(
+            'bad-value',
+            `"${typed.slice(0, typed.length - plain.ext.length)}" has no character a file name can keep.`,
+            `Use ${FILE_NAME_RULE}, such as "kick 2".`,
+          );
         // The extension says what the file is (typeOfPath), so a rename keeps it.
-        const name = renamedFile(old!.name, typed, old!.mime);
+        const name = renamedFile(old!.name, `${plain.stem}${plain.ext}`, old!.mime);
         if (name === null) {
           const { ext } = splitFileName(old!.name, old!.mime);
           fail(
@@ -1163,7 +1201,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'replaceAsset': {
-      const old = assetsOf(draft.doc.files)[intent.id];
+      const old = own(assetsOf(draft.doc.files), intent.id);
       if (!old) fail('unknown-asset', `No asset "${intent.id}".`);
       const c = intent.contents;
       if (!c || typeof c !== 'object')
@@ -1183,7 +1221,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'removeAsset': {
-      const old = assetsOf(draft.doc.files)[intent.id];
+      const old = own(assetsOf(draft.doc.files), intent.id);
       if (!old) fail('unknown-asset', `No asset "${intent.id}".`);
       const uses = usesOfAsset(draft.doc, intent.id);
       if (uses.length)
@@ -1206,7 +1244,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         const u = intent.underlay;
         if (!u || typeof u !== 'object')
           fail('bad-intent', 'underlay is {asset, opacity, visible} or null.');
-        const asset = assetsOf(draft.doc.files)[u.asset];
+        const asset = own(assetsOf(draft.doc.files), u.asset);
         if (!asset) fail('unknown-asset', `No asset "${u.asset}".`);
         if (!asset!.mime.startsWith('image/'))
           fail('bad-asset', `Asset "${u.asset}" is not a picture.`);
@@ -1278,6 +1316,12 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         else {
           if (!isTextPath(path))
             fail('bad-file', `${path} is not a text file; add it as an asset instead.`);
+          // A work keeps text without NUL characters (asText): one with them would be left out when the work is read.
+          if (text.includes('\u0000'))
+            fail(
+              'bad-file',
+              `${path} holds a NUL character (U+0000), which a text file cannot keep; remove it to save the file.`,
+            );
           if (byteLength(text) > WORK_LIMITS.textBytes)
             fail('too-large', `${path} is larger than ${WORK_LIMITS.textBytes / 1024 / 1024} MB.`);
           next[path] = { text };
@@ -1310,7 +1354,8 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       const seen = new Set<string>();
       const list = intent.network.map(n => {
         const origin = networkOrigin(String((n as { origin?: unknown })?.origin ?? ''));
-        const reason = String((n as { reason?: unknown })?.reason ?? '').trim();
+        const given = (n as { reason?: unknown })?.reason;
+        const reason = typeof given === 'string' ? given.trim() : '';
         if (!origin)
           fail(
             'bad-intent',
@@ -1390,7 +1435,8 @@ function checkedSpread(catalog: Catalog, node: PatchNode, portId: PortId, raw: u
 
 // ---- the plugin's screen ------------------------------------------------------------------
 function checkContext(draft: Draft): CheckContext {
-  const widgets: Record<string, true> = {};
+  // No prototype: a bind to "constructor" names no control.
+  const widgets: Record<string, true> = Object.create(null);
   for (const n of Object.values(draft.doc.nodes))
     if (draft.catalog.find(n.type)?.kind === 'widget') widgets[n.id] = true;
   return { assets: assetsOf(draft.doc.files), nodes: widgets };
@@ -1405,7 +1451,8 @@ function stackIds(draft: Draft): string[] {
   return stackOrder(draft.doc.ui, placedWidgets(draft));
 }
 function requireElement(draft: Draft, id: unknown): UiElement {
-  if (typeof id !== 'string' || !draft.doc.ui.elements[id]) {
+  const element = own(draft.doc.ui.elements, id);
+  if (!element) {
     const known = Object.keys(draft.doc.ui.elements).sort();
     fail(
       'unknown-element',
@@ -1413,7 +1460,7 @@ function requireElement(draft: Draft, id: unknown): UiElement {
       known.length ? `Elements: ${known.join(', ')}` : 'The plugin has no decorations yet.',
     );
   }
-  return draft.doc.ui.elements[id as string]!;
+  return element!;
 }
 /** Groups without these ids; groups left with fewer than two members dissolve. */
 function withoutMembers(groups: PluginUi['groups'], ids: readonly string[]): PluginUi['groups'] {
@@ -1464,7 +1511,7 @@ function addElement(draft: Draft, spec: NewElement, created: string[]) {
   const id =
     typeof spec.id === 'string' && spec.id
       ? spec.id
-      : nextNodeId(draft.doc, ELEMENT_STEM[spec.kind as ElementKind] ?? 'element');
+      : nextNodeId(draft.doc, own(ELEMENT_STEM, spec.kind) ?? 'element');
   if (!NODE_ID_PATTERN.test(id))
     fail(
       'bad-id',
@@ -1495,7 +1542,14 @@ function updateElement(draft: Draft, id: string, set: Record<string, unknown>) {
     if (value === null) delete candidate[key];
     else candidate[key] = value;
   }
-  const next = checkElement(candidate, checkContext(draft)) as unknown as Record<string, unknown>;
+  const base = checkContext(draft);
+  // A bind the update keeps may name a control removed since: it stays, and shows the control again when it comes back.
+  const bind = (old as { bind?: unknown }).bind;
+  const ctx =
+    typeof bind === 'string' && !Object.hasOwn(set, 'bind')
+      ? { ...base, nodes: { ...base.nodes, [bind.split('.')[0]!]: true } }
+      : base;
+  const next = checkElement(candidate, ctx) as unknown as Record<string, unknown>;
   for (const key of Object.keys(set)) {
     const from = (old as unknown as Record<string, unknown>)[key],
       to = next[key];
@@ -1727,6 +1781,18 @@ function pruneAfterPortChange(draft: Draft, id: NodeId) {
         from: undefined,
         to: defaultValue(port),
       });
+  // A new range (a control's min or max) takes a value outside it along to its nearest end.
+  for (const port of inputs) {
+    const value = draft.doc.nodes[id]!.values[port.id];
+    if (typeof value === 'number' && Number.isFinite(value) && checkPortValue(port, value))
+      draft.apply({
+        op: 'setValue',
+        node: id,
+        port: port.id,
+        from: value,
+        to: clampPortValue(port, value),
+      });
+  }
   dropStaleSpreads(draft, id);
 }
 
@@ -1768,6 +1834,7 @@ function defaultStem(type: string): string {
     sampleAndHold: 'sh',
     curvedAdsr: 'adsr',
     musicalLfo: 'mlfo',
+    stepSequencer: 'seq',
   };
   return short[name] ?? name;
 }

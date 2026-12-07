@@ -38,6 +38,13 @@ describe('editing the plugin layout', () => {
     expect(nudge({ a: r(390, 290, 20, 20) }, 50, 50, frame)).toEqual({ a: r(392, 292, 20, 20) });
     expect(grow({ a: r(0, 0, 10, 10) }, -20, 5)).toEqual({ a: r(0, 0, 4, 15) });
   });
+  it('an arrow moves things only the way it points, also when they were dragged past the edge', () => {
+    const out = { a: r(410, 100, 60, 40) }; // past the right edge, where a drag can leave it
+    expect(nudge(out, 0, 1, frame)).toEqual({ a: r(410, 101, 60, 40) });
+    expect(nudge(out, 1, 0, frame)).toEqual(out);
+    expect(nudge(out, -10, 0, frame)).toEqual({ a: r(400, 100, 60, 40) });
+    expect(nudge({ a: r(100, -80, 60, 40) }, 0, -1, frame)).toEqual({ a: r(100, -80, 60, 40) });
+  });
   it('a nudged selection moves as one: it stops where the first of its things reaches the edge', () => {
     expect(nudge({ a: r(0, 100, 100, 40), b: r(200, 100, 100, 40) }, -100, 0, frame)).toEqual({
       a: r(-92, 100, 100, 40),

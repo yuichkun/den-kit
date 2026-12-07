@@ -2,11 +2,13 @@
 // The dialog that edits a codebox: its source, its inputs and outputs, and the problems
 // the type check and the compiler find.
 import { computed, ref, watch } from 'vue';
+import { indent } from './indent.ts';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import { droppedCables, type PortRenames } from '../work/ops.ts';
 import type { PatchEdge, PatchNode, PortSpec } from '../work/schema.ts';
 import { useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
+import { composing } from './keys.ts';
 
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
@@ -60,7 +62,16 @@ const specs = (list: PortRow[]): PortSpec[] => list.map(({ id, type }) => ({ id,
 const renamed = (list: PortRow[]) =>
   Object.fromEntries(list.filter(p => p.was && p.was !== p.id).map(p => [p.was!, p.id]));
 const cable = (e: PatchEdge) => `${e.from.node}.${e.from.port} → ${e.to.node}.${e.to.port}`;
-const issues = computed(() => session.issues.value.filter(i => i.node === props.id));
+// A problem inside a part names the use on the main patch and the codebox at the end of its path;
+// a part used more than once has the same problem in each use, and it is listed once.
+const issues = computed(() => {
+  const seen = new Set<string>();
+  return session.issues.value.filter(i => {
+    if ((i.path?.at(-1) ?? i.node) !== props.id) return false;
+    const key = JSON.stringify([i.severity, i.code, i.line, i.column, i.message]);
+    return !seen.has(key) && !!seen.add(key);
+  });
+});
 const source = ref<InstanceType<typeof CodeArea> | null>(null);
 const dirty = computed(
   () =>
@@ -104,12 +115,10 @@ function apply() {
   source.value?.focus();
 }
 function tab(e: KeyboardEvent) {
+  if (composing(e)) return;
   if (e.key === 'Tab') {
     e.preventDefault();
-    const t = e.target as HTMLTextAreaElement;
-    const s = t.selectionStart;
-    code.value = code.value.slice(0, s) + '  ' + code.value.slice(t.selectionEnd);
-    requestAnimationFrame(() => t.setSelectionRange(s + 2, s + 2));
+    indent(e.target as HTMLTextAreaElement);
   }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') apply();
 }
@@ -195,7 +204,7 @@ h4 {
   margin: 8px 0 4px;
   color: var(--text-muted);
   font-size: 11px;
-  text-transform: uppercase;
+  text-transform: var(--case-control);
 }
 .port {
   display: flex;

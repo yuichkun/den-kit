@@ -21,6 +21,7 @@ import StartScreen from './StartScreen.vue';
 import PluginInspector from './plugin/PluginInspector.vue';
 import CanvasEditor from './plugin/CanvasEditor.vue';
 import Settings from './Settings.vue';
+import { composing } from './keys.ts';
 
 const props = defineProps<{
   session: KitSession;
@@ -188,7 +189,7 @@ const banner = computed(() => {
 });
 
 // ⌘Z / ⇧⌘Z are the only undo controls, so they must work after touching a
-// slider, checkbox or menu; only text fields keep their own native undo.
+// slider, checkbox or menu; only text fields keep their own native undo (the AI prompt only while it has text).
 // Letter keys go by their physical key (e.code), so ⌥ and keyboard layouts do not matter.
 const TEXT_FIELD =
   'textarea, [contenteditable], input:not([type]), input[type=text], input[type=number], input[type=search]';
@@ -206,6 +207,7 @@ function keys(e: KeyboardEvent) {
   if (
     field instanceof HTMLInputElement &&
     e.key === 'Escape' &&
+    !composing(e) &&
     field.closest('[data-testid=plugin-inspector], [data-testid=inspector]')
   ) {
     e.preventDefault();
@@ -242,7 +244,16 @@ function keys(e: KeyboardEvent) {
     openNew();
     return;
   }
-  if (field && !settled) return; // the prompt keeps its own undo
+  // The prompt keeps its own undo while something is typed; empty (as right after sending), it has nothing
+  // to take back, so ⌘Z takes back the work (but not while drawing: there ⌘Z is for the marks).
+  const emptyPrompt =
+    field instanceof HTMLTextAreaElement &&
+    field.matches('[data-testid=ai-input]') &&
+    !field.value &&
+    !session.inking.value &&
+    mod &&
+    (e.code === 'KeyZ' || e.code === 'KeyY');
+  if (field && !settled && !emptyPrompt) return;
   if (mod && e.code === 'KeyZ') {
     e.preventDefault();
     if (e.shiftKey) session.redo();
@@ -325,6 +336,14 @@ onBeforeUnmount(() => {
 function rename() {
   session.commit([{ op: 'setName', name: name.value }]);
 }
+// A name typed but not entered yet (Enter or leaving the field enters it) goes into the work when the page goes away.
+function keepTypedName() {
+  if (name.value === session.doc.value.name) return;
+  rename();
+  session.saveNow();
+}
+onMounted(() => window.addEventListener('pagehide', keepTypedName));
+onBeforeUnmount(() => window.removeEventListener('pagehide', keepTypedName));
 function openNew() {
   menu.value = false;
   newAsked.value = true;
@@ -526,7 +545,7 @@ async function importPatch(e: Event) {
             </div>
             <button
               v-if="focusMode"
-              class="leave-focus"
+              class="primary leave-focus"
               data-testid="leave-focus"
               @click="setFocus(false)"
             >

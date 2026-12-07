@@ -125,6 +125,10 @@ input[type='range'] {
   border-color: var(--accent);
   font-weight: 600;
 }
+/* A button with its own fill and text keeps both under the mouse, or the text sits on the plain button's hover. */
+.update-ready:hover:not(:disabled) {
+  background: var(--accent);
+}
 .ai-toggle,
 .patch-menu .menu button {
   display: inline-flex;
@@ -147,9 +151,6 @@ input[type='range'] {
   right: 10px;
   z-index: 40;
   opacity: 0.25;
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--text-on-ink);
   transition: opacity 0.2s;
   display: inline-flex;
   gap: 8px;
@@ -157,6 +158,11 @@ input[type='range'] {
 }
 .leave-focus:hover {
   opacity: 1;
+}
+/* The key's hint is in the button's text color, as muted text is not readable on the ink. */
+.leave-focus .kbd-hint {
+  color: inherit;
+  border-color: color-mix(in srgb, currentColor 40%, transparent);
 }
 .toolbar {
   display: flex;
@@ -363,7 +369,7 @@ input[type='range'] {
   font-size: 11px;
   color: var(--text-muted);
   padding: 4px 10px;
-  text-transform: uppercase;
+  text-transform: var(--case-control);
   letter-spacing: 0.06em;
 }
 .patch-menu .menu-note {
