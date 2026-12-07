@@ -137,9 +137,10 @@ onBeforeUnmount(() => {
   observer?.disconnect();
   cancelAnimationFrame(raf);
 });
-// Another theme or look font resizes no control and may load no font, so the controls fit their text to it here.
+// Another theme, look font or control text style resizes no control and may load no font, so the controls fit their
+// text to it here.
 watch(
-  () => JSON.stringify(props.spec.vars),
+  () => JSON.stringify([props.spec.vars, props.spec.widgets.map(w => w.style?.textStyle ?? null)]),
   () => {
     for (const el of stage.value?.querySelectorAll<HTMLElement & { fitText?: () => void }>(
       '[data-widget] > *',

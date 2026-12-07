@@ -223,6 +223,12 @@ describe('looking the plugin over', () => {
         );
       });
     assert.deepEqual(await overflowing(), [], 'graphite');
+    // The control's own text style, as the inspector's Label text sets it: bigger, in another font.
+    await kit(page, k =>
+      k.commit([{ op: 'setStyle', node: 'sHz', style: { textStyle: { size: 16, font: 'mono' } } }]),
+    );
+    assert.deepEqual(await overflowing(), [], 'its own text style');
+    await kit(page, k => k.commit([{ op: 'setStyle', node: 'sHz', style: null }]));
     await page.selectOption('[data-testid=plugin-theme]', 'neon');
     assert.equal(await kit(page, k => k.doc.value.panel.theme), 'neon');
     assert.deepEqual(await overflowing(), [], 'neon');
