@@ -220,7 +220,22 @@ export default defineConfig({
     host: '127.0.0.1',
     // Cross-origin isolation: the pod (BrowserPod) needs SharedArrayBuffer.
     headers: ISOLATION,
-    fs: { allow: [kit] },
+    fs: {
+      allow: [kit],
+      // Never served: Vite's defaults (this list replaces them), Codex's home with the ChatGPT sign-in, and .logs.
+      deny: [
+        '.env',
+        '.env.*',
+        '*.{crt,pem,key,p12,pfx,cer,der}',
+        '.npmrc',
+        '.yarnrc.yml',
+        '**/.git/**',
+        '**/.codex-home/**',
+        '**/.logs/**',
+      ],
+    },
+    // No other origin, such as a work's, reads what the server serves: only den-kit's own page does.
+    cors: false,
     // Codex's home (bridge/codex/process.ts): the plugins Codex writes there hold tsconfig.json files, and Vite
     // reloads every open page when a tsconfig.json it watches changes. Nothing den-kit serves comes from there.
     watch: { ignored: ['**/.codex-home/**'] },

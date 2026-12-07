@@ -1,11 +1,18 @@
-// The development server (`vp run dev`; the harness serves the same Vite config) and Codex's home, .codex-home in
-// the repository: what Codex writes there, tsconfig.json files among it, leaves the open page as it is.
+// The development server (`vp run dev`; the harness serves the same Vite config) and two folders in the repository:
+// Codex's home, .codex-home, which holds the developer's ChatGPT sign-in, and .logs. What Codex writes in its home,
+// tsconfig.json files among it, leaves the open page as it is; the server serves neither folder; and no other origin,
+// such as a work's, reads what the server serves.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { resolveConfig } from 'vite';
 import { kitRoot, openKit, startHarness, type Harness } from './harness.ts';
+
+/** A work's origin in the development host (dev/sandbox.ts), where its code parts run. */
+const WORK = 'http://work-a.localhost:5181';
 
 let h: Harness;
 before(async () => {
@@ -60,4 +67,56 @@ describe('the development server', () => {
       }
     },
   );
+
+  it("does not serve Codex's sign-in folder or the logs", async () => {
+    const name = `e2e-${process.pid}-${Date.now()}`;
+    const secret = `e2e-secret-${name}`;
+    // Only these two folders are made and removed: .codex-home may hold a developer's Codex sign-in.
+    const folders = ['.codex-home', '.logs'].map(folder => `/${folder}/${name}`);
+    try {
+      const answers = [];
+      for (const folder of folders) {
+        const path = `${folder}/auth.json`;
+        const file = join(kitRoot, path);
+        mkdirSync(join(kitRoot, folder), { recursive: true });
+        writeFileSync(file, JSON.stringify({ tokens: { access_token: secret } }));
+        // As a file, as a module, and by its place on the disk.
+        for (const url of [path, `${path}?import`, `/@fs${pathToFileURL(file).pathname}`]) {
+          const r = await fetch(new URL(url, h.url), { headers: { origin: WORK } });
+          answers.push({
+            url,
+            refused: r.status === 403 || r.status === 404,
+            cors: r.headers.get('access-control-allow-origin'),
+            contents: (await r.text()).includes(secret),
+          });
+        }
+      }
+      assert.deepEqual(
+        answers,
+        answers.map(({ url }) => ({ url, refused: true, cors: null, contents: false })),
+      );
+    } finally {
+      for (const folder of folders) rmSync(join(kitRoot, folder), { recursive: true, force: true });
+    }
+  });
+
+  it("lets no other origin, such as a work's, read what it serves", async () => {
+    const r = await fetch(new URL('/dev/page.ts', h.url), { headers: { origin: WORK } });
+    assert.deepEqual(
+      { status: r.status, cors: r.headers.get('access-control-allow-origin') },
+      { status: 200, cors: null },
+    );
+  });
+
+  it('refuses at least the files Vite refuses by default', async () => {
+    const vite = await resolveConfig(
+      { configFile: false, envDir: false, logLevel: 'silent' },
+      'serve',
+    );
+    const deny = h.server.config.server.fs.deny;
+    assert.deepEqual(
+      vite.server.fs.deny.filter(pattern => !deny.includes(pattern)),
+      [],
+    );
+  });
 });
