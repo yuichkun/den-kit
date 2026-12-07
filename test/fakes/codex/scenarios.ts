@@ -711,6 +711,21 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    // An edit, a pause for the person to change the same value, then one more edit.
+    name: 'conflict-then-more',
+    match: /open the filter, then raise the level/i,
+    async run(t) {
+      await t.call('kit_apply_ops', {
+        ops: [{ op: 'setValue', node: 'cut1', port: 'hz', value: 1500 }],
+      });
+      await t.sleep(Number(process.env.FAKE_CODEX_CONFLICT_MS ?? 1500));
+      await t.call('kit_apply_ops', {
+        ops: [{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }],
+      });
+      await t.call('kit_finish', { summary: 'Opened the filter, then raised the level.' });
+    },
+  },
+  {
     name: 'usage',
     match: /usage limit/i,
     async run(t) {

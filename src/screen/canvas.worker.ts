@@ -197,7 +197,10 @@ async function load(code: string) {
     ready = true;
     postMessage({ type: 'loaded', interactive: !!pointer });
   } catch (error) {
-    if (mine === generation) fail(error, 'Loading');
+    if (mine !== generation) return;
+    fail(error, 'Loading');
+    // The load is over all the same; the page would otherwise take the wait for a stuck frame.
+    postMessage({ type: 'drawn' });
   } finally {
     URL.revokeObjectURL(url);
   }

@@ -147,11 +147,12 @@ describe('My parts in the session', () => {
     const r = session.saveToMyParts('tone');
     expect(r).toEqual({
       ok: false,
-      message: 'My parts could not be saved: the browser storage is full.',
+      message: expect.stringMatching(/^My parts could not be saved: there is no space left/),
     });
+    expect(r.message).not.toMatch(/browser/i);
     expect(session.doc.value).toBe(before);
     expect(session.myParts.value.parts).toEqual({});
-    expect(session.toasts.value.some(t => /storage is full/.test(t.text))).toBe(true);
+    expect(session.toasts.value.some(t => /no space left/.test(t.text))).toBe(true);
   });
   it('a corrupted My parts record starts empty instead of failing', () => {
     const storage = memoryStorage();

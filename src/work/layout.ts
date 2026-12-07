@@ -34,7 +34,13 @@ const VIZ = new Set([
 ]);
 export const hasViz = (type: string) => VIZ.has(type);
 
-/** Inputs drawn on the module edge (audio, gates, face params, connected); the rest live in the inspector. */
+/** A step of a module's grid (Catalog.grid), and the height of one of its rows: the height of a port's row, so each row meets its output. */
+export const STEP = { width: 14, row: 24, group: 4 } as const;
+/** The width of a grid of `steps` steps: every four steps stand a little apart. */
+export const gridWidth = (steps: number) =>
+  steps * STEP.width + Math.floor(Math.max(0, steps - 1) / 4) * STEP.group;
+
+/** Inputs drawn on the module edge (audio, gates, face params, connected); the rest live in the inspector. A grid's steps are on the module; one with a cable in is on the edge too, so the cable has an end. */
 export function visibleInputs(
   catalog: Catalog,
   node: PatchNode,
@@ -42,7 +48,10 @@ export function visibleInputs(
   expanded: boolean,
 ): { shown: PortDef[]; hidden: number } {
   const def = catalog.find(node.type);
-  const all = catalog.inputs(node).filter(p => !p.hidden);
+  const steps = new Set(catalog.grid(node).flat());
+  const all = catalog
+    .inputs(node)
+    .filter(p => !p.hidden && (!steps.has(p.id) || connected.has(p.id)));
   if (expanded || !def) return { shown: all, hidden: 0 };
   const face = new Set(catalog.face(node));
   const shown = all.filter(
@@ -80,6 +89,7 @@ export function moduleBox(
     .inputs(node)
     .filter(p => face.has(p.id) && !connected.has(p.id) && p.type === 'signal').length;
   const part = node.type === 'kit.part';
+  const grid = catalog.grid(node);
   const enumCfg = def?.config.find(
     c =>
       c.kind === 'enum' &&
@@ -109,6 +119,7 @@ export function moduleBox(
     def?.kind === 'codebox' ? 96 : 0,
     node.type === 'kit.comment' ? 160 : 0,
     part ? 150 : 0,
+    grid.length ? gridWidth(Math.max(...grid.map(row => row.length))) + 8 : 0,
   );
   const width = Math.max(
     def?.kind === 'partIn' || def?.kind === 'partOut' ? 132 : 108,
@@ -122,7 +133,8 @@ export function moduleBox(
     (widget ? 40 : 0) +
     (def?.kind === 'codebox' ? 34 : 0) +
     (node.type === 'kit.comment' ? 40 : 0) +
-    (part ? 40 : 0);
+    (part ? 40 : 0) +
+    grid.length * STEP.row;
   const height = 24 + Math.max(rows * 24 + 4, faceH) + 8;
   return { width, height, left, right, face: faceW, rows };
 }
