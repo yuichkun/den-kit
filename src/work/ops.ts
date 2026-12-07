@@ -633,6 +633,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       for (const c of def.config) {
         const value =
           spec.config && Object.hasOwn(spec.config, c.id) ? spec.config[c.id] : c.default;
+        if (value === undefined && c.default === undefined) continue;
         const reason = checkConfigValue(c, value);
         if (reason) fail('bad-config', reason);
         checkAssetConfig(draft, c, value);
