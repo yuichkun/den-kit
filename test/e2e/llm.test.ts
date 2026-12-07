@@ -108,14 +108,29 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
       assert.deepEqual(listen.types, ['text', 'image']);
       assert.equal(listen.images[0]!.mimeType, 'image/png');
       assert.match(listen.images[0]!.prefix, /^iVBORw0KGgo/);
-      // ⌘Z takes the whole LLM edit back.
-      await page.locator('[data-testid=ai-input]').blur();
-      await page.keyboard.press('Control+z');
+      // ⌘Z right after sending, with the focus still in the (empty) prompt, takes the whole LLM edit back.
+      const nodes = () => kit(page, k => JSON.stringify(Object.keys(k.doc.value.nodes).sort()));
+      const after = await nodes();
       assert.equal(
-        await kit(page, k => JSON.stringify(Object.keys(k.doc.value.nodes).sort())),
-        before,
+        await page.evaluate(() => document.activeElement?.getAttribute('data-testid')),
+        'ai-input',
       );
+      // While something is typed, ⌘Z belongs to the text.
+      await page.keyboard.type('more');
+      await page.keyboard.press('Control+z');
+      assert.equal(await nodes(), after, 'typing in the prompt keeps its own undo');
+      await page.locator('[data-testid=ai-input]').fill('');
+      await page.keyboard.press('Control+z');
+      assert.equal(await nodes(), before);
       assert.equal((await lineFor(page, 'wobble the cutoff')).undone, true);
+      // ⇧⌘Z puts it back, and ⌘Y works the same way.
+      await page.keyboard.press('Control+Shift+z');
+      assert.equal(await nodes(), after);
+      await page.keyboard.press('Control+z');
+      await page.keyboard.press('Control+y');
+      assert.equal(await nodes(), after);
+      await page.keyboard.press('Control+z');
+      assert.equal(await nodes(), before);
       assert.deepEqual(errors, []);
       assert.deepEqual(h.codex!.violations(), []);
       await page.close();
