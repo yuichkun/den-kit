@@ -8,9 +8,7 @@ import { editorParameters, mount, storySession } from './story-frame.ts';
 const meta = {
   title: 'Editor/Keyboard bar',
   tags: ['editor', '!autodocs'],
-  // The accessibility check reports, without failing: the octave names on the keys (the plugin's
-  // keyboard control) are below 4.5:1 contrast.
-  parameters: { ...editorParameters, a11y: { test: 'todo' } },
+  parameters: editorParameters,
 } satisfies Meta;
 
 export default meta;

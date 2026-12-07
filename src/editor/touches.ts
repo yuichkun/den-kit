@@ -7,6 +7,7 @@ import type { KitSession } from './session.ts';
 
 export interface TouchMark {
   color: string;
+  ink: string;
   name: string;
 }
 
@@ -19,7 +20,7 @@ export function useTouches(session: KitSession): ComputedRef<Map<string, TouchMa
     const map = new Map<string, TouchMark>();
     for (const t of list.value)
       if (now.value - t.at < TOUCH_MS)
-        for (const id of t.ids) map.set(id, { color: t.color, name: t.name });
+        for (const id of t.ids) map.set(id, { color: t.color, ink: t.ink, name: t.name });
     return map;
   });
   const stop = () => {
