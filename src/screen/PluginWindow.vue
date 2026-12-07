@@ -6,7 +6,7 @@
 // lamps, canvases, code parts), then the look's CSS, scoped to this plugin. Playing
 // happens here (widget changes and notes go out as events); editing does not: the
 // plugin view lays its edit layer over each item (`cell` slot) and the plugin (`overlay`).
-import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { skinParams } from '../work/skins.ts';
 import { sanitizeCss } from '../work/ui.ts';
 import { boxCss, fillCss, widgetVars, type AssetUrl } from './css.ts';
@@ -139,6 +139,18 @@ onBeforeUnmount(() => {
   observer?.disconnect();
   cancelAnimationFrame(raf);
 });
+// Another theme, look font or control text style resizes no control and may load no font, so the controls fit their
+// text to it here.
+watch(
+  () => JSON.stringify([props.spec.vars, props.spec.widgets.map(w => w.style?.textStyle ?? null)]),
+  () => {
+    for (const el of stage.value?.querySelectorAll<HTMLElement & { fitText?: () => void }>(
+      '[data-widget] > *',
+    ) ?? [])
+      el.fitText?.();
+  },
+  { flush: 'post' },
+);
 </script>
 
 <template>

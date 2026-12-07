@@ -221,6 +221,62 @@ describe('looking the plugin over', () => {
     await page.close();
   });
 
+  it('another base theme: the controls fit their readouts to its fonts at once', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        { op: 'setTheme', theme: 'graphite' },
+        {
+          op: 'addNode',
+          node: {
+            id: 'sHz',
+            type: 'ui.slider',
+            label: 'Cutoff',
+            pos: { x: -300, y: 0 },
+            panel: { x: 20, y: 20, w: 44, h: 160 },
+            config: { min: 20, max: 20000, scale: 'log', unit: 'Hz', initial: 20 },
+            values: { value: 20000 },
+          },
+        },
+      ]),
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-testid=plugin-view] [data-widget=sHz] dk-slider');
+    // Each readout against the room it has (a centred row is as wide as its text), after the page has drawn.
+    const overflowing = () =>
+      page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return [...document.querySelectorAll('dk-slider')].flatMap(el =>
+          [...el.shadowRoot!.querySelectorAll<HTMLElement>('.value')]
+            .filter(
+              row =>
+                row.scrollWidth >
+                Math.min(
+                  row.clientWidth,
+                  row.parentElement?.clientWidth ?? Infinity,
+                  el.clientWidth,
+                ) +
+                  1,
+            )
+            .map(row => `"${row.textContent}" ${row.scrollWidth}px in ${el.clientWidth}px`),
+        );
+      });
+    assert.deepEqual(await overflowing(), [], 'graphite');
+    // The control's own text style, as the inspector's Label text sets it: bigger, in another font.
+    await kit(page, k =>
+      k.commit([{ op: 'setStyle', node: 'sHz', style: { textStyle: { size: 16, font: 'mono' } } }]),
+    );
+    assert.deepEqual(await overflowing(), [], 'its own text style');
+    await kit(page, k => k.commit([{ op: 'setStyle', node: 'sHz', style: null }]));
+    await page.selectOption('[data-testid=plugin-theme]', 'neon');
+    assert.equal(await kit(page, k => k.doc.value.panel.theme), 'neon');
+    assert.deepEqual(await overflowing(), [], 'neon');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a canvas that never finishes a frame fails, as it does for the person; a quick one passes', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
