@@ -100,24 +100,38 @@ async function buildFile(path: string): Promise<Response> {
   return r;
 }
 
-/** Ask the server for each of the work's assets, as its sound and screen will; each one it does not send is named at once. */
+/** How many of the work's assets are asked for at once, and how long one may keep its request open. */
+const CHECKS_AT_ONCE = 2;
+const CHECK_MS = 10_000;
+
+/**
+ * Ask the server for each of the work's assets, as its sound and screen will; each one it does not send is named at
+ * once. A few at a time, and none for long: the checks leave the server's connections to what plays.
+ */
 function checkAssets(work: PatchDocument) {
   const paths = Object.keys(assetsOf(work.files));
+  const queue = [...paths];
   const failed = new Set<string>();
-  for (const path of paths)
-    void fetch(path)
-      .then(
-        r => {
-          void r.body?.cancel();
-          return r.ok;
-        },
-        () => false,
-      )
-      .then(sent => {
-        if (sent) return;
-        failed.add(path);
-        missing.value = paths.filter(p => failed.has(p));
-      });
+  const check = async (path: string) => {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), CHECK_MS);
+    // Not sent: an answer that is not OK, or a failed request; a server that has not answered yet is neither.
+    const unsent = await fetch(path, { signal: stop.signal }).then(
+      r => {
+        void r.body?.cancel();
+        return !r.ok;
+      },
+      () => !stop.signal.aborted,
+    );
+    clearTimeout(timer);
+    if (!unsent) return;
+    failed.add(path);
+    missing.value = paths.filter(p => failed.has(p));
+  };
+  const next = async (): Promise<void> => {
+    for (let path = queue.shift(); path !== undefined; path = queue.shift()) await check(path);
+  };
+  for (let i = 0; i < CHECKS_AT_ONCE; i++) void next();
 }
 
 onMounted(async () => {
@@ -126,12 +140,13 @@ onMounted(async () => {
     if ('error' in manifest) throw new Error(manifest.error);
     const read = parseDocument(manifest.document, catalog);
     if (!read.ok) throw new Error(read.error);
-    // Alongside, never in the way: a server slow to answer for an asset does not hold the rest back.
-    checkAssets(read.doc);
     const [moduleSource, wasm] = await Promise.all([
       buildFile(PROCESSOR_MODULE).then(r => r.text()),
       buildFile(PROCESSOR_WASM).then(r => r.arrayBuffer()),
     ]);
+    // Once the sound's files are here, alongside, never in the way: a server slow to answer for an asset holds the
+    // rest back neither by its time nor by the connections it keeps.
+    checkAssets(read.doc);
     artifact = {
       hash: manifest.processor.hash,
       meta: manifest.processor.meta as Artifact['meta'],

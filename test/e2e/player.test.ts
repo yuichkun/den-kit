@@ -821,6 +821,38 @@ describe('the player page', () => {
     await player.close();
   });
 
+  it("plays with many of the work's assets left unanswered: their checks leave the connections to the sound", async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    // More pictures than the browser opens connections to one server for.
+    const exported = await page.evaluate(async logo => {
+      const k = (window as any).__kit;
+      const ids: string[] = [];
+      for (let i = 0; i < 8; i++)
+        ids.push(
+          (await k.addAssetFile(new File([logo], `pic${i}.svg`, { type: 'image/svg+xml' })))?.id,
+        );
+      return { ids, bytes: Array.from((await k.exportWork()) as Uint8Array) };
+    }, LOGO);
+    await page.close();
+    assert.equal(exported.ids.length, 8);
+    const whole = new Map(
+      [...entriesOf(exported.bytes)]
+        .filter(([p]) => p.startsWith('build/'))
+        .map(([p, d]) => [p.slice('build/'.length), d] as const),
+    );
+    const player = await h.browser.newPage();
+    await player.goto(`${await serve(whole, ISOLATED, exported.ids)}/index.html`);
+    await player.waitForFunction(
+      () => document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'ready',
+      null,
+      { timeout: 30000 },
+    );
+    await player.click('[data-testid=player-start]');
+    await waitPlaying(player);
+    await player.close();
+  });
+
   it('says a build missing one of its files cannot be played, and what to do, instead of offering to play', async () => {
     const site = await serve(new Map([...build].filter(([p]) => p !== 'processor.wasm')), ISOLATED);
     const player = await h.browser.newPage();
