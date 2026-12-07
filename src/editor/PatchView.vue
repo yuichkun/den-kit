@@ -228,12 +228,16 @@ const ARROWS: Record<string, [number, number]> = {
 };
 let nudgeGesture = '';
 let nudgeAt = 0;
+let nudgeIds = '';
 function nudge(dx: number, dy: number) {
   const doc = session.doc.value;
   const ids = session.selection.value.filter(id => doc.nodes[id]);
   if (!ids.length) return;
-  // Repeated arrow presses are one undo step.
-  if (!nudgeGesture || performance.now() - nudgeAt > 1500) nudgeGesture = `nudge-${Date.now()}`;
+  // Repeated arrow presses on the same selection are one undo step.
+  const picked = [...ids].sort().join(' ');
+  if (!nudgeGesture || picked !== nudgeIds || performance.now() - nudgeAt > 1500)
+    nudgeGesture = `nudge-${Date.now()}`;
+  nudgeIds = picked;
   nudgeAt = performance.now();
   const r = session.commit(
     ids.map(id => ({
@@ -338,12 +342,12 @@ function unpack() {
     id => session.doc.value.nodes[id]?.type === 'kit.part',
   );
   if (!uses.length) return;
-  const made: string[] = [];
-  for (const id of uses) {
-    const r = commit([{ op: 'unpackPart', node: id }], 'Unpack a part');
-    if (r.ok) made.push(...r.created);
-  }
-  session.select(made);
+  // One undo step for all of them.
+  const r = commit(
+    uses.map(id => ({ op: 'unpackPart' as const, node: id })),
+    uses.length > 1 ? 'Unpack parts' : 'Unpack a part',
+  );
+  if (r.ok) session.select(r.created);
 }
 function enter(id: string) {
   if (!session.enterPart(id))

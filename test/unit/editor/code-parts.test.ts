@@ -1,8 +1,9 @@
 // Where the editor's code parts come from (src/editor/code-parts.ts): the work's own
 // origin, which passes them through to the workspace's dev server while it runs, and
 // otherwise serves them as last built, when that build was made from the files the
-// work has now. The build and what the person allowed are kept by work in the host's
-// storage, and stay with that work when another takes its place in the window.
+// work has now. What the person allowed them, and the build, are kept by work in
+// the host's storage, and stay with that work when another takes its place in the
+// window.
 import { describe, expect, it } from 'vite-plus/test';
 import { nextTick, ref } from 'vue';
 import type { Host, Sandbox, Storage } from '../../../src/host/index.ts';
@@ -168,6 +169,37 @@ describe("the editor's code parts", () => {
     expect(parts.source.available).toBe(false);
     expect(parts.source.portal.value).toBeNull();
     expect(parts.source.message.value).toMatch(/cannot keep code parts apart/);
+  });
+
+  it('may use what the person allowed for this work on this computer; the work does not carry it, so a work received asks again', async () => {
+    const first = setup();
+    await settled();
+    expect(first.opened.at(-1)).toMatchObject({ origins: [], devices: [] });
+    first.parts.set({ origin: 'https://api.example.com', on: true });
+    first.parts.set({ device: 'midi', on: true });
+    await settled();
+    expect(first.opened.at(-1)).toMatchObject({
+      origins: ['https://api.example.com'],
+      devices: ['midi'],
+    });
+    expect(JSON.stringify(first.session.doc.value)).not.toMatch(/api\.example\.com|midi/);
+    // After a restart, on this computer.
+    const again = setup(first.storage);
+    await settled();
+    expect(again.parts.allowed.value).toEqual({
+      origins: ['https://api.example.com'],
+      devices: ['midi'],
+    });
+    // Another work here, and the same work on another computer, start with nothing allowed.
+    for (const other of [setup(first.storage, 'work-b'), setup(hostStorage())]) {
+      await settled();
+      expect(other.parts.allowed.value).toEqual({ origins: [], devices: [] });
+      expect(other.opened.at(-1)).toMatchObject({ origins: [], devices: [] });
+    }
+    // Taking it back closes it again.
+    again.parts.set({ origin: 'https://api.example.com', on: false });
+    await settled();
+    expect(again.opened.at(-1)).toMatchObject({ origins: [], devices: ['midi'] });
   });
 
   it('keep the build by work in the host storage: it is there after a restart, and not for another work', async () => {

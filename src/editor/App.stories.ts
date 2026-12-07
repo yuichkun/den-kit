@@ -29,11 +29,7 @@ const shell = (running: boolean): StoryObj => ({
 const meta = {
   title: 'Editor/Shell',
   tags: ['editor', '!autodocs'],
-  // The accessibility check reports, without failing: each module's title is a header, so the
-  // patch has as many banner landmarks as modules; the work's name has no label; the palette of
-  // modules scrolls but takes no keyboard focus; and in the light themes the octave names on the
-  // keyboard are below 4.5:1 contrast.
-  parameters: { ...editorParameters, a11y: { test: 'todo' } },
+  parameters: editorParameters,
   play: async ({ canvasElement }) => {
     await patchDrawn(canvasElement);
     // The corner says how long the compile took, once the work has compiled.
