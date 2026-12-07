@@ -38,7 +38,7 @@ let artifact: Artifact | null = null;
 const engine = new AudioEngine({
   state: (s, text) => {
     message.value = s === 'error' || s === 'suspended' ? text : '';
-    // The audio device closed under the sound: Click to play starts it on a new one.
+    // The audio device closed under the sound: the start button starts it on a new one.
     if (s === 'error' && state.value === 'playing') state.value = 'ready';
   },
 });
@@ -180,10 +180,14 @@ async function start() {
   }
 }
 
-/** Sound the browser or device suspended comes back on a click anywhere or a key press, as its message says. */
+/**
+ * Before the sound starts, a key press starts it, as a click anywhere on the page does (the start button covers the
+ * page). Sound the browser or device suspended comes back on a click anywhere or a key press, as its message says.
+ */
 function resume(e: PointerEvent | KeyboardEvent) {
-  if (state.value !== 'playing' || engine.state !== 'suspended') return;
   if ('key' in e && (e.metaKey || e.ctrlKey)) return;
+  if (state.value === 'ready' && 'key' in e) void start();
+  if (state.value !== 'playing' || engine.state !== 'suspended') return;
   void start();
 }
 window.addEventListener('pointerdown', resume, true);
@@ -270,7 +274,9 @@ onBeforeUnmount(() => {
       :disabled="state === 'starting'"
       @click="start"
     >
-      {{ state === 'starting' ? 'Starting…' : 'Click to play' }}
+      <span v-if="doc?.name" class="name">{{ doc.name }}</span>
+      <span class="call">{{ state === 'starting' ? 'Starting…' : 'Click anywhere to play' }}</span>
+      <span class="hint">Then play with the keys A–K; Z and X change the octave.</span>
     </button>
     <p v-if="message" class="message" data-testid="player-message">{{ message }}</p>
   </div>
@@ -294,18 +300,34 @@ body,
   position: absolute;
   inset: 0;
 }
+/* Covers the whole page, so the first click starts the sound and reaches no control. */
 .start {
   position: absolute;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
-  padding: 10px 18px;
-  font:
-    600 15px system-ui,
-    sans-serif;
-  border-radius: 8px;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
   border: 0;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font:
+    15px system-ui,
+    sans-serif;
+  text-align: center;
   cursor: pointer;
+}
+.start .name {
+  font-size: 20px;
+  font-weight: 600;
+}
+.start .call {
+  font-size: 24px;
+}
+.start .hint {
+  opacity: 0.8;
 }
 .message {
   position: absolute;
