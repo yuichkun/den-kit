@@ -6,7 +6,13 @@ import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { shallowRef } from 'vue';
 import { AiRequests, type Outcome } from '../../../src/ai/requests.ts';
 import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
-import type { AIStatus, LlmEvent, LlmInbound, ToolOutput } from '../../../src/host/ai.ts';
+import {
+  MAX_LLM_TEXT,
+  type AIStatus,
+  type LlmEvent,
+  type LlmInbound,
+  type ToolOutput,
+} from '../../../src/host/ai.ts';
 import { developerWording } from '../../../dev/ai-wording.ts';
 import type { WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
@@ -473,6 +479,89 @@ describe('while it works', () => {
       code: 'not-steerable',
     });
     expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id, p.id]);
+  });
+
+  it('Esc again while it is stopping: a request that waits for it is not started, and its line says so', () => {
+    const o = llm.run('wobble the cutoff');
+    expect(llm.stop()).toBe(true);
+    const next = llm.run('brighter');
+    expect(line(next.id).message).toMatch(/waits for the running request to stop/);
+    expect(llm.stop()).toBe(true);
+    expect(line(next.id)).toMatchObject({
+      status: 'stopped',
+      live: false,
+      message: 'Not started: it was stopped before it began.',
+    });
+    // Nothing more to stop.
+    expect(llm.stop()).toBe(false);
+    t.done(o.id, 'interrupted');
+    expect(line(o.id).status).toBe('stopped');
+    expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id]);
+    expect(llm.running).toBe(false);
+
+    // An addition that came too late waits for the request: Esc stops it too.
+    const p = llm.run('wobble the cutoff');
+    const late = llm.run('and wider');
+    t.done(late.id, 'failed', {
+      message: 'That request has already finished.',
+      code: 'not-steerable',
+    });
+    expect(line(late.id).message).toMatch(/waits for the running request/);
+    llm.stop();
+    expect(line(late.id)).toMatchObject({ status: 'stopped', live: false });
+    t.done(p.id, 'interrupted');
+    expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id, p.id]);
+  });
+
+  it('a request the bridge refused fails at once and says why; the next one starts', () => {
+    const o = llm.run('hello');
+    t.done(o.id, 'failed', {
+      message: 'llm.start instructions must be up to 60000 characters',
+      code: 'refused',
+    });
+    expect(line(o.id)).toMatchObject({
+      status: 'failed',
+      live: false,
+      message: expect.stringMatching(/instructions must be up to/),
+    });
+    expect(llm.busy.value).toBe(false);
+    const p = llm.run('hello again');
+    expect(t.last('llm.start')).toMatchObject({ id: p.id });
+
+    // A refused addition fails too, instead of running again as a request of its own.
+    const add = llm.run('and this');
+    t.done(add.id, 'failed', { message: 'llm.steer context is too long', code: 'refused' });
+    expect(line(add.id)).toMatchObject({ status: 'failed', live: false });
+    t.done(p.id);
+    expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id, p.id]);
+  });
+
+  it("den-kit's notes too long to send are cut to fit, and the AI and the request's line are told", () => {
+    const note = 'lyrics '.repeat(6430);
+    const o = llm.run('hello with note', {
+      sketch: { parts: [{ view: 'patch', marks: 1, text: `A sticky note says: ${note}` }] },
+    });
+    const sent = t.last('llm.start') as { context: string };
+    expect(sent.context.length).toBeLessThanOrEqual(MAX_LLM_TEXT);
+    expect(sent.context).toMatch(/You edit the live work/);
+    expect(sent.context).toMatch(/A sticky note says: lyrics lyrics .* …\[cut\]/);
+    expect(sent.context).toMatch(/too long to send: only its start is here/);
+    expect(line(o.id).steps).toContain('skipped the end of long text to fit what the AI can take');
+
+    const add = llm.run('and this', {
+      sketch: { parts: [{ view: 'patch', marks: 1, text: note }] },
+    });
+    const steer = t.last('llm.steer') as { context: string };
+    expect(steer.context.length).toBeLessThanOrEqual(MAX_LLM_TEXT);
+    expect(steer.context).toMatch(/adds this while you work/);
+    expect(line(add.id).steps).toEqual([
+      'skipped the end of long text to fit what the AI can take',
+    ]);
+
+    // Notes that fit go as they are.
+    t.done(o.id);
+    llm.run('short');
+    expect((t.last('llm.start') as { context: string }).context).not.toMatch(/\[cut\]/);
   });
 
   it('stopped while the bridge could not hear it: once back, the request is stopped there too', () => {
