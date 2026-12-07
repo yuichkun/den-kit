@@ -709,6 +709,33 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it("the inspector shows each input's value with its unit once, and its → Plugin button inside the panel", async () => {
+    const { page } = await fresh();
+    await kit(page, k => k.select(['fenv1']));
+    const rows = page.locator('[data-testid=inspector] .row:has(.value-field)');
+    await rows.first().waitFor();
+    assert.deepEqual(
+      (await rows.allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()),
+      [
+        'attack 0.003 s → Plugin',
+        'decay 0.180 s → Plugin',
+        'sustain 0.200 → Plugin',
+        'release 0.120 s → Plugin',
+      ],
+    );
+    for (const id of ['fenv1', 'gain1', 'cut1']) {
+      await page.evaluate(m => (window as any).__kit.select([m]), id);
+      const outside = await page.evaluate(() => {
+        const panel = document.querySelector('[data-testid=inspector]')!.getBoundingClientRect();
+        return [...document.querySelectorAll('[data-testid=inspector] button[data-expose]')]
+          .filter(b => b.getBoundingClientRect().right > panel.right)
+          .map(b => (b as HTMLElement).dataset.expose);
+      });
+      assert.deepEqual(outside, [], id);
+    }
+    await page.close();
+  });
+
   it('exposes an input to the plugin and plays it from there; theme and layout edits are undoable', async () => {
     const { page } = await fresh();
     await page.locator('.vue-flow__node[data-id="cut1"] header').click();

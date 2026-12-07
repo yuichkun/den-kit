@@ -603,7 +603,6 @@ function updateMine() {
               />
             </template>
             <ValueField v-else :node="node.id" :port="p" :value="node.values[p.id]" />
-            <span class="muted unit">{{ p.unit }}</span>
             <button
               v-if="node.inside"
               class="small ptoggle"
@@ -688,10 +687,6 @@ function updateMine() {
 }
 .small {
   padding: 0 6px;
-  font-size: 11px;
-}
-.unit {
-  width: 24px;
   font-size: 11px;
 }
 .row select,
