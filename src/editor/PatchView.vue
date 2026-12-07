@@ -533,6 +533,18 @@ const patchBoxes = () =>
       },
     ]),
   );
+/** Out of sight: the modules where they are now, at the sizes the patch last drew them (added since, or once the work is replaced: the usual size). */
+function keptBoxes() {
+  const sizes = patchBoxes();
+  const epoch = session.loadEpoch.value;
+  return () =>
+    Object.fromEntries(
+      Object.values(session.doc.value.nodes).map(n => {
+        const size = session.loadEpoch.value === epoch ? sizes[n.id] : undefined;
+        return [n.id, { x: n.pos.x, y: n.pos.y, w: size?.w ?? 160, h: size?.h ?? 100 }];
+      }),
+    );
+}
 /** Drawing on the patch: the pen is in hand while the person looks at the patch. */
 const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'patch');
 onMounted(() => {
@@ -548,7 +560,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
   window.removeEventListener('keydown', onEnter, true);
   if (session.viewDetails === viewDetails) session.viewDetails = null;
-  if (session.patchBoxes === patchBoxes) session.patchBoxes = null;
+  if (session.patchBoxes === patchBoxes) session.patchBoxes = keptBoxes();
 });
 defineExpose({ openPalette, fit });
 </script>

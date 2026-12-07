@@ -239,6 +239,41 @@ describe('sketching for the AI', () => {
   );
 
   it(
+    'marks drawn on the patch and sent from the plugin are read on the modules as the patch drew them',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
+        timeout: 30000,
+      });
+      await page.waitForSelector('[data-testid=patch-view] .vue-flow__node[data-id=fenv1]');
+      await kit(page, k => k.select([]));
+      // From the lower part of the voice input to the lower part of the filter envelope, which the patch draws large.
+      const v = (await page.locator('.vue-flow__node[data-id=voice1]').boundingBox())!;
+      const e = (await page.locator('.vue-flow__node[data-id=fenv1]').boundingBox())!;
+      await page.keyboard.press('p');
+      await page.click('[data-testid=ink-bar] [data-tool=arrow]');
+      await drag(page, [
+        [v.x + v.width / 2, v.y + v.height * 0.9],
+        [(v.x + e.x + e.width) / 2, (v.y + e.y + e.height) / 2],
+        [e.x + e.width / 2, e.y + e.height * 0.9],
+      ]);
+      await page.keyboard.press('Escape');
+      await page.click('[data-testid=view-plugin]');
+      await page.waitForSelector('[data-testid=plugin-view]');
+      const o = await send(page, 'sketch test: wire it like this', true);
+      assert.match(
+        o.reply,
+        /^pictures 1 \[image\/png \d+\]; 1 marks: ① red arrow from voice1 \(Voice In\) to fenv1 \(ADSR “Filter Env”\)$/,
+      );
+      assert.deepEqual(errors, []);
+      assert.deepEqual(h.codex!.violations(), []);
+      await page.close();
+    },
+  );
+
+  it(
     'a stylus draws where it touches nothing and works as usual on a knob; the first time it says so; it can be turned off',
     { timeout: 120000 },
     async () => {
