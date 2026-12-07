@@ -535,6 +535,39 @@ describe('sketching for the AI', () => {
     },
   );
 
+  it('with the pen in hand, a canvas opened with Enter keeps its keys: Tab moves through its buttons, Esc closes it', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.keyboard.press('Control+KeyE');
+    await page.waitForSelector('[data-testid=plugin-edit].active');
+    await page.keyboard.press('Shift+Space');
+    await page.keyboard.type('canvas');
+    await page.waitForSelector('[data-testid=insert-menu] .item.current[data-insert=canvas]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-element=canvas1] canvas');
+    await page.keyboard.press('p');
+    await page.waitForSelector('[data-testid=ink-bar]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=canvas-editor]');
+    // Tab goes from Template to Close (Apply is off: there is nothing to apply).
+    await page.focus('[data-testid=canvas-editor] header button:text-is("Template")');
+    await page.keyboard.press('Tab');
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const a = document.activeElement!;
+        return [a.textContent?.trim(), !!a.closest('[data-testid=canvas-editor]')];
+      }),
+      ['Close', true],
+    );
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-testid=canvas-editor]', { state: 'detached' });
+    assert.equal(await kit(page, k => k.inking.value), 'pen');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it(
     'while drawing, ⌘Z takes back the last change to the sketch (a mark rubbed out comes back) and ⇧⌘Z puts it back',
     { timeout: 120000 },
