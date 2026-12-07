@@ -16,6 +16,7 @@ import { formatValue, shortLabel, typeGroup, visibleInputs } from './grid-style.
 import { hasViz as vizFor, moduleBox } from '../work/layout.ts';
 import GridKnob from './GridKnob.vue';
 import ModuleViz from './ModuleViz.vue';
+import CommentText from './CommentText.vue';
 
 const props = defineProps<{
   id: string;
@@ -395,7 +396,7 @@ const voiceText = computed(() =>
         >
           { } Edit code
         </button>
-        <div v-if="node.type === 'kit.comment'" class="note">{{ node.text || 'Comment' }}</div>
+        <CommentText v-if="node.type === 'kit.comment'" :id="id" :text="node.text ?? ''" />
       </div>
       <div class="outs" :style="{ width: `${rightWidth}px` }">
         <div v-for="p in outputs" :key="p.id" class="port out">
@@ -635,13 +636,6 @@ header {
   padding: 6px 8px;
   border-radius: var(--radius-control);
   cursor: pointer;
-}
-.note {
-  white-space: pre-wrap;
-  color: var(--note-text);
-  font-size: 12px;
-  padding: 4px 6px;
-  max-width: 220px;
 }
 .mod.comment {
   background: var(--note-body);

@@ -400,6 +400,11 @@ watch(
   () => session.partPath.value.join('/'),
   () => fitWhenDrawn({ padding: 0.12, maxZoom: 1 }),
 );
+/** The press is on the empty patch: on the pane, and on no module or cable drawn in it. */
+function onEmptyPatch(e: MouseEvent) {
+  const at = e.target as HTMLElement;
+  return !!at.closest('.vue-flow__pane') && !at.closest('.vue-flow__node, .vue-flow__edge');
+}
 function openPalette(event?: MouseEvent) {
   const box = wrapper.value?.getBoundingClientRect();
   const x = event && box ? event.clientX - box.left : (box?.width ?? 600) / 2 - 160,
@@ -595,9 +600,7 @@ defineExpose({ openPalette, fit });
         @pane-click="palette = null"
         @pane-context-menu="(e: MouseEvent) => e.preventDefault()"
         @node-double-click="onNodeDoubleClick"
-        @dblclick="
-          (e: MouseEvent) => (e.target as HTMLElement).closest('.vue-flow__pane') && openPalette(e)
-        "
+        @dblclick="(e: MouseEvent) => onEmptyPatch(e) && openPalette(e)"
       >
         <template #node-kit="nodeProps"
           ><KitNode v-bind="nodeProps" @edit-code="id => emit('edit-code', id)"
