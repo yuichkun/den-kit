@@ -289,14 +289,15 @@ function keydown(e: KeyboardEvent) {
     llm.stop();
     return;
   }
-  // Enter anywhere outside a text field jumps to the prompt, unless a view claims it (Enter on a selected text or canvas opens it).
+  // Enter anywhere outside a text field jumps to the prompt, unless a view claims it (Enter on a selected text or canvas opens it)
+  // or it presses what has the focus: a button, or a ready-made button or switch (rule 6 in src/behaviors/index.ts).
   if (
     e.key === 'Enter' &&
     !mod &&
     !e.defaultPrevented &&
     !inPrompt(e) &&
     !inOtherField(e) &&
-    !(e.target as HTMLElement | null)?.closest?.('button')
+    !(e.target as HTMLElement | null)?.closest?.('button, [role=button], [role=switch]')
   ) {
     if (offerEnter(e)) return;
     e.preventDefault();
