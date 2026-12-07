@@ -214,6 +214,13 @@ function down(e: PointerEvent) {
   if (!live() || e.button !== 0) return;
   e.preventDefault();
   e.stopPropagation();
+  // The focus moves as on a click, which the default prevented above would not do: off a text field (the AI prompt,
+  // say) to the nearest ancestor that takes it, so the computer keys play again. Only a first finger moves it.
+  if (e.isPrimary) {
+    const holder = box.value!.parentElement?.closest<HTMLElement>('[tabindex]');
+    if (holder) holder.focus({ preventScroll: true });
+    else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }
   box.value!.setPointerCapture(e.pointerId);
   startGesture(true);
   send('down', e, { down: true, over: true, dx: 0, dy: 0 });
