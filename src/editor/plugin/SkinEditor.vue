@@ -12,6 +12,7 @@ import {
 import { isImageAsset, type AssetMeta } from '../../work/ui.ts';
 import ColorField from './ColorField.vue';
 import NumberField from './NumberField.vue';
+import { vLabelled } from '../labelled.ts';
 
 const props = defineProps<{
   control: ControlKind;
@@ -37,7 +38,7 @@ function param(id: string, v: SkinParamValue | null, done = true) {
 
 <template>
   <div class="skin-editor">
-    <div class="row">
+    <div v-labelled class="row">
       <label>Skin</label
       ><select
         :value="value?.name ?? ''"
@@ -60,7 +61,7 @@ function param(id: string, v: SkinParamValue | null, done = true) {
     </div>
     <div v-if="def" class="doc">{{ def.doc }}</div>
     <template v-if="def">
-      <div v-for="p in def.params" :key="p.id" class="row" :title="p.doc">
+      <div v-for="p in def.params" v-labelled :key="p.id" class="row" :title="p.doc">
         <label>{{ p.id }}</label>
         <ColorField
           v-if="p.kind === 'color'"

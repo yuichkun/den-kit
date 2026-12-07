@@ -65,6 +65,8 @@ import {
   checkPath,
   isTextPath,
   overLimits,
+  renamedFile,
+  splitFileName,
   typeOfPath,
   type WorkFile,
 } from './files.ts';
@@ -157,6 +159,7 @@ export type Intent =
     }
   | { op: 'setPanelSize'; width: number; height: number }
   | { op: 'addAsset'; asset: AssetMeta }
+  /** Rename an asset or set its source; a rename keeps the extension, which says what the file is. */
   | { op: 'updateAsset'; id: string; set: { name?: string; source?: AssetMeta['source'] | null } }
   /** Put other contents in an asset's place; its path, type, source and licence stay. */
   | {
@@ -633,6 +636,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       for (const c of def.config) {
         const value =
           spec.config && Object.hasOwn(spec.config, c.id) ? spec.config[c.id] : c.default;
+        if (value === undefined && c.default === undefined) continue;
         const reason = checkConfigValue(c, value);
         if (reason) fail('bad-config', reason);
         checkAssetConfig(draft, c, value);
@@ -1102,9 +1106,20 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         else next.source = intent.set.source;
       }
       if (intent.set?.name !== undefined) {
-        const name = String(intent.set.name)
+        const typed = String(intent.set.name)
           .trim()
           .replace(/[^A-Za-z0-9_.@+ -]/g, '-');
+        if (!typed) fail('bad-value', 'An asset needs a name.');
+        // The extension says what the file is (typeOfPath), so a rename keeps it.
+        const name = renamedFile(old!.name, typed, old!.mime);
+        if (name === null) {
+          const { ext } = splitFileName(old!.name, old!.mime);
+          fail(
+            'bad-value',
+            `"${typed}" names another kind of file; ${old!.name} is ${old!.mime}.`,
+            `Leave the extension out${ext ? `, or keep ${ext}` : ''}.`,
+          );
+        }
         next.id = [...intent.id.split('/').slice(0, -1), name].join('/');
       }
       const asset = checkAsset(next);
