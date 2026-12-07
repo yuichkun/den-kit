@@ -4,7 +4,7 @@
 // guide and kit (pod-template), which go into each work's workspace for the AI, name no keys.
 import { describe, expect, it } from 'vite-plus/test';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
@@ -49,7 +49,8 @@ describe('key names', () => {
   it("no code in src shows a Mac's key signs", () => {
     const found: string[] = [];
     for (const file of files(join(root, 'src'))) {
-      const rel = relative(root, file);
+      // The exemptions are written with forward slashes, as Windows' paths are not.
+      const rel = relative(root, file).split(sep).join('/');
       if (!/\.(ts|vue)$/.test(file) || NAMES.includes(rel)) continue;
       for (const text of shown(file))
         if (SIGNS.test(text) || WRITTEN.test(text))
