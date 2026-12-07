@@ -81,6 +81,9 @@ and its services, and switches that compare implementations stay off them, excep
 or key the person signs in to or enters themselves. A technical
 detail that is needed goes in the developer docs or in a section labeled Diagnostics, and
 a failure tells the person what they can do, not how to set up a development environment.
+A shortcut is named with the host's names of the keys (`useKeys` in
+[context.ts](../src/editor/context.ts)), never written as ⌘ or Ctrl, so each person sees
+their own keyboard's names.
 
 The development host is for contributors and also shows the technical details. A host says
 which it is for, as the AI's wording (`AIWording.technical`) and the project tools' failures

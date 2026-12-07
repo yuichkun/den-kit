@@ -9,7 +9,7 @@ import type { PartParam } from '../work/schema.ts';
 import { describeDiff } from '../work/library.ts';
 import { describeFace } from '../work/face.ts';
 import { faceOnPlugin } from '../screen/faces.ts';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import { vLabelled } from './labelled.ts';
 import { ControlError, controlFor } from '../screen/controls.ts';
 import ValueField from './ValueField.vue';
@@ -21,6 +21,7 @@ import { assetsOf } from '../work/ui.ts';
 
 const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
 const session = useSession();
+const keyName = useKeys();
 const node = computed(() =>
   session.selection.value.length === 1
     ? session.doc.value.nodes[session.selection.value[0]!]
@@ -402,10 +403,10 @@ function updateMine() {
         <template v-if="usedPart">
           <button
             data-testid="part-unpack"
-            title="Put the modules back in place of this part (⇧⌘G)"
+            :title="`Put the modules back in place of this part (${keyName('mod+shift+G')})`"
             @click="unpack"
           >
-            Unpack <span class="kbd-hint">⇧⌘G</span>
+            Unpack <span class="kbd-hint">{{ keyName('mod+shift+G') }}</span>
           </button>
           <button
             data-testid="part-detach"
@@ -690,7 +691,11 @@ function updateMine() {
     </template>
     <div v-else-if="session.selection.value.length > 1" class="section">
       <h3>{{ session.selection.value.length }} modules selected</h3>
-      <div class="muted">Make a part (⌘G), delete, copy (⌘C) or duplicate (⌘D).</div>
+      <div class="muted">
+        Make a part ({{ keyName('mod+G') }}), delete, copy ({{ keyName('mod+C') }}) or duplicate ({{
+          keyName('mod+D')
+        }}).
+      </div>
     </div>
     <div v-else-if="!shown" class="section empty">
       <div class="muted">Select a module to see all of its settings.</div>
