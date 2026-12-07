@@ -1594,7 +1594,14 @@ export class KitSession {
     const fetcher = this.host?.fetch;
     if (!fetcher) throw new Error('den-kit cannot fetch files here.');
     const got = await fetcher.get(url, MAX_ASSET_BYTES);
-    const fromUrl = decodeURIComponent(new URL(got.url).pathname.split('/').at(-1) ?? '');
+    // The URL names the file only when the caller does not. Escapes that are not UTF-8 (a name in
+    // Shift_JIS, a bare %) stay as written: the name is cleaned as a dropped file's is.
+    let fromUrl = name ? '' : (new URL(got.url).pathname.split('/').at(-1) ?? '');
+    try {
+      fromUrl = decodeURIComponent(fromUrl);
+    } catch {
+      /* kept as written */
+    }
     const file = new File([got.bytes as BlobPart], name || fromUrl || 'imported', {
       type: got.type,
     });
