@@ -23,20 +23,21 @@ type PortRow = PortSpec & { was?: string; lost?: string };
 const rows = (list: PortSpec[]): PortRow[] => list.map(p => ({ ...p, was: p.id }));
 const inputs = ref<PortRow[]>(rows(node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }]));
 const outputs = ref<PortRow[]>(rows(node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }]));
-/** A rename this dialog applied: the ports before and after, and old id → new id per side. */
+/** What this dialog applied: the ports before and after, old id → new id per side, and the ports it added. */
 interface Applied {
   before: string;
   after: string;
   renames: Required<PortRenames>;
+  added: { inputs: string[]; outputs: string[] };
 }
 const applied: Applied[] = [];
 const portsKey = (ports: PatchNode['ports']) => JSON.stringify(ports ?? null);
 /**
  * When undo or redo changes the codebox's ports behind the dialog, each row follows the port
- * it stood for, through the renames this dialog applied: back when one is undone, forward
- * when it is redone. Any other change keeps the rows whose port is still there; a row whose
- * port went is a new port until that port comes back (a redo of its adding). So Apply after
- * an undone rename renames again.
+ * it stood for, through what this dialog applied: back when it is undone, forward when it is
+ * redone. A port it added goes with the undo, whatever its name, and its row stands for it
+ * again when the redo brings it back. Any other change keeps the rows whose port is still
+ * there; a row whose port went is a new port. So Apply after an undone rename renames again.
  */
 watch(
   () => node.value?.ports,
@@ -50,14 +51,19 @@ watch(
         ? Object.fromEntries(Object.entries(undone.renames[side]).map(([a, b]) => [b, a]))
         : (redone?.renames[side] ?? {});
       const now = (after?.[side] ?? []).map(p => p.id);
+      const gone = undone?.added[side] ?? [];
+      const back = redone?.added[side] ?? [];
       for (const row of side === 'inputs' ? inputs.value : outputs.value) {
-        const stood = row.was ?? row.lost;
-        if (stood === undefined) continue;
-        const next = Object.hasOwn(map, stood) ? map[stood]! : stood;
-        if (now.includes(next)) {
-          row.was = next;
-          row.lost = undefined;
-        } else if (row.was !== undefined) {
+        if (row.was === undefined) {
+          if (row.lost !== undefined && back.includes(row.lost)) {
+            row.was = row.lost;
+            row.lost = undefined;
+          }
+          continue;
+        }
+        const next = Object.hasOwn(map, row.was) ? map[row.was]! : row.was;
+        if (!gone.includes(row.was) && now.includes(next)) row.was = next;
+        else {
           row.lost = row.was;
           row.was = undefined;
         }
@@ -107,10 +113,21 @@ function apply() {
     session.toast('warn', r.error.message);
     return;
   }
+  const portsBefore = before.nodes[props.id]?.ports;
+  const added = (side: 'inputs' | 'outputs') => {
+    const map = renames[side] ?? {};
+    const targets = new Set(Object.values(map));
+    const had = new Set((portsBefore?.[side] ?? []).map(p => p.id));
+    // A port with a name it did not have before, or with the name of a port renamed away, is new.
+    return (node.value?.ports?.[side] ?? [])
+      .map(p => p.id)
+      .filter(id => !targets.has(id) && (!had.has(id) || Object.hasOwn(map, id)));
+  };
   applied.push({
-    before: portsKey(before.nodes[props.id]?.ports),
+    before: portsKey(portsBefore),
     after: portsKey(node.value?.ports),
     renames: { inputs: renames.inputs ?? {}, outputs: renames.outputs ?? {} },
+    added: { inputs: added('inputs'), outputs: added('outputs') },
   });
   for (const p of [...inputs.value, ...outputs.value]) {
     p.was = p.id;

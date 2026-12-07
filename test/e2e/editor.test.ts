@@ -1184,6 +1184,25 @@ describe('patch editor', () => {
     assert.equal((await waitCompiled(page)).status, 'ok');
     assert.deepEqual(await into(), ['gain1->in', 'gain1->level']);
     assert.equal(await kit(page, k => k.doc.value.nodes.box1.values.level), 0.3);
+    // One Apply renames in to src and adds another input named in; undone and redone, the new
+    // row is still the new input, not the one renamed away from its name.
+    await ports.nth(0).fill('src');
+    await page.click('[data-testid=codebox-editor] button:text-is("+ input")');
+    await ports.nth(2).fill('in');
+    await page.locator('[data-testid=codebox-source]').fill(box('src level in'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['gain1->level', 'gain1->src']);
+    await kit(page, k => (k.undo(), k.redo()));
+    await ports.nth(2).fill('mod');
+    await page.locator('[data-testid=codebox-source]').fill(box('src level mod'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['gain1->level', 'gain1->src']);
+    assert.deepEqual(
+      await kit(page, k => k.doc.value.nodes.box1.ports.inputs.map((p: any) => p.id)),
+      ['src', 'level', 'mod'],
+    );
     assert.deepEqual(errors, []);
     await page.close();
   });
