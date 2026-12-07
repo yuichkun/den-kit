@@ -1474,7 +1474,14 @@ function updateElement(draft: Draft, id: string, set: Record<string, unknown>) {
     if (value === null) delete candidate[key];
     else candidate[key] = value;
   }
-  const next = checkElement(candidate, checkContext(draft)) as unknown as Record<string, unknown>;
+  const base = checkContext(draft);
+  // A bind the update keeps may name a control removed since: it stays, and shows the control again when it comes back.
+  const bind = (old as { bind?: unknown }).bind;
+  const ctx =
+    typeof bind === 'string' && !Object.hasOwn(set, 'bind')
+      ? { ...base, nodes: { ...base.nodes, [bind.split('.')[0]!]: true } }
+      : base;
+  const next = checkElement(candidate, ctx) as unknown as Record<string, unknown>;
   for (const key of Object.keys(set)) {
     const from = (old as unknown as Record<string, unknown>)[key],
       to = next[key];
