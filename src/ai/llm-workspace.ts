@@ -129,8 +129,6 @@ export const dataUrl = (bytes: Uint8Array, mime: string) => {
 };
 /** How much of a codebox's code kit_get_patch shows. */
 const CODE_SHOWN = 4000;
-/** How many reads of the work are kept (an older one only matters for what no later read showed). */
-const MAX_READS = 64;
 const issueKey = (i: Issue) => `${i.code}|${i.node ?? ''}|${i.port ?? ''}|${i.edge ?? ''}`;
 const TOOLS =
   'kit_get_patch, kit_list_blocks, kit_describe_block, kit_apply_ops, kit_write_codebox, kit_listen, kit_get_plugin, kit_ui_reference, kit_view_picture, kit_look, kit_bash, kit_read_file, kit_write_file, kit_claim_scope, kit_finish';
@@ -156,7 +154,7 @@ export class LlmWorkspace {
   private remindedToLook = false;
   private readonly deps: WorkspaceDeps;
 
-  /** What each read of the work showed this AI (kit_get_patch, kit_get_plugin; newest last): the revision, and the parts it showed whole. kit_look shows a picture and checks, not the work's data. */
+  /** What each read of the work showed this AI in this request (kit_get_patch, kit_get_plugin; newest last): the revision, and the parts it showed whole. All are kept: an older read still counts for what no later one showed. kit_look shows a picture and checks, not the work's data. */
   private readonly reads: Array<{ revision: number; covers(key: ChangeKey): boolean }> = [];
   /** The revision its request started at: what changed before it counts as read, as the request is about the work as it was then. */
   private readonly started: number;
@@ -369,7 +367,6 @@ export class LlmWorkspace {
   private read(doc: PatchDocument, full: string, marks: Mark[]): string {
     const s = shown(full, marks);
     this.reads.push({ revision: doc.revision, covers: s.covers });
-    if (this.reads.length > MAX_READS) this.reads.shift();
     return s.text;
   }
 

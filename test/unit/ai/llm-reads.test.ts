@@ -299,6 +299,21 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it('a read still counts for what no later read showed, however many reads come after it', async () => {
+    const { session, t, o, call, doc } = request();
+    expect(
+      session.commit([{ op: 'setRect', id: 'knob1', rect: { x: 300, y: 200, w: 64, h: 80 } }]).ok,
+    ).toBe(true);
+    await call('kit_get_plugin');
+    for (let i = 0; i < 80; i++) await call('kit_get_patch');
+    const r = await call('kit_apply_ops', {
+      ops: [{ op: 'setRect', id: 'knob1', rect: { x: 400, y: 100, w: 64, h: 80 } }],
+    });
+    expect(r.success, r.text).toBe(true);
+    expect(doc().nodes.knob1!.panel?.x).toBe(400);
+    t.done(o.id);
+  });
+
   it('a refusal over things two tools show names both', async () => {
     const { session, t, o, call } = request();
     expect(
