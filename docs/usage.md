@@ -70,6 +70,9 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 | `P` in Patch or Plugin            | Sketch over the view for an AI request.       |
 | `⌘J`                              | Show or hide the AI panel.                    |
 
+While sketching, `⌘Z` takes back the last mark, `Esc` puts the pen down, and the keys that
+edit the patch or the plugin do nothing.
+
 ## Sounds from files
 
 Add an audio file as an asset, then add a **Sampler** module and choose the file under

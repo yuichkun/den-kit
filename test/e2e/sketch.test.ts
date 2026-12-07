@@ -343,6 +343,75 @@ describe('sketching for the AI', () => {
   );
 
   it(
+    'with the pen in hand the keys that edit the patch or the plugin do nothing; with it down they edit again',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      await page.waitForSelector('[data-testid=patch-view] .vue-flow__node[data-id=filter1]');
+      const held = [
+        'ArrowRight',
+        'Backspace',
+        'Delete',
+        'Tab',
+        'Control+a',
+        'Control+d',
+        'Control+g',
+      ];
+      const look = () =>
+        kit(page, k => ({ revision: k.doc.value.revision, selection: k.selection.value }));
+      // The patch: filter1 stays selected under the pen.
+      await kit(page, k => k.select(['filter1']));
+      await page.keyboard.press('p');
+      await page.waitForSelector('[data-testid=ink-bar]');
+      const f = (await page.locator('.vue-flow__node[data-id=filter1]').boundingBox())!;
+      await drag(page, [
+        [f.x + f.width + 40, f.y + f.height + 40],
+        [f.x + f.width + 120, f.y + f.height + 90],
+      ]);
+      assert.equal(await marks(page, 'patch').count(), 1);
+      const patch = await look();
+      assert.deepEqual(patch.selection, ['filter1']);
+      for (const key of held) await page.keyboard.press(key);
+      assert.deepEqual(await look(), patch);
+      assert.equal(await page.locator('[data-testid=palette-search]').count(), 0);
+      assert.equal(await marks(page, 'patch').count(), 1);
+      // ⌘Z still takes back the mark, not an edit.
+      await page.keyboard.press('Control+z');
+      assert.equal(await marks(page, 'patch').count(), 0);
+      assert.deepEqual(await look(), patch);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Backspace');
+      assert.equal(await kit(page, k => k.doc.value.nodes.filter1), undefined);
+      // The plugin, in Edit mode: the cutoff's knob stays selected under the pen.
+      await page.keyboard.press('Control+z');
+      await kit(page, k => k.select(['cut1']));
+      await page.click('[data-expose=hz]');
+      await page.click('[data-testid=view-plugin]');
+      await page.keyboard.press('Control+KeyE');
+      await page.waitForSelector('[data-testid=plugin-edit].active');
+      const knob: string = await kit(
+        page,
+        k => Object.values<any>(k.doc.value.nodes).find(n => n.panel)!.id,
+      );
+      await kit(page, (k, id) => k.select([id]), knob);
+      await page.keyboard.press('p');
+      await page.waitForSelector('[data-testid=ink-bar]');
+      const plugin = await look();
+      assert.deepEqual(plugin.selection, [knob]);
+      for (const key of [...held, 'Alt+ArrowRight', 'Shift+Space', 'Control+]', 'Alt+a'])
+        await page.keyboard.press(key);
+      assert.deepEqual(await look(), plugin);
+      assert.equal(await page.locator('[data-testid=insert-menu]').count(), 0);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Backspace');
+      assert.equal(await kit(page, (k, id) => k.doc.value.nodes[id].panel ?? null, knob), null);
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it(
     'a sketch laid under the plugin becomes the reference picture to build on',
     { timeout: 120000 },
     async () => {
