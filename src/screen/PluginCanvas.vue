@@ -300,7 +300,11 @@ watch(
 );
 watch(
   () => JSON.stringify(props.element.props),
-  () => runner?.setProps(props.element.props),
+  () => {
+    // A canvas stopped by an error starts over: the new props may be what fixes it.
+    if (error.value) void start();
+    else runner?.setProps(props.element.props);
+  },
 );
 watch(
   () => [props.element.rect.w, props.element.rect.h],

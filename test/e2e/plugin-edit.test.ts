@@ -623,6 +623,36 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it('a canvas stopped by an error draws again once new props fix it', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addElement',
+          element: {
+            kind: 'canvas',
+            code: 'export default (ctx, f) => { ctx.fillStyle = f.props.color.trim(); ctx.fillRect(0, 0, f.w, f.h); };',
+            props: {},
+            rect: { x: 40, y: 40, w: 200, h: 100 },
+          },
+        },
+      ]),
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    const box = '[data-testid=plugin-view] [data-element=canvas1] .canvas-box';
+    await page.waitForSelector(`${box}[data-canvas-error*="trim"]`, { timeout: 10000 });
+    await kit(page, k =>
+      k.commit([{ op: 'updateElement', id: 'canvas1', set: { props: { color: 'red' } } }]),
+    );
+    await page.waitForSelector(`${box}:not([data-canvas-error])`, { timeout: 10000 });
+    // And it keeps drawing.
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator(`${box}[data-canvas-error]`).count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it("the look and the skins change from the inspector; the start screen starts a work in another work's look", async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
