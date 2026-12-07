@@ -547,7 +547,8 @@ function onKey(e: KeyboardEvent) {
     setRects(
       e.altKey ? grow(rects, x * s, y * s) : nudge(rects, x * s, y * s, frame.value),
       e.altKey ? 'Resize' : 'Nudge',
-      repeatGesture(e.altKey ? 'grow' : 'nudge'),
+      // Arrows on the same things are one step; on other things they start another.
+      repeatGesture(`${e.altKey ? 'grow' : 'nudge'} ${Object.keys(rects).sort().join(' ')}`),
     );
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && !mod) {
     e.preventDefault();

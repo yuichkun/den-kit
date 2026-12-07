@@ -936,6 +936,41 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it('arrows on one thing are one undo step; moving the next thing right after starts a step of its own', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await kit(page, k => {
+      k.commit(
+        [20, 200].map(y => ({
+          op: 'addElement',
+          element: { kind: 'shape', shape: 'rect', rect: { x: 300, y, w: 60, h: 40 } },
+        })),
+      );
+      k.select([]);
+    });
+    const at = () =>
+      kit(page, k =>
+        ['shape1', 'shape2'].map(id => {
+          const r = k.doc.value.ui.elements[id].rect;
+          return `${r.x},${r.y}`;
+        }),
+      );
+    await page.click('[data-shield=shape1]');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await page.click('[data-shield=shape2]');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    assert.deepEqual(await at(), ['302,20', '300,202']);
+    await page.keyboard.press('Control+KeyZ');
+    assert.deepEqual(await at(), ['302,20', '300,200']);
+    await page.keyboard.press('Control+KeyZ');
+    assert.deepEqual(await at(), ['300,20', '300,200']);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('an empty plugin says how to start in one sentence, on two lines at most', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
