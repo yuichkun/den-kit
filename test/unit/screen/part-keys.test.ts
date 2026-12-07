@@ -1,12 +1,17 @@
 // The keys den-kit takes from a code part: only while the part has the focus, a key going down only
 // with a person's recent input, and only the keys for playing notes, undo and redo, and stopping notes.
-import { describe, expect, it } from 'vite-plus/test';
-import { partKey, type PartKeyMessage } from '../../../src/screen/part-keys.ts';
+import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { partKeys, type PartKeyMessage } from '../../../src/screen/part-keys.ts';
 
 const person = { focused: true, active: true };
 const down = (m: PartKeyMessage) => ({ kind: 'keydown', key: '', code: '', ...m });
 
 describe('the keys den-kit takes from a code part', () => {
+  let partKey = partKeys();
+  beforeEach(() => {
+    partKey = partKeys();
+  });
+
   it('takes the computer keys that play notes and move the octave', () => {
     for (const [key, code] of [
       ['a', 'KeyA'],
@@ -77,5 +82,18 @@ describe('the keys den-kit takes from a code part', () => {
       partKey(down({ key: 'z', code: 'KeyZ', meta: 'yes', ctrl: 1 } as PartKeyMessage), person),
     ).toMatchObject({ metaKey: false, ctrlKey: false, type: 'keydown' }); // the octave key, not undo
     expect(partKey(down({ key: { toString: () => 'a' }, code: 'KeyA' }), person)).toBeNull();
+  });
+
+  it('lets a note it took come up under another name or with a modifier held, and only that one', () => {
+    expect(partKey(down({ key: ';', code: 'Semicolon' }), person)).not.toBeNull();
+    // Shift held meanwhile: ";" comes up as ":".
+    expect(
+      partKey({ kind: 'keyup', key: ':', code: 'Semicolon', shift: true }, person),
+    ).toMatchObject({ type: 'keyup', key: ':', code: 'Semicolon' });
+    expect(partKey(down({ key: 'a', code: 'KeyA' }), person)).not.toBeNull();
+    expect(partKey({ kind: 'keyup', key: 'a', code: 'KeyA', meta: true }, person)).not.toBeNull();
+    // Once up, or never taken down, such a key is not taken.
+    expect(partKey({ kind: 'keyup', key: 'a', code: 'KeyA', meta: true }, person)).toBeNull();
+    expect(partKey({ kind: 'keyup', key: 'e', code: 'KeyE', meta: true }, person)).toBeNull();
   });
 });

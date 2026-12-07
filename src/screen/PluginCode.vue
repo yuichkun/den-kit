@@ -17,7 +17,7 @@ import { COLOR_TOKENS, FONT_TOKENS, tokenVar, type CodeElement } from '../work/u
 import { toUnit } from './format.ts';
 import { TAP } from './meters.ts';
 import { CODE_FRAMES, POD } from './code-frames.ts';
-import { partKey } from './part-keys.ts';
+import { partKeys } from './part-keys.ts';
 import type { AssetUrl } from './css.ts';
 import type { WidgetSpec } from './spec.ts';
 
@@ -60,6 +60,7 @@ let raf = 0,
   acked = 0,
   pictures = 0;
 const waits = new Map<number, (png: string | null) => void>();
+const partKey = partKeys();
 
 const portal = computed(() => pod?.portal.value ?? null);
 const origin = computed(() => {

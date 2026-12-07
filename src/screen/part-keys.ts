@@ -37,32 +37,46 @@ function playsNote(key: string, code: string): boolean {
   });
 }
 
-/** The key event den-kit passes on to its own page for a part's message, or null when it ignores it. */
-export function partKey(m: PartKeyMessage, context: PartKeyContext): PartKeyEvent | null {
-  if (!context.focused) return null;
-  const type = m.kind === 'keyup' ? 'keyup' : 'keydown';
-  if (type === 'keydown' && !context.active) return null;
-  const key = typeof m.key === 'string' ? m.key : '',
-    code = typeof m.code === 'string' ? m.code : '';
-  const meta = m.meta === true,
-    ctrl = m.ctrl === true,
-    shift = m.shift === true,
-    alt = m.alt === true;
-  const mod = meta || ctrl;
-  const allowed = mod
-    ? !alt && (code === 'KeyZ' || (code === 'KeyY' && !shift) || key === '.')
-    : !alt && playsNote(key, code);
-  if (!allowed) return null;
-  return {
-    type,
-    key,
-    code,
-    metaKey: meta,
-    ctrlKey: ctrl,
-    shiftKey: shift,
-    altKey: alt,
-    repeat: m.repeat === true,
-    bubbles: true,
-    cancelable: true,
+/**
+ * The keys den-kit takes from one code part: a function that gives the key event den-kit passes on to its
+ * own page for a part's message, or null when it ignores it. A note's key that went down comes up whatever
+ * it is called by then and whatever modifiers are held (Shift turns ";" into ":"), as the keyboard behavior
+ * ends notes by the physical key.
+ */
+export function partKeys(): (m: PartKeyMessage, context: PartKeyContext) => PartKeyEvent | null {
+  /** The physical keys of the notes taken down and not yet up. */
+  const notes = new Set<string>();
+  return (m, context) => {
+    if (!context.focused) return null;
+    const type = m.kind === 'keyup' ? 'keyup' : 'keydown';
+    if (type === 'keydown' && !context.active) return null;
+    const key = typeof m.key === 'string' ? m.key : '',
+      code = typeof m.code === 'string' ? m.code : '';
+    const meta = m.meta === true,
+      ctrl = m.ctrl === true,
+      shift = m.shift === true,
+      alt = m.alt === true;
+    const mod = meta || ctrl;
+    const id = code || key.toLowerCase();
+    const note = !mod && !alt && playsNote(key, code);
+    const allowed =
+      note ||
+      (mod && !alt && (code === 'KeyZ' || (code === 'KeyY' && !shift) || key === '.')) ||
+      (type === 'keyup' && notes.has(id));
+    if (!allowed) return null;
+    if (type === 'keyup') notes.delete(id);
+    else if (note) notes.add(id);
+    return {
+      type,
+      key,
+      code,
+      metaKey: meta,
+      ctrlKey: ctrl,
+      shiftKey: shift,
+      altKey: alt,
+      repeat: m.repeat === true,
+      bubbles: true,
+      cancelable: true,
+    };
   };
 }
