@@ -60,6 +60,22 @@ describe('importing a work file', () => {
     expect([here.doc.value.id, here.doc.value.name]).toEqual([id, 'Bass']);
     expect(claims).toEqual([opened, id]);
   });
+  it('undone after another window opened the work before, says so and saves nothing', async () => {
+    const storage = memoryStorage();
+    const here = session(storage);
+    here.restore('bass');
+    const file = await writeWorkFile({ ...here.doc.value, name: 'Elsewhere' }, async () => null);
+    here.saveNow();
+    const saved = storage.getItem(`${RECORD_PREFIX}work`);
+    expect(await here.importWork(file)).toBe(true);
+    // Another window holds the work before now.
+    here.lock.claim = async () => false;
+    here.undo();
+    await new Promise(r => setTimeout(r, 0));
+    expect(here.refused.value).toBe('Bass');
+    here.saveNow();
+    expect(storage.getItem(`${RECORD_PREFIX}work`)).toBe(saved);
+  });
   it('is refused with the reason when its files cannot be kept, and the work stays as it was', async () => {
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2]);
     const hash = await sha256(png);

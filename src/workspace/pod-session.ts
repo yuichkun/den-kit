@@ -350,6 +350,12 @@ export class PodSession {
     return this.work !== null && this.work !== this.session.doc.value.id;
   }
 
+  /** The dev server's address while it serves `work`: a pod serves only the work it started for. */
+  portalFor(work: string): string | null {
+    const portal = this.portal.value;
+    return this.work === work ? portal : null;
+  }
+
   private async boot(): Promise<PodHost> {
     const started = performance.now();
     if (!this.host) {

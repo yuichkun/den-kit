@@ -320,7 +320,7 @@ export class KitSession {
     const fresh = undoable && author.kind === 'human';
     const id = fresh ? randomId('patch') : undoable ? previous.id : doc.id;
     if (fresh) this.workBack.set(step, previous.id);
-    if (id !== previous.id) this.opened(id);
+    if (id !== previous.id) this.opened(id, doc.name);
     if (undoable)
       this.history.record({
         id: step,
@@ -900,12 +900,17 @@ export class KitSession {
     const other = this.workBack.get(tx.id);
     if (other === undefined) return doc;
     this.workBack.set(tx.id, doc.id);
-    this.opened(other);
+    this.opened(other, doc.name);
     return { ...doc, id: other };
   }
-  /** Another work is open: this window holds it now (and lets go of the one before), and its conversation is read. */
-  private opened(id: string) {
-    void this.lock.claim(id);
+  /**
+   * Another work is open: this window holds it now (and lets go of the one before), and its conversation is read.
+   * Should another window hold it already (it opened it once this window let go), this window says so and saves nothing.
+   */
+  private opened(id: string, name: string) {
+    void this.lock.claim(id).then(ours => {
+      if (!ours && this.doc.value.id === id) this.refused.value = name;
+    });
     this.conversation.value = null;
     void this.readConversation(id);
   }

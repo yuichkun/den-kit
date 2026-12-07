@@ -1,7 +1,7 @@
 // Where the open work's code parts run, and what they may use. Their frames load
 // from the work's own origin, the host's sandbox, once it serves what they load,
 // with the origins and devices the person allowed for that work: it passes requests
-// through to the workspace's dev server while that runs, and otherwise serves the
+// through to the workspace's dev server while that runs for the work, and otherwise serves the
 // code parts as last built (when the work was exported or imported), if that build
 // was made from the files the work has now. A host without a sandbox cannot isolate
 // code parts, so they do not run there. What the person allowed, and the last build,
@@ -98,11 +98,13 @@ export class CodeParts {
     this.host = host;
     const sandbox = host.sandbox;
     const work = () => session.doc.value.id;
+    // The workspace's dev server while it serves the open work: another work's code never runs as this one's.
+    const devServer = () => pod.portalFor(work());
     // The build serves while there is no dev server, and only when made from what the work has now.
     const fromBuild = computed(
       () =>
         !!sandbox?.servesContents &&
-        !pod.portal.value &&
+        !devServer() &&
         !!this.built.value &&
         this.built.value.from === this.builtFrom(),
     );
@@ -119,7 +121,7 @@ export class CodeParts {
         const serves =
           !!t &&
           t.work === work() &&
-          (pod.portal.value ? t.devServer === pod.portal.value : fromBuild.value && t.build);
+          (devServer() ? t.devServer === devServer() : fromBuild.value && t.build);
         return sandbox && serves ? `${sandbox.origin(work())}/` : null;
       }),
       state: pod.state,
@@ -161,7 +163,7 @@ export class CodeParts {
       { immediate: true },
     );
     watch(
-      () => (pod.portal.value ? 'dev server' : fromBuild.value ? 'build' : null),
+      () => (devServer() ? 'dev server' : fromBuild.value ? 'build' : null),
       (now, before) => {
         if (now && before && now !== before) this.switches.value++;
       },
@@ -173,7 +175,7 @@ export class CodeParts {
       () =>
         [
           work(),
-          pod.portal.value,
+          devServer(),
           this.allowed.value,
           served(session.doc.value.files),
           // Only a build of the files the work has now: an older one would run old code.

@@ -64,9 +64,12 @@ function setup(
     { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 1;\n' } },
   ]);
   // A workspace that is there, with no dev server until a test starts one.
+  const portal = ref<string | null>(null);
   const pod = {
     available: true,
-    portal: ref<string | null>(null),
+    portal,
+    // The workspace is the work's that the test set up: its dev server serves no other.
+    portalFor: (id: string) => (id === work ? portal.value : null),
     reloads: ref(0),
     state: ref('idle'),
     message: ref(''),
@@ -220,8 +223,9 @@ describe("the editor's code parts", () => {
         const other = session.doc.value.id;
         expect(other).not.toBe('work-a');
         expect(parts.allowed.value).toEqual(NOTHING);
-        expect(opened.at(-1)).toMatchObject({ origins: [], devices: [] });
-        expect(parts.source.portal.value).toBe(`http://${other}.localhost:5247/`);
+        // The dev server running is the work before's: its code does not run as this work's.
+        expect(opened.at(-1)).toMatchObject({ devServer: null, origins: [], devices: [] });
+        expect(parts.source.portal.value).toBeNull();
         // What the person allows now is this work's alone.
         parts.set({ device: 'midi', on: true });
         expect(JSON.parse(storage.data.get(`den-kit:allowed:${other}`)!)).toEqual({
