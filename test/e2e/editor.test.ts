@@ -492,6 +492,97 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('codebox: renaming a port in the editor keeps its cable, plugin control and value; removing one says what it disconnected', async () => {
+    const { page, errors } = await fresh();
+    const box = (inputs: string) =>
+      `import { defineSubgraph, type Node } from '@unworklet/core';\nexport default defineSubgraph(() => ({\n  tick(i: { ${inputs
+        .split(' ')
+        .map(id => `${id}: Node<'f32'>`)
+        .join('; ')} }) {\n    return { out: ${inputs
+        .split(' ')
+        .map(id => `i.${id}`)
+        .reduce((a, b) => `${a}.mul(${b})`)} };\n  },\n}));\n`;
+    await page.evaluate(
+      ([code]) =>
+        (window as any).__kit.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'box1',
+              type: 'kit.codebox',
+              pos: { x: 0, y: 600 },
+              code,
+              ports: {
+                inputs: [
+                  { id: 'in', type: 'signal' },
+                  { id: 'amt', type: 'signal' },
+                ],
+                outputs: [{ id: 'out', type: 'signal' }],
+              },
+            },
+          },
+          { op: 'setValue', node: 'box1', port: 'amt', value: 0.3 },
+          { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box1', port: 'in' } },
+          {
+            op: 'connect',
+            from: { node: 'box1', port: 'out' },
+            to: { node: 'out1', port: 'left' },
+            replace: true,
+          },
+        ]),
+      [box('in amt')],
+    );
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    // amt goes on the plugin as a knob, as a person does it.
+    await kit(page, k => k.select(['box1']));
+    await page.click('[data-testid=inspector] [data-expose=amt]');
+    const into = () =>
+      kit(page, k =>
+        Object.values(k.doc.value.edges)
+          .filter((e: any) => e.to.node === 'box1')
+          .map((e: any) => `${k.doc.value.nodes[e.from.node].type}->${e.to.port}`)
+          .sort(),
+      );
+    assert.deepEqual(await into(), ['kit.gain->in', 'ui.knob->amt']);
+    const before = await snapshot(page);
+
+    await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
+    const ports = page.locator('[data-testid=codebox-editor] .port input');
+    await ports.nth(0).fill('src');
+    await ports.nth(1).fill('level');
+    await page.locator('[data-testid=codebox-source]').fill(box('src level'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['kit.gain->src', 'ui.knob->level']);
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.box1.values), { src: 0, level: 0.3 });
+    assert.equal(
+      await kit(page, k => k.toasts.value.some((t: any) => /Disconnected/.test(t.text))),
+      false,
+      'nothing was disconnected',
+    );
+    // The rename is one step: one undo brings the old names, cables and value back.
+    await page.click('[data-testid=codebox-editor] button:text-is("Close")');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+    assert.equal(await snapshot(page), before);
+
+    // Removing a port still disconnects its cable, and says so.
+    await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
+    await page.locator('[data-testid=codebox-editor] .port button').nth(1).click();
+    await page.locator('[data-testid=codebox-source]').fill(box('in'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['kit.gain->in']);
+    await page.waitForFunction(() =>
+      (window as any).__kit.toasts.value.some((t: { text: string }) =>
+        /Disconnected a cable from ports that are gone: knob\d+\.out → box1\.amt\. ⌘Z brings it back\./.test(
+          t.text,
+        ),
+      ),
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('import refuses broken files with a reason; export → import round-trips; code view highlights the selection', async () => {
     const { page } = await fresh();
     // den-kit keeps one work: the menu says an import replaces it.

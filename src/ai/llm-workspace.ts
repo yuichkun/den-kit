@@ -13,7 +13,7 @@ import { currentAssets, generate, type Generated } from '../sound/codegen.ts';
 import { decodeAudio, slotPayload, type Decoded } from '../sound/assets.ts';
 import { describePatch } from './describe.ts';
 import { formatIssue, type Issue } from '../work/issues.ts';
-import { applyIntents, OpError, type Intent } from '../work/ops.ts';
+import { applyIntents, droppedCables, OpError, type Intent } from '../work/ops.ts';
 import { PHRASES, phraseEvents, type Phrase } from '../sound/phrases.ts';
 import type { PatchDocument, PortSpec } from '../work/schema.ts';
 import { validate } from '../work/validate.ts';
@@ -528,19 +528,23 @@ export class LlmWorkspace {
       };
     if (target.type !== 'kit.codebox')
       return { success: false, text: `"${node}" is a ${target.type}, not a codebox.` };
-    const ports = (list: unknown): PortSpec[] =>
-      Array.isArray(list)
-        ? list.map(p => ({
-            id: String((p as PortSpec).id),
-            type: (p as PortSpec).type === 'gate' ? 'gate' : 'signal',
-          }))
-        : [];
+    const list = (raw: unknown) => (Array.isArray(raw) ? (raw as Record<string, unknown>[]) : []);
+    const ports = (raw: unknown): PortSpec[] =>
+      list(raw).map(p => ({ id: String(p?.id), type: p?.type === 'gate' ? 'gate' : 'signal' }));
+    /** `was` on a port renames it: old id → new id. */
+    const renamed = (raw: unknown) =>
+      Object.fromEntries(
+        list(raw)
+          .filter(p => typeof p?.was === 'string' && p.was !== p.id)
+          .map(p => [p.was as string, String(p.id)]),
+      );
     const intents: Intent[] = [
       {
         op: 'setCode',
         node,
         code: String(a.code ?? ''),
         ports: { inputs: ports(a.inputs), outputs: ports(a.outputs) },
+        renames: { inputs: renamed(a.inputs), outputs: renamed(a.outputs) },
       },
     ];
     let trial;
@@ -554,7 +558,21 @@ export class LlmWorkspace {
         };
       throw error;
     }
-    return this.landChecked(before, trial.doc, intents, `wrote codebox ${node}`, 'the code');
+    const out = await this.landChecked(
+      before,
+      trial.doc,
+      intents,
+      `wrote codebox ${node}`,
+      'the code',
+    );
+    // A port that is gone takes its cables with it: say which, so a silent patch has a reason.
+    const dropped = droppedCables(before, trial.doc, node);
+    if (!out.success || !dropped.length) return out;
+    const cables = dropped.map(e => `${e.from.node}.${e.from.port} → ${e.to.node}.${e.to.port}`);
+    return {
+      ...out,
+      text: `${out.text} Disconnected (their ${node} port is gone): ${cables.join(', ')}. To keep a port's cables, value and control when renaming it, give it was: its old id.`,
+    };
   }
 
   /**

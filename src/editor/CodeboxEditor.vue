@@ -3,7 +3,8 @@
 // the type check and the compiler find.
 import { computed, ref } from 'vue';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
-import type { PortSpec } from '../work/schema.ts';
+import { droppedCables, type PortRenames } from '../work/ops.ts';
+import type { PatchEdge, PortSpec } from '../work/schema.ts';
 import { useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
 
@@ -12,35 +13,52 @@ const emit = defineEmits<{ (e: 'close'): void }>();
 const session = useSession();
 const node = computed(() => session.doc.value.nodes[props.id]);
 const code = ref(node.value?.code || CODEBOX_TEMPLATE);
-const inputs = ref<PortSpec[]>(
-  JSON.parse(JSON.stringify(node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }])),
-);
-const outputs = ref<PortSpec[]>(
-  JSON.parse(JSON.stringify(node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }])),
-);
+/** A port row: `was` is the id the codebox has for it, so typing a new name renames that port (rows added here have none). */
+type PortRow = PortSpec & { was?: string };
+const rows = (list: PortSpec[]): PortRow[] => list.map(p => ({ ...p, was: p.id }));
+const inputs = ref<PortRow[]>(rows(node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }]));
+const outputs = ref<PortRow[]>(rows(node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }]));
+const specs = (list: PortRow[]): PortSpec[] => list.map(({ id, type }) => ({ id, type }));
+const renamed = (list: PortRow[]) =>
+  Object.fromEntries(list.filter(p => p.was && p.was !== p.id).map(p => [p.was!, p.id]));
+const cable = (e: PatchEdge) => `${e.from.node}.${e.from.port} → ${e.to.node}.${e.to.port}`;
 const issues = computed(() => session.issues.value.filter(i => i.node === props.id));
 const source = ref<InstanceType<typeof CodeArea> | null>(null);
 const dirty = computed(
   () =>
     code.value !== (node.value?.code ?? '') ||
-    JSON.stringify({ i: inputs.value, o: outputs.value }) !==
+    JSON.stringify({ i: specs(inputs.value), o: specs(outputs.value) }) !==
       JSON.stringify({ i: node.value?.ports?.inputs, o: node.value?.ports?.outputs }),
 );
 function apply() {
+  const before = session.doc.value;
+  const renames: PortRenames = { inputs: renamed(inputs.value), outputs: renamed(outputs.value) };
   const r = session.commit(
     [
       {
         op: 'setCode',
         node: props.id,
         code: code.value,
-        ports: { inputs: inputs.value, outputs: outputs.value },
+        ports: { inputs: specs(inputs.value), outputs: specs(outputs.value) },
+        renames,
       },
     ],
     { label: `Edit ${props.id} code` },
   );
-  if (!r.ok) session.toast('warn', r.error.message);
+  if (!r.ok) {
+    session.toast('warn', r.error.message);
+    return;
+  }
+  for (const p of [...inputs.value, ...outputs.value]) p.was = p.id;
+  // A port that is gone takes its cables with it: say so, or the sound just stops.
+  const dropped = droppedCables(before, session.doc.value, props.id);
+  if (dropped.length)
+    session.toast(
+      'warn',
+      `Disconnected ${dropped.length === 1 ? 'a cable' : `${dropped.length} cables`} from ports that are gone: ${dropped.map(cable).join(', ')}. ⌘Z brings ${dropped.length === 1 ? 'it' : 'them'} back.`,
+    );
   // Apply turns itself off: the code keeps the keys.
-  else source.value?.focus();
+  source.value?.focus();
 }
 function tab(e: KeyboardEvent) {
   if (e.key === 'Tab') {
@@ -52,7 +70,7 @@ function tab(e: KeyboardEvent) {
   }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') apply();
 }
-const add = (list: PortSpec[], stem: string) => {
+const add = (list: PortRow[], stem: string) => {
   let k = list.length + 1;
   while (list.some(p => p.id === `${stem}${k}`)) k++;
   list.push({ id: `${stem}${k}`, type: 'signal' });

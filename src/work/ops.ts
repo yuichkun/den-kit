@@ -132,6 +132,11 @@ export type Intent =
       node: NodeId;
       code: string;
       ports?: { inputs: PortSpec[]; outputs: PortSpec[] };
+      /**
+       * Ports renamed, old id → new id, per side. Their cables, value, spread and part
+       * parameter move to the new id; ports that are only gone drop their cables.
+       */
+      renames?: PortRenames;
     }
   | { op: 'move'; node: NodeId; pos: XY }
   | { op: 'setLabel'; node: NodeId; label: string | null }
@@ -246,6 +251,12 @@ export interface Size {
   width: number;
   height: number;
 }
+/** Codebox ports renamed in one setCode, old id → new id, per side. */
+export interface PortRenames {
+  inputs?: Record<PortId, PortId>;
+  outputs?: Record<PortId, PortId>;
+}
+
 export type ResolvedOp =
   | { op: 'addNode'; node: PatchNode }
   | { op: 'removeNode'; node: PatchNode }
@@ -878,6 +889,9 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           from: node.code,
           to: intent.code,
         });
+      const renames = intent.ports ? checkRenames(draft, node, intent.ports, intent.renames) : null;
+      if (!intent.ports && intent.renames !== undefined)
+        fail('bad-ports', 'renames needs ports: send the new inputs and outputs too.');
       if (intent.ports && JSON.stringify(intent.ports) !== JSON.stringify(node.ports)) {
         draft.apply({
           op: 'setField',
@@ -886,6 +900,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           from: node.ports,
           to: intent.ports,
         });
+        if (renames) movePorts(draft, node.id, renames);
         pruneAfterPortChange(draft, node.id);
       }
       return;
@@ -1532,6 +1547,143 @@ export function replaceOps(prev: PatchDocument, next: PatchDocument): ResolvedOp
     if (JSON.stringify(prev.ui[field]) !== JSON.stringify(next.ui[field]))
       ops.push({ op: 'setUi', field, from: prev.ui[field], to: next.ui[field] });
   return ops;
+}
+
+type RenamePairs = { inputs: [PortId, PortId][]; outputs: [PortId, PortId][] };
+
+/**
+ * A setCode's renames, checked against the codebox as it is: each old id is one of its
+ * ports now, each new id is one of the ports it gets, no two ports get the same new id,
+ * and a new id that names a port it has now only frees up when that port is renamed too.
+ */
+function checkRenames(
+  draft: Draft,
+  node: PatchNode,
+  ports: { inputs: PortSpec[]; outputs: PortSpec[] },
+  renames: unknown,
+): RenamePairs | null {
+  if (renames === undefined) return null;
+  if (!renames || typeof renames !== 'object' || Array.isArray(renames))
+    fail('bad-ports', 'renames must be {inputs?: {old: new}, outputs?: {old: new}}.');
+  const out: RenamePairs = { inputs: [], outputs: [] };
+  for (const side of ['inputs', 'outputs'] as const) {
+    const map = (renames as Record<string, unknown>)[side];
+    if (map === undefined) continue;
+    if (!map || typeof map !== 'object' || Array.isArray(map))
+      fail('bad-ports', `renames.${side} must map old port ids to new ones.`);
+    const now = (side === 'inputs' ? draft.catalog.inputs(node) : draft.catalog.outputs(node)).map(
+      p => p.id,
+    );
+    const next = ports[side].map(p => p.id);
+    const pairs = Object.entries(map as Record<string, unknown>).filter(([a, b]) => a !== b);
+    const label = side === 'inputs' ? 'input' : 'output';
+    for (const [from, to] of pairs) {
+      if (!now.includes(from))
+        fail(
+          'bad-ports',
+          `${node.id} has no ${label} "${from}" to rename.`,
+          `${side}: ${now.join(', ') || 'none'}`,
+        );
+      if (typeof to !== 'string' || !next.includes(to))
+        fail(
+          'bad-ports',
+          `Renaming ${label} "${from}": "${String(to)}" is not in the new ${side}.`,
+        );
+      if (now.includes(to) && !pairs.some(([a]) => a === to))
+        fail(
+          'bad-ports',
+          `Renaming ${label} "${from}" to "${to}": ${node.id} already has a ${label} "${to}".`,
+          `Rename "${to}" as well, or pick another name.`,
+        );
+    }
+    if (new Set(pairs.map(([, b]) => b)).size !== pairs.length)
+      fail('bad-ports', `Two ${side} are renamed to the same id.`);
+    out[side] = pairs as [PortId, PortId][];
+  }
+  return out;
+}
+
+/** Renamed ports keep their cables, value, spread and part parameter under the new id. */
+function movePorts(draft: Draft, id: NodeId, renames: RenamePairs) {
+  const ins = new Map(renames.inputs),
+    outs = new Map(renames.outputs);
+  const moved = Object.values(draft.doc.edges)
+    .filter(
+      e =>
+        (e.to.node === id && ins.has(e.to.port)) || (e.from.node === id && outs.has(e.from.port)),
+    )
+    .sort((a, b) => a.id.localeCompare(b.id));
+  for (const edge of moved) draft.apply({ op: 'removeEdge', edge });
+  for (const edge of moved)
+    draft.apply({
+      op: 'addEdge',
+      edge: {
+        id: edge.id,
+        from:
+          edge.from.node === id
+            ? { node: id, port: outs.get(edge.from.port) ?? edge.from.port }
+            : { ...edge.from },
+        to:
+          edge.to.node === id
+            ? { node: id, port: ins.get(edge.to.port) ?? edge.to.port }
+            : { ...edge.to },
+      },
+    });
+  // Nodes are copied on write: read the node again after each change.
+  const node = () => draft.doc.nodes[id]!;
+  const values = new Map(renames.inputs.map(([from]) => [from, node().values[from]]));
+  for (const [from] of renames.inputs)
+    if (node().values[from] !== undefined)
+      draft.apply({
+        op: 'setValue',
+        node: id,
+        port: from,
+        from: node().values[from],
+        to: undefined,
+      });
+  for (const [from, to] of renames.inputs)
+    if (values.get(from) !== undefined)
+      draft.apply({
+        op: 'setValue',
+        node: id,
+        port: to,
+        from: node().values[to],
+        to: values.get(from),
+      });
+  const { spread, inside } = node();
+  if (spread && renames.inputs.some(([from]) => spread[from])) {
+    const to = Object.fromEntries(
+      Object.entries(spread)
+        .filter(([port]) => !ins.has(port))
+        .concat(renames.inputs.flatMap(([from, to]) => (spread[from] ? [[to, spread[from]]] : []))),
+    );
+    draft.apply({
+      op: 'setField',
+      node: id,
+      field: 'spread',
+      from: spread,
+      to,
+    });
+  }
+  const def = inside ? draft.doc.parts[inside] : undefined;
+  if (def?.params.some(p => p.node === id && ins.has(p.port))) {
+    const next = clone(def);
+    next.params = next.params.map(p =>
+      p.node === id && ins.has(p.port) ? { ...p, port: ins.get(p.port)! } : p,
+    );
+    draft.apply({ op: 'setPart', id: def.id, from: def, to: next });
+  }
+}
+
+/** Cables to or from `node` in `before` that `after` no longer has (a codebox port that went). */
+export function droppedCables(
+  before: PatchDocument,
+  after: PatchDocument,
+  node: NodeId,
+): PatchEdge[] {
+  return Object.values(before.edges).filter(
+    e => (e.from.node === node || e.to.node === node) && !after.edges[e.id],
+  );
 }
 
 /** After ports may have changed (config/codebox), drop cables to vanished ports and fill new value defaults. */
