@@ -99,4 +99,17 @@ describe('held notes by source', () => {
     engine.noteOff(67, 'midi:b');
     expect(engine.heldNotes).toEqual([]);
   });
+
+  it("the keys' note-off never ends a MIDI press, and every note can still be let go of at once", () => {
+    const engine = new AudioEngine();
+    engine.noteOn(60, 100, 'midi:a');
+    engine.noteOn(60, 100); // the computer keys, pressed after
+    engine.noteOff(60);
+    engine.noteOff(60);
+    expect(engine.heldNotes).toEqual([60]);
+    engine.noteOn(62, 100);
+    engine.noteOn(64, 100, 'midi:b');
+    engine.allNotesOff();
+    expect(engine.heldNotes).toEqual([]);
+  });
 });

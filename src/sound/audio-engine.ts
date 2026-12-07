@@ -540,7 +540,7 @@ export class AudioEngine {
 
   // A note held from two places at once (a computer key and a click, two MIDI devices) is two presses, each with
   // its own note-on and note-off: the patch's voices pair each note-off with the oldest press of that note.
-  // A press from a known source (a MIDI input) ends only by a note-off from that source, or by releaseSource.
+  // A note-off ends a press from its own source only (a MIDI input, or none for the on-screen and computer keys).
   noteOn(note: number, velocity = 100, source?: string) {
     if (note < 0 || note > 127) return;
     this.held.set(note, [...(this.held.get(note) ?? []), { velocity, source }]);
@@ -548,7 +548,7 @@ export class AudioEngine {
   }
   noteOff(note: number, source?: string) {
     const presses = this.held.get(note);
-    const i = presses?.findIndex(p => source === undefined || p.source === source) ?? -1;
+    const i = presses?.findIndex(p => p.source === source) ?? -1;
     if (!presses || i < 0) return;
     presses.splice(i, 1);
     if (!presses.length) this.held.delete(note);
@@ -566,7 +566,8 @@ export class AudioEngine {
   }
   /** Every press of every held note ends. */
   private releaseHeld() {
-    for (const note of Array.from(this.held.keys())) while (this.held.has(note)) this.noteOff(note);
+    for (const [note, presses] of Array.from(this.held))
+      for (const source of presses.map(p => p.source)) this.noteOff(note, source);
   }
   get heldNotes() {
     return [...this.held.keys()];
