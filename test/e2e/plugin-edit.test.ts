@@ -1,6 +1,7 @@
 // Building a plugin screen by hand, in the browser. Adding things from the
 // keyboard, editing text in place, aligning, grouping, stacking, undo; pictures
-// dropped onto the plugin become assets and travel inside an export; canvases
+// dropped onto the plugin become assets and travel inside an export, and a
+// dropped sound becomes an asset for a Sampler; canvases
 // draw, and a broken or endless one is stopped without taking the page down; a
 // canvas that handles the mouse moves controls in one undo step per
 // press; decorations never block the controls under them; the look and skins
@@ -118,6 +119,38 @@ describe('building the plugin screen by hand', () => {
     await page.keyboard.press('Control+KeyZ');
     assert.equal((await els(page)).length, 3);
     assert.equal(await page.locator('[data-element=text1]').innerText(), 'Hello');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a sound file dropped on the plugin becomes an asset, and den-kit says where to use it', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(
+        new File([new TextEncoder().encode('RIFF\0\0\0\0WAVE')], 'kick.wav', { type: 'audio/wav' }),
+      );
+      document
+        .querySelector('.stage')!
+        .dispatchEvent(
+          new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }),
+        );
+    });
+    await page.waitForSelector('[data-testid=toast]:has-text("Sound")');
+    assert.equal(
+      await page.locator('[data-testid=toast]').innerText(),
+      'Sound "kick.wav" added: pick it in a Sampler\'s Files, in the patch.',
+    );
+    assert.deepEqual(
+      await kit(page, k => [
+        Object.keys(k.doc.value.files).filter((p: string) => p.startsWith('assets/')),
+        Object.keys(k.doc.value.ui.elements),
+        Object.values<any>(k.doc.value.nodes).filter(n => n.type === 'den.samplePlayer').length,
+      ]),
+      [['assets/kick.wav'], [], 0],
+    );
     assert.deepEqual(errors, []);
     await page.close();
   });
