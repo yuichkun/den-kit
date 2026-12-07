@@ -31,6 +31,7 @@ import { copySelection, duplicate, paste, typing } from './clipboard.ts';
 import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
+import { steadyList } from './steady.ts';
 
 const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
 const session = useSession();
@@ -72,6 +73,9 @@ const issuesByNode = computed(() => {
   return map;
 });
 
+// A module or cable whose content did not change keeps its object, so a change draws only what it changed.
+const steadyNodes = steadyList();
+const steadyEdges = steadyList();
 const nodes = computed(() => {
   const doc = session.doc.value;
   const path = session.partPath.value;
@@ -83,7 +87,7 @@ const nodes = computed(() => {
   const connected = new Map<string, string[]>();
   for (const e of Object.values(doc.edges))
     (connected.get(e.to.node) ?? connected.set(e.to.node, []).get(e.to.node)!).push(e.to.port);
-  return Object.values(doc.nodes)
+  const list = Object.values(doc.nodes)
     .filter(here)
     .map(node => ({
       id: node.id,
@@ -98,7 +102,29 @@ const nodes = computed(() => {
         touch: touches.value.get(node.id),
       },
     }));
+  return steadyNodes(list);
 });
+/**
+ * The modules Vue Flow is given: a new list only when modules come, go or change order, since a new
+ * list makes Vue Flow draw every cable again; a module that changed goes to Vue Flow on its own.
+ */
+const flowNodes = shallowRef<typeof nodes.value>([]);
+watch(
+  nodes,
+  list => {
+    const shown = flowNodes.value;
+    if (list.length !== shown.length || list.some((n, i) => n.id !== shown[i]!.id)) {
+      flowNodes.value = list;
+      return;
+    }
+    list.forEach((n, i) => {
+      if (n === shown[i]) return;
+      shown[i] = n;
+      flow.updateNode(n.id, n);
+    });
+  },
+  { immediate: true },
+);
 
 const edges = computed(() => {
   const doc = session.doc.value;
@@ -115,7 +141,7 @@ const edges = computed(() => {
   };
   // A cable from copies is thick (one signal per copy); into a single input it is summed there.
   const copies = (id: string) => copiesOf(session.catalog, doc.nodes[id]);
-  return Object.values(doc.edges)
+  const list = Object.values(doc.edges)
     .filter(e => doc.nodes[e.from.node] && here(doc.nodes[e.from.node]!))
     .map(e => ({
       id: e.id,
@@ -134,6 +160,7 @@ const edges = computed(() => {
           doc.nodes[e.to.node]?.type !== 'kit.splay',
       },
     }));
+  return steadyEdges(list);
 });
 
 function commit(intents: Intent[], label?: string) {
@@ -154,6 +181,8 @@ function onConnect(c: Connection) {
   ]);
 }
 function isValidConnection(c: Connection) {
+  // Vue Flow asks about every cable each time the cables change: one in the work is valid.
+  if ('id' in c && typeof c.id === 'string' && session.doc.value.edges[c.id]) return true;
   if (c.source === c.target) return false;
   return !createsCycle(session.doc.value, c.source, c.target);
 }
@@ -568,7 +597,7 @@ defineExpose({ openPalette, fit });
          the middle button drags the view. -->
       <VueFlow
         id="den-kit"
-        :nodes="nodes"
+        :nodes="flowNodes"
         :edges="edges"
         :apply-default="false"
         :delete-key-code="null"
