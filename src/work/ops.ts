@@ -334,22 +334,34 @@ const validRect = (r: unknown): r is PanelRect =>
   (r as PanelRect).w > 0 &&
   (r as PanelRect).h > 0;
 
-function validPorts(ports: unknown): ports is { inputs: PortSpec[]; outputs: PortSpec[] } {
-  if (!ports || typeof ports !== 'object') return false;
+/** Why codebox ports cannot be used, in the terms of the codebox editor's fields; null when they can. */
+function portsProblem(ports: unknown): string | null {
+  const shape = 'Codebox ports are {inputs, outputs}, each a list of {id, type: "signal"|"gate"}.';
+  if (!ports || typeof ports !== 'object') return shape;
   const p = ports as { inputs?: unknown; outputs?: unknown };
-  const ok = (list: unknown) =>
-    Array.isArray(list) &&
-    list.length <= 16 &&
-    list.every(
-      s =>
-        s &&
-        typeof s === 'object' &&
-        PORT_ID_PATTERN.test(s.id) &&
-        (s.type === 'signal' || s.type === 'gate'),
-    ) &&
-    new Set(list.map(s => s.id)).size === list.length;
-  return ok(p.inputs) && ok(p.outputs);
+  for (const [side, list] of [
+    ['input', p.inputs],
+    ['output', p.outputs],
+  ] as const) {
+    if (!Array.isArray(list)) return shape;
+    if (list.length > 16) return `A codebox has up to 16 ${side}s.`;
+    const seen = new Set<string>();
+    for (const s of list as unknown[]) {
+      if (!s || typeof s !== 'object') return shape;
+      const { id, type } = s as { id?: unknown; type?: unknown };
+      if (typeof id !== 'string' || !PORT_ID_PATTERN.test(id)) {
+        const name = typeof id === 'string' ? [...id].slice(0, 40).join('') : String(id);
+        return `The ${side} name "${name}" must be letters A–Z and digits, starting with a letter (up to 32).`;
+      }
+      if (type !== 'signal' && type !== 'gate') return `The ${side} "${id}" is a signal or a gate.`;
+      if (seen.has(id)) return `Two ${side}s are named "${id}".`;
+      seen.add(id);
+    }
+  }
+  return null;
 }
+const validPorts = (ports: unknown): ports is { inputs: PortSpec[]; outputs: PortSpec[] } =>
+  portsProblem(ports) === null;
 
 /** Mutable working copy used while applying one transaction. */
 class Draft {
@@ -668,11 +680,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           spec.ports && validPorts(spec.ports)
             ? clone(spec.ports)
             : { inputs: [{ id: 'in', type: 'signal' }], outputs: [{ id: 'out', type: 'signal' }] };
-        if (spec.ports && !validPorts(spec.ports))
-          fail(
-            'bad-ports',
-            'Codebox ports must be up to 16 unique ids per side, each {id, type: "signal"|"gate"}.',
-          );
+        if (spec.ports && !validPorts(spec.ports)) fail('bad-ports', portsProblem(spec.ports)!);
         if (node.code.length > MAX_CODE)
           fail('too-large', `Codebox source is limited to ${MAX_CODE} characters.`);
       }
@@ -869,10 +877,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       if (intent.code.length > MAX_CODE)
         fail('too-large', `Codebox source is limited to ${MAX_CODE} characters.`);
       if (intent.ports !== undefined && !validPorts(intent.ports))
-        fail(
-          'bad-ports',
-          'Codebox ports must be up to 16 unique ids per side, each {id, type: "signal"|"gate"}.',
-        );
+        fail('bad-ports', portsProblem(intent.ports)!);
       if (intent.code !== node.code)
         draft.apply({
           op: 'setField',
