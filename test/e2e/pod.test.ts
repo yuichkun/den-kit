@@ -7,6 +7,7 @@
 // protocol are the real ones.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import type { Frame, Page } from 'playwright';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
@@ -722,6 +723,90 @@ describe('the Project view', () => {
       );
       assert.deepEqual(errors, []);
       await page.close();
+    },
+  );
+
+  it(
+    "runs the work's page in the diagnostics with the code part sandbox, and the code part steps pass there",
+    { timeout: 120000 },
+    async () => {
+      // The work's dev server. Its page asks for a dialog and a download, then answers den-kit as a
+      // code part's page does; after den-kit reloads it (r=…), it shows the change.
+      const script = `const query = new URLSearchParams(location.search);
+const say = message => parent.postMessage({ denkit: 1, ...message }, query.get('host'));
+alert('A message from the work');
+const link = document.body.appendChild(document.createElement('a'));
+link.href = URL.createObjectURL(new Blob(['A file from the work']));
+link.download = 'from-the-work.txt';
+link.click();
+addEventListener('message', e => {
+  if (e.source !== parent || e.data?.denkit !== 1 || e.data.type !== 'init') return;
+  say({ type: 'log', level: 'log', text: 'den-kit check: ' + (query.has('r') ? 'second' : 'first') });
+  say({ type: 'ready' });
+});
+say({ type: 'hello' });
+`;
+      const dev = createServer((req, res) => {
+        if (new URL(req.url ?? '/', 'http://dev').pathname === '/page.js')
+          res.writeHead(200, { 'content-type': 'text/javascript' }).end(script);
+        else
+          res
+            .writeHead(200, { 'content-type': 'text/html' })
+            .end('<!doctype html><body><script src="/page.js"></script></body>');
+      });
+      await new Promise<void>(resolve => dev.listen(0, '127.0.0.1', resolve));
+      const { page } = await openKit(h);
+      const dialogs: string[] = [];
+      const downloads: string[] = [];
+      page.on('dialog', dialog => {
+        dialogs.push(dialog.message());
+        void dialog.dismiss();
+      });
+      page.on('download', download => downloads.push(download.suggestedFilename()));
+      try {
+        // Run diagnostics with a stand-in pod whose commands pass; the host's sandbox serves the
+        // work's page on the work's own origin, as it does for the code parts.
+        const steps: Array<{ id: string; state: string; detail?: string }> = await page.evaluate(
+          async devServer => {
+            const { PodCheck } = await import('/src/workspace/pod-check.ts' as string);
+            const sandbox = (window as any).__kit.host.sandbox;
+            await sandbox.open('diagnostics', {
+              devServer,
+              origins: [],
+              devices: [],
+              files: {},
+              build: {},
+            });
+            const passed = { exitCode: 0, output: '', timedOut: false };
+            const pod = {
+              state: { value: 'ready' },
+              timings: { value: {} },
+              ensure: async () => undefined,
+              bash: async () => passed,
+              installPackages: async () => passed,
+              writeFile: async () => undefined,
+            };
+            const check = new PodCheck();
+            try {
+              await check.run(pod, () => `${sandbox.origin('diagnostics')}/`);
+            } finally {
+              sandbox.close('diagnostics');
+            }
+            return check.steps.value.map(({ id, state, detail }: any) => ({ id, state, detail }));
+          },
+          `http://127.0.0.1:${(dev.address() as { port: number }).port}`,
+        );
+        assert.deepEqual(
+          steps.filter(s => s.id === 'part' || s.id === 'edit').map(s => `${s.id}:${s.state}`),
+          ['part:ok', 'edit:ok'],
+          JSON.stringify(steps, null, 1),
+        );
+        assert.deepEqual(dialogs, []);
+        assert.deepEqual(downloads, []);
+      } finally {
+        await page.close();
+        dev.close();
+      }
     },
   );
 });

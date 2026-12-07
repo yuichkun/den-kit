@@ -183,6 +183,8 @@ export class PodCheck {
     }
     await pod.writeFile(CHECK_FILE, part('first'));
     const frame = document.createElement('iframe');
+    // The page there is the work's own code: the same sandbox as the code parts' frames (PluginCode.vue).
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     frame.setAttribute('credentialless', '');
     frame.setAttribute('aria-hidden', 'true');
     frame.style.cssText =
