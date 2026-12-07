@@ -84,8 +84,9 @@ export class AssetStore {
   }
 
   /**
-   * Keep a file's contents and describe it as an asset at a free path under
-   * `assets/` (refused: too large, or not what its name says).
+   * Keep a file's contents and describe it as an asset at a path under `assets/` that is free when
+   * the file arrives; `place` gives it one that is free when it goes into the work (refused: too
+   * large, or not what its name says).
    */
   async add(file: Blob & { name?: string }, taken: (path: string) => boolean): Promise<AssetMeta> {
     if (file.size > MAX_ASSET_BYTES)
@@ -94,6 +95,17 @@ export class AssetStore {
       );
     const path = freeAssetPath(file.name ?? 'file', taken);
     return this.keep(path, new Uint8Array(await file.arrayBuffer()), file.name ?? 'file');
+  }
+
+  /**
+   * `meta` at a path that is free now, numbered from `name` as `add` numbers it: another file may
+   * have taken the path `add` gave it while its contents were read and kept. The contents are kept
+   * by hash, so only the path moves; the extension, and with it the type, stays.
+   */
+  place(meta: AssetMeta, name: string, taken: (path: string) => boolean): AssetMeta {
+    if (!taken(meta.id)) return meta;
+    const id = freeAssetPath(name, taken);
+    return { ...meta, id, name: id.split('/').at(-1)! };
   }
 
   /**

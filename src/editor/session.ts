@@ -1443,7 +1443,9 @@ export class KitSession {
   ): Promise<AssetMeta | null> {
     let meta: AssetMeta;
     try {
-      meta = await this.assets.add(file, path => !!this.doc.value.files[path]);
+      const taken = (path: string) => !!this.doc.value.files[path];
+      // Placed again once kept, with nothing awaited between that and adding it to the work below.
+      meta = this.assets.place(await this.assets.add(file, taken), file.name ?? 'file', taken);
     } catch (error) {
       this.toast('warn', error instanceof Error ? error.message : String(error));
       return null;
@@ -1505,7 +1507,7 @@ export class KitSession {
     at: XY,
     inside?: string,
   ): Promise<string[]> {
-    const kept: Array<{ meta: AssetMeta; label: string }> = [];
+    const kept: Array<{ meta: AssetMeta; name: string; label: string }> = [];
     for (const file of files) {
       const name = file.name ?? 'file';
       if (typeOfPath(assetName(name)).as !== 'audio') {
@@ -1520,12 +1522,21 @@ export class KitSession {
           file,
           path => !!this.doc.value.files[path] || kept.some(k => k.meta.id === path),
         );
-        kept.push({ meta, label: name.trim().replace(/\.[^.]+$/, '') || meta.name });
+        kept.push({ meta, name, label: name.trim().replace(/\.[^.]+$/, '') || meta.name });
       } catch (error) {
         this.toast('warn', error instanceof Error ? error.message : String(error));
       }
     }
     if (!kept.length) return [];
+    // Placed again once all are kept, with nothing awaited between that and the commit below: another drop may have
+    // taken a path meanwhile.
+    kept.forEach((k, i) => {
+      k.meta = this.assets.place(
+        k.meta,
+        k.name,
+        path => !!this.doc.value.files[path] || kept.some((o, j) => j < i && o.meta.id === path),
+      );
+    });
     const r = this.commit(
       kept.flatMap(({ meta, label }, i): Intent[] => [
         { op: 'addAsset', asset: meta },
