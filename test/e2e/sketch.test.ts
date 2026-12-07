@@ -5,7 +5,8 @@
 // takes back a mark, not an edit; Esc puts the pen down; a stylus draws where
 // it touches nothing. On the patch, a box around a module attaches that module
 // to an LLM request; an arrow goes with the patch drawn plainly. A sketch
-// can also be laid under the plugin as a picture to build on.
+// can also be laid under the plugin as a picture to build on, and one ⌘Z
+// takes that back, marks and all.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -373,6 +374,21 @@ describe('sketching for the AI', () => {
         [underlay.u.visible, underlay.u.opacity, underlay.name],
         [true, 0.6, 'sketch.png'],
       );
+      // One ⌘Z takes it all back: the picture, its file, and the marks it was drawn from.
+      const files = () =>
+        kit(page, k =>
+          Object.keys(k.doc.value.files).filter((f: string) => f.startsWith('assets/')),
+        );
+      await page.keyboard.press('Control+z');
+      await page.waitForSelector('[data-testid=underlay]', { state: 'detached' });
+      assert.equal(await kit(page, k => k.doc.value.ui.underlay ?? null), null);
+      assert.deepEqual(await files(), []);
+      assert.equal(await marks(page, 'plugin').count(), 1);
+      // ⇧⌘Z lays it under again, the marks rubbed out with it.
+      await page.keyboard.press('Control+Shift+z');
+      await page.waitForSelector('[data-testid=underlay]');
+      assert.equal(await marks(page, 'plugin').count(), 0);
+      assert.deepEqual(await files(), [underlay.u.asset]);
       assert.deepEqual(errors, []);
       await page.close();
     },

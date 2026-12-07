@@ -222,6 +222,8 @@ export class KitSession {
   private historyListeners = new Set<HistoryListener>();
   /** By the step of a fresh start: the conversation undoing or redoing that step goes back to. */
   private conversationBack = new Map<string, string | null>();
+  /** By the step that laid the sketch under the plugin: the marks undoing it brings back (redoing rubs them out again). */
+  private marksBack = new Map<string, Mark[]>();
   private compileSerial = 0;
   private compileTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -336,6 +338,7 @@ export class KitSession {
     else {
       this.history.clear();
       this.conversationBack.clear();
+      this.marksBack.clear();
     }
     this.historyVersion.value++;
     this.doc.value = {
@@ -875,6 +878,7 @@ export class KitSession {
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
     this.replacedAgain(r.tx);
+    this.marksAgain(r.tx, true);
     if (r.kept.length)
       this.toast(
         'info',
@@ -890,6 +894,7 @@ export class KitSession {
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
       this.replacedAgain(r.tx);
+      this.marksAgain(r.tx, false);
       for (const l of this.historyListeners) l('redo', r.tx);
     }
     return r?.tx ?? null;
@@ -905,6 +910,14 @@ export class KitSession {
     const back = this.conversationBack.get(tx.id) ?? null;
     this.conversationBack.set(tx.id, this.conversation.value);
     this.keepConversation(back);
+  }
+  /** Undoing (`back`) the step that laid the sketch under the plugin brings its marks back; redoing rubs them out again. */
+  private marksAgain(tx: Transaction, back: boolean) {
+    const marks = this.marksBack.get(tx.id);
+    if (!marks) return;
+    const gone = new Set(marks.map(m => m.id));
+    const others = this.sketch.value.plugin.filter(m => !gone.has(m.id));
+    this.sketch.value = { ...this.sketch.value, plugin: back ? [...others, ...marks] : others };
   }
   onTransaction(listener: TransactionListener) {
     this.listeners.add(listener);
@@ -1291,8 +1304,14 @@ export class KitSession {
     } else this.fontFaces.delete(asset.id);
   }
 
-  /** Add a dropped file as an asset of the patch (one undo step); null when it is refused. */
-  async addAssetFile(file: Blob & { name?: string }): Promise<AssetMeta | null> {
+  /**
+   * Add a dropped file as an asset of the patch, in one undo step with what `then` does with it (its intents, under
+   * its label); null when it is refused.
+   */
+  async addAssetFile(
+    file: Blob & { name?: string },
+    then?: { label: string; intents: (asset: AssetMeta) => Intent[] },
+  ): Promise<AssetMeta | null> {
     let meta: AssetMeta;
     try {
       meta = await this.assets.add(file, path => !!this.doc.value.files[path]);
@@ -1300,8 +1319,14 @@ export class KitSession {
       this.toast('warn', error instanceof Error ? error.message : String(error));
       return null;
     }
-    if (!assetsOf(this.doc.value.files)[meta.id]) {
-      const r = this.commit([{ op: 'addAsset', asset: meta }], { label: `Add ${meta.name}` });
+    const intents: Intent[] = [
+      ...(assetsOf(this.doc.value.files)[meta.id]
+        ? []
+        : [{ op: 'addAsset' as const, asset: meta }]),
+      ...(then?.intents(meta) ?? []),
+    ];
+    if (intents.length) {
+      const r = this.commit(intents, { label: then?.label ?? `Add ${meta.name}` });
       if (!r.ok) {
         this.toast('warn', r.error.message);
         return null;
@@ -1309,6 +1334,25 @@ export class KitSession {
     }
     await this.syncAssets();
     return assetsOf(this.doc.value.files)[meta.id] ?? meta;
+  }
+  /**
+   * Lay the sketch on the plugin under it as a picture to build on (one undo step with adding the picture's file),
+   * and rub out the marks not sent yet: undoing the step brings them back. False when it is refused.
+   */
+  async laySketchUnder(png: Blob): Promise<boolean> {
+    const rubbed = this.unsentMarks('plugin');
+    const before = this.history.peek();
+    const meta = await this.addAssetFile(new File([png], 'sketch.png', { type: 'image/png' }), {
+      label: 'Sketch under the plugin',
+      intents: asset => [
+        { op: 'setUnderlay', underlay: { asset: asset.id, opacity: 0.6, visible: true } },
+      ],
+    });
+    const step = this.history.peek();
+    if (!meta || !step || step === before) return false;
+    this.clearSketch('plugin', true);
+    this.marksBack.set(step.id, rubbed);
+    return true;
   }
 
   /**

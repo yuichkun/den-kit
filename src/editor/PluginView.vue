@@ -617,21 +617,12 @@ async function layUnder() {
   const marks = session.marksHere('plugin');
   if (!marks.length) return;
   const png = await underlayPicture({ width: W.value, height: H.value }, marks);
-  const meta = await session.addAssetFile(new File([png], 'sketch.png', { type: 'image/png' }));
-  if (
-    !meta ||
-    !commit(
-      [{ op: 'setUnderlay', underlay: { asset: meta.id, opacity: 0.6, visible: true } }],
-      'Sketch under the plugin',
-    )
-  )
-    return;
-  session.clearSketch('plugin', true);
+  if (!(await session.laySketchUnder(png))) return;
   session.inking.value = null;
   emit('update:edit', true);
   session.toast(
     'info',
-    'The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ⌘Z takes it back).',
+    'The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ⌘Z takes it back, marks and all).',
   );
 }
 /** What the person sees of the plugin: its scale on screen. */
