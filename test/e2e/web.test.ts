@@ -167,6 +167,23 @@ describe('the web host', () => {
     await page.close();
   });
 
+  it('names the keys of its shortcuts as the system the browser runs on does', async () => {
+    for (const [platform, name] of [
+      ['Windows', 'Ctrl+Alt+E'],
+      ['macOS', '⌥⌘E'],
+    ]) {
+      const { page } = await openKit(h as Harness, {
+        start: false,
+        initScript: `Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: '${platform}' }) });`,
+      });
+      assert.equal(
+        await page.getAttribute('[data-testid=view-patch]', 'title'),
+        `Patch (${name} switches)`,
+      );
+      await page.close();
+    }
+  });
+
   it('offers no AI and no project tools, and asks no other server for anything', async () => {
     const { page } = await open();
     assert.equal(await kit(page, k => k.llm === null && k.bridge === null), true);

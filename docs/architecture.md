@@ -241,6 +241,7 @@ the sound to `screen`.
 
 The desktop app in `desktop/` is the host this repository ships; the [README](../README.md)
 says which systems it is released for. The web host in `web/` is static files for a browser: it
-provides Storage (the browser's own) and Screen capture (a shared tab), and nothing that needs a
+provides Storage (the browser's own), Screen capture (a shared tab) and Keys (the names of the
+system the browser runs on), and nothing that needs a
 server of its own or a key, so it has no AI, no workspace and no sandbox. A host elsewhere, such as inside Suara Portal,
 implements the same interfaces.
