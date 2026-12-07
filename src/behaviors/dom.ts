@@ -25,6 +25,17 @@ export interface ListenOptions {
   box?: (rect: DOMRect) => { width: number; height: number };
 }
 
+/** Scrolling that makes one wheel notch: a mouse notch in pixels (Chromium) and in lines (Firefox). */
+export const NOTCH_PX = 100;
+export const NOTCH_LINES = 3;
+
+/** How many notches a wheel event's `deltaY` is worth, by its `deltaMode`: a trackpad's small events are fractions of one. */
+export function notchesOf(deltaY: number, deltaMode = 0): number {
+  const notches =
+    deltaMode === 1 ? deltaY / NOTCH_LINES : deltaMode === 2 ? deltaY : deltaY / NOTCH_PX;
+  return Math.abs(notches);
+}
+
 const keyOf = (e: KeyboardEvent): KeyInput => ({
   key: e.key,
   code: e.code,
@@ -65,7 +76,11 @@ export function listen(
   const wheel = (e: WheelEvent) => {
     if (!behavior.wheel || e.deltaY === 0) return;
     e.preventDefault();
-    behavior.wheel({ up: e.deltaY < 0, shift: e.shiftKey });
+    behavior.wheel({
+      up: e.deltaY < 0,
+      shift: e.shiftKey,
+      notches: notchesOf(e.deltaY, e.deltaMode),
+    });
   };
   // A key the control takes is the control's alone: the page's shortcuts do not see it.
   const keydown = (e: KeyboardEvent) => {

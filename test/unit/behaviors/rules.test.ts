@@ -11,6 +11,7 @@ import {
   Switch,
   XYPad,
   keyAt,
+  notchesOf,
   scopePoints,
   type BehaviorEvent,
 } from '../../../src/behaviors/index.ts';
@@ -87,6 +88,21 @@ describe('rule 3: a wheel notch is 1% of the range, 0.1% with Shift', () => {
     const slider = new Slider(range, { orientation: 'vertical', length: 300 }, 50);
     slider.wheel({ up: false });
     near(slider.value, 49);
+  });
+  it('a trackpad moves by as much as it scrolls: its small events add up to the notches they are worth', () => {
+    const knob = new Knob(range, 50);
+    for (let i = 0; i < 20; i++) knob.wheel({ up: true, notches: notchesOf(-5) });
+    near(knob.value, 51);
+    const slider = new Slider(range, { orientation: 'vertical', length: 300 }, 50);
+    for (let i = 0; i < 40; i++) slider.wheel({ up: false, shift: true, notches: notchesOf(2.5) });
+    near(slider.value, 49.9);
+  });
+  it('a wheel event is worth its deltaY in notches: 100 px or 3 lines a notch, a page a notch', () => {
+    near(notchesOf(100), 1);
+    near(notchesOf(-100, 0), 1);
+    near(notchesOf(4), 0.04);
+    near(notchesOf(3, 1), 1);
+    near(notchesOf(-1, 2), 1);
   });
 });
 
