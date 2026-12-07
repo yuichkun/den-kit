@@ -332,17 +332,11 @@ export class LlmWorkspace {
       const marks: Mark[] = [{ end: full.length, covers: key => within(key, `part:${id}`) }];
       return { success: true, text: this.read(doc, full, marks, MAX_SOURCE_SHOWN) };
     }
-    if (!n) {
-      // Told that there is none, the AI has read that much of it.
-      this.reads.push({
-        revision: doc.revision,
-        covers: key => within(key, `node:${id}`) || within(key, `part:${id}`),
-      });
+    if (!n)
       return {
         success: false,
         text: `No module or part "${id}". Modules: ${Object.keys(doc.nodes).join(', ') || 'none'}.`,
       };
-    }
     const cables = Object.values(doc.edges)
       .filter(e => e.from.node === id || e.to.node === id)
       .map(e => `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`);
@@ -361,14 +355,8 @@ export class LlmWorkspace {
   }
 
   private getPatch(): ToolOutput {
-    const doc = this.deps.read();
-    const { full, marks } = this.patchListing(doc);
-    return { success: true, text: this.read(doc, full, marks) };
-  }
-
-  /** kit_get_patch's listing of the patch, and where in it each part of the work is shown whole. */
-  private patchListing(doc: PatchDocument): { full: string; marks: Mark[] } {
     const { catalog } = this.deps;
+    const doc = this.deps.read();
     const nodes = Object.values(doc.nodes).map(n => this.moduleEntry(n, CODE_SHOWN));
     const cables = Object.values(doc.edges).map(
       e => `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`,
@@ -424,7 +412,7 @@ export class LlmWorkspace {
       end: at + text.indexOf('\n "problems": '),
       covers: key => key.startsWith('node:') && !doc.nodes[key.slice(5).split('/')[0]!],
     });
-    return { full: `${head}\n\n${text}`, marks };
+    return { success: true, text: this.read(doc, `${head}\n\n${text}`, marks) };
   }
 
   /** A read of the work (kit_get_patch, kit_get_plugin): the text the model gets, and what it shows whole counts as read at `doc`'s revision. */
@@ -931,11 +919,8 @@ export class LlmWorkspace {
     return now ? isText(now) : isTextPath(file);
   }
 
-  /**
-   * The tool that shows the part of the work a key names, and how when the whole listing does not show it: a source
-   * too long for it, or a module or part past where a long patch is cut (`listed`: what kit_get_patch shows now).
-   */
-  private toolFor(key: ChangeKey, listed: () => (key: ChangeKey) => boolean): string {
+  /** The tool that shows the part of the work a key names (and how, when a source is too long for the whole listing). */
+  private toolFor(key: ChangeKey): string {
     if (this.isTextFile(key)) return 'kit_read_file';
     const doc = this.deps.read();
     const head = key.split('/')[0]!;
@@ -950,26 +935,18 @@ export class LlmWorkspace {
       return 'kit_get_plugin {"look":true}';
     if (key.startsWith('file:') || key.startsWith('ui/') || key === 'doc/theme')
       return 'kit_get_plugin';
-    // A module or a part the listing does not show whole (also one that is gone, where the listing is cut before it
-    // can say so): read alone.
-    if ((head.startsWith('node:') || head.startsWith('part:')) && !listed()(key))
-      return `kit_get_patch {"node":"${head.slice(head.indexOf(':') + 1)}"}`;
+    if (head.startsWith('node:') && fieldOf(key) === 'code') {
+      const id = head.slice('node:'.length);
+      if ((doc.nodes[id]?.code?.length ?? 0) > CODE_SHOWN) return `kit_get_patch {"node":"${id}"}`;
+    }
     return 'kit_get_patch';
   }
 
   /** How to read again what changed after this AI last read it, tool by tool. */
   private readonly reread = (keys: ChangeKey[]): string => {
-    let covers: ((key: ChangeKey) => boolean) | undefined;
-    const listed = () => {
-      if (!covers) {
-        const { full, marks } = this.patchListing(this.deps.read());
-        covers = shown(full, marks).covers;
-      }
-      return covers;
-    };
     const by = new Map<string, string[]>();
     for (const key of keys) {
-      const tool = this.toolFor(key, listed);
+      const tool = this.toolFor(key);
       by.set(tool, [...(by.get(tool) ?? []), describeKey(key)]);
     }
     const tools = [...by].map(([tool, what]) => `${tool} (${what.join(', ')})`);
