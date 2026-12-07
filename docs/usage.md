@@ -34,7 +34,9 @@ includes.
    output to an input to connect them. Turn unconnected input knobs to change
    the sound without recompiling.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
-   keys. `Z` and `X` change octaves; `⌘.` stops all notes.
+   keys. `Z` and `X` change octaves; `⌘.` stops all notes. A MIDI controller that goes
+   away lets go of the notes it held. Its All Notes Off lets go of every held note, and
+   its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
    Use “→ Plugin” in the patch inspector to expose an input as a control.
 5. Type an AI request such as “add reverb” or “make a bass with a
@@ -136,6 +138,7 @@ files have not changed since.
   dynamic `import()` still loads code from the network: in the macOS app only
   from BrowserPod's hosts and the addresses allowed for the work, in a browser
   from anywhere.
+- MIDI plays notes only: the sustain pedal, other controllers and pitch bend do nothing.
 - The Sampler and a codebox's `audio()` use the first 65,536 samples of a file (about
   1.4 seconds). `bytes()` reads the first 64 KB.
 - An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its
