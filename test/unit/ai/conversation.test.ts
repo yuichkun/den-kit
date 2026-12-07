@@ -154,7 +154,7 @@ describe("a work's conversation", () => {
     llm.dispose();
   });
 
-  it('a work file imported over the work talks afresh; undoing the import goes back to the conversation before it', async () => {
+  it('a work file imported over the work talks afresh, and the work before keeps its own; undoing the import goes back to the conversation before it', async () => {
     const storage = new HostStorage();
     const t = new FakeLlmTransport();
     t.conversations.set('th-1', [
@@ -175,7 +175,7 @@ describe("a work's conversation", () => {
     expect(s.doc.value.name).toBe('From elsewhere');
     expect(s.conversation.value).toBeNull();
     await tick();
-    expect(storage.data.has(key)).toBe(false);
+    expect(storage.data.get(key)).toBe('th-1');
     s.undo();
     await tick();
     expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-1', 'th-1']);
