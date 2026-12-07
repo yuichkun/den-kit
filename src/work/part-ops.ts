@@ -533,14 +533,15 @@ export function updatePart(
   const def = requirePart(draft.doc, intent.part);
   const next = clone(def);
   if (intent.name !== undefined) {
-    const name = String(intent.name ?? '')
-      .trim()
-      .slice(0, 60);
+    if (typeof intent.name !== 'string') fail('bad-value', 'A part name is text.');
+    const name = intent.name.trim().slice(0, 60);
     if (!name) fail('bad-value', 'A part needs a name.');
     next.name = name;
   }
   if (intent.doc !== undefined) {
-    const text = intent.doc === null ? '' : String(intent.doc).trim().slice(0, 600);
+    if (intent.doc !== null && typeof intent.doc !== 'string')
+      fail('bad-value', 'A part description is text (or null to remove it).');
+    const text = intent.doc === null ? '' : intent.doc.trim().slice(0, 600);
     if (text) next.doc = text;
     else delete next.doc;
   }
