@@ -145,7 +145,7 @@ function reset() {
     <div
       v-if="size === 'big' && label !== undefined"
       class="label"
-      :style="active || hover ? { color } : undefined"
+      :class="{ live: active || hover }"
     >
       {{ active || hover ? shown : label }}
     </div>
@@ -203,6 +203,9 @@ function reset() {
   min-width: 40px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+.label.live {
+  color: var(--mod-value, var(--accent-text));
 }
 .active .disc-big {
   fill: var(--knob-arc, var(--accent));
