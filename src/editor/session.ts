@@ -43,6 +43,7 @@ import {
   removeFromLibrary,
   saveToLibrary,
   serializeLibrary,
+  sourceEntry,
   versionOf,
   type BundleDiff,
   type Library,
@@ -397,8 +398,9 @@ export class KitSession {
     diff: BundleDiff | null;
   } {
     const def = this.doc.value.parts[defId];
-    const entry = def?.from ? (this.myParts.value.parts[def.from.id] ?? null) : null;
-    if (!def || !def.from || !entry)
+    const now = def?.from ? extractBundle(this.doc.value, defId) : null;
+    const entry = (now && sourceEntry(this.myParts.value, def!.from, bundleHash(now))) || null;
+    if (!def || !def.from || !entry || !now)
       return {
         entry,
         version: def?.from?.version ?? null,
@@ -406,7 +408,6 @@ export class KitSession {
         changedHere: false,
         diff: null,
       };
-    const now = extractBundle(this.doc.value, defId);
     const placed = versionOf(entry, def.from.version);
     const changedHere = placed
       ? bundleHash(placed.bundle) !== bundleHash(now)
