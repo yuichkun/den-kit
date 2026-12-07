@@ -10,6 +10,7 @@
 //   out, which covers everything else that loads a file (image-set(), @import,
 //   @font-face) and everything that declares for the whole page (@property);
 // - @keyframes names with `prefix` in front, so they cannot replace the page's own.
+//   The same names in animations, and in custom properties an animation may read, follow.
 //
 // The page limits how far a rule inside `root` can paint (src/screen/PluginWindow.vue).
 
@@ -54,6 +55,14 @@ for (const [property, words] of Object.entries({
 }))
   for (const word of words.split(' ')) ANIMATION_KEYWORDS.set(word, property);
 const TIMING_FUNCTIONS = new Set(['linear', 'cubic-bezier', 'steps']);
+/**
+ * How a value names keyframes: `names` (every word is a name), `shorthand` (words by their
+ * place), or `loose`, where the place is not known: a custom property's value, which an
+ * animation may read through var(), or a var() fallback in a shorthand. There a word that
+ * can be a keyword is taken as the keyword.
+ */
+type Naming = 'names' | 'shorthand' | 'loose';
+const VAR_NAMING = { names: 'names', shorthand: 'loose', loose: 'loose' } as const;
 /** Functions a work's CSS may use: none of them loads a file. url() is handled apart. */
 const FUNCTIONS = new Set(
   [
@@ -361,9 +370,9 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
     out.put(to === null ? 'none' : `url(${stringText(to)})`);
   };
   /** `statements`: the list holds rules and declarations (the whole text, or a `{}` block). */
-  const write = (nodes: Node[], statements: boolean) => {
+  const write = (nodes: Node[], statements: boolean, fallback: Naming | null = null) => {
     let start = true,
-      animation: 'names' | 'shorthand' | null = null;
+      animation: Naming | null = null;
     /** The shorthand properties whose keyword the animation being read already has. */
     const taken = new Set<string>();
     for (let i = 0; i < nodes.length; i++) {
@@ -390,7 +399,11 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
       if (statements && start && n.t === 'ident') {
         let k = i + 1;
         while (nodes[k]?.t === 'ws') k++;
-        animation = (isPunct(nodes[k], ':') && ANIMATION.get(n.v.toLowerCase())) || null;
+        animation = !isPunct(nodes[k], ':')
+          ? null
+          : n.v.startsWith('--')
+            ? 'loose'
+            : (ANIMATION.get(n.v.toLowerCase()) ?? null);
         taken.clear();
         writeNode(n, false);
         start = false;
@@ -398,6 +411,10 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
       }
       // A name of the CSS's own keyframes, as an identifier or a string, unless it stands as a keyword.
       let name = !!animation && (n.t === 'ident' || n.t === 'str') && names.has(n.v);
+      if (animation === 'loose')
+        name &&= n.t === 'ident' && !ANIMATION_KEYWORDS.has(n.v.toLowerCase());
+      // A var() fallback starts after the variable's name.
+      if (fallback && !animation && isPunct(n, ',')) animation = fallback;
       if (animation === 'shorthand') {
         if (isPunct(n, ',')) taken.clear();
         else if (n.t === 'fn' && TIMING_FUNCTIONS.has(n.v.toLowerCase())) taken.add('timing');
@@ -409,14 +426,14 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
           }
         }
       }
-      writeNode(n, name);
+      writeNode(n, name, animation);
       if (n.t === 'ws') continue;
       start = isPunct(n, ';') || isCurly(n);
       if (start) animation = null;
     }
   };
-  /** `name`: the node names keyframes of this CSS. */
-  const writeNode = (n: Node, name: boolean) => {
+  /** `name`: the node names keyframes of this CSS. `animation`: how names are read where the node stands. */
+  const writeNode = (n: Node, name: boolean, animation: Naming | null = null) => {
     switch (n.t) {
       case 'ws':
         out.space();
@@ -429,7 +446,7 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
         if (kind === 'url') writeUrl(urlTarget(n.body));
         else if (FUNCTIONS.has(kind)) {
           out.put(`${kind}(`);
-          write(n.body, false);
+          write(n.body, false, kind === 'var' && animation ? VAR_NAMING[animation] : null);
           out.put(')');
         }
         break;

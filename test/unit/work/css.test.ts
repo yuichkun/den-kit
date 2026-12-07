@@ -138,6 +138,14 @@ describe("a work's CSS, written out for the page", () => {
     expect(
       inner('@keyframes "a b"{to{opacity:0}} .a{animation:"a b" 1s;animation-name:"a b","c"}'),
     ).toBe('@keyframes r-a\\ b{to{opacity:0}} .a{animation:r-a\\ b 1s;animation-name:r-a\\ b,"c"}');
+    // Through var(): the fallback, and a custom property's value.
+    expect(
+      inner(
+        '@keyframes spin{to{rotate:1turn}} .a{--motion:spin;--other:"spin" linear;animation:var(--motion, spin) 1s infinite;animation-name:var(--motion,spin);color:var(--c, spin)}',
+      ),
+    ).toBe(
+      '@keyframes r-spin{to{rotate:1turn}} .a{--motion:r-spin;--other:"spin" linear;animation:var(--motion, r-spin) 1s infinite;animation-name:var(--motion,r-spin);color:var(--c, spin)}',
+    );
     // In the shorthand, a word that can be a keyword is the keyword the first time, in each animation.
     expect(
       inner(
