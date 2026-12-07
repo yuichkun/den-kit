@@ -49,8 +49,9 @@ curved) and what rules the canvas (lines, dots or nothing).
   with `radius-panel`, docked panels with `dock-radius`, modules with `radius-module` and
   ports with `port-radius`; a circle (50%) stays a circle in every theme.
 - Text is readable in every theme: the text, `accent-text` and state colors have a contrast
-  of at least 4.5:1 on den-kit's surfaces (the `app-*` tokens). Text in the accent's color uses `accent-text`, not
-  `accent`.
+  of at least 4.5:1 on den-kit's surfaces (`app-canvas`, `app-chrome`, `app-card` and
+  `app-field`), and so do `text-on-ink` on `ink` and `text-on-accent` on `accent`. Text in
+  the accent's color uses `accent-text`, not `accent`.
 - [look.test.ts](../test/unit/editor/look.test.ts) checks the styles in `src/editor`: no
   hex or functional color and no fixed radius outside the tokens, the same tokens in every
   theme with that contrast, no `none` for a token used in a list of shadows (it would void
