@@ -30,7 +30,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_get_patch',
     description:
-      'Read the patch as it is now: every module (id, type, label, settings, knob values, codebox code) and every cable, plus a readable summary and any problems. Call this first, and again whenever you are unsure of ids or an edit was refused (the user edits too). With "node": that module alone, its code not cut.',
+      'Read the patch as it is now: every module (id, type, label, settings, knob values, codebox code) and every cable, plus a readable summary and any problems. Call this first, and again whenever you are unsure of ids or an edit was refused (the user edits too). With "node": that module alone (its code not cut, with its cables), or that part\'s definition.',
     inputSchema: {
       type: 'object',
       properties: { node: { type: 'string' } },

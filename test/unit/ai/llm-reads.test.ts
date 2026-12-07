@@ -220,6 +220,74 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it('a cable the person removed counts as read from a long patch, or with "node"', async () => {
+    const { session, t, o, call, doc } = request();
+    // Codeboxes with long code make the patch too long to show whole.
+    const long = (i: number) => `${code('abs')}\n// ${String(i).repeat(3800)}`;
+    expect(
+      session.commit(
+        Array.from({ length: 8 }, (_, i) => [
+          { op: 'addNode', node: { id: `long${i}`, type: 'kit.codebox' } },
+          { op: 'setCode', node: `long${i}`, code: long(i), ports: PORTS },
+        ]).flat() as Intent[],
+      ).ok,
+    ).toBe(true);
+    expect(session.commit([{ op: 'disconnect', id: 'e4' }]).ok).toBe(true);
+    const connect = () =>
+      call('kit_apply_ops', {
+        ops: [
+          {
+            op: 'connect',
+            from: { node: 'cut1', port: 'out' },
+            to: { node: 'filter1', port: 'cutoff' },
+          },
+        ],
+      });
+    expect((await connect()).success).toBe(false);
+    // The cables come before the modules, so the cut leaves them whole.
+    expect((await call('kit_get_patch')).text).toMatch(/… \(cut, \d+ chars\)$/);
+    expect((await connect()).success).toBe(true);
+    // A module read alone shows its cables too.
+    expect(session.commit([{ op: 'disconnect', id: 'e5' }]).ok).toBe(true);
+    const input = () =>
+      call('kit_apply_ops', {
+        ops: [
+          {
+            op: 'connect',
+            from: { node: 'osc1', port: 'out' },
+            to: { node: 'filter1', port: 'input' },
+          },
+        ],
+      });
+    expect((await input()).success).toBe(false);
+    await call('kit_get_patch', { node: 'osc1' });
+    await call('kit_get_patch', { node: 'filter1' });
+    const r = await input();
+    expect(r.success, r.text).toBe(true);
+    expect(
+      Object.values(doc().edges).some(e => e.to.node === 'filter1' && e.to.port === 'input'),
+    ).toBe(true);
+    t.done(o.id);
+  });
+
+  it('a part\'s definition is read alone with "node"', async () => {
+    const { session, t, o, call, doc } = request();
+    expect(
+      session.commit([
+        { op: 'makePart', ids: ['cut1', 'filter1'], name: 'Tone', id: 'tone' },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    await call('kit_get_patch');
+    expect(session.commit([{ op: 'updatePart', part: 'tone', name: 'Mine' }]).ok).toBe(true);
+    const rename = () =>
+      call('kit_apply_ops', { ops: [{ op: 'updatePart', part: 'tone', name: 'AI' }] });
+    expect((await rename()).success).toBe(false);
+    expect((await call('kit_get_patch', { node: 'tone' })).text).toContain('"name": "Mine"');
+    expect((await rename()).success).toBe(true);
+    expect(doc().parts.tone!.name).toBe('AI');
+    t.done(o.id);
+  });
+
   it("a part's definition counts as read after kit_get_patch even when the patch's summary cuts it off", async () => {
     const { session, t, o, call, doc } = request();
     // Thirty parts make the summary longer than it shows: the last of them are cut off it.

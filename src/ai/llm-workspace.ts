@@ -318,17 +318,35 @@ export class LlmWorkspace {
     };
   }
 
-  /** kit_get_patch with "node": one module whole, its code not cut. */
+  /** kit_get_patch with "node": one module whole (its code not cut) with its cables, or one part's definition. */
   private getModule(id: string): ToolOutput {
     const doc = this.deps.read();
     const n = doc.nodes[id];
+    const part = doc.parts[id];
+    if (!n && part) {
+      const full = `Part ${id}:\n${JSON.stringify(part, null, 1)}`;
+      const marks: Mark[] = [{ end: full.length, covers: key => within(key, `part:${id}`) }];
+      return { success: true, text: this.read(doc, full, marks, MAX_SOURCE_SHOWN) };
+    }
     if (!n)
       return {
         success: false,
-        text: `No module "${id}". Modules: ${Object.keys(doc.nodes).join(', ') || 'none'}.`,
+        text: `No module or part "${id}". Modules: ${Object.keys(doc.nodes).join(', ') || 'none'}.`,
       };
-    const full = `Module ${id}:\n${JSON.stringify(this.moduleEntry(n, Infinity), null, 1)}`;
-    const marks: Mark[] = [{ end: full.length, covers: moduleShown(id, false) }];
+    const cables = Object.values(doc.edges)
+      .filter(e => e.from.node === id || e.to.node === id)
+      .map(e => `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`);
+    const full = `Module ${id}:\n${JSON.stringify(this.moduleEntry(n, Infinity), null, 1)}\nIts cables: ${cables.join(', ') || 'none'}.`;
+    // Its cables too: every input and output of it, connected or not.
+    const marks: Mark[] = [
+      {
+        end: full.length,
+        covers: key =>
+          moduleShown(id, false)(key) ||
+          key.startsWith(`node:${id}/in:`) ||
+          key.startsWith(`node:${id}/out:`),
+      },
+    ];
     return { success: true, text: this.read(doc, full, marks, MAX_SOURCE_SHOWN) };
   }
 
@@ -343,7 +361,7 @@ export class LlmWorkspace {
       .issues.filter(i => i.severity !== 'info')
       .map(formatIssue);
     const parts = Object.values(doc.parts);
-    const text = JSON.stringify({ name: doc.name, parts, nodes, cables, problems }, null, 1);
+    const text = JSON.stringify({ name: doc.name, parts, cables, nodes, problems }, null, 1);
     const onPlugin = Object.values(doc.nodes).filter(
       n => n.panel && catalog.find(n.type)?.kind === 'widget',
     ).length;
@@ -351,8 +369,9 @@ export class LlmWorkspace {
     const described = describePatch(doc, catalog, { maxChars: 6000, includeIssues: false });
     const head = `${described}\n${screen}`;
     const at = head.length + 2;
-    // What it shows whole, in the JSON: each part's definition, each module (apart from its place on the plugin and its
-    // look there, and code too long to show), the cables, and that what is not listed is not there.
+    // What it shows whole, in the JSON: each part's definition, the cables, each module (apart from its place on the
+    // plugin and its look there, and code too long to show), and that what is not listed is not there. The short lists
+    // come first, so a long patch cuts modules, which "node" reads one by one.
     const marks: Mark[] = [
       { end: head.length, covers: key => key === 'doc/name' || key === 'doc/size' },
     ];
@@ -369,26 +388,26 @@ export class LlmWorkspace {
       const end = entryEnd(part);
       if (end >= 0) marks.push({ end, covers: key => within(key, `part:${part.id}`) });
     }
-    marks.push({
-      end: at + text.indexOf('\n "nodes": '),
-      covers: key => key.startsWith('part:') && !doc.parts[key.slice(5).split('/')[0]!],
-    });
+    marks.push(
+      {
+        end: at + text.indexOf('\n "cables": '),
+        covers: key => key.startsWith('part:') && !doc.parts[key.slice(5).split('/')[0]!],
+      },
+      {
+        end: at + text.indexOf('\n "nodes": '),
+        covers: key => key.startsWith('edge:') || /^node:[^/]+\/(in|out):/.test(key),
+      },
+    );
     for (const node of nodes) {
       const end = entryEnd(node);
       if (end < 0) continue;
       const codeCut = (doc.nodes[node.id]?.code?.length ?? 0) > CODE_SHOWN;
       marks.push({ end, covers: moduleShown(node.id, codeCut) });
     }
-    marks.push(
-      {
-        end: at + text.indexOf('\n "cables": '),
-        covers: key => key.startsWith('node:') && !doc.nodes[key.slice(5).split('/')[0]!],
-      },
-      {
-        end: at + text.indexOf('\n "problems": '),
-        covers: key => key.startsWith('edge:') || /^node:[^/]+\/(in|out):/.test(key),
-      },
-    );
+    marks.push({
+      end: at + text.indexOf('\n "problems": '),
+      covers: key => key.startsWith('node:') && !doc.nodes[key.slice(5).split('/')[0]!],
+    });
     return { success: true, text: this.read(doc, `${head}\n\n${text}`, marks) };
   }
 
