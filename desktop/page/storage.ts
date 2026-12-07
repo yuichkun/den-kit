@@ -109,6 +109,9 @@ function idbRecords(
       waiting.delete(letGo);
     }
   };
+  /** The last write or removal asked for, by key: an older write let go does not undo it in `leaving`. */
+  const last = new Map<string, number>();
+  let asked = 0;
   /** Changes `key` in `leaving` (committed at once). */
   const leave = (key: string, edit: (s: IDBObjectStore) => void): IDBTransaction => {
     const { tx, records: s } = records('readwrite', leaving!);
@@ -144,6 +147,8 @@ function idbRecords(
       return (await newer) ?? value;
     },
     async write(key, value) {
+      const turn = ++asked;
+      last.set(key, turn);
       // Once the page went away, in `leaving`, where no write is on its way to wait for.
       const away = gone ? leaving : null;
       const { tx, records: s } = records('readwrite', away ?? db);
@@ -151,8 +156,9 @@ function idbRecords(
       tx.commit?.();
       if (away) return;
       if (!(await keptHere(tx))) {
-        // The page went away first: kept in `leaving` too, so that no older record there is read instead.
-        if (leaving) leave(key, l => l.put(value, key));
+        // The page went away first: kept in `leaving` too, so that no older record there is read instead,
+        // unless the key was written or removed since.
+        if (leaving && last.get(key) === turn) leave(key, l => l.put(value, key));
         return;
       }
       forget(key);
@@ -160,6 +166,7 @@ function idbRecords(
       if (leaving) await keptHere(leave(key, l => l.delete(key)));
     },
     async remove(key) {
+      last.set(key, ++asked);
       // From both at once: the page may go away before either is kept.
       const done = [db, leaving].flatMap(where => {
         if (!where) return [];

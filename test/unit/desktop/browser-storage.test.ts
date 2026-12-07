@@ -334,4 +334,22 @@ describe("the development host's storage", () => {
     await settle();
     expect(await browserStorage(local(), factory).read(WORK)).toBeNull();
   });
+
+  it('a write let go as the page goes away does not bring back a removal asked for after it', async () => {
+    const { factory, hold, peek } = database();
+    const page = new EventTarget();
+    const storage = browserStorage(local(), factory, page);
+    await storage.write(WORK, 'before');
+    const letGo = hold(RECORDS_DB);
+    const written = storage.write(WORK, 'written');
+    const removed = storage.remove(WORK);
+    await settle();
+    page.dispatchEvent(new Event('pagehide'));
+    await Promise.all([written, removed]);
+    await settle();
+    expect(peek(LEAVING_DB, WORK)).toBeUndefined();
+    letGo();
+    await settle();
+    expect(await browserStorage(local(), factory).read(WORK)).toBeNull();
+  });
 });
