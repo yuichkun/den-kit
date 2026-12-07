@@ -11,6 +11,7 @@ import { skinParams } from '../work/skins.ts';
 import { sanitizeCss } from '../work/ui.ts';
 import { boxCss, fillCss, widgetVars, type AssetUrl } from './css.ts';
 import { LEVEL, TAP, analyserTap, type Meters } from './meters.ts';
+import { SCALE } from './canvas-runtime.ts';
 import type { PluginSpec, WidgetSpec } from './spec.ts';
 import PluginElement from './PluginElement.vue';
 
@@ -103,6 +104,8 @@ function onNote(e: Event) {
   emit('note', d.note, d.on, d.velocity ?? 100);
 }
 
+// The scale, for canvases to draw at the pixels they are shown with.
+provide(SCALE, scale);
 // The sound, for lamps and canvases.
 const meters = shallowRef<Meters>({ level: 0, peak: 0 });
 const tap = analyserTap(() => props.analyser?.(-1) ?? null);

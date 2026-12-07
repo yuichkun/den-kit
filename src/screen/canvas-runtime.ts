@@ -5,6 +5,7 @@
 // the controls as they are then; what the canvas writes to controls comes back
 // through `set`, numbered, and the page says which writes it has taken in
 // (`acked` in the controls it sends).
+import type { InjectionKey, Ref } from 'vue';
 import CanvasWorker from './canvas.worker.ts?worker';
 import type {
   CanvasControls,
@@ -149,6 +150,9 @@ export class CanvasRunner {
     this.snapshots.clear();
   }
 }
+
+/** The scale the plugin window shows the plugin at, so a canvas can draw at the pixels it is shown with. */
+export const SCALE: InjectionKey<Readonly<Ref<number>>> = Symbol('den-kit-scale');
 
 /** Each canvas's canvas → its runner, so a picture of the plugin can ask the canvas for what it shows. */
 export const CANVAS_RUNNERS = new WeakMap<HTMLCanvasElement, CanvasRunner>();
