@@ -111,6 +111,15 @@ function publicStatus(status: BridgeStatus | null, usedPercent: number): BridgeS
   };
 }
 
+/** The path a request asks for; null for a target that is no URL, which is nothing of the gate's. */
+function pathOf(req: IncomingMessage): string | null {
+  try {
+    return new URL(req.url ?? '/', GATE_ORIGIN).pathname;
+  } catch {
+    return null;
+  }
+}
+
 export function webAI(options: WebAIOptions): WebAI {
   const { gate } = options;
   const origin = new URL(options.origin).origin;
@@ -364,8 +373,7 @@ export function webAI(options: WebAIOptions): WebAI {
 
   return {
     handle(req, res) {
-      const url = new URL(req.url ?? '/', origin);
-      if (url.pathname !== AI_PATH) return false;
+      if (pathOf(req) !== AI_PATH) return false;
       if (req.headers.host !== host || req.method !== 'GET') {
         res.writeHead(403).end();
         return true;
@@ -376,8 +384,7 @@ export function webAI(options: WebAIOptions): WebAI {
       return true;
     },
     upgrade(req, socket, head) {
-      const url = new URL(req.url ?? '/', origin);
-      if (url.pathname !== WS_PATH) return false;
+      if (pathOf(req) !== WS_PATH) return false;
       if (req.headers.host !== host || sockets >= (options.maxSockets ?? 400)) {
         socket.end('HTTP/1.1 503 Service Unavailable\r\n\r\n');
         return true;

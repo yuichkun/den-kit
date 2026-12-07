@@ -168,6 +168,13 @@ describe('who gets in', () => {
     expect(await get('evil.example')).toBe(403);
   });
 
+  it('leaves a request whose target is no URL to the rest of the server', async () => {
+    const { ai } = await setup();
+    const req = { url: 'http://[', method: 'GET', headers: { host: 'kit.example' } };
+    expect(ai.handle(req as never, {} as never)).toBe(false);
+    expect(ai.upgrade(req as never, {} as never, Buffer.alloc(0))).toBe(false);
+  });
+
   it('refuses another site, another host name, an unknown code and a silent socket', async () => {
     const { page, port, bridge } = await setup();
     expect((await (await page(ANA, 'tab1', 'https://evil.example')).closed).code).toBe(
