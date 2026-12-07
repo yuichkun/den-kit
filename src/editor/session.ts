@@ -208,7 +208,7 @@ export class KitSession {
   readonly seeing = shallowRef<Seeing>({ view: 'patch', edit: false, full: false });
   /** The view on screen adds what only it knows (the patch view's zoom and the modules in sight; the plugin's scale). */
   viewDetails: (() => Partial<Seeing>) | null = null;
-  /** The patch view adds where its modules are drawn (boxes in the patch's positions), for reading sketches. */
+  /** The patch view adds where its modules are drawn (boxes in the patch's positions), for reading sketches; out of sight, where they are now at the sizes it last drew. */
   patchBoxes: (() => Record<string, Box>) | null = null;
   /** Pictures of den-kit as the person sees it, once they let the AI see the screen. */
   readonly screen: ScreenShare;
