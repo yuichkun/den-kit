@@ -200,7 +200,9 @@ export interface SaveResult {
 
 /**
  * Save part `defId` of `doc`: a new version of the My part it came from (when
- * it came from one that is still there), or a new My part.
+ * it came from one that is still there), or a new My part. A part that is the
+ * newest version of a My part, under the same name, is that My part unchanged,
+ * even when it no longer records it (an undo can take that away).
  */
 export function saveToLibrary(
   library: Library,
@@ -212,11 +214,17 @@ export function saveToLibrary(
   if (!def) throw new Error(`No part "${defId}".`);
   const bundle = extractBundle(doc, defId);
   const hash = bundleHash(bundle);
-  const existing = def.from ? library.parts[def.from.id] : undefined;
+  const cameFrom = def.from ? library.parts[def.from.id] : undefined;
+  const existing =
+    cameFrom ??
+    Object.values(library.parts).find(
+      p => p.name === def.name && bundleHash(latest(p).bundle) === hash,
+    );
   if (existing) {
     const last = latest(existing);
+    const since = cameFrom ? def.from!.version : last.version;
     if (
-      last.version === def.from!.version &&
+      last.version === since &&
       bundleHash(last.bundle) === hash &&
       existing.name === def.name &&
       (existing.doc ?? '') === (def.doc ?? '')

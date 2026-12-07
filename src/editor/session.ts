@@ -446,20 +446,22 @@ export class KitSession {
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) };
     }
-    if (saved.unchanged)
-      return {
-        ok: true,
-        message: `“${saved.entry.name}” is already in My parts (v${saved.version}).`,
-      };
-    if (!this.storeMyParts(saved.library)) return { ok: false, message: MY_PARTS_FULL };
+    const already = `“${saved.entry.name}” is already in My parts (v${saved.version}).`;
+    // Already there: the part records where it is, when it does not yet (an undo can take that away).
+    const from = this.doc.value.parts[defId]?.from;
+    if (saved.unchanged && from?.id === saved.from.id && from.version === saved.from.version)
+      return { ok: true, message: already };
+    if (!saved.unchanged && !this.storeMyParts(saved.library))
+      return { ok: false, message: MY_PARTS_FULL };
     const r = this.commit([{ op: 'updatePart', part: defId, from: saved.from }], {
       label: `Save ${saved.entry.name} to My parts`,
     });
     if (!r.ok) return { ok: false, message: r.error.message };
     return {
       ok: true,
-      message:
-        saved.version > 1
+      message: saved.unchanged
+        ? already
+        : saved.version > 1
           ? `Saved “${saved.entry.name}” to My parts as v${saved.version}.`
           : `Saved “${saved.entry.name}” to My parts.`,
     };
