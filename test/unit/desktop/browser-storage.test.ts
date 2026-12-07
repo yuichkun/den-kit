@@ -3,7 +3,7 @@
 // and records in localStorage where IndexedDB cannot be opened. What the database refuses is
 // not reported as kept. What is saved as the page goes away is kept even while a write before
 // it is still on its way.
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { browserStorage } from '../../../desktop/page/storage.ts';
 import { hostRecords } from '../../../src/editor/records.ts';
 
@@ -183,16 +183,19 @@ function database(full: () => boolean = () => false) {
   };
   /** What a database holds now, outside any transaction. */
   const peek = (name: string, key: string) => stores.get(name)?.get(key);
-  /** The value of the newest record written as a page went away, outside any transaction. */
-  const left = (key: string) => {
-    let newest: { value: unknown; at: number } | undefined;
-    for (const [entry, found] of stores.get(LEAVING_DB) ?? []) {
-      const l = found as { value: unknown; at: number };
-      if (entry.startsWith(`${key}\u0000`) && (!newest || l.at > newest.at)) newest = l;
-    }
-    return newest?.value;
-  };
-  return { factory, stats, hold, peek, left };
+  type Left = { value: unknown; at: number; by: string };
+  /** The records written as pages went away for `key`, outside any transaction. */
+  const lefts = (key: string) =>
+    [...(stores.get(LEAVING_DB) ?? [])]
+      .filter(([entry]) => entry.startsWith(`${key}\u0000`))
+      .map(([, found]) => found as Left);
+  /** The value of the newest of them: by when it was asked for, then by page. */
+  const left = (key: string) =>
+    lefts(key).reduce<Left | undefined>(
+      (n, l) => (!n || n.at < l.at || (n.at === l.at && n.by < l.by) ? l : n),
+      undefined,
+    )?.value;
+  return { factory, stats, hold, peek, left, lefts };
 }
 
 const WORK = 'den-kit:editor:work';
@@ -202,6 +205,8 @@ const LEAVING_DB = 'den-kit-records-leaving';
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 const pageshow = () => Object.assign(new Event('pageshow'), { persisted: true });
 const local = () => records();
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("the development host's storage", () => {
   it('a content the database refuses is not reported as kept; once it is kept, another page reads it', async () => {
@@ -461,5 +466,42 @@ describe("the development host's storage", () => {
     await settle();
     expect(await browserStorage(local(), factory).read(PARTS)).toBe('newer');
     expect(await browserStorage(local(), factory).keys('den-kit:')).toEqual([PARTS]);
+  });
+
+  it('writes asked for at the same time in two windows keep entries of their own, in one order everywhere', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    const random = vi.spyOn(Math, 'random');
+    const { factory, hold, left, lefts } = database();
+    /** A window whose page sorts by `place` among pages that ask at the same time. */
+    const windowAt = async (place: number) => {
+      const page = new EventTarget();
+      random.mockReturnValueOnce(place);
+      const storage = browserStorage(local(), factory, page);
+      await storage.keys('den-kit:');
+      return { page, storage };
+    };
+    // The sequence of two windows going away, at one clock reading: neither entry takes the other's place.
+    const a = await windowAt(0.1);
+    const b = await windowAt(0.2);
+    const letGo = hold(RECORDS_DB);
+    const older = a.storage.write(PARTS, 'older');
+    await settle();
+    b.page.dispatchEvent(new Event('pagehide'));
+    await b.storage.write(PARTS, 'newer');
+    a.page.dispatchEvent(new Event('pagehide'));
+    await older;
+    await settle();
+    expect(lefts(PARTS)).toHaveLength(2);
+    expect(left(PARTS)).toBe('newer');
+    letGo();
+    await settle();
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('newer');
+    // A write kept in the records that comes after an entry in that order, at the same clock reading, takes
+    // its place.
+    const c = await windowAt(0.9);
+    await c.storage.write(PARTS, 'latest');
+    await settle();
+    expect(lefts(PARTS)).toHaveLength(0);
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('latest');
   });
 });

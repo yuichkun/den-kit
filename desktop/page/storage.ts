@@ -22,13 +22,17 @@ const RECORDS_DB = 'den-kit-records',
  * it is kept in the records.
  */
 const LEAVING_DB = 'den-kit-records-leaving';
-/** A record in LEAVING_DB: its value, and when its write was asked for. */
+/** A record in LEAVING_DB: its value, when its write was asked for, and by which page. */
 interface Left {
   value: string;
   at: number;
+  by: string;
 }
-/** A record's entry in LEAVING_DB for the write asked for at `at`, and the range of all its entries. */
-const leftKey = (key: string, at: number) => `${key}\u0000${at}`;
+/** When a write was asked for, and by which page: writes asked for at the same time go in the order of their pages. */
+type Asked = Pick<Left, 'at' | 'by'>;
+const earlier = (a: Asked, b: Asked) => a.at < b.at || (a.at === b.at && a.by < b.by);
+/** A record's entry in LEAVING_DB for one write, and the range of all its entries. */
+const leftKey = (key: string, asked: Asked) => `${key}\u0000${asked.at}\u0000${asked.by}`;
 const leftRange = (key: string) => IDBKeyRange.bound(`${key}\u0000`, `${key}\u0001`, false, true);
 
 function openDatabase(
@@ -122,24 +126,26 @@ function idbRecords(
   /** The last write or removal asked for, by key: an older write let go does not undo it in `leaving`. */
   const last = new Map<string, number>();
   let asked = 0;
+  /** This page among the windows that write records (`Asked`). */
+  const by = Math.random().toString(36).slice(2);
   let stamped = 0;
   /** When a write is asked for: after this page's writes before it, and as the clock says among other pages'. */
-  const stamp = () => (stamped = Math.max(Date.now(), stamped + 1));
+  const stamp = (): Asked => ({ at: (stamped = Math.max(Date.now(), stamped + 1)), by });
   /** Keeps `left` in `leaving` as an entry of its own (committed at once). */
   const leave = (key: string, left: Left): IDBTransaction => {
     const { tx, records: s } = records('readwrite', leaving!);
-    s.put(left, leftKey(key, left.at));
+    s.put(left, leftKey(key, left));
     tx.commit?.();
     return tx;
   };
   /** Takes out of `leaving` the entries of `key` asked for before `since`; those asked for later stay. */
-  const outdate = (key: string, since: number): IDBTransaction => {
+  const outdate = (key: string, since: Asked): IDBTransaction => {
     const { tx, records: s } = records('readwrite', leaving!);
     const lefts = s.getAll(leftRange(key));
     const keys = s.getAllKeys(leftRange(key));
     keys.onsuccess = () => {
       (lefts.result as Left[]).forEach((left, i) => {
-        if (left.at < since) s.delete(keys.result[i]!);
+        if (earlier(left, since)) s.delete(keys.result[i]!);
       });
       tx.commit?.();
     };
@@ -152,7 +158,8 @@ function idbRecords(
     const lefts = s.getAll(leftRange(key));
     await kept(tx);
     let newest: Left | undefined;
-    for (const found of lefts.result as Left[]) if (!newest || found.at > newest.at) newest = found;
+    for (const found of lefts.result as Left[])
+      if (!newest || earlier(newest, found)) newest = found;
     return typeof newest?.value === 'string' ? newest.value : null;
   };
   return {
@@ -180,7 +187,7 @@ function idbRecords(
       last.set(key, turn);
       // Once the page went away, in `leaving`, where no write is on its way to wait for.
       if (gone && leaving) {
-        leave(key, { value, at: when });
+        leave(key, { value, ...when });
         return;
       }
       const { tx, records: s } = records('readwrite');
@@ -189,7 +196,7 @@ function idbRecords(
       if (!(await keptHere(tx))) {
         // The page went away first: kept in `leaving` too, so that no older record there is read instead,
         // unless the key was written or removed since.
-        if (leaving && last.get(key) === turn) leave(key, { value, at: when });
+        if (leaving && last.get(key) === turn) leave(key, { value, ...when });
         return;
       }
       forget(key);
