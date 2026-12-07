@@ -325,6 +325,47 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('arrow keys and the wheel on another module start a new undo step', async () => {
+    const { page } = await fresh();
+    const pos = () => kit(page, k => [k.doc.value.nodes.filter1.pos, k.doc.value.nodes.osc1.pos]);
+    const pos0 = await pos();
+    const size0 = await kit(page, k => k.history.size);
+    // Arrows on filter1, then right away on osc1: two steps; ⌘Z puts back only osc1.
+    await page.locator('.vue-flow__node[data-id="filter1"] header').click();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.locator('.vue-flow__node[data-id="osc1"] header').click();
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await kit(page, k => k.history.size), size0 + 2);
+    const [filterMoved] = await pos();
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await pos(), [filterMoved, pos0[1]]);
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await pos(), pos0);
+    // The wheel on filter1's knob, then right away on gain1's: ⌘Z puts back only the gain.
+    const values = () =>
+      kit(page, k => [
+        k.doc.value.nodes.filter1.values.resonance,
+        k.doc.value.nodes.gain1.values.gain,
+      ]);
+    const values0 = await values();
+    const size1 = await kit(page, k => k.history.size);
+    const wheelOn = async (id: string) => {
+      const knob = page.locator(`.vue-flow__node[data-id="${id}"] .grid-knob svg`).first();
+      const box = (await knob.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, -100);
+    };
+    await wheelOn('filter1');
+    await wheelOn('gain1');
+    const [resTurned, gainTurned] = await values();
+    assert.ok(resTurned !== values0[0] && gainTurned !== values0[1], 'both knobs turned');
+    assert.equal(await kit(page, k => k.history.size), size1 + 2);
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await values(), [resTurned, values0[1]]);
+    await page.close();
+  });
+
   it('a value typed in the inspector is set by Enter; Esc or an empty field leaves it as it was', async () => {
     const { page, errors } = await fresh();
     await kit(page, k => k.select(['fenv1']));
