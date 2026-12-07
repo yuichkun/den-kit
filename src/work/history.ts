@@ -53,6 +53,8 @@ export interface Transaction {
   replaced?: boolean;
   /** The transactions this step is made of, when several merged into it (a request's, a drag's). */
   merged?: string[];
+  /** Operations of another step that an undo left in place and that joined this one: not its author's own. */
+  carried?: ResolvedOp[];
 }
 
 /** The transactions a step is made of. */
@@ -247,6 +249,7 @@ export class History {
     host.ops = order.map(i => ops[i]!);
     host.stamps = order.map(i => all[i]!);
     host.merged = [...new Set([...txIds(host), ...from])];
+    host.carried = [...(host.carried ?? []), op];
   }
 
   redo(

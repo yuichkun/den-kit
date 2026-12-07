@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { applyIntents, OpError, type Intent } from '../../../src/work/ops.ts';
-import type { Transaction } from '../../../src/work/history.ts';
+import { History, commit, type Author, type Transaction } from '../../../src/work/history.ts';
 import type { PatchDocument } from '../../../src/work/schema.ts';
 import {
   describePlugin,
@@ -353,6 +353,39 @@ describe('the design brief, hand edits, ready looks, pictures', () => {
     expect(describePlugin(d.doc, catalog, { handEdits: ['kbpm (place)'] })).toContain(
       "Changed by the person's own hand (keep these unless the request is about them): kbpm (place).",
     );
+  });
+
+  it('what an undone request left because the person changed it is not told as added by hand', () => {
+    const history = new History();
+    let doc = starter('bass', catalog);
+    const edit = (intents: Intent[], author: Author, group?: string) => {
+      const r = commit(history, doc, intents, catalog, { author, group });
+      if (!r.ok) throw r.error;
+      doc = r.doc;
+    };
+    const ai: Author = { kind: 'ai-llm', take: 'rq1' };
+    // The AI adds a text, the person moves it, the AI goes on; then the person undoes the request.
+    edit(
+      [
+        {
+          op: 'addElement',
+          element: { id: 'memo1', kind: 'text', text: 'Hi', rect: { x: 10, y: 10, w: 80, h: 20 } },
+        },
+      ],
+      ai,
+      'rq1',
+    );
+    edit([{ op: 'setRect', id: 'memo1', rect: { x: 200, y: 40, w: 80, h: 20 } }], {
+      kind: 'human',
+    });
+    edit([{ op: 'setBrief', brief: 'Dark sky' }], ai, 'rq1');
+    const undone = history.undo(doc);
+    if (!undone || !('doc' in undone)) throw new Error('the request was not undone');
+    doc = undone.doc;
+    // The text stays, as the person moved it: their own change is its place, not that it is there.
+    expect(doc.ui.elements.memo1).toBeDefined();
+    expect(doc.ui.brief).toBeUndefined();
+    expect(handEdits(history.entries(), doc, catalog)).toEqual(['memo1 (place)']);
   });
 
   it("wearLook puts a showcase work's look on; the reference lists the looks", () => {

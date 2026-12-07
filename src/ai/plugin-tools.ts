@@ -812,6 +812,8 @@ export function handEdits(
   for (const tx of entries.slice(start)) {
     if (tx.author.kind !== 'human') continue;
     for (const op of tx.ops) {
+      // What an undo left of an AI request in the person's step is not the person's own.
+      if (tx.carried?.includes(op)) continue;
       if (op.op === 'addElement') note(op.element.id, 'added it');
       else if (op.op === 'setElement') note(op.id, op.field === 'rect' ? 'place' : op.field);
       else if (
