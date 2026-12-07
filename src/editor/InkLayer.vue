@@ -3,7 +3,8 @@
 // arrows, sticky notes and texts, kept in the view's own coordinates (the
 // plugin's design pixels, the patch's positions) so they stay put when the
 // view zooms, scrolls or scales. Marks are for the AI: not part of the work,
-// not in the undo history. A stylus draws on touch; otherwise pick a tool
+// not in its undo history (the sketch keeps its own, for ⌘Z and ⇧⌘Z while
+// drawing). A stylus draws on touch; otherwise pick a tool
 // (the ✎ in the AI panel, or P). Sent marks stay, dimmed, while the AI works.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useSession } from './context.ts';
@@ -44,7 +45,7 @@ function start(e: PointerEvent, kind: NonNullable<typeof session.inking.value>) 
   }
   if (kind === 'eraser') {
     const id = (e.target as Element | null)?.closest?.('[data-mark]')?.getAttribute('data-mark');
-    if (id && !sent.value[id]) session.removeMark(props.view, id);
+    if (id && !sent.value[id]) session.rubOut(props.view, [id]);
     return;
   }
   const p = toView(e);

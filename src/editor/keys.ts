@@ -2,7 +2,13 @@
 // prompt, but a view can claim it first: Enter on a selected text opens it for
 // typing, on a canvas opens its code. The AI panel hears keys before
 // everything else, so it offers Enter to the claims before jumping.
+// A key pressed while an input method is composing (Japanese input) belongs
+// to the input method, so den-kit's own fields leave it alone.
 type Claim = (e: KeyboardEvent) => boolean;
+
+/** An input method is composing: Esc cancels the conversion and Enter confirms it, so the key is not den-kit's. */
+export const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
+
 const claims = new Set<Claim>();
 
 /** Take Enter when `claim` says so (it acts and returns true); returns the release. */

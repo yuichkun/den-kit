@@ -1,5 +1,5 @@
 // Building a plugin screen by hand, in the browser. Adding things from the
-// keyboard, editing text in place, aligning, grouping, stacking, undo; pictures
+// keyboard, editing text in place, aligning, grouping, stacking, copying, undo; pictures
 // dropped onto the plugin become assets and travel inside an export, and a
 // dropped sound becomes an asset for a Sampler; canvases
 // draw, and a broken or endless one is stopped without taking the page down; a
@@ -48,7 +48,7 @@ async function pluginEdit(page: Page) {
 }
 
 describe('building the plugin screen by hand', () => {
-  it('adds, edits, aligns, groups and stacks from the keyboard; every step undoes', async () => {
+  it('adds, edits, aligns, groups, stacks and copies from the keyboard; every step undoes', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await pluginEdit(page);
@@ -112,6 +112,20 @@ describe('building the plugin screen by hand', () => {
     assert.equal(await kit(page, k => k.doc.value.ui.order.at(-1)), 'shape2');
     await page.keyboard.press('Control+Shift+KeyG');
     assert.deepEqual(await kit(page, k => k.doc.value.ui.groups), {});
+    // ⌘C then ⌘V, and ⌘D, copy what is selected, each as one undo step; the copy becomes the selection.
+    await page.click('[data-shield=shape2]');
+    await page.keyboard.press('Control+KeyC');
+    await page.keyboard.press('Control+KeyV');
+    assert.equal((await els(page)).length, 4);
+    await page.keyboard.press('Control+KeyD');
+    list = await els(page);
+    assert.equal(list.length, 5);
+    const [copy, ...more] = await kit(page, k => k.selection.value);
+    assert.deepEqual([more, list.find(e => e.id === copy)?.kind], [[], 'shape']);
+    assert.ok(!['text1', 'shape1', 'shape2'].includes(copy), copy);
+    await page.keyboard.press('Control+KeyZ');
+    await page.keyboard.press('Control+KeyZ');
+    assert.equal((await els(page)).length, 3);
     // Delete removes decorations; undo brings them back with their text.
     await page.keyboard.press('Control+KeyA');
     await page.keyboard.press('Delete');
@@ -327,6 +341,29 @@ describe('building the plugin screen by hand', () => {
       null,
       { timeout: 10000 },
     );
+    // Code that does not load shows why, and still does after a frame's time limit has passed.
+    await page.evaluate(
+      code => (window as any).__kit.commit([{ op: 'updateElement', id: 'canvas1', set: { code } }]),
+      'export default function draw(ctx, f) { ctx.fillRect(0, 0, 10, ; }',
+    );
+    const loadError = () =>
+      page.evaluate(() =>
+        document
+          .querySelector('[data-element=canvas1] [data-canvas-error]')
+          ?.getAttribute('data-canvas-error'),
+      );
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[data-element=canvas1] [data-canvas-error]')
+          ?.getAttribute('data-canvas-error')
+          ?.startsWith('Loading: '),
+      null,
+      { timeout: 10000 },
+    );
+    const why = await loadError();
+    await page.waitForTimeout(2500);
+    assert.equal(await loadError(), why);
     // An endless loop: stopped after the time limit, with a message; the editor still answers.
     await kit(page, k =>
       k.commit([
@@ -465,6 +502,55 @@ describe('building the plugin screen by hand', () => {
     assert.equal(await page.locator('[data-element=led1] .led.lit').count(), 0);
     await page.click('[data-widget=sw1] dk-toggle');
     await page.waitForSelector('[data-element=led1] .led.lit');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a canvas that handled the mouse and then broke lets the mouse through, with the usual cursor', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    // It hides the cursor while the mouse is over it, and breaks on a press.
+    const code = `export default {
+  draw(ctx, f) {
+    if (f.pointer.over) f.cursor('none');
+    if (f.state.broken) throw new Error('broke');
+  },
+  pointer(e, f) { if (e.type === 'down') f.state.broken = true; },
+};`;
+    await page.evaluate(
+      code =>
+        (window as any).__kit.commit([
+          {
+            op: 'addElement',
+            element: { kind: 'canvas', code, rect: { x: 40, y: 40, w: 300, h: 100 } },
+          },
+        ]),
+      code,
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    const box = '[data-testid=plugin-view] [data-element=canvas1] .canvas-box';
+    await page.waitForSelector(`${box}[data-interactive]`);
+    const b = (await page.locator(box).boundingBox())!;
+    await page.mouse.move(b.x + 50, b.y + 50);
+    await page.waitForFunction(
+      box => (document.querySelector(box) as HTMLElement).style.cursor === 'none',
+      box,
+    );
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForSelector(`${box}[data-canvas-error]`);
+    await page.mouse.move(b.x + 60, b.y + 60);
+    assert.deepEqual(
+      await page.evaluate(box => {
+        const el = document.querySelector(box) as HTMLElement;
+        return {
+          cursor: el.style.cursor,
+          mouse: getComputedStyle(el).pointerEvents,
+          interactive: el.hasAttribute('data-interactive'),
+        };
+      }, box),
+      { cursor: '', mouse: 'none', interactive: false },
+    );
     assert.deepEqual(errors, []);
     await page.close();
   });

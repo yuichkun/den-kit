@@ -108,6 +108,84 @@ describe("a codebox's assets", () => {
     expect(removed.ok).toBe(false);
     if (!removed.ok) expect(removed.error.message).toMatch(/box1's code/);
   });
+
+  it('that are not in the work are a warning on the codebox, with its line and the name the work has', async () => {
+    const bytes = new TextEncoder().encode('kick');
+    const reads = (...paths: string[]) =>
+      [
+        "import { defineSubgraph } from '@unworklet/core';",
+        "import { audio, bytes } from '@den-kit/assets';",
+        'export default defineSubgraph(() => {',
+        ...paths.map(
+          (p, i) => `  const a${i} = ${p.endsWith('.bin') ? 'bytes' : 'audio'}('${p}');`,
+        ),
+        '  return { tick: () => ({ out: 0 }) };',
+        '});',
+      ].join('\n');
+    const doc = applyIntents(
+      emptyDocument('t', 't'),
+      [
+        {
+          op: 'addAsset',
+          asset: {
+            id: 'assets/Kick.wav',
+            name: 'Kick.wav',
+            mime: 'audio/wav',
+            bytes: bytes.length,
+            hash: await sha256(bytes),
+          },
+        },
+        { op: 'addNode', node: { id: 'box1', type: 'kit.codebox' } },
+        {
+          op: 'setCode',
+          node: 'box1',
+          code: reads('assets/Kick.wav', 'assets/kick.wav', 'Kick.wav', 'assets/table.bin'),
+        },
+      ],
+      catalog,
+    ).doc;
+    const missing = validate(doc, catalog).issues.filter(i => i.code === 'missing-asset');
+    expect(missing).toEqual([
+      {
+        severity: 'warning',
+        code: 'missing-asset',
+        node: 'box1',
+        line: 5,
+        message:
+          'box1 reads "assets/kick.wav", which is not in the work, so it reads nothing. Did you mean "assets/Kick.wav"?',
+      },
+      expect.objectContaining({
+        line: 6,
+        message: expect.stringMatching(
+          /^box1 reads "Kick\.wav".*Did you mean "assets\/Kick\.wav"\?$/,
+        ),
+      }),
+      expect.objectContaining({
+        line: 7,
+        message: 'box1 reads "assets/table.bin", which is not in the work, so it reads nothing.',
+      }),
+    ]);
+
+    // Inside a part, and copied (×N): once, on the module the patch shows, with the path inside.
+    const part = applyIntents(
+      doc,
+      [
+        { op: 'setCode', node: 'box1', code: reads('assets/kick.wav') },
+        { op: 'makePart', ids: ['box1'], name: 'Reader', node: 'reader1' },
+        { op: 'setCount', node: 'reader1', count: 3 },
+      ],
+      catalog,
+    ).doc;
+    const inPart = validate(part, catalog).issues.filter(i => i.code === 'missing-asset');
+    expect(inPart).toEqual([
+      expect.objectContaining({
+        node: 'reader1',
+        line: 4,
+        message: expect.stringMatching(/"assets\/kick\.wav".*Did you mean "assets\/Kick\.wav"\?/),
+      }),
+    ]);
+    expect(inPart[0]!.path?.at(-1)).toBe('box1');
+  });
 });
 
 /** applyIntents, with a refusal as a value. */

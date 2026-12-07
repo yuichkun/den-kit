@@ -14,8 +14,10 @@ import { documentHash, parseDocument, serializeDocument } from '../../../src/wor
 import { PATCH_VERSION, emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
 import {
+  assetUses,
   isColor,
-  sanitizeCss,
+  emptyUi,
+  lookCss,
   stackOrder,
   withGroups,
   type AssetMeta,
@@ -718,6 +720,47 @@ describe('the plugin screen: look, widget styles, size, assets, underlay', () =>
       failure(() => apply(full, text, shrink(100 * mb - 50 * 1024), { op: 'setName', name: 'x' })),
     ).toMatchObject({ code: 'too-large', index: 1 });
   });
+  it('a work holds at most 2,000 files, and a text file at most 1 MB; an edit over either is refused as a whole', () => {
+    const doc = base();
+    const room = WORK_LIMITS.files - Object.keys(doc.files).length;
+    const notes = (n: number, from = 0) =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [`notes/${from + i}.txt`, 'x']));
+    const full = apply(doc, { op: 'setProjectFiles', files: notes(room) }).doc;
+    expect(Object.keys(full.files)).toHaveLength(WORK_LIMITS.files);
+    expect(
+      failure(() => apply(full, { op: 'setProjectFiles', files: notes(1, room) })),
+    ).toMatchObject({ code: 'too-large', message: expect.stringMatching(/at most 2000 files/) });
+    expect(
+      failure(() =>
+        apply(full, {
+          op: 'addAsset',
+          asset: { ...font, id: 'assets/one-more.woff2', name: 'one-more.woff2' },
+        }),
+      ).code,
+    ).toBe('too-large');
+    // Removing one makes room for another in the same edit.
+    expect(
+      Object.keys(
+        apply(full, { op: 'setProjectFiles', files: { 'notes/0.txt': null, ...notes(1, room) } })
+          .doc.files,
+      ),
+    ).toHaveLength(WORK_LIMITS.files);
+    const mb = 1024 * 1024;
+    expect(
+      apply(doc, { op: 'setProjectFiles', files: { 'notes.txt': 'a'.repeat(mb) } }).doc.files[
+        'notes.txt'
+      ],
+    ).toEqual({ text: 'a'.repeat(mb) });
+    const tooLong = failure(() =>
+      apply(
+        doc,
+        { op: 'setName', name: 'Longer notes' },
+        { op: 'setProjectFiles', files: { 'notes.txt': 'a'.repeat(mb + 1) } },
+      ),
+    );
+    expect(tooLong).toMatchObject({ code: 'too-large', index: 1 });
+    expect(tooLong.message).toMatch(/notes\.txt is larger than 1 MB/);
+  });
   it('the underlay is a picture asset with an opacity, shown only while editing', () => {
     const r = undoes(base(), {
       op: 'setUnderlay',
@@ -913,18 +956,34 @@ describe('skins', () => {
   });
 });
 
-describe('plugin CSS', () => {
-  it("drops imports and every url() except the patch's own assets, and cannot close the style element", () => {
+describe('look CSS', () => {
+  const root = { root: '[data-plugin-root="p1"]', prefix: 'p1' };
+  it("applies only inside the plugin and loads only the work's own assets", () => {
     const css =
       '@import url(https://x/y.css); .a{background:url(https://evil/p.png)} .b{background:url("asset:assets/wood.jpg")} .c{background:url(asset:gone)}/* x */</style><script>';
-    const out = sanitizeCss(css, id =>
+    const out = lookCss(css, root, id =>
       id === 'assets/wood.jpg' ? 'blob:http://localhost/123' : null,
     );
-    expect(out).not.toContain('@import');
-    expect(out).not.toContain('evil');
-    expect(out).toContain('url("blob:http://localhost/123")');
-    expect(out).toContain('.c{background:none}');
-    expect(out).not.toMatch(/<\/?style/i);
+    expect(out).toBe(
+      '@scope ([data-plugin-root="p1"]) {\n.a{background:none} .b{background:url("blob:http://localhost/123")} .c{background:none}< /style><script>\n}',
+    );
+    // An asset that is not loaded yet, and a path that is not an asset's.
+    expect(lookCss('.a{background:url(asset:assets/wood.jpg)}', root, () => null)).toContain(
+      '.a{background:none}',
+    );
+    expect(lookCss('.a{background:url(asset:../x)}', root, () => 'blob:x')).toContain(
+      '.a{background:none}',
+    );
+  });
+
+  it('counts an asset the CSS names as used, however the url() is spelled', () => {
+    const ui = emptyUi();
+    ui.look.css =
+      '.a{background:url(asset:assets/a.png)} .b{mask:u\\72l("asset:assets/b c.png")} .c{d:url(https://x/assets/d.png)}';
+    expect([...assetUses(ui, [])]).toEqual([
+      ['assets/a.png', ['css']],
+      ['assets/b c.png', ['css']],
+    ]);
   });
 });
 
