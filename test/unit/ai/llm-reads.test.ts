@@ -671,6 +671,8 @@ describe('what a tool cuts or does not show is not read', () => {
         },
       ] as Intent[]).ok,
     ).toBe(true);
+    // The listing shows all of the canvas the person added but its code, which the canvas alone shows.
+    await call('kit_get_plugin');
     const whole = await call('kit_get_plugin', { canvas: 'canvas1' });
     expect(whole.text).not.toContain('(cut,');
     const r = await call('kit_apply_ops', {
@@ -681,6 +683,43 @@ describe('what a tool cuts or does not show is not read', () => {
     expect(r.success, r.text).toBe(true);
     const el = doc().ui.elements.canvas1!;
     expect(el.kind === 'canvas' ? el.code.length : null).toBe(34);
+    t.done(o.id);
+  });
+
+  it("a canvas read alone counts as read for what it shows, not for the person's change to its look", async () => {
+    const { session, t, o, call, doc } = request();
+    expect(
+      session.commit([
+        {
+          op: 'addElement',
+          element: {
+            id: 'canvas1',
+            kind: 'canvas',
+            code: 'export default function draw(g) {}',
+            rect: { x: 0, y: 0, w: 100, h: 100 },
+          },
+        },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    await call('kit_get_plugin');
+    // The person fades the canvas; the AI then reads its code alone.
+    expect(
+      session.commit([{ op: 'updateElement', id: 'canvas1', set: { style: { opacity: 0.5 } } }]).ok,
+    ).toBe(true);
+    await call('kit_get_plugin', { canvas: 'canvas1' });
+    const restyle = () =>
+      call('kit_apply_ops', {
+        ops: [{ op: 'updateElement', id: 'canvas1', set: { style: { opacity: 1 } } }],
+      });
+    const opacity = () => doc().ui.elements.canvas1!.style?.opacity;
+    const refused = await restyle();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('Read it again with kit_get_plugin {"element":"canvas1"}');
+    expect(opacity()).toBe(0.5);
+    await call('kit_get_plugin', { element: 'canvas1' });
+    const r = await restyle();
+    expect(r.success, r.text).toBe(true);
+    expect(opacity()).toBe(1);
     t.done(o.id);
   });
 

@@ -130,7 +130,8 @@ export function pluginSource(
     return [
       {
         text: `Canvas ${el.id}${el.name ? ` "${el.name}"` : ''}, ${rectText(el.rect)}, props ${JSON.stringify(el.props)}:\n${el.code}`,
-        covers: key => within(key, `element:${el.id}`),
+        // Only what it shows whole: not its look, lock or visibility, nor its place, which it rounds ("element" shows those).
+        covers: key => ['code', 'props', 'name'].some(field => key === `element:${el.id}/${field}`),
       },
     ];
   }
