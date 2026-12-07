@@ -200,6 +200,49 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('Delete removes only what the view shows: a part made from a box keeps the cables inside it', async () => {
+    const { page } = await fresh();
+    const node = (id: string) => page.locator(`.vue-flow__node[data-id="${id}"]`);
+    const depth = (await node('fdepth1').boundingBox())!,
+      cut = (await node('cut1').boundingBox())!;
+    // A box from the empty canvas above Filter Depth over it and Cutoff Mod picks their cables too.
+    await dragBetween(
+      page,
+      { x: depth.x + 4, y: depth.y - 20 },
+      { x: cut.x + cut.width / 2, y: depth.y + depth.height / 2 },
+    );
+    assert.deepEqual((await kit(page, k => k.selection.value)).sort(), ['cut1', 'fdepth1']);
+    await page.keyboard.press('ControlOrMeta+KeyG');
+    const part: string = await kit(page, k => k.doc.value.nodes[k.selection.value[0]].part);
+    // A second use of the part, so that its definition stays when the first use goes.
+    await page.evaluate(
+      p =>
+        (window as any).__kit.commit([
+          { op: 'addNode', node: { type: 'kit.part', part: p, pos: { x: 0, y: 600 } } },
+        ]),
+      part,
+    );
+    const inside = () =>
+      kit(page, k =>
+        Object.values<any>(k.doc.value.edges)
+          .filter((e: any) => k.doc.value.nodes[e.from.node]?.inside)
+          .map((e: any) => `${e.from.node}.${e.from.port}->${e.to.node}.${e.to.port}`)
+          .sort(),
+      );
+    const cables = await inside();
+    assert.ok(cables.includes('fdepth1.out->cut1.octaves'), cables.join(', '));
+    await page.keyboard.press('Delete');
+    assert.equal(
+      await kit(
+        page,
+        k => Object.values<any>(k.doc.value.nodes).filter((n: any) => n.type === 'kit.part').length,
+      ),
+      1,
+    );
+    assert.deepEqual(await inside(), cables);
+    await page.close();
+  });
+
   it('draws each module where the work puts it, from the first frame; a dragged one lands on the grid', async () => {
     // Every place each module is drawn at, as the page shows it.
     const { page } = await openKit(h, {
