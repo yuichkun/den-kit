@@ -9,9 +9,11 @@
 // running turn. Each work has one conversation, which the runtime keeps: den-kit
 // keeps only which conversation is the work's (src/ai/session.ts), and a request
 // goes on with it. What the person attached, sketched and looks at comes along as
-// den-kit's notes. Esc stops the request, and what was still being added to it
-// does not run (what already landed stays, ⌘Z takes it back); loading another
-// work, or undoing the request's edit while it runs, stops it too. A request is
+// den-kit's notes; text in them too long to send is cut, and the request says so.
+// Esc stops the request, and neither what was still being added to it nor what
+// was sent while it stopped runs (what already landed stays, ⌘Z takes it back);
+// loading another work, or undoing the request's edit while it runs, stops it
+// too. A request the bridge refuses fails at once with the reason. A request is
 // shown only in the panel of the work it is about. A request this page stopped
 // while the bridge could not hear it is stopped there once the page is back. The
 // runtime never gets to ask the person: questions are answered empty.
@@ -60,6 +62,7 @@ import {
 } from './scope.ts';
 import {
   MAX_LLM_IMAGES,
+  MAX_LLM_TEXT,
   MAX_TOOL_IMAGE,
   type LlmEvent,
   type TokenUsage,
@@ -191,6 +194,32 @@ const TOOL_DONE: Record<string, string> = {
   kit_read_file: 'read a file',
 };
 const KEPT = 'What it already changed stays; ⌘Z takes it back.';
+const CUT_STEP = 'skipped the end of long text to fit what the AI can take';
+const CUT = ' …[cut]';
+const CUT_NOTE =
+  '[den-kit] Text that ends in “…[cut]” was too long to send: only its start is here.';
+
+/**
+ * den-kit's notes, within what the runtime takes (MAX_LLM_TEXT): when they are longer, the longest
+ * notes (such as one with a long sticky note) are cut to the same length, and a note says so.
+ */
+function fitNotes(notes: string, max = MAX_LLM_TEXT): { text: string; cut: boolean } {
+  if (notes.length <= max) return { text: notes, cut: false };
+  const parts = notes.split(/\n(?=\[den-kit\] )/);
+  // The parts and CUT_NOTE, one per line.
+  const room = max - CUT_NOTE.length - parts.length;
+  const size = (cap: number) =>
+    parts.reduce((n, p) => n + (p.length > cap ? cap + CUT.length : p.length), 0);
+  let lo = 0;
+  let hi = Math.max(...parts.map(p => p.length));
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (size(mid) <= room) lo = mid;
+    else hi = mid - 1;
+  }
+  const text = [...parts.map(p => (p.length > lo ? p.slice(0, lo) + CUT : p)), CUT_NOTE].join('\n');
+  return { text: text.slice(0, max), cut: true };
+}
 
 /** Pictures that go with a message (at most MAX_LLM_IMAGES). */
 const pictures = (images: readonly string[]): string[] | undefined =>
@@ -329,10 +358,15 @@ export class LlmController {
     return this.start(line);
   }
 
-  /** Esc: stop the running request, sub-agents included; what already landed stays (⌘Z takes it back). */
+  /**
+   * Esc (no `note`): stop the running request, sub-agents included, and the requests waiting for it;
+   * what already landed stays (⌘Z takes it back). `note`: why something else stopped it.
+   */
   stop(note?: string): boolean {
     const turn = this.turn;
-    if (!turn || turn.stopping) return false;
+    if (!turn) return false;
+    const dropped = note === undefined ? this.dropQueue() : 0;
+    if (turn.stopping) return dropped > 0;
     turn.stopping = true;
     turn.stopNote = note;
     this.update(turn, { activity: 'stopping…' });
@@ -344,6 +378,22 @@ export class LlmController {
       if (this.turn === turn) this.finish(turn, { kind: 'done', status: 'interrupted', ms: 0 });
     }, this.options.stopGraceMs ?? 15000);
     return true;
+  }
+
+  /** The requests waiting for the running one end without starting. */
+  private dropQueue(): number {
+    const queue = this.queue;
+    this.queue = [];
+    for (const line of queue) {
+      this.session.releaseSent(line.id, true);
+      this.requests.upsert({
+        ...line,
+        status: 'stopped',
+        live: false,
+        message: 'Not started: it was stopped before it began.',
+      });
+    }
+    return queue.length;
   }
 
   dispose() {
@@ -399,7 +449,8 @@ export class LlmController {
   /** Send the request in the work's conversation (the runtime opens it again by its id). */
   private send(turn: Turn, line: Outcome) {
     const thread = this.session.conversation.value;
-    const context = this.context(line, !!thread, turn.work);
+    const context = fitNotes(this.context(line, !!thread, turn.work));
+    if (context.cut) this.step(turn, turn.lead, CUT_STEP);
     this.lastStarted.set(turn.work, Date.now());
     const sent = this.bridge.llmStart(
       turn.id,
@@ -407,7 +458,7 @@ export class LlmController {
       // Instructions are sent every time: a new conversation starts with them.
       developerInstructions(this.blocks()),
       thread ?? undefined,
-      { context, images: imagesOf(line.sketch?.parts) },
+      { context: context.text, images: imagesOf(line.sketch?.parts) },
     );
     if (!sent)
       this.finish(turn, {
@@ -469,21 +520,24 @@ export class LlmController {
       turn.sketch.push(...line.sketch.parts);
       if (line.sketch.ids?.length) this.session.markSent(line.sketch.ids, turn.id);
     }
+    const context = fitNotes(
+      ['[den-kit] The person adds this while you work.', this.notes(line)]
+        .filter(Boolean)
+        .join('\n'),
+    );
     const steer: Outcome = {
       ...line,
       status: 'thinking',
       route: 'llm',
       live: true,
       message: 'adding this to the running request…',
+      ...(context.cut ? { steps: [CUT_STEP] } : {}),
     };
     this.steering.set(steer.id, steer);
     this.requests.upsert(steer);
-    const notes = this.notes(line);
     if (
       !this.bridge.llmSteer(steer.id, turn.id, line.text, {
-        context: ['[den-kit] The person adds this while you work.', notes]
-          .filter(Boolean)
-          .join('\n'),
+        context: context.text,
         images: imagesOf(line.sketch?.parts),
       })
     )
@@ -851,6 +905,27 @@ export class LlmController {
       });
       if (this.turn) this.step(this.turn, this.turn.lead, `you added: “${line.text.slice(0, 60)}”`);
     } else if (event.kind === 'done') {
+      // The bridge refused it: it would be refused as a request of its own too.
+      if (event.error?.code === 'refused') {
+        this.steering.delete(line.id);
+        // Its sketch did not reach the AI: the marks are new marks again, not the request's.
+        const turn = this.turn;
+        if (turn && line.sketch?.parts.length)
+          turn.sketch = turn.sketch.filter(p => !line.sketch!.parts.includes(p));
+        if (line.sketch?.ids?.length) {
+          this.session.markSent(line.sketch.ids, line.id);
+          this.session.releaseSent(line.id, true);
+        }
+        const failure = this.bridge.wording.failure(event.error);
+        this.requests.upsert({
+          ...line,
+          status: 'failed',
+          live: false,
+          message: failure.message,
+          fix: failure.fix,
+        });
+        return;
+      }
       // Too late for the request: it runs next, unless the request was stopped.
       if (this.turn?.stopping) this.notAdded(line);
       else this.later(line);
