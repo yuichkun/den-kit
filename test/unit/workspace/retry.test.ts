@@ -285,3 +285,35 @@ describe('explicit project preview retry', () => {
     expect(h.create).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('a work opened while the project tools start', () => {
+  it("does not get its files written onto the disk of the work they started for; that work's tools start again once it is back", async () => {
+    const h = harness();
+    pods.push(h.pod);
+    const mine = h.session.doc.value;
+    let created!: () => void;
+    h.create.mockImplementationOnce(
+      () => new Promise<PodHost>(resolve => (created = () => resolve(h.host))),
+    );
+    const starting = h.pod.ensure().then(
+      () => null,
+      (error: Error) => error.message,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    // Another work opens (an import) before the pod is there.
+    (h.session.doc as Ref<PatchDocument>).value = {
+      ...mine,
+      id: 'another-work',
+      files: { 'src/parts/theirs.ts': { text: 'export default {};' } },
+    } as PatchDocument;
+    created();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await starting).toMatch(/belong to the work that started them/);
+    expect([...h.files.keys()].filter(p => p.includes('theirs.ts'))).toEqual([]);
+    // Undo: the work the pod is for is open again, and its tools start.
+    (h.session.doc as Ref<PatchDocument>).value = mine;
+    await boot(h);
+    expect(h.files.get('/home/test/work/src/parts/mine.ts')).toBe('export default { mount() {} };');
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+});

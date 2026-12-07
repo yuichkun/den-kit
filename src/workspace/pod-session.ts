@@ -164,6 +164,12 @@ class ProjectRetryFailed extends PodUnavailable {
 const NPM_INSTALL =
   'npm install --ignore-scripts --registry=https://registry.npmjs.org/ --no-audit --no-fund';
 
+const otherWorkError = () =>
+  new PodUnavailable(
+    'The project tools in this window belong to the work that started them.',
+    "Reopen den-kit with this work open: it starts this work's own project tools.",
+  );
+
 export class PodSession {
   readonly state = ref<PodState>('off');
   readonly message = ref('');
@@ -276,10 +282,7 @@ export class PodSession {
     if (!this.factory.kind)
       return Promise.reject(new PodUnavailable(this.factory.reason ?? 'No pod.', this.factory.fix));
     if (this.otherWork()) {
-      const error = new PodUnavailable(
-        'The project tools in this window belong to the work that started them.',
-        "Reopen den-kit with this work open: it starts this work's own project tools.",
-      );
+      const error = otherWorkError();
       this.set('unavailable', error.message, error.fix);
       return Promise.reject(error);
     }
@@ -377,6 +380,8 @@ export class PodSession {
         bootMs: Math.round(performance.now() - started),
       };
     }
+    // Another work opened while the pod started: that work's files never go onto this work's disk.
+    if (this.otherWork()) throw otherWorkError();
     const host = this.host;
     this.set('syncing', 'Preparing project files…');
     const synced = performance.now();
@@ -439,8 +444,9 @@ export class PodSession {
   /** Write what changed in the document into the pod (everything on the first sync, removing what the work does not have). */
   private async writeAll(first: boolean) {
     const host = this.host;
-    if (!host) return;
     const doc = this.session.doc.value;
+    // Only the work this pod belongs to is written onto its disk.
+    if (!host || doc.id !== this.work) return;
     const wanted = this.wanted(doc);
     const assets = assetsOf(doc.files);
     if (first) {
