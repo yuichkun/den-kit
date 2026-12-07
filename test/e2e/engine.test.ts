@@ -243,6 +243,84 @@ describe('audio engine', () => {
     await page.close();
   });
 
+  it('swapping back and forth between two versions replaces the AudioContext too, and keeps sounding', async () => {
+    const { page, errors } = await ready();
+    await kit(page, k => k.engine.noteOn(45, 100));
+    // Adding a module and taking it away again: after the first two, every load is a sound compiled before.
+    for (let n = 0; n < 20; n++) {
+      const swaps = await kit(page, k => k.engine.stats.swaps);
+      await page.evaluate(
+        add =>
+          (window as unknown as K).__kit.commit(
+            add
+              ? [
+                  { op: 'addNode', node: { id: 'g9', type: 'kit.gain' } },
+                  {
+                    op: 'connect',
+                    from: { node: 'gain1', port: 'out' },
+                    to: { node: 'g9', port: 'in' },
+                  },
+                  {
+                    op: 'connect',
+                    from: { node: 'g9', port: 'out' },
+                    to: { node: 'out1', port: 'right' },
+                  },
+                ]
+              : [{ op: 'removeNode', id: 'g9' }],
+          ),
+        n % 2 === 0,
+      );
+      await page.waitForFunction(
+        swaps => (window as unknown as K).__kit.engine.stats.swaps > swaps,
+        swaps,
+        { timeout: 30000 },
+      );
+    }
+    await page.waitForTimeout(300);
+    const stats = await kit(page, k => k.engine.stats);
+    assert.ok(stats.rotations >= 1, JSON.stringify(stats));
+    assert.ok(stats.created - stats.disposed <= 2, JSON.stringify(stats));
+    assert.ok((await outputPeak(page)) > 0.005, 'sounding after the context was replaced');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a sound that cannot start shows as an error until one does, and the previous sound keeps playing', async () => {
+    const { page, errors } = await ready();
+    await kit(page, k => k.engine.noteOn(45, 100));
+    await kit(page, k => {
+      const load = k.engine.load.bind(k.engine);
+      k.engine.load = async () => {
+        k.engine.load = load;
+        throw new Error('No room for another processor.');
+      };
+    });
+    await kit(page, k =>
+      k.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'sine' }]),
+    );
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.compileStatus.value === 'error',
+    );
+    assert.match(
+      (await page.textContent('[data-testid=banner]')) ?? '',
+      /could not start.*No room for another processor/,
+    );
+    assert.ok((await outputPeak(page)) > 0.005, 'the previous sound keeps playing');
+    await kit(page, k =>
+      k.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'saw' }]),
+    );
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.compileStatus.value === 'ok',
+      null,
+      {
+        timeout: 60000,
+      },
+    );
+    await page.waitForFunction(() => !document.querySelector('[data-testid=banner]'));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('the test input of an effect stops when an empty patch replaces it', async () => {
     const { page } = await ready();
     await kit(page, k => k.loadStarter('chorus'));

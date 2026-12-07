@@ -1272,11 +1272,24 @@ export class KitSession {
         probes: g.probes.length,
         assets: this.assetLoads(),
       });
+      // This version plays now: a load error it showed goes (its compile error cannot be, as it compiled).
+      if (
+        this.generated.value.hash === artifact.hash &&
+        this.engine.currentHash === artifact.hash &&
+        this.compileStatus.value === 'error'
+      ) {
+        this.compileStatus.value = 'ok';
+        this.compileMessage.value = `Compiled in ${(artifact.compileMs / 1000).toFixed(2)} s`;
+      }
     } catch (error) {
       this.toast(
         'error',
         `Audio: ${error instanceof Error ? error.message : String(error)} (the previous sound keeps playing)`,
       );
+      // What plays is not this patch: say so where a patch that does not compile says it, until a load succeeds.
+      if (this.generated.value.hash !== artifact.hash) return;
+      this.compileStatus.value = 'error';
+      this.compileMessage.value = `The sound of this version could not start, so den-kit keeps playing the last one that did: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 
