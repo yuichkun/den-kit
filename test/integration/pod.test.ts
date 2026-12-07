@@ -197,7 +197,7 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     );
     // The generated controls file lists the patch's knob.
     expect(await pod.readFile('src/kit/controls.ts')).toContain(
-      '"kcut": { kind: "knob", label: "Cutoff", min: 20, max: 20000, scale: "log", unit: "Hz" }',
+      '"kcut": { kind: "knob", label: "Cutoff", min: 20, max: 20000, scale: "log", default: 20, unit: "Hz" }',
     );
   }, 240_000);
 
