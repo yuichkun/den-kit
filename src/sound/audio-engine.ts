@@ -704,8 +704,10 @@ export class AudioEngine {
       this.events.health?.('Audio reset.', false);
     } else if (this.master && this.ctx && !this.stopped) {
       this.stopped = true;
-      this.master.gain.cancelScheduledValues(this.ctx.currentTime);
-      this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.005);
+      for (const { master, ctx } of this.masters()) {
+        master.gain.cancelScheduledValues(ctx.currentTime);
+        master.gain.setTargetAtTime(0, ctx.currentTime, 0.005);
+      }
       this.events.stopped?.(true);
     }
   }
