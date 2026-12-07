@@ -29,15 +29,9 @@ export interface KeyInput {
   command?: boolean;
 }
 
-/**
- * Listeners, and the begin/value/end of one change. A gesture that starts while
- * another is open (a wheel notch or a key in the middle of a drag) is part of the
- * open one: its begin and end are not sent, so the drag stays one gesture.
- */
+/** Listeners, and the begin/value/end of one change. */
 export class Emitter<V> {
   private listeners = new Set<Listener<V>>();
-  /** How many gestures are open, the outer one and those inside it. */
-  private open = 0;
   on(listener: Listener<V>): () => void {
     this.listeners.add(listener);
     return () => {
@@ -45,11 +39,6 @@ export class Emitter<V> {
     };
   }
   emit(event: BehaviorEvent<V>) {
-    if (event.type === 'begin' && this.open++ > 0) return;
-    if (event.type === 'end') {
-      if (this.open === 0) return;
-      if (--this.open > 0) return;
-    }
     for (const listener of this.listeners) listener(event);
   }
   /** A change that is a gesture of its own (a key, a notch, a double-click). */

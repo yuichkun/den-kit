@@ -377,6 +377,27 @@ describe('rule 10: every control sends begin, value and end; one drag is one ges
     pad.pointerUp();
     expect(p.kinds()).toEqual(['begin', 'value', 'value', 'end']);
   });
+  it('a second press during a drag is not another gesture', () => {
+    const knob = new Knob(range, 50);
+    const r = record(knob);
+    knob.pointerDown({ x: 0, y: 100 });
+    knob.pointerDown({ x: 0, y: 50 });
+    knob.pointerMove({ x: 0, y: 90 });
+    knob.pointerUp();
+    knob.pointerUp();
+    knob.wheel({ up: true });
+    expect(r.kinds()).toEqual(['begin', 'value', 'end', 'begin', 'value', 'end']);
+    const pad = new XYPad(
+      { x: { min: 0, max: 1 }, y: { min: 0, max: 1 } },
+      { width: 100, height: 100 },
+    );
+    const p = record(pad);
+    pad.pointerDown({ x: 10, y: 10 });
+    pad.pointerDown({ x: 50, y: 50 });
+    pad.pointerUp();
+    pad.pointerUp();
+    expect(p.kinds()).toEqual(['begin', 'value', 'end']);
+  });
   it('a value set elsewhere sends nothing', () => {
     const knob = new Knob(range, 50);
     const r = record(knob);
