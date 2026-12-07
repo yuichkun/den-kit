@@ -494,6 +494,13 @@ describe('patch editor', () => {
 
   it('import refuses broken files with a reason; export → import round-trips; code view highlights the selection', async () => {
     const { page } = await fresh();
+    // den-kit keeps one work: the menu says an import replaces it.
+    await page.click('[data-testid=patch-menu]');
+    assert.equal(
+      (await page.textContent('[data-testid=menu-import] .menu-note'))?.trim(),
+      'Replaces the current patch',
+    );
+    await page.click('[data-testid=patch-menu]');
     const newer = writeZip([
       {
         path: 'work.json',

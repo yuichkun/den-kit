@@ -86,11 +86,12 @@ naming each file by its path written out, such as `audio('assets/kick.wav')`.
 
 ## Saving and backups
 
-Works and assets autosave locally. Use the **Patch** menu to export a work file
-(`.denkit`) or import one. A work file carries the work and the contents of its
-files, so it opens on another computer; use it for backups. It also carries the
-work's playable build when den-kit can make one. A file may hold at most 100 MB
-(a text file 1 MB), and a work at most 2,000 files and 500 MB together.
+den-kit keeps one work locally and autosaves it with its assets. Starting a work on the
+start screen, or importing a work file, replaces it: export it first to keep it. Use the
+**Patch** menu to export a work file (`.denkit`) or import one. A work file carries the
+work and the contents of its files, so it opens on another computer; use it for backups.
+It also carries the work's playable build when den-kit can make one. A file may hold at
+most 100 MB (a text file 1 MB), and a work at most 2,000 files and 500 MB together.
 
 The macOS app stores its data in
 `~/Library/Application Support/den-kit/`. Its local server uses port `5247`;
