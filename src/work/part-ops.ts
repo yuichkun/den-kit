@@ -151,6 +151,8 @@ function autoName(doc: PatchDocument, catalog: Catalog, ids: readonly NodeId[]):
  * Make a part from modules (in the main patch or inside a part): they move
  * inside it, cables across the edge become its inputs and outputs, their main
  * knobs its parameters, and one use of it takes their place (sounding the same).
+ * Inside a part, a knob the part around shows stays shown, through a parameter
+ * of the new part.
  */
 export function makePart(
   draft: PartDraft,
@@ -288,6 +290,15 @@ export function makePart(
     });
     values[id] = node.values[port.id] ?? port.default ?? (port.type === 'gate' ? false : 0);
   }
+  const outer = scope !== undefined ? doc().parts[scope] : undefined;
+  for (const p of outer?.params ?? []) {
+    if (!inside.has(p.node) || params.some(q => q.node === p.node && q.port === p.port)) continue;
+    const n = doc().nodes[p.node]!,
+      port = catalog.input(n, p.port);
+    const id = freePortId(p.port, new Set([...portIds, ...params.map(q => q.id)]), 'param');
+    params.push({ id, node: p.node, port: p.port });
+    values[id] = n.values[p.port] ?? port?.default ?? (port?.type === 'gate' ? false : 0);
+  }
 
   const def: PartDef = {
     id: partId,
@@ -354,10 +365,24 @@ export function makePart(
   draft.apply({ op: 'addNode', node: use });
   for (const p of inputs) edge(p.edges[0]!.from, { node: useId, port: p.id });
   for (const p of outputs) for (const e of p.edges) edge({ node: useId, port: p.id }, e.to);
+  if (outer?.params.some(p => inside.has(p.node))) {
+    // The part around shows those knobs through the new use's parameters (each of its uses keeps its value).
+    const now = doc().parts[outer.id]!,
+      next = clone(now);
+    for (const p of next.params) {
+      const q = inside.has(p.node) && params.find(q => q.node === p.node && q.port === p.port);
+      if (q) Object.assign(p, { node: useId, port: q.id });
+    }
+    draft.apply({ op: 'setPart', id: now.id, from: now, to: next });
+  }
   created.push(useId);
 }
 
-/** Put a part's insides back in its place as ordinary modules (moved out when this is its only use, copied otherwise). */
+/**
+ * Put a part's insides back in its place as ordinary modules (moved out when
+ * this is its only use, copied otherwise). Inside a part, a parameter of the
+ * part around that stood for one of the use's parameters stands for its knob.
+ */
 export function unpackPart(draft: PartDraft, intent: { node: NodeId }, created: string[]) {
   const doc = () => draft.doc;
   const use = requireUse(doc(), intent.node);
@@ -446,6 +471,15 @@ export function unpackPart(draft: PartDraft, intent: { node: NodeId }, created: 
     }
   }
   draft.apply({ op: 'removeNode', node: doc().nodes[use.id]! });
+  const host = use.inside !== undefined ? doc().parts[use.inside] : undefined;
+  if (host?.params.some(p => p.node === use.id)) {
+    const next = clone(host);
+    for (const p of next.params) {
+      const q = p.node === use.id ? def.params.find(q => q.id === p.port) : undefined;
+      if (q && rename.has(q.node)) Object.assign(p, { node: rename.get(q.node)!, port: q.port });
+    }
+    draft.apply({ op: 'setPart', id: host.id, from: host, to: next });
+  }
   const seen = new Set<string>();
   for (const w of wanted) {
     const key = portKey(w.to);

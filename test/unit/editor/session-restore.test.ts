@@ -40,7 +40,8 @@ describe('importing a work file', () => {
     const from = session(storage);
     from.restore('bass');
     from.commit([{ op: 'setName', name: 'Elsewhere' }]);
-    const file = await writeWorkFile({ ...from.doc.value, id: 'another-work' }, async () => null);
+    const file = (await writeWorkFile({ ...from.doc.value, id: 'another-work' }, async () => null))
+      .bytes;
     const here = session(memoryStorage());
     here.restore('bass');
     const id = here.doc.value.id;
@@ -59,7 +60,7 @@ describe('importing a work file', () => {
     const hash = await sha256(png);
     const asset = { id: 'assets/dot.png', name: 'dot.png', mime: 'image/png', bytes: 14, hash };
     const doc = applyIntents(starter('bass', catalog), [{ op: 'addAsset', asset }], catalog).doc;
-    const file = await writeWorkFile(doc, async () => png);
+    const file = (await writeWorkFile(doc, async () => png)).bytes;
     const full = new AssetStore({
       readContent: async () => null,
       writeContent: async () => {

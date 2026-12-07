@@ -1,23 +1,57 @@
 // The Storage interface (src/host) in the page. In a browser (the dev host):
-// records in localStorage and the contents of work files in IndexedDB, both kept
-// in the window's own profile on disk; without IndexedDB (a private window)
-// contents stay in memory. In the desktop app: the main process's files in the
-// app's data folder (desktop/storage.ts).
+// records and the contents of work files in IndexedDB, kept in the window's own
+// profile on disk, so a work may be as large as the work limits allow. A record
+// an earlier den-kit kept in localStorage moves to IndexedDB when it is first
+// read. Records written as the page goes away go to a database of their own, so
+// they never wait for a write still on its way. Without IndexedDB (a private
+// window) records stay in localStorage and contents in memory. In the desktop
+// app: the main process's files in the app's data folder (desktop/storage.ts).
 import type { Storage } from '../../src/host/index.ts';
 import type { DesktopAPI } from './api.ts';
 
 const DB = 'den-kit-contents',
   STORE = 'contents';
+/** Records have a database of their own: neither database waits for the other to change its version. */
+const RECORDS_DB = 'den-kit-records',
+  RECORDS = 'records';
+/**
+ * Records written as the page goes away (with the same store), each with when it was asked for: a
+ * write there does not wait behind one still on its way to the records, which the page would not
+ * live to finish. Each write there has an entry of its own, so none takes the place of another,
+ * whichever window wrote it; the newest is read before the records, until a write asked for after
+ * it is kept in the records.
+ */
+const LEAVING_DB = 'den-kit-records-leaving';
+/** A record in LEAVING_DB: its value, when its write was asked for, and by which page. */
+interface Left {
+  value: string;
+  at: number;
+  by: string;
+}
+/** When a write was asked for, and by which page: writes asked for at the same time go in the order of their pages. */
+type Asked = Pick<Left, 'at' | 'by'>;
+const earlier = (a: Asked, b: Asked) => a.at < b.at || (a.at === b.at && a.by < b.by);
+/** A record's entry in LEAVING_DB for one write, and the range of all its entries. */
+const leftKey = (key: string, asked: Asked) => `${key}\u0000${asked.at}\u0000${asked.by}`;
+const leftRange = (key: string) => IDBKeyRange.bound(`${key}\u0000`, `${key}\u0001`, false, true);
 
-function openContents(factory: IDBFactory | null): Promise<IDBDatabase | null> {
+function openDatabase(
+  factory: IDBFactory | null,
+  name: string,
+  store: string,
+): Promise<IDBDatabase | null> {
   if (!factory) return Promise.resolve(null);
   return new Promise(resolve => {
     try {
-      const open = factory.open(DB, 1);
+      const open = factory.open(name, 1);
       open.onupgradeneeded = () => {
-        open.result.createObjectStore(STORE);
+        open.result.createObjectStore(store);
       };
-      open.onsuccess = () => resolve(open.result);
+      open.onsuccess = () => {
+        // A page that deletes or upgrades the database does not wait for this one to close.
+        open.result.onversionchange = () => open.result.close();
+        resolve(open.result);
+      };
       open.onerror = () => resolve(null);
       open.onblocked = () => resolve(null);
     } catch {
@@ -26,11 +60,212 @@ function openContents(factory: IDBFactory | null): Promise<IDBDatabase | null> {
   });
 }
 
+/** Settles when the transaction is kept, or fails when it is not (a full disk aborts it). */
+function kept(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const failed = () =>
+      reject(tx.error instanceof Error ? tx.error : new Error('den-kit could not keep this.'));
+    tx.oncomplete = () => resolve();
+    tx.onerror = failed;
+    tx.onabort = failed;
+  });
+}
+
+/**
+ * Records in IndexedDB. A write is committed at once rather than when the page's task ends, so a
+ * record saved as the page goes away (pagehide, a reload) is kept. Once the page goes away, the
+ * writes on their way are no longer waited for, so that what is saved after them is written at
+ * once, and what is written then goes to `leaving` (LEAVING_DB). A record found only in
+ * localStorage moves here when it is read, in the transaction that reads it, so a write that
+ * comes later always wins.
+ */
+function idbRecords(
+  db: IDBDatabase,
+  leaving: IDBDatabase | null,
+  store: globalThis.Storage,
+  page: EventTarget | null,
+): Pick<Storage, 'read' | 'write' | 'remove' | 'keys'> {
+  const forget = (key: string) => {
+    try {
+      store.removeItem(key);
+    } catch {
+      /* the copy in localStorage is older than the one here, which is read first */
+    }
+  };
+  const records = (mode: IDBTransactionMode, where = db) => {
+    const tx = where.transaction(RECORDS, mode);
+    return { tx, records: tx.objectStore(RECORDS) };
+  };
+  let gone = false;
+  /** Lets go of each write on its way: committed, it is the browser's to finish. */
+  const waiting = new Set<() => void>();
+  page?.addEventListener('pagehide', () => {
+    gone = true;
+    for (const letGo of waiting) letGo();
+    waiting.clear();
+  });
+  page?.addEventListener('pageshow', event => {
+    if ((event as PageTransitionEvent).persisted) gone = false;
+  });
+  /** True once `tx` is kept; false when the page went away first. */
+  const keptHere = async (tx: IDBTransaction): Promise<boolean> => {
+    const done = kept(tx);
+    if (gone) {
+      void done.catch(() => undefined);
+      return false;
+    }
+    let letGo = () => {};
+    const away = new Promise<boolean>(resolve => (letGo = () => resolve(false)));
+    waiting.add(letGo);
+    try {
+      return await Promise.race([done.then(() => true), away]);
+    } finally {
+      waiting.delete(letGo);
+    }
+  };
+  /** The last write or removal asked for, by key: an older write let go does not undo it in `leaving`. */
+  const last = new Map<string, number>();
+  let asked = 0;
+  /** This page among the windows that write records (`Asked`). */
+  const by = Math.random().toString(36).slice(2);
+  let stamped = 0;
+  /** When a write is asked for: after this page's writes before it, and as the clock says among other pages'. */
+  const stamp = (): Asked => ({ at: (stamped = Math.max(Date.now(), stamped + 1)), by });
+  /** Keeps `left` in `leaving` as an entry of its own (committed at once). */
+  const leave = (key: string, left: Left): IDBTransaction => {
+    const { tx, records: s } = records('readwrite', leaving!);
+    s.put(left, leftKey(key, left));
+    tx.commit?.();
+    return tx;
+  };
+  /** Takes out of `leaving` the entries of `key` asked for before `since`; those asked for later stay. */
+  const outdate = (key: string, since: Asked): IDBTransaction => {
+    const { tx, records: s } = records('readwrite', leaving!);
+    const lefts = s.getAll(leftRange(key));
+    const keys = s.getAllKeys(leftRange(key));
+    keys.onsuccess = () => {
+      (lefts.result as Left[]).forEach((left, i) => {
+        if (earlier(left, since)) s.delete(keys.result[i]!);
+      });
+      tx.commit?.();
+    };
+    return tx;
+  };
+  /** The newest record written as a page went away, or null. */
+  const left = async (key: string): Promise<string | null> => {
+    if (!leaving) return null;
+    const { tx, records: s } = records('readonly', leaving);
+    const lefts = s.getAll(leftRange(key));
+    await kept(tx);
+    let newest: Left | undefined;
+    for (const found of lefts.result as Left[])
+      if (!newest || earlier(newest, found)) newest = found;
+    return typeof newest?.value === 'string' ? newest.value : null;
+  };
+  return {
+    async read(key) {
+      // Both transactions start now: a write made after this read comes after it in the records too.
+      const newer = left(key);
+      const { tx, records: s } = records('readwrite');
+      const done = kept(tx);
+      let value: string | null = null;
+      const get = s.get(key);
+      get.onsuccess = () => {
+        if (typeof get.result === 'string') value = get.result;
+        else {
+          value = store.getItem(key);
+          if (value !== null) s.put(value, key);
+        }
+      };
+      await done;
+      forget(key);
+      return (await newer) ?? value;
+    },
+    async write(key, value) {
+      const turn = ++asked;
+      const when = stamp();
+      last.set(key, turn);
+      // Once the page went away, in `leaving`, where no write is on its way to wait for.
+      if (gone && leaving) {
+        leave(key, { value, ...when });
+        return;
+      }
+      const { tx, records: s } = records('readwrite');
+      s.put(value, key);
+      tx.commit?.();
+      if (!(await keptHere(tx))) {
+        // The page went away first: kept in `leaving` too, so that no older record there is read instead,
+        // unless the key was written or removed since.
+        if (leaving && last.get(key) === turn) leave(key, { value, ...when });
+        return;
+      }
+      forget(key);
+      // Newer than a record written as a page went away before it was asked for (this one, back from the
+      // back/forward cache, or another), but not than one another page wrote there since.
+      if (leaving) await keptHere(outdate(key, when));
+    },
+    async remove(key) {
+      last.set(key, ++asked);
+      // From both at once: the page may go away before either is kept.
+      const done = [db, leaving].flatMap(where => {
+        if (!where) return [];
+        const { tx, records: s } = records('readwrite', where);
+        s.delete(where === db ? key : leftRange(key));
+        tx.commit?.();
+        return [keptHere(tx)];
+      });
+      if ((await Promise.all(done)).every(Boolean)) forget(key);
+    },
+    async keys(prefix) {
+      const found = new Set<string>();
+      const lists = (leaving ? [db, leaving] : [db]).map(where => {
+        const { tx, records: s } = records('readonly', where);
+        const all = s.getAllKeys();
+        // An entry in `leaving` is a record's key, then the time its write was asked for.
+        return kept(tx).then(() =>
+          all.result.map(key =>
+            where === leaving && typeof key === 'string' ? key.split('\u0000')[0] : key,
+          ),
+        );
+      });
+      for (const list of await Promise.all(lists))
+        for (const key of list)
+          if (typeof key === 'string' && key.startsWith(prefix)) found.add(key);
+      // Records not moved yet.
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i);
+        if (key?.startsWith(prefix)) found.add(key);
+      }
+      return [...found];
+    },
+  };
+}
+
+/** Records in localStorage, where IndexedDB cannot be opened. */
+function localRecords(
+  store: globalThis.Storage,
+): Pick<Storage, 'read' | 'write' | 'remove' | 'keys'> {
+  return {
+    read: async key => store.getItem(key),
+    write: async (key, value) => store.setItem(key, value),
+    remove: async key => store.removeItem(key),
+    keys: async prefix =>
+      Array.from({ length: store.length }, (_, i) => store.key(i)).filter(
+        (key): key is string => key !== null && key.startsWith(prefix),
+      ),
+  };
+}
+
 export function browserStorage(
   store: globalThis.Storage = localStorage,
   factory: IDBFactory | null = globalThis.indexedDB ?? null,
+  page: EventTarget | null = typeof window === 'undefined' ? null : window,
 ): Storage {
-  const db = openContents(factory);
+  const db = openDatabase(factory, DB, STORE);
+  const records = Promise.all([
+    openDatabase(factory, RECORDS_DB, RECORDS),
+    openDatabase(factory, LEAVING_DB, RECORDS),
+  ]).then(([d, leaving]) => (d ? idbRecords(d, leaving, store, page) : localRecords(store)));
   const memory = new Map<string, Uint8Array>();
   const run = async <T>(
     mode: IDBTransactionMode,
@@ -49,13 +284,10 @@ export function browserStorage(
     });
   };
   return {
-    read: async key => store.getItem(key),
-    write: async (key, value) => store.setItem(key, value),
-    remove: async key => store.removeItem(key),
-    keys: async prefix =>
-      Array.from({ length: store.length }, (_, i) => store.key(i)).filter(
-        (key): key is string => key !== null && key.startsWith(prefix),
-      ),
+    read: async key => (await records).read(key),
+    write: async (key, value) => (await records).write(key, value),
+    remove: async key => (await records).remove(key),
+    keys: async prefix => (await records).keys(prefix),
     async readContent(hash) {
       const known = memory.get(hash);
       if (known) return known;
