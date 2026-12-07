@@ -164,10 +164,13 @@ function database(full: () => boolean = () => false) {
   };
   /** What a database holds now, outside any transaction. */
   const peek = (name: string, key: string) => stores.get(name)?.get(key);
-  return { factory, stats, hold, peek };
+  /** The value of the record written as a page went away, outside any transaction. */
+  const left = (key: string) => (peek(LEAVING_DB, key) as { value?: unknown } | undefined)?.value;
+  return { factory, stats, hold, peek, left };
 }
 
 const WORK = 'den-kit:editor:work';
+const PARTS = 'den-kit:editor:my-parts';
 const RECORDS_DB = 'den-kit-records';
 const LEAVING_DB = 'den-kit-records-leaving';
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -258,7 +261,7 @@ describe("the development host's storage", () => {
   });
 
   it('keeps what is saved as the page goes away, though the write before it is still on its way', async () => {
-    const { factory, hold, peek } = database();
+    const { factory, hold, peek, left } = database();
     const page = new EventTarget();
     const records = await hostRecords(browserStorage(local(), factory, page), 'den-kit:');
     records.setItem(WORK, 'first');
@@ -273,7 +276,7 @@ describe("the development host's storage", () => {
     // and kept where no write is on its way.
     await records.flush();
     await settle();
-    expect(peek(LEAVING_DB, WORK)).toBe('last');
+    expect(left(WORK)).toBe('last');
     expect(peek(RECORDS_DB, WORK)).toBe('first');
     // The large write ends after the page went away: the next page reads what was saved last.
     letGo();
@@ -302,7 +305,7 @@ describe("the development host's storage", () => {
   });
 
   it('a write or removal on its way as the page goes away is not undone by a record written as a page went away before', async () => {
-    const { factory, hold, peek } = database();
+    const { factory, hold, left } = database();
     /** A page that went away after saving `value`: it is kept in the database for that. */
     const wentAway = async (value: string) => {
       const page = new EventTarget();
@@ -329,20 +332,20 @@ describe("the development host's storage", () => {
     };
     await wentAway('older');
     let letGo = await goesAway(storage => storage.write(WORK, 'newer'));
-    expect(peek(LEAVING_DB, WORK)).toBe('newer');
+    expect(left(WORK)).toBe('newer');
     letGo();
     await settle();
     expect(await browserStorage(local(), factory).read(WORK)).toBe('newer');
     await wentAway('older');
     letGo = await goesAway(storage => storage.remove(WORK));
-    expect(peek(LEAVING_DB, WORK)).toBeUndefined();
+    expect(left(WORK)).toBeUndefined();
     letGo();
     await settle();
     expect(await browserStorage(local(), factory).read(WORK)).toBeNull();
   });
 
   it('a write let go as the page goes away does not bring back a removal asked for after it', async () => {
-    const { factory, hold, peek } = database();
+    const { factory, hold, left } = database();
     const page = new EventTarget();
     const storage = browserStorage(local(), factory, page);
     await storage.write(WORK, 'before');
@@ -353,9 +356,58 @@ describe("the development host's storage", () => {
     page.dispatchEvent(new Event('pagehide'));
     await Promise.all([written, removed]);
     await settle();
-    expect(peek(LEAVING_DB, WORK)).toBeUndefined();
+    expect(left(WORK)).toBeUndefined();
     letGo();
     await settle();
     expect(await browserStorage(local(), factory).read(WORK)).toBeNull();
+  });
+
+  it('what a window saves as it goes away stays when an older write of another window ends', async () => {
+    const { factory, hold, left } = database();
+    const a = browserStorage(local(), factory, new EventTarget());
+    const page = new EventTarget();
+    const b = await hostRecords(browserStorage(local(), factory, page), 'den-kit:');
+    // Window A saves My parts; the write takes its time.
+    const letGo = hold(RECORDS_DB);
+    const older = a.write(PARTS, 'older');
+    await settle();
+    // Window B saves its work and then newer My parts, and goes away while they wait behind A's write.
+    b.setItem(WORK, 'work');
+    b.setItem(PARTS, 'newer');
+    await settle();
+    page.dispatchEvent(new Event('pagehide'));
+    await b.flush();
+    await settle();
+    expect(left(PARTS)).toBe('newer');
+    letGo();
+    await older;
+    await settle();
+    expect(left(PARTS)).toBe('newer');
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('newer');
+    expect(await browserStorage(local(), factory).read(WORK)).toBe('work');
+  });
+
+  it('a write another window let go as it went away does not hide a newer one', async () => {
+    const { factory, hold, left } = database();
+    const page = new EventTarget();
+    const b = browserStorage(local(), factory, page);
+    const a = browserStorage(local(), factory, new EventTarget());
+    await Promise.all([a.keys('den-kit:'), b.keys('den-kit:')]);
+    // B's write is on its way; A asks for a newer one after it; B goes away.
+    const letGo = hold(RECORDS_DB);
+    const older = b.write(PARTS, 'older');
+    await settle();
+    const newer = a.write(PARTS, 'newer');
+    await settle();
+    page.dispatchEvent(new Event('pagehide'));
+    await older;
+    await settle();
+    expect(left(PARTS)).toBe('older');
+    // Both end in the order they were asked for: A's newer write takes the place of B's.
+    letGo();
+    await newer;
+    await settle();
+    expect(left(PARTS)).toBeUndefined();
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('newer');
   });
 });

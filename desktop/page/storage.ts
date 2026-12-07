@@ -15,11 +15,17 @@ const DB = 'den-kit-contents',
 const RECORDS_DB = 'den-kit-records',
   RECORDS = 'records';
 /**
- * Records written as the page goes away (with the same store): a write there does not wait behind
- * one still on its way to the records, which the page would not live to finish. One here is read
- * before the records, until a record written there later takes its place.
+ * Records written as the page goes away (with the same store), each with when it was asked for: a
+ * write there does not wait behind one still on its way to the records, which the page would not
+ * live to finish. One here is read before the records, until a write asked for after it is kept
+ * in the records.
  */
 const LEAVING_DB = 'den-kit-records-leaving';
+/** A record in LEAVING_DB: its value, and when its write was asked for. */
+interface Left {
+  value: string;
+  at: number;
+}
 
 function openDatabase(
   factory: IDBFactory | null,
@@ -112,11 +118,25 @@ function idbRecords(
   /** The last write or removal asked for, by key: an older write let go does not undo it in `leaving`. */
   const last = new Map<string, number>();
   let asked = 0;
-  /** Changes `key` in `leaving` (committed at once). */
-  const leave = (key: string, edit: (s: IDBObjectStore) => void): IDBTransaction => {
+  let stamped = 0;
+  /** When a write is asked for: after this page's writes before it, and as the clock says among other pages'. */
+  const stamp = () => (stamped = Math.max(Date.now(), stamped + 1));
+  /** Keeps `left` in `leaving` (committed at once). */
+  const leave = (key: string, left: Left): IDBTransaction => {
     const { tx, records: s } = records('readwrite', leaving!);
-    edit(s);
+    s.put(left, key);
     tx.commit?.();
+    return tx;
+  };
+  /** Takes `key` out of `leaving` when what is there was asked for before `since`; one asked for later stays. */
+  const outdate = (key: string, since: number): IDBTransaction => {
+    const { tx, records: s } = records('readwrite', leaving!);
+    const get = s.get(key);
+    get.onsuccess = () => {
+      const left = get.result as Left | undefined;
+      if (left && left.at < since) s.delete(key);
+      tx.commit?.();
+    };
     return tx;
   };
   /** A record written as the page went away, or null. */
@@ -125,7 +145,8 @@ function idbRecords(
     const { tx, records: s } = records('readonly', leaving);
     const get = s.get(key);
     await kept(tx);
-    return typeof get.result === 'string' ? get.result : null;
+    const found = get.result as Left | undefined;
+    return typeof found?.value === 'string' ? found.value : null;
   };
   return {
     async read(key) {
@@ -148,22 +169,26 @@ function idbRecords(
     },
     async write(key, value) {
       const turn = ++asked;
+      const when = stamp();
       last.set(key, turn);
       // Once the page went away, in `leaving`, where no write is on its way to wait for.
-      const away = gone ? leaving : null;
-      const { tx, records: s } = records('readwrite', away ?? db);
+      if (gone && leaving) {
+        leave(key, { value, at: when });
+        return;
+      }
+      const { tx, records: s } = records('readwrite');
       s.put(value, key);
       tx.commit?.();
-      if (away) return;
       if (!(await keptHere(tx))) {
         // The page went away first: kept in `leaving` too, so that no older record there is read instead,
         // unless the key was written or removed since.
-        if (leaving && last.get(key) === turn) leave(key, l => l.put(value, key));
+        if (leaving && last.get(key) === turn) leave(key, { value, at: when });
         return;
       }
       forget(key);
-      // Newer than a record written as a page went away (this one, back from the back/forward cache, or another).
-      if (leaving) await keptHere(leave(key, l => l.delete(key)));
+      // Newer than a record written as a page went away before it was asked for (this one, back from the
+      // back/forward cache, or another), but not than one another page wrote there since.
+      if (leaving) await keptHere(outdate(key, when));
     },
     async remove(key) {
       last.set(key, ++asked);
