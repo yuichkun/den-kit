@@ -217,7 +217,7 @@ const banner = computed(() => {
 });
 
 // ⌘Z / ⇧⌘Z are the only undo controls, so they must work after touching a
-// slider, checkbox or menu; only text fields keep their own native undo.
+// slider, checkbox or menu; only text fields keep their own native undo (the AI prompt only while it has text).
 // Letter keys go by their physical key (e.code), so ⌥ and keyboard layouts do not matter.
 const TEXT_FIELD =
   'textarea, [contenteditable], input:not([type]), input[type=text], input[type=number], input[type=search]';
@@ -271,7 +271,16 @@ function keys(e: KeyboardEvent) {
     openNew();
     return;
   }
-  if (field && !settled) return; // the prompt keeps its own undo
+  // The prompt keeps its own undo while something is typed; empty (as right after sending), it has nothing
+  // to take back, so ⌘Z takes back the work (but not while drawing: there ⌘Z is for the marks).
+  const emptyPrompt =
+    field instanceof HTMLTextAreaElement &&
+    field.matches('[data-testid=ai-input]') &&
+    !field.value &&
+    !session.inking.value &&
+    mod &&
+    (e.code === 'KeyZ' || e.code === 'KeyY');
+  if (field && !settled && !emptyPrompt) return;
   if (mod && e.code === 'KeyZ') {
     e.preventDefault();
     if (e.shiftKey) session.redo();

@@ -58,7 +58,7 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 | `⌥⌘E`                             | Switch between Patch and Plugin.              |
 | `⌘E`                              | Switch the Plugin view between Play and Edit. |
 | `⇧⌘F`                             | Toggle the full-screen Plugin view.           |
-| `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo.                                  |
+| `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo, also in the empty AI input.      |
 | `⌥⌘N`                             | Open the start screen for a new work.         |
 | `⌥⌘K` in Plugin Edit mode         | Look the plugin over (✓ Check).               |
 | `⌘A`                              | Select all.                                   |

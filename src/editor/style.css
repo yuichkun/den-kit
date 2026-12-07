@@ -378,7 +378,7 @@ input[type='range'] {
   font-size: 11px;
   color: var(--text-muted);
   padding: 4px 10px;
-  text-transform: uppercase;
+  text-transform: var(--case-control);
   letter-spacing: 0.06em;
 }
 .patch-menu .menu-note {

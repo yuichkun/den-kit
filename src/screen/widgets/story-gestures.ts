@@ -20,6 +20,8 @@ export function pointer(
       clientY: box.top + at[1],
       pointerId: 1,
       button: 0,
+      // The main button is held from the press until the release.
+      buttons: type === 'pointerup' ? 0 : 1,
       bubbles: true,
       composed: true,
     }),
