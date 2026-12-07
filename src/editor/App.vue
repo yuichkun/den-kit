@@ -21,6 +21,7 @@ import StartScreen from './StartScreen.vue';
 import PluginInspector from './plugin/PluginInspector.vue';
 import CanvasEditor from './plugin/CanvasEditor.vue';
 import Settings from './Settings.vue';
+import { composing } from './keys.ts';
 
 const props = defineProps<{
   session: KitSession;
@@ -206,6 +207,7 @@ function keys(e: KeyboardEvent) {
   if (
     field instanceof HTMLInputElement &&
     e.key === 'Escape' &&
+    !composing(e) &&
     field.closest('[data-testid=plugin-inspector], [data-testid=inspector]')
   ) {
     e.preventDefault();
@@ -334,6 +336,14 @@ onBeforeUnmount(() => {
 function rename() {
   session.commit([{ op: 'setName', name: name.value }]);
 }
+// A name typed but not entered yet (Enter or leaving the field enters it) goes into the work when the page goes away.
+function keepTypedName() {
+  if (name.value === session.doc.value.name) return;
+  rename();
+  session.saveNow();
+}
+onMounted(() => window.addEventListener('pagehide', keepTypedName));
+onBeforeUnmount(() => window.removeEventListener('pagehide', keepTypedName));
 function openNew() {
   menu.value = false;
   newAsked.value = true;
@@ -535,7 +545,7 @@ async function importPatch(e: Event) {
             </div>
             <button
               v-if="focusMode"
-              class="leave-focus"
+              class="primary leave-focus"
               data-testid="leave-focus"
               @click="setFocus(false)"
             >

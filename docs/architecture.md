@@ -147,10 +147,11 @@ the sound to `screen`.
   from a URL or a command in the workspace makes it. A command may also replace an asset's
   contents or remove it, but not change an asset the sound reads: the sound changes only on
   the patch. An asset records where it came from and its license.
-- The plugin screen refers to assets by path. A code part gets their URLs from the kit,
-  served from the code part's own origin so that ordinary loaders work, and can also import
-  them when it is built. den blocks take audio assets through asset parameters. A codebox reads
-  them through the asset API: audio as channels of samples, anything else as bytes.
+- The plugin screen refers to assets by path. A code part gets the URL of any file under
+  `assets/`, text files included, from the kit, on the code part's own origin so that
+  ordinary loaders work, and can also import them when it is built. den blocks take audio
+  assets through asset parameters. A codebox reads them through the asset API: audio as
+  channels of samples, anything else as bytes.
 - Assets are loaded fully into memory, up to a size limit.
 
 ## Code in a work
@@ -175,6 +176,11 @@ the sound to `screen`.
   without fetch, sockets or storage (what still gets through is in
   [usage.md](usage.md#known-limitations)), reads the parameters and the sound, and moves
   controls the way a hand would, each move an operation while editing.
+- The look's CSS is in the document and applies in den-kit's own page, so its text never
+  reaches the page: `src/work/css.ts` reads it as CSS and writes a rule that applies only
+  inside the plugin screen and loads only the work's assets, and the plugin's window
+  contains whatever that rule paints. Every den-kit page also loads pictures and fonts only
+  from its own origin and from memory.
 - A work can list the origins its code parts need, each with a reason, and the AI can add to
   the list. The person allows them for that work, and the host keeps that permission, never
   the work, so a work never arrives with network access already allowed.

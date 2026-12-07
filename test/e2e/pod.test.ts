@@ -7,8 +7,10 @@
 // protocol are the real ones.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Frame, Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
@@ -618,6 +620,129 @@ export default part({ mount(root, kit) {
         k.undo();
       });
       assert.deepEqual(await kit(page, k => k.doc.value.files), {});
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it(
+    "the guide's code part example type-checks, keeps its canvas at the box's size × devicePixelRatio when only the height changes, and draws in its Colour",
+    { timeout: 120000 },
+    async () => {
+      // The example the AI copies, as the guide shows it.
+      const guide = readFileSync(join(kitRoot, 'pod-template/AGENTS.md'), 'utf8');
+      const example = /```ts\n([\s\S]*?)```/.exec(guide)?.[1];
+      assert.ok(example, 'the guide shows a ts example');
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      const created = await page.evaluate(example => {
+        const k = (window as any).__kit;
+        const files = Object.fromEntries(
+          [...k.pod.wanted()].filter(
+            ([p]) => !p.startsWith('src/kit/behaviors/') && p !== 'src/kit/controls.ts',
+          ),
+        );
+        const result = k.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'kcut',
+              type: 'ui.knob',
+              config: { min: 20, max: 20000, scale: 'log' },
+              values: { value: 1000 },
+            },
+          },
+          { op: 'setProjectFiles', files: { ...files, 'src/parts/example.ts': example } },
+          // The guide's placement: 300 wide, which is also a new canvas's own width.
+          {
+            op: 'addElement',
+            element: {
+              id: 'example1',
+              kind: 'code',
+              part: 'example',
+              rect: { x: 0, y: 0, w: 300, h: 200 },
+              props: {},
+            },
+          },
+        ]);
+        return { ok: result.ok, error: result.error?.message };
+      }, example);
+      assert.equal(created.ok, true, JSON.stringify(created.error));
+      const check = await kit(page, k => k.pod.bash('npm run check', { who: 'ai' }));
+      assert.equal(check.exitCode, 0, check.output);
+      await page.click('[data-testid=view-plugin]');
+      await partReady(page, 'example1', 60000);
+      const f = await partFrame(page, 'example');
+      /** The canvas's pixels once they are the box's size × devicePixelRatio (or after 5 s), and those. */
+      const pixels = async (w: number, h: number) => {
+        const want = await f.evaluate(
+          ([w, h]) => `${Math.round(w * devicePixelRatio)}×${Math.round(h * devicePixelRatio)}`,
+          [w, h],
+        );
+        const got = () =>
+          f.evaluate(() => {
+            const c = document.querySelector('canvas')!;
+            return `${c.width}×${c.height}`;
+          });
+        for (let i = 0; i < 50 && (await got()) !== want; i++) await page.waitForTimeout(100);
+        return { got: await got(), want };
+      };
+      const placed = await pixels(300, 200);
+      assert.equal(
+        await kit(
+          page,
+          k =>
+            k.commit([
+              {
+                op: 'updateElement',
+                id: 'example1',
+                set: { rect: { x: 0, y: 0, w: 300, h: 300 } },
+              },
+            ]).ok,
+        ),
+        true,
+      );
+      const taller = await pixels(300, 300);
+      assert.deepEqual([placed.got, taller.got], [placed.want, taller.want]);
+      // The arc takes the part's Colour: a look token or any CSS colour.
+      for (const [color, css] of [
+        ['fg', 'var(--dk-fg)'],
+        ['#ff0000', '#ff0000'],
+      ]) {
+        const set = await page.evaluate(
+          color =>
+            (window as any).__kit.commit([
+              { op: 'updateElement', id: 'example1', set: { props: { color } } },
+            ]).ok,
+          color,
+        );
+        assert.equal(set, true);
+        // Some of the canvas's pixels are that colour, as the part's page resolves it.
+        const drawn = await f
+          .waitForFunction(
+            css => {
+              const probe = document.body.appendChild(document.createElement('i'));
+              probe.style.color = css;
+              const one = document.createElement('canvas').getContext('2d')!;
+              one.fillStyle = getComputedStyle(probe).color;
+              probe.remove();
+              one.fillRect(0, 0, 1, 1);
+              const want = one.getImageData(0, 0, 1, 1).data;
+              const c = document.querySelector('canvas')!;
+              const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+              for (let i = 0; i < d.length; i += 4)
+                if ([0, 1, 2, 3].every(j => d[i + j] === want[j])) return true;
+              return false;
+            },
+            css,
+            { timeout: 5000 },
+          )
+          .then(
+            () => true,
+            () => false,
+          );
+        assert.ok(drawn, `the arc is drawn in ${color}`);
+      }
       assert.deepEqual(errors, []);
       await page.close();
     },

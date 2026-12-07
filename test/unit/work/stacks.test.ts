@@ -476,6 +476,60 @@ describe('expanding copies', () => {
     expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
     expect(g.source).toMatch(/\.and\(/);
   });
+  it('through a part, a gate from copies into Voice Mix done is still on when all of them are', () => {
+    // env1 ×3 shapes one oscillator per voice; its done frees the voice, and also opens env2.
+    const doc = apply(
+      emptyDocument('gates'),
+      { op: 'addNode', node: { id: 'voice1', type: 'kit.voiceIn' } },
+      { op: 'addNode', node: { id: 'env1', type: 'den.envelope', count: 3 } },
+      { op: 'addNode', node: { id: 'env2', type: 'den.envelope' } },
+      { op: 'addNode', node: { id: 'osc1', type: 'den.oscillator' } },
+      { op: 'addNode', node: { id: 'vca1', type: 'kit.mul' } },
+      { op: 'addNode', node: { id: 'mix1', type: 'kit.voiceMix' } },
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      {
+        op: 'connect',
+        from: { node: 'voice1', port: 'pitch' },
+        to: { node: 'osc1', port: 'frequency' },
+      },
+      { op: 'connect', from: { node: 'osc1', port: 'out' }, to: { node: 'vca1', port: 'a' } },
+      { op: 'connect', from: { node: 'env1', port: 'level' }, to: { node: 'vca1', port: 'b' } },
+      { op: 'connect', from: { node: 'vca1', port: 'out' }, to: { node: 'mix1', port: 'in' } },
+      { op: 'connect', from: { node: 'env1', port: 'done' }, to: { node: 'mix1', port: 'done' } },
+      { op: 'connect', from: { node: 'env1', port: 'done' }, to: { node: 'env2', port: 'gate' } },
+      { op: 'connect', from: { node: 'mix1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+    ).doc;
+    /** How each gate from copies is combined, by the input it goes to. */
+    const gates = (d: PatchDocument) => {
+      const flat = flatten(d, catalog).doc;
+      return Object.values(flat.edges)
+        .filter(e => flat.nodes[e.from.node]?.type === 'kit.stackGate')
+        .map(
+          e =>
+            `${e.to.node.split('_').at(-1)}.${e.to.port} ${flat.nodes[e.from.node]!.config.mode}`,
+        )
+        .sort();
+    };
+    expect(gates(doc)).toEqual(['env2.gate any', 'mix1.done all']);
+    // The envelope in a part: its done leaves through the part's output.
+    expect(gates(apply(doc, { op: 'makePart', ids: ['env1'], name: 'Env' }).doc)).toEqual([
+      'env2.gate any',
+      'mix1.done all',
+    ]);
+    // Voice Mix in a part: the done comes in through the part's input.
+    expect(gates(apply(doc, { op: 'makePart', ids: ['mix1'], name: 'Mix' }).doc)).toEqual([
+      'env2.gate any',
+      'mix1.done all',
+    ]);
+    // Both: out of one part and into another.
+    const both = apply(
+      doc,
+      { op: 'makePart', ids: ['env1'], name: 'Env' },
+      { op: 'makePart', ids: ['mix1'], name: 'Mix' },
+    ).doc;
+    expect(gates(both)).toEqual(['env2.gate any', 'mix1.done all']);
+    expect(generate(both, catalog).issues.filter(i => i.severity === 'error')).toEqual([]);
+  });
   it('Splay takes every copy of a thick cable (a thin one sits in the middle)', () => {
     const doc = apply(
       rain(5),
