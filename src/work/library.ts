@@ -84,27 +84,44 @@ export function entryIdFor(library: Library, name: string): string {
 }
 
 /**
- * The My part a part of a patch came from, or undefined when `from` names none here. An entry with
- * that id (or brought in from a file under that id) is the one only when its contents fit: the
- * version the part records is what the part was then (`from.hash`) or is now (`hash`). A version no
- * longer kept, or a record without a hash, cannot be checked and is taken as fitting.
+ * The My part a part of a patch came from and its version there, or undefined when `from` names
+ * none here. An entry with that id (or brought in from a file under that id) is the one only when
+ * its contents fit: the version the part records is what the part was then (`from.hash`) or is now
+ * (`hash`), or another version is, as a file merged here may bring versions under other numbers
+ * (mergeLibrary). A version no longer kept, or a record without a hash, cannot be checked and is
+ * taken as fitting.
  */
 export function sourceEntry(
   library: Library,
   from: PartDef['from'],
   hash: string,
-): MyPart | undefined {
+): { entry: MyPart; version: number } | undefined {
   if (!from) return undefined;
-  const fits = (entry: MyPart, strict: boolean) => {
+  const placedFrom = (entry: MyPart, strict: boolean): number | undefined => {
     const placed = versionOf(entry, from.version);
-    if (!placed) return !strict && from.version < entry.versions[0]!.version;
-    if (from.hash === undefined && !strict) return true;
-    const was = bundleHash(placed.bundle);
-    return was === from.hash || was === hash;
+    if (placed) {
+      if (from.hash === undefined && !strict) return from.version;
+      const was = bundleHash(placed.bundle);
+      if (was === from.hash || was === hash) return from.version;
+    }
+    const holding = (contents: string | undefined) =>
+      contents === undefined
+        ? undefined
+        : entry.versions.find(v => bundleHash(v.bundle) === contents);
+    const renumbered = holding(from.hash) ?? holding(hash);
+    if (renumbered) return renumbered.version;
+    return !placed && !strict && from.version < entry.versions[0]!.version
+      ? from.version
+      : undefined;
   };
   const own = Object.hasOwn(library.parts, from.id) ? library.parts[from.id]! : undefined;
-  if (own && fits(own, false)) return own;
-  return Object.values(library.parts).find(e => e.origin === from.id && fits(e, true));
+  const version = own && placedFrom(own, false);
+  if (own && version !== undefined) return { entry: own, version };
+  for (const entry of Object.values(library.parts)) {
+    const version = entry.origin === from.id ? placedFrom(entry, true) : undefined;
+    if (version !== undefined) return { entry, version };
+  }
+  return undefined;
 }
 
 const byId = <T extends { id: string }>(a: T, b: T) => a.id.localeCompare(b.id);
@@ -239,11 +256,12 @@ export function saveToLibrary(
   if (!def) throw new Error(`No part "${defId}".`);
   const bundle = extractBundle(doc, defId);
   const hash = bundleHash(bundle);
-  const existing = sourceEntry(library, def.from, hash);
-  if (existing) {
+  const source = sourceEntry(library, def.from, hash);
+  if (source) {
+    const existing = source.entry;
     const last = latest(existing);
     if (
-      last.version === def.from!.version &&
+      last.version === source.version &&
       bundleHash(last.bundle) === hash &&
       existing.name === def.name &&
       (existing.doc ?? '') === (def.doc ?? '')
@@ -713,10 +731,11 @@ export function parseLibrary(
 }
 
 /**
- * Add what a file brought. An entry is the same My part as one here when the ids match (or the one
- * here came from a file under that id) and they share a version's contents: its other versions go
- * after the ones here (the same content is not added twice). Any other entry is a new part; one
- * whose id is another part's here gets a fresh id and keeps the file's as its origin.
+ * Add what a file brought. An entry is the same My part as one here when they share a version's
+ * contents and one leads to the other: the same id, or one came from a file under the other's id
+ * (its origin), or both came from the same id. Its other versions go after the ones here (the same
+ * content is not added twice). Any other entry is a new part; one whose id is another part's here
+ * gets a fresh id and keeps the file's as its origin.
  */
 export function mergeLibrary(
   library: Library,
@@ -729,10 +748,12 @@ export function mergeLibrary(
     const theirs = new Set(entry.versions.map(v => bundleHash(v.bundle)));
     const shares = (e: MyPart) => e.versions.some(v => theirs.has(bundleHash(v.bundle)));
     const taken = Object.hasOwn(parts, entry.id) ? parts[entry.id]! : undefined;
+    const ids = entry.origin ? [entry.id, entry.origin] : [entry.id];
     const here =
-      taken && shares(taken)
-        ? taken
-        : Object.values(parts).find(e => e.origin === entry.id && shares(e));
+      ids
+        .map(id => (Object.hasOwn(parts, id) ? parts[id]! : undefined))
+        .find(e => e && shares(e)) ??
+      Object.values(parts).find(e => e.origin !== undefined && ids.includes(e.origin) && shares(e));
     if (!here) {
       if (Object.keys(parts).length >= MAX_LIBRARY_PARTS) break;
       const id = taken ? entryIdFor({ parts }, entry.name) : entry.id;

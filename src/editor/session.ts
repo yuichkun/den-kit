@@ -415,24 +415,25 @@ export class KitSession {
   } {
     const def = this.doc.value.parts[defId];
     const now = def?.from ? extractBundle(this.doc.value, defId) : null;
-    const entry = (now && sourceEntry(this.myParts.value, def!.from, bundleHash(now))) || null;
-    if (!def || !def.from || !entry || !now)
+    const source = now ? sourceEntry(this.myParts.value, def!.from, bundleHash(now)) : undefined;
+    if (!def || !def.from || !source || !now)
       return {
-        entry,
+        entry: null,
         version: def?.from?.version ?? null,
         newer: null,
         changedHere: false,
         diff: null,
       };
-    const placed = versionOf(entry, def.from.version);
+    const { entry, version } = source;
+    const placed = versionOf(entry, version);
     const changedHere = placed
       ? bundleHash(placed.bundle) !== bundleHash(now)
       : def.from.hash !== undefined && def.from.hash !== bundleHash(now);
     const last = latest(entry);
-    const newer = last.version > def.from.version ? last : null;
+    const newer = last.version > version ? last : null;
     return {
       entry,
-      version: def.from.version,
+      version,
       newer,
       changedHere,
       diff: newer ? diffBundles(now, newer.bundle) : null,

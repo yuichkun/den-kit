@@ -295,7 +295,9 @@ describe('faces', () => {
     await other.page.click('.grid-palette .catgrid button:has-text("My parts")');
     await other.page.setInputFiles('[data-testid=my-parts-file]', file);
     await other.page.waitForSelector('[data-testid=toast]:has-text("My parts: added 1")');
-    await other.page.click('.grid-palette .tile[data-type="mine:nebula"]');
+    // A My part's id is made when it is first saved, so it is read rather than taken from the name.
+    const id: string = await kit(other.page, k => Object.keys(k.myParts.value.parts)[0]);
+    await other.page.click(`.grid-palette .tile[data-type="mine:${id}"]`);
     const use: string = await kit(other.page, k => k.selection.value[0]);
     const members: string[] = await other.page.evaluate(
       u => (window as any).__kit.doc.value.ui.groups[`${u}Face`],

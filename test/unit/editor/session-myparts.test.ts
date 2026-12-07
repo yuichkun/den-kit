@@ -126,6 +126,40 @@ describe('My parts in the session', () => {
     expect({ ...other.doc.value, revision: 0 }).toEqual({ ...before, revision: 0 });
     expect(other.updateFromMyParts('nope').ok).toBe(false);
   });
+  it('a version that comes back under another number is still the one the part came from', async () => {
+    // One My part on two machines, then each saves its own v2.
+    const { session: a } = withTone();
+    a.saveToMyParts('tone');
+    const b = makeSession(memoryStorage());
+    b.importMyParts(await a.exportMyParts());
+    b.placeMyPart(mine(b));
+    const def = Object.values(b.doc.value.parts)[0]!;
+    const inner = Object.values(b.doc.value.nodes).find(
+      n => n.inside === def.id && n.type === 'den.oscillator',
+    )!;
+    b.commit([{ op: 'setConfig', node: inner.id, key: 'waveform', value: 'sine' }]);
+    expect(b.saveToMyParts(def.id).message).toMatch(/as v2/);
+    a.commit([
+      { op: 'addNode', node: { id: 'lfo9', type: 'den.lfo', inside: 'tone' } },
+      { op: 'addParam', part: 'tone', node: 'lfo9', port: 'rate', label: 'Rate' },
+    ]);
+    expect(a.saveToMyParts('tone').message).toMatch(/as v2/);
+    // B's v2 comes to A as v3; B's work, opened at A, came from it and is not behind.
+    expect(a.importMyParts(await b.exportMyParts()).ok).toBe(true);
+    expect(a.myParts.value.parts[mine(a)]!.versions.map(v => v.version)).toEqual([1, 2, 3]);
+    a.replace(b.doc.value, 'Theirs', false);
+    expect(a.myPartStatus(def.id)).toMatchObject({
+      entry: { id: mine(a) },
+      version: 3,
+      newer: null,
+      changedHere: false,
+    });
+    expect(a.saveToMyParts(def.id)).toEqual({
+      ok: true,
+      message: '“Tone” is already in My parts (v3).',
+    });
+    expect(Object.keys(a.myParts.value.parts)).toHaveLength(1);
+  });
   it('files carry My parts; a broken file is refused; removing takes one out', async () => {
     const { session } = withTone();
     session.saveToMyParts('tone');

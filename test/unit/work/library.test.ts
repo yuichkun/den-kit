@@ -648,9 +648,9 @@ describe('My parts files', () => {
     const a = save(emptyLibrary(), toned(), 'tone');
     const from = a.doc.parts.tone!.from!;
     const hash = bundleHash(extractBundle(a.doc, 'tone'));
-    expect(sourceEntry(a.library, from, hash)).toBe(a.entry);
+    expect(sourceEntry(a.library, from, hash)).toEqual({ entry: a.entry, version: 1 });
     // Changed here since: still that part.
-    expect(sourceEntry(a.library, from, 'other')).toBe(a.entry);
+    expect(sourceEntry(a.library, from, 'other')).toEqual({ entry: a.entry, version: 1 });
     // Another part under the same id (someone else's, or saved after the first was removed): not that part.
     const sine = apply(toned(), {
       op: 'setConfig',
@@ -671,15 +671,85 @@ describe('My parts files', () => {
     const aside: Library = {
       parts: { ...taken.parts, x1: { ...a.entry, id: 'x1', origin: a.entry.id } },
     };
-    expect(sourceEntry(aside, from, hash)?.id).toBe('x1');
+    expect(sourceEntry(aside, from, hash)?.entry.id).toBe('x1');
     // A record without a hash, or of a version no longer kept, cannot be checked: it stays linked.
-    expect(sourceEntry(taken, { id: from.id, version: 1 }, hash)?.id).toBe(a.entry.id);
+    expect(sourceEntry(taken, { id: from.id, version: 1 }, hash)?.entry.id).toBe(a.entry.id);
     const trimmed: Library = {
       parts: {
         [a.entry.id]: { ...a.entry, versions: [{ ...a.entry.versions[0]!, version: 4 }] },
       },
     };
-    expect(sourceEntry(trimmed, from, hash)?.id).toBe(a.entry.id);
-    expect(sourceEntry(trimmed, { ...from, version: 9 }, hash)).toBeUndefined();
+    expect(sourceEntry(trimmed, { ...from, hash: 'gone' }, 'gone')?.entry.id).toBe(a.entry.id);
+    // A version newer than any here was never let go of: linked only by its contents, which a file
+    // may have brought under another number.
+    expect(sourceEntry(trimmed, { ...from, version: 9, hash: 'gone' }, 'gone')).toBeUndefined();
+    expect(sourceEntry(trimmed, { ...from, version: 9 }, hash)).toEqual({
+      entry: trimmed.parts[a.entry.id],
+      version: 4,
+    });
+  });
+  it('a version a file brought under another number is found by its contents', () => {
+    // Two copies of the same My part went apart: v2 is B here and C there.
+    const a = save(emptyLibrary(), toned(), 'tone', 1);
+    const step = (doc: PatchDocument, value: number) =>
+      apply(doc, { op: 'setValue', node: 'filter1', port: 'resonance', value }).doc;
+    const here = save(a.library, step(a.doc, 2), 'tone', 2);
+    const there = save(a.library, step(a.doc, 3), 'tone', 3);
+    const merged = mergeLibrary(here.library, there.library);
+    expect(merged.updated).toEqual([a.entry.id]);
+    const entry = merged.library.parts[a.entry.id]!;
+    expect(entry.versions.map(v => v.version)).toEqual([1, 2, 3]);
+    expect(bundleHash(entry.versions[2]!.bundle)).toBe(there.from.hash);
+    // Their work records C as v2: it is v3 here, as it was placed or changed since.
+    expect(sourceEntry(merged.library, there.from, there.from.hash)).toEqual({ entry, version: 3 });
+    expect(sourceEntry(merged.library, there.from, 'changed')).toEqual({ entry, version: 3 });
+    // Saved here unchanged, it is already in My parts as v3: no new version, no new part.
+    const doc = step(a.doc, 3);
+    doc.parts.tone = { ...doc.parts.tone!, from: there.from };
+    const saved = saveToLibrary(merged.library, doc, 'tone', 4);
+    expect(saved).toMatchObject({ unchanged: true, version: 3, entry: { id: a.entry.id } });
+  });
+  it('a part that went to someone else under a fresh id comes back to the part it came from', () => {
+    // Ids made from the name alone, as older files carry them: two people's "tone" share the id.
+    const named = (doc: PatchDocument, now: number): Library => {
+      const entry = save(emptyLibrary(), doc, 'tone', now).entry;
+      return { parts: { tone: { ...entry, id: 'tone' } } };
+    };
+    const sine = apply(toned(), {
+      op: 'setConfig',
+      node: 'osc1',
+      key: 'waveform',
+      value: 'sine',
+    }).doc;
+    const alice = named(toned(), 1),
+      bob = named(sine, 2);
+    // Alice's tone at Bob's: another part under a fresh id, which remembers where it came from.
+    const atBob = mergeLibrary(bob, alice);
+    const id = atBob.added[0]!;
+    expect(atBob.library.parts[id]).toMatchObject({ origin: 'tone' });
+    // Bob saves a newer version of it and sends his My parts back.
+    const square = apply(toned(), { op: 'setValue', node: 'filter1', port: 'resonance', value: 2 });
+    const sent: Library = {
+      parts: {
+        ...atBob.library.parts,
+        [id]: {
+          ...atBob.library.parts[id]!,
+          versions: [
+            ...atBob.library.parts[id]!.versions,
+            { version: 2, savedAt: 3, bundle: extractBundle(square.doc, 'tone') },
+          ],
+        },
+      },
+    };
+    const back = mergeLibrary(alice, sent);
+    // The newer version goes to Alice's own tone; Bob's own tone is a part of its own.
+    expect(back.updated).toEqual(['tone']);
+    expect(back.library.parts.tone!.versions.map(v => v.version)).toEqual([1, 2]);
+    expect(back.library.parts[id]).toBeUndefined();
+    expect(back.added).toHaveLength(1);
+    const bobs = back.library.parts[back.added[0]!]!;
+    expect(bobs).toMatchObject({ origin: 'tone' });
+    expect(bundleHash(latest(bobs).bundle)).toBe(bundleHash(latest(bob.parts.tone!).bundle));
+    expect(mergeLibrary(back.library, sent)).toMatchObject({ added: [], updated: [] });
   });
 });
