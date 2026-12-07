@@ -177,6 +177,7 @@ describe('building the plugin screen by hand', () => {
     // The list opens in the middle of the plugin, where the mouse usually is.
     await page.mouse.move(menu.x + menu.width / 2, menu.y + menu.height * 0.3);
     const current = () => page.locator('.insert-menu .item.current').getAttribute('data-insert');
+    let restedOnAnother = false;
     for (const c of 'knob') {
       await page.keyboard.type(c);
       await frames(page);
@@ -185,7 +186,20 @@ describe('building the plugin screen by hand', () => {
         await current(),
         `after "${c}" the top row is chosen`,
       );
+      // Only the chosen row is lit, also while another row is under the resting mouse.
+      const rows = await page.evaluate(() => {
+        const all = [...document.querySelectorAll<HTMLElement>('.insert-menu .item')];
+        return {
+          lit: all
+            .filter(row => getComputedStyle(row).backgroundColor !== 'rgba(0, 0, 0, 0)')
+            .map(row => row.dataset.insert),
+          under: all.find(row => row.matches(':hover'))?.dataset.insert ?? null,
+        };
+      });
+      assert.deepEqual(rows.lit, [await current()], `after "${c}" only the chosen row is lit`);
+      restedOnAnother ||= rows.under !== null && rows.under !== (await current());
     }
+    assert.ok(restedOnAnother, 'the mouse rested over a row that was not the chosen one');
     // A name that matches comes before a description that mentions it (the lamp's).
     assert.equal(await current(), 'knob');
     // Moving the mouse over a row chooses it.

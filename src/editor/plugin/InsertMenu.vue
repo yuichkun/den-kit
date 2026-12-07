@@ -154,6 +154,10 @@ input {
 .item.current {
   background: var(--app-field);
 }
+/* Only the chosen row is lit: a row under a resting mouse is not chosen until the mouse moves. */
+.item:hover:not(.current) {
+  background: transparent;
+}
 .title {
   color: var(--text-primary);
   font-size: 14px;
