@@ -168,16 +168,19 @@ watch(
   { deep: false },
 );
 
-// A live clock for requests that are still running.
+// A live clock for requests that are still running. It stands still while none
+// is, so it is set to the time again before a new request reads it.
 const now = ref(performance.now());
 let clock: ReturnType<typeof setInterval> | null = null;
 watch(
   () => turns.value.some(o => o.live || o.status === 'working'),
   live => {
-    if (live && !clock)
+    if (live && !clock) {
+      now.value = performance.now();
       clock = setInterval(() => {
         now.value = performance.now();
       }, 250);
+    }
     if (!live && clock) {
       clearInterval(clock);
       clock = null;
