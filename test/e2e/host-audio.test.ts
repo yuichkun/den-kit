@@ -539,6 +539,12 @@ describe("den-kit's sound inside a host's audio", () => {
     }
     const rotations = await kit(page, k => k.engine.stats.rotations);
     assert.ok(rotations >= 1, `rotations ${rotations}`);
+    // A replaced context plays on until the swap has faded it out.
+    await page.waitForFunction(() =>
+      (window as unknown as K).__hostAudio.contexts
+        .slice(0, -1)
+        .every((c: AudioContext) => c.state === 'closed'),
+    );
     const made = await contexts(page);
     assert.deepEqual(made, {
       states: [...Array.from({ length: rotations }, () => 'closed'), 'running'],
