@@ -154,6 +154,29 @@ describe("a work's conversation", () => {
     llm.dispose();
   });
 
+  it("a request sent at once after a fresh start is undone or redone goes on in that work's conversation", async () => {
+    const storage = new HostStorage();
+    const t = new FakeLlmTransport();
+    const s = session(storage, t);
+    const llm = new LlmController(s, new AiRequests(s), t as unknown as LlmTransport);
+    s.keepConversation('th-1');
+    s.loadStarter('pad');
+    const o = llm.run('a slow pad');
+    t.event(o.id, { kind: 'thread', thread: 'th-2', fresh: false });
+    t.done(o.id);
+    await tick();
+    // Before the storage can answer, the conversation of the work that comes back is there.
+    s.undo();
+    const back = llm.run('darker');
+    expect(t.last('llm.start')).toMatchObject({ thread: 'th-1', text: 'darker' });
+    t.done(back.id);
+    await tick();
+    s.redo();
+    llm.run('slower');
+    expect(t.last('llm.start')).toMatchObject({ thread: 'th-2', text: 'slower' });
+    llm.dispose();
+  });
+
   it('a work file imported over the work talks afresh, and the work before keeps its own; undoing the import goes back to the conversation before it', async () => {
     const storage = new HostStorage();
     const t = new FakeLlmTransport();

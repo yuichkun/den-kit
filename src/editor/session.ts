@@ -249,6 +249,8 @@ export class KitSession {
   private historyListeners = new Set<HistoryListener>();
   /** By the step of a fresh start: the id of the work on its other side (undoing or redoing the step swaps them). */
   private workBack = new Map<string, string>();
+  /** Each work's conversation as this window last knew it: a work opened again (undo, redo) has it at once. */
+  private conversations = new Map<string, string | null>();
   /** By the step that laid the sketch under the plugin: the marks undoing it brings back (redoing rubs them out again). */
   private marksBack = new Map<string, Mark[]>();
   private compileSerial = 0;
@@ -1053,15 +1055,16 @@ export class KitSession {
     return { ...doc, id: other };
   }
   /**
-   * Another work is open: this window holds it now (and lets go of the one before), and its conversation is read.
-   * Should another window hold it already (it opened it once this window let go), this window says so and saves nothing.
+   * Another work is open: this window holds it now (and lets go of the one before), and its conversation is the one this
+   * window knows for it, or is read. Should another window hold it already (it opened it once this window let go), this
+   * window says so and saves nothing.
    */
   private opened(id: string, name: string) {
     void this.lock.claim(id).then(ours => {
       if (!ours && this.doc.value.id === id) this.refused.value = name;
     });
-    this.conversation.value = null;
-    void this.readConversation(id);
+    this.conversation.value = this.conversations.get(id) ?? null;
+    if (!this.conversations.has(id)) void this.readConversation(id);
   }
   /** Undoing (`back`) the step that laid the sketch under the plugin brings its marks back; redoing rubs them out again. */
   private marksAgain(tx: Transaction, back: boolean) {
@@ -1697,11 +1700,15 @@ export class KitSession {
     } catch {
       thread = null;
     }
+    // A conversation this window kept for the work meanwhile is newer than what was read.
+    if (this.conversations.has(work)) return;
+    this.conversations.set(work, thread);
     if (this.doc.value.id === work) this.conversation.value = thread;
   }
   /** Keep which conversation is the open work's (null: none, the next request starts one). */
   keepConversation(thread: string | null) {
     this.conversation.value = thread;
+    this.conversations.set(this.doc.value.id, thread);
     if (this.refused.value || !this.host) return;
     const key = `${CONVERSATION_KEY}${this.doc.value.id}`;
     void (thread ? this.host.storage.write(key, thread) : this.host.storage.remove(key)).catch(
