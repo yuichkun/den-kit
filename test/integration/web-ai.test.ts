@@ -297,6 +297,28 @@ describe('limits', () => {
     s.send({ t: 'llm.stop', id: 'r1' });
   });
 
+  it('stops a request whose page goes away, and counts it until it has stopped', async () => {
+    const { page, fake, access } = await setup({ limits: { turns: 1 } });
+    const s = await page(ANA, 'one');
+    await s.nextOf('welcome');
+    start(s, 'r1', 'slow');
+    await s.nextOf('tool.call');
+    s.ws.close();
+    await s.closed;
+    // Under another tab id, and for another code, the request still counts while it runs.
+    if (fake.client.busy) expect(access.gate.begin('someone', 'x')).toBe('busy');
+    // It ends long before the bridge would give up on the page (30 s).
+    await expect.poll(() => fake.client.busy, { timeout: 5000 }).toBe(false);
+    const again = await page(ANA, 'two');
+    expect((await again.nextOf('welcome')).running).toEqual([]);
+    await expect
+      .poll(async () => {
+        start(again, `r${Math.random()}`, 'explain this');
+        return (await again.nextOf('llm.event')).event.kind;
+      })
+      .not.toBe('done');
+  });
+
   it('counts the tokens Codex reports, refuses the next request at the limit, and keeps the count', async () => {
     const { page, access, path } = await setup({ limits: { tokens: 1000 } });
     const s = await page(ANA);

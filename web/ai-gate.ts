@@ -11,8 +11,7 @@
 // `requests` and `tokens` are for one code, `totalTokens` for all of them, and
 // `turns` is how many requests run at once on the server. The file holds hashes,
 // so reading it gives nobody a code. Tokens are counted as the agent runtime
-// reports them; what a request uses while its page is away is counted when the
-// page returns, and not at all if it never does.
+// reports them.
 import { createHash } from 'node:crypto';
 
 export interface Limits {

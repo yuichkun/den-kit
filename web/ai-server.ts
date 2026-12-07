@@ -13,6 +13,7 @@
 //
 // What the bridge leaves open, because it serves one person, the gate closes:
 // - each code has its own tab ids and conversations, so nobody takes over or reads another's;
+// - a request stops when its page goes away, so none runs unseen and uncounted;
 // - what would act on everyone's AI (restarting Codex, its settings, telemetry) is dropped;
 // - Codex's state reaches the page without the server's details.
 //
@@ -149,8 +150,10 @@ export function webAI(options: WebAIOptions): WebAI {
       clearTimeout(helloTimer);
       if (!c) return;
       connections.delete(c);
-      for (const id of c.running) gate.end(c.person, key(c, id));
-      c.upstream?.close();
+      // Its requests stop, and stay counted until the bridge says they ended.
+      for (const id of c.running) toBridge(c, { t: 'llm.stop', id });
+      if (c.running.size) setTimeout(() => c?.upstream?.close(), 15_000).unref();
+      else c.upstream?.close();
     });
     socket.on('error', error => log(`socket error: ${error.message}`));
     socket.on('message', (data, isBinary) => {
@@ -253,8 +256,12 @@ export function webAI(options: WebAIOptions): WebAI {
       fromBridge(c, message);
     });
     upstream.on('error', error => log(`bridge socket error: ${error.message}`));
-    // The page connects again by itself.
-    upstream.on('close', () => c.socket.close(1012, 'AI restarting'));
+    upstream.on('close', () => {
+      for (const id of c.running) gate.end(c.person, key(c, id));
+      c.running.clear();
+      // The page connects again by itself.
+      c.socket.close(1012, 'AI restarting');
+    });
   }
   const toBridge = (c: Connection, message: ClientMessage) => {
     const text = JSON.stringify(message);
@@ -356,6 +363,7 @@ export function webAI(options: WebAIOptions): WebAI {
           c.running.delete(message.id);
           c.fresh.delete(message.id);
           gate.end(c.person, key(c, message.id));
+          if (!c.running.size && !connections.has(c)) c.upstream?.close();
           if (c.limited.delete(message.id) && event.status !== 'completed')
             event = { ...event, status: 'failed', error: refusal('limit') };
           // The person sees how much of their share is left.
