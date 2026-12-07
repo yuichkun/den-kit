@@ -28,6 +28,19 @@ function records(quota = Infinity): globalThis.Storage {
 }
 
 type Callback = (() => void) | null;
+
+/** A key range as IndexedDB's IDBKeyRange.bound makes one: Node has no IndexedDB. */
+const KeyRange = {
+  bound: (lower: string, upper: string, lowerOpen = false, upperOpen = false) => ({
+    includes: (key: string) =>
+      (lowerOpen ? key > lower : key >= lower) && (upperOpen ? key < upper : key <= upper),
+  }),
+};
+type KeyRange = ReturnType<typeof KeyRange.bound>;
+(globalThis as { IDBKeyRange?: unknown }).IDBKeyRange ??= KeyRange;
+/** Whether `key` is `query`: a key, a range, or nothing (every key). */
+const matches = (key: string, query?: string | KeyRange) =>
+  query === undefined || (typeof query === 'string' ? key === query : query.includes(key));
 interface Request {
   result?: unknown;
   error?: unknown;
@@ -86,9 +99,15 @@ function database(full: () => boolean = () => false) {
               r.onsuccess?.();
               return true;
             }),
-          getAllKeys: () =>
+          getAll: (query?: KeyRange) =>
             request(r => {
-              r.result = [...data.keys()];
+              r.result = [...data].filter(([key]) => matches(key, query)).map(([, value]) => value);
+              r.onsuccess?.();
+              return true;
+            }),
+          getAllKeys: (query?: KeyRange) =>
+            request(r => {
+              r.result = [...data.keys()].filter(key => matches(key, query));
               r.onsuccess?.();
               return true;
             }),
@@ -104,9 +123,9 @@ function database(full: () => boolean = () => false) {
               r.onsuccess?.();
               return true;
             }),
-          delete: (key: string) =>
+          delete: (query: string | KeyRange) =>
             request(r => {
-              data.delete(key);
+              for (const key of data.keys()) if (matches(key, query)) data.delete(key);
               r.onsuccess?.();
               return true;
             }),
@@ -164,8 +183,15 @@ function database(full: () => boolean = () => false) {
   };
   /** What a database holds now, outside any transaction. */
   const peek = (name: string, key: string) => stores.get(name)?.get(key);
-  /** The value of the record written as a page went away, outside any transaction. */
-  const left = (key: string) => (peek(LEAVING_DB, key) as { value?: unknown } | undefined)?.value;
+  /** The value of the newest record written as a page went away, outside any transaction. */
+  const left = (key: string) => {
+    let newest: { value: unknown; at: number } | undefined;
+    for (const [entry, found] of stores.get(LEAVING_DB) ?? []) {
+      const l = found as { value: unknown; at: number };
+      if (entry.startsWith(`${key}\u0000`) && (!newest || l.at > newest.at)) newest = l;
+    }
+    return newest?.value;
+  };
   return { factory, stats, hold, peek, left };
 }
 
@@ -409,5 +435,31 @@ describe("the development host's storage", () => {
     await settle();
     expect(left(PARTS)).toBeUndefined();
     expect(await browserStorage(local(), factory).read(PARTS)).toBe('newer');
+  });
+
+  it('a write one window let go as it went away does not take the place of a newer one another window saved as it went', async () => {
+    const { factory, hold, left } = database();
+    const pageA = new EventTarget();
+    const pageB = new EventTarget();
+    const a = browserStorage(local(), factory, pageA);
+    const b = browserStorage(local(), factory, pageB);
+    await Promise.all([a.keys('den-kit:'), b.keys('den-kit:')]);
+    // A's My parts are on their way when B saves newer ones as it goes away.
+    const letGo = hold(RECORDS_DB);
+    const older = a.write(PARTS, 'older');
+    await settle();
+    pageB.dispatchEvent(new Event('pagehide'));
+    await b.write(PARTS, 'newer');
+    await settle();
+    // A goes away too: its write, let go, is kept beside B's, not in its place.
+    pageA.dispatchEvent(new Event('pagehide'));
+    await older;
+    await settle();
+    expect(left(PARTS)).toBe('newer');
+    // A's write ends after both went away: the next page reads B's My parts.
+    letGo();
+    await settle();
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('newer');
+    expect(await browserStorage(local(), factory).keys('den-kit:')).toEqual([PARTS]);
   });
 });

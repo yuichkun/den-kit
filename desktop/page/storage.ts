@@ -17,8 +17,9 @@ const RECORDS_DB = 'den-kit-records',
 /**
  * Records written as the page goes away (with the same store), each with when it was asked for: a
  * write there does not wait behind one still on its way to the records, which the page would not
- * live to finish. One here is read before the records, until a write asked for after it is kept
- * in the records.
+ * live to finish. Each write there has an entry of its own, so none takes the place of another,
+ * whichever window wrote it; the newest is read before the records, until a write asked for after
+ * it is kept in the records.
  */
 const LEAVING_DB = 'den-kit-records-leaving';
 /** A record in LEAVING_DB: its value, and when its write was asked for. */
@@ -26,6 +27,9 @@ interface Left {
   value: string;
   at: number;
 }
+/** A record's entry in LEAVING_DB for the write asked for at `at`, and the range of all its entries. */
+const leftKey = (key: string, at: number) => `${key}\u0000${at}`;
+const leftRange = (key: string) => IDBKeyRange.bound(`${key}\u0000`, `${key}\u0001`, false, true);
 
 function openDatabase(
   factory: IDBFactory | null,
@@ -121,32 +125,35 @@ function idbRecords(
   let stamped = 0;
   /** When a write is asked for: after this page's writes before it, and as the clock says among other pages'. */
   const stamp = () => (stamped = Math.max(Date.now(), stamped + 1));
-  /** Keeps `left` in `leaving` (committed at once). */
+  /** Keeps `left` in `leaving` as an entry of its own (committed at once). */
   const leave = (key: string, left: Left): IDBTransaction => {
     const { tx, records: s } = records('readwrite', leaving!);
-    s.put(left, key);
+    s.put(left, leftKey(key, left.at));
     tx.commit?.();
     return tx;
   };
-  /** Takes `key` out of `leaving` when what is there was asked for before `since`; one asked for later stays. */
+  /** Takes out of `leaving` the entries of `key` asked for before `since`; those asked for later stay. */
   const outdate = (key: string, since: number): IDBTransaction => {
     const { tx, records: s } = records('readwrite', leaving!);
-    const get = s.get(key);
-    get.onsuccess = () => {
-      const left = get.result as Left | undefined;
-      if (left && left.at < since) s.delete(key);
+    const lefts = s.getAll(leftRange(key));
+    const keys = s.getAllKeys(leftRange(key));
+    keys.onsuccess = () => {
+      (lefts.result as Left[]).forEach((left, i) => {
+        if (left.at < since) s.delete(keys.result[i]!);
+      });
       tx.commit?.();
     };
     return tx;
   };
-  /** A record written as the page went away, or null. */
+  /** The newest record written as a page went away, or null. */
   const left = async (key: string): Promise<string | null> => {
     if (!leaving) return null;
     const { tx, records: s } = records('readonly', leaving);
-    const get = s.get(key);
+    const lefts = s.getAll(leftRange(key));
     await kept(tx);
-    const found = get.result as Left | undefined;
-    return typeof found?.value === 'string' ? found.value : null;
+    let newest: Left | undefined;
+    for (const found of lefts.result as Left[]) if (!newest || found.at > newest.at) newest = found;
+    return typeof newest?.value === 'string' ? newest.value : null;
   };
   return {
     async read(key) {
@@ -196,7 +203,7 @@ function idbRecords(
       const done = [db, leaving].flatMap(where => {
         if (!where) return [];
         const { tx, records: s } = records('readwrite', where);
-        s.delete(key);
+        s.delete(where === db ? key : leftRange(key));
         tx.commit?.();
         return [keptHere(tx)];
       });
@@ -207,7 +214,12 @@ function idbRecords(
       const lists = (leaving ? [db, leaving] : [db]).map(where => {
         const { tx, records: s } = records('readonly', where);
         const all = s.getAllKeys();
-        return kept(tx).then(() => all.result);
+        // An entry in `leaving` is a record's key, then the time its write was asked for.
+        return kept(tx).then(() =>
+          all.result.map(key =>
+            where === leaving && typeof key === 'string' ? key.split('\u0000')[0] : key,
+          ),
+        );
       });
       for (const list of await Promise.all(lists))
         for (const key of list)
