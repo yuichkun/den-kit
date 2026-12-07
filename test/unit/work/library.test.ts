@@ -270,6 +270,20 @@ describe('saving, placing and updating', () => {
     expect(save(emptyLibrary(), toned(), 'tone').entry.id).not.toBe(r.entry.id);
     expect(Object.keys(other.library.parts).sort()).toEqual([r.entry.id, other.entry.id].sort());
   });
+  it('a part that no longer records its My part (an undo took it away) is the My part whose newest version it is, under the same name', () => {
+    const r = save(emptyLibrary(), toned(), 'tone');
+    const unrecorded = toned();
+    const again = saveToLibrary(r.library, unrecorded, 'tone', 2);
+    expect(again.unchanged).toBe(true);
+    expect(again.library).toBe(r.library);
+    expect(again.entry.id).toBe(r.entry.id);
+    expect(again.from).toEqual(r.from);
+    // Under another name, it is another My part.
+    const renamed = apply(unrecorded, { op: 'updatePart', part: 'tone', name: 'Lead' }).doc;
+    const lead = saveToLibrary(r.library, renamed, 'tone');
+    expect(lead.entry.id).toMatch(/^lead[0-9a-z]{8}$/);
+    expect(Object.keys(lead.library.parts).sort()).toEqual([r.entry.id, lead.entry.id].sort());
+  });
   it('placed in another patch, the part comes in whole (ids made free) and sounds; placing it again adds a use', () => {
     const lib = save(emptyLibrary(), nested(), 'tone').library;
     // The other patch already has a part "tone" and nodes "osc1" / "filter1".

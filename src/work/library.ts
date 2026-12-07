@@ -36,6 +36,7 @@ import {
 } from './ui.ts';
 import { assetReads } from './codebox-assets.ts';
 import { membersOf, partIdFor, partInterface, readParamRange } from './parts.ts';
+import { cutText } from './text.ts';
 
 export const LIBRARY_SCHEMA = 'den-kit/my-parts';
 export const LIBRARY_VERSION = 1;
@@ -236,6 +237,18 @@ export function bundleHash(bundle: PartBundle): string {
   return hashString(canonicalJson(shape));
 }
 
+/** The part of `doc` that is `entry`'s newest version, unchanged: placing `entry` again adds a use of it. */
+export function placedUnchanged(doc: PatchDocument, entry: MyPart): PartDef | undefined {
+  const last = latest(entry);
+  const hash = bundleHash(last.bundle);
+  return Object.values(doc.parts).find(
+    p =>
+      p.from?.id === entry.id &&
+      p.from.version === last.version &&
+      bundleHash(extractBundle(doc, p.id)) === hash,
+  );
+}
+
 export interface SaveResult {
   library: Library;
   entry: MyPart;
@@ -248,7 +261,9 @@ export interface SaveResult {
 
 /**
  * Save part `defId` of `doc`: a new version of the My part it came from (when
- * it came from one that is still there, sourceEntry), or a new My part.
+ * it came from one that is still there, sourceEntry), or a new My part. A part
+ * that is the newest version of a My part, under the same name, is that My part
+ * unchanged, even when it no longer records it (an undo can take that away).
  */
 export function saveToLibrary(
   library: Library,
@@ -260,7 +275,13 @@ export function saveToLibrary(
   if (!def) throw new Error(`No part "${defId}".`);
   const bundle = extractBundle(doc, defId);
   const hash = bundleHash(bundle);
-  const source = sourceEntry(library, def.from, hash);
+  let source = sourceEntry(library, def.from, hash);
+  if (!source) {
+    const same = Object.values(library.parts).find(
+      p => p.name === def.name && bundleHash(latest(p).bundle) === hash,
+    );
+    if (same) source = { entry: same, version: latest(same).version };
+  }
   if (source) {
     const existing = source.entry;
     const last = latest(existing);
@@ -421,7 +442,7 @@ export function checkBundle(raw: unknown, catalog: Catalog): PartBundle | string
               id: p.id,
               node: p.node,
               port: p.port,
-              ...(typeof p.label === 'string' && p.label ? { label: p.label.slice(0, 40) } : {}),
+              ...(typeof p.label === 'string' && p.label ? { label: cutText(p.label, 40) } : {}),
               ...(range ? { range } : {}),
             };
           })
@@ -432,12 +453,12 @@ export function checkBundle(raw: unknown, catalog: Catalog): PartBundle | string
       return `part ${v.id}: its inputs, outputs or parameters cannot be read`;
     const def: PartDef = {
       id: v.id,
-      name: typeof v.name === 'string' && v.name.trim() ? v.name.trim().slice(0, 60) : v.id,
+      name: typeof v.name === 'string' && v.name.trim() ? cutText(v.name.trim(), 60) : v.id,
       inputs,
       outputs,
       params,
     };
-    if (typeof v.doc === 'string' && v.doc.trim()) def.doc = v.doc.trim().slice(0, 600);
+    if (typeof v.doc === 'string' && v.doc.trim()) def.doc = cutText(v.doc.trim(), 600);
     return def;
   };
   const faces = new Map<string, unknown>();
@@ -717,7 +738,7 @@ export function parseLibrary(
     versions.sort((a, b) => a.version - b.version);
     const name =
       typeof raw.name === 'string' && raw.name.trim()
-        ? raw.name.trim().slice(0, 60)
+        ? cutText(raw.name.trim(), 60)
         : versions.at(-1)!.bundle.part.name;
     library.parts[key] = {
       id: key,
@@ -727,7 +748,7 @@ export function parseLibrary(
         : {}),
       ...aliasesOf(raw.aliases, key),
       ...(typeof raw.doc === 'string' && raw.doc.trim()
-        ? { doc: raw.doc.trim().slice(0, 600) }
+        ? { doc: cutText(raw.doc.trim(), 600) }
         : {}),
       versions: versions.slice(-KEEP_VERSIONS),
     };

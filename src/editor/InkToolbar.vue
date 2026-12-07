@@ -62,7 +62,7 @@ const all = computed(() => session.marksHere(props.view).length);
     <button
       type="button"
       class="tool"
-      title="Take back the last change to the sketch (⌘Z while drawing; ⇧⌘Z does it again)"
+      title="Take back the last change to the sketch (⌘Z while drawing; ⇧⌘Z or ⌘Y does it again)"
       :disabled="!session.hasMarkStep(view)"
       data-testid="ink-undo"
       @click="session.undoMark(view)"

@@ -8,7 +8,7 @@ import type { Transaction } from '../work/history.ts';
 import { OpError, applyIntents, type Intent } from '../work/ops.ts';
 import { FaceError, faceIntents, screenPartIntents } from '../screen/faces.ts';
 import type { PatchDocument, XY } from '../work/schema.ts';
-import { bundleHash, latest, type Library } from '../work/library.ts';
+import { bundleHash, latest, placedUnchanged, type Library } from '../work/library.ts';
 import { bundleIds } from '../work/part-ops.ts';
 import {
   CONTROL_KINDS,
@@ -27,7 +27,6 @@ import {
   FONT_TOKENS,
   LIMITS,
   TOKEN_DOC,
-  isFontAsset,
   isImageAsset,
   stackOrder,
   type ColorToken,
@@ -35,6 +34,7 @@ import {
   type Look,
   type TokenName,
   type UiElement,
+  type AssetMeta,
   assetsOf,
 } from '../work/ui.ts';
 import { PICTURE_DOC, SHOWCASE_ASSETS } from '../screen/showcase/assets.ts';
@@ -42,7 +42,9 @@ import { WORKS, findWork, lookIntents } from '../screen/showcase/index.ts';
 import { ControlError, controlFor, type ControlType } from '../screen/controls.ts';
 import { formatValue } from '../screen/format.ts';
 import { CANVAS_CURSORS } from '../screen/canvas-api.ts';
-import { partNames, textFiles } from '../work/files.ts';
+import { partNames, textFiles, typeOfPath, type ReadAs } from '../work/files.ts';
+import { fieldOf, within, type Line } from './shown.ts';
+import { oneLine, pageOf, type Page, type Row } from './pages.ts';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
 const rectText = (r: { x: number; y: number; w: number; h: number }) =>
@@ -77,20 +79,43 @@ function skinText(control: ControlKind, skin: Skin | undefined, from: string): s
  * Everything on the plugin, back to front, as one line each (exact fields as
  * JSON, so an edit can start from them), with the look, the controls kept off
  * the plugin, groups and assets. `canvas` returns one canvas element's whole code.
+ * A screen too long for one answer goes on in pages: `from` is the entry a page starts at.
  */
 export function describePlugin(
   doc: PatchDocument,
   catalog: Catalog,
-  options: {
-    canvas?: string;
-    problems?: string[];
-    handEdits?: string[];
-    /** How the code parts on the plugin are doing (element id → report). */ parts?: Record<
-      string,
-      { state: string; error?: string }
-    >;
-  } = {},
+  options: PluginOptions = {},
 ): string {
+  const one = pluginSource(doc, catalog, options);
+  return one ? one.map(l => l.text).join('\n') : pluginPage(doc, catalog, options).text;
+}
+interface PluginOptions {
+  /** One canvas's code. */
+  canvas?: string;
+  /** One decoration whole, its sources not cut. */
+  element?: string;
+  /** The look whole, its CSS not cut. */
+  look?: boolean;
+  problems?: string[];
+  handEdits?: string[];
+  /** How the code parts on the plugin are doing (element id → report). */ parts?: Record<
+    string,
+    { state: string; error?: string }
+  >;
+  /** The entry a page of entries alone starts at (none: the first page, which also has the lines that are not entries). */
+  from?: number;
+}
+
+/**
+ * One source of the plugin alone, when the options ask for one (`canvas`, `element`,
+ * `look`): its lines, each with what of the work it shows whole (src/ai/shown.ts).
+ * Null when they ask for the listing.
+ */
+export function pluginSource(
+  doc: PatchDocument,
+  catalog: Catalog,
+  options: PluginOptions = {},
+): Line[] | null {
   if (options.canvas) {
     const el = doc.ui.elements[options.canvas];
     if (!el || el.kind !== 'canvas')
@@ -102,56 +127,180 @@ export function describePlugin(
             .join(', ') || 'none'
         }.`,
       );
-    return `Canvas ${el.id}${el.name ? ` "${el.name}"` : ''}, ${rectText(el.rect)}, props ${JSON.stringify(el.props)}:\n${el.code}`;
+    return [
+      {
+        text: `Canvas ${el.id}${el.name ? ` "${el.name}"` : ''}, ${rectText(el.rect)}, props ${JSON.stringify(el.props)}:\n${el.code}`,
+        // Only what it shows whole: not its look, lock or visibility, nor its place, which it rounds ("element" shows those).
+        covers: key => ['code', 'props', 'name'].some(field => key === `element:${el.id}/${field}`),
+      },
+    ];
   }
+  if (options.element) {
+    const id = options.element;
+    const el = doc.ui.elements[id];
+    if (el)
+      return [
+        {
+          text: `Decoration ${el.id}:\n${JSON.stringify(el, null, 1)}`,
+          covers: key => within(key, `element:${el.id}`),
+        },
+      ];
+    const n = isWidget(doc, catalog, id) ? doc.nodes[id]! : null;
+    if (!n)
+      throw new Error(
+        `No decoration or control "${id}". On the plugin: ${stackOrder(doc.ui, []).join(', ') || 'nothing'}.`,
+      );
+    const { label, panel, style, values, config } = n;
+    return [
+      {
+        text: `Control ${id} (${n.type}):\n${JSON.stringify({ label, panel: panel ?? null, style, values, config }, null, 1)}`,
+        covers: key =>
+          within(key, `node:${id}`) &&
+          (['', 'label', 'panel', 'style'].includes(fieldOf(key)) ||
+            /^(value|config):/.test(fieldOf(key))),
+      },
+    ];
+  }
+  if (options.look)
+    return [
+      {
+        text: `Look (base theme ${doc.panel.theme}):\n${JSON.stringify(doc.ui.look, null, 1)}`,
+        covers: key => key === 'ui/look',
+      },
+    ];
+  return null;
+}
+
+/**
+ * The page of the plugin's listing that starts at entry `options.from`, with what of
+ * the work it shows whole: the look, the decorations and the controls' places, looks
+ * and values. Not a canvas's code or a long SVG (pluginSource shows those alone), nor
+ * the project files' text.
+ */
+export function pluginPage(
+  doc: PatchDocument,
+  catalog: Catalog,
+  options: PluginOptions = {},
+): Page & {
+  /** What each list shows once every entry of it was shown at one revision of the work, on one page or over several. */
+  whole: Record<string, (key: string) => boolean>;
+} {
   const base = THEME_TOKENS[doc.panel.theme] ?? THEME_TOKENS.graphite;
   const look = doc.ui.look;
-  const lines: string[] = [];
-  lines.push(
+  const lines: Row[] = [];
+  const add = (text: string, covers?: Line['covers']) => lines.push({ text, covers });
+  /** A line that is an entry of a list, which a later page goes on with when the screen is too long for one answer. */
+  const entry = (list: string, text: string, covers?: Line['covers']) =>
+    lines.push({ text, covers, list });
+  add(
     `Plugin "${doc.name}": ${doc.panel.width}×${doc.panel.height} px (design pixels; it scales to the window). Base theme: ${doc.panel.theme}.`,
+    key => key === 'doc/name' || key === 'doc/size' || key === 'doc/theme',
   );
-  lines.push(
+  add(
     doc.ui.brief
       ? `Design brief (keep to it; change it with setBrief only when the direction changes):\n${doc.ui.brief}`
       : 'No design brief yet: before you design the screen, write one with {"op":"setBrief","brief":"…"} (the idea, palette, type and layout in 2–4 short lines).',
+    // An origin list or a reference picture that is not there is said by its line not being there.
+    key =>
+      key === 'ui/brief' ||
+      (key === 'ui/network' && !doc.ui.network?.length) ||
+      (key === 'ui/underlay' && !doc.ui.underlay),
   );
   if (doc.ui.network?.length)
-    lines.push(
+    add(
       `Origins the code parts need (the person allows each one; until then it is unreachable): ${doc.ui.network.map(n => `${n.origin} (${n.reason})`).join('; ')}.`,
+      key => key === 'ui/network',
     );
-  if (options.handEdits?.length)
-    lines.push(
-      `Changed by the person's own hand (keep these unless the request is about them): ${options.handEdits.join('; ')}.`,
+  if (options.handEdits?.length) {
+    // The newest that fit in HAND_SHOWN, so that a long session by hand leaves the first page room for the lists.
+    const all = options.handEdits;
+    let kept = 0;
+    for (let length = 0; kept < all.length; kept++) {
+      length += all[all.length - 1 - kept]!.length + 2;
+      if (length > HAND_SHOWN) break;
+    }
+    kept = Math.max(1, kept);
+    add(
+      `Changed by the person's own hand (keep these unless the request is about them${kept < all.length ? `; the ${kept} newest of ${all.length}` : ''}): ${all.slice(-kept).join('; ')}.`,
     );
+  }
   if (doc.ui.underlay)
-    lines.push(
-      `Reference picture laid under the editor: ${doc.ui.underlay.asset} (the person's guide for the layout; look at it with kit_view_picture).`,
+    add(
+      `Reference picture laid under the editor: ${doc.ui.underlay.asset}, opacity ${doc.ui.underlay.opacity}${doc.ui.underlay.visible ? '' : ', hidden'} (the person's guide for the layout; look at it with kit_view_picture).`,
+      key => key === 'ui/underlay',
     );
   const token = (t: TokenName) => `${t} ${look.tokens[t] ?? `${base[t]} (theme)`}`;
-  lines.push(`Look tokens: ${COLOR_TOKENS.map(token).join(', ')}.`);
-  lines.push(`Look fonts: ${FONT_TOKENS.map(token).join(', ')}.`);
-  lines.push(
+  add(`Look tokens: ${COLOR_TOKENS.map(token).join(', ')}.`);
+  add(`Look fonts: ${FONT_TOKENS.map(token).join(', ')}.`);
+  add(
     `Look background (bottom first): ${look.background?.length ? look.background.map(fillText).join(' | ') : `none (the bg token)`}.`,
   );
   const skins = CONTROL_KINDS.filter(k => look.skins[k]).map(
     k => `${k} ${skinText(k, look.skins[k], 'look')}`,
   );
-  lines.push(
-    `Look skins: ${skins.length ? skins.join('; ') : 'none (built-in defaults)'}.${look.css ? ` Look CSS: ${clip(look.css, 400)}` : ''}`,
+  add(
+    `Look skins: ${skins.length ? skins.join('; ') : 'none (built-in defaults)'}.${look.css ? ` Look CSS: ${clip(look.css, CSS_SHOWN)}` : ''}`,
+    // The look is read once all of it was shown, its CSS too.
+    (look.css ?? '').length <= CSS_SHOWN ? key => key === 'ui/look' : undefined,
   );
   const placed = Object.values(doc.nodes)
     .filter(n => n.panel && isWidget(doc, catalog, n.id))
     .map(n => n.id);
   const order = stackOrder(doc.ui, placed);
-  lines.push('', 'On the plugin, back to front:');
-  if (!order.length) lines.push(' (nothing yet)');
+  // The short facts are lines of the first page, whatever the lists leave out of it; each entry of the lists is also
+  // read alone with "element".
+  const unplaced = new Set(
+    Object.values(doc.nodes)
+      .filter(n => !n.panel && isWidget(doc, catalog, n.id))
+      .map(n => `node:${n.id}/panel`),
+  );
+  // The order, that a decoration not in it is gone, and that a control not in it is not placed: the order line says
+  // it, and so does "On the plugin" read through, on one page or over several. A longer order than ORDER_SHOWN is
+  // only that list, so that the first page keeps room for it.
+  const orderShown = (key: string) =>
+    key === 'ui/order' ||
+    unplaced.has(key) ||
+    (key.startsWith('element:') && !doc.ui.elements[key.slice(8).split('/')[0]!]);
+  const orderText = order.join(', ') || 'nothing yet';
+  const orderFits = orderText.length <= ORDER_SHOWN;
+  add('');
+  add(
+    `The order on the plugin, back to front: ${orderFits ? orderText : `as "On the plugin" lists it below (${order.length} things)`}. One of them alone, whole: kit_get_plugin {"element":"<id>"}.`,
+    orderFits ? orderShown : undefined,
+  );
+  const groups = Object.entries(doc.ui.groups);
+  // An entry each, like the assets below: a list read through says what is in it and that nothing else is (`whole`).
+  if (groups.length) add(`Groups (move together; ${groups.length}):`);
+  for (const [g, m] of groups) entry('groups', ` ${g} = [${m.join(', ')}]`);
+  const assets = Object.values(assetsOf(doc.files));
+  add(
+    assets.length
+      ? `Assets in this patch (${assets.length}; bundled pictures can be used by id, kit_ui_reference "pictures"):`
+      : 'Assets in this patch: none. Bundled pictures can be used by id (kit_ui_reference "pictures").',
+  );
+  for (const a of assets) {
+    // What it is, then all the work keeps of it that this does not say (its type, size, contents and credit), since
+    // the line counts the file as read.
+    const { mime, bytes, hash, url, source } = a;
+    entry(
+      'assets',
+      ` ${a.id} (${assetKind(a)}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''}) ${oneLine({ mime, bytes, hash, url, source })}`,
+      key => key === `file:${a.id}`,
+    );
+  }
+  const worn = wornSkins(doc, catalog);
+  add('');
+  add(`On the plugin, back to front${worn}:`);
+  if (!order.length) add(' (nothing yet)');
   for (const id of order) {
     const el = doc.ui.elements[id];
     if (el)
-      lines.push(
+      entry(
+        'plugin',
         ` ${elementLine(el)}${el.kind === 'code' && options.parts?.[id] ? ` — ${options.parts[id]!.state}${options.parts[id]!.error ? `: ${clip(options.parts[id]!.error!, 300)}` : ''}` : ''}`,
+        elementShown(el),
       );
-    else lines.push(` ${widgetLine(doc, catalog, id)}`);
+    else entry('plugin', ` ${widgetLine(doc, catalog, id)}`, widgetShown(doc, id));
   }
   const off = Object.values(doc.nodes).filter(
     n =>
@@ -159,46 +308,121 @@ export function describePlugin(
       isWidget(doc, catalog, n.id) &&
       !['ui.keyboard', 'ui.scope', 'ui.meter'].includes(n.type),
   );
-  if (off.length)
-    lines.push(
-      '',
-      `Controls in the patch but not on the plugin (put one on with setPanel; a canvas can move them with f.set): ${off.map(n => widgetLine(doc, catalog, n.id)).join(' · ')}`,
-    );
-  const groups = Object.entries(doc.ui.groups);
-  if (groups.length)
-    lines.push(
-      '',
-      `Groups (move together): ${groups.map(([g, m]) => `${g} = [${m.join(', ')}]`).join('; ')}`,
-    );
-  const assets = Object.values(assetsOf(doc.files));
-  lines.push(
-    '',
-    `Assets in this patch: ${assets.length ? assets.map(a => `${a.id} (${isFontAsset(a) ? 'font' : 'picture'}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''})`).join('; ') : 'none'}. Bundled pictures can be used by id (kit_ui_reference "pictures").`,
-  );
+  if (off.length) {
+    add('');
+    add(`${OFF_PLUGIN} (put one on with setPanel; a canvas can move them with f.set):`);
+    for (const n of off) entry('off', ` ${widgetLine(doc, catalog, n.id)}`, widgetShown(doc, n.id));
+  }
   const parts = partNames(doc.files);
   const sources = Object.keys(textFiles(doc.files));
-  lines.push(
-    '',
+  add('');
+  add(
     sources.length
       ? `Screen project (in the pod; kit_bash, kit_read_file, kit_write_file): ${sources.length} files; code parts it offers: ${parts.length ? parts.map(p => `${p} (src/parts/${p}.ts)`).join(', ') : 'none yet'}.`
       : "No screen project yet: your first kit_bash or kit_write_file starts one from den-kit's template (Vite + TypeScript; its AGENTS.md explains code parts).",
   );
-  if (options.problems)
-    lines.push(
-      '',
-      options.problems.length
-        ? `Problems found by the checks:\n${options.problems.map(p => ` - ${p}`).join('\n')}`
-        : 'The checks found no problems.',
+  if (options.problems) {
+    add('');
+    add(options.problems.length ? `${PROBLEMS}:` : 'The checks found no problems.');
+    for (const p of options.problems) entry('problems', ` - ${p}`);
+  }
+  const entries = lines.filter(l => l.list !== undefined).length;
+  const shown = pageOf(lines, options.from, {
+    lists: {
+      groups: { noun: 'groups', title: 'Groups (move together; continued):' },
+      assets: { noun: 'assets', title: 'Assets in this patch (continued):' },
+      plugin: {
+        noun: 'things on the plugin',
+        title: `On the plugin, back to front${worn} (continued):`,
+      },
+      off: { noun: 'controls not on the plugin', title: `${OFF_PLUGIN} (continued):` },
+      problems: { noun: 'problems', title: `${PROBLEMS} (continued):` },
+    },
+    continued: `Plugin "${doc.name}", continued`,
+    call: n => `kit_get_plugin {"from": ${n}}`,
+  });
+  if (shown === null)
+    throw new Error(
+      `There is no entry ${options.from}: the plugin lists ${entries} (the groups, the assets, what is on it, the controls not on it, then the problems). kit_get_plugin without "from" starts at the first.`,
     );
-  return lines.join('\n');
+  return {
+    ...shown,
+    whole: {
+      groups: key => key === 'ui/groups',
+      // Each file of the work, and that one not listed is not there.
+      assets: key => key.startsWith('file:'),
+      plugin: orderShown,
+    },
+  };
+}
+const OFF_PLUGIN = 'Controls in the patch but not on the plugin';
+const PROBLEMS = 'Problems found by the checks';
+
+/** The skins controls wear from the look or the built-in ones, said once rather than on every control. */
+function wornSkins(doc: PatchDocument, catalog: Catalog): string {
+  const kinds = new Set(
+    Object.values(doc.nodes)
+      .filter(n => !n.style?.skin && isWidget(doc, catalog, n.id) && CONTROL_OF[n.type])
+      .map(n => CONTROL_OF[n.type]!),
+  );
+  const look = doc.ui.look.skins;
+  const worn = CONTROL_KINDS.filter(k => kinds.has(k)).map(
+    k => `${k} ${skinText(k, look[k], look[k] ? 'look' : 'default')}`,
+  );
+  return worn.length ? ` (a control with no "skin" of its own wears: ${worn.join('; ')})` : '';
+}
+
+/** How long the order on the plugin, and the person's own changes, may be on kit_get_plugin's first page. */
+const ORDER_SHOWN = 3000;
+const HAND_SHOWN = 3000;
+/** How much of the look's CSS kit_get_plugin shows ("look" shows all of it). */
+export const CSS_SHOWN = 400;
+/** How much of a canvas's code or an SVG the list on the plugin shows. */
+const SOURCE_SHOWN = 160;
+
+/** What elementLine shows of a decoration: all of it, except a canvas's code and an SVG too long to show. */
+const elementShown = (el: UiElement) => (key: string) =>
+  within(key, `element:${el.id}`) &&
+  !(el.kind === 'canvas' && within(key, `element:${el.id}/code`)) &&
+  !(el.kind === 'svg' && el.svg.length > SOURCE_SHOWN && within(key, `element:${el.id}/svg`));
+
+/**
+ * What widgetLine shows whole of a control: that it is there, its label, place and look, the value of an XY pad or a
+ * switch, and the unit and scale of a knob or slider. Not a knob's or slider's value and range, which it rounds
+ * (kit_get_patch shows them exactly).
+ */
+function widgetShown(doc: PatchDocument, id: string) {
+  const type = doc.nodes[id]?.type;
+  const values =
+    type === 'ui.xy'
+      ? ['value:x', 'value:y']
+      : type === 'ui.knob' || type === 'ui.slider'
+        ? ['config:unit', 'config:scale']
+        : type === 'ui.toggle' || type === 'ui.button'
+          ? ['value:value']
+          : [];
+  const shownFields = new Set(['', 'label', 'panel', 'style', ...values]);
+  return (key: string) => within(key, `node:${id}`) && shownFields.has(fieldOf(key));
 }
 
 function elementLine(el: UiElement): string {
   const shown: Record<string, unknown> = { ...el };
   if (el.kind === 'canvas')
-    shown.code = `${clip(el.code.replace(/\s+/g, ' '), 160)} — whole code: kit_get_plugin {"canvas":"${el.id}"}${/\bpointer\s*\(/.test(el.code) ? '; it takes the mouse' : ''}`;
-  if (el.kind === 'svg') shown.svg = clip(el.svg, 160);
+    shown.code = `${clip(el.code.replace(/\s+/g, ' '), SOURCE_SHOWN)} — whole code: kit_get_plugin {"canvas":"${el.id}"}${/\bpointer\s*\(/.test(el.code) ? '; it takes the mouse' : ''}`;
+  if (el.kind === 'svg') shown.svg = clip(el.svg, SOURCE_SHOWN);
   return JSON.stringify(shown);
+}
+
+const ASSET_KINDS: Record<ReadAs, string> = {
+  image: 'picture',
+  font: 'font',
+  audio: 'sound',
+  video: 'video',
+};
+/** What an asset is, in kit_get_plugin's words: what den-kit reads it as, or its media type. */
+function assetKind(a: AssetMeta): string {
+  const as = typeOfPath(a.id).as;
+  return as ? ASSET_KINDS[as] : `file, ${a.mime}`;
 }
 
 function widgetLine(doc: PatchDocument, catalog: Catalog, id: string): string {
@@ -206,11 +430,8 @@ function widgetLine(doc: PatchDocument, catalog: Catalog, id: string): string {
   const control = CONTROL_OF[n.type]!;
   const out: Record<string, unknown> = { id, control, label: n.label ?? id };
   if (n.panel) out.panel = n.panel;
-  out.skin = skinText(
-    control,
-    n.style?.skin ?? doc.ui.look.skins[control],
-    n.style?.skin ? 'own' : doc.ui.look.skins[control] ? 'look' : 'default',
-  );
+  // A skin from the look or the built-in one is said once, before the list (wornSkins).
+  if (n.style?.skin) out.skin = skinText(control, n.style.skin, 'own');
   const { skin: _skin, ...style } = n.style ?? {};
   if (Object.keys(style).length) out.style = style;
   if (n.type === 'ui.knob' || n.type === 'ui.slider') {
@@ -312,7 +533,7 @@ export function uiReference(
         'Canvas elements: JavaScript that draws on a canvas every frame, in a worker (no page, no network). export default draw(ctx, f), or { setup(ctx, f), draw(ctx, f), pointer(e, f) }.',
         'f (each frame): f.w, f.h (its size in design px; the canvas is already scaled) · f.t, f.dt (seconds) · f.level, f.peak (the sound now, 0..1) · f.wave (256 samples) · f.spectrum (64 bands, 0..1, low to high)',
         "  f.value(id) (a control's value in its units), f.norm(id) (0..1), f.xy(id), f.on(id), f.range(id) → {min, max, log, unit} · f.color(\"accent\") (the look's colours) · f.props (the element's props) · f.state (kept between frames; setup runs again after a resize)",
-        'With pointer(e, f), the canvas takes the mouse while the plugin plays (not while editing): e.type is "down", "move", "up", "wheel", "double" or "leave"; e.x, e.y in the canvas; e.dx, e.dy (moves since the last event; wheel: about ±100 a notch); e.shift, e.alt, e.meta. f.pointer = {x, y, over, down, …} for drawing hover and press.',
+        'With pointer(e, f), the canvas takes the mouse while the plugin plays (not while editing): e.type is "down", "move", "up", "wheel", "double" or "leave"; e.x, e.y in the canvas; e.dx, e.dy (moves since the last event; wheel: 100 a notch of a mouse wheel, less at a time from a trackpad); e.shift, e.alt, e.meta. f.pointer = {x, y, over, down, …} for drawing hover and press.',
         `  f.set(id, value) moves a control in its own units (clamped to its range; a switch takes true/false, an XY pad {x, y}); f.setNorm(id, 0..1) follows its scale (log for Hz). What one press (or one burst of wheel turns) writes is one undo step for the user. Controls need not be on the plugin: a canvas can be the face of controls kept off it. f.cursor(name): ${CANVAS_CURSORS.join(', ')}.`,
         'Keep draw fast (it runs 60 times a second; a frame over 1.5 s stops the canvas). Clear the canvas yourself (ctx.clearRect(0, 0, f.w, f.h)). Use f.color(token) so the canvas follows the look. An error shows in the canvas with its line number.',
         'Example: export default { draw(ctx, f) { ctx.clearRect(0, 0, f.w, f.h); ctx.fillStyle = f.color("accent"); ctx.fillRect(0, f.h * (1 - f.norm("knob1")), f.w, f.h * f.norm("knob1")); }, pointer(e, f) { if (e.type === "down" || (e.type === "move" && f.pointer.down)) f.setNorm("knob1", 1 - e.y / f.h); } };',
@@ -515,7 +736,8 @@ export function expandOps(
       return;
     }
     if (op.op === 'placeMyPart') {
-      // A part from My parts comes in with ids fixed now (free here, and not named by the other edits), so it lands as tried.
+      // As the person places one: another use when the patch, as the edits before it leave it, has that version
+      // unchanged; else it comes in with ids fixed now (free there, and not named by the other edits), so it lands as tried.
       const entry = context.myParts?.parts[String(op.id ?? '')];
       if (!entry)
         throw new OpError(
@@ -528,17 +750,43 @@ export function expandOps(
               .join(', ') || 'none yet'
           } (kit_list_blocks lists them).`,
         );
+      let here = doc;
+      if (intents.length) {
+        try {
+          here = applyIntents(doc, intents, catalog).doc;
+        } catch {
+          /* the edit itself will say what is wrong */
+        }
+      }
+      const placed = placedUnchanged(here, entry);
+      if (placed) {
+        intents.push({
+          op: 'addNode',
+          node: {
+            type: 'kit.part',
+            part: placed.id,
+            ...(typeof op.node === 'string' ? { id: op.node } : {}),
+            ...(typeof op.inside === 'string' ? { inside: op.inside } : {}),
+            ...(op.pos && typeof op.pos === 'object' ? { pos: op.pos as XY } : {}),
+          },
+        });
+        origin.push(at);
+        return;
+      }
       const v = latest(entry);
+      // A placeMyPart's own id names the My part, not anything in the patch.
       const named = new Set(
         ops.flatMap(o => {
           const x = (o && typeof o === 'object' ? o : {}) as Record<string, unknown>;
           const n = x.node as Record<string, unknown> | undefined;
-          return [x.id, x.node, n && typeof n === 'object' ? n.id : undefined].filter(
-            (s): s is string => typeof s === 'string',
-          );
+          return [
+            x.op === 'placeMyPart' ? undefined : x.id,
+            x.node,
+            n && typeof n === 'object' ? n.id : undefined,
+          ].filter((s): s is string => typeof s === 'string');
         }),
       );
-      const ids = bundleIds(doc, v.bundle, {}, undefined, named);
+      const ids = bundleIds(here, v.bundle, {}, undefined, named);
       intents.push({
         op: 'importPart',
         bundle: v.bundle,
@@ -656,6 +904,8 @@ export function handEdits(
   for (const tx of entries.slice(start)) {
     if (tx.author.kind !== 'human') continue;
     for (const op of tx.ops) {
+      // What an undo left of an AI request in the person's step is not the person's own.
+      if (tx.carried?.includes(op)) continue;
       if (op.op === 'addElement') note(op.element.id, 'added it');
       else if (op.op === 'setElement') note(op.id, op.field === 'rect' ? 'place' : op.field);
       else if (

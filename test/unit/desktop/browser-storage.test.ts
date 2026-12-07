@@ -30,7 +30,8 @@ function database(full: () => boolean) {
         later(() => {
           if (ok) (tx.oncomplete as (() => void) | undefined)?.();
           else {
-            tx.error = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+            // As Chromium raises it: a QuotaExceededError with no message.
+            tx.error = new DOMException('', 'QuotaExceededError');
             (tx.onerror as (() => void) | undefined)?.();
             (tx.onabort as (() => void) | undefined)?.();
           }
@@ -53,7 +54,7 @@ function database(full: () => boolean) {
               data.set(key, value);
               (r.onsuccess as (() => void) | undefined)?.();
             } else {
-              r.error = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+              r.error = new DOMException('', 'QuotaExceededError');
               (r.onerror as (() => void) | undefined)?.();
             }
             end(ok);
@@ -79,7 +80,10 @@ describe("the development host's storage", () => {
     const factory = database(() => full);
     const storage = browserStorage(records(), factory);
     const bytes = new Uint8Array([1, 2, 3]);
-    await expect(storage.writeContent('sha256-a', bytes)).rejects.toThrow(/quota/i);
+    // Said in words a person can act on, though the browser's error has none.
+    await expect(storage.writeContent('sha256-a', bytes)).rejects.toThrow(
+      'There is no space left to keep this file; free some space and try again.',
+    );
     expect(await browserStorage(records(), factory).readContent('sha256-a')).toBeNull();
     full = false;
     await storage.writeContent('sha256-a', bytes);

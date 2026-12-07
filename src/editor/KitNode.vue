@@ -7,6 +7,7 @@
 import { computed, ref } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
 import type { PortDef } from '../work/catalog.ts';
+import { knobConfig } from '../screen/controls.ts';
 import type { PatchNode } from '../work/schema.ts';
 import { membersOf, usesOf } from '../work/parts.ts';
 import { formatCpu } from '../work/cost.ts';
@@ -159,7 +160,11 @@ const num = (p: PortDef) => {
   return Number(own ?? node.value.values[p.id] ?? p.default ?? 0);
 };
 
-const knobRange = (p: PortDef) => ({ min: p.uiMin ?? p.min ?? 0, max: p.uiMax ?? p.max ?? 1 });
+// The plugin's knobs' range: a log knob that would start at 0 starts at a small step (1 ms for a time).
+const knobRange = (p: PortDef) => {
+  const { min, max } = knobConfig(p);
+  return { min, max };
+};
 const precord = (p: PortDef) =>
   p.binding === 'gate'
     ? '⎍'

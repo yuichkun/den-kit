@@ -913,6 +913,36 @@ const scenarios: Scenario[] = [
       await t.say(`after "${more ?? ''}": pictures ${t.images.length}`);
     },
   },
+  // A large plugin with a photo behind it (the wood of the setLook example), then a look at it.
+  {
+    name: 'photo-screen',
+    match: /photo screen/i,
+    async run(t) {
+      await t.call('kit_apply_ops', {
+        ops: [
+          { op: 'setPanelSize', width: 1200, height: 1200 },
+          {
+            op: 'setLook',
+            look: {
+              background: [{ kind: 'image', asset: 'assets/den-kit/wood.jpg', fit: 'cover' }],
+            },
+          },
+          {
+            op: 'addElement',
+            element: {
+              id: 'photoTitle',
+              kind: 'text',
+              text: 'WOOD',
+              rect: { x: 40, y: 40, w: 300, h: 60 },
+              textStyle: { size: 40, color: '#ffffff' },
+            },
+          },
+        ],
+      });
+      const seen = await t.call('kit_look', {});
+      await t.say(`pictures: ${seen.images}`);
+    },
+  },
   // Sub-agents: the request's AI lands the controls both sides share, starts a sound sub-agent and a screen
   // sub-agent that work at once, each in the scope it claims (an edit outside it is refused), waits for them,
   // looks once and finishes.
