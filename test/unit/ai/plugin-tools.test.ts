@@ -188,6 +188,7 @@ describe('kit_apply_ops shorthands', () => {
       catalog.input(doc.nodes.filter1!, 'resonance')!.max,
     ]);
     expect(k1.values.value).toBeCloseTo(0.707);
+    expect(k1.config.initial).toBeCloseTo(0.707);
     expect(k2.config.unit).toBe('s');
     expect(t1.type).toBe('ui.toggle');
     expect(

@@ -14,10 +14,7 @@ const acid = () => WORKS.find(w => w.id === 'acid')!.build(catalog);
 const meta = {
   title: 'Editor/Plugin',
   tags: ['editor', '!autodocs'],
-  // The accessibility check reports, without failing: the base theme's select is named only by
-  // its title, the switch on the work's screen holds a control inside it, and the inspector's
-  // labels are not tied to their fields.
-  parameters: { ...editorParameters, a11y: { test: 'todo' } },
+  parameters: editorParameters,
 } satisfies Meta;
 
 export default meta;

@@ -10,6 +10,7 @@ import { describeDiff } from '../work/library.ts';
 import { describeFace } from '../work/face.ts';
 import { faceOnPlugin } from '../screen/faces.ts';
 import { useSession } from './context.ts';
+import { vLabelled } from './labelled.ts';
 import { ControlError, controlFor } from '../screen/controls.ts';
 import ValueField from './ValueField.vue';
 import InputSelect from './InputSelect.vue';
@@ -267,7 +268,7 @@ function updateMine() {
   <div class="inspector" data-testid="inspector">
     <div v-if="shown" class="section" data-testid="part-inspector">
       <h3>Part</h3>
-      <div class="row">
+      <div v-labelled class="row">
         <label>Name</label
         ><input v-model="partName" type="text" data-testid="part-name" @change="rename" />
       </div>
@@ -462,7 +463,7 @@ function updateMine() {
         </div>
         <div v-if="!usedPart" class="summary">{{ def.summary }}</div>
         <div v-if="def.doc && !usedPart" class="muted doc">{{ def.doc }}</div>
-        <div class="row">
+        <div v-labelled class="row">
           <label>Label</label
           ><input
             v-model="label"
@@ -475,6 +476,7 @@ function updateMine() {
         </button>
         <div
           v-if="node.type === 'kit.audioIn'"
+          v-labelled
           class="row"
           title="What this effect patch hears while you try it"
         >
@@ -484,7 +486,7 @@ function updateMine() {
       <StackSection v-if="stackable(session.catalog, node.type)" :node="node" />
       <div v-if="assetDefs.length" class="section">
         <h3>Files</h3>
-        <div v-for="c in assetDefs" :key="c.id" class="row" :title="c.doc">
+        <div v-for="c in assetDefs" v-labelled :key="c.id" class="row" :title="c.doc">
           <label>{{ c.label ?? c.id }}</label>
           <select
             :value="String(node.config[c.id] ?? '')"
@@ -500,7 +502,7 @@ function updateMine() {
       </div>
       <div v-if="configDefs.length" class="section">
         <h3>Construction (recompiles)</h3>
-        <div v-for="c in configDefs" :key="c.id" class="row" :title="c.doc">
+        <div v-for="c in configDefs" v-labelled :key="c.id" class="row" :title="c.doc">
           <label>{{ c.label ?? c.id }}</label>
           <select
             v-if="c.kind === 'enum'"
@@ -531,7 +533,7 @@ function updateMine() {
       </div>
       <div v-if="inputs.length" class="section">
         <h3>{{ usedPart ? 'Inputs and parameters' : 'Inputs' }}</h3>
-        <div v-for="p in inputs" :key="p.id" class="row" :title="p.doc">
+        <div v-for="p in inputs" v-labelled :key="p.id" class="row" :title="p.doc">
           <label>{{ p.label ?? p.id }}</label>
           <template v-if="incoming(p.id)">
             <span class="muted">← {{ sourceName(incoming(p.id)!.from) }}</span>

@@ -23,10 +23,7 @@ const sidebar = (open: () => KitSession): StoryObj => ({
 const meta = {
   title: 'Editor/Inspector',
   tags: ['editor', '!autodocs'],
-  // The accessibility check reports, without failing: a field's label is not tied to the field,
-  // the selects of how copies differ have no name, and in Tile Light and Screen Light the copy
-  // count that is chosen is below 4.5:1 contrast.
-  parameters: { ...editorParameters, a11y: { test: 'todo' } },
+  parameters: editorParameters,
 } satisfies Meta;
 
 export default meta;
