@@ -70,6 +70,7 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 | `⌘G` / `⇧⌘G` in Patch             | Create / unpack a part.                       |
 | `⇧Space` in Plugin Edit mode      | Add a control, decoration, or code part.      |
 | `P` in Patch or Plugin            | Sketch over the view for an AI request.       |
+| `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch.            |
 | `⌘J`                              | Show or hide the AI panel.                    |
 
 ## Sounds from files
