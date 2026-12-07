@@ -122,6 +122,36 @@ describe("a cable's end at an input", () => {
     await drag(page, from, await handle(page, 'lfoA', 'rate', 'target'));
     assert.deepEqual(await cables(page), ['lfoA.out>g1.in']);
     assert.equal(await size(), steps);
+    // Onto another cable, which is not the empty patch.
+    await kit(page, k =>
+      k.commit([
+        { op: 'connect', from: { node: 'lfoA', port: 'out' }, to: { node: 'g2', port: 'in' } },
+      ]),
+    );
+    const other: string = await kit(
+      page,
+      k => Object.values<any>(k.doc.value.edges).find((e: any) => e.to.node === 'g2')!.id,
+    );
+    await page.waitForSelector(`.vue-flow__edge[data-id="${other}"] path.cable`);
+    const onOther = await page.evaluate(id => {
+      const path = document.querySelector<SVGPathElement>(
+        `.vue-flow__edge[data-id="${id}"] path.cable`,
+      )!;
+      const p = path.getPointAtLength(path.getTotalLength() / 2);
+      const at = new DOMPoint(p.x, p.y).matrixTransform(path.getScreenCTM()!);
+      return { x: at.x, y: at.y };
+    }, other);
+    assert.equal(
+      await page.evaluate(
+        ({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.vue-flow__edge'),
+        onOther,
+      ),
+      true,
+    );
+    const withOther = await size();
+    await drag(page, await handle(page, 'g1', 'in', 'target'), onOther);
+    assert.deepEqual(await cables(page), ['lfoA.out>g1.in', 'lfoA.out>g2.in']);
+    assert.equal(await size(), withOther);
     await page.close();
   });
 

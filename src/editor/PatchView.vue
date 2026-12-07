@@ -205,8 +205,8 @@ const liftedEnd = useHandle({
     if (!edge || landed || !session.doc.value.edges[edge.id]) return;
     const at = 'changedTouches' in event ? event.changedTouches[0] : event;
     const under = at && document.elementFromPoint(at.clientX, at.clientY);
-    // The pane holds the modules too: only a drop on the patch itself unplugs.
-    if (under?.closest('.vue-flow__pane') && !under.closest('.vue-flow__node'))
+    // The pane holds the modules and the other cables too: only a drop on the patch itself unplugs.
+    if (under?.closest('.vue-flow__pane') && !under.closest('.vue-flow__node, .vue-flow__edge'))
       commit([{ op: 'disconnect', id: edge.id }], 'Unplug');
   },
 });
