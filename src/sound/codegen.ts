@@ -67,7 +67,7 @@ export interface Generated {
 const RESERVED = new Set(
   (
     'break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await async of ' +
-    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes residentSample CAPACITY_16 kitStepSequencer musicalClock defineSubgraph'
+    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo residentSample CAPACITY_16 kitStepSequencer musicalClock defineSubgraph'
   ).split(' '),
 );
 const jsName = (id: string) => (RESERVED.has(id) ? `${id}$` : id);
@@ -398,11 +398,11 @@ export function generate(
   }
   if (hasErrors(issues)) return empty();
 
-  // Assets: a den resident sample (bytes: a buffer) for each sampler's sound and each asset a codebox reads,
+  // Assets: a den resident sample (bytes: a buffer) for each channel of each sampler's sound and of each audio asset a codebox reads,
   // loaded from the page through an event. A sampler's sound is not in the source: pointing it elsewhere never recompiles.
   const assets: AssetSlot[] = [];
   const assetLines: string[] = [];
-  const residents = new Map<string, string>();
+  const residents = new Map<string, { left: string; right: string }>();
   const resident = (event: string) => {
     need('@denaudio/den/sample', 'residentSample');
     need('@unworklet/core', 'CAPACITY_16');
@@ -414,12 +414,20 @@ export function generate(
   for (const id of [...pre, ...post, ...voiceOrder]) {
     const den = def(id).den;
     for (const key of Object.keys(den?.assets ?? {})) {
-      const event = `kitAsset${assets.length}`;
-      assets.push({ event, kind: 'mono', node: id, config: key });
-      residents.set(`${id}.${key}`, event);
-      resident(event);
+      const left = `kitAsset${assets.length}`;
+      assets.push({ event: left, kind: 'left', node: id, config: key });
+      resident(left);
+      const right = `kitAsset${assets.length}`;
+      assets.push({ event: right, kind: 'right', node: id, config: key });
+      resident(right);
+      residents.set(`${id}.${key}`, { left, right });
     }
   }
+  // A den block with assets plays one channel: one instance for each channel of its sounds.
+  if (residents.size)
+    assetLines.push(
+      "const kitStereo = (make: (channel: 'left' | 'right') => any) => { const left = make('left'), right = make('right'); return { tick: (...args: any[]) => ({ left: left.tick(...args), right: right.tick(...args) }) }; };",
+    );
   if (boxAudio.size || boxBytes.size) need('@unworklet/core', 'f64', 'i32', 'f32', 'select');
   for (const path of [...boxAudio].sort()) {
     const left = `kitAsset${assets.length}`;
@@ -471,11 +479,15 @@ export function generate(
     const fields = [
       ...(d.den.sampleRate === false ? [] : ['sampleRate']),
       ...Object.entries(mapped).map(([k, v]) => `${k}: ${lit(v)}`),
-      ...Object.entries(d.den.assets ?? {}).map(
-        ([key, denKey]) => `${denKey}: ${residents.get(`${id}.${key}`)}`,
-      ),
     ];
-    return `instantiate(${d.den.export}, { ${fields.join(', ')} }, { name: ${name} })`;
+    const assetKeys = Object.entries(d.den.assets ?? {});
+    if (!assetKeys.length)
+      return `instantiate(${d.den.export}, { ${fields.join(', ')} }, { name: ${name} })`;
+    const channelFields = assetKeys.map(
+      ([key, denKey]) =>
+        `${denKey}: { left: ${residents.get(`${id}.${key}`)!.left}, right: ${residents.get(`${id}.${key}`)!.right} }[channel]`,
+    );
+    return `kitStereo(channel => instantiate(${d.den.export}, { ${[...fields, ...channelFields].join(', ')} }, { name: ${name} + '_' + channel }))`;
   };
   // `at(id)` first, so a constructor error (den RangeError, codebox throw) names its node.
   for (const id of [...pre, ...post]) {
@@ -617,9 +629,34 @@ export function generate(
           for (const p of catalog.outputs(n)) bindOutput(id, p.id, `${name}.${p.id}`, scope);
         else if (typeof d.den!.call.returns === 'string')
           bindOutput(id, d.den!.call.returns, name, scope);
-        else
-          for (const [port, field] of Object.entries(d.den!.call.returns))
-            bindOutput(id, port, `${name}.${field}`, scope);
+        else {
+          const returns = Object.entries(d.den!.call.returns);
+          // Fields a mean reads are written to slots once, so the mean does not expand them again.
+          const meant = new Set(
+            returns.flatMap(([port, field]) =>
+              typeof field !== 'string' && uses.get(`${id}.${port}`) ? field : [],
+            ),
+          );
+          const fields = new Map<string, string>();
+          const fieldExpr = (field: string) => {
+            if (!meant.has(field)) return `${name}.${field}`;
+            if (!fields.has(field)) {
+              const read = slot('signal', scope);
+              mark(id, w.push(writeOf(read, `${name}.${field}`)));
+              fields.set(field, read);
+            }
+            return fields.get(field)!;
+          };
+          for (const [port, field] of returns)
+            bindOutput(
+              id,
+              port,
+              typeof field === 'string'
+                ? fieldExpr(field)
+                : `${fieldExpr(field[0])}.add(${fieldExpr(field[1])}).mul(0.5)`,
+              scope,
+            );
+        }
         return;
       }
     }

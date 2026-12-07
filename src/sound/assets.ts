@@ -13,8 +13,8 @@ export const ASSET_BYTES = 65536;
 /** Where an asset's contents go in the processor: the event that loads them, and what they hold. */
 export interface AssetSlot {
   event: string;
-  /** mono: a sampler's sound, mixed down; left and right: the channels of a codebox's `audio()`; bytes: a codebox's `bytes()`. */
-  kind: 'mono' | 'left' | 'right' | 'bytes';
+  /** left and right: the channels of a sampler's sound or of a codebox's `audio()`; bytes: a codebox's `bytes()`. */
+  kind: 'left' | 'right' | 'bytes';
   /** A codebox's asset: its path. */
   path?: string;
   /** A sampler's sound: the node and the config whose value is the path. */
@@ -64,17 +64,12 @@ export function slotPayload(kind: AssetSlot['kind'], contents: Uint8Array | Deco
   };
 }
 
-/** The samples a slot gets from decoded audio: mixed to mono or one channel, cut to what a resident holds, non-finite samples as 0. */
-export function slotSamples(audio: Decoded, kind: 'mono' | 'left' | 'right'): Float32Array {
+/** The samples a slot gets from decoded audio: one channel (a mono sound's only channel for both), cut to what a resident holds, non-finite samples as 0. */
+export function slotSamples(audio: Decoded, kind: 'left' | 'right'): Float32Array {
   const frames = Math.min(audio.length, ASSET_FRAMES);
-  const out = new Float32Array(frames);
-  const channels = Math.max(1, audio.numberOfChannels);
-  const pick =
-    kind === 'mono' ? [...Array(channels).keys()] : [kind === 'right' && channels > 1 ? 1 : 0];
-  for (const c of pick) {
-    const data = audio.getChannelData(c);
-    for (let i = 0; i < frames; i++) out[i]! += data[i]! / pick.length;
-  }
+  const out = audio
+    .getChannelData(kind === 'right' && audio.numberOfChannels > 1 ? 1 : 0)
+    .slice(0, frames);
   for (let i = 0; i < frames; i++) if (!Number.isFinite(out[i]!)) out[i] = 0;
   return out;
 }

@@ -191,7 +191,8 @@ describe('a beat: kick, snare and hat Samplers on three rows', () => {
       payload: { data: sound(SOUNDS[slot.node as keyof typeof SOUNDS]) },
       atQuantum: 0,
     }));
-    expect(messages).toHaveLength(3);
+    // A slot for each channel of each Sampler; a mono sound is the same in both, and out is their mean.
+    expect(messages).toHaveLength(6);
     const [out] = await render(doc, 1.1, { messages });
     const at = (step: number, offset = 200) => out![step * STEP + offset]!;
     // Step 1: the kick. It is longer than a step, so it still sounds in step 2 and is over in step 3.

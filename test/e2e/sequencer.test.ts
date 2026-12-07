@@ -4,7 +4,14 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  openKit,
+  outputPeak,
+  recordOutput,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 
 type K = { __kit: any };
 let h: Harness;
@@ -137,6 +144,54 @@ describe('the step sequencer', () => {
     await page.waitForTimeout(400);
     assert.ok((await outputPeak(page, 400)) < 0.001, 'silent while run is off');
     assert.equal(await kit(page, k => k.doc.value.nodes.seq1.values.a1), true);
+    assert.deepEqual(errors, []);
+  });
+
+  it("plays a Sampler's left and right on the steps", async () => {
+    const { page, errors } = await openKit(h, {});
+    await waitCompiled(page);
+    await page.waitForFunction(() => (window as unknown as K).__kit.engine.hasNode, null, {
+      timeout: 60000,
+    });
+    await addTone(page, 'kick.wav');
+    const r = await kit(page, k => {
+      const r = k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'seq1',
+            type: 'kit.stepSequencer',
+            pos: { x: 0, y: 720 },
+            values: { bpm: 240, a1: true, a5: true, a9: true, a13: true },
+          },
+        },
+        {
+          op: 'addNode',
+          node: {
+            id: 'kick1',
+            type: 'den.samplePlayer',
+            pos: { x: 480, y: 720 },
+            config: { sound: 'assets/kick.wav' },
+          },
+        },
+        { op: 'connect', from: { node: 'seq1', port: 'a' }, to: { node: 'kick1', port: 'gate' } },
+        ...['left', 'right'].map(port => ({
+          op: 'connect',
+          from: { node: 'kick1', port },
+          to: { node: 'out1', port },
+          replace: true,
+        })),
+      ]);
+      return r.ok || String(r.error);
+    });
+    assert.equal(r, true);
+    await settle(page);
+    // A hit every quarter of a second: half a second holds at least one.
+    const { patch } = await recordOutput(page, 24000);
+    for (const [i, channel] of patch.entries()) {
+      const peak = Math.max(...channel.map(Math.abs));
+      assert.ok(peak > 0.1, `channel ${i} plays on the steps (peak ${peak})`);
+    }
     assert.deepEqual(errors, []);
   });
 

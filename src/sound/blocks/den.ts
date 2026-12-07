@@ -136,7 +136,7 @@ export const denBlocks: NodeDef[] = [
     title: 'Sampler',
     category: 'source',
     summary: 'Plays an audio asset of the work, once per gate or looped.',
-    doc: 'sound is the path of an audio asset (assets/…); pointing at another one does not recompile. It plays the first 65,536 frames (about 1.4 s at 48 kHz), mixed to mono. gate starts it (in a voice: each note), trigger restarts it while the gate is on, rate is the speed (1 as recorded, 2 an octave up, negative backwards).',
+    doc: "sound is the path of an audio asset (assets/…); pointing at another one does not recompile. It plays the first 65,536 frames (about 1.4 s at 48 kHz): left and right are the sound's two channels (a mono sound is the same in both), out is their mean. gate starts it (in a voice: each note), trigger restarts it while the gate is on, rate is the speed (1 as recorded, 2 an octave up, negative backwards).",
     keywords: ['sample', 'sampler', 'player', 'one-shot', 'drum', 'audio file', 'wav', 'asset'],
     config: [
       {
@@ -169,13 +169,17 @@ export const denBlocks: NodeDef[] = [
       }),
       reset(),
     ],
-    outputs: [out()],
+    outputs: [out('out', 'Mono'), ...stereoOut],
     den: {
       module: '@denaudio/den/sample',
       export: 'samplePlayer',
       call: {
         args: [{ object: ['gate', 'trigger', 'reset', 'rate'] }],
-        returns: { out: 'output' },
+        returns: {
+          out: ['left.output', 'right.output'],
+          left: 'left.output',
+          right: 'right.output',
+        },
       },
       configKeys: [],
       mapConfig: c => ({ loop: Boolean(c.loop) }),
@@ -316,7 +320,12 @@ export const denBlocks: NodeDef[] = [
     keywords: ['lfo', 'tempo', 'sync', 'square', 'triangle'],
     config: [
       enumConfig('mode', ['free', 'tempo'], 'free'),
-      enumConfig('waveform', ['sine', 'triangle', 'saw', 'square'], 'triangle'),
+      enumConfig(
+        'waveform',
+        ['sine', 'triangle', 'saw', 'square'],
+        'triangle',
+        'Sine costs far more to run than the other shapes; LFO (den.lfo) is a light sine.',
+      ),
       {
         id: 'beatsPerCycle',
         kind: 'enum',
