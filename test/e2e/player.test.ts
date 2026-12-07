@@ -2,10 +2,11 @@
 // static server serves it, another one on a second origin serves the built code
 // parts (built with a picture of the work that a part imports). The player plays
 // when clicked, the computer keys play notes, a code part shows from its own
-// origin, the work's own font and a control's pictures are loaded, and moving a
-// control changes only the player's own state. The record and the build are of
-// the work as it was when the export started: the build's document is the
-// record's without the text files, which only the record keeps. The build plays
+// origin and reads a text file of the work's assets/ with kit.asset, the work's own
+// font and a control's pictures are loaded, and moving a control changes only the
+// player's own state. The record and the build are of the work as it was when the
+// export started: the build's document is the record's without the text files
+// outside assets/, which only the record keeps. The build plays
 // the whole sound, whatever the editor has soloed. The sound comes back after the
 // browser or device suspends it, and after the audio device closes; a build missing
 // one of its files says so instead of offering to play. A Sampler whose gate was left
@@ -54,6 +55,15 @@ export default part({ mount(root) {
   img.src = logo;
 } });
 `;
+const NOTES = '{"title":"Dawn"}\n';
+// A code part that shows a text file of the work, read with kit.asset.
+const NOTES_PART = `import { part } from '../kit';
+export default part({ mount(root, kit) {
+  void kit.asset('assets/notes.json').then(async url => {
+    root.dataset.notes = url ? await (await fetch(url)).text() : 'none';
+  });
+} });
+`;
 /** A work file's entries by path. */
 const entriesOf = (bytes: number[]) =>
   new Map(
@@ -64,10 +74,14 @@ const entriesOf = (bytes: number[]) =>
     }).map(e => [e.path, e.data] as const),
   );
 const json = (data: Uint8Array | undefined) => JSON.parse(new TextDecoder().decode(data));
-/** A record's document without its text files, as the build's build.json has it. */
+/** A record's document without its text files outside assets/, as the build's build.json has it. */
 const withoutText = (doc: { files: Record<string, object> }) => ({
   ...doc,
-  files: Object.fromEntries(Object.entries(doc.files).filter(([, file]) => !('text' in file))),
+  files: Object.fromEntries(
+    Object.entries(doc.files).filter(
+      ([path, file]) => !('text' in file) || path.startsWith('assets/'),
+    ),
+  ),
 });
 /** A mono 16-bit WAV of a 220 Hz sine, half a second at 48 kHz. */
 function toneWav(amplitude: number): number[] {
@@ -159,7 +173,7 @@ describe('the playable build', () => {
       );
       assert.deepEqual(added, ['assets/title.woff2', 'assets/logo.svg']);
       const placed = await page.evaluate(
-        async ([part, logoPart]) => {
+        async ([part, logoPart, notesPart, notes]) => {
           const k = (window as any).__kit;
           // den-kit's own files (the controls list, the kit's behaviors) are not kept in the work.
           const files = Object.fromEntries(
@@ -170,7 +184,13 @@ describe('the playable build', () => {
           const result = k.commit([
             {
               op: 'setProjectFiles',
-              files: { ...files, 'src/parts/meter.ts': part, 'src/parts/logo.ts': logoPart },
+              files: {
+                ...files,
+                'src/parts/meter.ts': part,
+                'src/parts/logo.ts': logoPart,
+                'src/parts/notes.ts': notesPart,
+                'assets/notes.json': notes,
+              },
             },
             // A knob on the plugin that sets the filter's cutoff.
             {
@@ -217,10 +237,20 @@ describe('the playable build', () => {
                 props: {},
               },
             },
+            {
+              op: 'addElement',
+              element: {
+                id: 'notes1',
+                kind: 'code',
+                part: 'notes',
+                rect: { x: 20, y: 120, w: 120, h: 40 },
+                props: {},
+              },
+            },
           ]);
           return { ok: result.ok, error: result.error?.message };
         },
-        [METER, LOGO_PART] as const,
+        [METER, LOGO_PART, NOTES_PART, NOTES] as const,
       );
       assert.equal(placed.ok, true, placed.error);
       // The work file carries the playable build: the player, the compiled sound and the built code parts.
@@ -291,6 +321,16 @@ describe('the playable build', () => {
       await player.waitForFunction(
         origin => [...document.querySelectorAll('iframe')].some(f => f.src.startsWith(origin)),
         partsSite,
+      );
+      // A code part reads a text file of the work's assets/ from the build.
+      await player.waitForSelector('[data-element=notes1] [data-code-state=ready]', {
+        timeout: 30000,
+      });
+      const notesFrame = player.frames().find(f => f.url().includes('part=notes'))!;
+      await notesFrame.waitForFunction(() => !!document.getElementById('root')?.dataset.notes);
+      assert.equal(
+        await notesFrame.evaluate(() => document.getElementById('root')!.dataset.notes),
+        NOTES,
       );
       // The computer keys play a note: the output moves.
       const peak = () =>
@@ -404,7 +444,7 @@ describe('the playable build', () => {
   );
 
   it(
-    "is of the work as it was when the export started, edits made meanwhile in neither the record nor the build, has the record's document without its text files, and plays the whole sound while the editor solos a part",
+    "is of the work as it was when the export started, edits made meanwhile in neither the record nor the build, has the record's document without its text files outside assets/, and plays the whole sound while the editor solos a part",
     { timeout: 300000 },
     async () => {
       const { page, errors } = await openKit(h);
@@ -444,15 +484,15 @@ describe('the playable build', () => {
       const manifest = json(file.get('build/build.json'));
       assert.equal(record.name, exported.name);
       assert.doesNotMatch(JSON.stringify(record), /\/\/ changed/);
-      // The record keeps the work's text files; the build leaves them out.
+      // The record keeps the work's text files; the build leaves out those outside assets/.
       for (const path of ['src/parts/meter.ts', 'package.json'])
         assert.equal(typeof record.files[path]?.text, 'string', `${path} in the record`);
       assert.deepEqual(
         Object.keys(manifest.document.files).filter(
-          path => 'text' in manifest.document.files[path],
+          path => 'text' in manifest.document.files[path] && !path.startsWith('assets/'),
         ),
         [],
-        'no text file in the build',
+        'no text file outside assets/ in the build',
       );
       assert.deepEqual(manifest.document, withoutText(record));
       const read = parseDocument(record, catalog);

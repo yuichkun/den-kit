@@ -19,6 +19,7 @@ import { pluginSpec } from '../screen/build.ts';
 import { POD, type CodePartSource } from '../screen/code-frames.ts';
 import { computerKeys } from '../screen/computer-keys.ts';
 import { applyIntents, type Intent } from '../work/ops.ts';
+import { assetText } from '../work/files.ts';
 import { parseDocument } from '../work/persistence.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import { assetFontFamily, assetsOf, isFontAsset } from '../work/ui.ts';
@@ -54,6 +55,7 @@ const parts: CodePartSource = {
   reloads: ref(0),
   ensure: async () => undefined,
   report: () => undefined,
+  fileText: path => assetText(doc.value?.files ?? {}, path),
 };
 provide(POD, parts);
 

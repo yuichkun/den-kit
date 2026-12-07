@@ -50,6 +50,11 @@ export const WORK_LIMITS = {
 } as const;
 
 export const ASSETS = 'assets/';
+/** A text file under assets/ (a code part reads it with kit.asset): its text, or null. */
+export function assetText(files: Readonly<Record<string, WorkFile>>, path: string): string | null {
+  const file = files[path];
+  return path.startsWith(ASSETS) && isText(file) ? file.text : null;
+}
 /** Made by den-kit from the patch on every change; never kept in the work. */
 export const GENERATED_FILES: ReadonlySet<string> = new Set(['src/kit/controls.ts']);
 /** den-kit's own part of the kit (the behaviors of its controls), written into the project, never kept in the work. */
