@@ -14,6 +14,7 @@ import {
   KIT_TOOL_NAMES,
   developerInstructions,
 } from '../../../src/ai/llm-spec.ts';
+import { TOOL_ACTIVITY } from '../../../src/ai/llm.ts';
 import type { RenderRequest } from '../../../src/sound/compile/protocol.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
@@ -87,6 +88,16 @@ describe('tool specs', () => {
       expect(KIT_TOOL_NAMES.has(gone)).toBe(false);
     expect(text).toMatch(/kit_claim_scope/);
     expect(KIT_TOOL_NAMES.has('kit_ask')).toBe(false);
+  });
+
+  it('an unknown tool is answered with every tool den-kit runs', async () => {
+    const r = await workspace().ws.call('kit_nope', {});
+    expect(r.success).toBe(false);
+    for (const name of KIT_TOOL_NAMES) expect(r.text).toContain(name);
+  });
+
+  it('the panel has a working label for every tool', () => {
+    for (const name of KIT_TOOL_NAMES) expect(TOOL_ACTIVITY[name], name).toBeTruthy();
   });
 });
 
@@ -493,6 +504,8 @@ describe('LlmWorkspace', () => {
       (await workspace().ws.call('kit_import_asset', { url: 'https://sounds.example/rain.wav' }))
         .text,
     ).toMatch(/cannot fetch files here/);
+    // A file that was not imported still shows on the panel.
+    expect(ws.steps.at(-1)).toBe('could not import http://private.example/x.wav');
   });
 
   it('one edit that adds decorations, controls and a group lands with the same ids it was tried with', async () => {

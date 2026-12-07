@@ -154,7 +154,8 @@ interface Turn {
 
 const MAX_STEPS = 12;
 const MAX_AGENT_STEPS = 30;
-const TOOL_ACTIVITY: Record<string, string> = {
+/** What the panel shows while a tool runs (every tool has one; a unit test checks). */
+export const TOOL_ACTIVITY: Record<string, string> = {
   kit_get_patch: 'reading the patch…',
   kit_list_blocks: 'looking up modules…',
   kit_describe_block: 'looking up a module…',
@@ -169,6 +170,7 @@ const TOOL_ACTIVITY: Record<string, string> = {
   kit_ui_reference: 'looking up how screens are built…',
   kit_look: 'looking at the screen…',
   kit_view_picture: 'looking at a picture…',
+  kit_import_asset: 'importing a file…',
   kit_claim_scope: 'claiming its part…',
 };
 const TOOL_DONE: Record<string, string> = {

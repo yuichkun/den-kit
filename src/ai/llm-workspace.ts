@@ -17,6 +17,7 @@ import { applyIntents, OpError, type Intent } from '../work/ops.ts';
 import { PHRASES, phraseEvents, type Phrase } from '../sound/phrases.ts';
 import type { PatchDocument, PortSpec } from '../work/schema.ts';
 import { validate } from '../work/validate.ts';
+import { KIT_TOOL_NAMES } from './llm-spec.ts';
 import { latest, type Library } from '../work/library.ts';
 import { placeNewNodes } from '../work/layout.ts';
 import { pngDataUrl, type TestSignal } from '../sound/analysis.ts';
@@ -129,8 +130,8 @@ export const dataUrl = (bytes: Uint8Array, mime: string) => {
   return `data:${mime};base64,${btoa(s)}`;
 };
 const issueKey = (i: Issue) => `${i.code}|${i.node ?? ''}|${i.port ?? ''}|${i.edge ?? ''}`;
-const TOOLS =
-  'kit_get_patch, kit_list_blocks, kit_describe_block, kit_apply_ops, kit_write_codebox, kit_listen, kit_get_plugin, kit_ui_reference, kit_view_picture, kit_look, kit_bash, kit_read_file, kit_write_file, kit_claim_scope, kit_finish';
+/** Every tool, for an answer to a name den-kit does not know. */
+const TOOLS = [...KIT_TOOL_NAMES].join(', ');
 /** Kept of a command's output for the model (the end, where errors are). */
 const MAX_COMMAND_TEXT = 12000;
 const clipEnd = (s: string, n = MAX_COMMAND_TEXT) =>
@@ -476,22 +477,20 @@ export class LlmWorkspace {
 
   /** A file from a public URL into the work's assets, as one edit of this request. */
   private async importAsset(a: Record<string, unknown>): Promise<ToolOutput> {
+    const url = String(a.url ?? '');
+    const notImported = (text: string): ToolOutput => {
+      this.steps.push(`could not import ${url.length > 80 ? `${url.slice(0, 79)}…` : url}`);
+      return { success: false, text };
+    };
     if (!this.deps.importFile)
-      return {
-        success: false,
-        text: 'den-kit cannot fetch files here. Ask the person to add the file (drop it on the plugin).',
-      };
+      return notImported(
+        'den-kit cannot fetch files here. Ask the person to add the file (drop it on the plugin).',
+      );
     let got;
     try {
-      got = await this.deps.importFile(
-        String(a.url ?? ''),
-        typeof a.name === 'string' ? a.name : undefined,
-      );
+      got = await this.deps.importFile(url, typeof a.name === 'string' ? a.name : undefined);
     } catch (error) {
-      return {
-        success: false,
-        text: `Not imported: ${error instanceof Error ? error.message : String(error)}`,
-      };
+      return notImported(`Not imported: ${error instanceof Error ? error.message : String(error)}`);
     }
     const text = (key: string) => (typeof a[key] === 'string' && a[key] ? { [key]: a[key] } : {});
     const asset: AssetMeta = {
@@ -504,8 +503,7 @@ export class LlmWorkspace {
     try {
       trial = applyIntents(before, intents, this.deps.catalog);
     } catch (error) {
-      if (error instanceof OpError)
-        return { success: false, text: `Not imported: ${error.message}` };
+      if (error instanceof OpError) return notImported(`Not imported: ${error.message}`);
       throw error;
     }
     return this.landChecked(
