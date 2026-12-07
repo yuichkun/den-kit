@@ -8,6 +8,7 @@
 // box and never stops the rest of the plugin.
 import { inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { COLOR_TOKENS, tokenVar, type CanvasElement } from '../work/ui.ts';
+import { NOTCH_PX, notchesOf } from '../behaviors/index.ts';
 import { toUnit } from './format.ts';
 import { TAP } from './meters.ts';
 import {
@@ -235,8 +236,9 @@ function leave(e: PointerEvent) {
 function wheel(e: WheelEvent) {
   if (!live()) return;
   e.preventDefault();
-  const scale = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
-  send('wheel', e, { dx: e.deltaX * scale, dy: e.deltaY * scale, over: true });
+  // In notches, as the knobs and sliders count the wheel (src/behaviors/dom.ts): 100 a notch.
+  const n = notchesOf(e, devicePixelRatio);
+  send('wheel', e, { dx: n.x * NOTCH_PX, dy: n.y * NOTCH_PX, over: true });
 }
 function dbl(e: MouseEvent) {
   if (live()) {

@@ -89,20 +89,65 @@ describe('rule 3: a wheel notch is 1% of the range, 0.1% with Shift', () => {
     slider.wheel({ up: false });
     near(slider.value, 49);
   });
-  it('a trackpad moves by as much as it scrolls: its small events add up to the notches they are worth', () => {
-    const knob = new Knob(range, 50);
-    for (let i = 0; i < 20; i++) knob.wheel({ up: true, notches: notchesOf(-5) });
-    near(knob.value, 51);
-    const slider = new Slider(range, { orientation: 'vertical', length: 300 }, 50);
-    for (let i = 0; i < 40; i++) slider.wheel({ up: false, shift: true, notches: notchesOf(2.5) });
-    near(slider.value, 49.9);
+  // Wheel events as Chromium builds them (components/input/web_input_event_builders_mac.mm,
+  // ui/events/blink/web_input_event_builders_win.cc, third_party/blink/.../wheel_event.cc):
+  // deltaY = -delta / ratio and wheelDeltaY = trunc(ticks * 120 / ratio), where a macOS mouse
+  // notch is delta = 40 × NSEvent.deltaY (0.1 a slow notch, more when accelerated) and
+  // ticks = ±1 without acceleration; a macOS trackpad is delta = its points and
+  // ticks = points / 40; a Windows notch is delta = 100 px and ticks = 1; a Linux notch
+  // is delta = 120 and ticks = 1.
+  const chromium = (delta: number, ticks: number, ratio: number) => ({
+    deltaX: 0,
+    deltaY: -delta / ratio,
+    deltaMode: 0,
+    wheelDeltaX: 0,
+    wheelDeltaY: Math.trunc((ticks * 120) / ratio),
   });
-  it('a wheel event is worth its deltaY in notches: 100 px or 3 lines a notch, a page a notch', () => {
-    near(notchesOf(100), 1);
-    near(notchesOf(-100, 0), 1);
-    near(notchesOf(4), 0.04);
-    near(notchesOf(3, 1), 1);
-    near(notchesOf(-1, 2), 1);
+  const turn = (b: Knob | Slider, e: Parameters<typeof notchesOf>[0], ratio = 1, shift = false) => {
+    const n = notchesOf(e, ratio).y;
+    b.wheel({ up: n < 0, shift, notches: Math.abs(n) });
+  };
+  it('a mouse notch is 1% on every platform: macOS (slow and accelerated, Retina or not), Windows, Linux', () => {
+    const knob = new Knob(range, 50);
+    turn(knob, chromium(-0.1 * 40, -1, 2), 2); // macOS, slow notch down, Retina
+    near(knob.value, 49);
+    turn(knob, chromium(0.1 * 40, 1, 1), 1); // macOS, slow notch up
+    near(knob.value, 50);
+    turn(knob, chromium(1.6 * 40, 1, 2), 2); // macOS, accelerated: still one notch
+    near(knob.value, 51);
+    turn(knob, chromium(100, 1, 1), 1); // Windows
+    near(knob.value, 52);
+    turn(knob, chromium(100 * 1.5, 1, 1.5), 1.5); // Windows at 150%
+    near(knob.value, 53);
+    turn(knob, chromium(120, 1, 1), 1); // Linux
+    near(knob.value, 54);
+    turn(knob, chromium(-120, -1, 1), 1, true); // with Shift
+    near(knob.value, 53.9);
+  });
+  it('a trackpad moves by as much as it scrolls: on macOS 40 points a notch', () => {
+    for (const ratio of [1, 2]) {
+      const slider = new Slider(range, { orientation: 'vertical', length: 300 }, 50);
+      // Forty events of 2 points each, then the same back.
+      for (let i = 0; i < 40; i++) turn(slider, chromium(2, 2 / 40, ratio), ratio);
+      near(slider.value, 52);
+      for (let i = 0; i < 40; i++) turn(slider, chromium(-2, -2 / 40, ratio), ratio);
+      near(slider.value, 50);
+    }
+  });
+  it('an event without wheelDelta is read from deltaY: 100 px, 3 lines or a page a notch', () => {
+    const at = (deltaY: number, deltaMode = 0) => notchesOf({ deltaX: 0, deltaY, deltaMode }).y;
+    near(at(100), 1);
+    near(at(-4), -0.04);
+    near(at(3, 1), 1);
+    near(at(-1, 2), -1);
+    near(notchesOf({ deltaX: 0, deltaY: 0, deltaMode: 0, wheelDeltaY: 120 }).y, 0);
+    // An event made by script: Chromium copies deltaY into wheelDeltaY.
+    near(notchesOf({ deltaX: 0, deltaY: 3, deltaMode: 1, wheelDeltaY: 3 }).y, 1);
+  });
+  it('Shift turns a macOS mouse wheel sideways: the notch is along x', () => {
+    const e = { deltaX: -4, deltaY: 0, deltaMode: 0, wheelDeltaX: 120, wheelDeltaY: 0 };
+    near(notchesOf(e).x, -1);
+    near(notchesOf(e).y, 0);
   });
 });
 

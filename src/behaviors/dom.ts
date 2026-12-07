@@ -28,15 +28,37 @@ export interface ListenOptions {
   box?: (rect: DOMRect) => { width: number; height: number };
 }
 
-/** Scrolling that makes one wheel notch: a mouse notch in pixels (Chromium) and in lines (Firefox). */
+/** What `notchesOf` reads of a wheel event. */
+export interface WheelDeltas {
+  deltaX: number;
+  deltaY: number;
+  deltaMode: number;
+  /** The legacy count Chromium gives: 120 a notch, divided by the device pixel ratio. */
+  wheelDeltaX?: number;
+  wheelDeltaY?: number;
+}
+/** A notch in `wheelDeltaX` and `wheelDeltaY` at a device pixel ratio of 1. */
+export const WHEEL_DELTA = 120;
+/** A notch in `deltaX` and `deltaY`, for an event without `wheelDelta`: in pixels and in lines (Firefox). A page is a notch. */
 export const NOTCH_PX = 100;
 export const NOTCH_LINES = 3;
 
-/** How many notches a wheel event's `deltaY` is worth, by its `deltaMode`: a trackpad's small events are fractions of one. */
-export function notchesOf(deltaY: number, deltaMode = 0): number {
-  const notches =
-    deltaMode === 1 ? deltaY / NOTCH_LINES : deltaMode === 2 ? deltaY : deltaY / NOTCH_PX;
-  return Math.abs(notches);
+/**
+ * How many notches a wheel event is worth along each axis, signed as `deltaX` and `deltaY`
+ * (down and right are positive). Chromium's `wheelDelta` counts each notch of a mouse wheel
+ * as one, without the acceleration that macOS adds to `deltaY`, and a trackpad's small
+ * events as fractions of one (on macOS, 40 px of scrolling a notch); an event without it is
+ * read from `deltaY` by its `deltaMode`.
+ */
+export function notchesOf(e: WheelDeltas, pixelRatio = 1): { x: number; y: number } {
+  const axis = (delta: number, legacy = 0) => {
+    if (delta === 0) return 0;
+    // The browser's own events point wheelDelta the other way from delta; an event made
+    // by script carries its delta there instead.
+    if (Math.sign(legacy) === -Math.sign(delta)) return (-legacy * pixelRatio) / WHEEL_DELTA;
+    return e.deltaMode === 1 ? delta / NOTCH_LINES : e.deltaMode === 2 ? delta : delta / NOTCH_PX;
+  };
+  return { x: axis(e.deltaX, e.wheelDeltaX), y: axis(e.deltaY, e.wheelDeltaY) };
 }
 
 const keyOf = (e: KeyboardEvent): KeyInput => ({
@@ -91,13 +113,13 @@ export function listen(
     if (held.has(e.pointerId)) up(e);
   };
   const wheel = (e: WheelEvent) => {
-    if (!behavior.wheel || e.deltaY === 0) return;
+    if (!behavior.wheel) return;
+    const n = notchesOf(e, devicePixelRatio);
+    // Shift turns a mouse wheel sideways on macOS: Shift+wheel is still the fine wheel.
+    const along = n.y !== 0 ? n.y : e.shiftKey ? n.x : 0;
+    if (along === 0) return;
     e.preventDefault();
-    behavior.wheel({
-      up: e.deltaY < 0,
-      shift: e.shiftKey,
-      notches: notchesOf(e.deltaY, e.deltaMode),
-    });
+    behavior.wheel({ up: along < 0, shift: e.shiftKey, notches: Math.abs(along) });
   };
   // A key the control takes is the control's alone: the page's shortcuts do not see it.
   const keydown = (e: KeyboardEvent) => {
