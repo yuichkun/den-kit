@@ -23,7 +23,7 @@ describe('the keys den-kit takes from a code part', () => {
     ])
       expect(partKey(down({ key, code }), person)).toMatchObject({
         type: 'keydown',
-        key,
+        key: key.toLowerCase(),
         code,
         bubbles: true,
       });
@@ -89,11 +89,31 @@ describe('the keys den-kit takes from a code part', () => {
     // Shift held meanwhile: ";" comes up as ":".
     expect(
       partKey({ kind: 'keyup', key: ':', code: 'Semicolon', shift: true }, person),
-    ).toMatchObject({ type: 'keyup', key: ':', code: 'Semicolon' });
+    ).toMatchObject({ type: 'keyup', key: ';', code: 'Semicolon', shiftKey: false });
     expect(partKey(down({ key: 'a', code: 'KeyA' }), person)).not.toBeNull();
     expect(partKey({ kind: 'keyup', key: 'a', code: 'KeyA', meta: true }, person)).not.toBeNull();
     // Once up, or never taken down, such a key is not taken.
     expect(partKey({ kind: 'keyup', key: 'a', code: 'KeyA', meta: true }, person)).toBeNull();
     expect(partKey({ kind: 'keyup', key: 'e', code: 'KeyE', meta: true }, person)).toBeNull();
+  });
+
+  it("passes on an event of den-kit's own making, not the fields the part sent", () => {
+    // An allowed key named with another key's physical key, or with Shift for another shortcut.
+    expect(partKey(down({ key: '.', code: 'KeyE', meta: true }), person)).toMatchObject({
+      key: '.',
+      code: 'Period',
+    });
+    expect(partKey(down({ key: 'a', code: 'Digit1', shift: true }), person)).toMatchObject({
+      key: 'a',
+      code: 'KeyA',
+      shiftKey: false,
+    });
+    expect(
+      partKey(down({ key: 'Z', code: 'KeyZ', meta: true, shift: true }), person),
+    ).toMatchObject({ key: 'Z', code: 'KeyZ', metaKey: true, shiftKey: true, altKey: false });
+    expect(partKey(down({ key: 'e', code: 'KeyZ', meta: true }), person)).toMatchObject({
+      key: 'z',
+      code: 'KeyZ',
+    });
   });
 });

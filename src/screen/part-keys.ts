@@ -8,6 +8,7 @@
 // - it is one of the few keys a person playing a part needs: the computer keys that play notes and
 //   move the octave (behavior rule 8), ⌘Z / ⇧⌘Z / ⌘Y (Ctrl on other systems) and ⌘. that stops every
 //   note. For den-kit's other shortcuts the person clicks outside the part first.
+// den-kit passes on a key event of its own making for the key it took, not the fields the part sent.
 import { Keyboard } from '../behaviors/index.ts';
 
 /**
@@ -26,15 +27,23 @@ export interface PartKeyContext {
 
 export type PartKeyEvent = KeyboardEventInit & { type: 'keydown' | 'keyup' };
 
-/** The computer keys that play notes or move the octave. */
-function playsNote(key: string, code: string): boolean {
-  return new Keyboard(() => null).keyDown({
-    key,
+/** The physical key of each computer key that plays a note or moves the octave (behavior rule 8). */
+const NOTE_CODES: Readonly<Record<string, string>> = Object.fromEntries(
+  [...'awsedftgyhujkolpzx', ';'].map(k => [k, k === ';' ? 'Semicolon' : `Key${k.toUpperCase()}`]),
+);
+/** The computer key of the keyboard behavior that a key name stands for, if any. */
+function noteKey(key: string): string | null {
+  const k = key.toLowerCase();
+  const code = NOTE_CODES[k];
+  if (!code) return null;
+  const plays = new Keyboard(() => null).keyDown({
+    key: k,
     code,
     shift: false,
     repeat: false,
     command: false,
   });
+  return plays ? k : null;
 }
 
 /**
@@ -44,8 +53,26 @@ function playsNote(key: string, code: string): boolean {
  * ends notes by the physical key.
  */
 export function partKeys(): (m: PartKeyMessage, context: PartKeyContext) => PartKeyEvent | null {
-  /** The physical keys of the notes taken down and not yet up. */
-  const notes = new Set<string>();
+  /** The notes taken down and not yet up: the physical key the part named, and the key den-kit passed on. */
+  const notes = new Map<string, string>();
+  const event = (
+    type: 'keydown' | 'keyup',
+    key: string,
+    code: string,
+    mods: { meta?: boolean; ctrl?: boolean; shift?: boolean } = {},
+    repeat = false,
+  ): PartKeyEvent => ({
+    type,
+    key,
+    code,
+    metaKey: !!mods.meta,
+    ctrlKey: !!mods.ctrl,
+    shiftKey: !!mods.shift,
+    altKey: false,
+    repeat,
+    bubbles: true,
+    cancelable: true,
+  });
   return (m, context) => {
     if (!context.focused) return null;
     const type = m.kind === 'keyup' ? 'keyup' : 'keydown';
@@ -55,28 +82,25 @@ export function partKeys(): (m: PartKeyMessage, context: PartKeyContext) => Part
     const meta = m.meta === true,
       ctrl = m.ctrl === true,
       shift = m.shift === true,
-      alt = m.alt === true;
-    const mod = meta || ctrl;
+      alt = m.alt === true,
+      repeat = m.repeat === true;
     const id = code || key.toLowerCase();
-    const note = !mod && !alt && playsNote(key, code);
-    const allowed =
-      note ||
-      (mod && !alt && (code === 'KeyZ' || (code === 'KeyY' && !shift) || key === '.')) ||
-      (type === 'keyup' && notes.has(id));
-    if (!allowed) return null;
-    if (type === 'keyup') notes.delete(id);
-    else if (note) notes.add(id);
-    return {
-      type,
-      key,
-      code,
-      metaKey: meta,
-      ctrlKey: ctrl,
-      shiftKey: shift,
-      altKey: alt,
-      repeat: m.repeat === true,
-      bubbles: true,
-      cancelable: true,
-    };
+    const held = notes.get(id);
+    if (type === 'keyup' && held) {
+      notes.delete(id);
+      return event('keyup', held, NOTE_CODES[held]);
+    }
+    if (alt) return null;
+    if (meta || ctrl) {
+      const mods = { meta, ctrl, shift };
+      if (code === 'KeyZ') return event(type, shift ? 'Z' : 'z', 'KeyZ', mods, repeat);
+      if (code === 'KeyY' && !shift) return event(type, 'y', 'KeyY', mods, repeat);
+      if (key === '.' && !shift) return event(type, '.', 'Period', mods, repeat);
+      return null;
+    }
+    const note = noteKey(key);
+    if (!note) return null;
+    if (type === 'keydown') notes.set(id, note);
+    return event(type, note, NOTE_CODES[note], {}, repeat);
   };
 }
