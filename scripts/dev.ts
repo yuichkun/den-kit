@@ -1,6 +1,6 @@
 // `vp run dev`: the local AI bridge (127.0.0.1:5181) and the Vite dev server
 // for the editor (127.0.0.1:5180), in one process. The bridge starts first and the
-// page receives its per-launch token through virtual:kit-bridge.
+// page reads its per-launch token from the bridge (GET /__kit/token through Vite).
 import { createServer } from 'vite';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';

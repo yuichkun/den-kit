@@ -608,22 +608,20 @@ describe('parts inside parts', () => {
     expect(r.created).toEqual(['inner1']);
     expect(doc.nodes.inner1!.inside).toBe('tone');
     expect(doc.nodes.filter1!.inside).toBe('inner');
-    // The outer part's parameter followed the knob into the inner part? No: the knob moved, so the outer parameter is gone.
-    expect(doc.parts.tone!.params).toEqual([]);
+    // The outer part's parameter follows the knob into the inner part: it stands for the inner part's parameter.
     expect(doc.parts.inner!.params.map(p => p.id)).toEqual(['resonance']);
+    expect(doc.parts.tone!.params).toEqual([
+      { id: 'resonance', node: 'inner1', port: 'resonance' },
+    ]);
     const flat = validate(doc, catalog).flat.doc;
     expect(flat.nodes.tone1_inner1_filter1).toBeDefined();
     expect(sound(doc)).toEqual(sound(bass()));
-    const p = apply(
-      doc,
-      { op: 'addParam', part: 'tone', node: 'inner1', port: 'resonance', id: 'peak' },
-      { op: 'setValue', node: 'tone1', port: 'peak', value: 5 },
-    ).doc;
+    const p = apply(doc, { op: 'setValue', node: 'tone1', port: 'resonance', value: 5 }).doc;
     const g = generate(p, catalog);
     expect(g.values.tone1_inner1_filter1_resonance).toBe(5);
     expect(
       currentValues(
-        apply(p, { op: 'setValue', node: 'tone1', port: 'peak', value: 6 }).doc,
+        apply(p, { op: 'setValue', node: 'tone1', port: 'resonance', value: 6 }).doc,
         catalog,
         g,
       ).tone1_inner1_filter1_resonance,
@@ -636,6 +634,60 @@ describe('parts inside parts', () => {
         g,
       ),
     ).toEqual(g.values);
+  });
+  it('a parameter of the outer part keeps its value and its cable when its knob goes into a part inside, and when that part is unpacked', () => {
+    const doc = apply(
+      toned().doc,
+      { op: 'setValue', node: 'tone1', port: 'resonance', value: 3 },
+      { op: 'addNode', node: { id: 'knob9', type: 'ui.knob' } },
+      {
+        op: 'connect',
+        from: { node: 'knob9', port: 'out' },
+        to: { node: 'tone1', port: 'resonance' },
+      },
+    ).doc;
+    const resonance = (d: PatchDocument) =>
+      Object.values(validate(d, catalog).flat.doc.nodes).find(n => n.type === 'den.filter')!.values
+        .resonance;
+    const into = (d: PatchDocument) =>
+      Object.values(d.edges)
+        .filter(e => e.from.node === 'knob9')
+        .map(e => `${e.to.node}.${e.to.port}`);
+    const made = apply(doc, { op: 'makePart', ids: ['filter1'], name: 'Inner' });
+    undoes(doc, made);
+    expect(made.doc.parts.tone!.params).toEqual([
+      { id: 'resonance', node: 'inner1', port: 'resonance' },
+    ]);
+    expect(made.doc.nodes.tone1!.values.resonance).toBe(3);
+    expect(into(made.doc)).toEqual(['tone1.resonance']);
+    expect(resonance(made.doc)).toBe(3);
+    const unpacked = apply(made.doc, { op: 'unpackPart', node: 'inner1' });
+    undoes(made.doc, unpacked);
+    expect(unpacked.doc.parts.tone!.params).toEqual([
+      { id: 'resonance', node: 'filter1', port: 'resonance' },
+    ]);
+    expect(unpacked.doc.nodes.tone1!.values.resonance).toBe(3);
+    expect(into(unpacked.doc)).toEqual(['tone1.resonance']);
+    expect(resonance(unpacked.doc)).toBe(3);
+    // A knob that is not a main knob (so not made a parameter by itself) stays shown too.
+    const extra = apply(
+      doc,
+      { op: 'addNode', node: { id: 'mul9', type: 'kit.mul', inside: 'tone' } },
+      { op: 'addParam', part: 'tone', node: 'mul9', port: 'a', id: 'amount' },
+      { op: 'setValue', node: 'tone1', port: 'amount', value: 0.25 },
+    ).doc;
+    const deeper = apply(extra, { op: 'makePart', ids: ['mul9'], name: 'Scale' }).doc;
+    expect(deeper.parts.scale!.params.map(p => `${p.id} ${p.node}.${p.port}`)).toEqual([
+      'b mul9.b',
+      'a mul9.a',
+    ]);
+    expect(deeper.parts.tone!.params.find(p => p.id === 'amount')).toEqual({
+      id: 'amount',
+      node: 'scale1',
+      port: 'a',
+    });
+    expect(deeper.nodes.tone1!.values.amount).toBe(0.25);
+    expect(validate(deeper, catalog).flat.doc.nodes.tone1_scale1_mul9!.values.a).toBe(0.25);
   });
   it('a definition used in itself (a broken file) is reported, never expanded forever; deep nesting stops at the cap', () => {
     const doc = nested().doc;

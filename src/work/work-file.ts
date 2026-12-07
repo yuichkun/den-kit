@@ -4,7 +4,9 @@
 // when the work was built, `build/` (the playable build). Reading never trusts
 // the file: sizes are checked before anything is read, every content must hash
 // to its name, and what den-kit reads itself must be what it says; what is
-// broken is dropped and reported, so the work opens without it.
+// broken is dropped and reported, so the work opens without it. Writing leaves
+// out the contents it cannot get and says which files they are: the record
+// still names those files, and reading leaves them out.
 import type { Catalog } from './catalog.ts';
 import { HASH, WORK_LIMITS, isContent, sha256, sniff, typeOfPath } from './files.ts';
 import type { Issue } from './issues.ts';
@@ -35,12 +37,15 @@ const RECORD_BYTES = 2 * WORK_LIMITS.workBytes;
 /** The playable build's static files, by path inside the build. */
 export type PlayableBuild = Record<string, Uint8Array>;
 
-/** Write a work file. `contents` gives the bytes of each hash the work's files refer to. */
+/**
+ * Write a work file. `contents` gives the bytes of each hash the work's files refer to; `missing` lists the files
+ * whose contents it did not give, which the work file leaves out.
+ */
 export async function writeWorkFile(
   doc: PatchDocument,
   contents: (hash: string) => Promise<Uint8Array | null>,
   build?: PlayableBuild,
-): Promise<Uint8Array> {
+): Promise<{ bytes: Uint8Array; missing: string[] }> {
   const encoder = new TextEncoder();
   const entries: ZipEntry[] = [
     {
@@ -54,17 +59,20 @@ export async function writeWorkFile(
       ),
     },
   ];
-  const written = new Set<string>();
+  const got = new Map<string, Uint8Array | null>();
+  const missing: string[] = [];
   for (const [path, file] of Object.entries(doc.files)) {
-    if (!isContent(file) || !file.hash || file.url || written.has(file.hash)) continue;
-    const data = await contents(file.hash);
-    if (!data) throw new Error(`The contents of ${path} are missing; the work cannot be written.`);
-    entries.push({ path: CONTENTS + file.hash, data });
-    written.add(file.hash);
+    if (!isContent(file) || !file.hash || file.url) continue;
+    if (!got.has(file.hash)) {
+      const data = await contents(file.hash);
+      got.set(file.hash, data);
+      if (data) entries.push({ path: CONTENTS + file.hash, data });
+    }
+    if (!got.get(file.hash)) missing.push(path);
   }
   for (const [path, data] of Object.entries(build ?? {}))
     entries.push({ path: BUILD + path, data });
-  return writeZip(entries);
+  return { bytes: writeZip(entries), missing: missing.sort() };
 }
 
 export type ReadResult =

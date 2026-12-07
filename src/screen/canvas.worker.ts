@@ -4,8 +4,9 @@
 // e is a press, a move, a release, a wheel turn, a double click or the mouse
 // leaving, at e.x, e.y in the canvas; f.set / f.setNorm move controls the way a hand
 // on them would (the page makes one press one undo step).
-// Nothing here can reach the page; fetch, sockets and storage are taken away before the
-// code loads (what still gets through is in docs/usage.md, Known limitations).
+// The code runs on den-kit's own origin, so it gets nothing but computing and drawing:
+// storage, sockets and every other way out are taken away before it loads, and the
+// host's policy for this script (canvas-policy.ts) lets it load no script but its own.
 /// <reference lib="webworker" />
 import {
   NO_POINTER,
@@ -20,6 +21,7 @@ import {
   type CanvasValue,
   type PendingWrites,
 } from './canvas-api.ts';
+import { COMPUTE_GLOBALS, lockDown } from '../work/lockdown.ts';
 
 interface Frame {
   t: number;
@@ -79,32 +81,31 @@ const pending: PendingWrites = new Map();
 let writes = 0;
 let cursor = 'default';
 
-for (const name of [
-  'fetch',
-  'XMLHttpRequest',
-  'WebSocket',
-  'WebTransport',
-  'EventSource',
-  'importScripts',
-  'Worker',
-  'SharedWorker',
-  'indexedDB',
-  'caches',
-  'BroadcastChannel',
-]) {
-  for (let o: object | null = self; o; o = Object.getPrototypeOf(o)) {
-    try {
-      delete (o as Record<string, unknown>)[name];
-    } catch {
-      /* not ours to delete */
-    }
-  }
-  try {
-    Object.defineProperty(self, name, { value: undefined, configurable: false, writable: false });
-  } catch {
-    /* already gone */
-  }
-}
+// Before the drawing code loads, the worker keeps only computing and drawing: no storage,
+// no way to send or receive, no device (src/work/lockdown.ts). The host's policy for
+// this script (canvas-policy.ts) stops what import() would load.
+lockDown([
+  ...COMPUTE_GLOBALS,
+  'OffscreenCanvas',
+  'OffscreenCanvasRenderingContext2D',
+  'ImageBitmapRenderingContext',
+  'WebGLRenderingContext',
+  'WebGL2RenderingContext',
+  'CanvasGradient',
+  'CanvasPattern',
+  'Path2D',
+  'ImageData',
+  'ImageBitmap',
+  'createImageBitmap',
+  'TextMetrics',
+  'DOMMatrix',
+  'DOMMatrixReadOnly',
+  'DOMPoint',
+  'DOMPointReadOnly',
+  'DOMRect',
+  'DOMRectReadOnly',
+  'DOMQuad',
+]);
 
 /** The line of the user's code an error points at (blob: module stack). */
 function lineOf(error: unknown): number | undefined {

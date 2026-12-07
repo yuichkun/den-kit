@@ -65,7 +65,7 @@ describe('the work file', () => {
   });
   it('a written work file reads back as the same work, with its contents', async () => {
     const { doc, hash, contents } = await work();
-    const bytes = await writeWorkFile(doc, async h => contents.get(h) ?? null);
+    const bytes = (await writeWorkFile(doc, async h => contents.get(h) ?? null)).bytes;
     const read = await readWorkFile(bytes, catalog);
     if (!read.ok) throw new Error(read.error);
     expect(read.report).toEqual([]);
@@ -80,7 +80,7 @@ describe('the work file', () => {
     const { doc, contents } = await work();
     const build = { 'index.html': new TextEncoder().encode('<!doctype html>') };
     const read = await readWorkFile(
-      await writeWorkFile(doc, async h => contents.get(h) ?? null, build),
+      (await writeWorkFile(doc, async h => contents.get(h) ?? null, build)).bytes,
       catalog,
     );
     if (!read.ok) throw new Error(read.error);
@@ -97,7 +97,7 @@ describe('the work file', () => {
       [{ op: 'setProjectFiles', files }],
       catalog,
     ).doc;
-    const bytes = await writeWorkFile(doc, async () => null);
+    const bytes = (await writeWorkFile(doc, async () => null)).bytes;
     expect(readZip(bytes, limits)[0]!.data.length).toBeGreaterThan(WORK_LIMITS.fileBytes);
     const read = await readWorkFile(bytes, catalog);
     if (!read.ok) throw new Error(read.error);
@@ -105,21 +105,32 @@ describe('the work file', () => {
     // A work file's build.json may hold the text files as well.
     const build = { 'build.json': new Uint8Array(WORK_LIMITS.fileBytes + 1) };
     const withBuild = await readWorkFile(
-      await writeWorkFile(starter('bass', catalog), async () => null, build),
+      (await writeWorkFile(starter('bass', catalog), async () => null, build)).bytes,
       catalog,
     );
     if (!withBuild.ok) throw new Error(withBuild.error);
     expect(withBuild.build['build.json']!.length).toBe(WORK_LIMITS.fileBytes + 1);
   }, 60_000);
 
-  it('cannot be written without the contents it names', async () => {
+  it('leaves out the contents it cannot get, says which files they are, and still opens', async () => {
     const { doc } = await work();
-    await expect(writeWorkFile(doc, async () => null)).rejects.toThrow(/dot\.png/);
+    const written = await writeWorkFile(doc, async () => null);
+    expect(written.missing).toEqual(['assets/dot.png']);
+    expect(readZip(written.bytes, limits).map(e => e.path)).toEqual(['work.json']);
+    const read = await readWorkFile(written.bytes, catalog);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.doc.files['assets/dot.png']).toBeUndefined();
+    expect(read.report.map(i => i.message)).toContain(
+      'assets/dot.png: its contents are not in the work file; left out.',
+    );
   });
 
   it('contents that do not hash to their name, or that are not what the file says, are left out with a reason', async () => {
     const { doc, hash, contents } = await work();
-    const good = readZip(await writeWorkFile(doc, async h => contents.get(h) ?? null), limits);
+    const good = readZip(
+      (await writeWorkFile(doc, async h => contents.get(h) ?? null)).bytes,
+      limits,
+    );
     // Damaged on the way: the bytes no longer match their hash.
     const damaged = good.map(e =>
       e.path === `contents/${hash}` ? { ...e, data: new Uint8Array([...PNG.slice(0, -1), 9]) } : e,
@@ -156,7 +167,7 @@ describe('the work file', () => {
 
   it('refuses what is not a work file, is damaged as a whole, or comes from a newer den-kit', async () => {
     const { doc, contents } = await work();
-    const bytes = await writeWorkFile(doc, async h => contents.get(h) ?? null);
+    const bytes = (await writeWorkFile(doc, async h => contents.get(h) ?? null)).bytes;
     expect(
       await readWorkFile(new TextEncoder().encode('{"schema":"den-kit/patch"}'), catalog),
     ).toMatchObject({

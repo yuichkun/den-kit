@@ -12,8 +12,9 @@
 // (such as the dev server's settings) can change them: a CSP that lets the frame
 // connect only to its own origin and the origins the person allowed for the work
 // (and run nothing from elsewhere), COEP and CORP for den-kit's cross-origin
-// isolated page, nosniff. What headers do not cover is set on the window
-// (window-rules.ts).
+// isolated page, nosniff. The sandbox never serves a service worker's script: the
+// worker would answer the frame's loads itself, without these rules. What headers
+// do not cover is set on the window (window-rules.ts).
 // In the desktop app, requests reach the sandbox only with a per-launch secret
 // header the window adds (other programs and web pages do not have it); a browser
 // cannot add one, so the development host's sandbox answers without it.
@@ -263,6 +264,15 @@ export class SandboxServer {
     }
     if (work === null) {
       res.writeHead(404, { 'content-type': 'text/plain' }).end('no such work is open');
+      return true;
+    }
+    if (
+      req.headers['service-worker'] === 'script' ||
+      req.headers['sec-fetch-dest'] === 'serviceworker'
+    ) {
+      res
+        .writeHead(403, { ...this.headers(work), 'content-type': 'text/plain' })
+        .end('A code part cannot register a service worker.');
       return true;
     }
     const settings = this.works.get(work)!;
