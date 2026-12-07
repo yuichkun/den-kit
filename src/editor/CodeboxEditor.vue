@@ -4,7 +4,7 @@
 import { computed, ref, watch } from 'vue';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import { droppedCables, type PortRenames } from '../work/ops.ts';
-import type { PatchEdge, PortSpec } from '../work/schema.ts';
+import type { PatchEdge, PatchNode, PortSpec } from '../work/schema.ts';
 import { useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
 
@@ -18,24 +18,43 @@ type PortRow = PortSpec & { was?: string };
 const rows = (list: PortSpec[]): PortRow[] => list.map(p => ({ ...p, was: p.id }));
 const inputs = ref<PortRow[]>(rows(node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }]));
 const outputs = ref<PortRow[]>(rows(node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }]));
-/**
- * When the codebox's ports change behind the dialog (undo, redo), each row follows the port
- * it stood for: a row whose port is gone takes the one that came in its place, in order,
- * and is a new port when none did. So Apply after an undone rename keeps the cables.
- */
-function follow(list: PortRow[], before: PortSpec[], after: PortSpec[]) {
-  const now = after.map(p => p.id);
-  const came = now.filter(id => !before.some(p => p.id === id) && !list.some(r => r.was === id));
-  for (const row of list)
-    if (row.was !== undefined && !now.includes(row.was)) row.was = came.shift();
+/** A rename this dialog applied: the ports before and after, and old id → new id per side. */
+interface Applied {
+  before: string;
+  after: string;
+  renames: Required<PortRenames>;
 }
+const applied: Applied[] = [];
+const portsKey = (ports: PatchNode['ports']) => JSON.stringify(ports ?? null);
+/**
+ * When undo or redo changes the codebox's ports behind the dialog, each row follows the port
+ * it stood for, through the renames this dialog applied: back when one is undone, forward
+ * when it is redone. Any other change keeps the rows whose port is still there; a row whose
+ * port went is a new port. So Apply after an undone rename renames again.
+ */
 watch(
   () => node.value?.ports,
   (after, before) => {
-    if (!after || !before) return;
-    follow(inputs.value, before.inputs, after.inputs);
-    follow(outputs.value, before.outputs, after.outputs);
+    const from = portsKey(before),
+      to = portsKey(after);
+    const undone = applied.findLast(a => a.after === from && a.before === to);
+    const redone = undone ? undefined : applied.findLast(a => a.before === from && a.after === to);
+    for (const side of ['inputs', 'outputs'] as const) {
+      const map = undone
+        ? Object.fromEntries(Object.entries(undone.renames[side]).map(([a, b]) => [b, a]))
+        : (redone?.renames[side] ?? {});
+      const now = (after?.[side] ?? []).map(p => p.id);
+      for (const row of side === 'inputs' ? inputs.value : outputs.value)
+        if (row.was !== undefined)
+          row.was = Object.hasOwn(map, row.was)
+            ? map[row.was]
+            : now.includes(row.was)
+              ? row.was
+              : undefined;
+    }
   },
+  // Before apply() reads the rows again after its own commit.
+  { flush: 'sync' },
 );
 const specs = (list: PortRow[]): PortSpec[] => list.map(({ id, type }) => ({ id, type }));
 const renamed = (list: PortRow[]) =>
@@ -68,6 +87,11 @@ function apply() {
     session.toast('warn', r.error.message);
     return;
   }
+  applied.push({
+    before: portsKey(before.nodes[props.id]?.ports),
+    after: portsKey(node.value?.ports),
+    renames: { inputs: renames.inputs ?? {}, outputs: renames.outputs ?? {} },
+  });
   for (const p of [...inputs.value, ...outputs.value]) p.was = p.id;
   // A port that is gone takes its cables with it: say so, or the sound just stops.
   const dropped = droppedCables(before, session.doc.value, props.id);

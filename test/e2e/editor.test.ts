@@ -565,13 +565,14 @@ describe('patch editor', () => {
 
     await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
     const ports = page.locator('[data-testid=codebox-editor] .port input');
-    await ports.nth(0).fill('src');
+    // Overlapping renames: in takes amt's name, and amt becomes level.
+    await ports.nth(0).fill('amt');
     await ports.nth(1).fill('level');
-    await page.locator('[data-testid=codebox-source]').fill(box('src level'));
+    await page.locator('[data-testid=codebox-source]').fill(box('amt level'));
     await page.click('[data-testid=codebox-editor] button.primary');
     assert.equal((await waitCompiled(page)).status, 'ok');
-    assert.deepEqual(await into(), ['kit.gain->src', 'ui.knob->level']);
-    assert.deepEqual(await kit(page, k => k.doc.value.nodes.box1.values), { src: 0, level: 0.3 });
+    assert.deepEqual(await into(), ['kit.gain->amt', 'ui.knob->level']);
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.box1.values), { amt: 0, level: 0.3 });
     assert.equal(
       await kit(page, k => k.toasts.value.some((t: any) => /Disconnected/.test(t.text))),
       false,
@@ -582,7 +583,8 @@ describe('patch editor', () => {
     assert.equal(await snapshot(page), before);
     await page.click('[data-testid=codebox-editor] button.primary');
     assert.equal((await waitCompiled(page)).status, 'ok');
-    assert.deepEqual(await into(), ['kit.gain->src', 'ui.knob->level']);
+    assert.deepEqual(await into(), ['kit.gain->amt', 'ui.knob->level']);
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.box1.values), { amt: 0, level: 0.3 });
     // The rename is one step: one undo brings the old names, cables and value back.
     await page.click('[data-testid=codebox-editor] button:text-is("Close")');
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
