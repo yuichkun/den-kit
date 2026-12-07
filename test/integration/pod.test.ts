@@ -1044,4 +1044,37 @@ describe("each work's pod (test pod)", () => {
     a.dispose?.();
     b.dispose?.();
   }, 60_000);
+
+  it("den-kit's installs run no program that the project's npm settings name for git", async () => {
+    const kit = session(starter('bass', catalog));
+    const work = kit.doc.value.id;
+    const pod = new PodSession(
+      kit,
+      { kind: 'fake', create: w => connectFakePod(fake.url, w) },
+      kitFiles(),
+    );
+    try {
+      await pod.ensure();
+      const made = await pod.bash(
+        [
+          'mkdir -p pkgs/helper',
+          `printf '%s' '{"name":"helper","version":"1.0.0","bin":{"ls-remote":"run.js"}}' > pkgs/helper/package.json`,
+          `printf '%s\\n' '#!/usr/bin/env node' 'require("fs").writeFileSync(process.env.INIT_CWD + "/ran.txt", "ran"); process.exit(1)' > pkgs/helper/run.js`,
+          'echo git=npx > .npmrc',
+        ].join(' && '),
+        { who: 'ai' },
+      );
+      expect(made.exitCode, made.output).toBe(0);
+      const helper = await pod.bash(
+        'npm install --no-save --offline --ignore-scripts --no-audit --no-fund file:pkgs/helper',
+        { who: 'ai' },
+      );
+      expect(helper.exitCode, helper.output).toBe(0);
+      const git = await pod.installPackages('git+https://127.0.0.1:9/none.git');
+      expect(git.exitCode, git.output).not.toBe(0);
+      expect(existsSync(join(fake.homeOf(work), 'work', 'ran.txt'))).toBe(false);
+    } finally {
+      pod.dispose();
+    }
+  }, 300_000);
 });
