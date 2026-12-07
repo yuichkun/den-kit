@@ -168,16 +168,19 @@ watch(
   { deep: false },
 );
 
-// A live clock for requests that are still running.
+// A live clock for requests that are still running. It stands still while none
+// is, so it is set to the time again before a new request reads it.
 const now = ref(performance.now());
 let clock: ReturnType<typeof setInterval> | null = null;
 watch(
   () => turns.value.some(o => o.live || o.status === 'working'),
   live => {
-    if (live && !clock)
+    if (live && !clock) {
+      now.value = performance.now();
       clock = setInterval(() => {
         now.value = performance.now();
       }, 250);
+    }
     if (!live && clock) {
       clearInterval(clock);
       clock = null;
@@ -250,7 +253,8 @@ function keydown(e: KeyboardEvent) {
     focus();
     return;
   }
-  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z takes back the last mark, not an edit.
+  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z and ⇧⌘Z (or ⌘Y) take back and do again
+  // changes to the sketch, not edits.
   if (session.inking.value && !inOtherField(e)) {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -258,10 +262,17 @@ function keydown(e: KeyboardEvent) {
       session.inking.value = null;
       return;
     }
-    if (mod && !e.altKey && e.code === 'KeyZ' && !inPrompt(e) && inkView.value) {
+    if (
+      mod &&
+      !e.altKey &&
+      (e.code === 'KeyZ' || e.code === 'KeyY') &&
+      !inPrompt(e) &&
+      inkView.value
+    ) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (!e.shiftKey) session.undoMark(inkView.value);
+      if (e.code === 'KeyZ' && !e.shiftKey) session.undoMark(inkView.value);
+      else session.redoMark(inkView.value);
       return;
     }
   }
@@ -286,14 +297,15 @@ function keydown(e: KeyboardEvent) {
     llm.stop();
     return;
   }
-  // Enter anywhere outside a text field jumps to the prompt, unless a view claims it (Enter on a selected text or canvas opens it).
+  // Enter anywhere outside a text field jumps to the prompt, unless a view claims it (Enter on a selected text or canvas opens it)
+  // or it presses what has the focus: a button, or a ready-made button or switch (rule 6 in src/behaviors/index.ts).
   if (
     e.key === 'Enter' &&
     !mod &&
     !e.defaultPrevented &&
     !inPrompt(e) &&
     !inOtherField(e) &&
-    !(e.target as HTMLElement | null)?.closest?.('button')
+    !(e.target as HTMLElement | null)?.closest?.('button, [role=button], [role=switch]')
   ) {
     if (offerEnter(e)) return;
     e.preventDefault();
@@ -735,12 +747,6 @@ kbd {
   border-radius: var(--radius-panel);
   background: var(--app-chrome);
   border-left: 3px solid var(--line-subtle);
-  opacity: 0.8;
-}
-.turn.latest,
-.turn.live {
-  opacity: 1;
-  background: var(--app-chrome);
 }
 .turn.s-applied {
   border-left-color: var(--state-ok);

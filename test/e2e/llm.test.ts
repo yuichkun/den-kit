@@ -108,14 +108,29 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
       assert.deepEqual(listen.types, ['text', 'image']);
       assert.equal(listen.images[0]!.mimeType, 'image/png');
       assert.match(listen.images[0]!.prefix, /^iVBORw0KGgo/);
-      // ⌘Z takes the whole LLM edit back.
-      await page.locator('[data-testid=ai-input]').blur();
-      await page.keyboard.press('Control+z');
+      // ⌘Z right after sending, with the focus still in the (empty) prompt, takes the whole LLM edit back.
+      const nodes = () => kit(page, k => JSON.stringify(Object.keys(k.doc.value.nodes).sort()));
+      const after = await nodes();
       assert.equal(
-        await kit(page, k => JSON.stringify(Object.keys(k.doc.value.nodes).sort())),
-        before,
+        await page.evaluate(() => document.activeElement?.getAttribute('data-testid')),
+        'ai-input',
       );
+      // While something is typed, ⌘Z belongs to the text.
+      await page.keyboard.type('more');
+      await page.keyboard.press('Control+z');
+      assert.equal(await nodes(), after, 'typing in the prompt keeps its own undo');
+      await page.locator('[data-testid=ai-input]').fill('');
+      await page.keyboard.press('Control+z');
+      assert.equal(await nodes(), before);
       assert.equal((await lineFor(page, 'wobble the cutoff')).undone, true);
+      // ⇧⌘Z puts it back, and ⌘Y works the same way.
+      await page.keyboard.press('Control+Shift+z');
+      assert.equal(await nodes(), after);
+      await page.keyboard.press('Control+z');
+      await page.keyboard.press('Control+y');
+      assert.equal(await nodes(), after);
+      await page.keyboard.press('Control+z');
+      assert.equal(await nodes(), before);
       assert.deepEqual(errors, []);
       assert.deepEqual(h.codex!.violations(), []);
       await page.close();
@@ -266,6 +281,39 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
   );
 
   it(
+    'your edit made while it works, then more of the request: ⌘Z all the way gives back the work before it',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await ready(page);
+      const values = () =>
+        kit(page, k => ({
+          hz: k.doc.value.nodes.cut1.values.hz,
+          gain: k.doc.value.nodes.gain1.values.gain,
+          steps: k.history.size,
+        }));
+      const start = await values();
+      await prompt(page, 'open the filter, then raise the level', true);
+      await page.waitForFunction(
+        () => (window as any).__kit.doc.value.nodes.cut1.values.hz === 1500,
+        null,
+        { timeout: 15000 },
+      );
+      await kit(page, k => k.commit([{ op: 'setValue', node: 'cut1', port: 'hz', value: 444 }]));
+      const line = await settled(page, 'open the filter, then raise the level', 30000);
+      assert.equal(line.status, 'applied', JSON.stringify(line));
+      assert.deepEqual(await values(), { hz: 444, gain: 0.2, steps: start.steps + 2 });
+      await page.locator('[data-testid=ai-input]').blur();
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await values(), { hz: 444, gain: start.gain, steps: start.steps + 1 });
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await values(), start);
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it(
     'a Codex crash fails the request clearly; Codex restarts and the next request works',
     { timeout: 120000 },
     async () => {
@@ -282,6 +330,33 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
       const next = await settled(page, 'explain this patch', 30000);
       assert.equal(next.status, 'reply');
       assert.match(next.reply, /oscillator/);
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+  it(
+    'a request’s running time counts from when it was sent, however long the panel sat idle',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await ready(page);
+      await page.waitForTimeout(4000);
+      await prompt(page, 'silent model', true);
+      // Read the running time while the 1.5 s request is still going.
+      const shown: string[] = [];
+      for (let i = 0; i < 12; i++) {
+        await page.waitForTimeout(100);
+        const live = await kit(page, k => k.requests.history.value.at(-1)?.live);
+        if (!live) break;
+        shown.push((await page.textContent('[data-testid=ai-time]')) ?? '');
+      }
+      await settled(page, 'silent model', 30000);
+      const seconds = shown
+        .map(t => /([\d.]+) (m?s)/.exec(t))
+        .filter(m => m !== null)
+        .map(m => (m[2] === 's' ? Number(m[1]) : Number(m[1]) / 1000));
+      assert.ok(seconds.length > 0, `no running time was shown: ${JSON.stringify(shown)}`);
+      assert.ok(Math.max(...seconds) < 3, `the running time started late: ${shown.join(', ')}`);
       assert.deepEqual(errors, []);
       await page.close();
     },

@@ -99,7 +99,8 @@ export interface ConfigDef {
   /** Asset configs: the kind of file they take. */
   accepts?: 'audio';
   options?: readonly string[];
-  default: ConfigValue;
+  /** Left out, the config is optional: a node may have no value for it, and its doc says what the node does then. */
+  default?: ConfigValue;
   min?: number;
   max?: number;
   integer?: boolean;
@@ -134,6 +135,17 @@ export interface DenBinding {
   assets?: Readonly<Record<string, string>>;
 }
 
+/**
+ * A block whose DSP den-kit writes itself. `source` is an expression for a
+ * subgraph declaration, written once into the generated module under `name`.
+ * The subgraph takes `sampleRate` and the node's config; its tick takes an object
+ * of the inputs by port id and returns an object of the outputs by port id.
+ */
+export interface KitBinding {
+  name: string;
+  source: string;
+}
+
 /** Pure expression emitter for primitives: input expressions → output expressions. */
 export type PrimEmit = (
   inputs: Record<PortId, string>,
@@ -156,8 +168,9 @@ export interface NodeDef {
   /** Where the node may live. Default `any`. */
   scope?: 'any' | 'global';
   den?: DenBinding;
+  kit?: KitBinding;
   prim?: PrimEmit;
-  /** Named imports a primitive's expressions need. */
+  /** Named imports the expressions of a primitive, or the source of den-kit's own block, need. */
   imports?: ReadonlyArray<{ module: string; names: readonly string[] }>;
   /** Search keywords for the palette and the router. */
   keywords?: readonly string[];
@@ -167,6 +180,8 @@ export interface NodeDef {
   face?: readonly PortId[];
   /** Where the palettes offer it: never (parts are placed by definition) or only inside a part. Default: everywhere. */
   palette?: 'never' | 'inside';
+  /** Gate inputs drawn as a grid of toggles on the module, row by row, instead of on its edge. */
+  grid?: (node: PatchNode) => PortId[][];
   /** False: never runs as copies (×N), e.g. nodes that sum copies up. */
   stack?: false;
   /** A config key that seeds randomness: copies of the node each get their own seed. */
@@ -217,18 +232,22 @@ export class Catalog {
         .map(p => p.id);
     return [...(this.find(node.type)?.face ?? [])];
   }
+  /** The inputs drawn as a grid on the module, row by row; none for most nodes. */
+  grid(node: PatchNode): PortId[][] {
+    return this.find(node.type)?.grid?.(node) ?? [];
+  }
   output(node: PatchNode, port: PortId): PortDef | undefined {
     return this.outputs(node).find(p => p.id === port);
   }
-  /** Effective config: defaults filled in, unknown keys dropped. */
+  /** Effective config: defaults filled in, unknown keys and unset optional ones dropped. */
   config(node: PatchNode): Record<string, ConfigValue> {
     const def = this.find(node.type);
     if (!def) return { ...node.config };
     return Object.fromEntries(
-      def.config.map(c => [
-        c.id,
-        Object.hasOwn(node.config, c.id) ? node.config[c.id]! : c.default,
-      ]),
+      def.config.flatMap(c => {
+        const value = Object.hasOwn(node.config, c.id) ? node.config[c.id] : c.default;
+        return value === undefined ? [] : [[c.id, value]];
+      }),
     );
   }
 }

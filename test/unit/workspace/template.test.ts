@@ -7,6 +7,7 @@ import { parameters } from '../../../src/work/parameters.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { controlsSource, starterPart, templateFiles } from '../../../src/workspace/template.ts';
 import { kitFiles } from '../../../src/screen/kit-files.ts';
+import { createKnob } from '../../../src/behaviors/index.ts';
 import { checkPath } from '../../../src/work/files.ts';
 import { readFileSync, readdirSync } from 'node:fs';
 
@@ -99,9 +100,45 @@ describe('pod template', () => {
     expect(ids.length).toBeGreaterThan(0);
     for (const id of ids) expect(text).toContain(`${JSON.stringify(id)}: { kind:`);
     expect(text).toContain(
-      '"kcut": { kind: "knob", label: "Cutoff", min: 20, max: 20000, scale: "log", unit: "Hz" },',
+      '"kcut": { kind: "knob", label: "Cutoff", min: 20, max: 20000, scale: "log", default: 20, unit: "Hz" },',
     );
     expect(text).toContain('"son": { kind: "switch", label: "On" },');
     expect(controlsSource({})).toContain('export const CONTROLS = {\n} as const;');
+  });
+  it("a knob made from controls.ts returns to the control's default on a double-click", () => {
+    const text = controlsSource({
+      kcut: {
+        id: 'kcut',
+        kind: 'knob',
+        label: 'Cutoff',
+        min: 20,
+        max: 20000,
+        scale: 'linear',
+        unit: 'Hz',
+        default: { value: 1000 },
+        value: { value: 5000 },
+      },
+      kmix: {
+        id: 'kmix',
+        kind: 'slider',
+        label: 'Mix',
+        min: 0,
+        max: 1,
+        scale: 'linear',
+        default: { value: 0.5 },
+        value: { value: 0.5 },
+      },
+    });
+    expect(syntaxErrors(text)).toEqual([]);
+    const literal = text.slice(
+      text.indexOf('export const CONTROLS = ') + 'export const CONTROLS = '.length,
+      text.indexOf(' as const;'),
+    );
+    const CONTROLS = new Function(`return ${literal}`)();
+    expect(CONTROLS.kcut.default).toBe(1000);
+    expect(CONTROLS.kmix.default).toBe(0.5);
+    const knob = createKnob(CONTROLS.kcut, 5000);
+    knob.doubleClick();
+    expect(knob.value).toBe(1000);
   });
 });

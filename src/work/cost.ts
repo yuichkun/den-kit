@@ -11,6 +11,14 @@
 // one function): a little past 200 kB (×1.3 at 500 kB), steeply past about
 // 750 kB (×3.9 at 1000 kB). So the size matters as much as the count: ×N is
 // cheap for small parts and expensive for big ones.
+//
+// The sine shape of Musical LFO is far heavier than its other shapes: inside
+// den, its phase is used many times in one polynomial, and @unworklet/core
+// writes a value out again for each use. It was measured on its own
+// (2026-12-07, render time with its controls still): 2.4 µs and 55 kB each,
+// and it slows down steeply the more of it a program holds: ×1.4 with 110 kB of
+// it, ×1.8 with 165 kB, ×5 with 220 kB, ×9 with 330 kB. Measure it again when
+// den-kit moves to an @unworklet/core that writes a shared value once.
 import type { Catalog } from './catalog.ts';
 import type { Analysis } from './scope.ts';
 import type { NodeId, PatchDocument, PatchNode } from './schema.ts';
@@ -53,6 +61,13 @@ const MEASURED: Record<string, readonly [number, number]> = {
   'kit.voiceIn': [0.02, 190],
 };
 const PRIM: readonly [number, number] = [0.005, 0.03];
+/** Modules that cost differently in some settings (by their effective config), and slow down steeply together. */
+const DENSE: Record<
+  string,
+  (config: Record<string, unknown>) => readonly [number, number] | undefined
+> = {
+  'den.musicalLfo': c => (c.waveform === 'sine' ? [2.4, 55] : undefined),
+};
 /** Whole patches against the sum of their modules (shared reads, the output stage): they matched, so 1. */
 const FIT = 1;
 /** Microseconds per sample at 48 kHz: one core. */
@@ -77,8 +92,12 @@ const PER_INPUT: Record<string, number> = {
   'kit.splayN': 2,
 };
 
+function dense(node: PatchNode, catalog: Catalog): readonly [number, number] | undefined {
+  return DENSE[node.type]?.(catalog.config(node));
+}
+
 function unit(node: PatchNode, catalog: Catalog): readonly [number, number] {
-  const m = MEASURED[node.type];
+  const m = dense(node, catalog) ?? MEASURED[node.type];
   if (m) return m;
   const kind = catalog.find(node.type)?.kind;
   const per = PER_INPUT[node.type];
@@ -90,6 +109,9 @@ function unit(node: PatchNode, catalog: Catalog): readonly [number, number] {
 /** The slowdown of a big program (one big function): none up to 200 kB, a little up to about 750 kB, steep past it. */
 export const sizePenalty = (kB: number) =>
   1 + Math.max(0, kB - 200) / 1000 + Math.max(0, kB - 750) / 120;
+
+/** The slowdown of the dense modules, by how many kB of them a program holds: none for one, steep past about 165 kB. */
+const densePenalty = (kB: number) => 1 + Math.max(0, kB - 55) / 140 + Math.max(0, kB - 165) / 20;
 
 /**
  * Estimate the cost of an expanded patch. `origin` maps expanded ids to the
@@ -110,17 +132,22 @@ export function estimateCost(
       ? 1
       : Number(voiceIn.config.capacity ?? 4)
     : 1;
+  const live = Object.values(flat.nodes).filter(n => analysis.live.has(n.id));
+  // Per-voice modules run (and are written out) once per voice; the voice machinery itself once.
+  const times = (n: PatchNode) =>
+    analysis.scope.get(n.id) === 'voice' && n.type !== 'kit.voiceIn' ? voices : 1;
+  const slowdown = densePenalty(
+    live.reduce((sum, n) => sum + (dense(n, catalog)?.[1] ?? 0) * times(n), 0),
+  );
   let us = 0,
     kB = BASE_KB;
   const raw: Record<NodeId, number> = {};
-  for (const n of Object.values(flat.nodes)) {
-    if (!analysis.live.has(n.id)) continue;
+  for (const n of live) {
     const [u, k] = unit(n, catalog);
-    // Per-voice modules run (and are written out) once per voice; the voice machinery itself once.
-    const times = analysis.scope.get(n.id) === 'voice' && n.type !== 'kit.voiceIn' ? voices : 1;
-    us += u * times;
-    kB += k * times;
-    for (const id of new Set(origin[n.id] ?? [n.id])) raw[id] = (raw[id] ?? 0) + u * times;
+    const work = u * times(n) * (dense(n, catalog) ? slowdown : 1);
+    us += work;
+    kB += k * times(n);
+    for (const id of new Set(origin[n.id] ?? [n.id])) raw[id] = (raw[id] ?? 0) + work;
   }
   const scale = (FIT * sizePenalty(kB)) / CORE_US;
   return {

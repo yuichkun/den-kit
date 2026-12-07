@@ -4,7 +4,8 @@
 // picked (or with Esc); it never stays on screen. Everything works from the
 // keyboard: type what you want and press Enter, or pick a work from the
 // showcase (arrows) and, the Subway way, the look it should wear (Tab to the
-// looks, arrows, Enter). Sounds without a screen are at the bottom.
+// looks, arrows, Enter). Sounds without a screen are at the bottom. Whatever is picked replaces the
+// patch (den-kit keeps one work), and the screen says so whenever there is a patch to lose.
 import { assetsOf } from '../work/ui.ts';
 import { shippedPath } from '../work/files.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -17,6 +18,7 @@ import { WORKS, type Work } from '../screen/showcase/index.ts';
 import { useSession } from './context.ts';
 import { MAX_REQUEST } from '../ai/requests.ts';
 
+defineProps<{ replaces?: boolean }>();
 const emit = defineEmits<{ (e: 'close', asked: boolean): void; (e: 'settings'): void }>();
 const session = useSession();
 // Settings open from here when the host lets the person manage the AI account in den-kit.
@@ -200,6 +202,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
         Settings
       </button>
       <h1>What do you want to make?</h1>
+      <p v-if="replaces" class="hint replaces" data-testid="start-replaces">
+        Starting replaces the current patch.
+      </p>
       <input
         ref="input"
         v-model="text"
@@ -386,6 +391,9 @@ h1 {
   color: var(--text-muted);
   font-size: 13px;
 }
+.replaces {
+  margin: -8px 0 12px;
+}
 .limit {
   margin: 6px 4px 0;
 }
@@ -430,7 +438,7 @@ h1 {
 .kind {
   font-size: 11.5px;
   letter-spacing: 0.08em;
-  text-transform: uppercase;
+  text-transform: var(--case-control);
   color: var(--text-muted);
 }
 .title {

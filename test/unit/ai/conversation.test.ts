@@ -1,8 +1,8 @@
 // One conversation per work, kept by the runtime: den-kit keeps only which
 // conversation (the runtime's id) is the work's, in the host's storage, goes on
-// with it after a reload or an undone fresh start, shows what was said earlier by
-// reading it from the runtime, and tells the AI what the person did by hand since
-// its last turn.
+// with it after a reload or an undone fresh start (a starter loaded or a work file
+// imported), shows what was said earlier by reading it from the runtime, and tells
+// the AI what the person did by hand since its last turn.
 import { describe, expect, it } from 'vite-plus/test';
 import { AiRequests, earlierLines } from '../../../src/ai/requests.ts';
 import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
@@ -12,6 +12,9 @@ import type { Host, Storage } from '../../../src/host/index.ts';
 import type { ConversationLine } from '../../../src/host/ai.ts';
 import type { Transaction } from '../../../src/work/history.ts';
 import { FakeLlmTransport } from '../../helpers/fake-llm-transport.ts';
+import { catalog } from '../../../src/sound/blocks/index.ts';
+import { starter } from '../../../src/work/starters.ts';
+import { writeWorkFile } from '../../../src/work/work-file.ts';
 
 class HostStorage implements Storage {
   data = new Map<string, string>();
@@ -146,6 +149,40 @@ describe("a work's conversation", () => {
     expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-1', 'th-1']);
     llm.run('darker');
     expect(t.last('llm.start')).toMatchObject({ thread: 'th-1', text: 'darker' });
+    llm.dispose();
+  });
+
+  it('a work file imported over the work talks afresh; undoing the import goes back to the conversation before it', async () => {
+    const storage = new HostStorage();
+    const t = new FakeLlmTransport();
+    t.conversations.set('th-1', [
+      { who: 'person', text: 'make a bass' },
+      { who: 'ai', text: 'A bass it is.' },
+    ]);
+    const s = session(storage, t);
+    const requests = new AiRequests(s);
+    const llm = new LlmController(s, requests, t as unknown as LlmTransport);
+    const key = `den-kit:conversation:${s.doc.value.id}`;
+    s.keepConversation('th-1');
+    await tick();
+    const file = await writeWorkFile(
+      { ...starter('pad', catalog), id: 'from-elsewhere', name: 'From elsewhere' },
+      async () => null,
+    );
+    expect(await s.importWork(file)).toBe(true);
+    expect(s.doc.value.name).toBe('From elsewhere');
+    expect(s.conversation.value).toBeNull();
+    await tick();
+    expect(storage.data.has(key)).toBe(false);
+    s.undo();
+    await tick();
+    expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-1', 'th-1']);
+    expect(requests.earlier.value.map(e => e.text)).toEqual(['make a bass']);
+    s.redo();
+    await tick();
+    expect(s.conversation.value).toBeNull();
+    llm.run('explain');
+    expect(t.last('llm.start')!.thread).toBeUndefined();
     llm.dispose();
   });
 

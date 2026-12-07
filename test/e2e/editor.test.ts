@@ -166,6 +166,40 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('a module added again lands beside the last, not on it: ⌘V twice, Tab search twice, the palette seven times; ⌘Z takes each back', async () => {
+    const { page } = await fresh();
+    const doc0 = await snapshot(page);
+    const pos = () => kit(page, k => k.doc.value.nodes[k.selection.value[0]].pos);
+    const undo = process.platform === 'darwin' ? 'Meta+z' : 'Control+z';
+    // ⌘V twice: the second paste lands beside the first.
+    await page.locator('.vue-flow__node[data-id="filter1"] header').click();
+    await page.keyboard.press('Control+c');
+    await page.keyboard.press('Control+v');
+    const first = await pos();
+    await page.keyboard.press('Control+v');
+    const second = await pos();
+    assert.deepEqual(second, { x: first.x + 40, y: first.y + 40 });
+    // Tab search twice without moving the view.
+    await page.locator('[data-testid=patch-view]').click({ position: { x: 400, y: 30 } });
+    for (const q of ['reverb', 'delay']) {
+      await page.keyboard.press('Tab');
+      await page.fill('[data-testid=palette-search]', q);
+      await page.keyboard.press('Enter');
+    }
+    // The docked palette seven times.
+    for (let i = 0; i < 7; i++) await page.click('.grid-palette .tile[data-type="den.oscillator"]');
+    const places = await kit(page, k =>
+      Object.values<any>(k.doc.value.nodes)
+        .filter((n: any) => !n.inside)
+        .map((n: any) => `${n.pos.x},${n.pos.y}`),
+    );
+    assert.equal(new Set(places).size, places.length, `two modules share a place: ${places}`);
+    // Each add is one operation: undoing them all gives the work back as it was.
+    for (let i = 0; i < 11; i++) await page.keyboard.press(undo);
+    assert.equal(await snapshot(page), doc0);
+    await page.close();
+  });
+
   it('draws each module where the work puts it, from the first frame; a dragged one lands on the grid', async () => {
     // Every place each module is drawn at, as the page shows it.
     const { page } = await openKit(h, {
@@ -325,28 +359,153 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('arrow keys and the wheel on another module start a new undo step', async () => {
+    const { page } = await fresh();
+    const pos = () => kit(page, k => [k.doc.value.nodes.filter1.pos, k.doc.value.nodes.osc1.pos]);
+    const pos0 = await pos();
+    const size0 = await kit(page, k => k.history.size);
+    // Arrows on filter1, then right away on osc1: two steps; ⌘Z puts back only osc1.
+    await page.locator('.vue-flow__node[data-id="filter1"] header').click();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.locator('.vue-flow__node[data-id="osc1"] header').click();
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await kit(page, k => k.history.size), size0 + 2);
+    const [filterMoved] = await pos();
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await pos(), [filterMoved, pos0[1]]);
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await pos(), pos0);
+    // The wheel on filter1's knob, then right away on gain1's: ⌘Z puts back only the gain.
+    const values = () =>
+      kit(page, k => [
+        k.doc.value.nodes.filter1.values.resonance,
+        k.doc.value.nodes.gain1.values.gain,
+      ]);
+    const values0 = await values();
+    const size1 = await kit(page, k => k.history.size);
+    const wheelOn = async (id: string) => {
+      const knob = page.locator(`.vue-flow__node[data-id="${id}"] .grid-knob svg`).first();
+      const box = (await knob.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, -100);
+    };
+    await wheelOn('filter1');
+    await wheelOn('gain1');
+    const [resTurned, gainTurned] = await values();
+    assert.ok(resTurned !== values0[0] && gainTurned !== values0[1], 'both knobs turned');
+    assert.equal(await kit(page, k => k.history.size), size1 + 2);
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await values(), [resTurned, values0[1]]);
+    await page.close();
+  });
+
   it('a value typed in the inspector is set by Enter; Esc or an empty field leaves it as it was', async () => {
     const { page, errors } = await fresh();
     await kit(page, k => k.select(['fenv1']));
     const field = '[data-testid=inspector] .value-field[title^="attack:"]';
     const input = '[data-testid=inspector] .value-input';
     const attack = () => kit(page, k => k.doc.value.nodes.fenv1.values.attack);
+    // Each double-click opens the field focused, with its value selected, so typing
+    // replaces it and keys never reach the patch (Backspace there deletes the module).
+    const open = async () => {
+      await page.dblclick(field);
+      await page.waitForSelector(input);
+      return page.evaluate(() => {
+        const el = document.activeElement as HTMLInputElement;
+        return {
+          focused: el.classList.contains('value-input'),
+          all: el.selectionStart === 0 && el.selectionEnd === el.value.length,
+          value: el.value,
+        };
+      });
+    };
     const before = await attack();
-    await page.dblclick(field);
-    await page.fill(input, '0.123');
+    const first = await open();
+    assert.ok(first.focused && first.all);
+    assert.ok(first.value !== '');
+    await page.keyboard.type('0.123');
     await page.keyboard.press('Escape');
     await page.waitForSelector(input, { state: 'detached' });
     assert.equal(await attack(), before);
-    await page.dblclick(field);
-    await page.fill(input, '0.2');
+    assert.deepEqual(await open(), { focused: true, all: true, value: first.value });
+    await page.keyboard.type('0.2');
     await page.keyboard.press('Enter');
     await page.waitForSelector(input, { state: 'detached' });
     assert.equal(await attack(), 0.2);
-    await page.dblclick(field);
-    await page.fill(input, '');
+    assert.deepEqual(await open(), { focused: true, all: true, value: '0.2' });
+    await page.keyboard.press('Backspace');
     await page.keyboard.press('Enter');
     await page.waitForSelector(input, { state: 'detached' });
     assert.equal(await attack(), 0.2);
+    assert.ok(await kit(page, k => !!k.doc.value.nodes.fenv1));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a label or part name typed in the inspector is kept for what it was typed for when a press on the patch empties the selection; Esc leaves it as it was', async () => {
+    const { page, errors } = await fresh();
+    const label = page.locator('[data-testid=inspector] .row:has(label:text-is("Label")) input');
+    const labelOf = (id: string) =>
+      page.evaluate(id => (window as any).__kit.doc.value.nodes[id].label ?? null, id);
+    const select = (id: string) => page.locator(`.vue-flow__node[data-id="${id}"] header`).click();
+    const typeIn = async (field: typeof label, text: string) => {
+      await field.click();
+      await page.keyboard.press('ControlOrMeta+KeyA');
+      await page.keyboard.type(text);
+    };
+    const pane = page.locator('[data-testid=patch-view]');
+    const empty = { x: 500, y: 600 };
+    await select('filter1');
+    await typeIn(label, 'Two');
+    await pane.click({ position: empty });
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    assert.equal(await labelOf('filter1'), 'Two');
+    // A drag on the empty patch (a box selection) empties the selection too.
+    await select('filter1');
+    await typeIn(label, 'Four');
+    const box = (await pane.boundingBox())!;
+    await dragBetween(
+      page,
+      { x: box.x + empty.x, y: box.y + empty.y },
+      { x: box.x + empty.x + 20, y: box.y + empty.y + 20 },
+    );
+    assert.equal(await labelOf('filter1'), 'Four');
+    // A press on another module keeps it for the first one.
+    const other = await labelOf('fenv1');
+    await select('filter1');
+    await typeIn(label, 'Three');
+    await select('fenv1');
+    assert.equal(await labelOf('filter1'), 'Three');
+    assert.equal(await labelOf('fenv1'), other);
+    await select('filter1');
+    await typeIn(label, 'Four');
+    await page.keyboard.press('Enter');
+    assert.equal(await labelOf('filter1'), 'Four');
+    await typeIn(label, 'Five');
+    await page.keyboard.press('Escape');
+    assert.equal(await labelOf('filter1'), 'Four');
+    assert.equal(await label.inputValue(), 'Four');
+    // A part's name and description, typed and left by a press on the empty patch.
+    await select('filter1');
+    await page.keyboard.press('ControlOrMeta+KeyG');
+    await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
+    const part: string = await kit(page, k => k.doc.value.nodes[k.selection.value[0]].part);
+    const partOf = (id: string) =>
+      page.evaluate(id => (window as any).__kit.doc.value.parts[id], id);
+    const name = page.locator('[data-testid=part-name]');
+    await typeIn(name, 'Tone');
+    await pane.click({ position: empty });
+    assert.equal((await partOf(part)).name, 'Tone');
+    await page.locator(`.vue-flow__node:has([data-testid=part-contents]) header`).click();
+    await typeIn(page.locator('[data-testid=part-doc]'), 'Darker');
+    await pane.click({ position: empty });
+    assert.equal((await partOf(part)).doc, 'Darker');
+    await page.locator(`.vue-flow__node:has([data-testid=part-contents]) header`).click();
+    await typeIn(name, 'Shade');
+    await page.keyboard.press('Escape');
+    assert.equal((await partOf(part)).name, 'Tone');
+    assert.equal(await name.inputValue(), 'Tone');
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -392,6 +551,14 @@ describe('patch editor', () => {
         Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').values.value,
     );
     assert.ok(after > before, `${before} → ${after}`);
+    // A double-click returns it to the input's default (1000 Hz), not the bottom of its range.
+    await dial.dblclick();
+    const reset = await kit(
+      page,
+      k =>
+        Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').values.value,
+    );
+    assert.ok(Math.abs(reset - 1000) < 1e-6, String(reset));
     await page.selectOption('[data-testid=plugin-theme]', 'neon');
     assert.equal(await kit(page, k => k.doc.value.panel.theme), 'neon');
     // Edit layout: drag the widget.
@@ -486,6 +653,13 @@ describe('patch editor', () => {
 
   it('import refuses broken files with a reason; export → import round-trips; code view highlights the selection', async () => {
     const { page } = await fresh();
+    // den-kit keeps one work: the menu says an import replaces it.
+    await page.click('[data-testid=patch-menu]');
+    assert.equal(
+      (await page.textContent('[data-testid=menu-import] .menu-note'))?.trim(),
+      'Replaces the current patch',
+    );
+    await page.click('[data-testid=patch-menu]');
     const newer = writeZip([
       {
         path: 'work.json',

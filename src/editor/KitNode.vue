@@ -2,7 +2,8 @@
 // A patch module: in its type's color, filled or only marked as the theme says, with
 // in-ports (with a small knob when unconnected) on the left, out-ports on the right, big
 // knobs and a live drawing on the face. Unconnected note-bound inputs show a pre-cord icon
-// (implicit connection). Its look comes from the theme's tokens (docs/design-system.md).
+// (implicit connection). A module with a grid shows its steps as toggles, each row beside
+// its output. Its look comes from the theme's tokens (docs/design-system.md).
 import { computed, ref } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
 import type { PortDef } from '../work/catalog.ts';
@@ -13,7 +14,7 @@ import { copiesOf } from '../work/stacks.ts';
 import type { Issue } from '../work/issues.ts';
 import { useSession } from './context.ts';
 import { formatValue, shortLabel, typeGroup, visibleInputs } from './grid-style.ts';
-import { hasViz as vizFor, moduleBox } from '../work/layout.ts';
+import { hasViz as vizFor, moduleBox, STEP } from '../work/layout.ts';
 import GridKnob from './GridKnob.vue';
 import ModuleViz from './ModuleViz.vue';
 
@@ -25,7 +26,11 @@ const props = defineProps<{
     issues: Issue[];
     connected: string[];
     scope: 'global' | 'voice';
-    /** An AI just changed it (a request with members). */ touch?: { color: string; name: string };
+    /** An AI just changed it (a request with members). */ touch?: {
+      color: string;
+      ink: string;
+      name: string;
+    };
   };
 }>();
 const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
@@ -86,6 +91,15 @@ const faceKnobs = computed(() =>
     .inputs(node.value)
     .filter(p => faceSet.value.has(p.id) && !connected.value.has(p.id) && p.type === 'signal'),
 );
+const grid = computed(() => session.catalog.grid(node.value));
+/** Whether a step of the grid is on: inside a part, for the use we came through when the step is one of its parameters. */
+const stepOn = (id: string) => {
+  const param = paramOf({ id, type: 'gate' });
+  const own = param ? session.doc.value.nodes[useHere.value!]?.values[param.id] : undefined;
+  return !!(own ?? node.value.values[id]);
+};
+/** Turns a step of the grid on or off. */
+const toggleStep = (id: string) => commitValue({ id, type: 'gate' }, !stepOn(id));
 const worst = computed(() =>
   props.data.issues.some(i => i.severity === 'error')
     ? 'error'
@@ -127,7 +141,11 @@ function commitValue(port: PortDef, value: number | boolean, gesture?: string) {
     : { node: props.id, port: port.id };
   const r = session.commit(
     [{ op: 'setValue', node: target.node, port: target.port, value, clamp: true }],
-    { gesture, label: `Set ${target.node}.${target.port}` },
+    // The knob's gesture (a wheel names only a time) joins only this value's changes.
+    {
+      gesture: gesture && `${gesture}-${target.node}.${target.port}`,
+      label: `Set ${target.node}.${target.port}`,
+    },
   );
   if (!r.ok) session.toast('warn', r.error.message);
 }
@@ -199,7 +217,7 @@ const voiceText = computed(() =>
     }"
     :style="{
       width: `${width}px`,
-      ...(data.touch ? { '--touch': data.touch.color } : {}),
+      ...(data.touch ? { '--touch': data.touch.color, '--touch-ink': data.touch.ink } : {}),
     }"
     :data-node="id"
     :data-part="part?.id"
@@ -207,7 +225,8 @@ const voiceText = computed(() =>
     :data-touched-by="data.touch?.name"
   >
     <span v-if="data.touch" class="touch-tag" data-testid="touch-tag">{{ data.touch.name }}</span>
-    <header>
+    <!-- The module's title bar, not a banner of the page: a patch has many. -->
+    <header role="none">
       <svg
         v-if="data.scope === 'voice'"
         class="poly"
@@ -310,7 +329,29 @@ const voiceText = computed(() =>
         </button>
         <button v-else-if="expanded" class="more nodrag" @click.stop="expanded = false">−</button>
       </div>
-      <div class="face">
+      <div class="face" :class="{ gridded: grid.length > 0 }">
+        <div v-if="grid.length" class="steps nodrag" role="group" aria-label="Steps">
+          <div
+            v-for="(row, r) in grid"
+            :key="r"
+            class="steprow"
+            :style="{ height: `${STEP.row}px` }"
+          >
+            <button
+              v-for="(step, k) in row"
+              :key="step"
+              class="step"
+              :class="{ on: stepOn(step), lead: k > 0 && k % 4 === 0 }"
+              :style="{ width: `${STEP.width - 2}px` }"
+              :data-step="step"
+              :aria-label="`Step ${step}`"
+              :aria-pressed="stepOn(step)"
+              :disabled="connected.has(step)"
+              :title="connected.has(step) ? `${step} follows its cable` : step"
+              @click.stop="toggleStep(step)"
+            ></button>
+          </div>
+        </div>
         <div v-if="enumConfig" class="seg nodrag">
           <button
             v-for="o in enumConfig.options"
@@ -377,7 +418,7 @@ const voiceText = computed(() =>
           <div v-else-if="typeof widgetValue === 'boolean'" class="readout">
             {{ widgetValue ? 'ON' : 'OFF' }}
           </div>
-          <div class="muted tiny">{{ node.panel ? 'on panel' : 'not on panel' }}</div>
+          <div class="soft tiny">{{ node.panel ? 'on panel' : 'not on panel' }}</div>
         </template>
         <button
           v-if="def.kind === 'codebox'"
@@ -411,12 +452,13 @@ const voiceText = computed(() =>
 
 <style scoped>
 /* The module's own colors, from its type (.cat-*) and the theme: what it is filled with,
-   what is drawn on it, softer labels, and the color of its values. */
+   what is drawn on it, softer labels, the color of its values, and its values as text. */
 .mod {
   --mod-fill: color-mix(in srgb, var(--c) var(--module-fill-type), var(--module-body));
   --mod-ink: color-mix(in srgb, var(--ink-c) var(--module-fill-type), var(--module-value));
-  --mod-soft: color-mix(in srgb, var(--mod-ink) 64%, var(--mod-fill));
+  --mod-soft: color-mix(in srgb, var(--mod-ink) var(--module-soft), var(--mod-fill));
   --knob-arc: color-mix(in srgb, var(--ink-c) var(--module-fill-type), var(--c));
+  --mod-value: color-mix(in srgb, var(--knob-arc) var(--value-type), var(--mod-ink));
   position: relative;
   background: var(--mod-fill);
   border-radius: var(--radius-module);
@@ -479,7 +521,7 @@ header {
   top: 5px;
   font-size: 11px;
   letter-spacing: -2px;
-  color: var(--knob-arc);
+  color: var(--mod-value);
 }
 .body {
   display: flex;
@@ -570,21 +612,24 @@ header {
   background: color-mix(in srgb, var(--mod-ink) 10%, transparent);
 }
 .seg button.on {
-  color: var(--knob-arc);
+  color: var(--mod-value);
   background: color-mix(in srgb, var(--mod-ink) 12%, transparent);
 }
 .voicetext {
-  color: var(--knob-arc);
+  color: var(--mod-value);
   font-size: 12px;
   letter-spacing: 0.04em;
 }
 .readout {
   font-size: 15px;
   font-variant-numeric: tabular-nums;
-  color: var(--knob-arc);
+  color: var(--mod-value);
 }
 .tiny {
   font-size: 10px;
+}
+.soft {
+  color: var(--mod-soft);
 }
 .tgl {
   background: color-mix(in srgb, var(--mod-ink) 12%, transparent);
@@ -597,8 +642,40 @@ header {
   cursor: pointer;
 }
 .tgl.on {
-  background: var(--knob-arc);
+  background: var(--mod-value);
   color: var(--mod-fill);
+}
+.face.gridded {
+  justify-content: flex-start;
+  gap: 0;
+}
+.steprow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.step {
+  height: 16px;
+  padding: 0;
+  border: 0;
+  clip-path: none;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--mod-ink) 16%, transparent);
+  cursor: pointer;
+}
+.step.lead {
+  margin-left: 4px;
+}
+.step:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--mod-ink) 32%, transparent);
+}
+.step.on,
+.step.on:hover:not(:disabled) {
+  background: var(--knob-arc);
+}
+.step:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 .more {
   margin: 2px 0 0 14px;
@@ -616,7 +693,7 @@ header {
   background: color-mix(in srgb, var(--mod-ink) 10%, transparent);
   border: 0;
   clip-path: none;
-  color: var(--knob-arc);
+  color: var(--mod-value);
   font: 12px var(--font-mono);
   text-transform: none;
   padding: 6px 8px;
@@ -662,7 +739,7 @@ header {
   left: 24px;
 }
 .contents {
-  color: var(--knob-arc);
+  color: var(--mod-value);
   font-size: 11.5px;
   text-align: center;
   max-width: 100%;
@@ -675,8 +752,11 @@ header {
   color: var(--mod-soft);
   font-size: 10px;
 }
+/* State words on a module: in its ink (the state's color is not readable on every type's
+   color); "alone" is underlined in the warning color, a missing block has the error ring. */
 .alone {
-  color: var(--state-warn);
+  text-decoration: underline 2px var(--state-warn);
+  text-underline-offset: 2px;
 }
 :deep(.param) {
   outline: 1px solid color-mix(in srgb, var(--selection) 53%, transparent);
@@ -684,7 +764,7 @@ header {
 }
 .missing {
   padding: 8px;
-  color: var(--state-danger);
+  color: var(--mod-ink);
   text-align: center;
 }
 /* ×N: copies stacked behind the box, the count in the corner, the load under it. */
@@ -713,7 +793,7 @@ header {
   position: absolute;
   right: 6px;
   top: 5px;
-  color: var(--knob-arc);
+  color: var(--mod-value);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -785,7 +865,7 @@ header {
   padding: 0 6px;
   border-radius: var(--radius-control) var(--radius-control) 0 0;
   background: var(--touch);
-  color: var(--text-on-lane);
+  color: var(--touch-ink);
   font: 600 11px/16px var(--font-ui);
   white-space: nowrap;
   pointer-events: none;

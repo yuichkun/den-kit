@@ -28,6 +28,7 @@ import GridPalette from './GridPalette.vue';
 import { signalKind, typeGroup } from './grid-style.ts';
 import { theme } from './theme.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
+import { clearSpot } from './placement.ts';
 import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
@@ -228,12 +229,16 @@ const ARROWS: Record<string, [number, number]> = {
 };
 let nudgeGesture = '';
 let nudgeAt = 0;
+let nudgeIds = '';
 function nudge(dx: number, dy: number) {
   const doc = session.doc.value;
   const ids = session.selection.value.filter(id => doc.nodes[id]);
   if (!ids.length) return;
-  // Repeated arrow presses are one undo step.
-  if (!nudgeGesture || performance.now() - nudgeAt > 1500) nudgeGesture = `nudge-${Date.now()}`;
+  // Repeated arrow presses on the same selection are one undo step.
+  const picked = [...ids].sort().join(' ');
+  if (!nudgeGesture || picked !== nudgeIds || performance.now() - nudgeAt > 1500)
+    nudgeGesture = `nudge-${Date.now()}`;
+  nudgeIds = picked;
   nudgeAt = performance.now();
   const r = session.commit(
     ids.map(id => ({
@@ -338,12 +343,12 @@ function unpack() {
     id => session.doc.value.nodes[id]?.type === 'kit.part',
   );
   if (!uses.length) return;
-  const made: string[] = [];
-  for (const id of uses) {
-    const r = commit([{ op: 'unpackPart', node: id }], 'Unpack a part');
-    if (r.ok) made.push(...r.created);
-  }
-  session.select(made);
+  // One undo step for all of them.
+  const r = commit(
+    uses.map(id => ({ op: 'unpackPart' as const, node: id })),
+    uses.length > 1 ? 'Unpack parts' : 'Unpack a part',
+  );
+  if (r.ok) session.select(r.created);
 }
 function enter(id: string) {
   if (!session.enterPart(id))
@@ -402,10 +407,10 @@ function openPalette(event?: MouseEvent) {
   const p = gridAt({ x: (box?.left ?? 0) + x, y: (box?.top ?? 0) + y });
   palette.value = { x, y, flowX: p.x, flowY: p.y };
 }
-/** Add a module (or a use of a part: `part:<id>`) where the view is: in the main patch or inside the part shown. */
+/** Add a module (or a use of a part: `part:<id>`) where the view is: in the main patch or inside the part shown; beside any module already on that spot. */
 function addAt(type: string, x: number, y: number) {
-  const pos = onGrid({ x, y });
   const inside = session.scope.value;
+  const pos = clearSpot(session.doc.value, inside, onGrid({ x, y }));
   if (type.startsWith('mine:')) {
     // From My parts: its definition comes into this patch (or another use of it, when it is already here).
     const r = session.placeMyPart(type.slice(5), { pos, inside });
@@ -425,16 +430,26 @@ function addAtCenter(type: string) {
     x: (box?.left ?? 0) + (box?.width ?? 800) / 2 - 60,
     y: (box?.top ?? 0) + (box?.height ?? 600) / 2,
   });
-  // Nudge so repeated clicks do not stack exactly.
-  const n = Object.keys(session.doc.value.nodes).length % 6;
-  addAt(type, p.x + n * 24, p.y + n * 24);
+  addAt(type, p.x, p.y);
 }
 function onDrop(e: DragEvent) {
+  const p = gridAt({ x: e.clientX, y: e.clientY });
+  // The dropped files, taken while the drop lasts (the list empties after it).
+  const files = Array.from(e.dataTransfer?.files ?? []);
+  if (files.length) {
+    e.preventDefault();
+    void addSounds(files, onGrid({ x: p.x - 40, y: p.y - 20 }));
+    return;
+  }
   const type = e.dataTransfer?.getData('application/x-den-kit');
   if (!type) return;
   e.preventDefault();
-  const p = gridAt({ x: e.clientX, y: e.clientY });
   addAt(type, p.x - 40, p.y - 20);
+}
+/** Sound files dropped on the patch: each becomes an asset and a Sampler that plays it. */
+async function addSounds(files: File[], at: Point) {
+  const created = await session.addSamplers(files, at, session.scope.value);
+  if (created.length) session.select(created);
 }
 function pick(type: string) {
   const at = palette.value;

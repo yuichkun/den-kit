@@ -8,14 +8,14 @@
 // the shape), arrows nudge (Shift: 10), ⌥+arrows resize, Tab steps through,
 // Shift+Space adds, Enter edits text, ⌘G / ⇧⌘G group, ⌘] ⌘[ ⌥⌘] ⌥⌘[ stack,
 // ⌥A ⌥D ⌥W ⌥S ⌥H ⌥V align, ⌃⌥H ⌃⌥V spread, ⇧⌘L lock, ⇧⌘H hide, Delete removes,
-// ⌘C ⌘V ⌘D copy. Files dropped on it become pictures. Every change is a commit
-// like in the patch, so ⌘Z undoes it.
+// ⌘C ⌘V ⌘D copy. Files dropped on it become assets, and a picture also lands on
+// the plugin. Every change is a commit like in the patch, so ⌘Z undoes it.
 import { useTouches } from './touches.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Intent } from '../work/ops.ts';
 import { THEMES } from '../work/schema.ts';
 import { CONTROL_OF } from '../work/skins.ts';
-import { groupOf, stackOrder, withGroups, assetsOf } from '../work/ui.ts';
+import { groupOf, isFontAsset, stackOrder, withGroups, assetsOf } from '../work/ui.ts';
 import { pluginSpec } from '../screen/build.ts';
 import {
   align,
@@ -33,11 +33,11 @@ import type { PluginItem, PluginSpec, Rect } from '../screen/spec.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import InsertMenu from './plugin/InsertMenu.vue';
 import { starterPart, withTemplate } from '../workspace/template.ts';
-import { partPath } from '../work/files.ts';
+import { partPath, typeOfPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
 import { useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
-import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
+import { claimEnter, codeEditorOpen, composing, startScreenOpen } from './keys.ts';
 import { controlWriter } from './play.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
@@ -299,6 +299,7 @@ function endText(save: boolean) {
   void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus());
 }
 function textKey(e: KeyboardEvent) {
+  if (composing(e)) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
@@ -375,7 +376,14 @@ async function dropFiles(e: DragEvent) {
     const meta = await session.addAssetFile(file);
     if (!meta) continue;
     if (!meta.mime.startsWith('image/')) {
-      session.toast('info', `Font "${meta.name}" added: pick it in a text's Font.`);
+      session.toast(
+        'info',
+        isFontAsset(meta)
+          ? `Font "${meta.name}" added: pick it in a text's Font.`
+          : typeOfPath(meta.id).as === 'audio'
+            ? `Sound "${meta.name}" added: pick it in a Sampler's Files, in the patch.`
+            : `"${meta.name}" added to the work's files.`,
+      );
       continue;
     }
     const r = commit(
@@ -617,21 +625,12 @@ async function layUnder() {
   const marks = session.marksHere('plugin');
   if (!marks.length) return;
   const png = await underlayPicture({ width: W.value, height: H.value }, marks);
-  const meta = await session.addAssetFile(new File([png], 'sketch.png', { type: 'image/png' }));
-  if (
-    !meta ||
-    !commit(
-      [{ op: 'setUnderlay', underlay: { asset: meta.id, opacity: 0.6, visible: true } }],
-      'Sketch under the plugin',
-    )
-  )
-    return;
-  session.clearSketch('plugin', true);
+  if (!(await session.laySketchUnder(png))) return;
   session.inking.value = null;
   emit('update:edit', true);
   session.toast(
     'info',
-    'The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ⌘Z takes it back).',
+    'The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ⌘Z takes it back, marks and all).',
   );
 }
 /** What the person sees of the plugin: its scale on screen. */
@@ -691,6 +690,7 @@ const selectionBox = computed(() => {
       <select
         :value="doc.panel.theme"
         data-testid="plugin-theme"
+        aria-label="Base theme"
         title="Base theme (the look's own colours stay on top)"
         @change="
           commit(

@@ -162,8 +162,8 @@ or den-kit's theme (den-kit theme) in the toolbar. Storybook's own test runner (
 tests** in the sidebar, and the agent tools' `test run`) tries the stories in graphite
 and Tile Light. `vp run test:stories` runs every story in Chromium, a control's once in
 each base theme and those of den-kit's screens once in each of den-kit's themes: its
-`play` function and an accessibility check, which fails the test unless the story
-file sets `a11y: { test: 'todo' }`. `vp run storybook:build` builds a static Storybook
+`play` function and an accessibility check, which fails the test on any problem it
+finds. `vp run storybook:build` builds a static Storybook
 into `dist/storybook/`, with the `preview-stats.json` that Chromatic reads to find the
 stories a change affects.
 
