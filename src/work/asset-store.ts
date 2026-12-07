@@ -82,7 +82,7 @@ export class AssetStore {
   private urls = new Map<string, Promise<string | null>>();
   /** The hashes the open work names (`use`); null until told, when memory keeps every content. */
   private inUse: Set<string> | null = null;
-  /** Every hash kept here this session: a start's sweep leaves them, as a record may not name them yet. */
+  /** Every hash kept, read or named by the open work this session: a start's sweep leaves them, as a record may not name them yet. */
   private readonly keptHere = new Set<string>();
   private pruning: ReturnType<typeof setTimeout> | null = null;
 
@@ -96,10 +96,11 @@ export class AssetStore {
    */
   use(hashes: Iterable<string>) {
     this.inUse = new Set(hashes);
+    for (const hash of this.inUse) this.keptHere.add(hash);
     this.prune();
   }
 
-  /** Whether contents were kept here this session (a start's sweep leaves them). */
+  /** Whether this session kept or read contents with this hash, or the open work named them (a start's sweep leaves them). */
   keptThisSession(hash: string): boolean {
     return this.keptHere.has(hash);
   }
@@ -157,10 +158,11 @@ export class AssetStore {
   /** Keep contents; returns their hash. */
   async put(bytes: Uint8Array): Promise<string> {
     const hash = await sha256(bytes);
+    // Before the write starts: a sweep running meanwhile leaves the contents on their way to the storage.
+    this.keptHere.add(hash);
     if (!this.memory.has(hash)) {
       // Kept by the host first: contents the host refused are not offered as kept.
       await this.storage?.writeContent(hash, bytes);
-      this.keptHere.add(hash);
       this.memory.set(hash, bytes);
       // Contents the work does not take up, such as a file refused for the work's limits, leave memory once the
       // change that adds them has had its turn.
@@ -177,6 +179,7 @@ export class AssetStore {
 
   /** The contents with this hash, or null when they are not here. */
   async bytes(hash: string): Promise<Uint8Array | null> {
+    this.keptHere.add(hash);
     const known = this.memory.get(hash);
     if (known) return known;
     const read = await this.storage?.readContent(hash);
@@ -262,7 +265,9 @@ export async function sweepContents(
   const unnamed = held.filter(hash => HASH.test(hash) && !named.has(hash) && !kept(hash));
   const removed: string[] = [];
   for (const hash of unnamed) {
-    if (!before.has(hash)) continue;
+    // Asked again before each removal: the session may have kept the contents again while an earlier one ran. Nothing
+    // comes between this check and the removal starting, and a write the session starts later reaches the storage after it.
+    if (!before.has(hash) || kept(hash)) continue;
     try {
       await storage.removeContent(hash);
       removed.push(hash);
@@ -270,7 +275,7 @@ export async function sweepContents(
       /* tried again at the next start */
     }
   }
-  const left = unnamed.filter(hash => !removed.includes(hash));
+  const left = unnamed.filter(hash => !removed.includes(hash) && !kept(hash));
   try {
     if (left.length) await storage.write(UNNAMED_CONTENTS_KEY, JSON.stringify(left));
     else if (before.size) await storage.remove(UNNAMED_CONTENTS_KEY);

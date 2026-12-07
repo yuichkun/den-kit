@@ -167,6 +167,44 @@ describe('sweeping the storage at a start', () => {
     expect([...host.contents.keys()]).toEqual([saved, fresh]);
   });
 
+  it('leaves contents kept while it removes others, and counts a file as kept from the moment its hash is known', async () => {
+    const host = hostStorage();
+    const first = await new AssetStore(host).put(bytesOf('old snare'));
+    const second = await new AssetStore(host).put(bytesOf('old kick'));
+    expect(await sweepContents(host)).toEqual([]);
+    // The next start: the first removal waits while the person adds the second file again.
+    const store = new AssetStore(host);
+    let release = () => {};
+    const held = {
+      ...host,
+      removeContent: async (hash: string) => {
+        if (hash === first) await new Promise<void>(resolve => (release = resolve));
+        host.contents.delete(hash);
+      },
+    };
+    const sweep = sweepContents(held, hash => store.keptThisSession(hash));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(await store.put(bytesOf('old kick'))).toBe(second);
+    release();
+    expect(await sweep).toEqual([first]);
+    expect([...host.contents.keys()]).toEqual([second]);
+    // A file still on its way to the storage counts as kept already.
+    const hat = await new AssetStore(null).put(bytesOf('new hat'));
+    let written: (() => void) | null = null;
+    const slow = new AssetStore({
+      ...host,
+      writeContent: async (hash, bytes) => {
+        await new Promise<void>(resolve => (written = resolve));
+        host.contents.set(hash, bytes);
+      },
+    });
+    const putting = slow.put(bytesOf('new hat'));
+    await vi.waitFor(() => expect(written).not.toBeNull());
+    expect(slow.keptThisSession(hat)).toBe(true);
+    written!();
+    expect(await putting).toBe(hat);
+  });
+
   it('removes nothing when the storage cannot list its contents or read a record', async () => {
     const host = hostStorage();
     const store = new AssetStore(host);
