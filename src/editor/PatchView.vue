@@ -724,9 +724,12 @@ defineExpose({ openPalette, fit });
   border: 1px solid var(--selection);
   background: color-mix(in srgb, var(--selection) 12%, transparent);
 }
+/* The frame Vue Flow draws around modules selected with a box only shows them: the modules'
+   knobs, ports and titles under it keep the mouse (dragging one of them moves the selection). */
 .patch-view .vue-flow__nodesselection-rect {
   border: 1px dashed color-mix(in srgb, var(--selection) 60%, transparent);
   background: transparent;
+  pointer-events: none;
 }
 .patch-view .crumbs {
   position: absolute;
