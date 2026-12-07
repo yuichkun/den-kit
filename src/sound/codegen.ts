@@ -4,8 +4,12 @@
 // - One AudioParam per unconnected control input, named `${node}_${port}`, declared
 //   with the descriptor default; current values are applied at node creation, so a
 //   knob turn never recompiles.
-// - Voice In / Voice Mix replicate den's createInstrument loop exactly (voice
-//   controls, deferred retrigger, CC120 capture, release at block end).
+// - Voice In / Voice Mix replicate den's createInstrument loop (voice controls,
+//   deferred retrigger, CC120 capture, release at block end), with one addition: a
+//   note that starts on a voice that is still audible (a mono retrigger, a reused or
+//   stolen poly voice) waits while the voice fades out, keeping the old note's gate,
+//   pitch and velocity; then the voice restarts as in den and fades in
+//   (RETRIGGER_FADE). A voice that is silent starts at once, sample for sample as in den.
 // - unworklet 0.4.1 expands expression DAGs recursively, so any non-trivial signal
 //   that is read more than once (or by every voice) is written once per sample into
 //   a transient slot and read from there. Single-use signals stay expressions, like
@@ -65,7 +69,7 @@ export interface Generated {
 const RESERVED = new Set(
   (
     'break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await async of ' +
-    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo residentSample CAPACITY_16'
+    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger voiceFade voiceNote voiceGate voiceTake fadeOut fadeIn fadeDecay fadeAudible completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo residentSample CAPACITY_16'
   ).split(' '),
 );
 const jsName = (id: string) => (RESERVED.has(id) ? `${id}$` : id);
@@ -73,6 +77,12 @@ const lit = (value: unknown) =>
   typeof value === 'string'
     ? `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
     : JSON.stringify(value);
+/**
+ * When a note takes a voice that is still audible: the old note fades `out` (s), then
+ * the voice restarts and fades `in` (s). Audible: the voice's peak level, held with a
+ * `hold` (s) decay, is above `audible`.
+ */
+export const RETRIGGER_FADE = { out: 0.002, in: 0.001, hold: 0.01, audible: 0.001 } as const;
 const num = (n: number) => (Number.isInteger(n) ? String(n) : String(n));
 /** Cheap expressions that may be repeated without DAG expansion. */
 const isLeafPattern = (expr: string) =>
@@ -700,21 +710,40 @@ export function generate(
                 'voiceControls.write(n * 3 + 2, voice.takeRetrigger().or(deferredRetrigger.read(n)));',
               ),
             );
-            mark(
-              vid,
-              w.push(
-                'const clear = voiceControls.read(n * 3), gate = voiceControls.read(n * 3 + 1), trigger = voiceControls.read(n * 3 + 2);',
-              ),
-            );
+            mark(vid, w.push('const clear = voiceControls.read(n * 3);'));
+            // Retrigger fade. voiceFade per voice: [position, gain, velocity, level].
+            // Position 0 is idle; 1..fadeOut fades the old note out while the new one
+            // waits (the voice keeps the old gate, note and velocity); then the voice
+            // restarts and fades in over fadeOut+1..fadeOut+fadeIn. Only an audible voice
+            // fades (level: a peak follower of what the voice sends to Voice Mix); a start
+            // during the fade-in turns back from the current position. Both fades follow a
+            // smoothstep curve, so they add no corner of their own. voiceTake holds first
+            // whether this start takes an audible voice, then whether the voice is fading out.
+            for (const line of [
+              'voiceFade.write(n * 4, select(voiceFade.read(n * 4).gt(0).and(voiceFade.read(n * 4).lt(fadeOut + fadeIn)), voiceFade.read(n * 4).add(1), f32(0)));',
+              'voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).mul(fadeDecay)));',
+              'voiceTake.write(n, voiceControls.read(n * 3 + 2).and(clear.not()).and(voiceFade.read(n * 4).gt(0).or(voiceFade.read(n * 4 + 3).gt(fadeAudible))));',
+              'voiceFade.write(n * 4, select(clear, f32(0), select(voiceTake.read(n), select(voiceFade.read(n * 4).gt(fadeOut), f32(fadeOut + fadeOut * fadeOut / fadeIn).sub(voiceFade.read(n * 4).mul(fadeOut / fadeIn)), voiceFade.read(n * 4)).max(1), voiceFade.read(n * 4))));',
+              'voiceControls.write(n * 3 + 2, voiceControls.read(n * 3 + 2).and(voiceTake.read(n).not()).or(voiceFade.read(n * 4).eq(fadeOut)));',
+              'voiceFade.write(n * 4 + 1, select(voiceFade.read(n * 4).gt(fadeOut), voiceFade.read(n * 4).sub(fadeOut).div(fadeIn), f32(1).sub(voiceFade.read(n * 4).div(fadeOut))));',
+              'voiceFade.write(n * 4 + 1, voiceFade.read(n * 4 + 1).mul(voiceFade.read(n * 4 + 1)).mul(f32(3).sub(voiceFade.read(n * 4 + 1).mul(2))));',
+              'voiceTake.write(n, voiceFade.read(n * 4).gt(0).and(voiceFade.read(n * 4).lt(fadeOut)));',
+              'voiceControls.write(n * 3 + 1, select(voiceTake.read(n), voiceGate.read(n), voiceControls.read(n * 3 + 1)));',
+              'voiceGate.write(n, voiceControls.read(n * 3 + 1));',
+              'voiceNote.write(n, select(voiceTake.read(n), voiceNote.read(n), v.note));',
+              'voiceFade.write(n * 4 + 2, select(voiceTake.read(n), voiceFade.read(n * 4 + 2), v.velocity));',
+              'const gate = voiceControls.read(n * 3 + 1), trigger = voiceControls.read(n * 3 + 2);',
+            ])
+              mark(vid, w.push(line));
             mark(
               vid,
               w.push('deferredRetrigger.write(n, clear.and(trigger).and(v.active).and(v.gate));'),
             );
-            bindOutput(vid, 'pitch', 'tuning.read(v.note.max(0))', 'voice');
-            bindOutput(vid, 'note', 'f32(v.note)', 'voice');
+            bindOutput(vid, 'pitch', 'tuning.read(voiceNote.read(n).max(0))', 'voice');
+            bindOutput(vid, 'note', 'f32(voiceNote.read(n))', 'voice');
             outputs.set(`${vid}.gate`, { expr: 'gate' });
             outputs.set(`${vid}.trigger`, { expr: 'trigger' });
-            bindOutput(vid, 'velocity', 'v.velocity', 'voice');
+            bindOutput(vid, 'velocity', 'voiceFade.read(n * 4 + 2)', 'voice');
             readHistories('voice');
             for (const id of voiceOrder) if (id !== vid) emitNode(id, 'voice', 'p');
             let done: string | null = null;
@@ -723,13 +752,26 @@ export function generate(
               const [inPort, donePort] = catalog.inputs(mixNode);
               const hasIn = edgesInto(doc, m, 'in').some(e => live(e.from.node));
               mark(m, w.push(`at('${m}'); // Voice Mix: sum active voices`));
-              if (hasIn)
+              if (hasIn) {
+                const input = materializeInput(
+                  m,
+                  inputExpr(mixNode, inPort!, 'voice'),
+                  'signal',
+                  'voice',
+                );
                 mark(
                   m,
                   w.push(
-                    `${jsName(m)} = ${jsName(m)}.add(select(v.active.and(clear.not()), ${inputExpr(mixNode, inPort!, 'voice')}, f32(0)));`,
+                    `${jsName(m)} = ${jsName(m)}.add(select(v.active.and(clear.not()), ${input}.mul(voiceFade.read(n * 4 + 1)), f32(0)));`,
                   ),
                 );
+                mark(
+                  m,
+                  w.push(
+                    `voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).max(${input}.abs())));`,
+                  ),
+                );
+              }
               if (!done && edgesInto(doc, m, 'done').some(e => live(e.from.node)))
                 done = inputExpr(mixNode, donePort!, 'voice');
             }
@@ -911,6 +953,24 @@ export function generate(
       );
       out.push(
         "const deferredRetrigger = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_deferredRetrigger', snapshot: 'transient' });",
+      );
+      out.push(
+        "const voiceFade = state.buffer.f32({ size: 4 * policy.capacity }).expose({ name: 'kit_voiceFade', snapshot: 'transient' });",
+      );
+      out.push(
+        "const voiceNote = state.buffer.i32({ size: policy.capacity }).expose({ name: 'kit_voiceNote', snapshot: 'transient' });",
+      );
+      out.push(
+        "const voiceGate = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_voiceGate', snapshot: 'transient' });",
+      );
+      out.push(
+        "const voiceTake = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_voiceTake', snapshot: 'transient' });",
+      );
+      out.push(
+        `const fadeOut = Math.max(1, Math.round(${RETRIGGER_FADE.out} * sampleRate)), fadeIn = Math.max(1, Math.round(${RETRIGGER_FADE.in} * sampleRate));`,
+      );
+      out.push(
+        `const fadeDecay = Math.exp(-1 / (${RETRIGGER_FADE.hold} * sampleRate)), fadeAudible = ${RETRIGGER_FADE.audible};`,
       );
       out.push(
         "const completed = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_completed', snapshot: 'transient' });",
