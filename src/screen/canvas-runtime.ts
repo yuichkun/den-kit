@@ -27,6 +27,8 @@ export interface CanvasEvents {
   cursor?(cursor: string): void;
   /** The worker finished handling mouse event `seq` (and sent what it wrote). */
   handled?(seq: number): void;
+  /** A frame finished drawing. */
+  drawn?(): void;
 }
 
 /** How long one frame (or loading the code) may take before the canvas is stopped. */
@@ -59,7 +61,7 @@ export class CanvasRunner {
         if (m.type === 'loaded') {
           this.on.status({ error: null });
           this.on.loaded?.(!!m.interactive);
-        }
+        } else this.on.drawn?.();
       } else if (m.type === 'error') this.on.status({ error: m.message, line: m.line });
       else if (m.type === 'set') this.on.set?.(String(m.id), m.values, Number(m.write));
       else if (m.type === 'cursor') this.on.cursor?.(String(m.cursor));

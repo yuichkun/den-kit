@@ -21,6 +21,7 @@ import type { ProbeList, Rect } from './spec.ts';
 import PluginWindow from './PluginWindow.vue';
 import { POD } from './code-frames.ts';
 import type { CodePartSource } from './code-frames.ts';
+import { CANVAS_TIMEOUT_MS } from './canvas-runtime.ts';
 
 export interface LookOptions {
   generated: ProbeList;
@@ -79,14 +80,24 @@ async function mount(
     host.remove();
     throw new Error('The plugin did not draw.');
   }
-  // Pictures load, controls lay out and canvases draw their first frames.
+  // Pictures load and controls lay out.
   await Promise.all(
     [...host.querySelectorAll('img')].map(img =>
       img.complete ? null : img.decode().catch(() => null),
     ),
   );
   await frames(3);
-  if (host.querySelector('[data-element] canvas')) await wait(350);
+  // Canvases load their code and draw: wait until each has drawn a frame (or failed). A canvas is
+  // stopped once loading its code, or one frame, takes longer than CANVAS_TIMEOUT_MS: this waits
+  // out one of each.
+  if (host.querySelector('[data-canvas-state]')) {
+    const settled = () =>
+      [...host.querySelectorAll<HTMLElement>('[data-canvas-state]')].every(
+        el => el.dataset.canvasState !== 'loading',
+      );
+    const deadline = performance.now() + 2 * CANVAS_TIMEOUT_MS + 500;
+    while (!settled() && performance.now() < deadline) await wait(50);
+  }
   // Code parts load their page from the pod and draw: wait until each is drawing (or failed), a few seconds at most.
   if (host.querySelector('[data-code-part]')) {
     const settled = () =>
@@ -211,6 +222,13 @@ function measure(doc: PatchDocument, panel: HTMLElement): Measured {
         code: 'canvas-error',
         ids: [id],
         message: `The canvas ${label(doc, id)} fails: ${error}`,
+        severity: 'error',
+      });
+    else if (cell.querySelector('[data-canvas-state=loading]'))
+      out.issues.push({
+        code: 'canvas-error',
+        ids: [id],
+        message: `The canvas ${label(doc, id)} has not drawn a frame: loading its code or drawing one takes longer than ${CANVAS_TIMEOUT_MS / 1000} s (an endless loop?).`,
         severity: 'error',
       });
     const code = cell.querySelector<HTMLElement>('[data-code-part]');
