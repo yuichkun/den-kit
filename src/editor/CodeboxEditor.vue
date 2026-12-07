@@ -15,8 +15,11 @@ const emit = defineEmits<{ (e: 'close'): void }>();
 const session = useSession();
 const node = computed(() => session.doc.value.nodes[props.id]);
 const code = ref(node.value?.code || CODEBOX_TEMPLATE);
-/** A port row: `was` is the id the codebox has for it, so typing a new name renames that port (rows added here have none). */
-type PortRow = PortSpec & { was?: string };
+/**
+ * A port row: `was` is the id the codebox has for it, so typing a new name renames that port (rows added here have
+ * none). `lost` is the id of the port it stood for while an undo has taken that port away.
+ */
+type PortRow = PortSpec & { was?: string; lost?: string };
 const rows = (list: PortSpec[]): PortRow[] => list.map(p => ({ ...p, was: p.id }));
 const inputs = ref<PortRow[]>(rows(node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }]));
 const outputs = ref<PortRow[]>(rows(node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }]));
@@ -32,7 +35,8 @@ const portsKey = (ports: PatchNode['ports']) => JSON.stringify(ports ?? null);
  * When undo or redo changes the codebox's ports behind the dialog, each row follows the port
  * it stood for, through the renames this dialog applied: back when one is undone, forward
  * when it is redone. Any other change keeps the rows whose port is still there; a row whose
- * port went is a new port. So Apply after an undone rename renames again.
+ * port went is a new port until that port comes back (a redo of its adding). So Apply after
+ * an undone rename renames again.
  */
 watch(
   () => node.value?.ports,
@@ -46,13 +50,18 @@ watch(
         ? Object.fromEntries(Object.entries(undone.renames[side]).map(([a, b]) => [b, a]))
         : (redone?.renames[side] ?? {});
       const now = (after?.[side] ?? []).map(p => p.id);
-      for (const row of side === 'inputs' ? inputs.value : outputs.value)
-        if (row.was !== undefined)
-          row.was = Object.hasOwn(map, row.was)
-            ? map[row.was]
-            : now.includes(row.was)
-              ? row.was
-              : undefined;
+      for (const row of side === 'inputs' ? inputs.value : outputs.value) {
+        const stood = row.was ?? row.lost;
+        if (stood === undefined) continue;
+        const next = Object.hasOwn(map, stood) ? map[stood]! : stood;
+        if (now.includes(next)) {
+          row.was = next;
+          row.lost = undefined;
+        } else if (row.was !== undefined) {
+          row.lost = row.was;
+          row.was = undefined;
+        }
+      }
     }
   },
   // Before apply() reads the rows again after its own commit.
@@ -103,7 +112,10 @@ function apply() {
     after: portsKey(node.value?.ports),
     renames: { inputs: renames.inputs ?? {}, outputs: renames.outputs ?? {} },
   });
-  for (const p of [...inputs.value, ...outputs.value]) p.was = p.id;
+  for (const p of [...inputs.value, ...outputs.value]) {
+    p.was = p.id;
+    p.lost = undefined;
+  }
   // A port that is gone takes its cables with it: say so, or the sound just stops.
   const dropped = droppedCables(before, session.doc.value, props.id);
   if (dropped.length)

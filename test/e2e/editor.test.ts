@@ -1116,6 +1116,78 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('codebox: a port added in the editor, undone and redone while it is open, is still the port its row renames', async () => {
+    const { page, errors } = await fresh();
+    const box = (inputs: string) =>
+      `import { defineSubgraph, type Node } from '@unworklet/core';\nexport default defineSubgraph(() => ({\n  tick(i: { ${inputs
+        .split(' ')
+        .map(id => `${id}: Node<'f32'>`)
+        .join('; ')} }) {\n    return { out: ${inputs
+        .split(' ')
+        .map(id => `i.${id}`)
+        .reduce((a, b) => `${a}.mul(${b})`)} };\n  },\n}));\n`;
+    await page.evaluate(
+      ([code]) =>
+        (window as any).__kit.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'box1',
+              type: 'kit.codebox',
+              pos: { x: 0, y: 600 },
+              code,
+              ports: {
+                inputs: [{ id: 'in', type: 'signal' }],
+                outputs: [{ id: 'out', type: 'signal' }],
+              },
+            },
+          },
+          { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box1', port: 'in' } },
+          {
+            op: 'connect',
+            from: { node: 'box1', port: 'out' },
+            to: { node: 'out1', port: 'left' },
+            replace: true,
+          },
+        ]),
+      [box('in')],
+    );
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    const into = () =>
+      kit(page, k =>
+        Object.values(k.doc.value.edges)
+          .filter((e: any) => e.to.node === 'box1')
+          .map((e: any) => `${e.from.node}->${e.to.port}`)
+          .sort(),
+      );
+    // An input added in the editor, then a cable and a value for it made outside it.
+    await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
+    await page.click('[data-testid=codebox-editor] button:text-is("+ input")');
+    const ports = page.locator('[data-testid=codebox-editor] .port input');
+    await ports.nth(1).fill('amt');
+    await page.locator('[data-testid=codebox-source]').fill(box('in amt'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await kit(page, k =>
+      k.commit([
+        { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box1', port: 'amt' } },
+        { op: 'setValue', node: 'box1', port: 'amt', value: 0.3 },
+      ]),
+    );
+    // Both undone, then both redone, with the editor still open.
+    await kit(page, k => (k.undo(), k.undo(), k.redo(), k.redo()));
+    assert.deepEqual(await into(), ['gain1->amt', 'gain1->in']);
+    // Renamed in the editor, the input keeps its cable and value.
+    await ports.nth(1).fill('level');
+    await page.locator('[data-testid=codebox-source]').fill(box('in level'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['gain1->in', 'gain1->level']);
+    assert.equal(await kit(page, k => k.doc.value.nodes.box1.values.level), 0.3);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('import refuses broken files with a reason; export → import round-trips; code view highlights the selection', async () => {
     const { page } = await fresh();
     // den-kit keeps one work: the menu says an import replaces it.
