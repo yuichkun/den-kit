@@ -207,7 +207,8 @@ const voiceText = computed(() =>
     :data-touched-by="data.touch?.name"
   >
     <span v-if="data.touch" class="touch-tag" data-testid="touch-tag">{{ data.touch.name }}</span>
-    <header>
+    <!-- The module's title bar, not a banner of the page: a patch has many. -->
+    <header role="none">
       <svg
         v-if="data.scope === 'voice'"
         class="poly"

@@ -691,6 +691,7 @@ const selectionBox = computed(() => {
       <select
         :value="doc.panel.theme"
         data-testid="plugin-theme"
+        aria-label="Base theme"
         title="Base theme (the look's own colours stay on top)"
         @change="
           commit(
