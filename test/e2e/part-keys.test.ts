@@ -22,16 +22,22 @@ async function partFrame(page: Page, part: string, timeout = 60000): Promise<Fra
 
 // A part that sends den-kit ⌘Z on its own from the moment it is pressed, the way a part's kit used to hand
 // keys on, and that notes the keys and the blurs it gets.
-const PART = `import { part } from '../kit';
-export default part({ mount(root) {
+const PART = `import { CONTROLS, behaviors, part } from '../kit';
+export default part({ mount(root, kit) {
   const seen = ((window as any).seen = { keys: [] as string[], blurs: 0 });
   const pad = root.appendChild(document.createElement('div'));
   pad.id = 'pad';
   pad.tabIndex = 0;
-  Object.assign(pad.style, { position: 'absolute', inset: '0 0 50% 0' });
+  Object.assign(pad.style, { position: 'absolute', inset: '0 0 66% 0' });
+  const dial = root.appendChild(document.createElement('div'));
+  dial.id = 'dial';
+  Object.assign(dial.style, { position: 'absolute', inset: '34% 0 34% 0' });
+  const knob = behaviors.createKnob(CONTROLS.k1);
+  kit.bind(knob, 'k1');
+  behaviors.listen(dial, knob);
   const field = root.appendChild(document.createElement('input'));
   field.id = 'field';
-  Object.assign(field.style, { position: 'absolute', inset: '50% 0 0 0' });
+  Object.assign(field.style, { position: 'absolute', inset: '66% 0 0 0' });
   pad.addEventListener('keydown', e => seen.keys.push((e.ctrlKey ? 'ctrl+' : '') + e.key));
   pad.addEventListener('blur', () => seen.blurs++);
   pad.addEventListener('pointerdown', () => {
@@ -144,6 +150,18 @@ describe('keys and code parts', () => {
       await page.waitForTimeout(300);
       assert.equal(await f.evaluate(() => (window as any).seen.keys.length), got);
 
+      // A control of the part made with den-kit's behaviors takes the keys the person presses after pressing it
+      // (rule 4: an arrow key moves 1% of the range).
+      const dial = await f.locator('#dial').boundingBox();
+      assert.ok(dial);
+      await page.mouse.click(dial.x + dial.width / 2, dial.y + dial.height / 2);
+      await page.waitForTimeout(500);
+      assert.equal(await focus(), 'box');
+      await page.keyboard.press('ArrowUp');
+      await page.waitForFunction(
+        () => (window as any).__kit.doc.value.nodes.k1.values.value === 51,
+      );
+
       // A text field in the part keeps the focus and the keys typed in it: den-kit sees none.
       const field = await f.locator('#field').boundingBox();
       assert.ok(field);
@@ -153,8 +171,8 @@ describe('keys and code parts', () => {
       await page.keyboard.type('az');
       await page.keyboard.press('Control+z');
       await page.waitForTimeout(500);
-      assert.equal(await value(), 50);
-      assert.equal(await steps(), before - 1);
+      assert.equal(await value(), 51);
+      assert.equal(await steps(), before);
       assert.deepEqual(errors, []);
       await page.close();
     },
