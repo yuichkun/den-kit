@@ -42,6 +42,7 @@ import {
   type Value,
   type XY,
 } from './schema.ts';
+import { cutText } from './text.ts';
 
 export interface PartDraft {
   doc: PatchDocument;
@@ -143,7 +144,7 @@ function autoName(doc: PatchDocument, catalog: Catalog, ids: readonly NodeId[]):
     titles.length > 3
       ? `${titles.slice(0, 2).join(' + ')} + ${titles.length - 2} more`
       : titles.join(' + ');
-  return name.slice(0, 48) || 'Part';
+  return cutText(name, 48) || 'Part';
 }
 
 /**
@@ -178,7 +179,7 @@ export function makePart(
   const moving = flowOrder(doc(), chosen);
   const name =
     typeof intent.name === 'string' && intent.name.trim()
-      ? intent.name.trim().slice(0, 60)
+      ? cutText(intent.name.trim(), 60)
       : autoName(doc(), catalog, moving);
   const partId = intent.id ?? partIdFor(doc(), name);
   if (!PART_ID_PATTERN.test(partId))
@@ -472,7 +473,7 @@ export function detachPart(
   if (usesOf(doc(), def.id).length < 2)
     fail('not-shared', `${def.name} is used only here, so it is already its own.`);
   let name =
-    typeof intent.name === 'string' && intent.name.trim() ? intent.name.trim().slice(0, 60) : '';
+    typeof intent.name === 'string' && intent.name.trim() ? cutText(intent.name.trim(), 60) : '';
   if (!name) {
     const names = new Set(Object.values(doc().parts).map(p => p.name));
     for (let k = 2; ; k++)
@@ -534,14 +535,14 @@ export function updatePart(
   const next = clone(def);
   if (intent.name !== undefined) {
     if (typeof intent.name !== 'string') fail('bad-value', 'A part name is text.');
-    const name = intent.name.trim().slice(0, 60);
+    const name = cutText(intent.name.trim(), 60);
     if (!name) fail('bad-value', 'A part needs a name.');
     next.name = name;
   }
   if (intent.doc !== undefined) {
     if (intent.doc !== null && typeof intent.doc !== 'string')
       fail('bad-value', 'A part description is text (or null to remove it).');
-    const text = intent.doc === null ? '' : intent.doc.trim().slice(0, 600);
+    const text = intent.doc === null ? '' : cutText(intent.doc.trim(), 600);
     if (text) next.doc = text;
     else delete next.doc;
   }
@@ -593,7 +594,7 @@ export function updatePart(
   const labels = intent.labels ?? {};
   if (typeof labels !== 'object') fail('bad-intent', 'labels is {portOrParamId: "Label" | null}.');
   for (const [id, raw] of Object.entries(labels)) {
-    const label = typeof raw === 'string' ? raw.trim().slice(0, 40) : '';
+    const label = typeof raw === 'string' ? cutText(raw.trim(), 40) : '';
     const param = next.params.find(p => p.id === id);
     const port = [...next.inputs, ...next.outputs].find(p => p.id === id);
     if (param) {
@@ -703,7 +704,7 @@ export function addParam(
     const next = clone(def),
       param = next.params.find(p => p.id === existing.id)!;
     if (typeof intent.label === 'string' && intent.label.trim())
-      param.label = intent.label.trim().slice(0, 40);
+      param.label = cutText(intent.label.trim(), 40);
     if (intent.range !== undefined && intent.range !== null)
       param.range = checkParamRange(intent.range, port!, `${n!.id}.${port!.id}`);
     if (JSON.stringify(next) !== JSON.stringify(def))
@@ -719,7 +720,7 @@ export function addParam(
   const id = intent.id ?? freePortId(port!.id, taken, 'param');
   const label =
     typeof intent.label === 'string' && intent.label.trim()
-      ? intent.label.trim().slice(0, 40)
+      ? cutText(intent.label.trim(), 40)
       : undefined;
   const range =
     intent.range !== undefined && intent.range !== null

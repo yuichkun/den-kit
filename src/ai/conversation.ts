@@ -1,8 +1,9 @@
 // What the person did between the AI's turns, in a few words: the AI is told
 // when a request goes on with the work's conversation.
 import type { Transaction } from '../work/history.ts';
+import { cutText } from '../work/text.ts';
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const clip = (s: string, n: number) => (s.length > n ? `${cutText(s, n - 1)}…` : s);
 
 /**
  * The person's own edits after `since` (ms), in a few words: "Panel Cutoff ×3, Move,

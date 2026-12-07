@@ -96,6 +96,7 @@ import {
   type Underlay,
   type WidgetStyle,
 } from './ui.ts';
+import { cutText } from './text.ts';
 
 /** A node to add. `inside` puts it in a part; a part (kit.part) names its definition in `part`. `iface` is worked out, never given. */
 export type NewNode = Partial<Omit<PatchNode, 'type'>> & { type: string };
@@ -662,7 +663,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       };
       if (spec.label !== undefined && spec.label !== null && typeof spec.label !== 'string')
         fail('bad-intent', 'label is text.');
-      if (spec.label) node.label = spec.label.slice(0, 80);
+      if (spec.label) node.label = cutText(spec.label, 80);
       if (spec.inside !== undefined) node.inside = spec.inside;
       if (def.kind === 'part') {
         node.part = spec.part!;
@@ -683,7 +684,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           fail('too-large', `Codebox source is limited to ${MAX_CODE} characters.`);
       }
       if (def.kind === 'comment')
-        node.text = typeof spec.text === 'string' ? spec.text.slice(0, 2000) : '';
+        node.text = typeof spec.text === 'string' ? cutText(spec.text, 2000) : '';
       if (spec.panel !== undefined && spec.panel !== null) {
         if (!validRect(spec.panel))
           fail('bad-panel', 'panel must be {x,y,w,h} with positive size.');
@@ -927,7 +928,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       const node = requireNode(draft, intent.node);
       if (intent.label !== undefined && intent.label !== null && typeof intent.label !== 'string')
         fail('bad-intent', 'label is text (or null to remove it).');
-      const to = intent.label ? intent.label.slice(0, 80) : undefined;
+      const to = intent.label ? cutText(intent.label, 80) : undefined;
       if (node.label === to) return;
       draft.apply({ op: 'setField', node: node.id, field: 'label', from: node.label, to });
       return;
@@ -937,7 +938,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       if (catalog.get(node.type).kind !== 'comment')
         fail('not-comment', `${node.id} is not a comment.`);
       if (typeof intent.text !== 'string') fail('bad-intent', 'text must be a string.');
-      const to = intent.text.slice(0, 2000);
+      const to = cutText(intent.text, 2000);
       if (to === node.text) return;
       draft.apply({ op: 'setField', node: node.id, field: 'text', from: node.text, to });
       return;
@@ -961,7 +962,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
     }
     case 'setName': {
       if (typeof intent.name !== 'string') fail('bad-value', 'A name is text.');
-      const name = intent.name.trim().slice(0, 80) || 'Untitled';
+      const name = cutText(intent.name.trim(), 80) || 'Untitled';
       if (name !== draft.doc.name)
         draft.apply({ op: 'setDoc', field: 'name', from: draft.doc.name, to: name });
       return;

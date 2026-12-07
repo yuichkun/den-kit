@@ -32,6 +32,7 @@ import {
 } from './ui.ts';
 import { assetReads } from './codebox-assets.ts';
 import { membersOf, partIdFor, partInterface, readParamRange } from './parts.ts';
+import { cutText } from './text.ts';
 
 export const LIBRARY_SCHEMA = 'den-kit/my-parts';
 export const LIBRARY_VERSION = 1;
@@ -380,7 +381,7 @@ export function checkBundle(raw: unknown, catalog: Catalog): PartBundle | string
               id: p.id,
               node: p.node,
               port: p.port,
-              ...(typeof p.label === 'string' && p.label ? { label: p.label.slice(0, 40) } : {}),
+              ...(typeof p.label === 'string' && p.label ? { label: cutText(p.label, 40) } : {}),
               ...(range ? { range } : {}),
             };
           })
@@ -391,12 +392,12 @@ export function checkBundle(raw: unknown, catalog: Catalog): PartBundle | string
       return `part ${v.id}: its inputs, outputs or parameters cannot be read`;
     const def: PartDef = {
       id: v.id,
-      name: typeof v.name === 'string' && v.name.trim() ? v.name.trim().slice(0, 60) : v.id,
+      name: typeof v.name === 'string' && v.name.trim() ? cutText(v.name.trim(), 60) : v.id,
       inputs,
       outputs,
       params,
     };
-    if (typeof v.doc === 'string' && v.doc.trim()) def.doc = v.doc.trim().slice(0, 600);
+    if (typeof v.doc === 'string' && v.doc.trim()) def.doc = cutText(v.doc.trim(), 600);
     return def;
   };
   const faces = new Map<string, unknown>();
@@ -676,13 +677,13 @@ export function parseLibrary(
     versions.sort((a, b) => a.version - b.version);
     const name =
       typeof raw.name === 'string' && raw.name.trim()
-        ? raw.name.trim().slice(0, 60)
+        ? cutText(raw.name.trim(), 60)
         : versions.at(-1)!.bundle.part.name;
     library.parts[key] = {
       id: key,
       name,
       ...(typeof raw.doc === 'string' && raw.doc.trim()
-        ? { doc: raw.doc.trim().slice(0, 600) }
+        ? { doc: cutText(raw.doc.trim(), 600) }
         : {}),
       versions: versions.slice(-KEEP_VERSIONS),
     };
