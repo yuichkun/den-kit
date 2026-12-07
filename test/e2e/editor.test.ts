@@ -138,6 +138,62 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('a cable lands only between an output and an input: output on output or input on input does nothing', async () => {
+    const { page } = await fresh();
+    await kit(page, k =>
+      k.commit([
+        { op: 'addNode', node: { id: 'lfo9', type: 'den.lfo', pos: { x: 0, y: 700 } } },
+        { op: 'addNode', node: { id: 'lfo8', type: 'den.lfo', pos: { x: 0, y: 860 } } },
+        { op: 'addNode', node: { id: 'gain9', type: 'kit.gain', pos: { x: 300, y: 700 } } },
+        { op: 'addNode', node: { id: 'gain8', type: 'kit.gain', pos: { x: 300, y: 860 } } },
+      ]),
+    );
+    await page.evaluate(`window.__kit.loadEpoch.value++`);
+    await page.waitForTimeout(500);
+    const toasts = () => page.locator('[data-testid=toast]').allInnerTexts();
+    const said = await toasts();
+    const before = await snapshot(page);
+    await dragBetween(
+      page,
+      await handle(page, 'lfo9', 'out', 'source'),
+      await handle(page, 'lfo8', 'out', 'source'),
+    );
+    await dragBetween(
+      page,
+      await handle(page, 'gain9', 'in', 'target'),
+      await handle(page, 'gain8', 'in', 'target'),
+    );
+    assert.equal(await snapshot(page), before);
+    assert.deepEqual(await toasts(), said);
+    // From an input to an output connects, as from the output to the input.
+    await dragBetween(
+      page,
+      await handle(page, 'gain9', 'in', 'target'),
+      await handle(page, 'lfo9', 'out', 'source'),
+    );
+    assert.ok(
+      await kit(page, k =>
+        Object.values<any>(k.doc.value.edges).some(
+          (e: any) =>
+            e.from.node === 'lfo9' &&
+            e.from.port === 'out' &&
+            e.to.node === 'gain9' &&
+            e.to.port === 'in',
+        ),
+      ),
+    );
+    // An input with a cable, dragged to another input: its cable stays where it was.
+    const plugged = await snapshot(page);
+    await dragBetween(
+      page,
+      await handle(page, 'gain9', 'in', 'target'),
+      await handle(page, 'gain8', 'in', 'target'),
+    );
+    assert.equal(await snapshot(page), plugged);
+    assert.deepEqual(await toasts(), said);
+    await page.close();
+  });
+
   it('deletes, copies/pastes and moves with the keyboard and mouse; undo/redo restore exactly', async () => {
     const { page } = await fresh();
     const doc0 = await snapshot(page);
