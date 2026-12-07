@@ -4,8 +4,7 @@
 // Nothing compiles here and nothing is saved: a value moved on the screen is the
 // player's own state (the sound follows it), never the work's record. The sound
 // starts when the person clicks, and comes back on any click or key after the
-// browser or device suspends it; the computer keys and MIDI play notes. The work's
-// assets the server does not send are named on the page, and the rest plays. The code
+// browser or device suspends it; the computer keys and MIDI play notes. The code
 // parts come from their own origin, named by ?parts=: never from the player's
 // origin, where they could reach the player.
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
