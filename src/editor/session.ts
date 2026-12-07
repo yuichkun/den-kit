@@ -943,13 +943,16 @@ export class KitSession {
   }
 
   /** Look the plugin over (the screen checks) as it is drawn now; with `picture`, a PNG of it too. */
-  look(options: { picture?: boolean; doc?: PatchDocument } = {}): Promise<LookResult> {
+  look(
+    options: { picture?: boolean; maxBytes?: number; doc?: PatchDocument } = {},
+  ): Promise<LookResult> {
     return lookAt(options.doc ?? this.doc.value, catalog, {
       generated: this.generated.value,
       assetUrls: this.assetUrls.value,
       analyser: probe =>
         probe >= 0 ? (this.engine.probeAnalysers[probe] ?? null) : this.engine.outAnalyser,
       picture: options.picture,
+      maxBytes: options.maxBytes,
       pod: this.codeParts?.source ?? this.pod,
     });
   }
