@@ -4,6 +4,7 @@
 // LLM gets them by id with a few words each.
 import type { Catalog } from '../work/catalog.ts';
 import type { PatchDocument } from '../work/schema.ts';
+import { cutText } from '../work/text.ts';
 
 export type AttachmentKind = 'module' | 'control' | 'element' | 'cable';
 export interface Attachment {
@@ -12,7 +13,7 @@ export interface Attachment {
   label: string;
 }
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const clip = (s: string, n: number) => (s.length > n ? `${cutText(s, n - 1)}…` : s);
 
 /** The things with these ids that exist (modules and controls, plugin elements, cables), in the given order. */
 export function attachmentsOf(

@@ -1,6 +1,9 @@
 // Input from the page to a behavior: pointer, wheel, keys and double-click on an
 // element, turned into the values the behaviors take. The ready-made controls
 // and code parts both listen through this, so they respond the same way.
+// A press ends when its pointer is let go, also when the page never hears the
+// release: a move with the main button up, or the browser taking the pointer
+// capture away, ends it as the release would.
 import type { KeyInput, PointerInput, WheelInput } from './events.ts';
 
 /** What a behavior may take. */
@@ -25,6 +28,54 @@ export interface ListenOptions {
   box?: (rect: DOMRect) => { width: number; height: number };
 }
 
+/** What `notchesOf` reads of a wheel event. */
+export interface WheelDeltas {
+  deltaX: number;
+  deltaY: number;
+  deltaMode: number;
+  /** The legacy count Chromium gives: 120 a notch, divided by the device pixel ratio. */
+  wheelDeltaX?: number;
+  wheelDeltaY?: number;
+}
+/** A notch in `wheelDeltaX` and `wheelDeltaY` at a device pixel ratio of 1. */
+export const WHEEL_DELTA = 120;
+/** A notch in `deltaX` and `deltaY`, for an event without `wheelDelta`: in pixels and in lines (Firefox). A page is a notch. */
+export const NOTCH_PX = 100;
+export const NOTCH_LINES = 3;
+
+/**
+ * Chromium's events where `wheelDelta` is `deltaY` times a fixed amount, rounded toward zero:
+ * touchpads and wheels that come through Chromium's own events (-1: 120 px a notch) and a
+ * macOS trackpad (-3: 40 points a notch). For these, `deltaY` keeps what the rounding drops.
+ * A `wheelDelta` rounded to 0 fits both; a macOS trackpad moves whole points, so its
+ * `wheelDelta` is 0 only at a device pixel ratio above 3, and the first is taken.
+ */
+const EXACT: Array<[times: number, perNotch: number]> = [
+  [-1, 120],
+  [-3, 40],
+];
+
+/**
+ * How many notches a wheel event is worth along each axis, signed as `deltaX` and `deltaY`
+ * (down and right are positive). Chromium's `wheelDelta` counts each notch of a mouse wheel
+ * as one, without the acceleration that macOS adds to `deltaY`, and a trackpad's small
+ * events as fractions of one; an event without it is read from `deltaY` by its `deltaMode`.
+ */
+export function notchesOf(e: WheelDeltas, pixelRatio = 1): { x: number; y: number } {
+  const axis = (delta: number, legacy?: number) => {
+    if (delta === 0) return 0;
+    if (legacy !== undefined) {
+      for (const [times, perNotch] of EXACT)
+        if (legacy === Math.trunc(times * delta)) return (delta * pixelRatio) / perNotch;
+      // The browser's own events point wheelDelta the other way from delta; an event made
+      // by script carries its delta there instead.
+      if (Math.sign(legacy) === -Math.sign(delta)) return (-legacy * pixelRatio) / WHEEL_DELTA;
+    }
+    return e.deltaMode === 1 ? delta / NOTCH_LINES : e.deltaMode === 2 ? delta : delta / NOTCH_PX;
+  };
+  return { x: axis(e.deltaX, e.wheelDeltaX), y: axis(e.deltaY, e.wheelDeltaY) };
+}
+
 const keyOf = (e: KeyboardEvent): KeyInput => ({
   key: e.key,
   code: e.code,
@@ -44,9 +95,12 @@ export function listen(
     const r = target.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top, shift: e.shiftKey, pointer: e.pointerId };
   };
+  /** The pointers pressed on the target and not yet let go. */
+  const held = new Set<number>();
   const down = (e: PointerEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    held.add(e.pointerId);
     try {
       target.setPointerCapture?.(e.pointerId);
     } catch {
@@ -60,12 +114,27 @@ export function listen(
     // one holds let go.
     if (e.isPrimary) element.focus({ preventScroll: true });
   };
-  const move = (e: PointerEvent) => behavior.pointerMove?.(at(e));
-  const up = (e: PointerEvent) => behavior.pointerUp?.(at(e));
+  const up = (e: PointerEvent) => {
+    held.delete(e.pointerId);
+    behavior.pointerUp?.(at(e));
+  };
+  const move = (e: PointerEvent) => {
+    // The main button (a mouse's left, a pen's tip, a finger's touch) is up: the release was lost.
+    if (held.has(e.pointerId) && (e.buttons & 1) === 0) return up(e);
+    behavior.pointerMove?.(at(e));
+  };
+  // The capture goes after a release too, when the pointer is no longer held.
+  const lost = (e: PointerEvent) => {
+    if (held.has(e.pointerId)) up(e);
+  };
   const wheel = (e: WheelEvent) => {
-    if (!behavior.wheel || e.deltaY === 0) return;
+    if (!behavior.wheel) return;
+    const n = notchesOf(e, devicePixelRatio);
+    // Shift turns a mouse wheel sideways on macOS: Shift+wheel is still the fine wheel.
+    const along = n.y !== 0 ? n.y : e.shiftKey ? n.x : 0;
+    if (along === 0) return;
     e.preventDefault();
-    behavior.wheel({ up: e.deltaY < 0, shift: e.shiftKey });
+    behavior.wheel({ up: along < 0, shift: e.shiftKey, notches: Math.abs(along) });
   };
   // A key the control takes is the control's alone: the page's shortcuts do not see it.
   const keydown = (e: KeyboardEvent) => {
@@ -92,6 +161,7 @@ export function listen(
     [target, 'pointermove', move as EventListener],
     [target, 'pointerup', up as EventListener],
     [target, 'pointercancel', up as EventListener],
+    [target, 'lostpointercapture', lost as EventListener],
     [target, 'wheel', wheel as EventListener, { passive: false }],
     [target, 'dblclick', dblclick as EventListener],
     [element, 'keydown', keydown as EventListener],

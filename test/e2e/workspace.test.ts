@@ -1,12 +1,21 @@
-// The workspace in the browser: the AI panel sits next to the canvas (never over it), work
-// goes by keyboard (request, stop, undo, back to the canvas), nothing ever asks
-// you to choose, the patch keys (⌘A, nudge, fit, zoom), the plugin view that
-// scales to its window (Patch ⇄ Plugin, Play ⇄ Edit, full screen) and the start
-// screen that appears only when asked for. Fake Codex only.
+// The workspace in the browser: the AI panel sits next to the canvas on a wide window
+// (never over it), work goes by keyboard (request, stop, undo, back to the canvas),
+// playing and editing go on while the AI works, nothing ever asks you to choose, the
+// patch keys (⌘A, nudge, duplicate, redo, fit, zoom), the plugin view that scales to
+// its window (Patch ⇄ Plugin, Play ⇄ Edit, full screen), the computer keys (octaves,
+// ⌘. stops every note) and the start screen that appears only when asked for. Fake
+// Codex only.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { openKit, reloadKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  openKit,
+  outputPeak,
+  reloadKit,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
@@ -50,7 +59,7 @@ after(async () => {
 });
 
 describe('the AI panel', () => {
-  it('sits next to the canvas and never over it, at any width; ⌘J hides it and the canvas takes the room', async () => {
+  it('sits next to the canvas and never over it on a wide window; ⌘J hides it and the canvas takes the room', async () => {
     for (const viewport of [
       { width: 1440, height: 900 },
       { width: 1100, height: 760 },
@@ -113,7 +122,7 @@ describe('the AI panel', () => {
     await page.close();
   });
 
-  it('requests go to the LLM without choosing a route; Esc stops it; no buttons to pick', async () => {
+  it('requests go to the LLM without choosing a route; the keys play and hand edits land while it works; Esc stops it; no buttons to pick', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
@@ -130,6 +139,18 @@ describe('the AI panel', () => {
     await page.keyboard.type('slow please');
     await page.keyboard.press('Shift+Enter');
     await page.waitForSelector('[data-testid=ai-stop]');
+    // While it works, the keys still play and a hand edit lands.
+    await page.locator('[data-testid=ai-input]').blur();
+    await page.keyboard.down('a');
+    assert.deepEqual(await kit(page, k => [...k.heldNotes.value]), [48]);
+    assert.ok((await outputPeak(page)) > 0.005, 'the note sounds while the AI works');
+    await page.keyboard.up('a');
+    const x0 = await kit(page, k => k.doc.value.nodes.osc1.pos.x);
+    await page.locator('.vue-flow__node[data-id="osc1"] header').click();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await kit(page, k => k.doc.value.nodes.osc1.pos.x), x0 + 12);
+    assert.equal(await kit(page, k => k.requests.history.value.at(-1).live), true);
+    await page.keyboard.press('Control+k');
     await page.keyboard.press('Escape');
     assert.equal((await settled(page, 'slow please')).status, 'stopped');
     assert.deepEqual(errors, []);
@@ -138,7 +159,7 @@ describe('the AI panel', () => {
 });
 
 describe('patch keys', () => {
-  it('⌘A selects all; arrows nudge (Shift: more) as one undo step; ⇧1 fits; ⌘= / ⌘- zoom', async () => {
+  it('⌘A selects all; arrows nudge (Shift: more) as one undo step; ⌘D duplicates, ⌘Y redoes; ⇧1 fits; ⌘= / ⌘- zoom', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await page.locator('.vue-flow__node[data-id="osc1"] header').click();
@@ -150,6 +171,23 @@ describe('patch keys', () => {
     assert.equal(await kit(page, k => k.history.size), steps + 1);
     await page.keyboard.press('Control+z');
     assert.equal(await kit(page, k => k.doc.value.nodes.osc1.pos.x), x0);
+    // ⌘D duplicates the selection as one undo step, and selects the copy; ⌘Y redoes.
+    const count = () => kit(page, k => Object.keys(k.doc.value.nodes).length);
+    const n0 = await count();
+    await page.keyboard.press('Control+KeyD');
+    assert.equal(await count(), n0 + 1);
+    assert.deepEqual(
+      await kit(page, k => {
+        const [id, ...rest] = k.selection.value;
+        return [id !== 'osc1', rest.length, k.doc.value.nodes[id].type];
+      }),
+      [true, 0, await kit(page, k => k.doc.value.nodes.osc1.type)],
+    );
+    await page.keyboard.press('Control+z');
+    assert.equal(await count(), n0);
+    await page.keyboard.press('Control+KeyY');
+    assert.equal(await count(), n0 + 1);
+    await page.keyboard.press('Control+z');
     await page.keyboard.press('Control+a');
     assert.equal(
       await kit(page, k => k.selection.value.length),
@@ -255,7 +293,7 @@ describe('the plugin view', () => {
 });
 
 describe('widgets under the mouse', () => {
-  it('a knob drag ends on release (two drags are two undo steps); a key played with the mouse stops on release', async () => {
+  it('a knob drag ends on release (two drags are two undo steps); a key played with the mouse stops on release; Z and X move the octave, ⌘. stops every note', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await page.evaluate(`(${KNOBS})(window.__kit)`);
@@ -287,6 +325,21 @@ describe('widgets under the mouse', () => {
     await page.waitForFunction(() => (window as any).__kit.heldNotes.value.length === 0, null, {
       timeout: 2000,
     });
+    // The computer keys: A plays the C the keyboard shows (48), X and Z move it an octave; ⌘. stops every note.
+    const held = () => kit(page, k => [...k.heldNotes.value].sort((a: number, b: number) => a - b));
+    await page.keyboard.down('a');
+    await page.keyboard.press('x');
+    await page.keyboard.down('d');
+    assert.deepEqual(await held(), [48, 64]);
+    await page.keyboard.press('Control+Period');
+    assert.deepEqual(await held(), []);
+    await page.keyboard.up('d');
+    await page.keyboard.up('a');
+    await page.keyboard.press('z');
+    await page.keyboard.press('z');
+    await page.keyboard.down('a');
+    assert.deepEqual(await held(), [36]);
+    await page.keyboard.up('a');
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -347,11 +400,43 @@ describe('widgets under the fingers', () => {
 });
 
 describe('the start screen', () => {
+  it('on a low window, scrolls to the row the keys move to: the work, the look, the sound', async () => {
+    const { page, errors } = await openKit(h, {
+      startScreen: true,
+      start: false,
+      viewport: { width: 1280, height: 720 },
+    });
+    await page.waitForSelector('[data-testid=start-screen]');
+    const inView = (sel: string) =>
+      page.evaluate(s => {
+        const r = document.querySelector(s)!.getBoundingClientRect();
+        // Within a pixel: scrolling into view can leave a fraction of one past the edge.
+        return (
+          r.top >= -1 && r.bottom <= innerHeight + 1 && r.left >= -1 && r.right <= innerWidth + 1
+        );
+      }, sel);
+    await page.keyboard.press('Tab'); // the works
+    await page.keyboard.press('ArrowDown');
+    assert.ok(await inView('.work.current'), 'the work chosen shows');
+    await page.keyboard.press('Tab'); // the looks
+    for (let i = 0; i < 2; i++) {
+      await page.keyboard.press('ArrowRight');
+      assert.ok(await inView('[data-testid=start-looks] .chip.on'), `look ${i + 2} shows`);
+    }
+    await page.keyboard.press('Tab'); // sound only
+    assert.ok(await inView('.row.sounds .chip.on'), 'the sound chosen shows');
+    await page.keyboard.press('Shift+Tab'); // back to the looks
+    assert.ok(await inView('[data-testid=start-looks] .chip.on'), 'the look shows again');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
   it('opens on the first launch only; arrows and Enter start a work (and the sound); ⌥⌘N brings it back; Esc keeps the patch', async () => {
     const { page, errors } = await openKit(h, { startScreen: true, start: false });
     await page.waitForSelector('[data-testid=start-screen]');
     assert.equal(await page.$('[data-testid=start-overlay]'), null, 'one screen at a time');
     assert.equal(await active(page), 'input[start-describe]');
+    // On the first launch there is no patch of the person's to lose, so it does not say it replaces one.
+    assert.equal(await page.$('[data-testid=start-replaces]'), null);
     await page.keyboard.press('ArrowRight'); // from the text to the works
     await page.keyboard.press('ArrowRight'); // the second work
     await page.keyboard.press('Enter');
@@ -365,6 +450,11 @@ describe('the start screen', () => {
     const before = await kit(page, k => k.doc.value.revision);
     await page.keyboard.press('Control+Alt+KeyN');
     await page.waitForSelector('[data-testid=start-screen]');
+    // den-kit keeps one work: asked for again, it says starting replaces the patch.
+    assert.equal(
+      (await page.textContent('[data-testid=start-replaces]'))?.trim(),
+      'Starting replaces the current patch.',
+    );
     await page.keyboard.press('Escape');
     await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
     assert.equal(await kit(page, k => k.doc.value.revision), before);

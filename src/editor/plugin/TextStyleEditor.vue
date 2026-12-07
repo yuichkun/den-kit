@@ -12,6 +12,7 @@ import {
 } from '../../work/ui.ts';
 import ColorField from './ColorField.vue';
 import NumberField from './NumberField.vue';
+import { vLabelled } from '../labelled.ts';
 
 const props = defineProps<{
   value: TextStyle | undefined;
@@ -49,7 +50,7 @@ const TOKEN_TITLE: Record<string, string> = {
 
 <template>
   <div class="text-style">
-    <div class="row">
+    <div v-labelled class="row">
       <label>Font</label
       ><select
         :value="value?.font ?? ''"
@@ -70,7 +71,7 @@ const TOKEN_TITLE: Record<string, string> = {
         </optgroup>
       </select>
     </div>
-    <div class="row">
+    <div v-labelled class="row">
       <label>Size</label
       ><NumberField
         :value="value?.size"
@@ -82,6 +83,7 @@ const TOKEN_TITLE: Record<string, string> = {
       /><select
         :value="value?.weight ?? ''"
         title="Weight"
+        aria-label="Weight"
         @change="patch({ weight: Number(($event.target as HTMLSelectElement).value) || null })"
       >
         <option value="">weight</option>
@@ -90,7 +92,7 @@ const TOKEN_TITLE: Record<string, string> = {
         </option>
       </select>
     </div>
-    <div class="row">
+    <div v-labelled class="row">
       <label>Colour</label
       ><ColorField
         :value="value?.color"
@@ -99,7 +101,7 @@ const TOKEN_TITLE: Record<string, string> = {
       />
     </div>
     <template v-if="!short">
-      <div class="row">
+      <div v-labelled class="row">
         <label>Align</label
         ><select
           :value="value?.align ?? 'center'"
@@ -117,7 +119,7 @@ const TOKEN_TITLE: Record<string, string> = {
           <option>bottom</option>
         </select>
       </div>
-      <div class="row">
+      <div v-labelled class="row">
         <label>Line</label
         ><NumberField
           :value="value?.lineHeight"
@@ -129,7 +131,7 @@ const TOKEN_TITLE: Record<string, string> = {
         />
       </div>
     </template>
-    <div class="row">
+    <div v-labelled class="row">
       <label>Spacing</label
       ><NumberField
         :value="value?.spacing"
@@ -142,6 +144,7 @@ const TOKEN_TITLE: Record<string, string> = {
       /><select
         :value="value?.case ?? 'none'"
         title="Case"
+        aria-label="Case"
         @change="
           patch({
             case:
@@ -209,7 +212,7 @@ const TOKEN_TITLE: Record<string, string> = {
         {{ value?.stroke ? '− Outline' : '+ Outline' }}
       </button>
     </div>
-    <div v-if="value?.stroke" class="row">
+    <div v-if="value?.stroke" v-labelled class="row">
       <label>Outline</label
       ><ColorField
         :value="value.stroke.color"

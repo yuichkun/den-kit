@@ -147,34 +147,44 @@ the sound to `screen`.
   from a URL or a command in the workspace makes it. A command may also replace an asset's
   contents or remove it, but not change an asset the sound reads: the sound changes only on
   the patch. An asset records where it came from and its license.
-- The plugin screen refers to assets by path. A code part gets their URLs from the kit,
-  served from the code part's own origin so that ordinary loaders work, and can also import
-  them when it is built. den blocks take audio assets through asset parameters. A codebox reads
-  them through the asset API: audio as channels of samples, anything else as bytes.
+- The plugin screen refers to assets by path. A code part gets the URL of any file under
+  `assets/`, text files included, from the kit, on the code part's own origin so that
+  ordinary loaders work, and can also import them when it is built. den blocks take audio
+  assets through asset parameters. A codebox reads them through the asset API: audio as
+  channels of samples, anything else as bytes.
 - Assets are loaded fully into memory, up to a size limit.
 
 ## Code in a work
 
 - A codebox's source is in the document. `sound` compiles it with the patch into the audio
   processor that runs in the AudioWorklet. Its code runs while the sound is built, in a
-  worker on den-kit's own origin. Every host serves that worker's script with the policy in
+  worker on den-kit's own origin that keeps only computing (`src/work/lockdown.ts`), so it
+  reaches no storage. Every host serves that worker's script with the policy in
   `src/sound/compile/worker-policy.ts`, which lets the code load only den-kit's own scripts
   and make no other request, whatever it evaluates, and the worker runs no codebox's code
   without it.
 - A code part's source is in the work's files. The host's sandbox serves it in a frame from
   the work's own origin: while the person edits, it passes requests through to the
   workspace's dev server, and otherwise it serves the playable build. The frame has no host
-  API, cannot navigate away, and has no network access except to the origins the person
-  allowed for that work, and it talks to `screen` only through the kit. The sandbox sets these
-  rules in its own responses, so nothing in the work's files, such as the dev server's
-  settings, can change them.
+  API, cannot navigate away or register a service worker, and has no network access except
+  to the origins the person allowed for that work, and it talks to `screen` only through the
+  kit. The sandbox sets these rules in its own responses, so nothing in the work's files,
+  such as the dev server's settings, can change them.
 - A code part moves parameters through the kit: while editing, each move is an operation; in
   the player, a move changes only the player's own state. The
   [code-part guide](../pod-template/AGENTS.md) describes what the kit gives it.
 - A canvas's drawing code is in the document. It runs in a worker on den-kit's own origin
-  without fetch, sockets or storage (what still gets through is in
-  [usage.md](usage.md#known-limitations)), reads the parameters and the sound, and moves
-  controls the way a hand would, each move an operation.
+  that keeps only computing and drawing (`src/work/lockdown.ts`), so it reaches no storage
+  and has no way to send or receive. Every host that serves den-kit sends that worker's
+  script with the policy in `src/screen/canvas-policy.ts`, which lets it load only its own
+  scripts and the drawing code, and make no other request (where a playable build plays,
+  see [usage.md](usage.md#known-limitations)). The code reads the parameters and the
+  sound, and moves controls the way a hand would, each move an operation.
+- The look's CSS is in the document and applies in den-kit's own page, so its text never
+  reaches the page: `src/work/css.ts` reads it as CSS and writes a rule that applies only
+  inside the plugin screen and loads only the work's assets, and the plugin's window
+  contains whatever that rule paints. Every den-kit page also loads pictures and fonts only
+  from its own origin and from memory.
 - A work can list the origins its code parts need, each with a reason, and the AI can add to
   the list. The person allows them for that work, and the host keeps that permission, never
   the work, so a work never arrives with network access already allowed.

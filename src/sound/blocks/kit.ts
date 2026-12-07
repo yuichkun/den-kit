@@ -322,7 +322,7 @@ export const kitIO: NodeDef[] = [
         min: 1,
         max: 16,
         integer: true,
-        doc: 'Voices (mono must be 1).',
+        doc: 'Voices in poly; mono always plays one.',
       },
       {
         id: 'heldCapacity',
@@ -655,7 +655,10 @@ const valuePort = (node: PatchNode, id = 'value'): PortDef => {
     type: 'signal',
     role: 'control',
     hidden: true,
-    default: Math.min(max, Math.max(min, Number(node.config.initial ?? min))),
+    default: Math.min(
+      Math.max(min, max),
+      Math.max(Math.min(min, max), Number(node.config.initial ?? min)),
+    ),
     min,
     max,
     scale: node.config.scale === 'log' ? 'log' : 'linear',
@@ -670,6 +673,13 @@ const widgetRange = [
     kind: 'enum',
     options: ['', 'Hz', 's', 'dB', 'oct', 'st', 'mix', 'gain', 'ratio', 'note'],
     default: '',
+  },
+  {
+    id: 'initial',
+    kind: 'number',
+    min: -BIG,
+    max: BIG,
+    doc: 'The value a double-click returns the control to, kept within min … max. Unset: min.',
   },
 ] as const;
 

@@ -55,6 +55,25 @@ describe("an LLM request with the runtime's sub-agents", () => {
         .waitFor({ timeout: 30000 });
       // What a sub-agent just changed is outlined with its name.
       await page.waitForSelector('[data-touched-by=Sound]', { timeout: 30000 });
+      // Its colour and the name drawn on it come from the theme's tokens.
+      const tag = await page.evaluate(() => {
+        const el = document.querySelector('.mod[data-touched-by=Sound] .touch-tag');
+        if (!el) return null;
+        const probe = document.createElement('span');
+        document.body.append(probe);
+        const resolve = (value: string) => {
+          probe.style.color = value;
+          return getComputedStyle(probe).color;
+        };
+        const lanes = [1, 2, 3, 4].map(n => resolve(`var(--lane-${n})`));
+        const ink = resolve('var(--text-on-lane)');
+        probe.remove();
+        const style = getComputedStyle(el);
+        return { background: style.backgroundColor, color: style.color, lanes, ink };
+      });
+      assert.ok(tag, 'the name is drawn on what Sound just changed');
+      assert.ok(tag.lanes.includes(tag.background), JSON.stringify(tag));
+      assert.equal(tag.color, tag.ink);
       await page.waitForFunction(
         () => {
           const o = (window as any).__kit.requests.history.value.at(-1);

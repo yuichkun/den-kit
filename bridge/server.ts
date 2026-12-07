@@ -313,7 +313,9 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       })
     : null;
 
-  // HTTP: the token endpoint (same-origin pages may re-read the token after a bridge restart) and MCP.
+  // HTTP: the token endpoint and MCP. The page reads the token with fetch() (at start on the development
+  // host, and after a bridge restart); a script, a module or a worker on the same origin, such as code in a
+  // work importing it, is refused, as the browser marks those loads with another destination.
   const server = createServer((req, res) => {
     if (options.sandbox?.handle(req, res)) return;
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -323,10 +325,12 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
     }
     if (req.method === 'GET' && url.pathname === TOKEN_PATH) {
       const site = req.headers['sec-fetch-site'];
+      const dest = req.headers['sec-fetch-dest'];
       const origin = req.headers.origin;
       const ok =
         isLoopbackHost(req.headers.host) &&
         (site === undefined || site === 'same-origin') &&
+        (dest === undefined || dest === 'empty') &&
         (origin === undefined || originAllowed(origin));
       if (!ok) {
         res.writeHead(403, { 'content-type': 'text/plain' }).end('forbidden');
@@ -376,7 +380,19 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       }
       const parsed = parseClientMessage(data.toString());
       if ('error' in parsed) {
-        send(socket, { t: 'error', message: parsed.error });
+        // A request the bridge refused fails, so that the page does not wait for it.
+        if (tab && parsed.request)
+          send(socket, {
+            t: 'llm.event',
+            id: parsed.request,
+            event: {
+              kind: 'done',
+              status: 'failed',
+              error: { message: parsed.error, code: 'refused' },
+              ms: 0,
+            },
+          });
+        else send(socket, { t: 'error', message: parsed.error });
         return;
       }
       if (!tab) {

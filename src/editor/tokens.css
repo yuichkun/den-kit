@@ -104,6 +104,10 @@
   --code-link: #0061fe;
   --code-deletion: #c8361e;
   --text-on-lane: #141414;
+  --lane-1: #4fc3f7;
+  --lane-2: #c792ea;
+  --lane-3: #9ccc65;
+  --lane-4: #ffb74d;
   /* type, case, corners and depth */
   --font-ui: 'Schibsted Grotesk', system-ui, sans-serif;
   --font-mono: 'DM Mono', ui-monospace, monospace;
@@ -116,6 +120,8 @@
   --radius-module: 6px;
   --clip-control: none;
   --module-fill-type: 100%;
+  --module-soft: 100%;
+  --value-type: 100%;
   --heading-prefix: '';
   --button-fill: transparent;
   --button-line: 1.5px solid var(--line-strong);
@@ -231,6 +237,10 @@
   --code-link: #428afe;
   --code-deletion: #ff7a5c;
   --text-on-lane: #141414;
+  --lane-1: #4fc3f7;
+  --lane-2: #c792ea;
+  --lane-3: #9ccc65;
+  --lane-4: #ffb74d;
   /* type, case, corners and depth */
   --font-ui: 'Schibsted Grotesk', system-ui, sans-serif;
   --font-mono: 'DM Mono', ui-monospace, monospace;
@@ -243,6 +253,8 @@
   --radius-module: 6px;
   --clip-control: none;
   --module-fill-type: 100%;
+  --module-soft: 100%;
+  --value-type: 100%;
   --heading-prefix: '';
   --button-fill: transparent;
   --button-line: 1.5px solid var(--line-strong);
@@ -358,6 +370,10 @@
   --code-link: #b03f15;
   --code-deletion: #b93325;
   --text-on-lane: #141414;
+  --lane-1: #4fc3f7;
+  --lane-2: #c792ea;
+  --lane-3: #9ccc65;
+  --lane-4: #ffb74d;
   /* type, case, corners and depth */
   --font-ui: 'Inter', system-ui, sans-serif;
   --font-mono: 'Chivo Mono', ui-monospace, monospace;
@@ -370,6 +386,8 @@
   --radius-module: 7px;
   --clip-control: none;
   --module-fill-type: 0%;
+  --module-soft: 64%;
+  --value-type: 100%;
   --heading-prefix: '';
   --button-fill: transparent;
   --button-line: 1px solid var(--line-strong);
@@ -485,6 +503,10 @@
   --code-link: #ff5c1f;
   --code-deletion: #ff5a4d;
   --text-on-lane: #141414;
+  --lane-1: #4fc3f7;
+  --lane-2: #c792ea;
+  --lane-3: #9ccc65;
+  --lane-4: #ffb74d;
   /* type, case, corners and depth */
   --font-ui: 'Inter', system-ui, sans-serif;
   --font-mono: 'Chivo Mono', ui-monospace, monospace;
@@ -497,6 +519,8 @@
   --radius-module: 7px;
   --clip-control: none;
   --module-fill-type: 0%;
+  --module-soft: 64%;
+  --value-type: 100%;
   --heading-prefix: '';
   --button-fill: transparent;
   --button-line: 1px solid var(--line-strong);
@@ -612,6 +636,10 @@
   --code-link: #b03e15;
   --code-deletion: #bc2f1d;
   --text-on-lane: #141414;
+  --lane-1: #4fc3f7;
+  --lane-2: #c792ea;
+  --lane-3: #9ccc65;
+  --lane-4: #ffb74d;
   /* type, case, corners and depth */
   --font-ui: 'Inter Tight', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -631,6 +659,8 @@
     0 calc(100% - 8px)
   );
   --module-fill-type: 0%;
+  --module-soft: 64%;
+  --value-type: 0%;
   --heading-prefix: '// ';
   --button-fill: var(--app-field);
   --button-line: 0 solid transparent;
@@ -746,6 +776,10 @@
   --code-link: #ff5a1f;
   --code-deletion: #ff6a4d;
   --text-on-lane: #141414;
+  --lane-1: #4fc3f7;
+  --lane-2: #c792ea;
+  --lane-3: #9ccc65;
+  --lane-4: #ffb74d;
   /* type, case, corners and depth */
   --font-ui: 'Inter Tight', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -765,6 +799,8 @@
     0 calc(100% - 8px)
   );
   --module-fill-type: 0%;
+  --module-soft: 64%;
+  --value-type: 90%;
   --heading-prefix: '// ';
   --button-fill: var(--app-field);
   --button-line: 0 solid transparent;

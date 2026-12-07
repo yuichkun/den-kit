@@ -30,6 +30,8 @@ export function aiFailure(error?: LlmError): string {
   ) {
     return 'Open Settings. Sign out if you are signed in, then sign in with ChatGPT and send your request again.';
   }
+  if (code === 'refused')
+    return 'This request is too large to send to the AI. Remove some sketches or attachments, then send it again.';
   if (code === 'starting') return 'AI is starting. Try again in a moment.';
   if (code === 'busy' || code === 'duplicate')
     return 'AI is still working. Wait for it to finish or press Esc to stop it.';

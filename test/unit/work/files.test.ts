@@ -6,10 +6,13 @@ import {
   checkPath,
   isText,
   partNames,
+  plainFileName,
   readFiles,
+  renamedFile,
   sha256,
   shippedPath,
   sniff,
+  splitFileName,
   totalBytes,
 } from '../../../src/work/files.ts';
 
@@ -59,6 +62,18 @@ describe("the work's files", () => {
     });
     expect(r).toEqual({ ok: false, reason: expect.stringMatching(/at most 100 MB/) });
     expect(hashed).toBe(false);
+  });
+
+  it('refuses a text file over 1 MB, and keeps one of 1 MB as text', async () => {
+    const mb = 1024 * 1024;
+    expect(await checkFile('src/data.json', text('a'.repeat(mb)), sha256)).toMatchObject({
+      ok: true,
+      file: { text: expect.any(String) },
+    });
+    expect(await checkFile('src/data.json', text('a'.repeat(mb + 1)), sha256)).toEqual({
+      ok: false,
+      reason: expect.stringMatching(/a text file may hold at most 1 MB/),
+    });
   });
 
   it('knows file formats by their first bytes', () => {
@@ -174,5 +189,42 @@ describe("the work's files", () => {
     expect(shippedPath('showcase/wood.jpg')).toBe('/showcase/wood.jpg');
     for (const url of ['//attacker.example/probe.png', '/\\attacker.example/x', 'http://x/y'])
       expect(shippedPath(url), url).toBeNull();
+  });
+
+  it('a rename keeps what the extension says the file is, and mends a name that says another type', () => {
+    expect(splitFileName('tone.wav', 'audio/wav')).toEqual({ stem: 'tone', ext: '.wav' });
+    expect(splitFileName('README', 'application/octet-stream')).toEqual({
+      stem: 'README',
+      ext: '',
+    });
+    expect(renamedFile('tone.wav', 'kick', 'audio/wav')).toBe('kick.wav');
+    expect(renamedFile('tone.wav', 'kick.WAV', 'audio/wav')).toBe('kick.WAV');
+    expect(renamedFile('a.jpg', 'b.jpeg', 'image/jpeg')).toBe('b.jpeg');
+    expect(renamedFile('tone.wav', 'kick.png', 'audio/wav')).toBeNull();
+    expect(renamedFile('notes.md', 'todo', 'text/plain')).toBe('todo.md');
+    // A file den-kit does not read keeps its extension too.
+    expect(renamedFile('table.bin', 'lookup', 'application/octet-stream')).toBe('lookup.bin');
+    expect(renamedFile('font.sf2', 'piano', 'application/octet-stream')).toBe('piano.sf2');
+    expect(renamedFile('README', 'NOTES', 'application/octet-stream')).toBe('NOTES');
+    // A name whose extension does not say its type gets the type's own.
+    expect(splitFileName('kick', 'audio/wav')).toEqual({ stem: 'kick', ext: '.wav' });
+    expect(renamedFile('kick', 'kick', 'audio/wav')).toBe('kick.wav');
+    expect(splitFileName('pic.wav', 'image/png')).toEqual({ stem: 'pic.wav', ext: '.png' });
+    expect(renamedFile('pic.wav', 'pic', 'image/png')).toBe('pic.png');
+  });
+
+  it('keeps from a name what a file name can keep, its extension apart', () => {
+    expect(plainFileName(' Kick キック.wav ')).toEqual({ stem: 'Kick', ext: '.wav' });
+    expect(plainFileName('kick v1.2')).toEqual({ stem: 'kick v1', ext: '.2' });
+    expect(plainFileName('../../evil.wav')).toEqual({ stem: 'evil', ext: '.wav' });
+    expect(plainFileName('a/b\\c')).toEqual({ stem: 'a-b-c', ext: '' });
+    // Nothing to keep: a name only in Japanese, or only dots.
+    expect(plainFileName('キック.wav')).toEqual({ stem: '', ext: '.wav' });
+    expect(plainFileName('🥁')).toEqual({ stem: '', ext: '' });
+    expect(plainFileName('..')).toEqual({ stem: '', ext: '' });
+    // At most 80 characters with the extension, the end of the name kept.
+    const long = plainFileName(`${'a'.repeat(100)} take 3.wav`);
+    expect(long.stem.length + long.ext.length).toBe(80);
+    expect(long.stem.endsWith('take 3')).toBe(true);
   });
 });

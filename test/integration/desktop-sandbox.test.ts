@@ -3,7 +3,7 @@
 // requests and WebSockets through to the workspace's dev server and puts its own
 // rules in every response, whatever the dev server sends; without one, it serves
 // the code parts as last built; it serves the work's files by path and hears what
-// the browser refused. What the window adds (the
+// the browser refused; it never serves a service worker's script. What the window adds (the
 // proxy, WebRTC, DNS prefetching, frames, devices) is checked in Electron by
 // test/desktop.
 import { createHash } from 'node:crypto';
@@ -158,7 +158,9 @@ describe('the sandbox server', () => {
       (await get(port, `work-a.localhost:${port}`, '/src/main.js', sandbox.secret)).body.toString(),
     ).toBe(`// ${BEACON}`);
     const csp = r.headers.get('content-security-policy')!;
-    expect(csp).toContain("connect-src 'self' https://api.example.com wss://api.example.com;");
+    expect(csp).toContain(
+      "connect-src 'self' blob: https://api.example.com wss://api.example.com;",
+    );
     expect(csp).toContain("frame-src 'none'");
     expect(csp).toContain("form-action 'none'");
     expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
@@ -343,6 +345,41 @@ describe('the sandbox server', () => {
     expect(refused).toEqual([
       { work: 'work-a', blocked: 'https://tracker.example/collect', directive: 'connect-src' },
     ]);
+  });
+
+  it("does not serve a service worker script, from the build, the work's files or the dev server", async () => {
+    const { sandbox, port, add } = await sandboxServer();
+    const host = `work-a.localhost:${port}`;
+    const script = { hash: add('console.log(1)'), type: 'text/javascript' };
+    /** How the browser marks the request for a service worker's script (either one is enough). */
+    const marks: Array<Record<string, string>> = [
+      { 'service-worker': 'script' },
+      { 'sec-fetch-dest': 'serviceworker' },
+    ];
+    sandbox.open('work-a', {
+      portal: null,
+      origins: [],
+      devices: [],
+      files: { 'src/main.js': script },
+      build: { 'assets/index-1.js': script },
+    });
+    for (const path of ['/assets/index-1.js', `${FILES_PATH}src/main.js`]) {
+      expect((await get(port, host, path, sandbox.secret)).status, path).toBe(200);
+      for (const headers of marks)
+        expect((await get(port, host, path, sandbox.secret, { headers })).status, path).toBe(403);
+    }
+    // While the person edits, such a request does not reach the dev server either.
+    const dev = await devServer();
+    sandbox.open('work-a', {
+      portal: `http://127.0.0.1:${dev.port}`,
+      origins: [],
+      devices: [],
+      files: {},
+    });
+    expect((await get(port, host, '/src/main.js', sandbox.secret)).status).toBe(200);
+    for (const headers of marks)
+      expect((await get(port, host, '/src/main.js', sandbox.secret, { headers })).status).toBe(403);
+    expect(dev.seen.map(s => s.url)).toEqual(['/src/main.js']);
   });
 });
 

@@ -21,6 +21,7 @@ import {
   type SettingsInfo,
 } from './settings-presentation.ts';
 import { THEMES, savedTheme, useTheme } from './theme.ts';
+import { holdKeys } from './keys.ts';
 
 const props = defineProps<{
   settings: AISettingsControl | null;
@@ -156,8 +157,8 @@ function changeModel() {
   if (!efforts.value.includes(effort.value)) effort.value = '';
   saved.value = false;
 }
+// The dialog holds every key while open (holdKeys), so the editor and first-launch gallery behind it hear none.
 function keys(e: KeyboardEvent) {
-  e.stopImmediatePropagation(); // Keep the editor and first-launch gallery from handling dialog keys.
   if (e.key === 'Escape') {
     e.preventDefault();
     emit('close');
@@ -182,8 +183,9 @@ function keys(e: KeyboardEvent) {
     }
   }
 }
+let releaseKeys: (() => void) | undefined;
 onMounted(() => {
-  window.addEventListener('keydown', keys, true);
+  releaseKeys = holdKeys(keys);
   if (!managed) {
     loading.value = false;
     void nextTick().then(() => dialog.value?.focus());
@@ -199,7 +201,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true;
   if (timer) clearInterval(timer);
-  window.removeEventListener('keydown', keys, true);
+  releaseKeys?.();
   previousFocus?.focus();
 });
 </script>

@@ -6,6 +6,7 @@
 import { computed } from 'vue';
 import type { PortDef } from '../work/catalog.ts';
 import { formatCpu } from '../work/cost.ts';
+import { partView } from '../work/parts.ts';
 import {
   MAX_COUNT,
   SPREAD_KINDS,
@@ -15,6 +16,7 @@ import {
 } from '../work/schema.ts';
 import { copiesOf, spreadable, spreadReach, spreadUnit, spreadValue } from '../work/stacks.ts';
 import { useSession } from './context.ts';
+import { vLabelled } from './labelled.ts';
 
 const props = defineProps<{ node: PatchNode }>();
 const session = useSession();
@@ -53,8 +55,29 @@ function setCount(raw: number) {
   const n = Math.max(1, Math.min(MAX_COUNT, Math.round(raw)));
   commit([{ op: 'setCount', node: props.node.id, count: n }], { label: `×${n} ${props.node.id}` });
 }
+/** What was typed in a number field, or null for empty text or not a number (`Number('')` is 0). */
+function typed(e: Event): number | null {
+  const raw = (e.target as HTMLInputElement).value;
+  const v = Number(raw);
+  return raw.trim() === '' || !Number.isFinite(v) ? null : v;
+}
+/**
+ * A typed count: empty or not a number leaves the count as it was. The field then shows the
+ * count, also when what was typed is held at a limit the count already has (nothing redraws it).
+ */
+function typeCount(e: Event) {
+  const v = typed(e);
+  if (v !== null) setCount(v);
+  (e.target as HTMLInputElement).value = String(copiesOf(session.catalog, latest()));
+}
 const spreadOf = (p: PortDef) => props.node.spread?.[p.id];
-const base = (p: PortDef) => Number(props.node.values[p.id] ?? p.default ?? 0);
+/** The node as the patch has it right after a commit (the prop catches up on the next render). */
+const latest = () => session.doc.value.nodes[props.node.id] ?? props.node;
+/** The node as the patch view shows it: inside a part, a knob that is one of its parameters has the value of the use we came through, which is what plays. */
+const shown = computed(
+  () => partView(session.doc.value, session.partPath.value).nodes[props.node.id] ?? props.node,
+);
+const base = (p: PortDef) => Number(shown.value.values[p.id] ?? p.default ?? 0);
 function setSpread(p: PortDef, spread: Spread | null, gesture?: string) {
   commit([{ op: 'setSpread', node: props.node.id, port: p.id, spread }], {
     gesture,
@@ -81,6 +104,12 @@ function setAmount(p: PortDef, value: number, gesture?: string) {
   const old = spreadOf(p);
   if (!old || !Number.isFinite(value)) return;
   setSpread(p, { ...old, amount: Number(value.toPrecision(4)) }, gesture);
+}
+/** A typed amount: empty or not a number leaves it as it was, and the field shows the amount. */
+function typeAmount(p: PortDef, e: Event) {
+  const v = typed(e);
+  if (v !== null) setAmount(p, v);
+  (e.target as HTMLInputElement).value = String(latest().spread?.[p.id]?.amount ?? 0);
 }
 function reroll(p: PortDef) {
   const old = spreadOf(p);
@@ -148,7 +177,7 @@ const fmt = (v: number) => {
 <template>
   <div class="section" data-testid="stack-section">
     <h3>Copies <span class="muted">(×N)</span></h3>
-    <div class="row">
+    <div v-labelled class="row">
       <label>Count</label>
       <input
         type="number"
@@ -157,7 +186,7 @@ const fmt = (v: number) => {
         step="1"
         :value="count"
         data-testid="stack-count"
-        @change="setCount(Number(($event.target as HTMLInputElement).value))"
+        @change="typeCount"
       />
       <span class="quick"
         ><button
@@ -188,7 +217,7 @@ const fmt = (v: number) => {
         No knobs here can differ between copies.
       </div>
       <div v-for="p in knobs" :key="p.id" class="spread" :data-spread="p.id">
-        <div class="row">
+        <div v-labelled class="row">
           <label
             :title="
               connected.has(p.id)
@@ -248,6 +277,7 @@ const fmt = (v: number) => {
         </div>
         <div
           v-if="spreadOf(p)?.kind === 'range' || spreadOf(p)?.kind === 'random'"
+          v-labelled
           class="row amount"
         >
           <label>± {{ spreadUnit(p) }}</label>
@@ -271,7 +301,7 @@ const fmt = (v: number) => {
             class="num"
             step="any"
             :value="spreadOf(p)?.amount ?? 0"
-            @change="setAmount(p, Number(($event.target as HTMLInputElement).value))"
+            @change="typeAmount(p, $event)"
           />
         </div>
       </div>
@@ -285,8 +315,8 @@ const fmt = (v: number) => {
   font-size: 11px;
 }
 .small.on {
-  background: color-mix(in srgb, var(--accent-text) 16%, transparent);
-  color: var(--accent-text);
+  background: var(--accent);
+  color: var(--text-on-accent);
 }
 .quick {
   display: flex;

@@ -10,7 +10,14 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
 import { AudioEngine } from '../sound/audio-engine.ts';
-import { currentAssets, currentValues, generate, type Generated } from '../sound/codegen.ts';
+import { listenToMidi } from '../sound/midi-input.ts';
+import {
+  currentAssets,
+  currentValues,
+  generate,
+  steppedParams,
+  type Generated,
+} from '../sound/codegen.ts';
 import type { Artifact } from '../sound/compile/protocol.ts';
 import type { AssetLoad } from '../sound/assets.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
@@ -18,9 +25,10 @@ import { pluginSpec } from '../screen/build.ts';
 import { POD, type CodePartSource } from '../screen/code-frames.ts';
 import { computerKeys } from '../screen/computer-keys.ts';
 import { applyIntents, type Intent } from '../work/ops.ts';
+import { assetText } from '../work/files.ts';
 import { parseDocument } from '../work/persistence.ts';
 import type { PatchDocument } from '../work/schema.ts';
-import { assetFontFamily, assetsOf, isFontAsset } from '../work/ui.ts';
+import { assetFontFamilies, assetsOf, isFontAsset } from '../work/ui.ts';
 import {
   PARTS_FOLDER,
   PLAYABLE_MANIFEST,
@@ -38,7 +46,7 @@ let artifact: Artifact | null = null;
 const engine = new AudioEngine({
   state: (s, text) => {
     message.value = s === 'error' || s === 'suspended' ? text : '';
-    // The audio device closed under the sound: Click to play starts it on a new one.
+    // The audio device closed under the sound: the start button starts it on a new one.
     if (s === 'error' && state.value === 'playing') state.value = 'ready';
   },
 });
@@ -53,6 +61,7 @@ const parts: CodePartSource = {
   reloads: ref(0),
   ensure: async () => undefined,
   report: () => undefined,
+  fileText: path => assetText(doc.value?.files ?? {}, path),
 };
 provide(POD, parts);
 
@@ -123,8 +132,10 @@ async function registerFonts(work: PatchDocument) {
       .filter(isFontAsset)
       .map(async asset => {
         try {
-          const face = new FontFace(assetFontFamily(asset.id), `url("${asset.id}")`);
-          document.fonts.add(await face.load());
+          const faces = await Promise.all(
+            assetFontFamilies(asset.id).map(f => new FontFace(f, `url("${asset.id}")`).load()),
+          );
+          for (const face of faces) document.fonts.add(face);
         } catch {
           // A font that cannot be read shows as the fallback font, as in the editor.
         }
@@ -159,7 +170,7 @@ function loads(): AssetLoad[] {
 async function start() {
   if (!artifact || !generated.value) return;
   state.value = 'starting';
-  listenToMidi();
+  connectMidi();
   if (!(await engine.start())) {
     state.value = 'ready';
     return;
@@ -168,6 +179,7 @@ async function start() {
   try {
     await engine.load(artifact, {
       values: { ...g.values },
+      stepped: steppedParams(g),
       voices: !!g.voices,
       audioIn: g.audioIn,
       probes: g.probes.length,
@@ -180,10 +192,14 @@ async function start() {
   }
 }
 
-/** Sound the browser or device suspended comes back on a click anywhere or a key press, as its message says. */
+/**
+ * Before the sound starts, a key press starts it, as a click anywhere on the page does (the start button covers the
+ * page). Sound the browser or device suspended comes back on a click anywhere or a key press, as its message says.
+ */
 function resume(e: PointerEvent | KeyboardEvent) {
-  if (state.value !== 'playing' || engine.state !== 'suspended') return;
   if ('key' in e && (e.metaKey || e.ctrlKey)) return;
+  if (state.value === 'ready' && 'key' in e) void start();
+  if (state.value !== 'playing' || engine.state !== 'suspended') return;
   void start();
 }
 window.addEventListener('pointerdown', resume, true);
@@ -201,40 +217,50 @@ function change(widget: string, values: Record<string, number | boolean>) {
   doc.value = applyIntents(doc.value, intents, catalog).doc;
   const g = generated.value;
   const next = currentValues(doc.value, catalog, g);
+  const stepped = steppedParams(g);
   for (const [name, value] of Object.entries(next))
-    if (g.values[name] !== value) engine.setParam(name, value);
+    if (g.values[name] !== value) engine.setParam(name, value, stepped.includes(name));
   generated.value = { ...g, values: next };
 }
 
-function note(n: number, on: boolean, velocity = 100) {
-  if (on) engine.noteOn(n, velocity);
-  else engine.noteOff(n);
+function note(n: number, on: boolean, velocity = 100, source?: string) {
+  if (on) engine.noteOn(n, velocity, source);
+  else engine.noteOff(n, source);
   held.value = engine.heldNotes;
 }
 
+// The keys play as in den-kit, and ⌘. stops what it stops there.
 const keys = computerKeys({
-  octaveStart: 60,
   onNote: (n, velocity) => note(n, velocity > 0, velocity),
+  onStopAll: () => {
+    engine.panic();
+    held.value = engine.heldNotes;
+  },
 });
-let midi: MIDIAccess | null = null;
+let midi: Promise<() => void> | null = null;
 /** MIDI controllers play notes too; asked for when the person starts the sound, like den-kit's start overlay. */
-function listenToMidi() {
-  if (midi) return;
-  void navigator.requestMIDIAccess?.().then(
-    access => {
-      midi = access;
-      const listen = (input: MIDIInput) => {
-        input.onmidimessage = e => {
-          const [status = 0, n = 0, velocity = 0] = e.data ?? [];
-          if ((status & 0xf0) === 0x90 && velocity > 0) note(n, true, velocity);
-          else if ((status & 0xf0) === 0x80 || (status & 0xf0) === 0x90) note(n, false);
-        };
-      };
-      access.inputs.forEach(listen);
-      access.onstatechange = () => access.inputs.forEach(listen);
-    },
-    () => undefined,
-  );
+function connectMidi() {
+  midi ??=
+    navigator.requestMIDIAccess?.().then(
+      access =>
+        listenToMidi(access, {
+          noteOn: (n, velocity, source) => note(n, true, velocity, source),
+          noteOff: (n, source) => note(n, false, 0, source),
+          release: source => {
+            engine.releaseSource(source);
+            held.value = engine.heldNotes;
+          },
+          allNotesOff: () => {
+            engine.allNotesOff();
+            held.value = engine.heldNotes;
+          },
+          allSoundOff: () => {
+            engine.panic();
+            held.value = engine.heldNotes;
+          },
+        }),
+      () => () => undefined,
+    ) ?? null;
 }
 // Tests read the sound and the player's own values (as they read den-kit's session).
 (window as unknown as { __player: unknown }).__player = {
@@ -245,7 +271,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', resume, true);
   window.removeEventListener('keydown', resume, true);
   keys.stop();
-  midi?.inputs.forEach(input => (input.onmidimessage = null));
+  void midi?.then(stop => stop());
   void engine.dispose();
 });
 </script>
@@ -270,7 +296,9 @@ onBeforeUnmount(() => {
       :disabled="state === 'starting'"
       @click="start"
     >
-      {{ state === 'starting' ? 'Starting…' : 'Click to play' }}
+      <span v-if="doc?.name" class="name">{{ doc.name }}</span>
+      <span class="call">{{ state === 'starting' ? 'Starting…' : 'Click anywhere to play' }}</span>
+      <span class="hint">Then play with the keys A–K; Z and X change the octave.</span>
     </button>
     <p v-if="message" class="message" data-testid="player-message">{{ message }}</p>
   </div>
@@ -294,18 +322,34 @@ body,
   position: absolute;
   inset: 0;
 }
+/* Covers the whole page, so the first click starts the sound and reaches no control. */
 .start {
   position: absolute;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
-  padding: 10px 18px;
-  font:
-    600 15px system-ui,
-    sans-serif;
-  border-radius: 8px;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
   border: 0;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font:
+    15px system-ui,
+    sans-serif;
+  text-align: center;
   cursor: pointer;
+}
+.start .name {
+  font-size: 20px;
+  font-weight: 600;
+}
+.start .call {
+  font-size: 24px;
+}
+.start .hint {
+  opacity: 0.8;
 }
 .message {
   position: absolute;

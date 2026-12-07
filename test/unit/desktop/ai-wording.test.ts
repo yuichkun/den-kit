@@ -67,4 +67,13 @@ describe('installed-app AI recovery', () => {
     expect(signedOut).toMatch(/Sign in with ChatGPT or enter an OpenAI API key in Settings/);
     expect(signedOut).not.toMatch(/Sign out/);
   });
+  it('says what to remove from a request the AI bridge refused, without the refusal itself', () => {
+    const message = aiFailure({
+      code: 'refused',
+      message: 'llm.start instructions must be up to 60000 characters',
+    });
+    expect(message).toMatch(/too large/);
+    expect(message).toMatch(/Remove some sketches or attachments/);
+    expect(message).not.toMatch(/llm\.start|60000|restart/);
+  });
 });

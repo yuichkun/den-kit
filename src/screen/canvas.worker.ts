@@ -4,8 +4,9 @@
 // e is a press, a move, a release, a wheel turn, a double click or the mouse
 // leaving, at e.x, e.y in the canvas; f.set / f.setNorm move controls the way a hand
 // on them would (the page makes one press one undo step).
-// Nothing here can reach the page; fetch, sockets and storage are taken away before the
-// code loads (what still gets through is in docs/usage.md, Known limitations).
+// The code runs on den-kit's own origin, so it gets nothing but computing and drawing:
+// storage, sockets and every other way out are taken away before it loads, and the
+// host's policy for this script (canvas-policy.ts) lets it load no script but its own.
 /// <reference lib="webworker" />
 import {
   NO_POINTER,
@@ -20,6 +21,7 @@ import {
   type CanvasValue,
   type PendingWrites,
 } from './canvas-api.ts';
+import { COMPUTE_GLOBALS, lockDown } from '../work/lockdown.ts';
 
 interface Frame {
   t: number;
@@ -79,32 +81,31 @@ const pending: PendingWrites = new Map();
 let writes = 0;
 let cursor = 'default';
 
-for (const name of [
-  'fetch',
-  'XMLHttpRequest',
-  'WebSocket',
-  'WebTransport',
-  'EventSource',
-  'importScripts',
-  'Worker',
-  'SharedWorker',
-  'indexedDB',
-  'caches',
-  'BroadcastChannel',
-]) {
-  for (let o: object | null = self; o; o = Object.getPrototypeOf(o)) {
-    try {
-      delete (o as Record<string, unknown>)[name];
-    } catch {
-      /* not ours to delete */
-    }
-  }
-  try {
-    Object.defineProperty(self, name, { value: undefined, configurable: false, writable: false });
-  } catch {
-    /* already gone */
-  }
-}
+// Before the drawing code loads, the worker keeps only computing and drawing: no storage,
+// no way to send or receive, no device (src/work/lockdown.ts). The host's policy for
+// this script (canvas-policy.ts) stops what import() would load.
+lockDown([
+  ...COMPUTE_GLOBALS,
+  'OffscreenCanvas',
+  'OffscreenCanvasRenderingContext2D',
+  'ImageBitmapRenderingContext',
+  'WebGLRenderingContext',
+  'WebGL2RenderingContext',
+  'CanvasGradient',
+  'CanvasPattern',
+  'Path2D',
+  'ImageData',
+  'ImageBitmap',
+  'createImageBitmap',
+  'TextMetrics',
+  'DOMMatrix',
+  'DOMMatrixReadOnly',
+  'DOMPoint',
+  'DOMPointReadOnly',
+  'DOMRect',
+  'DOMRectReadOnly',
+  'DOMQuad',
+]);
 
 /** The line of the user's code an error points at (blob: module stack). */
 function lineOf(error: unknown): number | undefined {
@@ -167,12 +168,22 @@ function write(m: CanvasFrame, id: string, values: Record<string, number | boole
   postMessage({ type: 'set', id, values, write: n });
 }
 
-function resize(w: number, h: number, ratio: number) {
-  size = { w: Math.max(1, w), h: Math.max(1, h), ratio: Math.max(0.1, ratio) };
-  if (!canvas || !ctx) return;
-  canvas.width = Math.max(1, Math.round(size.w * size.ratio));
-  canvas.height = Math.max(1, Math.round(size.h * size.ratio));
+/** Size the canvas; false when it already has this size (sizing it again would wipe its picture and its context). */
+function resize(w: number, h: number, ratio: number): boolean {
+  const next = { w: Math.max(1, w), h: Math.max(1, h), ratio: Math.max(0.1, ratio) };
+  const width = Math.max(1, Math.round(next.w * next.ratio)),
+    height = Math.max(1, Math.round(next.h * next.ratio));
+  if (!canvas || !ctx) {
+    size = next;
+    return true;
+  }
+  if (next.w === size.w && next.h === size.h && canvas.width === width && canvas.height === height)
+    return false;
+  size = next;
+  canvas.width = width;
+  canvas.height = height;
   ctx.setTransform(size.ratio, 0, 0, size.ratio, 0, 0);
+  return true;
 }
 
 async function load(code: string) {
@@ -197,7 +208,10 @@ async function load(code: string) {
     ready = true;
     postMessage({ type: 'loaded', interactive: !!pointer });
   } catch (error) {
-    if (mine === generation) fail(error, 'Loading');
+    if (mine !== generation) return;
+    fail(error, 'Loading');
+    // The load is over all the same; the page would otherwise take the wait for a stuck frame.
+    postMessage({ type: 'drawn' });
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -219,9 +233,10 @@ onmessage = async (e: MessageEvent) => {
     needsSetup = true;
   } else if (m.type === 'props') {
     props = m.props ?? {};
-  } else if (m.type === 'resize') {
-    resize(m.w, m.h, m.ratio);
+    // setup may shape f.state by the props (how many of something to keep, say).
     needsSetup = true;
+  } else if (m.type === 'resize') {
+    if (resize(m.w, m.h, m.ratio)) needsSetup = true;
   } else if (m.type === 'snapshot') {
     // A picture of what the canvas shows now (the page cannot read a canvas it gave away).
     try {

@@ -56,8 +56,17 @@ export class Continuous {
     this.events.emit({ type: 'value', value: this.value });
   }
 
-  /** A drag along one axis: `at` is the pointer's place on it. */
+  /** A change of its own, or part of the drag when one is going on: one drag is one gesture. */
+  private change(position: number) {
+    if (this.dragging) return this.moveTo(position);
+    this.events.emit({ type: 'begin' });
+    this.moveTo(position);
+    this.events.emit({ type: 'end' });
+  }
+
+  /** A drag along one axis: `at` is the pointer's place on it. A second press during a drag is not another. */
   protected dragStart(at: number) {
+    if (this.dragging) return;
     this.dragging = true;
     this.last = at;
     this.events.emit({ type: 'begin' });
@@ -77,10 +86,9 @@ export class Continuous {
 
   /** Rule 3. */
   wheel(input: WheelInput) {
-    const step = (input.shift ? WHEEL_STEP * FINE : WHEEL_STEP) * (input.up ? 1 : -1);
-    this.events.emit({ type: 'begin' });
-    this.moveTo(this.position + step);
-    this.events.emit({ type: 'end' });
+    const notches = Math.abs(input.notches ?? 1);
+    const step = (input.shift ? WHEEL_STEP * FINE : WHEEL_STEP) * notches * (input.up ? 1 : -1);
+    this.change(this.position + step);
   }
 
   /** Rule 4. Returns whether the key was the control's (then the page should not act on it). */
@@ -112,17 +120,13 @@ export class Continuous {
       default:
         return false;
     }
-    this.events.emit({ type: 'begin' });
-    this.moveTo(next);
-    this.events.emit({ type: 'end' });
+    this.change(next);
     return true;
   }
 
   /** Rule 2. */
   doubleClick() {
-    this.events.emit({ type: 'begin' });
-    this.moveTo(toPosition(this.range, defaultOf(this.range)));
-    this.events.emit({ type: 'end' });
+    this.change(toPosition(this.range, defaultOf(this.range)));
   }
 
   /** What assistive technology needs: the role and the value. */

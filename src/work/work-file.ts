@@ -4,7 +4,9 @@
 // when the work was built, `build/` (the playable build). Reading never trusts
 // the file: sizes are checked before anything is read, every content must hash
 // to its name, and what den-kit reads itself must be what it says; what is
-// broken is dropped and reported, so the work opens without it.
+// broken is dropped and reported, so the work opens without it. Writing leaves
+// out the contents it cannot get and says which files they are: the record
+// still names those files, and reading leaves them out.
 import type { Catalog } from './catalog.ts';
 import { HASH, WORK_LIMITS, isContent, sha256, sniff, typeOfPath } from './files.ts';
 import type { Issue } from './issues.ts';
@@ -35,12 +37,15 @@ const RECORD_BYTES = 2 * WORK_LIMITS.workBytes;
 /** The playable build's static files, by path inside the build. */
 export type PlayableBuild = Record<string, Uint8Array>;
 
-/** Write a work file. `contents` gives the bytes of each hash the work's files refer to. */
+/**
+ * Write a work file. `contents` gives the bytes of each hash the work's files refer to; `missing` lists the files
+ * whose contents it did not give, which the work file leaves out.
+ */
 export async function writeWorkFile(
   doc: PatchDocument,
   contents: (hash: string) => Promise<Uint8Array | null>,
   build?: PlayableBuild,
-): Promise<Uint8Array> {
+): Promise<{ bytes: Uint8Array; missing: string[] }> {
   const encoder = new TextEncoder();
   const entries: ZipEntry[] = [
     {
@@ -54,17 +59,20 @@ export async function writeWorkFile(
       ),
     },
   ];
-  const written = new Set<string>();
+  const got = new Map<string, Uint8Array | null>();
+  const missing: string[] = [];
   for (const [path, file] of Object.entries(doc.files)) {
-    if (!isContent(file) || !file.hash || file.url || written.has(file.hash)) continue;
-    const data = await contents(file.hash);
-    if (!data) throw new Error(`The contents of ${path} are missing; the work cannot be written.`);
-    entries.push({ path: CONTENTS + file.hash, data });
-    written.add(file.hash);
+    if (!isContent(file) || !file.hash || file.url) continue;
+    if (!got.has(file.hash)) {
+      const data = await contents(file.hash);
+      got.set(file.hash, data);
+      if (data) entries.push({ path: CONTENTS + file.hash, data });
+    }
+    if (!got.get(file.hash)) missing.push(path);
   }
   for (const [path, data] of Object.entries(build ?? {}))
     entries.push({ path: BUILD + path, data });
-  return writeZip(entries);
+  return { bytes: writeZip(entries), missing: missing.sort() };
 }
 
 export type ReadResult =
@@ -117,16 +125,14 @@ export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise
   const doc = parsed.doc;
 
   const stored = new Map<string, Uint8Array>();
+  /** Contents that do not hash to their name: each file that uses them is said below. */
+  const damaged = new Set<string>();
   const build: PlayableBuild = {};
   for (const entry of entries) {
     if (entry.path.startsWith(CONTENTS)) {
       const hash = entry.path.slice(CONTENTS.length);
       if (!HASH.test(hash) || (await sha256(entry.data)) !== hash) {
-        report.push({
-          severity: 'warning',
-          code: 'damaged-content',
-          message: `The work file holds damaged contents (${hash.slice(0, 20)}…); the files that use them are left out.`,
-        });
+        damaged.add(hash);
         continue;
       }
       stored.set(hash, entry.data);
@@ -145,7 +151,12 @@ export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise
         message: `${path}: ${why}; left out.`,
       });
     };
-    if (!data) leaveOut('its contents are not in the work file');
+    if (!data)
+      leaveOut(
+        damaged.has(file.hash)
+          ? 'its contents are damaged in the work file'
+          : 'its contents are not in the work file',
+      );
     else if (data.length !== file.bytes) leaveOut('its size does not match its contents');
     else if (typeOfPath(path).as && !sniff(data).includes(file.type))
       leaveOut(`it is not ${file.type}, as it says`);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The AI panel: a full-height column on the right, next to (never over) the
-// patch or the plugin. Press Enter to send a request to the LLM, which edits
+// The AI panel: a full-height column on the right, next to the patch or the
+// plugin (over them only in a window too narrow for both). Press Enter to send a request to the LLM, which edits
 // the patch step by step while the line below shows what it does. Nothing here
 // asks you to choose; ⌘Z takes a request back, Esc stops the LLM. What is
 // selected rides along with the request (the chips above the prompt; × or
@@ -37,7 +37,8 @@ const text = ref('');
 const input = ref<HTMLTextAreaElement | null>(null);
 const list = ref<HTMLElement | null>(null);
 const turns = computed(() => requests.history.value);
-const latestId = computed(() => turns.value.at(-1)?.id);
+// A line added to a running request is never the latest: the request it went into is.
+const latestId = computed(() => turns.value.findLast(o => o.status !== 'merged')?.id);
 const showEarlier = ref(false);
 // ---- attachments: the selection, minus what was left out for this request ----
 const session = useSession();
@@ -111,12 +112,15 @@ const SKETCH_REQUEST = 'Do what my sketch shows.';
 const preparing = ref(false);
 
 async function send(value: string) {
+  // The marks of the request being sent are taken once its sketch is drawn: until then Enter waits, and what is typed stays.
+  if (preparing.value) return;
   const request = value.trim();
   text.value = ''; // the request moves to the history; the prompt is ready for the next one
   resize();
   const sketched = sketchParts.value.length > 0;
   if (!request && !sketched) return;
   emit('request');
+  pinned = true; // a request sent ends the reading: its line shows
   let attached = attachments.value.length ? attachments.value.map(a => ({ ...a })) : undefined;
   leftOut.value = []; // left out of that request only
   const taken = sketched ? await sketchNow() : null;
@@ -151,7 +155,7 @@ async function sketchNow() {
   }
 }
 
-// Keep the newest line in view while it changes (unless the user scrolled up to read).
+// Keep the newest line in view while it changes (unless the person scrolled up to read, until they send a request).
 let pinned = true;
 function onScroll() {
   const el = list.value;
@@ -168,16 +172,19 @@ watch(
   { deep: false },
 );
 
-// A live clock for requests that are still running.
+// A live clock for requests that are still running. It stands still while none
+// is, so it is set to the time again before a new request reads it.
 const now = ref(performance.now());
 let clock: ReturnType<typeof setInterval> | null = null;
 watch(
   () => turns.value.some(o => o.live || o.status === 'working'),
   live => {
-    if (live && !clock)
+    if (live && !clock) {
+      now.value = performance.now();
       clock = setInterval(() => {
         now.value = performance.now();
       }, 250);
+    }
     if (!live && clock) {
       clearInterval(clock);
       clock = null;
@@ -250,7 +257,8 @@ function keydown(e: KeyboardEvent) {
     focus();
     return;
   }
-  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z takes back the last mark, not an edit.
+  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z and ⇧⌘Z (or ⌘Y) take back and do again
+  // changes to the sketch, not edits.
   if (session.inking.value && !inOtherField(e)) {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -258,10 +266,17 @@ function keydown(e: KeyboardEvent) {
       session.inking.value = null;
       return;
     }
-    if (mod && !e.altKey && e.code === 'KeyZ' && !inPrompt(e) && inkView.value) {
+    if (
+      mod &&
+      !e.altKey &&
+      (e.code === 'KeyZ' || e.code === 'KeyY') &&
+      !inPrompt(e) &&
+      inkView.value
+    ) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (!e.shiftKey) session.undoMark(inkView.value);
+      if (e.code === 'KeyZ' && !e.shiftKey) session.undoMark(inkView.value);
+      else session.redoMark(inkView.value);
       return;
     }
   }
@@ -286,14 +301,15 @@ function keydown(e: KeyboardEvent) {
     llm.stop();
     return;
   }
-  // Enter anywhere outside a text field jumps to the prompt, unless a view claims it (Enter on a selected text or canvas opens it).
+  // Enter anywhere outside a text field jumps to the prompt, unless a view claims it (Enter on a selected text or canvas opens it)
+  // or it presses what has the focus: a button, or a ready-made button or switch (rule 6 in src/behaviors/index.ts).
   if (
     e.key === 'Enter' &&
     !mod &&
     !e.defaultPrevented &&
     !inPrompt(e) &&
     !inOtherField(e) &&
-    !(e.target as HTMLElement | null)?.closest?.('button')
+    !(e.target as HTMLElement | null)?.closest?.('button, [role=button], [role=switch]')
   ) {
     if (offerEnter(e)) return;
     e.preventDefault();
@@ -735,12 +751,6 @@ kbd {
   border-radius: var(--radius-panel);
   background: var(--app-chrome);
   border-left: 3px solid var(--line-subtle);
-  opacity: 0.8;
-}
-.turn.latest,
-.turn.live {
-  opacity: 1;
-  background: var(--app-chrome);
 }
 .turn.s-applied {
   border-left-color: var(--state-ok);
@@ -761,6 +771,7 @@ kbd {
 .ask {
   color: var(--text-primary);
   font-size: 16px;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .answer {
