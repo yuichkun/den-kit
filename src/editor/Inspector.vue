@@ -10,6 +10,7 @@ import { describeDiff } from '../work/library.ts';
 import { describeFace } from '../work/face.ts';
 import { faceOnPlugin } from '../screen/faces.ts';
 import { useSession } from './context.ts';
+import { vLabelled } from './labelled.ts';
 import { ControlError, controlFor } from '../screen/controls.ts';
 import ValueField from './ValueField.vue';
 import InputSelect from './InputSelect.vue';
@@ -37,6 +38,35 @@ watch(
   },
   { immediate: true },
 );
+/**
+ * Text typed in a name field, kept with the module or part it was typed for: a press on the
+ * empty patch empties the selection before the field's change arrives, and the change saves it
+ * there. Esc drops it, and the field shows what the work has again.
+ */
+function typed() {
+  let draft: { for: string; text: string } | null = null;
+  return {
+    input(id: string, e: Event) {
+      draft = { for: id, text: (e.target as HTMLInputElement | HTMLTextAreaElement).value };
+    },
+    take() {
+      const d = draft;
+      draft = null;
+      return d;
+    },
+  };
+}
+const typedLabel = typed();
+function saveLabel() {
+  const d = typedLabel.take();
+  const n = d && session.doc.value.nodes[d.for];
+  if (n && d.text !== (n.label ?? ''))
+    commit([{ op: 'setLabel', node: n.id, label: d.text || null }]);
+}
+function cancelLabel() {
+  typedLabel.take();
+  label.value = node.value?.label ?? '';
+}
 const edges = computed(() => Object.values(session.doc.value.edges));
 const issues = computed(() => {
   if (!node.value) return [];
@@ -129,15 +159,25 @@ const soloPath = computed(() =>
   usedPart.value ? [...session.partPath.value, node.value!.id] : [...session.partPath.value],
 );
 const alone = computed(() => JSON.stringify(session.solo.value) === JSON.stringify(soloPath.value));
+const typedName = typed(),
+  typedDoc = typed();
 function rename() {
-  if (shown.value && partName.value.trim() && partName.value !== shown.value.name)
-    commit([{ op: 'updatePart', part: shown.value.id, name: partName.value }], {
+  const d = typedName.take();
+  const p = d && session.doc.value.parts[d.for];
+  if (p && d.text.trim() && d.text !== p.name)
+    commit([{ op: 'updatePart', part: p.id, name: d.text }], {
       label: 'Rename part',
     });
 }
+function cancelRename() {
+  typedName.take();
+  partName.value = shown.value?.name ?? '';
+}
 function describe() {
-  if (shown.value && partDoc.value !== (shown.value.doc ?? ''))
-    commit([{ op: 'updatePart', part: shown.value.id, doc: partDoc.value || null }], {
+  const d = typedDoc.take();
+  const p = d && session.doc.value.parts[d.for];
+  if (p && d.text !== (p.doc ?? ''))
+    commit([{ op: 'updatePart', part: p.id, doc: d.text || null }], {
       label: 'Describe part',
     });
 }
@@ -267,9 +307,16 @@ function updateMine() {
   <div class="inspector" data-testid="inspector">
     <div v-if="shown" class="section" data-testid="part-inspector">
       <h3>Part</h3>
-      <div class="row">
+      <div v-labelled class="row">
         <label>Name</label
-        ><input v-model="partName" type="text" data-testid="part-name" @change="rename" />
+        ><input
+          v-model="partName"
+          type="text"
+          data-testid="part-name"
+          @input="typedName.input(shown.id, $event)"
+          @change="rename"
+          @keydown.escape="cancelRename"
+        />
       </div>
       <textarea
         v-model="partDoc"
@@ -277,6 +324,7 @@ function updateMine() {
         class="pdoc"
         placeholder="What it does (the AI reads this too)"
         data-testid="part-doc"
+        @input="typedDoc.input(shown.id, $event)"
         @change="describe"
       />
       <div class="muted small-text">
@@ -462,12 +510,14 @@ function updateMine() {
         </div>
         <div v-if="!usedPart" class="summary">{{ def.summary }}</div>
         <div v-if="def.doc && !usedPart" class="muted doc">{{ def.doc }}</div>
-        <div class="row">
+        <div v-labelled class="row">
           <label>Label</label
           ><input
             v-model="label"
             type="text"
-            @change="commit([{ op: 'setLabel', node: node.id, label: label || null }])"
+            @input="typedLabel.input(node.id, $event)"
+            @change="saveLabel"
+            @keydown.escape="cancelLabel"
           />
         </div>
         <button v-if="def.kind === 'codebox'" class="primary" @click="emit('edit-code', node.id)">
@@ -475,6 +525,7 @@ function updateMine() {
         </button>
         <div
           v-if="node.type === 'kit.audioIn'"
+          v-labelled
           class="row"
           title="What this effect patch hears while you try it"
         >
@@ -484,7 +535,7 @@ function updateMine() {
       <StackSection v-if="stackable(session.catalog, node.type)" :node="node" />
       <div v-if="assetDefs.length" class="section">
         <h3>Files</h3>
-        <div v-for="c in assetDefs" :key="c.id" class="row" :title="c.doc">
+        <div v-for="c in assetDefs" v-labelled :key="c.id" class="row" :title="c.doc">
           <label>{{ c.label ?? c.id }}</label>
           <select
             :value="String(node.config[c.id] ?? '')"
@@ -500,7 +551,7 @@ function updateMine() {
       </div>
       <div v-if="configDefs.length" class="section">
         <h3>Construction (recompiles)</h3>
-        <div v-for="c in configDefs" :key="c.id" class="row" :title="c.doc">
+        <div v-for="c in configDefs" v-labelled :key="c.id" class="row" :title="c.doc">
           <label>{{ c.label ?? c.id }}</label>
           <select
             v-if="c.kind === 'enum'"
@@ -531,7 +582,7 @@ function updateMine() {
       </div>
       <div v-if="inputs.length" class="section">
         <h3>{{ usedPart ? 'Inputs and parameters' : 'Inputs' }}</h3>
-        <div v-for="p in inputs" :key="p.id" class="row" :title="p.doc">
+        <div v-for="p in inputs" v-labelled :key="p.id" class="row" :title="p.doc">
           <label>{{ p.label ?? p.id }}</label>
           <template v-if="incoming(p.id)">
             <span class="muted">← {{ sourceName(incoming(p.id)!.from) }}</span>
@@ -714,8 +765,8 @@ function updateMine() {
   gap: 4px;
 }
 .newer {
-  background: color-mix(in srgb, var(--note-body) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--note-body) 33%, transparent);
+  background: color-mix(in srgb, var(--state-warn) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--state-warn) 33%, transparent);
   border-radius: var(--radius-control);
   padding: 6px 8px;
   font-size: 12px;

@@ -4,6 +4,7 @@ import { generate } from '../../../src/sound/codegen.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { pluginSpec } from '../../../src/screen/build.ts';
+import { controlFor } from '../../../src/screen/controls.ts';
 
 const knob = (
   id: string,
@@ -85,5 +86,28 @@ describe('plugin window from a patch', () => {
     });
     expect(spec.widgets[1]!.values).toEqual({ x: 0.5, y: 0.5 }); // defaults filled in
     expect(spec.widgets[2]!.probe).toBe(0);
+  });
+});
+
+describe('a control made for an input', () => {
+  it("resets to the input's default, not the bottom of its range; a knob placed by hand resets to its min", () => {
+    const doc = starter('bass', catalog);
+    const cutoff = catalog.input(doc.nodes.cut1!, 'hz')!;
+    const { intents } = controlFor(doc, catalog, { node: 'cut1', port: 'hz' });
+    const { intents: slider } = controlFor(doc, catalog, {
+      node: 'filter1',
+      port: 'resonance',
+      type: 'ui.slider',
+    });
+    let after = applyIntents(doc, [...intents, ...slider], catalog).doc;
+    // Placed by hand and connected to nothing.
+    const [hand] = knob('khand', 'Hand', 'cut1', 'hz', 40, 8000, 'log', 500, 400);
+    after = applyIntents(after, [hand!], catalog).doc;
+    const widgets = pluginSpec(after, catalog, generate(after, catalog)).widgets;
+    const of = (id: string) => widgets.find(w => w.id === id)!.config.default;
+    expect(cutoff.default).toBe(1000);
+    expect(of('knob1')).toBe(1000);
+    expect(of('slider1')).toBe(catalog.input(doc.nodes.filter1!, 'resonance')!.default);
+    expect(of('khand')).toBe(40);
   });
 });
