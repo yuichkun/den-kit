@@ -4,6 +4,7 @@
 import { useTouches } from './touches.ts';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
+  ConnectionMode,
   SelectionMode,
   VueFlow,
   useVueFlow,
@@ -568,7 +569,7 @@ defineExpose({ openPalette, fit });
       @drop="onDrop"
     >
       <!-- Like a drawing app: dragging on empty canvas selects; two fingers (or the wheel) pan, a pinch (or ⌘ + wheel) zooms,
-         the middle button drags the view. -->
+         the middle button drags the view. A cable lands only between an output and an input. -->
       <VueFlow
         id="den-kit"
         :nodes="nodes"
@@ -584,6 +585,7 @@ defineExpose({ openPalette, fit });
         :zoom-on-pinch="true"
         :selection-mode="SelectionMode.Partial"
         :multi-selection-key-code="['Shift', 'Meta', 'Control']"
+        :connection-mode="ConnectionMode.Strict"
         :is-valid-connection="isValidConnection"
         :zoom-on-double-click="false"
         :connect-on-click="false"
