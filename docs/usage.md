@@ -31,7 +31,8 @@ includes.
 
 1. Choose an example on the start screen, or open a new work.
 2. In **Patch**, add modules from the palette or press `Tab` to search. Drag an
-   output to an input to connect them. Turn unconnected input knobs to change
+   output to an input to connect them. Drag the end of a cable at an input to
+   another input to move it, or onto the empty patch to unplug it. Turn unconnected input knobs to change
    the sound without recompiling.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
    keys. `Z` and `X` change octaves; `⌘.` stops all notes.
