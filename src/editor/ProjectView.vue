@@ -8,6 +8,7 @@ import { useSession } from './context.ts';
 import { GENERATED_FILES, checkPath, isGenerated, textFiles } from '../work/files.ts';
 import { kitFiles } from '../screen/kit-files.ts';
 import { templateFiles, withTemplate } from '../workspace/template.ts';
+import { indent } from './indent.ts';
 import { PodCheck, secs } from '../workspace/pod-check.ts';
 import CodeArea from './CodeArea.vue';
 import NetworkPanel from './NetworkPanel.vue';
@@ -116,12 +117,7 @@ function editorKey(e: KeyboardEvent) {
     keep();
   } else if (e.key === 'Tab') {
     e.preventDefault();
-    const t = e.target as HTMLTextAreaElement;
-    const a = t.selectionStart;
-    draft.value = `${draft.value.slice(0, a)}  ${draft.value.slice(t.selectionEnd)}`;
-    void nextTick(() => {
-      t.selectionStart = t.selectionEnd = a + 2;
-    });
+    indent(e.target as HTMLTextAreaElement);
   }
   e.stopPropagation();
 }

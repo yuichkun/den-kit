@@ -2,6 +2,7 @@
 // The dialog that edits a codebox: its source, its inputs and outputs, and the problems
 // the type check and the compiler find.
 import { computed, ref } from 'vue';
+import { indent } from './indent.ts';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import type { PortSpec } from '../work/schema.ts';
 import { useSession } from './context.ts';
@@ -56,10 +57,7 @@ function tab(e: KeyboardEvent) {
   if (composing(e)) return;
   if (e.key === 'Tab') {
     e.preventDefault();
-    const t = e.target as HTMLTextAreaElement;
-    const s = t.selectionStart;
-    code.value = code.value.slice(0, s) + '  ' + code.value.slice(t.selectionEnd);
-    requestAnimationFrame(() => t.setSelectionRange(s + 2, s + 2));
+    indent(e.target as HTMLTextAreaElement);
   }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') apply();
 }
