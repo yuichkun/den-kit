@@ -123,7 +123,8 @@ the sound to `screen`.
 - The work's files form one tree shaped as a web project: `package.json` and `src/` hold the
   code parts, and `assets/` holds the assets. The record keeps the contents of text files as they
   are and refers to other contents by a hash of the content. Contents never change; replacing
-  a file points it at new content.
+  a file points it at new content. Contents no record names leave the host's storage at a later
+  start, and memory holds only those of the open work.
 - `work` defines the versioned work file. It carries the record, the contents of its non-text
   files, and the playable build: the
   static files that play the work without the editor or a workspace. Those are `player`,

@@ -21,6 +21,8 @@ function hostStorage(): Storage & { data: Map<string, string> } {
     keys: async prefix => [...data.keys()].filter(k => k.startsWith(prefix)),
     readContent: async hash => contents.get(hash) ?? null,
     writeContent: async (hash, bytes) => void contents.set(hash, bytes),
+    listContents: async () => [...contents.keys()],
+    removeContent: async hash => void contents.delete(hash),
   };
 }
 

@@ -919,10 +919,25 @@ export class KitSession {
   }
 
   // ---- Change propagation ------------------------------------------------------
+  /**
+   * Memory keeps the contents the work names, and the URLs of assets the work no longer has are let go of: undo
+   * brings an asset back with a URL found anew, its contents read from the storage.
+   */
+  private forgetUnusedAssets() {
+    const assets = assetsOf(this.doc.value.files);
+    this.assets.use(Object.values(assets).flatMap(a => (a.hash ? [a.hash] : [])));
+    const gone = [...this.assetSources.keys()].filter(id => !assets[id]);
+    if (!gone.length) return;
+    for (const id of gone) this.assetSources.delete(id);
+    const urls = { ...this.assetUrls.value };
+    for (const id of gone) delete urls[id];
+    this.assetUrls.value = urls;
+  }
   private afterChange(structural: boolean, ops: readonly ResolvedOp[] = []) {
     this.scheduleSave();
     this.keepPathsValid();
     if (!ops.length || ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/'))) {
+      this.forgetUnusedAssets();
       void this.syncAssets();
       if (ops.length) this.engine.setAssets(this.assetLoads());
     }

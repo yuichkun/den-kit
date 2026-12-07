@@ -1,5 +1,6 @@
 // The Storage of the development host's page: records in localStorage, the contents
-// of work files in IndexedDB. A content the database refuses is not reported as kept.
+// of work files in IndexedDB. A content the database refuses is not reported as kept,
+// and the contents kept can be listed and removed.
 import { describe, expect, it } from 'vite-plus/test';
 import { browserStorage } from '../../../desktop/page/storage.ts';
 
@@ -45,6 +46,24 @@ function database(full: () => boolean) {
           });
           return r;
         },
+        getAllKeys() {
+          const r: Handlers = {};
+          later(() => {
+            r.result = [...data.keys()];
+            (r.onsuccess as (() => void) | undefined)?.();
+            end(true);
+          });
+          return r;
+        },
+        delete(key: string) {
+          const r: Handlers = {};
+          later(() => {
+            data.delete(key);
+            (r.onsuccess as (() => void) | undefined)?.();
+            end(true);
+          });
+          return r;
+        },
         put(value: unknown, key: string) {
           const r: Handlers = {};
           const ok = !full();
@@ -84,5 +103,18 @@ describe("the development host's storage", () => {
     full = false;
     await storage.writeContent('sha256-a', bytes);
     expect(await browserStorage(records(), factory).readContent('sha256-a')).toEqual(bytes);
+  });
+
+  it('lists the contents it keeps and removes one, with IndexedDB and in memory without it', async () => {
+    for (const factory of [database(() => false), null]) {
+      const storage = browserStorage(records(), factory);
+      await storage.writeContent('sha256-a', new Uint8Array([1]));
+      await storage.writeContent('sha256-b', new Uint8Array([2]));
+      expect((await storage.listContents()).sort()).toEqual(['sha256-a', 'sha256-b']);
+      await storage.removeContent('sha256-a');
+      expect(await storage.listContents()).toEqual(['sha256-b']);
+      expect(await storage.readContent('sha256-a')).toBeNull();
+      expect(await storage.readContent('sha256-b')).toEqual(new Uint8Array([2]));
+    }
   });
 });

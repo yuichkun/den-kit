@@ -1,6 +1,7 @@
 // The URLs the editor shows the work's pictures and fonts with: a path that holds
 // other contents (the file removed and added again, that undone) shows those
 // contents, and a font at that path is registered again under the path's family.
+// A removed file's URL is let go of, and undo finds one again.
 // A file den-kit ships comes only from den-kit's own origin.
 import { resolveObjectURL } from 'node:buffer';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -69,6 +70,38 @@ describe("the URLs of the work's pictures and fonts", () => {
     k.undo();
     await k.syncAssets();
     expect(text(await shown(k, 'assets/logo.svg'))).toContain('red');
+  });
+
+  it('a removed file leaves memory and lets go of its URL; undo shows it again, read from the storage', async () => {
+    const contents = new Map<string, Uint8Array>();
+    const reads: string[] = [];
+    const k = new KitSession({
+      storage: null,
+      createWorker: () =>
+        ({
+          postMessage() {},
+          terminate() {},
+          onmessage: null,
+          onerror: null,
+          onmessageerror: null,
+        }) as never,
+      engine: { setParam() {}, setAssets() {}, unload() {}, running: false } as never,
+      assets: new AssetStore({
+        readContent: async hash => (reads.push(hash), contents.get(hash) ?? null),
+        writeContent: async (hash, bytes) => void contents.set(hash, bytes),
+      }),
+    });
+    k.restore('bass');
+    const meta = await k.addAssetFile(picture('red'));
+    const url = k.assetUrls.value['assets/logo.svg']!;
+    expect(k.commit([{ op: 'removeAsset', id: 'assets/logo.svg' }]).ok).toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(k.assetUrls.value['assets/logo.svg']).toBeUndefined();
+    expect(resolveObjectURL(url)).toBeUndefined();
+    k.undo();
+    await k.syncAssets();
+    expect(text(await shown(k, 'assets/logo.svg'))).toContain('red');
+    expect(reads).toEqual([meta!.hash]);
   });
 
   it("a font at a path that holds other contents is registered again, once, under the path's family", async () => {

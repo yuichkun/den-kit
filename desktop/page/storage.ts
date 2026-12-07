@@ -65,24 +65,43 @@ export function browserStorage(
     async writeContent(hash, bytes) {
       const d = await db;
       // Without IndexedDB (a private window) contents stay in memory, as the header says.
-      if (d)
-        await new Promise<void>((resolve, reject) => {
-          const failed = (error: unknown) =>
-            reject(error instanceof Error ? error : new Error('The file could not be kept.'));
-          try {
-            const tx = d.transaction(STORE, 'readwrite');
-            tx.objectStore(STORE).put(new Blob([bytes as BlobPart]), hash);
-            // Kept once the transaction completes; a full disk aborts it.
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => failed(tx.error);
-            tx.onabort = () => failed(tx.error);
-          } catch (error) {
-            failed(error);
-          }
-        });
-      memory.set(hash, bytes);
+      if (!d) {
+        memory.set(hash, bytes);
+        return;
+      }
+      await change(d, s => s.put(new Blob([bytes as BlobPart]), hash));
+    },
+    async listContents() {
+      const d = await db;
+      if (!d) return [...memory.keys()];
+      const keys = await run<IDBValidKey[]>('readonly', s => s.getAllKeys());
+      // A list the storage could not give is not an empty one.
+      if (!keys) throw new Error('The kept files could not be listed.');
+      return keys.filter((key): key is string => typeof key === 'string');
+    },
+    async removeContent(hash) {
+      memory.delete(hash);
+      const d = await db;
+      if (d) await change(d, s => s.delete(hash));
     },
   };
+}
+
+/** Change the contents in one transaction: settles once it completes (a full disk aborts it). */
+function change(d: IDBDatabase, request: (s: IDBObjectStore) => void): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const failed = (error: unknown) =>
+      reject(error instanceof Error ? error : new Error('The file could not be kept.'));
+    try {
+      const tx = d.transaction(STORE, 'readwrite');
+      request(tx.objectStore(STORE));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => failed(tx.error);
+      tx.onabort = () => failed(tx.error);
+    } catch (error) {
+      failed(error);
+    }
+  });
 }
 
 /** The host's storage in the desktop app: the main process keeps it in the app's data folder. */
@@ -96,5 +115,7 @@ export function desktopStorage(shell: Pick<DesktopAPI, 'storage'>): Storage {
       (await shell.storage({ op: 'readContent', hash })) as Uint8Array | null,
     writeContent: async (hash, bytes) =>
       void (await shell.storage({ op: 'writeContent', hash, bytes })),
+    listContents: async () => (await shell.storage({ op: 'listContents' })) as string[],
+    removeContent: async hash => void (await shell.storage({ op: 'removeContent', hash })),
   };
 }

@@ -31,6 +31,10 @@ class HostStorage implements Storage {
     return null;
   }
   async writeContent() {}
+  async listContents() {
+    return [];
+  }
+  async removeContent() {}
 }
 function session(storage: HostStorage, bridge?: FakeLlmTransport) {
   const s = new KitSession({

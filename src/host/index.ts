@@ -42,6 +42,10 @@ export interface Storage {
   /** Contents of a work's files, by their SHA-256 (sha256-…); null when not kept here. */
   readContent(hash: string): Promise<Uint8Array | null>;
   writeContent(hash: string, bytes: Uint8Array): Promise<void>;
+  /** The hashes of every content kept here. */
+  listContents(): Promise<string[]>;
+  /** Stop keeping a content (nothing happens when it is not kept). */
+  removeContent(hash: string): Promise<void>;
 }
 
 export interface Account {

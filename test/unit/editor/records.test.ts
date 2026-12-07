@@ -38,6 +38,8 @@ function storage(initial: Record<string, string> = {}) {
     keys: async prefix => [...data.keys()].filter(k => k.startsWith(prefix)),
     readContent: async () => null,
     writeContent: async () => undefined,
+    listContents: async () => [],
+    removeContent: async () => undefined,
   };
   return s;
 }
