@@ -34,6 +34,17 @@ async function imageSize(blob: Blob, mime: string): Promise<{ width?: number; he
   }
 }
 
+/** Whether the browser reads the bytes as sound; true where there is no decoder to ask (Node). */
+async function soundReads(bytes: Uint8Array): Promise<boolean> {
+  if (typeof OfflineAudioContext === 'undefined') return true;
+  try {
+    await new OfflineAudioContext(1, 1, 48000).decodeAudioData(bytes.slice().buffer as ArrayBuffer);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A file name the work can keep: plain characters, its extension kept ("file" when no other character is plain). */
 export function assetName(name: string): string {
   const trimmed = name.trim();
@@ -87,7 +98,8 @@ export class AssetStore {
 
   /**
    * Check contents for an asset at `path` as a file added by hand is checked, keep them, and describe the asset they
-   * make (refused: too large, or not what the path's name says). `name` is what a refusal calls the file.
+   * make (refused: too large, not what the path's name says, or a picture or sound the browser cannot read). `name`
+   * is what a refusal calls the file.
    */
   async keep(path: string, bytes: Uint8Array, name = path.split('/').at(-1)!): Promise<AssetMeta> {
     const checked = await checkFile(path, bytes, sha256, { content: true });
@@ -98,6 +110,9 @@ export class AssetStore {
     // A picture the browser cannot decode would only ever show as a gap: say so instead of keeping it.
     if (as === 'image' && type !== 'image/svg+xml' && !size.width)
       throw new AssetError(`"${name}" could not be read as a picture (the file may be damaged).`);
+    // A sound the browser cannot decode would only ever play as silence: the same.
+    if (as === 'audio' && !(await soundReads(bytes)))
+      throw new AssetError(`"${name}" could not be read as sound (the file may be damaged).`);
     const hash = await this.put(bytes);
     return {
       id: path,
