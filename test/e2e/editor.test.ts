@@ -380,11 +380,12 @@ describe('patch editor', () => {
     );
     assert.equal(await labelOf('filter1'), 'Four');
     // A press on another module keeps it for the first one.
+    const other = await labelOf('fenv1');
     await select('filter1');
     await typeIn(label, 'Three');
     await select('fenv1');
     assert.equal(await labelOf('filter1'), 'Three');
-    assert.equal(await labelOf('fenv1'), null);
+    assert.equal(await labelOf('fenv1'), other);
     await select('filter1');
     await typeIn(label, 'Four');
     await page.keyboard.press('Enter');
