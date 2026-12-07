@@ -25,9 +25,10 @@ import type { RenderRequest } from '../sound/compile/protocol.ts';
 import { compileInputs } from '../sound/compile/compile-client.ts';
 import type { Rendered } from '../sound/compile/render-client.ts';
 import {
-  describePlugin,
   describeUiOp,
   expandOps,
+  CSS_SHOWN,
+  pluginLines,
   screenChanged,
   uiReference,
 } from './plugin-tools.ts';
@@ -39,15 +40,13 @@ import type { LookResult } from '../screen/look.ts';
 import type { ToolOutput } from '../host/ai.ts';
 import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
 import { isText, isTextPath, textFiles } from '../work/files.ts';
-import { fileOf, type ChangeKey, type ReadAt } from '../work/changes.ts';
+import { describeKey, fileOf, type ChangeKey } from '../work/changes.ts';
+import { MAX_TEXT, fieldOf, joinLines, shown, within, type Mark } from './shown.ts';
 
 export type { PodAccess };
 import { projectPath } from '../workspace/pod-io.ts';
 
 export type { ToolOutput };
-
-/** Tools that show the AI the work as it is now, except the project files' text (kit_read_file shows a file). */
-const READS = new Set(['kit_get_patch', 'kit_get_plugin', 'kit_look']);
 
 export interface WorkspaceDeps {
   catalog: Catalog;
@@ -63,14 +62,16 @@ export interface WorkspaceDeps {
   read(): PatchDocument;
   /**
    * Put checked edits on the live patch as one step of this request. `seen` is when
-   * this AI last read the work (or each part the edits change): what someone else
-   * changed after it is not overwritten.
+   * this AI last read each part of the work: what someone else changed after it is
+   * not overwritten, and the edit fails as a `conflict`, saying what changed and
+   * (`reread`) how to read it again.
    */
   land(
     intents: Intent[],
     label: string,
-    seen: ReadAt,
-  ): { ok: true } | { ok: false; message: string };
+    seen: (key: ChangeKey) => number,
+    reread: (keys: ChangeKey[]) => string,
+  ): { ok: true } | { ok: false; message: string; conflict?: true };
   /** Draw the plugin and look it over (and take a picture when `picture`). */
   look(doc: PatchDocument, picture: boolean): Promise<LookResult>;
   /** A picture asset, made small enough to send, with its main colours (null: no such picture, or it cannot be read). */
@@ -120,7 +121,6 @@ export interface Picture {
   palette: Array<{ color: string; share: number }>;
 }
 
-const MAX_TEXT = 24000;
 const clip = (s: string, n = MAX_TEXT) =>
   s.length > n ? `${s.slice(0, n - 30)}\n… (cut, ${s.length} chars)` : s;
 /** Bytes as a data: URL. */
@@ -129,6 +129,21 @@ export const dataUrl = (bytes: Uint8Array, mime: string) => {
   for (let i = 0; i < bytes.length; i += 0x8000)
     s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return `data:${mime};base64,${btoa(s)}`;
+};
+/** How much of a codebox's code kit_get_patch shows (all of it with "node"). */
+const CODE_SHOWN = 4000;
+/** How much text a read of one source shows (kit_get_patch "node"; kit_get_plugin "canvas", "element", "look"). */
+const MAX_SOURCE_SHOWN = 60000;
+/** What a module's entry in kit_get_patch shows of it: all but its cables, its place and look on the plugin, and code cut off. */
+const moduleShown = (id: string, codeCut: boolean) => (key: ChangeKey) => {
+  if (!within(key, `node:${id}`)) return false;
+  const field = fieldOf(key);
+  return (
+    !/^(in|out):/.test(field) &&
+    field !== 'panel' &&
+    field !== 'style' &&
+    !(codeCut && field === 'code')
+  );
 };
 const issueKey = (i: Issue) => `${i.code}|${i.node ?? ''}|${i.port ?? ''}|${i.edge ?? ''}`;
 /** A warning differs by what it says too (a codebox reading another missing path). */
@@ -157,9 +172,9 @@ export class LlmWorkspace {
   private remindedToLook = false;
   private readonly deps: WorkspaceDeps;
 
-  /** The revision of the work this AI last read (its request, or a tool that reads the work). */
-  private seen: number;
-  /** The revision its request started at: the project's text files count as read then, as none of the tools that read the work shows their text. */
+  /** What each read of the work showed this AI in this request (kit_get_patch, kit_get_plugin; newest last): the revision, and the parts it showed whole. All are kept: an older read still counts for what no later one showed. kit_look shows a picture and checks, not the work's data. */
+  private readonly reads: Array<{ revision: number; covers(key: ChangeKey): boolean }> = [];
+  /** The revision its request started at: what changed before it counts as read, as the request is about the work as it was then. */
   private readonly started: number;
   /** The revision at which this AI last read each project text file as the work has it, or saw that the work has no such file (kit_read_file): that file counts as read then. */
   private readonly filesSeen = new Map<string, number>();
@@ -168,16 +183,15 @@ export class LlmWorkspace {
 
   constructor(deps: WorkspaceDeps) {
     this.deps = deps;
-    this.seen = this.started = deps.read().revision;
+    this.started = deps.read().revision;
   }
 
   async call(tool: string, args: unknown): Promise<ToolOutput> {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
-    if (READS.has(tool)) this.seen = this.deps.read().revision;
     try {
       switch (tool) {
         case 'kit_get_patch':
-          return this.getPatch();
+          return typeof a.node === 'string' && a.node ? this.getModule(a.node) : this.getPatch();
         case 'kit_list_blocks':
           return this.listBlocks(typeof a.category === 'string' ? a.category : undefined);
         case 'kit_describe_block':
@@ -193,19 +207,25 @@ export class LlmWorkspace {
           );
         case 'kit_get_plugin': {
           const doc = this.deps.read();
-          const canvas = typeof a.canvas === 'string' && a.canvas ? a.canvas : undefined;
+          const text = (key: string) =>
+            typeof a[key] === 'string' && a[key] ? (a[key] as string) : undefined;
+          // One canvas, one decoration or the look alone: shown whole, sources not cut.
+          const one = text('canvas') ?? text('element') ?? (a.look === true ? 'look' : undefined);
+          const { full, marks } = joinLines(
+            pluginLines(doc, this.deps.catalog, {
+              canvas: text('canvas'),
+              element: text('element'),
+              look: a.look === true,
+              problems: one
+                ? undefined
+                : checkPlugin(doc, this.deps.catalog).map(formatPluginIssue),
+              handEdits: this.deps.handEdits?.(),
+              parts: this.deps.pod?.parts(),
+            }),
+          );
           return {
             success: true,
-            text: clip(
-              describePlugin(doc, this.deps.catalog, {
-                canvas,
-                problems: canvas
-                  ? undefined
-                  : checkPlugin(doc, this.deps.catalog).map(formatPluginIssue),
-                handEdits: this.deps.handEdits?.(),
-                parts: this.deps.pod?.parts(),
-              }),
-            ),
+            text: this.read(doc, full, marks, one ? MAX_SOURCE_SHOWN : MAX_TEXT),
           };
         }
         case 'kit_look':
@@ -278,49 +298,128 @@ export class LlmWorkspace {
   }
 
   // ---- reading -----------------------------------------------------------------
+  /** A module as kit_get_patch lists it (its code cut to `code` characters). */
+  private moduleEntry(n: PatchDocument['nodes'][string], code: number) {
+    const def = this.deps.catalog.find(n.type);
+    const config = Object.fromEntries(
+      Object.entries(n.config).filter(([k, v]) => def?.config.find(c => c.id === k)?.default !== v),
+    );
+    return {
+      id: n.id,
+      type: n.type,
+      title: def?.title,
+      label: n.label,
+      inside: n.inside,
+      part: n.part,
+      count: n.count,
+      spread: n.spread,
+      pos: n.pos,
+      config: Object.keys(config).length ? config : undefined,
+      values: Object.keys(n.values).length ? n.values : undefined,
+      ports: n.ports,
+      code: n.code ? clip(n.code, code) : undefined,
+      text: n.text,
+    };
+  }
+
+  /** kit_get_patch with "node": one module whole (its code not cut) with its cables, or one part's definition. */
+  private getModule(id: string): ToolOutput {
+    const doc = this.deps.read();
+    const n = doc.nodes[id];
+    const part = doc.parts[id];
+    if (!n && part) {
+      const full = `Part ${id}:\n${JSON.stringify(part, null, 1)}`;
+      const marks: Mark[] = [{ end: full.length, covers: key => within(key, `part:${id}`) }];
+      return { success: true, text: this.read(doc, full, marks, MAX_SOURCE_SHOWN) };
+    }
+    if (!n)
+      return {
+        success: false,
+        text: `No module or part "${id}". Modules: ${Object.keys(doc.nodes).join(', ') || 'none'}.`,
+      };
+    const cables = Object.values(doc.edges)
+      .filter(e => e.from.node === id || e.to.node === id)
+      .map(e => `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`);
+    const full = `Module ${id}:\n${JSON.stringify(this.moduleEntry(n, Infinity), null, 1)}\nIts cables: ${cables.join(', ') || 'none'}.`;
+    // Its cables too: every input and output of it, connected or not.
+    const marks: Mark[] = [
+      {
+        end: full.length,
+        covers: key =>
+          moduleShown(id, false)(key) ||
+          key.startsWith(`node:${id}/in:`) ||
+          key.startsWith(`node:${id}/out:`),
+      },
+    ];
+    return { success: true, text: this.read(doc, full, marks, MAX_SOURCE_SHOWN) };
+  }
+
   private getPatch(): ToolOutput {
     const { catalog } = this.deps;
     const doc = this.deps.read();
-    const nodes = Object.values(doc.nodes).map(n => {
-      const def = catalog.find(n.type);
-      const config = Object.fromEntries(
-        Object.entries(n.config).filter(
-          ([k, v]) => def?.config.find(c => c.id === k)?.default !== v,
-        ),
-      );
-      return {
-        id: n.id,
-        type: n.type,
-        title: def?.title,
-        label: n.label,
-        inside: n.inside,
-        part: n.part,
-        count: n.count,
-        spread: n.spread,
-        config: Object.keys(config).length ? config : undefined,
-        values: Object.keys(n.values).length ? n.values : undefined,
-        ports: n.ports,
-        code: n.code ? clip(n.code, 4000) : undefined,
-        text: n.text,
-      };
-    });
+    const nodes = Object.values(doc.nodes).map(n => this.moduleEntry(n, CODE_SHOWN));
     const cables = Object.values(doc.edges).map(
       e => `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`,
     );
     const problems = validate(doc, catalog)
       .issues.filter(i => i.severity !== 'info')
       .map(formatIssue);
-    const text = JSON.stringify({ name: doc.name, nodes, cables, problems }, null, 1);
+    const parts = Object.values(doc.parts);
+    const text = JSON.stringify({ name: doc.name, parts, cables, nodes, problems }, null, 1);
     const onPlugin = Object.values(doc.nodes).filter(
       n => n.panel && catalog.find(n.type)?.kind === 'widget',
     ).length;
     const screen = `The plugin screen (${doc.panel.width}×${doc.panel.height}): ${onPlugin} control${onPlugin === 1 ? '' : 's'} and ${Object.keys(doc.ui.elements).length} decoration${Object.keys(doc.ui.elements).length === 1 ? '' : 's'} — kit_get_plugin shows it.`;
-    return {
-      success: true,
-      text: clip(
-        `${describePatch(doc, catalog, { maxChars: 6000, includeIssues: false })}\n${screen}\n\n${text}`,
-      ),
+    const described = describePatch(doc, catalog, { maxChars: 6000, includeIssues: false });
+    const head = `${described}\n${screen}`;
+    const at = head.length + 2;
+    // What it shows whole, in the JSON: each part's definition, the cables, each module (apart from its place on the
+    // plugin and its look there, and code too long to show), and that what is not listed is not there. The short lists
+    // come first, so a long patch cuts modules, which "node" reads one by one.
+    const marks: Mark[] = [
+      { end: head.length, covers: key => key === 'doc/name' || key === 'doc/size' },
+    ];
+    let from = 0;
+    /** Where an entry of a list in the JSON ends (-1: not found). */
+    const entryEnd = (item: unknown) => {
+      const entry = JSON.stringify(item, null, 1).replaceAll('\n', '\n  ');
+      const i = text.indexOf(entry, from);
+      if (i < 0) return -1;
+      from = i + entry.length;
+      return at + from;
     };
+    for (const part of parts) {
+      const end = entryEnd(part);
+      if (end >= 0) marks.push({ end, covers: key => within(key, `part:${part.id}`) });
+    }
+    marks.push(
+      {
+        end: at + text.indexOf('\n "cables": '),
+        covers: key => key.startsWith('part:') && !doc.parts[key.slice(5).split('/')[0]!],
+      },
+      {
+        end: at + text.indexOf('\n "nodes": '),
+        covers: key => key.startsWith('edge:') || /^node:[^/]+\/(in|out):/.test(key),
+      },
+    );
+    for (const node of nodes) {
+      const end = entryEnd(node);
+      if (end < 0) continue;
+      const codeCut = (doc.nodes[node.id]?.code?.length ?? 0) > CODE_SHOWN;
+      marks.push({ end, covers: moduleShown(node.id, codeCut) });
+    }
+    marks.push({
+      end: at + text.indexOf('\n "problems": '),
+      covers: key => key.startsWith('node:') && !doc.nodes[key.slice(5).split('/')[0]!],
+    });
+    return { success: true, text: this.read(doc, `${head}\n\n${text}`, marks) };
+  }
+
+  /** A read of the work (kit_get_patch, kit_get_plugin): the text the model gets, and what it shows whole counts as read at `doc`'s revision. */
+  private read(doc: PatchDocument, full: string, marks: Mark[], limit = MAX_TEXT): string {
+    const s = shown(full, marks, limit);
+    this.reads.push({ revision: doc.revision, covers: s.covers });
+    return s.text;
   }
 
   private listBlocks(category?: string): ToolOutput {
@@ -630,12 +729,14 @@ export class LlmWorkspace {
       this.refused++;
       return reject(heldNow);
     }
-    const landed = this.deps.land(intents, step, this.seen);
+    const landed = this.deps.land(intents, step, key => this.readAt(key), this.reread);
     if (!landed.ok) {
       this.steps.push(`${step} — not applied`);
       return {
         success: false,
-        text: `Not applied: ${landed.message} Call kit_get_patch to see the patch as it is now, then try again.`,
+        text: landed.conflict
+          ? `Not applied: ${landed.message}`
+          : `Not applied: ${landed.message} Call kit_get_patch to see the patch as it is now, then try again.`,
       };
     }
     if (this.deps.read().revision === live.revision) {
@@ -771,7 +872,7 @@ export class LlmWorkspace {
       const held = this.deps.project?.();
       if (held) return { ok: false, message: held };
       const revision = this.deps.read().revision;
-      const landed = this.deps.land(intents, what, key => this.readAt(key));
+      const landed = this.deps.land(intents, what, key => this.readAt(key), this.reread);
       moved = landed.ok && this.deps.read().revision !== revision;
       return landed;
     });
@@ -782,7 +883,7 @@ export class LlmWorkspace {
       const list = paths.map(p => `${p} (${changes[p]})`);
       if (refused)
         lines.push(
-          `The project changed (${list.slice(0, 10).join(', ')}) but could not be kept in the work: ${refused} The project has the work's version of them again. Reading a text file with kit_read_file counts as reading that file of the work; an asset counts as read once you read the work again (kit_get_plugin lists the assets).`,
+          `The project changed (${list.slice(0, 10).join(', ')}) but could not be kept in the work: ${refused} The project has the work's version of them again. Reading a text file with kit_read_file counts as reading that file of the work; an asset counts as read once kit_get_plugin lists it.`,
         );
       else if (moved) {
         this.landed++;
@@ -801,17 +902,56 @@ export class LlmWorkspace {
     return { ...back, line: lines.join('\n') };
   }
 
-  /** When this AI last read the part of the work a key names: a project text file when kit_read_file last showed it (else at its request's start), the rest, assets too, when it last read the work. */
+  /** When this AI last read the part of the work a key names: a project text file when kit_read_file last showed it, the rest, assets too, when a read of the work last showed it whole; else at its request's start. */
   private readAt(key: ChangeKey): number {
+    if (this.isTextFile(key)) return this.filesSeen.get(fileOf(key)!) ?? this.started;
+    for (let i = this.reads.length - 1; i >= 0; i--)
+      if (this.reads[i]!.covers(key)) return this.reads[i]!.revision;
+    return this.started;
+  }
+
+  private isTextFile(key: ChangeKey): boolean {
     const file = fileOf(key);
-    if (file === null) return this.seen;
+    if (file === null) return false;
     // What the work holds there decides (an asset may have a text file's name); a file it does not hold is a text
     // file when its name is a text file's, as reading the project back makes it.
     const now = this.deps.read().files[file];
-    return (now ? isText(now) : isTextPath(file))
-      ? (this.filesSeen.get(file) ?? this.started)
-      : this.seen;
+    return now ? isText(now) : isTextPath(file);
   }
+
+  /** The tool that shows the part of the work a key names (and how, when a source is too long for the whole listing). */
+  private toolFor(key: ChangeKey): string {
+    if (this.isTextFile(key)) return 'kit_read_file';
+    const doc = this.deps.read();
+    const head = key.split('/')[0]!;
+    // A decoration or a control's place and look: read alone, which always shows it whole.
+    if (head.startsWith('element:')) {
+      const id = head.slice('element:'.length);
+      return doc.ui.elements[id] ? `kit_get_plugin {"element":"${id}"}` : 'kit_get_plugin';
+    }
+    if (head.startsWith('node:') && ['panel', 'style'].includes(fieldOf(key)))
+      return `kit_get_plugin {"element":"${head.slice('node:'.length)}"}`;
+    if (key === 'ui/look' && (doc.ui.look.css ?? '').length > CSS_SHOWN)
+      return 'kit_get_plugin {"look":true}';
+    if (key.startsWith('file:') || key.startsWith('ui/') || key === 'doc/theme')
+      return 'kit_get_plugin';
+    if (head.startsWith('node:') && fieldOf(key) === 'code') {
+      const id = head.slice('node:'.length);
+      if ((doc.nodes[id]?.code?.length ?? 0) > CODE_SHOWN) return `kit_get_patch {"node":"${id}"}`;
+    }
+    return 'kit_get_patch';
+  }
+
+  /** How to read again what changed after this AI last read it, tool by tool. */
+  private readonly reread = (keys: ChangeKey[]): string => {
+    const by = new Map<string, string[]>();
+    for (const key of keys) {
+      const tool = this.toolFor(key);
+      by.set(tool, [...(by.get(tool) ?? []), describeKey(key)]);
+    }
+    const tools = [...by].map(([tool, what]) => `${tool} (${what.join(', ')})`);
+    return `Read ${keys.length === 1 ? 'it' : 'them'} again with ${tools.join(' and ')}, then decide what to do.`;
+  };
 
   /** What the code parts on the plugin say now (errors first), after giving them a moment to reload. */
   private async partNews(pod: PodAccess, waitMs: number): Promise<string> {

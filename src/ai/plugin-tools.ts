@@ -43,6 +43,7 @@ import { ControlError, controlFor, type ControlType } from '../screen/controls.t
 import { formatValue } from '../screen/format.ts';
 import { CANVAS_CURSORS } from '../screen/canvas-api.ts';
 import { partNames, textFiles, typeOfPath, type ReadAs } from '../work/files.ts';
+import { fieldOf, within, type Line } from './shown.ts';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
 const rectText = (r: { x: number; y: number; w: number; h: number }) =>
@@ -81,16 +82,37 @@ function skinText(control: ControlKind, skin: Skin | undefined, from: string): s
 export function describePlugin(
   doc: PatchDocument,
   catalog: Catalog,
-  options: {
-    canvas?: string;
-    problems?: string[];
-    handEdits?: string[];
-    /** How the code parts on the plugin are doing (element id → report). */ parts?: Record<
-      string,
-      { state: string; error?: string }
-    >;
-  } = {},
+  options: PluginOptions = {},
 ): string {
+  return pluginLines(doc, catalog, options)
+    .map(l => l.text)
+    .join('\n');
+}
+interface PluginOptions {
+  /** One canvas's code. */
+  canvas?: string;
+  /** One decoration whole, its sources not cut. */
+  element?: string;
+  /** The look whole, its CSS not cut. */
+  look?: boolean;
+  problems?: string[];
+  handEdits?: string[];
+  /** How the code parts on the plugin are doing (element id → report). */ parts?: Record<
+    string,
+    { state: string; error?: string }
+  >;
+}
+
+/**
+ * describePlugin's lines, each with what of the work it shows whole: the look,
+ * the decorations and the controls' places, looks and values (src/ai/shown.ts).
+ * Not a canvas's code or a long SVG unless shown alone, nor the project files' text.
+ */
+export function pluginLines(
+  doc: PatchDocument,
+  catalog: Catalog,
+  options: PluginOptions = {},
+): Line[] {
   if (options.canvas) {
     const el = doc.ui.elements[options.canvas];
     if (!el || el.kind !== 'canvas')
@@ -102,56 +124,135 @@ export function describePlugin(
             .join(', ') || 'none'
         }.`,
       );
-    return `Canvas ${el.id}${el.name ? ` "${el.name}"` : ''}, ${rectText(el.rect)}, props ${JSON.stringify(el.props)}:\n${el.code}`;
+    return [
+      {
+        text: `Canvas ${el.id}${el.name ? ` "${el.name}"` : ''}, ${rectText(el.rect)}, props ${JSON.stringify(el.props)}:\n${el.code}`,
+        covers: key => within(key, `element:${el.id}`),
+      },
+    ];
   }
+  if (options.element) {
+    const id = options.element;
+    const el = doc.ui.elements[id];
+    if (el)
+      return [
+        {
+          text: `Decoration ${el.id}:\n${JSON.stringify(el, null, 1)}`,
+          covers: key => within(key, `element:${el.id}`),
+        },
+      ];
+    const n = isWidget(doc, catalog, id) ? doc.nodes[id]! : null;
+    if (!n)
+      throw new Error(
+        `No decoration or control "${id}". On the plugin: ${stackOrder(doc.ui, []).join(', ') || 'nothing'}.`,
+      );
+    const { label, panel, style, values, config } = n;
+    return [
+      {
+        text: `Control ${id} (${n.type}):\n${JSON.stringify({ label, panel: panel ?? null, style, values, config }, null, 1)}`,
+        covers: key =>
+          within(key, `node:${id}`) &&
+          (['', 'label', 'panel', 'style'].includes(fieldOf(key)) ||
+            /^(value|config):/.test(fieldOf(key))),
+      },
+    ];
+  }
+  if (options.look)
+    return [
+      {
+        text: `Look (base theme ${doc.panel.theme}):\n${JSON.stringify(doc.ui.look, null, 1)}`,
+        covers: key => key === 'ui/look',
+      },
+    ];
   const base = THEME_TOKENS[doc.panel.theme] ?? THEME_TOKENS.graphite;
   const look = doc.ui.look;
-  const lines: string[] = [];
-  lines.push(
+  const lines: Line[] = [];
+  const add = (text: string, covers?: Line['covers']) => lines.push({ text, covers });
+  add(
     `Plugin "${doc.name}": ${doc.panel.width}×${doc.panel.height} px (design pixels; it scales to the window). Base theme: ${doc.panel.theme}.`,
+    key => key === 'doc/name' || key === 'doc/size' || key === 'doc/theme',
   );
-  lines.push(
+  add(
     doc.ui.brief
       ? `Design brief (keep to it; change it with setBrief only when the direction changes):\n${doc.ui.brief}`
       : 'No design brief yet: before you design the screen, write one with {"op":"setBrief","brief":"…"} (the idea, palette, type and layout in 2–4 short lines).',
+    // An origin list or a reference picture that is not there is said by its line not being there.
+    key =>
+      key === 'ui/brief' ||
+      (key === 'ui/network' && !doc.ui.network?.length) ||
+      (key === 'ui/underlay' && !doc.ui.underlay),
   );
   if (doc.ui.network?.length)
-    lines.push(
+    add(
       `Origins the code parts need (the person allows each one; until then it is unreachable): ${doc.ui.network.map(n => `${n.origin} (${n.reason})`).join('; ')}.`,
+      key => key === 'ui/network',
     );
   if (options.handEdits?.length)
-    lines.push(
+    add(
       `Changed by the person's own hand (keep these unless the request is about them): ${options.handEdits.join('; ')}.`,
     );
   if (doc.ui.underlay)
-    lines.push(
+    add(
       `Reference picture laid under the editor: ${doc.ui.underlay.asset} (the person's guide for the layout; look at it with kit_view_picture).`,
+      key => key === 'ui/underlay',
     );
   const token = (t: TokenName) => `${t} ${look.tokens[t] ?? `${base[t]} (theme)`}`;
-  lines.push(`Look tokens: ${COLOR_TOKENS.map(token).join(', ')}.`);
-  lines.push(`Look fonts: ${FONT_TOKENS.map(token).join(', ')}.`);
-  lines.push(
+  add(`Look tokens: ${COLOR_TOKENS.map(token).join(', ')}.`);
+  add(`Look fonts: ${FONT_TOKENS.map(token).join(', ')}.`);
+  add(
     `Look background (bottom first): ${look.background?.length ? look.background.map(fillText).join(' | ') : `none (the bg token)`}.`,
   );
   const skins = CONTROL_KINDS.filter(k => look.skins[k]).map(
     k => `${k} ${skinText(k, look.skins[k], 'look')}`,
   );
-  lines.push(
-    `Look skins: ${skins.length ? skins.join('; ') : 'none (built-in defaults)'}.${look.css ? ` Look CSS: ${clip(look.css, 400)}` : ''}`,
+  add(
+    `Look skins: ${skins.length ? skins.join('; ') : 'none (built-in defaults)'}.${look.css ? ` Look CSS: ${clip(look.css, CSS_SHOWN)}` : ''}`,
+    // The look is read once all of it was shown, its CSS too.
+    (look.css ?? '').length <= CSS_SHOWN ? key => key === 'ui/look' : undefined,
   );
   const placed = Object.values(doc.nodes)
     .filter(n => n.panel && isWidget(doc, catalog, n.id))
     .map(n => n.id);
   const order = stackOrder(doc.ui, placed);
-  lines.push('', 'On the plugin, back to front:');
-  if (!order.length) lines.push(' (nothing yet)');
+  // The short facts come before the long list, so a cut leaves them whole; each line of the list is also read alone
+  // with "element".
+  const unplaced = new Set(
+    Object.values(doc.nodes)
+      .filter(n => !n.panel && isWidget(doc, catalog, n.id))
+      .map(n => `node:${n.id}/panel`),
+  );
+  add('');
+  add(
+    `On the plugin, back to front: ${order.join(', ') || 'nothing yet'}.`,
+    // The order, that a decoration not in it is gone, and that a control not in it is not placed.
+    key =>
+      key === 'ui/order' ||
+      unplaced.has(key) ||
+      (key.startsWith('element:') && !doc.ui.elements[key.slice(8).split('/')[0]!]),
+  );
+  const groups = Object.entries(doc.ui.groups);
+  if (groups.length)
+    add(
+      `Groups (move together): ${groups.map(([g, m]) => `${g} = [${m.join(', ')}]`).join('; ')}`,
+      key => key === 'ui/groups',
+    );
+  const assets = Object.values(assetsOf(doc.files));
+  add(
+    `Assets in this patch: ${assets.length ? assets.map(a => `${a.id} (${assetKind(a)}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''})`).join('; ') : 'none'}. Bundled pictures can be used by id (kit_ui_reference "pictures").`,
+    // Every asset, and that one not listed is not there; groups that are not there, likewise.
+    key => key.startsWith('file:') || (key === 'ui/groups' && !groups.length),
+  );
+  add('');
+  add('Each, back to front (one alone: kit_get_plugin {"element":"<id>"}):');
+  if (!order.length) add(' (nothing yet)');
   for (const id of order) {
     const el = doc.ui.elements[id];
     if (el)
-      lines.push(
+      add(
         ` ${elementLine(el)}${el.kind === 'code' && options.parts?.[id] ? ` — ${options.parts[id]!.state}${options.parts[id]!.error ? `: ${clip(options.parts[id]!.error!, 300)}` : ''}` : ''}`,
+        elementShown(el),
       );
-    else lines.push(` ${widgetLine(doc, catalog, id)}`);
+    else add(` ${widgetLine(doc, catalog, id)}`, widgetShown(doc, id));
   }
   const off = Object.values(doc.nodes).filter(
     n =>
@@ -160,44 +261,60 @@ export function describePlugin(
       !['ui.keyboard', 'ui.scope', 'ui.meter'].includes(n.type),
   );
   if (off.length)
-    lines.push(
-      '',
-      `Controls in the patch but not on the plugin (put one on with setPanel; a canvas can move them with f.set): ${off.map(n => widgetLine(doc, catalog, n.id)).join(' · ')}`,
+    add(
+      `\nControls in the patch but not on the plugin (put one on with setPanel; a canvas can move them with f.set): ${off.map(n => widgetLine(doc, catalog, n.id)).join(' · ')}`,
+      key => off.some(n => widgetShown(doc, n.id)(key)),
     );
-  const groups = Object.entries(doc.ui.groups);
-  if (groups.length)
-    lines.push(
-      '',
-      `Groups (move together): ${groups.map(([g, m]) => `${g} = [${m.join(', ')}]`).join('; ')}`,
-    );
-  const assets = Object.values(assetsOf(doc.files));
-  lines.push(
-    '',
-    `Assets in this patch: ${assets.length ? assets.map(a => `${a.id} (${assetKind(a)}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''})`).join('; ') : 'none'}. Bundled pictures can be used by id (kit_ui_reference "pictures").`,
-  );
   const parts = partNames(doc.files);
   const sources = Object.keys(textFiles(doc.files));
-  lines.push(
-    '',
+  add('');
+  add(
     sources.length
       ? `Screen project (in the pod; kit_bash, kit_read_file, kit_write_file): ${sources.length} files; code parts it offers: ${parts.length ? parts.map(p => `${p} (src/parts/${p}.ts)`).join(', ') : 'none yet'}.`
       : "No screen project yet: your first kit_bash or kit_write_file starts one from den-kit's template (Vite + TypeScript; its AGENTS.md explains code parts).",
   );
-  if (options.problems)
-    lines.push(
-      '',
+  if (options.problems) {
+    add('');
+    add(
       options.problems.length
         ? `Problems found by the checks:\n${options.problems.map(p => ` - ${p}`).join('\n')}`
         : 'The checks found no problems.',
     );
-  return lines.join('\n');
+  }
+  return lines;
+}
+
+/** How much of the look's CSS kit_get_plugin shows ("look" shows all of it). */
+export const CSS_SHOWN = 400;
+/** How much of a canvas's code or an SVG the list on the plugin shows. */
+const SOURCE_SHOWN = 160;
+
+/** What elementLine shows of a decoration: all of it, except a canvas's code and an SVG too long to show. */
+const elementShown = (el: UiElement) => (key: string) =>
+  within(key, `element:${el.id}`) &&
+  !(el.kind === 'canvas' && within(key, `element:${el.id}/code`)) &&
+  !(el.kind === 'svg' && el.svg.length > SOURCE_SHOWN && within(key, `element:${el.id}/svg`));
+
+/** What widgetLine shows of a control: that it is there, its label, place, look and value (with the range of a knob or slider). */
+function widgetShown(doc: PatchDocument, id: string) {
+  const type = doc.nodes[id]?.type;
+  const values =
+    type === 'ui.xy'
+      ? ['value:x', 'value:y']
+      : type === 'ui.knob' || type === 'ui.slider'
+        ? ['value:value', 'config:min', 'config:max', 'config:unit', 'config:scale']
+        : type === 'ui.toggle' || type === 'ui.button'
+          ? ['value:value']
+          : [];
+  const shownFields = new Set(['', 'label', 'panel', 'style', ...values]);
+  return (key: string) => within(key, `node:${id}`) && shownFields.has(fieldOf(key));
 }
 
 function elementLine(el: UiElement): string {
   const shown: Record<string, unknown> = { ...el };
   if (el.kind === 'canvas')
-    shown.code = `${clip(el.code.replace(/\s+/g, ' '), 160)} — whole code: kit_get_plugin {"canvas":"${el.id}"}${/\bpointer\s*\(/.test(el.code) ? '; it takes the mouse' : ''}`;
-  if (el.kind === 'svg') shown.svg = clip(el.svg, 160);
+    shown.code = `${clip(el.code.replace(/\s+/g, ' '), SOURCE_SHOWN)} — whole code: kit_get_plugin {"canvas":"${el.id}"}${/\bpointer\s*\(/.test(el.code) ? '; it takes the mouse' : ''}`;
+  if (el.kind === 'svg') shown.svg = clip(el.svg, SOURCE_SHOWN);
   return JSON.stringify(shown);
 }
 
