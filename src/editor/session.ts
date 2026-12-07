@@ -40,6 +40,7 @@ import {
   libraryAssets,
   mergeLibrary,
   parseLibrary,
+  placedUnchanged,
   removeFromLibrary,
   saveToLibrary,
   serializeLibrary,
@@ -471,12 +472,7 @@ export class KitSession {
     const entry = this.myParts.value.parts[id];
     if (!entry) return { ok: false, message: `There is no “${id}” in My parts.` };
     const last = latest(entry);
-    const here = Object.values(this.doc.value.parts).find(
-      p =>
-        p.from?.id === id &&
-        p.from.version === last.version &&
-        bundleHash(extractBundle(this.doc.value, p.id)) === bundleHash(last.bundle),
-    );
+    const here = placedUnchanged(this.doc.value, entry);
     const intents: Intent[] = here
       ? [
           {
