@@ -738,6 +738,74 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('a name the work changes while it is typed is not saved over it; Esc leaves a description as it was; a number typed for a module is kept for it', async () => {
+    const { page, errors } = await fresh();
+    const label = page.locator('[data-testid=inspector] .row:has(label:text-is("Label")) input');
+    const labelOf = (id: string) =>
+      page.evaluate(id => (window as any).__kit.doc.value.nodes[id].label ?? null, id);
+    const select = (id: string) => page.locator(`.vue-flow__node[data-id="${id}"] header`).click();
+    const typeIn = async (field: typeof label, text: string) => {
+      await field.click();
+      await page.keyboard.press('ControlOrMeta+KeyA');
+      await page.keyboard.type(text);
+    };
+    const pane = page.locator('[data-testid=patch-view]');
+    const empty = { x: 500, y: 600 };
+    const named = (name: string) =>
+      page.evaluate(
+        name =>
+          (window as any).__kit.commit([{ op: 'setLabel', node: 'filter1', label: name }], {
+            author: { kind: 'ai-llm', take: 't1' },
+          }).ok,
+        name,
+      );
+    // The AI names the module while the person types a name: the field shows the AI's, and leaving it saves nothing over it.
+    for (const [leave, name] of [
+      ['Enter', 'AI one'],
+      ['Tab', 'AI two'],
+      ['a press on the patch', 'AI three'],
+    ] as const) {
+      await select('filter1');
+      await typeIn(label, 'Mine');
+      assert.equal(await named(name), true);
+      assert.equal(await label.inputValue(), name);
+      if (leave === 'a press on the patch') await pane.click({ position: empty });
+      else await page.keyboard.press(leave);
+      assert.equal(await labelOf('filter1'), name, leave);
+    }
+    // What is typed after that is saved as usual.
+    await select('filter1');
+    await typeIn(label, 'Mine');
+    assert.equal(await named('AI four'), true);
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    await page.keyboard.press('Enter');
+    assert.equal(await labelOf('filter1'), 'AI four!');
+    // A number typed in a setting's field and left by a press on the empty patch is saved for its module.
+    await select('voice1');
+    const held = page.locator('[data-testid=inspector] [data-config=heldCapacity]');
+    await typeIn(held, '24');
+    await pane.click({ position: empty });
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    assert.equal(await kit(page, k => k.doc.value.nodes.voice1.config.heldCapacity), 24);
+    // A part's description: Esc leaves it as it was.
+    await select('filter1');
+    await page.keyboard.press('ControlOrMeta+KeyG');
+    await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
+    const part: string = await kit(page, k => k.doc.value.nodes[k.selection.value[0]].part);
+    const describing = page.locator('[data-testid=part-doc]');
+    await typeIn(describing, 'A draft');
+    await page.keyboard.press('Escape');
+    assert.equal(await describing.inputValue(), '');
+    await pane.click({ position: empty });
+    assert.equal(
+      await page.evaluate(id => (window as any).__kit.doc.value.parts[id].doc ?? null, part),
+      null,
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it("the inspector shows each input's value with its unit once, and its → Plugin button inside the panel", async () => {
     const { page } = await fresh();
     await kit(page, k => k.select(['fenv1']));

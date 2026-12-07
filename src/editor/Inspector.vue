@@ -47,9 +47,11 @@ watch(
   { immediate: true },
 );
 /**
- * Text typed in a name field, kept with the module or part it was typed for: a press on the
+ * Text typed in a field, kept with the module or part it was typed for: a press on the
  * empty patch empties the selection before the field's change arrives, and the change saves it
- * there. Esc drops it, and the field shows what the work has again.
+ * there. Esc drops it, and the field shows what the work has again. So does a change of the
+ * work to what the field shows (the AI's, an undo), which never leaves text the person no
+ * longer sees to be saved over it.
  */
 function typed() {
   let draft: { for: string; text: string } | null = null;
@@ -62,9 +64,23 @@ function typed() {
       draft = null;
       return d;
     },
+    drop(id: string) {
+      if (draft?.for === id) draft = null;
+    },
   };
 }
+/** Drops what was typed for a module or part when the work changes what its field shows (`shows`: its id and the text). */
+function dropWhenChanged(
+  field: ReturnType<typeof typed>,
+  shows: () => readonly [id: string | undefined, text: string | undefined],
+) {
+  watch(shows, ([id, text], [was, wasText]) => {
+    // Another module or part in the field is not a change of the work: the text stays for the one it was typed for.
+    if (id !== undefined && id === was && text !== wasText) field.drop(id);
+  });
+}
 const typedLabel = typed();
+dropWhenChanged(typedLabel, () => [node.value?.id, node.value?.label]);
 function saveLabel() {
   const d = typedLabel.take();
   const n = d && session.doc.value.nodes[d.for];
@@ -96,10 +112,20 @@ function commit(...args: Parameters<typeof session.commit>) {
   if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
   return r;
 }
-function setConfig(c: ConfigDef, raw: string | boolean) {
+function setConfig(c: ConfigDef, raw: string | boolean, id = node.value!.id) {
   const value: ConfigValue =
     c.kind === 'number' ? Number(raw) : c.kind === 'boolean' ? Boolean(raw) : String(raw);
-  commit([{ op: 'setConfig', node: node.value!.id, key: c.id, value }]);
+  commit([{ op: 'setConfig', node: id, key: c.id, value }]);
+}
+/** A number typed in a setting's field, saved for the module it was typed for (as a name is). */
+const typedConfig = typed();
+dropWhenChanged(typedConfig, () => [
+  node.value?.id,
+  node.value && JSON.stringify(node.value.config),
+]);
+function saveConfig(c: ConfigDef) {
+  const d = typedConfig.take();
+  if (d && session.doc.value.nodes[d.for]) setConfig(c, d.text, d.for);
 }
 function expose(port: string) {
   let made;
@@ -169,6 +195,8 @@ const soloPath = computed(() =>
 const alone = computed(() => JSON.stringify(session.solo.value) === JSON.stringify(soloPath.value));
 const typedName = typed(),
   typedDoc = typed();
+dropWhenChanged(typedName, () => [shown.value?.id, shown.value?.name]);
+dropWhenChanged(typedDoc, () => [shown.value?.id, shown.value?.doc]);
 function rename() {
   const d = typedName.take();
   const p = d && session.doc.value.parts[d.for];
@@ -188,6 +216,10 @@ function describe() {
     commit([{ op: 'updatePart', part: p.id, doc: d.text || null }], {
       label: 'Describe part',
     });
+}
+function cancelDescribe() {
+  typedDoc.take();
+  partDoc.value = shown.value?.doc ?? '';
 }
 function unpack() {
   const r = commit([{ op: 'unpackPart', node: node.value!.id }], { label: 'Unpack a part' });
@@ -334,6 +366,7 @@ function updateMine() {
         data-testid="part-doc"
         @input="typedDoc.input(shown.id, $event)"
         @change="describe"
+        @keydown.escape="cancelDescribe"
       />
       <div class="muted small-text">
         {{ insideCount }} module{{ insideCount === 1 ? '' : 's' }} inside · used
@@ -584,7 +617,8 @@ function updateMine() {
             :max="c.max"
             :step="c.integer ? 1 : 'any'"
             :data-config="c.id"
-            @change="setConfig(c, ($event.target as HTMLInputElement).value)"
+            @input="typedConfig.input(node.id, $event)"
+            @change="saveConfig(c)"
           />
         </div>
       </div>
