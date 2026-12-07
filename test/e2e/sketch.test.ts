@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
-const kit = (page: Page, fn: (k: any) => unknown, arg?: unknown): Promise<any> =>
+const kit = (page: Page, fn: (k: any, arg: any) => unknown, arg?: unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit, ${JSON.stringify(arg ?? null)})`);
 /** Send what is in the prompt and wait for the LLM request to end. */
 async function send(page: Page, text: string, llm = false) {
