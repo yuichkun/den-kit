@@ -535,6 +535,27 @@ describe('the player page', () => {
     await player.close();
   });
 
+  it('plays the computer keys in the octave den-kit plays them in, and stops all sound on ⌘. as den-kit does', async () => {
+    const player = await playing();
+    const held = () => player.evaluate(() => (window as any).__player.engine.heldNotes);
+    // A is C3, as in den-kit; Z and X move an octave.
+    await player.keyboard.down('a');
+    assert.deepEqual(await held(), [48]);
+    await player.keyboard.up('a');
+    await player.keyboard.press('z');
+    await player.keyboard.down('a');
+    assert.deepEqual(await held(), [36]);
+    await player.keyboard.up('a');
+    await player.keyboard.press('x');
+    // A held note stops on ⌘. (Ctrl+. here).
+    await player.keyboard.down('s');
+    assert.deepEqual(await held(), [50]);
+    await player.keyboard.press('ControlOrMeta+Period');
+    assert.deepEqual(await held(), []);
+    await player.keyboard.up('s');
+    await player.close();
+  });
+
   it('offers Click to play again after the audio device closes', async () => {
     const player = await playing();
     // The device goes away under the sound: the player did not close it.
@@ -565,27 +586,6 @@ describe('the player page', () => {
       'This build cannot be played: the server did not send processor.wasm. Put the whole build folder on the server, then reload this page.',
     );
     assert.equal(await player.locator('[data-testid=player-start]').count(), 0);
-    await player.close();
-  });
-
-  it('plays the computer keys in the octave den-kit plays them in, and stops all sound on ⌘. as den-kit does', async () => {
-    const player = await playing();
-    const held = () => player.evaluate(() => (window as any).__player.engine.heldNotes);
-    // A is C3, as in den-kit; Z and X move an octave.
-    await player.keyboard.down('a');
-    assert.deepEqual(await held(), [48]);
-    await player.keyboard.up('a');
-    await player.keyboard.press('z');
-    await player.keyboard.down('a');
-    assert.deepEqual(await held(), [36]);
-    await player.keyboard.up('a');
-    await player.keyboard.press('x');
-    // A held note stops on ⌘. (Ctrl+. here).
-    await player.keyboard.down('s');
-    assert.deepEqual(await held(), [50]);
-    await player.keyboard.press('ControlOrMeta+Period');
-    assert.deepEqual(await held(), []);
-    await player.keyboard.up('s');
     await player.close();
   });
 });
