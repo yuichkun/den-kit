@@ -28,6 +28,8 @@ const props = defineProps<{
   /** Nothing was saved yet: open on the start screen. */ firstRun?: boolean;
 }>();
 const session = props.session;
+/** Names a shortcut with the host's names of the keys (src/host/keys.ts). */
+const keyName = (shortcut: string) => session.keys.name(shortcut);
 provide(SESSION, session);
 // Code parts on any plugin drawn in the editor come from the work's pod (through the host's sandbox when it has one).
 provide(POD, session.codeParts?.source ?? session.pod);
@@ -458,7 +460,7 @@ async function importPatch(e: Event) {
         </button>
         <div v-if="menu" class="menu" data-testid="patch-menu-list">
           <button data-testid="menu-new" @click="openNew">
-            New… <span class="kbd-hint">⌥⌘N</span>
+            New… <span class="kbd-hint">{{ keyName('mod+alt+N') }}</span>
           </button>
           <hr />
           <button data-testid="menu-import" @click="fileInput?.click()">
@@ -479,7 +481,7 @@ async function importPatch(e: Event) {
         <button
           :class="{ active: view === 'patch' }"
           data-testid="view-patch"
-          title="Patch (⌥⌘E switches)"
+          :title="`Patch (${keyName('mod+alt+E')} switches)`"
           @click="view = 'patch'"
         >
           Patch
@@ -487,7 +489,7 @@ async function importPatch(e: Event) {
         <button
           :class="{ active: view === 'plugin' }"
           data-testid="view-plugin"
-          title="Plugin (⌥⌘E switches)"
+          :title="`Plugin (${keyName('mod+alt+E')} switches)`"
           @click="view = 'plugin'"
         >
           Plugin
@@ -518,7 +520,7 @@ async function importPatch(e: Event) {
       </button>
       <button
         data-testid="desktop-settings-open"
-        :title="lifecycle ? 'Settings (⌘,)' : 'Settings'"
+        :title="lifecycle ? `Settings (${keyName('mod+,')})` : 'Settings'"
         @click="settingsOpen = true"
       >
         Settings
@@ -538,10 +540,10 @@ async function importPatch(e: Event) {
         v-if="!aiShown && session.requests"
         class="ai-toggle"
         data-testid="ai-open"
-        title="Show the AI panel (⌘J)"
+        :title="`Show the AI panel (${keyName('mod+J')})`"
         @click="aiShown = true"
       >
-        ✦ AI <span class="kbd-hint">⌘J</span>
+        ✦ AI <span class="kbd-hint">{{ keyName('mod+J') }}</span>
       </button>
     </div>
     <div class="body">
