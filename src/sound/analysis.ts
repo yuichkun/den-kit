@@ -316,7 +316,14 @@ async function deflate(data: Uint8Array): Promise<Uint8Array> {
   const stream = new Blob([data as BlobPart])
     .stream()
     .pipeThrough(new CompressionStream('deflate'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  // Read with the stream's own reader: the compile worker that runs this keeps no Response (src/work/lockdown.ts).
+  const chunks: Uint8Array[] = [];
+  for (const reader = stream.getReader(); ;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+  }
+  return new Uint8Array(await new Blob(chunks as BlobPart[]).arrayBuffer());
 }
 
 /** `raw` is filtered scanlines (one filter byte per row), 8-bit RGB. */

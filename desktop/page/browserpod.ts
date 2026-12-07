@@ -241,7 +241,7 @@ export function isolationProblem(f: PageFacts): { reason: string; fix: string } 
     };
   return {
     reason: 'the server sends the isolation headers, but this tab was not isolated',
-    fix: `Open ${origin}/ in an incognito window (⇧⌘N). If it works there, a browser extension changes den-kit's headers: turn it off for 127.0.0.1.`,
+    fix: `Open ${origin}/ in an incognito window. If it works there, a browser extension changes den-kit's headers: turn it off for 127.0.0.1.`,
   };
 }
 async function pageFacts(): Promise<PageFacts> {

@@ -35,7 +35,7 @@ import InsertMenu from './plugin/InsertMenu.vue';
 import { starterPart, withTemplate } from '../workspace/template.ts';
 import { partPath, typeOfPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
 import { claimEnter, codeEditorOpen, composing, startScreenOpen } from './keys.ts';
 import { controlWriter } from './play.ts';
@@ -51,6 +51,7 @@ const emit = defineEmits<{
 }>();
 defineExpose({ action });
 const session = useSession();
+const keyName = useKeys();
 /** What the AIs of a request with members just changed (outlined in their colour). */
 const touches = useTouches(session);
 const touchBoxes = computed(() =>
@@ -559,6 +560,10 @@ function onKey(e: KeyboardEvent) {
   } else if (e.key === 'Escape') {
     if (checks.value) checks.value = null;
     else session.select([]);
+  } else if (e.altKey && e.ctrlKey && !e.metaKey && (e.code === 'KeyH' || e.code === 'KeyV')) {
+    // Before the mod keys: where Ctrl is the mod key, ⌃⌥V would paste.
+    e.preventDefault();
+    action(e.code === 'KeyH' ? 'distribute-h' : 'distribute-v');
   } else if (mod && e.code === 'KeyC') copySelection(session);
   else if (mod && e.code === 'KeyV') {
     e.preventDefault();
@@ -578,9 +583,6 @@ function onKey(e: KeyboardEvent) {
   } else if (mod && bracket) {
     e.preventDefault();
     action(bracket === ']' ? (e.altKey ? 'front' : 'forward') : e.altKey ? 'back' : 'backward');
-  } else if (e.altKey && e.ctrlKey && !e.metaKey && (e.code === 'KeyH' || e.code === 'KeyV')) {
-    e.preventDefault();
-    action(e.code === 'KeyH' ? 'distribute-h' : 'distribute-v');
   } else if (e.altKey && !mod && ALIGN_KEYS[e.code]) {
     e.preventDefault();
     action(`align-${ALIGN_KEYS[e.code]}`);
@@ -633,7 +635,7 @@ async function layUnder() {
   emit('update:edit', true);
   session.toast(
     'info',
-    'The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ⌘Z takes it back, marks and all).',
+    `The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ${keyName('mod+Z')} takes it back, marks and all).`,
   );
 }
 /** What the person sees of the plugin: its scale on screen. */
@@ -676,7 +678,7 @@ const selectionBox = computed(() => {
         <button
           :class="{ active: !edit }"
           data-testid="plugin-play"
-          title="Play (⌘E switches)"
+          :title="`Play (${keyName('mod+E')} switches)`"
           @click="emit('update:edit', false)"
         >
           Play
@@ -684,7 +686,7 @@ const selectionBox = computed(() => {
         <button
           :class="{ active: edit }"
           data-testid="plugin-edit"
-          title="Edit the plugin (⌘E switches)"
+          :title="`Edit the plugin (${keyName('mod+E')} switches)`"
           @click="emit('update:edit', true)"
         >
           Edit
@@ -709,23 +711,23 @@ const selectionBox = computed(() => {
         v-if="edit"
         class="small"
         data-testid="plugin-add"
-        title="Add text, shapes, pictures, lamps, canvases or controls (Shift+Space)"
+        :title="`Add text, shapes, pictures, lamps, canvases or controls (${keyName('shift+Space')})`"
         @click="openMenu({ x: W / 2, y: H / 2 })"
       >
-        + Add <kbd>⇧Space</kbd>
+        + Add <kbd>{{ keyName('shift+Space') }}</kbd>
       </button>
       <button
         v-if="edit"
         class="small"
         data-testid="plugin-check"
-        title="Look the plugin over: overlaps, things cut by the edge, text that does not fit or is hard to read, unlabelled or unwired controls (⌥⌘K)"
+        :title="`Look the plugin over: overlaps, things cut by the edge, text that does not fit or is hard to read, unlabelled or unwired controls (${keyName('mod+alt+K')})`"
         @click="runCheck"
       >
-        ✓ Check <kbd>⌥⌘K</kbd>
+        ✓ Check <kbd>{{ keyName('mod+alt+K') }}</kbd>
       </button>
       <span class="muted hint">{{
         edit
-          ? 'drag · handles resize · ⌥A/D/W/S align · ⌘G group · ⌘]/[ stack · Tab next · Enter text'
+          ? `drag · handles resize · ${keyName('alt+A')}/D/W/S align · ${keyName('mod+G')} group · ${keyName('mod+]')}/[ stack · Tab next · Enter text`
           : `${W} × ${H} · scales to the window`
       }}</span>
       <span style="flex: 1" />
@@ -743,10 +745,10 @@ const selectionBox = computed(() => {
       <button
         class="small"
         data-testid="plugin-fullscreen"
-        title="Full screen (⇧⌘F); Esc leaves"
+        :title="`Full screen (${keyName('mod+shift+F')}); Esc leaves`"
         @click="emit('fullscreen')"
       >
-        ⛶ Full screen <kbd>⇧⌘F</kbd>
+        ⛶ Full screen <kbd>{{ keyName('mod+shift+F') }}</kbd>
       </button>
     </div>
     <div
@@ -804,8 +806,9 @@ const selectionBox = computed(() => {
         <template #empty>
           <div class="empty" data-testid="plugin-empty">
             <p>
-              Nothing on the plugin yet. Press <kbd>⌘E</kbd> to edit, then <kbd>⇧Space</kbd> to add
-              text, shapes, pictures or controls — or in the patch, press “→ Plugin” next to a knob.
+              Nothing on the plugin yet. Press <kbd>{{ keyName('mod+E') }}</kbd> to edit, then
+              <kbd>{{ keyName('shift+Space') }}</kbd> to add text, shapes, pictures or controls — or
+              in the patch, press “→ Plugin” next to a knob.
             </p>
           </div>
         </template>

@@ -37,6 +37,8 @@ export interface ParamInfo {
   max: number;
   default: number;
   gate: boolean;
+  /** Takes a new value at once (see LoadInfo in audio-engine.ts): a gate, or a pitch set in steps. */
+  stepped: boolean;
 }
 export interface Generated {
   /** Empty when there is nothing to compile or errors block compilation. */
@@ -208,11 +210,14 @@ export function generate(
     const name = flat.shared[n.id]?.[port.id] ?? `${n.id}_${port.id}`;
     if (!params.some(p => p.name === name)) {
       const gate = port.type === 'gate';
+      // A knob or slider on the panel takes its unit from its config.
+      const unit = port.unit ?? (def(n.id).kind === 'widget' ? n.config.unit : undefined);
       const info: ParamInfo = {
         name,
         node: n.id,
         port: port.id,
         gate,
+        stepped: gate || unit === 'note' || unit === 'st',
         min: gate ? 0 : (port.min ?? -1e6),
         max: gate ? 1 : (port.max ?? 1e6),
         default: Number(defaultValue(port)),
@@ -1049,6 +1054,11 @@ export function currentValues(
     values[p.name] = value === undefined ? p.default : Number(value);
   }
   return values;
+}
+
+/** The AudioParams of `generated` that take a new value at once instead of gliding to it. */
+export function steppedParams(generated: Pick<Generated, 'params'>): string[] {
+  return generated.params.filter(p => p.stepped).map(p => p.name);
 }
 
 /**
