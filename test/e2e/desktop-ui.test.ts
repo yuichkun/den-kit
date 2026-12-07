@@ -382,6 +382,15 @@ describe('desktop interface', () => {
         'useAIKey',
         'signOut',
       ]);
+      // Enter in the field uses the key, as the button does.
+      await page.fill('[data-testid=desktop-key]', key);
+      await page.press('[data-testid=desktop-key]', 'Enter');
+      await page.locator('[data-testid=desktop-key-status]').waitFor();
+      assert.deepEqual(await page.evaluate(() => (window as any).__desktopTest.calls), [
+        'useAIKey',
+        'signOut',
+        'useAIKey',
+      ]);
       assert.deepEqual(errors, []);
     } finally {
       await page.close();

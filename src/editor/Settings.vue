@@ -21,7 +21,7 @@ import {
   type SettingsInfo,
 } from './settings-presentation.ts';
 import { THEMES, savedTheme, useTheme } from './theme.ts';
-import { holdKeys } from './keys.ts';
+import { composing, holdKeys } from './keys.ts';
 
 const props = defineProps<{
   settings: AISettingsControl | null;
@@ -54,6 +54,7 @@ const api = {
   installUpdate: () => props.lifecycle?.installUpdate() ?? Promise.resolve(),
 };
 const dialog = ref<HTMLElement | null>(null);
+const keyField = ref<HTMLInputElement | null>(null);
 const previousFocus = document.activeElement as HTMLElement | null;
 const info = ref<SettingsInfo | null>(null);
 const model = ref('');
@@ -159,6 +160,16 @@ function changeModel() {
 }
 // The dialog holds every key while open (holdKeys), so the editor and first-launch gallery behind it hear none.
 function keys(e: KeyboardEvent) {
+  // Enter in the API key's field does what its button does: the field hears no key of its own.
+  if (
+    e.key === 'Enter' &&
+    !composing(e) &&
+    document.activeElement === keyField.value &&
+    key.value.trim()
+  ) {
+    e.preventDefault();
+    void useKey();
+  }
   if (e.key === 'Escape') {
     e.preventDefault();
     emit('close');
@@ -297,6 +308,7 @@ onBeforeUnmount(() => {
             <template v-if="keyControls.enter">
               <label
                 >API key<input
+                  ref="keyField"
                   v-model="key"
                   type="password"
                   autocomplete="off"
@@ -304,7 +316,6 @@ onBeforeUnmount(() => {
                   placeholder="sk-…"
                   data-testid="desktop-key"
                   :disabled="busy || info.account.aiBusy"
-                  @keydown.enter="useKey"
               /></label>
               <div class="actions">
                 <button
