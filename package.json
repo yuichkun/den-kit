@@ -34,7 +34,7 @@
     "release:version": "node scripts/release-version.ts"
   },
   "dependencies": {
-    "@denaudio/den": "0.2.0",
+    "@denaudio/den": "0.2.1",
     "@fontsource/baloo-2": "5.3.0",
     "@fontsource/bebas-neue": "5.3.0",
     "@fontsource/caveat": "5.3.0",
