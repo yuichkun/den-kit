@@ -322,7 +322,7 @@ export const kitIO: NodeDef[] = [
         min: 1,
         max: 16,
         integer: true,
-        doc: 'Voices (mono must be 1).',
+        doc: 'Voices in poly; mono always plays one.',
       },
       {
         id: 'heldCapacity',
