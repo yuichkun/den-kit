@@ -523,6 +523,99 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it('a canvas keeps its picture and its setup when it moves or the work changes elsewhere, also in its code editor', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    // It paints once and never clears, counts its setups and keeps a drag in f.state; it tells
+    // the test what it sees through its error line, the one way out of its worker.
+    const code = `let setups = 0;
+export default {
+  setup(ctx, f) { setups++; f.state.drag = false; },
+  draw(ctx, f) {
+    f.state.n = (f.state.n || 0) + 1;
+    if (f.state.n === 1) { ctx.fillStyle = '#f00'; ctx.fillRect(0, 0, 10, 10); }
+    postMessage({ type: 'error', message: JSON.stringify({ setups, red: ctx.getImageData(2, 2, 1, 1).data[0] }) });
+  },
+  pointer(e, f) {
+    if (e.type === 'down') { f.state.drag = true; f.setNorm('kq', e.x / f.w); }
+    else if (e.type === 'move' && f.state.drag) f.setNorm('kq', e.x / f.w);
+    else if (e.type === 'up') f.state.drag = false;
+  },
+};`;
+    await page.evaluate(
+      code =>
+        (window as any).__kit.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'kq',
+              type: 'ui.knob',
+              label: 'Q',
+              pos: { x: -300, y: 0 },
+              config: { min: 0, max: 10, scale: 'linear', unit: '' },
+              values: { value: 0 },
+            },
+          },
+          {
+            op: 'addElement',
+            element: { kind: 'canvas', code, rect: { x: 40, y: 40, w: 300, h: 60 } },
+          },
+        ]),
+      code,
+    );
+    await pluginEdit(page);
+    const main = '[data-testid=plugin-view] [data-element=canvas1] .canvas-box';
+    const seen = async (box: string) => {
+      await page.evaluate(
+        () =>
+          new Promise(r => {
+            let n = 0;
+            const next = () => (++n >= 10 ? r(null) : requestAnimationFrame(next));
+            requestAnimationFrame(next);
+          }),
+      );
+      return page.evaluate(
+        box => JSON.parse(document.querySelector(box)?.getAttribute('data-canvas-error') ?? 'null'),
+        box,
+      );
+    };
+    await page.waitForSelector(`${main}[data-canvas-error]`);
+    assert.deepEqual(await seen(main), { setups: 1, red: 255 });
+    // Moved: the same picture, no new setup.
+    await kit(page, k =>
+      k.commit([
+        { op: 'updateElement', id: 'canvas1', set: { rect: { x: 60, y: 40, w: 300, h: 60 } } },
+      ]),
+    );
+    assert.deepEqual(await seen(main), { setups: 1, red: 255 });
+    // The same canvas without its report: in the code editor's preview, a drag kept in f.state
+    // follows the mouse to its end, while every step changes the work.
+    await page.evaluate(
+      code => (window as any).__kit.commit([{ op: 'updateElement', id: 'canvas1', set: { code } }]),
+      code.replace(/\n\s*postMessage\(.*\);/, ''),
+    );
+    await page.waitForSelector(`${main}:not([data-canvas-error])`);
+    await kit(page, k => k.select(['canvas1']));
+    await page.keyboard.press('Enter');
+    const preview =
+      '[data-testid=canvas-editor] [data-element=canvas1] .canvas-box[data-interactive]';
+    await page.waitForSelector(preview);
+    const b = (await page.locator(preview).boundingBox())!;
+    await page.mouse.move(b.x + b.width * 0.2, b.y + b.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 12; i++) {
+      await page.mouse.move(b.x + b.width * (0.2 + 0.05 * i), b.y + b.height / 2);
+      await page.evaluate(
+        () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))),
+      );
+    }
+    await page.mouse.up();
+    const kq: number = await kit(page, k => k.doc.value.nodes.kq.values.value);
+    assert.ok(Math.abs(kq - 8) < 0.2, `the drag ended at ${kq}, not 8`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it("a canvas's code editor has the keys while open: after Apply they edit the code, and the plugin behind never takes them", async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
