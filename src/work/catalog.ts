@@ -99,7 +99,8 @@ export interface ConfigDef {
   /** Asset configs: the kind of file they take. */
   accepts?: 'audio';
   options?: readonly string[];
-  default: ConfigValue;
+  /** Left out, the config is optional: a node may have no value for it, and its doc says what the node does then. */
+  default?: ConfigValue;
   min?: number;
   max?: number;
   integer?: boolean;
@@ -220,15 +221,15 @@ export class Catalog {
   output(node: PatchNode, port: PortId): PortDef | undefined {
     return this.outputs(node).find(p => p.id === port);
   }
-  /** Effective config: defaults filled in, unknown keys dropped. */
+  /** Effective config: defaults filled in, unknown keys and unset optional ones dropped. */
   config(node: PatchNode): Record<string, ConfigValue> {
     const def = this.find(node.type);
     if (!def) return { ...node.config };
     return Object.fromEntries(
-      def.config.map(c => [
-        c.id,
-        Object.hasOwn(node.config, c.id) ? node.config[c.id]! : c.default,
-      ]),
+      def.config.flatMap(c => {
+        const value = Object.hasOwn(node.config, c.id) ? node.config[c.id] : c.default;
+        return value === undefined ? [] : [[c.id, value]];
+      }),
     );
   }
 }
