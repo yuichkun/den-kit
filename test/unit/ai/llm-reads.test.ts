@@ -274,6 +274,31 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it('a control the person took off the plugin counts as read once kit_get_plugin lists what is on it', async () => {
+    const { session, t, o, call, doc } = request();
+    const place = { x: 20, y: 200, w: 200, h: 60 };
+    expect(
+      session.commit([
+        { op: 'addNode', node: { id: 'meter1', type: 'ui.meter' } },
+        { op: 'setPanel', node: 'meter1', panel: place },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    await call('kit_get_plugin');
+    expect(session.commit([{ op: 'setPanel', node: 'meter1', panel: null }]).ok).toBe(true);
+    const back = () =>
+      call('kit_apply_ops', { ops: [{ op: 'setPanel', node: 'meter1', panel: place }] });
+    await call('kit_get_patch');
+    const refused = await back();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('Read it again with kit_get_plugin (module meter1 (panel))');
+    expect(doc().nodes.meter1!.panel).toBeUndefined();
+    await call('kit_get_plugin');
+    const r = await back();
+    expect(r.success, r.text).toBe(true);
+    expect(doc().nodes.meter1!.panel).toBeDefined();
+    t.done(o.id);
+  });
+
   it('a refusal over things two tools show names both', async () => {
     const { session, t, o, call } = request();
     expect(

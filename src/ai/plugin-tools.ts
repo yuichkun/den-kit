@@ -188,12 +188,18 @@ export function pluginLines(
       );
     else add(` ${widgetLine(doc, catalog, id)}`, widgetShown(doc, id));
   }
-  // The whole list: its order, and that a decoration not in it is gone.
+  // The whole list: its order, that a decoration not in it is gone, and that a control not in it is not placed.
+  const unplaced = new Set(
+    Object.values(doc.nodes)
+      .filter(n => !n.panel && isWidget(doc, catalog, n.id))
+      .map(n => `node:${n.id}/panel`),
+  );
   const last = lines.at(-1)!;
   const own = last.covers;
   last.covers = key =>
     !!own?.(key) ||
     key === 'ui/order' ||
+    unplaced.has(key) ||
     (key.startsWith('element:') && !doc.ui.elements[key.slice(8).split('/')[0]!]);
   const off = Object.values(doc.nodes).filter(
     n =>
