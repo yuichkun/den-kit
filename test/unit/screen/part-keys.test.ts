@@ -130,4 +130,19 @@ describe('the keys den-kit takes from a code part', () => {
         shiftKey: true,
       });
   });
+
+  it('gives the keyups that end the notes still held, for when the part loses the focus', () => {
+    // An AZERTY keyboard: A is where Q is on a US one.
+    partKey(down({ key: 'a', code: 'KeyQ' }), person);
+    partKey(down({ key: 'z', code: 'KeyW' }), person);
+    expect(partKey.holding).toBe(true);
+    expect(partKey.release()).toEqual([
+      expect.objectContaining({ type: 'keyup', key: 'a', code: 'KeyA' }),
+      expect.objectContaining({ type: 'keyup', key: 'z', code: 'KeyZ' }),
+    ]);
+    expect(partKey.holding).toBe(false);
+    expect(partKey.release()).toEqual([]);
+    // Released already: its keyup from the part is a key no longer held.
+    expect(partKey({ kind: 'keyup', key: 'a', code: 'KeyQ', meta: true }, person)).toBeNull();
+  });
 });

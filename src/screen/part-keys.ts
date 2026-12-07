@@ -50,9 +50,19 @@ function noteKey(key: string): string | null {
  * The keys den-kit takes from one code part: a function that gives the key event den-kit passes on to its
  * own page for a part's message, or null when it ignores it. A note's key that went down comes up whatever
  * it is called by then and whatever modifiers are held (Shift turns ";" into ":"), as the keyboard behavior
- * ends notes by the physical key.
+ * ends notes by the physical key. When the part loses the focus, `release` gives the keyups that end the
+ * notes still held: the person lets go of the key outside the part, where its keyup names the key as the
+ * keyboard layout does, not as den-kit passed it on.
  */
-export function partKeys(): (m: PartKeyMessage, context: PartKeyContext) => PartKeyEvent | null {
+export interface PartKeys {
+  (m: PartKeyMessage, context: PartKeyContext): PartKeyEvent | null;
+  /** Notes taken down and not yet up. */
+  readonly holding: boolean;
+  /** The keyups for the notes taken down and not yet up; they count as up after. */
+  release(): PartKeyEvent[];
+}
+
+export function partKeys(): PartKeys {
   /** The notes taken down and not yet up: the physical key the part named, and the key den-kit passed on. */
   const notes = new Map<string, string>();
   const event = (
@@ -73,7 +83,7 @@ export function partKeys(): (m: PartKeyMessage, context: PartKeyContext) => Part
     bubbles: true,
     cancelable: true,
   });
-  return (m, context) => {
+  const take = (m: PartKeyMessage, context: PartKeyContext): PartKeyEvent | null => {
     if (!context.focused) return null;
     const type = m.kind === 'keyup' ? 'keyup' : 'keydown';
     if (type === 'keydown' && !context.active) return null;
@@ -105,4 +115,12 @@ export function partKeys(): (m: PartKeyMessage, context: PartKeyContext) => Part
     // sketch pen and Shift+P plays the note.
     return event(type, note, NOTE_CODES[note], { shift: shift || note === 'p' }, repeat);
   };
+  const keys = take as PartKeys;
+  Object.defineProperty(keys, 'holding', { get: () => notes.size > 0 });
+  keys.release = () => {
+    const ups = [...new Set(notes.values())].map(k => event('keyup', k, NOTE_CODES[k]));
+    notes.clear();
+    return ups;
+  };
+  return keys;
 }

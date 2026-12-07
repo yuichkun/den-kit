@@ -268,8 +268,15 @@ function picture(): Promise<string | null> {
   });
 }
 
+/** The notes a part took down end when it loses the focus (the person lets go of the key elsewhere). */
+function releaseKeys() {
+  for (const key of partKey.release())
+    (box.value ?? window).dispatchEvent(new KeyboardEvent(key.type, key));
+}
 function tick(t: number) {
   raf = requestAnimationFrame(tick);
+  if (partKey.holding && (!document.hasFocus() || document.activeElement !== frame.value))
+    releaseKeys();
   if (state.value !== 'ready' && state.value !== 'loading') return;
   if (t - lookAt > 500) {
     lookAt = t;
@@ -330,6 +337,7 @@ onMounted(() => {
   else if (pod?.available && !props.preview) pod.ensure().catch(() => undefined);
 });
 onBeforeUnmount(() => {
+  releaseKeys();
   cancelAnimationFrame(raf);
   window.removeEventListener('message', onMessage);
   if (reloadTimer) clearTimeout(reloadTimer);
