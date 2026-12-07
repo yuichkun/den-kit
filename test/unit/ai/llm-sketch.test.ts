@@ -150,6 +150,28 @@ describe('the sketch keeps its own undo history', () => {
     expect(session.undoMark('patch')).toBe(true);
     expect(session.marksHere('patch')).toEqual([]);
   });
+  it('never rubs out again a mark sent with a request; a mark brought back keeps its number unless another took it', () => {
+    const a = session.addMark('plugin', box(0));
+    session.rubOut('plugin', [a.id]);
+    session.undoMark('plugin');
+    session.markSent([a.id], 'rq1');
+    expect([session.hasMarkStep('plugin', false), session.redoMark('plugin')]).toEqual([
+      false,
+      false,
+    ]);
+    expect(here()).toEqual([0]);
+    session.releaseSent('rq1');
+    // ① rubbed out, another mark drawn (it is ① now) and sent: ⌘Z brings the first back as ②.
+    const b = session.addMark('plugin', box(1));
+    session.rubOut('plugin', [b.id]);
+    const c = session.addMark('plugin', box(2));
+    session.markSent([c.id], 'rq2');
+    expect(session.undoMark('plugin')).toBe(true);
+    expect(session.marksHere('plugin').map(m => [m.rect!.x, m.n])).toEqual([
+      [1, 2],
+      [2, 1],
+    ]);
+  });
 });
 
 describe('sending reads the marks', () => {

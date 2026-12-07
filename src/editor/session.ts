@@ -799,7 +799,22 @@ export class KitSession {
       return back
         ? there.has(step.drew) && !this.sentMarks.value[step.drew]
         : !there.has(step.drew);
-    return step.rubbed!.every(r => there.has(r.mark.id) !== back);
+    // Doing a rubbing out again never takes a mark a request is working with.
+    return step.rubbed!.every(r =>
+      back ? !there.has(r.mark.id) : there.has(r.mark.id) && !this.sentMarks.value[r.mark.id],
+    );
+  }
+  /** Put marks back in their places; one whose number another mark there took since gets the next number. */
+  private putBack(view: SketchView, back: ReadonlyArray<{ mark: Mark; at: number }>) {
+    const marks = [...this.sketch.value[view]];
+    for (const { mark, at } of back) {
+      const there = marks.filter(m => (m.where ?? '') === (mark.where ?? ''));
+      const n = there.some(m => m.n === mark.n)
+        ? there.reduce((max, m) => Math.max(max, m.n), 0) + 1
+        : mark.n;
+      marks.splice(Math.min(at, marks.length), 0, n === mark.n ? mark : { ...mark, n });
+    }
+    this.sketch.value = { ...this.sketch.value, [view]: marks };
   }
   private markStep(view: SketchView, back: boolean): MarkStep | null {
     const key = `${view}:${this.markPlace(view)}`;
@@ -831,11 +846,7 @@ export class KitSession {
       // Kept as it is now (a note's text), to draw it again.
       step.rubbed = [{ mark: this.sketch.value[view][at]!, at }];
       this.removeMark(view, step.drew);
-    } else {
-      const marks = [...this.sketch.value[view]];
-      for (const { mark, at } of step.rubbed!) marks.splice(Math.min(at, marks.length), 0, mark);
-      this.sketch.value = { ...this.sketch.value, [view]: marks };
-    }
+    } else this.putBack(view, step.rubbed!);
     return true;
   }
   /** Do again the change to the sketch here that ⌘Z took back. */
@@ -843,12 +854,8 @@ export class KitSession {
     const step = this.markStep(view, false);
     if (!step) return false;
     const gone = new Set(step.rubbed!.map(r => r.mark.id));
-    if (step.drew !== undefined) {
-      const marks = [...this.sketch.value[view]];
-      const { mark, at } = step.rubbed![0]!;
-      marks.splice(Math.min(at, marks.length), 0, mark);
-      this.sketch.value = { ...this.sketch.value, [view]: marks };
-    } else
+    if (step.drew !== undefined) this.putBack(view, step.rubbed!);
+    else
       this.sketch.value = {
         ...this.sketch.value,
         [view]: this.sketch.value[view].filter(m => !gone.has(m.id)),
