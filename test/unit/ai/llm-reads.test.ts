@@ -2,8 +2,7 @@
 // (docs/principles.md, principle 3): each tool that reads the work counts as
 // reading only what it showed, so an edit to something the person changed after
 // the AI last saw it fails, saying which tool shows it; an edit to what the AI
-// did see lands. Tools × the kinds of thing a person changes. A listing too long
-// for one answer goes on in pages, and each page counts as read what it shows.
+// did see lands. Tools × the kinds of thing a person changes.
 import { describe, expect, it } from 'vite-plus/test';
 import { AiRequests } from '../../../src/ai/requests.ts';
 import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
@@ -189,16 +188,10 @@ describe('after the person changes something, what the AI reads decides whether 
     }
 });
 
-/** The note a page of a listing ends with when it has no room for the rest, and the entry the next page starts at. */
-const NOT_SHOWN = (tool: string) =>
-  new RegExp(
-    `… Not shown \\(no room\\): [^\\n]*\\. Read them with ${tool} \\{"from": (\\d+)\\}\\.$`,
-  );
-
 describe('what a tool cuts or does not show is not read', () => {
-  it('a module the first page of kit_get_patch has no room for is not read; one it shows is, and the next page or the module alone shows the other', async () => {
+  it('a module kit_get_patch cuts off is not read; one shown before the cut is', async () => {
     const { session, t, o, call, doc } = request();
-    // Codeboxes with long code make the patch too long for one answer: the last modules go on the next page.
+    // Codeboxes with long code make the patch too long to show whole: the modules after the cut are not shown.
     const long = (i: number) => `${code('abs')}\n// ${String(i).repeat(3800)}`;
     const boxes = Array.from({ length: 8 }, (_, i) => `long${i}`);
     expect(
@@ -210,139 +203,20 @@ describe('what a tool cuts or does not show is not read', () => {
       ).ok,
     ).toBe(true);
     const read = await call('kit_get_patch');
-    expect(read.text).toMatch(NOT_SHOWN('kit_get_patch'));
+    expect(read.text).toMatch(/… \(cut, \d+ chars\)$/);
     const first = boxes[0]!;
     const cut = boxes.at(-1)!;
     expect(read.text).toContain(`"id": "${first}"`);
     expect(read.text).not.toContain(`"id": "${cut}"`);
     expect(session.commit([{ op: 'setLabel', node: first, label: 'mine' }]).ok).toBe(true);
     expect(session.commit([{ op: 'setLabel', node: cut, label: 'mine too' }]).ok).toBe(true);
-    const next = Number(NOT_SHOWN('kit_get_patch').exec((await call('kit_get_patch')).text)![1]);
+    await call('kit_get_patch');
     const label = (node: string) =>
       call('kit_apply_ops', { ops: [{ op: 'setLabel', node, label: 'ai' }] });
     expect((await label(first)).success).toBe(true);
     expect(doc().nodes[first]!.label).toBe('ai');
-    // The refusal names the read that shows the module, which the listing's first page does not.
-    const refused = await label(cut);
-    expect(refused.success).toBe(false);
-    expect(refused.text).toContain(
-      `Read them again with kit_get_patch {"node":"${cut}"} (module ${cut}, module ${cut} (label))`,
-    );
-    expect(doc().nodes[cut]!.label).toBe('mine too');
-    // The page the note names shows it.
-    const page = await call('kit_get_patch', { from: next });
-    expect(page.text).toContain(`"id": "${cut}"`);
-    expect((await label(cut)).success).toBe(true);
-    expect(doc().nodes[cut]!.label).toBe('ai');
-    // And so does the module alone.
-    expect(session.commit([{ op: 'setLabel', node: cut, label: 'mine again' }]).ok).toBe(true);
     expect((await label(cut)).success).toBe(false);
-    expect((await call('kit_get_patch', { node: cut })).text).toContain('"label": "mine again"');
-    expect((await label(cut)).success).toBe(true);
-    // A module the person removed, which the first page cannot say is gone: asked for alone, the AI is told so.
-    expect(session.commit([{ op: 'removeNode', id: cut }]).ok).toBe(true);
-    const again = () =>
-      call('kit_apply_ops', { ops: [{ op: 'addNode', node: { id: cut, type: 'kit.gain' } }] });
-    await call('kit_get_patch');
-    const gone = await again();
-    expect(gone.success).toBe(false);
-    expect(gone.text).toContain(`again with kit_get_patch {"node":"${cut}"} (module ${cut}`);
-    const none = await call('kit_get_patch', { node: cut });
-    expect(none.success).toBe(false);
-    expect(none.text).toContain(`No module or part "${cut}"`);
-    const added = await again();
-    expect(added.success, added.text).toBe(true);
-    expect(doc().nodes[cut]!.type).toBe('kit.gain');
-    t.done(o.id);
-  });
-
-  it("a module's place in the patch is read with the module alone: the listing's lines leave it out", async () => {
-    const { session, t, o, call, doc } = request();
-    expect(session.commit([{ op: 'move', node: 'osc1', pos: { x: 900, y: 700 } }]).ok).toBe(true);
-    const move = () =>
-      call('kit_apply_ops', { ops: [{ op: 'move', node: 'osc1', pos: { x: 40, y: 40 } }] });
-    expect((await call('kit_get_patch')).text).not.toContain('"pos"');
-    const refused = await move();
-    expect(refused.success).toBe(false);
-    expect(refused.text).toContain(
-      'Read it again with kit_get_patch {"node":"osc1"} (module osc1 (pos))',
-    );
-    expect(doc().nodes.osc1!.pos).toEqual({ x: 900, y: 700 });
-    expect((await call('kit_get_patch', { node: 'osc1' })).text).toMatch(
-      /"pos": \{\s*"x": 900,\s*"y": 700\s*\}/,
-    );
-    const r = await move();
-    expect(r.success, r.text).toBe(true);
-    expect(doc().nodes.osc1!.pos).toEqual({ x: 40, y: 40 });
-    t.done(o.id);
-  });
-
-  it('cables that go on over pages count as read once every page of them was read, and one of them with a module it joins', async () => {
-    const { session, t, o, call, doc } = request();
-    // Long ids make the cables alone longer than one answer.
-    const id = (i: number) => `gain${'x'.repeat(24)}${String(i).padStart(3, '0')}`;
-    const count = 330;
-    const ops: Intent[] = [];
-    for (let i = 0; i < count; i++) {
-      ops.push({ op: 'addNode', node: { id: id(i), type: 'kit.gain' } });
-      if (i)
-        ops.push({
-          op: 'connect',
-          id: `chain${i}`,
-          from: { node: id(i - 1), port: 'out' },
-          to: { node: id(i), port: 'in' },
-        });
-    }
-    expect(session.commit(ops).ok).toBe(true);
-    const cable = (i: number) => `${id(i - 1)}.out -> ${id(i)}.in`;
-    const first = (await call('kit_get_patch')).text;
-    const left = NOT_SHOWN('kit_get_patch').exec(first)!;
-    expect(left[0]).toMatch(/\d+ of 342 cables, 344 of 344 modules/);
-    expect(first).toContain(cable(1));
-    expect(first).not.toContain(cable(count - 1));
-    // The person takes two cables out: one the first page shows, one it has no room for.
-    expect(
-      session.commit([
-        { op: 'disconnect', id: 'chain1' },
-        { op: 'disconnect', id: `chain${count - 1}` },
-      ]).ok,
-    ).toBe(true);
-    const connect = (i: number) =>
-      call('kit_apply_ops', {
-        ops: [
-          {
-            op: 'connect',
-            from: { node: id(i - 1), port: 'out' },
-            to: { node: id(i), port: 'in' },
-          },
-        ],
-      });
-    // The first page alone does not show every cable, so not what an input is connected to either.
-    await call('kit_get_patch');
-    const refused = await connect(count - 1);
-    expect(refused.success).toBe(false);
-    expect(refused.text).toContain(`kit_get_patch {"node":"${id(count - 1)}"}`);
-    // Every page, read at one revision of the work: the cables now count as read whole, over the two pages they take.
-    let pages = 0;
-    for (let from: number | undefined; pages < 20; pages++) {
-      const text = (await call('kit_get_patch', from === undefined ? {} : { from })).text;
-      const more = NOT_SHOWN('kit_get_patch').exec(text);
-      if (!more) break;
-      from = Number(more[1]);
-    }
-    expect(pages).toBeGreaterThan(1);
-    const r = await connect(count - 1);
-    expect(r.success, r.text).toBe(true);
-    // The modules the other cable joined, read alone, show that it is gone.
-    expect(session.commit([{ op: 'disconnect', id: 'chain2' }]).ok).toBe(true);
-    expect((await connect(2)).success).toBe(false);
-    await call('kit_get_patch', { node: id(1) });
-    await call('kit_get_patch', { node: id(2) });
-    const alone = await connect(2);
-    expect(alone.success, alone.text).toBe(true);
-    expect(
-      Object.values(doc().edges).filter(e => e.to.node === id(2) && e.to.port === 'in'),
-    ).toHaveLength(1);
+    expect(doc().nodes[cut]!.label).toBe('mine too');
     t.done(o.id);
   });
 
@@ -370,8 +244,8 @@ describe('what a tool cuts or does not show is not read', () => {
         ],
       });
     expect((await connect()).success).toBe(false);
-    // The cables come before the modules, so a patch too long for one answer still shows them all on its first page.
-    expect((await call('kit_get_patch')).text).toMatch(NOT_SHOWN('kit_get_patch'));
+    // The cables come before the modules, so the cut leaves them whole.
+    expect((await call('kit_get_patch')).text).toMatch(/… \(cut, \d+ chars\)$/);
     expect((await connect()).success).toBe(true);
     // A module read alone shows its cables too.
     expect(session.commit([{ op: 'disconnect', id: 'e5' }]).ok).toBe(true);
@@ -627,25 +501,10 @@ describe('what a tool cuts or does not show is not read', () => {
     const arrange = () =>
       call('kit_apply_ops', { ops: [{ op: 'arrange', ids: ['note1'], to: 'front' }] });
     expect((await arrange()).success).toBe(false);
-    expect((await call('kit_get_plugin')).text).toMatch(NOT_SHOWN('kit_get_plugin'));
+    expect((await call('kit_get_plugin')).text).toMatch(/… \(cut, \d+ chars\)$/);
     const r = await arrange();
     expect(r.success, r.text).toBe(true);
     expect(doc().ui.order.at(-1)).toBe('note1');
-    // A decoration the first page has no room for counts as read from the page that shows it.
-    expect(session.commit([{ op: 'updateElement', id: 'note1', set: { text: 'mine' } }]).ok).toBe(
-      true,
-    );
-    const retext = () =>
-      call('kit_apply_ops', { ops: [{ op: 'updateElement', id: 'note1', set: { text: 'ai' } }] });
-    const first = (await call('kit_get_plugin')).text;
-    expect(first).not.toContain('"id":"note1"');
-    expect((await retext()).success).toBe(false);
-    const rest = await call('kit_get_plugin', {
-      from: Number(NOT_SHOWN('kit_get_plugin').exec(first)![1]),
-    });
-    expect(rest.text).toContain('"id":"note1"');
-    const retexted = await retext();
-    expect(retexted.success, retexted.text).toBe(true);
     // A keyboard off the plugin is not in the listing; read alone, its look counts as read.
     expect(
       session.commit([

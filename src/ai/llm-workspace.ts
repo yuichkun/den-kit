@@ -28,8 +28,7 @@ import {
   describeUiOp,
   expandOps,
   CSS_SHOWN,
-  pluginPage,
-  pluginSource,
+  pluginLines,
   screenChanged,
   uiReference,
 } from './plugin-tools.ts';
@@ -43,7 +42,6 @@ import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
 import { isText, isTextPath, textFiles } from '../work/files.ts';
 import { describeKey, fileOf, type ChangeKey } from '../work/changes.ts';
 import { MAX_TEXT, fieldOf, joinLines, shown, within, type Mark } from './shown.ts';
-import { oneLine, pageOf, type Lists, type Row } from './pages.ts';
 
 export type { PodAccess };
 import { projectPath } from '../workspace/pod-io.ts';
@@ -136,22 +134,17 @@ export const dataUrl = (bytes: Uint8Array, mime: string) => {
 const CODE_SHOWN = 4000;
 /** How much text a read of one source shows (kit_get_patch "node"; kit_get_plugin "canvas", "element", "look"). */
 const MAX_SOURCE_SHOWN = 60000;
-/**
- * What a module's entry in kit_get_patch shows of it: all but its cables and its place and look on the
- * plugin. Its line in the listing (not `whole`) leaves out its place in the patch too, and code cut off.
- */
-const moduleShown =
-  (id: string, whole: boolean, codeCut = false) =>
-  (key: ChangeKey) => {
-    if (!within(key, `node:${id}`)) return false;
-    const field = fieldOf(key);
-    return (
-      !/^(in|out):/.test(field) &&
-      field !== 'panel' &&
-      field !== 'style' &&
-      (whole || (field !== 'pos' && !(codeCut && field === 'code')))
-    );
-  };
+/** What a module's entry in kit_get_patch shows of it: all but its cables, its place and look on the plugin, and code cut off. */
+const moduleShown = (id: string, codeCut: boolean) => (key: ChangeKey) => {
+  if (!within(key, `node:${id}`)) return false;
+  const field = fieldOf(key);
+  return (
+    !/^(in|out):/.test(field) &&
+    field !== 'panel' &&
+    field !== 'style' &&
+    !(codeCut && field === 'code')
+  );
+};
 const issueKey = (i: Issue) => `${i.code}|${i.node ?? ''}|${i.port ?? ''}|${i.edge ?? ''}`;
 /** A warning differs by what it says too (a codebox reading another missing path). */
 const warningKey = (i: Issue) => `${issueKey(i)}|${i.message}`;
@@ -181,8 +174,6 @@ export class LlmWorkspace {
 
   /** What each read of the work showed this AI in this request (kit_get_patch, kit_get_plugin; newest last): the revision, and the parts it showed whole. All are kept: an older read still counts for what no later one showed. kit_look shows a picture and checks, not the work's data. */
   private readonly reads: Array<{ revision: number; covers(key: ChangeKey): boolean }> = [];
-  /** The entries of each list of kit_get_patch its pages have shown at one revision of the work: a list shown through, on one page or over several, counts as read whole. */
-  private readonly listsShown = new Map<string, { revision: number; entries: Set<number> }>();
   /** The revision its request started at: what changed before it counts as read, as the request is about the work as it was then. */
   private readonly started: number;
   /** The revision at which this AI last read each project text file as the work has it, or saw that the work has no such file (kit_read_file): that file counts as read then. */
@@ -200,9 +191,7 @@ export class LlmWorkspace {
     try {
       switch (tool) {
         case 'kit_get_patch':
-          return typeof a.node === 'string' && a.node
-            ? this.getModule(a.node)
-            : this.getPatch(typeof a.from === 'number' ? a.from : 1);
+          return typeof a.node === 'string' && a.node ? this.getModule(a.node) : this.getPatch();
         case 'kit_list_blocks':
           return this.listBlocks(typeof a.category === 'string' ? a.category : undefined);
         case 'kit_describe_block':
@@ -221,24 +210,23 @@ export class LlmWorkspace {
           const text = (key: string) =>
             typeof a[key] === 'string' && a[key] ? (a[key] as string) : undefined;
           // One canvas, one decoration or the look alone: shown whole, sources not cut.
-          const one = pluginSource(doc, this.deps.catalog, {
-            canvas: text('canvas'),
-            element: text('element'),
-            look: a.look === true,
-          });
-          if (one) {
-            const { full, marks } = joinLines(one);
-            return { success: true, text: this.read(doc, full, marks, MAX_SOURCE_SHOWN) };
-          }
-          // The listing, a page of it when it is long: a page counts as read what it shows.
-          const listed = pluginPage(doc, this.deps.catalog, {
-            problems: checkPlugin(doc, this.deps.catalog).map(formatPluginIssue),
-            handEdits: this.deps.handEdits?.(),
-            parts: this.deps.pod?.parts(),
-            from: typeof a.from === 'number' ? a.from : undefined,
-          });
-          this.reads.push({ revision: doc.revision, covers: listed.covers });
-          return { success: true, text: listed.text };
+          const one = text('canvas') ?? text('element') ?? (a.look === true ? 'look' : undefined);
+          const { full, marks } = joinLines(
+            pluginLines(doc, this.deps.catalog, {
+              canvas: text('canvas'),
+              element: text('element'),
+              look: a.look === true,
+              problems: one
+                ? undefined
+                : checkPlugin(doc, this.deps.catalog).map(formatPluginIssue),
+              handEdits: this.deps.handEdits?.(),
+              parts: this.deps.pod?.parts(),
+            }),
+          );
+          return {
+            success: true,
+            text: this.read(doc, full, marks, one ? MAX_SOURCE_SHOWN : MAX_TEXT),
+          };
         }
         case 'kit_look':
           return a.as === 'seen'
@@ -310,12 +298,8 @@ export class LlmWorkspace {
   }
 
   // ---- reading -----------------------------------------------------------------
-  /**
-   * A module as kit_get_patch shows it. Its line in the listing cuts its code to CODE_SHOWN characters and leaves out
-   * its type's title (the instructions' list of modules gives each type's) and its place in the patch, so that more
-   * modules fit in one answer; alone ("node"), it is `whole`.
-   */
-  private moduleEntry(n: PatchDocument['nodes'][string], whole: boolean) {
+  /** A module as kit_get_patch lists it (its code cut to `code` characters). */
+  private moduleEntry(n: PatchDocument['nodes'][string], code: number) {
     const def = this.deps.catalog.find(n.type);
     const config = Object.fromEntries(
       Object.entries(n.config).filter(([k, v]) => def?.config.find(c => c.id === k)?.default !== v),
@@ -323,22 +307,22 @@ export class LlmWorkspace {
     return {
       id: n.id,
       type: n.type,
-      title: whole ? def?.title : undefined,
+      title: def?.title,
       label: n.label,
       inside: n.inside,
       part: n.part,
       count: n.count,
       spread: n.spread,
-      pos: whole ? n.pos : undefined,
+      pos: n.pos,
       config: Object.keys(config).length ? config : undefined,
       values: Object.keys(n.values).length ? n.values : undefined,
       ports: n.ports,
-      code: n.code ? (whole ? n.code : clip(n.code, CODE_SHOWN)) : undefined,
+      code: n.code ? clip(n.code, code) : undefined,
       text: n.text,
     };
   }
 
-  /** kit_get_patch with "node": one module whole (its code not cut, its place) with its cables, or one part's definition. */
+  /** kit_get_patch with "node": one module whole (its code not cut) with its cables, or one part's definition. */
   private getModule(id: string): ToolOutput {
     const doc = this.deps.read();
     const n = doc.nodes[id];
@@ -348,145 +332,87 @@ export class LlmWorkspace {
       const marks: Mark[] = [{ end: full.length, covers: key => within(key, `part:${id}`) }];
       return { success: true, text: this.read(doc, full, marks, MAX_SOURCE_SHOWN) };
     }
-    if (!n) {
-      // Told that there is none, the AI has read that much of it.
-      this.reads.push({
-        revision: doc.revision,
-        covers: key => within(key, `node:${id}`) || within(key, `part:${id}`),
-      });
+    if (!n)
       return {
         success: false,
         text: `No module or part "${id}". Modules: ${Object.keys(doc.nodes).join(', ') || 'none'}.`,
       };
-    }
-    const edges = Object.values(doc.edges).filter(e => e.from.node === id || e.to.node === id);
-    const cables = edges.map(e => `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`);
-    const full = `Module ${id}:\n${JSON.stringify(this.moduleEntry(n, true), null, 1)}\nIts cables: ${cables.join(', ') || 'none'}.`;
-    // Its cables too: each of them, and every input and output of it, connected or not.
+    const cables = Object.values(doc.edges)
+      .filter(e => e.from.node === id || e.to.node === id)
+      .map(e => `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`);
+    const full = `Module ${id}:\n${JSON.stringify(this.moduleEntry(n, Infinity), null, 1)}\nIts cables: ${cables.join(', ') || 'none'}.`;
+    // Its cables too: every input and output of it, connected or not.
     const marks: Mark[] = [
       {
         end: full.length,
         covers: key =>
-          moduleShown(id, true)(key) ||
+          moduleShown(id, false)(key) ||
           key.startsWith(`node:${id}/in:`) ||
-          key.startsWith(`node:${id}/out:`) ||
-          edges.some(e => key === `edge:${e.id}`),
+          key.startsWith(`node:${id}/out:`),
       },
     ];
     return { success: true, text: this.read(doc, full, marks, MAX_SOURCE_SHOWN) };
   }
 
-  /**
-   * kit_get_patch's listing: a readable summary, then every part, cable, problem and module, one per line, each
-   * with what of the work it shows whole; and for each list, what it shows once all its entries were shown (that
-   * what it does not list is not there). The short lists come first, so a patch too long for one answer leaves out
-   * modules, which "node" reads one by one, rather than cables.
-   */
-  private patchListing(doc: PatchDocument) {
+  private getPatch(): ToolOutput {
     const { catalog } = this.deps;
-    const list = (title: string, name: string, items: Row[]): Row[] =>
-      items.length
-        ? [
-            { text: `${title} (${items.length}):` },
-            ...items.map(item => ({ ...item, text: ` ${item.text}`, list: name })),
-          ]
-        : [{ text: `${title}: none.` }];
-    // Each part's definition (its inputs, outputs, parameters with their ranges, face): only the summary says it otherwise.
-    const parts = Object.values(doc.parts).map((p): Row => {
-      const { id, name, doc: about, from, inputs, outputs, params, face, ...rest } = p;
-      return {
-        text: oneLine({ id, name, doc: about, from, inputs, outputs, params, face, ...rest }),
-        covers: key => within(key, `part:${id}`),
-      };
-    });
-    const cables = Object.values(doc.edges).map((e): Row => ({
-      text: `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`,
-      covers: key => key === `edge:${e.id}`,
-    }));
+    const doc = this.deps.read();
+    const nodes = Object.values(doc.nodes).map(n => this.moduleEntry(n, CODE_SHOWN));
+    const cables = Object.values(doc.edges).map(
+      e => `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`,
+    );
     const problems = validate(doc, catalog)
       .issues.filter(i => i.severity !== 'info')
-      .map((i): Row => ({ text: formatIssue(i) }));
-    const nodes = Object.values(doc.nodes).map((n): Row => ({
-      text: oneLine(this.moduleEntry(n, false)),
-      covers: moduleShown(n.id, false, (n.code?.length ?? 0) > CODE_SHOWN),
-    }));
-    const lists = [
-      ...(parts.length ? list('Parts', 'parts', parts) : []),
-      ...list('Cables', 'cables', cables),
-      ...list('Problems', 'problems', problems),
-      ...list('Modules', 'nodes', nodes),
-    ];
+      .map(formatIssue);
+    const parts = Object.values(doc.parts);
+    const text = JSON.stringify({ name: doc.name, parts, cables, nodes, problems }, null, 1);
     const onPlugin = Object.values(doc.nodes).filter(
       n => n.panel && catalog.find(n.type)?.kind === 'widget',
     ).length;
     const screen = `The plugin screen (${doc.panel.width}×${doc.panel.height}): ${onPlugin} control${onPlugin === 1 ? '' : 's'} and ${Object.keys(doc.ui.elements).length} decoration${Object.keys(doc.ui.elements).length === 1 ? '' : 's'} — kit_get_plugin shows it.`;
-    // The summary gives up its room first, down to its first lines (the counts and the load): the lists hold what the work
-    // has, and what only the summary says is worked out from it (which modules run per voice, which controls are on the plugin).
-    const summary = (maxChars: number) =>
-      describePatch(doc, catalog, { maxChars, includeIssues: false });
-    const room = MAX_TEXT - lists.reduce((n, r) => n + r.text.length + 1, 0) - screen.length - 2;
-    const whole = summary(6000);
-    const head =
-      whole.length <= room
-        ? whole
-        : room >= 1000
-          ? summary(room)
-          : whole.split('\n').slice(0, 2).join('\n');
-    const rows: Row[] = [
-      {
-        text: `${head}\n${screen}\n`,
-        covers: key => key === 'doc/name' || key === 'doc/size',
-      },
-      ...lists,
+    const described = describePatch(doc, catalog, { maxChars: 6000, includeIssues: false });
+    const head = `${described}\n${screen}`;
+    const at = head.length + 2;
+    // What it shows whole, in the JSON: each part's definition, the cables, each module (apart from its place on the
+    // plugin and its look there, and code too long to show), and that what is not listed is not there. The short lists
+    // come first, so a long patch cuts modules, which "node" reads one by one.
+    const marks: Mark[] = [
+      { end: head.length, covers: key => key === 'doc/name' || key === 'doc/size' },
     ];
-    const paging: Lists = {
-      lists: {
-        parts: { noun: 'part definitions', title: 'Parts (continued):' },
-        cables: { noun: 'cables', title: 'Cables (continued):' },
-        problems: { noun: 'problems', title: 'Problems (continued):' },
-        nodes: { noun: 'modules', title: 'Modules (continued):' },
-      },
-      continued: `Patch "${doc.name}", continued`,
-      call: n => `kit_get_patch {"from": ${n}}`,
+    let from = 0;
+    /** Where an entry of a list in the JSON ends (-1: not found). */
+    const entryEnd = (item: unknown) => {
+      const entry = JSON.stringify(item, null, 1).replaceAll('\n', '\n  ');
+      const i = text.indexOf(entry, from);
+      if (i < 0) return -1;
+      from = i + entry.length;
+      return at + from;
     };
-    const absent = (kind: string, there: Record<string, unknown>) => (key: ChangeKey) =>
-      key.startsWith(`${kind}:`) && !there[key.slice(kind.length + 1).split('/')[0]!];
-    const shownWhole: Record<string, (key: ChangeKey) => boolean> = {
-      parts: absent('part', doc.parts),
-      // Every cable, so also what each input and output is connected to, and that it is not.
-      cables: key => key.startsWith('edge:') || /^node:[^/]+\/(in|out):/.test(key),
-      nodes: absent('node', doc.nodes),
-    };
-    return {
-      rows,
-      paging,
-      shownWhole,
-      entries: parts.length + cables.length + problems.length + nodes.length,
-    };
-  }
-
-  /** The patch (patchListing); a patch too long for one answer goes on in pages (`from`), and a page counts as read what it shows. */
-  private getPatch(from: number): ToolOutput {
-    const doc = this.deps.read();
-    const { rows, paging, shownWhole, entries } = this.patchListing(doc);
-    const listed = pageOf(rows, from, paging);
-    if (listed === null)
-      return {
-        success: false,
-        text: `There is no entry ${from}: the patch lists ${entries} (parts, cables, problems, then modules). kit_get_patch without "from" starts at the first.`,
-      };
-    this.reads.push({ revision: doc.revision, covers: listed.covers });
-    for (const [name, covers] of Object.entries(shownWhole)) {
-      const { total, shown: entriesShown } = listed.lists[name]!;
-      let seen = this.listsShown.get(name);
-      if (seen?.revision !== doc.revision)
-        this.listsShown.set(name, (seen = { revision: doc.revision, entries: new Set() }));
-      for (const i of entriesShown) seen.entries.add(i);
-      // A list with no entries is shown by the first page, which has every list's title.
-      if (total ? seen.entries.size === total : from === 1)
-        this.reads.push({ revision: doc.revision, covers });
+    for (const part of parts) {
+      const end = entryEnd(part);
+      if (end >= 0) marks.push({ end, covers: key => within(key, `part:${part.id}`) });
     }
-    return { success: true, text: listed.text };
+    marks.push(
+      {
+        end: at + text.indexOf('\n "cables": '),
+        covers: key => key.startsWith('part:') && !doc.parts[key.slice(5).split('/')[0]!],
+      },
+      {
+        end: at + text.indexOf('\n "nodes": '),
+        covers: key => key.startsWith('edge:') || /^node:[^/]+\/(in|out):/.test(key),
+      },
+    );
+    for (const node of nodes) {
+      const end = entryEnd(node);
+      if (end < 0) continue;
+      const codeCut = (doc.nodes[node.id]?.code?.length ?? 0) > CODE_SHOWN;
+      marks.push({ end, covers: moduleShown(node.id, codeCut) });
+    }
+    marks.push({
+      end: at + text.indexOf('\n "problems": '),
+      covers: key => key.startsWith('node:') && !doc.nodes[key.slice(5).split('/')[0]!],
+    });
+    return { success: true, text: this.read(doc, `${head}\n\n${text}`, marks) };
   }
 
   /** A read of the work (kit_get_patch, kit_get_plugin): the text the model gets, and what it shows whole counts as read at `doc`'s revision. */
@@ -993,75 +919,34 @@ export class LlmWorkspace {
     return now ? isText(now) : isTextPath(file);
   }
 
-  /** What the first page of kit_get_patch's listing shows of the patch as it is now: the modules and parts it has room for, and the lists it shows whole. */
-  private firstPage() {
-    const doc = this.deps.read();
-    const { rows, paging } = this.patchListing(doc);
-    const lists = pageOf(rows, 1, paging)!.lists;
-    const whole = (name: string) => lists[name]!.shown.length === lists[name]!.total;
-    const ids = (name: string, all: Record<string, unknown>) => {
-      const keys = Object.keys(all);
-      return new Set(lists[name]!.shown.map(i => keys[i]!));
-    };
-    return {
-      modules: ids('nodes', doc.nodes),
-      parts: ids('parts', doc.parts),
-      whole: { parts: whole('parts'), cables: whole('cables'), nodes: whole('nodes') },
-    };
-  }
-
-  /**
-   * The tool that shows the part of the work a key names, and how: a source too long for the listing, a module's
-   * place in the patch, and what the listing's first page (`first`) has no room for are read alone.
-   */
-  private toolFor(key: ChangeKey, first: () => ReturnType<LlmWorkspace['firstPage']>): string {
+  /** The tool that shows the part of the work a key names (and how, when a source is too long for the whole listing). */
+  private toolFor(key: ChangeKey): string {
     if (this.isTextFile(key)) return 'kit_read_file';
     const doc = this.deps.read();
     const head = key.split('/')[0]!;
-    const field = fieldOf(key);
     // A decoration or a control's place and look: read alone, which always shows it whole.
     if (head.startsWith('element:')) {
       const id = head.slice('element:'.length);
       return doc.ui.elements[id] ? `kit_get_plugin {"element":"${id}"}` : 'kit_get_plugin';
     }
-    if (head.startsWith('node:') && ['panel', 'style'].includes(field))
+    if (head.startsWith('node:') && ['panel', 'style'].includes(fieldOf(key)))
       return `kit_get_plugin {"element":"${head.slice('node:'.length)}"}`;
     if (key === 'ui/look' && (doc.ui.look.css ?? '').length > CSS_SHOWN)
       return 'kit_get_plugin {"look":true}';
     if (key.startsWith('file:') || key.startsWith('ui/') || key === 'doc/theme')
       return 'kit_get_plugin';
-    const alone = (id: string) => `kit_get_patch {"node":"${id}"}`;
-    if (head.startsWith('node:')) {
+    if (head.startsWith('node:') && fieldOf(key) === 'code') {
       const id = head.slice('node:'.length);
-      if (field === 'pos' || (field === 'code' && (doc.nodes[id]?.code?.length ?? 0) > CODE_SHOWN))
-        return alone(id);
-      if (/^(in|out):/.test(field)) return first().whole.cables ? 'kit_get_patch' : alone(id);
-      // A module that is gone is read from the list of modules shown whole, or by asking for it alone.
-      return (doc.nodes[id] ? first().modules.has(id) : first().whole.nodes)
-        ? 'kit_get_patch'
-        : alone(id);
-    }
-    if (head.startsWith('part:')) {
-      const id = head.slice('part:'.length);
-      return (doc.parts[id] ? first().parts.has(id) : first().whole.parts)
-        ? 'kit_get_patch'
-        : alone(id);
-    }
-    if (head.startsWith('edge:')) {
-      // A cable the first page has no room for shows with the module it leaves; one that is gone, once every page of cables is read.
-      const edge = doc.edges[head.slice('edge:'.length)];
-      return first().whole.cables || !edge ? 'kit_get_patch' : alone(edge.from.node);
+      if ((doc.nodes[id]?.code?.length ?? 0) > CODE_SHOWN) return `kit_get_patch {"node":"${id}"}`;
     }
     return 'kit_get_patch';
   }
 
   /** How to read again what changed after this AI last read it, tool by tool. */
   private readonly reread = (keys: ChangeKey[]): string => {
-    let page: ReturnType<LlmWorkspace['firstPage']> | undefined;
-    const first = () => (page ??= this.firstPage());
     const by = new Map<string, string[]>();
     for (const key of keys) {
-      const tool = this.toolFor(key, first);
+      const tool = this.toolFor(key);
       by.set(tool, [...(by.get(tool) ?? []), describeKey(key)]);
     }
     const tools = [...by].map(([tool, what]) => `${tool} (${what.join(', ')})`);
