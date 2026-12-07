@@ -192,7 +192,8 @@ export class History {
     const left: Array<{ op: ResolvedOp; stamp: number }> = [];
     for (let i = tx.ops.length - 1; i >= 0; i--) {
       const op = tx.ops[i]!;
-      const later = this.changes.standing([op], stamps[i]!, author);
+      // The step's own operations (a carried one's included) never hold each other back.
+      const later = this.changes.standing([op], stamps[i]!, author, txIds(tx));
       if (later.length) {
         for (const { key, change } of later) kept.set(key, change);
         left.push({ op, stamp: stamps[i]! });

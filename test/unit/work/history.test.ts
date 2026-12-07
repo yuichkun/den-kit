@@ -348,6 +348,28 @@ describe('undoing every step gives back the work before the request', () => {
     expect(snap(w.state.doc)).toEqual(before);
   });
 
+  it("several edits of the request to one thing, carried into the person's step, undo and redo together", () => {
+    const w = work();
+    mine(w, [{ op: 'setLabel', node: 'osc1', label: 'one' }]);
+    const start = snap(w.state.doc);
+    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'two' }]);
+    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'three' }]);
+    mine(w, [{ op: 'setLabel', node: 'osc1', label: 'four' }]);
+    ai(w, [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 900 }]);
+    const after = snap(w.state.doc);
+    w.undo();
+    expect(w.state.doc.nodes.osc1!.label).toBe('four');
+    w.undo();
+    expect(snap(w.state.doc)).toEqual(start);
+    w.undo();
+    expect(w.state.doc.nodes.osc1!.label).toBeUndefined();
+    w.redo();
+    expect(snap(w.state.doc)).toEqual(start);
+    w.redo();
+    w.redo();
+    expect(snap(w.state.doc)).toEqual(after);
+  });
+
   it('the AI is not told its taken-back edit stands once everything is undone', () => {
     const w = work();
     ai(w, [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 1500 }]);
