@@ -121,6 +121,29 @@ describe('a narrow window', () => {
     await page.close();
   });
 
+  it('a dialog opened from the inspector shows above the open panel', async () => {
+    const { page, errors } = await openKit(h, { viewport: { width: 1024, height: 576 } });
+    await waitCompiled(page);
+    await page.evaluate(
+      `window.__kit.commit([{ op: 'addNode', node: { id: 'box1', type: 'kit.codebox', pos: { x: 0, y: 600 } } }])`,
+    );
+    await page.click('[data-testid=ai-open]');
+    await page.waitForSelector('[data-testid=ai-dock]', { state: 'visible' });
+    await page.keyboard.press('Escape'); // leave the prompt
+    await page.evaluate(`window.__kit.select(['box1'])`);
+    await page.locator('[data-testid=inspector] button.primary', { hasText: /code/i }).click();
+    await page.waitForSelector('[data-testid=codebox-editor]');
+    for (const name of ['Apply', 'Close'])
+      assert.ok(
+        await reachable(
+          page.locator('[data-testid=codebox-editor] header button', { hasText: name }),
+        ),
+        name,
+      );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('narrower still: the categories become a row of tabs above the tiles', async () => {
     const { page, errors } = await openKit(h, { viewport: { width: 800, height: 600 } });
     await waitCompiled(page);

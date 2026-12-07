@@ -92,9 +92,11 @@ input[type='range'] {
   grid-template-rows: 1fr;
 }
 .body {
-  position: relative;
   display: flex;
   min-height: 0;
+}
+.kit-shell > .body {
+  position: relative;
 }
 .left {
   flex: 1;
@@ -110,13 +112,13 @@ input[type='range'] {
   display: flex;
   flex-direction: column;
 }
-/* On a narrow window the panel opens over the right side of the workspace. */
+/* On a narrow window the panel opens over the right side of the workspace, under dialogs. */
 .ai-dock.over {
   position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: 40;
+  z-index: 25;
   background: var(--app-canvas);
   box-shadow: var(--shadow-menu);
 }
