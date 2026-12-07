@@ -188,7 +188,7 @@ describe('patch editor', () => {
     await page.close();
   });
 
-  it('a cable lands only between an output and an input: output on output or input on input does nothing', async () => {
+  it('a cable lands only between an output and an input: output on output or input on input connects nothing', async () => {
     const { page } = await fresh();
     await kit(page, k =>
       k.commit([
@@ -232,14 +232,20 @@ describe('patch editor', () => {
         ),
       ),
     );
-    // An input with a cable, dragged to another input: its cable stays where it was.
+    // An input with a cable, dragged to another input: the cable is lifted by its end there and plugged into the
+    // other input, and nothing else changes.
     const plugged = await snapshot(page);
+    const moved = plugged.replace(
+      '"to":{"node":"gain9","port":"in"}',
+      '"to":{"node":"gain8","port":"in"}',
+    );
+    assert.notEqual(moved, plugged);
     await dragBetween(
       page,
       await handle(page, 'gain9', 'in', 'target'),
       await handle(page, 'gain8', 'in', 'target'),
     );
-    assert.equal(await snapshot(page), plugged);
+    assert.equal(await snapshot(page), moved);
     assert.deepEqual(await toasts(), said);
     await page.close();
   });
