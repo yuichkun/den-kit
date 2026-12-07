@@ -201,6 +201,38 @@ describe('runtime semantics', () => {
     const tail = after.outputs.main![0]!;
     expect(Math.max(...tail.slice(128).map(Math.abs))).toBe(0);
   });
+  it('Musical LFO in free mode runs at its rate whatever beatsPerCycle holds', async () => {
+    const doc = applyIntents(
+      emptyDocument(),
+      [
+        {
+          op: 'addNode',
+          node: {
+            id: 'lfo1',
+            type: 'den.musicalLfo',
+            config: { mode: 'tempo', waveform: 'square', beatsPerCycle: '4' },
+            values: { rate: 10 },
+          },
+        },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        wire('lfo1.value', 'out1.left'),
+        { op: 'setConfig', node: 'lfo1', key: 'mode', value: 'free' },
+      ],
+      catalog,
+    ).doc;
+    const g = generate(doc, catalog);
+    const { processor } = evaluate(g.source, registry);
+    const r = await renderOffline(processor, {
+      sampleRate: 48000,
+      duration: 1,
+      params: params(g.values),
+    });
+    const out = r.outputs.main![0]!;
+    let rises = 0;
+    for (let i = 1; i < out.length; i++) if (out[i - 1]! < 0 && out[i]! >= 0) rises++;
+    // 10 Hz: a rise every 0.1 s after the first half cycle.
+    expect(rises).toBe(9);
+  });
   it('codebox capture errors point at the codebox node', async () => {
     const code =
       "import { defineSubgraph } from '@unworklet/core';\nexport default defineSubgraph(() => { throw new Error('boom in box'); });";
