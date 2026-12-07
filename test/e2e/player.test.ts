@@ -392,12 +392,23 @@ describe('the playable build', () => {
         /did not load from http:\/\/127\.0\.0\.1:1\//,
       );
       await wrong.close();
-      // No address: the whole page says what to do, not only the part's box.
+      // No address: the whole page says what to do, not only the part's box, over the plugin window.
       const none = await h.browser.newPage();
       await none.goto(`${site}/index.html`);
       assert.equal(
         await none.textContent('[data-testid=player-parts-message]'),
         "To show the code parts, serve the build's parts/ folder from another origin and open this page with ?parts= and its address.",
+      );
+      await none.waitForSelector('[data-testid=player] .window');
+      assert.equal(
+        await none.evaluate(() => {
+          const notice = document.querySelector('[data-testid=player-parts-message]')!;
+          const box = notice.getBoundingClientRect();
+          const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return !!top && notice.contains(top);
+        }),
+        true,
+        'the notice shows above the plugin window',
       );
       await none.close();
       await page.close();
