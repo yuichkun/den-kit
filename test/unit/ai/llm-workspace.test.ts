@@ -205,6 +205,37 @@ describe('LlmWorkspace', () => {
     expect(ws.steps.at(-1)).toMatch(/not applied$/);
   });
 
+  it('a codebox reading an asset the work lacks lands, and the warning goes back and stays in the patch', async () => {
+    const { ws, state } = workspace();
+    expect((await ws.call('kit_apply_ops', { ops: BOX })).success).toBe(true);
+    const code = [
+      "import { defineSubgraph, type Node } from '@unworklet/core';",
+      "import { audio } from '@den-kit/assets';",
+      'export default defineSubgraph(() => {',
+      "  const kick = audio('assets/kick.wav');",
+      "  return { tick: (i: { in: Node<'f32'> }) => ({ out: kick.read(0, 0) }) };",
+      '});',
+    ].join('\n');
+    const r = await ws.call('kit_write_codebox', {
+      node: 'box1',
+      code,
+      inputs: [{ id: 'in', type: 'signal' }],
+      outputs: [{ id: 'out', type: 'signal' }],
+    });
+    expect(r.success).toBe(true);
+    expect(r.text).toMatch(
+      /it is live now\..*Warnings it adds:\nwarning missing-asset @box1:4: box1 reads "assets\/kick\.wav", which is not in the work/s,
+    );
+    expect(state.live.nodes.box1!.code).toBe(code);
+    expect((await ws.call('kit_get_patch', {})).text).toMatch(/missing-asset @box1:4/);
+    // An edit that adds no warning says none, even while the patch still has one.
+    const next = await ws.call('kit_apply_ops', {
+      ops: [{ op: 'setValue', node: 'filter1', port: 'resonance', value: 2 }],
+    });
+    expect(next.success).toBe(true);
+    expect(next.text).not.toMatch(/Warnings/);
+  });
+
   it('a new validation error blocks the edit; problems the patch already had do not', async () => {
     const { ws, state } = workspace();
     // An edit that creates an error (a voice signal straight into the global output) is refused.

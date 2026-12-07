@@ -2,7 +2,8 @@
 // A patch module: in its type's color, filled or only marked as the theme says, with
 // in-ports (with a small knob when unconnected) on the left, out-ports on the right, big
 // knobs and a live drawing on the face. Unconnected note-bound inputs show a pre-cord icon
-// (implicit connection). Its look comes from the theme's tokens (docs/design-system.md).
+// (implicit connection). A module with a grid shows its steps as toggles, each row beside
+// its output. Its look comes from the theme's tokens (docs/design-system.md).
 import { computed, ref } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
 import type { PortDef } from '../work/catalog.ts';
@@ -13,7 +14,7 @@ import { copiesOf } from '../work/stacks.ts';
 import type { Issue } from '../work/issues.ts';
 import { useSession } from './context.ts';
 import { formatValue, shortLabel, typeGroup, visibleInputs } from './grid-style.ts';
-import { hasViz as vizFor, moduleBox } from '../work/layout.ts';
+import { hasViz as vizFor, moduleBox, STEP } from '../work/layout.ts';
 import GridKnob from './GridKnob.vue';
 import ModuleViz from './ModuleViz.vue';
 
@@ -90,6 +91,15 @@ const faceKnobs = computed(() =>
     .inputs(node.value)
     .filter(p => faceSet.value.has(p.id) && !connected.value.has(p.id) && p.type === 'signal'),
 );
+const grid = computed(() => session.catalog.grid(node.value));
+/** Whether a step of the grid is on: inside a part, for the use we came through when the step is one of its parameters. */
+const stepOn = (id: string) => {
+  const param = paramOf({ id, type: 'gate' });
+  const own = param ? session.doc.value.nodes[useHere.value!]?.values[param.id] : undefined;
+  return !!(own ?? node.value.values[id]);
+};
+/** Turns a step of the grid on or off. */
+const toggleStep = (id: string) => commitValue({ id, type: 'gate' }, !stepOn(id));
 const worst = computed(() =>
   props.data.issues.some(i => i.severity === 'error')
     ? 'error'
@@ -319,7 +329,29 @@ const voiceText = computed(() =>
         </button>
         <button v-else-if="expanded" class="more nodrag" @click.stop="expanded = false">−</button>
       </div>
-      <div class="face">
+      <div class="face" :class="{ gridded: grid.length > 0 }">
+        <div v-if="grid.length" class="steps nodrag" role="group" aria-label="Steps">
+          <div
+            v-for="(row, r) in grid"
+            :key="r"
+            class="steprow"
+            :style="{ height: `${STEP.row}px` }"
+          >
+            <button
+              v-for="(step, k) in row"
+              :key="step"
+              class="step"
+              :class="{ on: stepOn(step), lead: k > 0 && k % 4 === 0 }"
+              :style="{ width: `${STEP.width - 2}px` }"
+              :data-step="step"
+              :aria-label="`Step ${step}`"
+              :aria-pressed="stepOn(step)"
+              :disabled="connected.has(step)"
+              :title="connected.has(step) ? `${step} follows its cable` : step"
+              @click.stop="toggleStep(step)"
+            ></button>
+          </div>
+        </div>
         <div v-if="enumConfig" class="seg nodrag">
           <button
             v-for="o in enumConfig.options"
@@ -612,6 +644,38 @@ header {
 .tgl.on {
   background: var(--mod-value);
   color: var(--mod-fill);
+}
+.face.gridded {
+  justify-content: flex-start;
+  gap: 0;
+}
+.steprow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.step {
+  height: 16px;
+  padding: 0;
+  border: 0;
+  clip-path: none;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--mod-ink) 16%, transparent);
+  cursor: pointer;
+}
+.step.lead {
+  margin-left: 4px;
+}
+.step:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--mod-ink) 32%, transparent);
+}
+.step.on,
+.step.on:hover:not(:disabled) {
+  background: var(--knob-arc);
+}
+.step:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 .more {
   margin: 2px 0 0 14px;

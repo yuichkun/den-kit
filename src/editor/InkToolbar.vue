@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The sketch's tools, over the view while drawing: pen, marker, box,
-// arrow, sticky note, text, eraser; four colours; undo the last mark, rub all
-// out, keep marks after the AI is done; on the plugin, lay the sketch under it.
+// arrow, sticky note, text, eraser; four colours; take back the last change to
+// the sketch, rub all out, keep marks after the AI is done; on the plugin, lay the sketch under it.
 // Esc (or Done) puts the pen down; the marks stay for the next request.
 import { computed } from 'vue';
 import { useSession } from './context.ts';
@@ -62,8 +62,8 @@ const all = computed(() => session.marksHere(props.view).length);
     <button
       type="button"
       class="tool"
-      title="Take back the last mark (⌘Z while drawing)"
-      :disabled="!unsent"
+      title="Take back the last change to the sketch (⌘Z while drawing; ⇧⌘Z does it again)"
+      :disabled="!session.hasMarkStep(view)"
       data-testid="ink-undo"
       @click="session.undoMark(view)"
     >
@@ -72,10 +72,15 @@ const all = computed(() => session.marksHere(props.view).length);
     <button
       type="button"
       class="tool"
-      title="Rub out the sketch"
+      title="Rub out the sketch (⌘Z brings it back)"
       :disabled="!all"
       data-testid="ink-clear"
-      @click="session.clearSketch(view)"
+      @click="
+        session.rubOut(
+          view,
+          session.marksHere(view).map(m => m.id),
+        )
+      "
     >
       🗑
     </button>
