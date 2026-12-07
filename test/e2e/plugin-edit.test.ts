@@ -31,6 +31,27 @@ const els = (page: Page): Promise<ElementInfo[]> =>
 /** A 2×2 red PNG as bytes. */
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR42mP4z8DwH4QZYAwAR8oH+Rq28akAAAAASUVORK5CYII=';
+/** A 10 ms mono WAV of silence (16-bit PCM at 48 kHz), as bytes. */
+function silentWav(): number[] {
+  const frames = 480;
+  const view = new DataView(new ArrayBuffer(44 + frames * 2));
+  const text = (at: number, s: string) =>
+    [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + frames * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 48000, true);
+  view.setUint32(28, 96000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, frames * 2, true);
+  return Array.from(new Uint8Array(view.buffer));
+}
 
 let h: Harness;
 before(async () => {
@@ -127,17 +148,15 @@ describe('building the plugin screen by hand', () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await pluginEdit(page);
-    await page.evaluate(() => {
+    await page.evaluate(wav => {
       const dt = new DataTransfer();
-      dt.items.add(
-        new File([new TextEncoder().encode('RIFF\0\0\0\0WAVE')], 'kick.wav', { type: 'audio/wav' }),
-      );
+      dt.items.add(new File([Uint8Array.from(wav)], 'kick.wav', { type: 'audio/wav' }));
       document
         .querySelector('.stage')!
         .dispatchEvent(
           new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }),
         );
-    });
+    }, silentWav());
     await page.waitForSelector('[data-testid=toast]:has-text("Sound")');
     assert.equal(
       await page.locator('[data-testid=toast]').innerText(),
@@ -150,6 +169,47 @@ describe('building the plugin screen by hand', () => {
         Object.values<any>(k.doc.value.nodes).filter(n => n.type === 'den.samplePlayer').length,
       ]),
       [['assets/kick.wav'], [], 0],
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a sound file the browser cannot read is refused with the reason, on the plugin and on the patch', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    // A WAV's head with an encoding no browser reads: it would only ever play as silence.
+    const broken = silentWav();
+    broken[20] = 0x34;
+    broken[21] = 0x12;
+    await page.evaluate(wav => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(wav)], 'broken.wav', { type: 'audio/wav' }));
+      document
+        .querySelector('.stage')!
+        .dispatchEvent(
+          new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }),
+        );
+    }, broken);
+    await page.waitForSelector('[data-testid=toast]:has-text("broken.wav")');
+    assert.equal(
+      await page.locator('[data-testid=toast]').innerText(),
+      '"broken.wav" could not be read as sound (the file may be damaged).',
+    );
+    const samplers = await page.evaluate(
+      async wav =>
+        (window as any).__kit.addSamplers(
+          [new File([Uint8Array.from(wav)], 'broken.wav', { type: 'audio/wav' })],
+          { x: 0, y: 0 },
+        ),
+      broken,
+    );
+    assert.deepEqual(samplers, []);
+    assert.deepEqual(
+      await kit(page, k =>
+        Object.keys(k.doc.value.files).filter((p: string) => p.startsWith('assets/')),
+      ),
+      [],
     );
     assert.deepEqual(errors, []);
     await page.close();
