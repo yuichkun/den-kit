@@ -1,8 +1,8 @@
 // Disposable compile worker: codebox type check → evaluate → unworklet compile →
 // WebAssembly validation → worklet module source. The client terminates it on
 // timeout (a codebox loop cannot be interrupted any other way). A codebox's code
-// runs here while the sound is built, on den-kit's own origin, so the worker has
-// no network or storage before it runs any: code in a work stays away from
+// runs here while the sound is built, on den-kit's own origin, so the worker keeps
+// only computing before it runs any: code in a work stays away from
 // den-kit's server and the person's accounts. The host's policy for this script
 // (worker-policy.ts) lets it load nothing but den-kit's own scripts and make no other
 // request, whatever code it evaluates, and no codebox's code runs without that policy.
@@ -17,33 +17,11 @@ import { attributeError } from './compile-errors.ts';
 import type { CompileRequest, CompileResponse, RenderRequest, RenderResponse } from './protocol.ts';
 import type { Issue } from '../../work/issues.ts';
 import { analyse, spectrogramPng, testSignal } from '../analysis.ts';
+import { COMPUTE_GLOBALS, lockDown } from '../../work/lockdown.ts';
 
-for (const name of [
-  'fetch',
-  'XMLHttpRequest',
-  'WebSocket',
-  'WebTransport',
-  'EventSource',
-  'importScripts',
-  'Worker',
-  'SharedWorker',
-  'indexedDB',
-  'caches',
-  'BroadcastChannel',
-]) {
-  for (let o: object | null = self; o; o = Object.getPrototypeOf(o)) {
-    try {
-      delete (o as Record<string, unknown>)[name];
-    } catch {
-      /* not ours to delete */
-    }
-  }
-  try {
-    Object.defineProperty(self, name, { value: undefined, configurable: false, writable: false });
-  } catch {
-    /* already gone */
-  }
-}
+// No storage, no way to send or receive and no device before any codebox's code runs
+// (src/work/lockdown.ts): only computing, which the type check and the compiler need.
+lockDown(COMPUTE_GLOBALS);
 
 const worker = globalThis as unknown as {
   onmessage: ((event: MessageEvent<CompileRequest | RenderRequest>) => void) | null;

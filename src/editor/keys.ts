@@ -52,6 +52,44 @@ export function holdKeys(handler: (e: KeyboardEvent) => void): () => void {
 /** The start screen is open and has the keys: a listener that hears them before it leaves them alone. */
 export const startScreenOpen = () => !!document.querySelector('[data-testid=start-screen]');
 
+/** A modal dialog (Settings) is open over the views and has the keys, the pen's included. */
+export const dialogOpen = () => !!document.querySelector('[aria-modal=true]');
+
 /** A code editor (a canvas's, a codebox's) is open over the views: they leave the keys alone until it closes. */
 export const codeEditorOpen = () =>
   !!document.querySelector('[data-testid=canvas-editor], [data-testid=codebox-editor]');
+
+// The keys the pen holds back. While the pen is in hand it only draws, as a click
+// on the patch or the plugin only draws: the keys that edit them (or open what
+// adds to them) reach neither view. A key matches as the views read it: a letter
+// by its physical key (`code`), the others by what they are (`key`), so the
+// keypad's Delete and arrows with Num Lock off count too; a bracket either way.
+// A modifier field: undefined means either way.
+type Chord = { code?: string; key?: string; mod?: boolean; shift?: boolean; alt?: boolean };
+const ARROWS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+const PEN_HOLDS: Chord[] = [
+  ...['Backspace', 'Delete', 'Tab', ...ARROWS].map(key => ({ key, mod: false })),
+  { key: ' ', shift: true }, // add a module / a control
+  ...['KeyA', 'KeyC', 'KeyV', 'KeyD', 'KeyG'].map(code => ({ code, mod: true })),
+  { code: 'BracketLeft', key: '[', mod: true },
+  { code: 'BracketRight', key: ']', mod: true },
+  ...['KeyL', 'KeyH'].map(code => ({ code, mod: true, shift: true })), // lock, hide
+  { code: 'KeyH', mod: true, alt: true }, // distribute
+  ...['KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyH', 'KeyV'].map(code => ({
+    code,
+    mod: false,
+    alt: true,
+  })), // align
+];
+
+/** The pen is in hand and holds `e` back from the views (see PEN_HOLDS). */
+export function heldByPen(e: KeyboardEvent): boolean {
+  const mod = e.metaKey || e.ctrlKey;
+  return PEN_HOLDS.some(
+    c =>
+      ((c.code !== undefined && c.code === e.code) || (c.key !== undefined && c.key === e.key)) &&
+      (c.mod === undefined || c.mod === mod) &&
+      (c.shift === undefined || c.shift === e.shiftKey) &&
+      (c.alt === undefined || c.alt === e.altKey),
+  );
+}

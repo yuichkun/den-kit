@@ -172,7 +172,12 @@ export async function openKit(
   if (options.clearStorage !== false)
     await page.addInitScript(() => {
       try {
-        if (!sessionStorage.getItem('kit-e2e-keep')) localStorage.clear();
+        if (!sessionStorage.getItem('kit-e2e-keep')) {
+          localStorage.clear();
+          // The host's records (desktop/page/storage.ts): den-kit opens them once this is done.
+          indexedDB.deleteDatabase('den-kit-records');
+          indexedDB.deleteDatabase('den-kit-records-leaving');
+        }
       } catch {
         /* ignore */
       }
@@ -222,6 +227,33 @@ export async function reloadKit(page: Page) {
     throw e;
   } finally {
     page.off('request', onRequest);
+  }
+}
+
+/** A record the page's host keeps, once it includes `text`: what a reload opens. */
+export async function savedRecord(
+  page: Page,
+  key: string,
+  text: string,
+  timeout = 10000,
+): Promise<string> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = await page.evaluate(
+      async ([key, text]) => {
+        const kept: string | null = await (
+          window as unknown as {
+            __kit: { host: { storage: { read(key: string): Promise<string | null> } } };
+          }
+        ).__kit.host.storage.read(key);
+        return kept?.includes(text) ? kept : null;
+      },
+      [key, text] as const,
+    );
+    if (value !== null) return value;
+    if (Date.now() > end)
+      throw new Error(`The host keeps no ${key} with “${text}” after ${timeout} ms.`);
+    await page.waitForTimeout(100);
   }
 }
 
@@ -381,8 +413,9 @@ export async function outputLoudest(page: Page): Promise<{ hz: number; db: numbe
 export async function waitCompiled(page: Page, timeout = 60000) {
   await page.waitForFunction(
     () => {
-      const k = (window as unknown as { __kit: { compileStatus: { value: string } } }).__kit;
-      return ['ok', 'error', 'empty'].includes(k.compileStatus.value);
+      // A page just loaded may not have its session yet (the host starts it after reading its records).
+      const k = (window as unknown as { __kit?: { compileStatus: { value: string } } }).__kit;
+      return !!k && ['ok', 'error', 'empty'].includes(k.compileStatus.value);
     },
     null,
     { timeout },

@@ -1,16 +1,18 @@
 <script setup lang="ts">
 // Docked module palette (Grid style): category columns on the left, module
 // tiles on the right. Click a tile to add it at the view centre or drag it onto
-// the canvas; the search field filters across all categories.
-import { computed, ref } from 'vue';
+// the canvas; the search field filters across all categories. Narrower than the categories
+// and two tiles, the categories become one row of tabs above the tiles.
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { NodeDef } from '../work/catalog.ts';
 import { partUses } from '../work/parts.ts';
 import { latest } from '../work/library.ts';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import { typeGroup } from './grid-style.ts';
 
 const emit = defineEmits<{ (e: 'add', type: string): void }>();
 const session = useSession();
+const keyName = useKeys();
 const CATEGORIES = [
   ['voice', 'Voice'],
   ['source', 'Oscillator'],
@@ -87,8 +89,10 @@ function drag(e: DragEvent, type: string) {
   e.dataTransfer?.setData('application/x-den-kit', type);
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
 }
+/** A tile's ports are those of a module of its type as it is when added, with its default settings. */
+const added = (d: Tile) => ({ id: '', type: d.type, pos: { x: 0, y: 0 }, config: {}, values: {} });
 const ins = (d: Tile) =>
-  (typeof d.inputs === 'function' ? [] : d.inputs)
+  (typeof d.inputs === 'function' ? d.inputs(added(d)) : d.inputs)
     .filter(p => p.role === 'audio' || p.type === 'gate')
     .slice(0, 2);
 const outs = (d: Tile) => (typeof d.outputs === 'function' ? [] : d.outputs).slice(0, 2);
@@ -101,6 +105,15 @@ const tileName = (d: Tile) =>
     : d.type.startsWith('part:')
       ? `◇ ${d.title}`
       : d.title;
+// ---- narrow: the categories' column and two tiles no longer fit ----
+const NARROW_WIDTH = 548;
+const root = ref<HTMLElement | null>(null);
+const narrow = ref(false);
+const sizes = new ResizeObserver(([entry]) => {
+  narrow.value = entry.contentRect.width < NARROW_WIDTH;
+});
+onMounted(() => sizes.observe(root.value!));
+onBeforeUnmount(() => sizes.disconnect());
 // ---- My parts: files and removing ----
 const file = ref<HTMLInputElement | null>(null);
 async function exportMine() {
@@ -131,7 +144,7 @@ function removeMine(id: string) {
 </script>
 
 <template>
-  <div class="grid-palette" data-testid="grid-palette">
+  <div ref="root" class="grid-palette" :class="{ narrow }" data-testid="grid-palette">
     <div class="cats">
       <input
         v-model="query"
@@ -213,7 +226,7 @@ function removeMine(id: string) {
       <div v-if="!list.length" class="empty">
         {{
           !query && category === 'part'
-            ? 'No parts yet: select modules and press ⌘G.'
+            ? `No parts yet: select modules and press ${keyName('mod+G')}.`
             : !query && category === 'mine'
               ? 'No My parts yet: select a part and press “Save to My parts” in the inspector.'
               : `No module matches “${query}”.`
@@ -395,5 +408,38 @@ function removeMine(id: string) {
 .small {
   padding: 2px 8px;
   font-size: 11px;
+}
+/* Narrow: the search and a row of category tabs that scrolls sideways, the tiles below. */
+.narrow {
+  flex-direction: column;
+}
+.narrow .cats {
+  width: auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-right: 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.narrow .search {
+  width: 120px;
+  flex: none;
+}
+.narrow .catgrid {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.narrow .catgrid button {
+  flex: none;
+  overflow: visible;
+}
+.narrow .tiles {
+  min-height: 0;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 </style>
