@@ -587,6 +587,29 @@ describe('while it works', () => {
     expect((t.last('llm.start') as { context: string }).context).not.toMatch(/\[cut\]/);
   });
 
+  it('a long sticky note is cut alone: the marks after it, and what it is about, still reach the AI', () => {
+    const marks = [
+      'The person sketched on the patch; the marks are numbered on the picture:',
+      `① yellow note “${'lyrics '.repeat(6430)}” on osc1 (Oscillator) (x 10, y 20, 180×120)`,
+      '② yellow note “shorter” in empty space (x 300, y 20, 180×60)',
+      '③ red arrow from osc1 (Oscillator) to filter1 (Lowpass)',
+    ];
+    const o = llm.run('hello with notes', {
+      sketch: { parts: [{ view: 'patch', marks: 3, text: marks.join('\n') }] },
+    });
+    const sent = t.last('llm.start') as { context: string };
+    expect(sent.context.length).toBeLessThanOrEqual(MAX_LLM_TEXT);
+    const lines = sent.context.split('\n');
+    expect(lines).toContain(marks[2]);
+    expect(lines).toContain(marks[3]);
+    expect(sent.context).toMatch(
+      /① yellow note “lyrics lyrics .* …\[cut\]” on osc1 \(Oscillator\) \(x 10, y 20, 180×120\)\n/,
+    );
+    expect(sent.context).toMatch(/too long to send: only its start is here/);
+    expect(line(o.id).steps).toContain('skipped the end of long text to fit what the AI can take');
+    t.done(o.id);
+  });
+
   it('stopped while the bridge could not hear it: once back, the request is stopped there too', () => {
     const o = llm.run('wobble the cutoff');
     t.online = false;

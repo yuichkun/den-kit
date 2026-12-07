@@ -203,25 +203,40 @@ const CUT = ' …[cut]';
 const CUT_NOTE =
   '[den-kit] Text that ends in “…[cut]” was too long to send: only its start is here.';
 
+/** How much of a line after its last closing quote stays when the line is cut. */
+const CUT_TAIL = 200;
+
 /**
- * den-kit's notes, within what the runtime takes (MAX_LLM_TEXT): when they are longer, the longest
- * notes (such as one with a long sticky note) are cut to the same length, and a note says so.
+ * den-kit's notes, within what the runtime takes (MAX_LLM_TEXT): when they are longer, their longest
+ * lines are cut to the same length, and a note says so. A sketch has a line for each mark, so a long
+ * sticky note is cut alone and the marks after it stay; a line that quotes text is cut inside the
+ * quote, so what follows it (what the mark is about, and where it is) stays too.
  */
 function fitNotes(notes: string, max = MAX_LLM_TEXT): { text: string; cut: boolean } {
   if (notes.length <= max) return { text: notes, cut: false };
-  const parts = notes.split(/\n(?=\[den-kit\] )/);
-  // The parts and CUT_NOTE, one per line.
-  const room = max - CUT_NOTE.length - parts.length;
+  const lines = notes.split('\n').map(line => {
+    const quote = line.lastIndexOf('”');
+    const tail = quote >= 0 && line.length - quote <= CUT_TAIL ? line.slice(quote) : '';
+    return { text: line.slice(0, line.length - tail.length), tail };
+  });
+  // The lines and CUT_NOTE, one per line.
+  const room = max - CUT_NOTE.length - lines.length;
   const size = (cap: number) =>
-    parts.reduce((n, p) => n + (p.length > cap ? cap + CUT.length : p.length), 0);
+    lines.reduce(
+      (n, l) => n + (l.text.length > cap ? cap + CUT.length : l.text.length) + l.tail.length,
+      0,
+    );
   let lo = 0;
-  let hi = Math.max(...parts.map(p => p.length));
+  let hi = lines.reduce((n, l) => Math.max(n, l.text.length), 0);
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
     if (size(mid) <= room) lo = mid;
     else hi = mid - 1;
   }
-  const text = [...parts.map(p => (p.length > lo ? p.slice(0, lo) + CUT : p)), CUT_NOTE].join('\n');
+  const text = [
+    ...lines.map(l => (l.text.length > lo ? l.text.slice(0, lo) + CUT : l.text) + l.tail),
+    CUT_NOTE,
+  ].join('\n');
   return { text: text.slice(0, max), cut: true };
 }
 
