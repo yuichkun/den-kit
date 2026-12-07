@@ -72,19 +72,23 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 
 ## Sounds from files
 
-Add an audio file as an asset, then add a **Sampler** module and choose the file under
-**Files** in the inspector. The Sampler plays the file each time its gate opens (in a
+Drop audio files (WAV, MP3, OGG, FLAC or M4A) on the patch: each becomes an asset of the
+work and a **Sampler** module that plays it, named after the file, where you dropped it.
+`⌘Z` takes back the whole drop. A Sampler from the palette plays the asset you choose
+under **Files** in the inspector. The Sampler plays the file each time its gate opens (in a
 voice, on each note), or loops it while the gate is open. **L** and **R** carry the file's
-two channels, and **Mono** their mean. Choosing another file does not recompile. A codebox reads assets with `import { audio, bytes } from '@den-kit/assets'`,
+two channels, and **Mono** their mean. Choosing another file does not recompile. A codebox
+reads assets with `import { audio, bytes } from '@den-kit/assets'`,
 naming each file by its path written out, such as `audio('assets/kick.wav')`.
 
 ## Saving and backups
 
-Works and assets autosave locally. Use the **Patch** menu to export a work file
-(`.denkit`) or import one. A work file carries the work and the contents of its
-files, so it opens on another computer; use it for backups. It also carries the
-work's playable build when den-kit can make one. A file may hold at most 100 MB
-(a text file 1 MB), and a work at most 2,000 files and 500 MB together.
+den-kit keeps one work locally and autosaves it with its assets. Starting a work on the
+start screen, or importing a work file, replaces it: export it first to keep it. Use the
+**Patch** menu to export a work file (`.denkit`) or import one. A work file carries the
+work and the contents of its files, so it opens on another computer; use it for backups.
+It also carries the work's playable build when den-kit can make one. A file may hold at
+most 100 MB (a text file 1 MB), and a work at most 2,000 files and 500 MB together.
 
 The macOS app stores its data in
 `~/Library/Application Support/den-kit/`. Its local server uses port `5247`;
