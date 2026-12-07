@@ -1641,12 +1641,12 @@ export class KitSession {
   async exportWork(): Promise<Uint8Array> {
     const doc = this.doc.value;
     let build: PlayableBuild | undefined;
-    const missing = new Set<string>();
+    let buildMissing: string[] = [];
     try {
       const made = await buildPlayable(this, doc);
       build = made.build;
       for (const note of made.notes) this.toast('warn', note);
-      for (const path of made.missing) missing.add(path);
+      buildMissing = made.missing;
     } catch (error) {
       this.toast(
         'warn',
@@ -1658,11 +1658,19 @@ export class KitSession {
       hash => this.assets.bytes(hash).catch(() => null),
       build,
     );
-    for (const path of written.missing) missing.add(path);
-    if (missing.size)
+    // Each file is named once: what the work file leaves out, its build lacks too.
+    if (written.missing.length)
       this.toast(
         'warn',
-        `The work file leaves out ${listPaths([...missing].sort())}, whose contents are missing.`,
+        `The work file leaves out ${listPaths(written.missing)}, whose contents are missing.`,
+      );
+    // What only the build lacks: den-kit's own files it could not read (a work file names them
+    // without carrying them), and contents whose read failed while the build was made.
+    const buildOnly = buildMissing.filter(path => !written.missing.includes(path)).sort();
+    if (buildOnly.length)
+      this.toast(
+        'warn',
+        `The playable build leaves out ${listPaths(buildOnly)}: ${buildOnly.length === 1 ? 'it' : 'they'} could not be read (export again).`,
       );
     return written.bytes;
   }

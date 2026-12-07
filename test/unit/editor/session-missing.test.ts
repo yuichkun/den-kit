@@ -1,11 +1,14 @@
 // A work whose record names a file whose contents its storage no longer holds:
 // it opens and says which files are missing, and it still exports, without them.
-import { describe, expect, it } from 'vite-plus/test';
+// A playable build leaves out what it cannot read, and says so apart from the work file.
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { KitSession, listPaths, type StorageLike } from '../../../src/editor/session.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { AssetStore } from '../../../src/work/asset-store.ts';
 import { sha256 } from '../../../src/work/files.ts';
 import { readWorkFile } from '../../../src/work/work-file.ts';
+import { PLAYABLE_MANIFEST } from '../../../src/work/playable.ts';
+import type { Artifact } from '../../../src/sound/compile/protocol.ts';
 
 function memoryStorage(): StorageLike {
   const data = new Map<string, string>();
@@ -94,6 +97,64 @@ describe('a work whose storage lost the contents of some files', () => {
     expect(read.report.map(i => i.message)).toContain(
       'assets/lost.png: its contents are not in the work file; left out.',
     );
+  });
+
+  it('makes the playable build without what it cannot read, and says what only the build left out', async () => {
+    const shipped = {
+      id: 'assets/den-kit/brass-knob.svg',
+      name: 'brass-knob.svg',
+      mime: 'image/svg+xml',
+      bytes: 10,
+      url: '/showcase/brass-knob.svg',
+    };
+    const { storage, assets, keptHash, lostHash } = await savedWork();
+    const s = session(storage, assets);
+    s.restore('bass');
+    s.commit([{ op: 'addAsset', asset: shipped }]);
+    await expect.poll(() => s.toasts.value.length).toBe(1);
+    s.toasts.value = [];
+    s.compileApart = async () =>
+      ({
+        hash: 'h',
+        meta: {},
+        moduleSource: '',
+        wasm: new ArrayBuffer(1),
+        processorName: 'p',
+        sampleRate: 48000,
+        compileMs: 1,
+      }) as unknown as Artifact;
+    // The build's read of the kept file fails, as storage may; the work file, written after, has it.
+    const read = assets.read.bind(assets);
+    let failed = false;
+    assets.read = async meta => {
+      if (meta.id !== 'assets/kept.png' || failed) return read(meta);
+      failed = true;
+      throw new Error('The storage could not be read.');
+    };
+    // den-kit's player is there; its own picture cannot be fetched.
+    vi.stubGlobal('location', { href: 'http://den-kit.test/' });
+    vi.stubGlobal('fetch', async (url: URL | string) => {
+      const path = new URL(String(url), 'http://den-kit.test/').pathname;
+      if (path === '/player/manifest.json')
+        return new Response(JSON.stringify({ 'player.html': { file: 'player.html' } }));
+      if (path === '/player/player.html') return new Response('<!doctype html>');
+      return new Response(null, { status: 404 });
+    });
+    try {
+      const bytes = await s.exportWork();
+      expect(s.toasts.value.map(t => t.text)).toEqual([
+        'The work file leaves out assets/gone.png and assets/lost.png, whose contents are missing.',
+        'The playable build leaves out assets/den-kit/brass-knob.svg and assets/kept.png: they could not be read (export again).',
+      ]);
+      const read = await readWorkFile(bytes, catalog);
+      if (!read.ok) throw new Error(read.error);
+      expect(read.contents.has(keptHash)).toBe(true);
+      expect(read.contents.has(lostHash)).toBe(false);
+      expect(Object.keys(read.build)).toContain(PLAYABLE_MANIFEST);
+      expect(Object.keys(read.build).filter(path => path.startsWith('assets/'))).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('names the files in one message, the rest counted after five', () => {

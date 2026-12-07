@@ -4,9 +4,9 @@
 // was built with (player/ next to den-kit's page), and, when the work has code parts,
 // their build from the workspace (npm run build) while it holds that document's
 // files. A part that cannot be made is left out and said so, and an asset whose
-// contents are missing is left out and listed; the rest still plays. Every file goes
-// in through putPlayableFile, so a file from the work that is not in its own place,
-// or would take another file's place, stops the build instead.
+// contents are missing or cannot be read is left out and listed; the rest still
+// plays. Every file goes in through putPlayableFile, so a file from the work that is
+// not in its own place, or would take another file's place, stops the build instead.
 import { serializeDocument } from '../work/persistence.ts';
 import {
   PARTS_FOLDER,
@@ -88,8 +88,10 @@ export async function buildPlayable(
   putPlayableFile(build, 'den-kit', PROCESSOR_WASM, new Uint8Array(artifact.wasm));
   const assets = assetsOf(doc.files);
   for (const [path, file] of Object.entries(doc.files)) {
-    if (!isContent(file) || !assets[path]) continue;
-    const bytes = await session.assets.read(assets[path]);
+    const asset = assets[path];
+    if (!isContent(file) || !asset) continue;
+    // A read that fails counts as missing, as contents that are gone do.
+    const bytes = await session.assets.read(asset).catch(() => null);
     if (bytes) putPlayableFile(build, 'asset', path, bytes);
     else missing.push(path);
   }
