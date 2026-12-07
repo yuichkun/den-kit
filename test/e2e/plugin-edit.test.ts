@@ -656,7 +656,9 @@ describe('building the plugin screen by hand', () => {
     );
     await page.keyboard.press('Control+KeyZ');
     assert.equal(await kit(page, k => k.doc.value.ui.look.tokens.accent), undefined);
-    // Start screen: a work, then Tab to the looks and pick another work's look.
+    // Start screen: a work, then Tab to the looks and pick another work's look. Keys only: the pointer
+    // rests off the works, which it would pick by hovering.
+    await page.mouse.move(0, 0);
     await page.keyboard.press('Control+Alt+KeyN');
     await page.waitForSelector('[data-testid=start-screen]');
     await page.keyboard.press('ArrowDown'); // to the works (the first is picked)
