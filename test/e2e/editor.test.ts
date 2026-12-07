@@ -16,6 +16,16 @@ after(async () => {
 // Run fn(window.__kit) in the page (serialized; no closures over test variables).
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
+/** Lets the browser draw a few frames, so it updates what is under a resting mouse. */
+const frames = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>(r => {
+        let n = 3;
+        const tick = () => (--n ? requestAnimationFrame(tick) : r());
+        requestAnimationFrame(tick);
+      }),
+  );
 // Order-independent document snapshot (undo restores content; record key order may differ).
 const snapshot = (page: Page) =>
   kit(page, k => {
@@ -84,6 +94,38 @@ describe('patch editor', () => {
     // Singletons are disabled in the palette.
     await page.click('.grid-palette .catgrid button:has-text("I/O")');
     assert.ok(await page.locator('.grid-palette .tile[data-type="kit.out"].disabled').count());
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('the search popup adds the top match after typing, even with the mouse resting over the list; moving the mouse still picks a row', async () => {
+    const { page, errors } = await fresh();
+    await page.locator('[data-testid=patch-view]').click({ position: { x: 20, y: 20 } });
+    await page.keyboard.press('Tab');
+    await page.waitForSelector('[data-testid=palette-search]');
+    const list = (await page.locator('.palette ul').boundingBox())!;
+    await page.mouse.move(list.x + list.width / 2, list.y + Math.min(list.height, 300) * 0.6);
+    const active = () => page.locator('.palette li.active').getAttribute('data-type');
+    const row = (i: number) => page.locator('.palette li[data-type]').nth(i);
+    for (const c of 'delay') {
+      await page.keyboard.type(c);
+      await frames(page);
+      assert.equal(await active(), await row(0).getAttribute('data-type'), `after "${c}" the top row is chosen`);
+    }
+    const second = (await row(1).boundingBox())!;
+    await page.mouse.move(second.x + 10, second.y + second.height / 2);
+    assert.equal(await active(), await row(1).getAttribute('data-type'));
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('y');
+    await frames(page);
+    const top = await row(0).getAttribute('data-type');
+    assert.equal(await active(), top);
+    const types = () => kit(page, k => Object.values<any>(k.doc.value.nodes).map((n: any) => n.type));
+    const before = await types();
+    await page.keyboard.press('Enter');
+    const after = await types();
+    assert.equal(after.length, before.length + 1);
+    assert.equal(after.filter((t: string) => t === top).length, before.filter((t: string) => t === top).length + 1);
     assert.deepEqual(errors, []);
     await page.close();
   });

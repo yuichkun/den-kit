@@ -12,6 +12,16 @@ import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts'
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
+/** Lets the browser draw a few frames, so it updates what is under a resting mouse. */
+const frames = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>(r => {
+        let n = 3;
+        const tick = () => (--n ? requestAnimationFrame(tick) : r());
+        requestAnimationFrame(tick);
+      }),
+  );
 interface ElementInfo {
   id: string;
   kind: string;
@@ -118,6 +128,49 @@ describe('building the plugin screen by hand', () => {
     await page.keyboard.press('Control+KeyZ');
     assert.equal((await els(page)).length, 3);
     assert.equal(await page.locator('[data-element=text1]').innerText(), 'Hello');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('Shift+Space adds the top match after typing, even with the mouse resting over the list; moving the mouse still picks a row', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await page.keyboard.press('Shift+Space');
+    const menu = (await page.locator('[data-testid=insert-menu]').boundingBox())!;
+    // The list opens in the middle of the plugin, where the mouse usually is.
+    await page.mouse.move(menu.x + menu.width / 2, menu.y + menu.height * 0.3);
+    const current = () => page.locator('.insert-menu .item.current').getAttribute('data-insert');
+    for (const c of 'knob') {
+      await page.keyboard.type(c);
+      await frames(page);
+      assert.equal(
+        await page.locator('.insert-menu .item').first().getAttribute('data-insert'),
+        await current(),
+        `after "${c}" the top row is chosen`,
+      );
+    }
+    // A name that matches comes before a description that mentions it (the lamp's).
+    assert.equal(await current(), 'knob');
+    // Moving the mouse over a row chooses it.
+    const second = (await page.locator('.insert-menu .item').nth(1).boundingBox())!;
+    await page.mouse.move(second.x + 10, second.y + second.height / 2);
+    assert.equal(
+      await current(),
+      await page.locator('.insert-menu .item').nth(1).getAttribute('data-insert'),
+    );
+    // Typing again goes back to the top row, and Enter adds it.
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('b');
+    await frames(page);
+    assert.equal(await current(), 'knob');
+    const knobs = () =>
+      kit(page, k => Object.values<any>(k.doc.value.nodes).filter((n: any) => n.type === 'ui.knob').length);
+    const n0 = await knobs();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=insert-menu]', { state: 'detached' });
+    assert.equal(await knobs(), n0 + 1, 'Enter added a knob');
+    assert.ok(!(await els(page)).some(e => e.kind === 'led'), 'no lamp was added');
     assert.deepEqual(errors, []);
     await page.close();
   });
