@@ -6,7 +6,12 @@
 // its size and whether the plugin plays, and every frame the sound and the
 // controls' values; the part sends back the controls it moves (one drag, or one
 // burst of moves, is one ⌘Z step, as with a canvas), its errors and console lines
-// (the AI reads them), and a picture of itself when den-kit looks at the plugin. A
+// (the AI reads them), and a picture of itself when den-kit looks at the plugin.
+// Keys go one way only, from den-kit to the part: den-kit never takes a key from a part's page, whose
+// code could make one up. When a part's page gets the focus, den-kit takes it back to the part's box, so
+// the keys a person presses reach den-kit as its own key events, and it passes a copy on to the part.
+// The page keeps the focus only while a text field in it has it, and for a part whose kit does not
+// know this (its hello has no `keys: 2`); den-kit's shortcuts then wait for a click outside the part. A
 // broken part shows its error in its box; the rest of the plugin keeps playing. The frame runs scripts
 // on its own origin and nothing more (no popups, forms or leaving the frame), and
 // may use only the devices the person allowed for this work. Messages count only
@@ -45,6 +50,8 @@ const error = ref<string | null>(null);
 const interactive = ref(true);
 /** Bumped to load the page again. */
 const generation = ref(0);
+/** The part's kit lets den-kit keep the keyboard and takes the keys from it (its hello says `keys: 2`). */
+let relays = false;
 let hello = 0,
   changedAt = 0,
   reloadTimer: ReturnType<typeof setTimeout> | null = null,
@@ -133,6 +140,7 @@ function onMessage(e: MessageEvent) {
   switch (m.type) {
     case 'hello': {
       hello = Date.now();
+      relays = m.keys === 2;
       acked = 0;
       interactive.value = m.interactive !== false;
       state.value = 'loading';
@@ -217,25 +225,12 @@ function onMessage(e: MessageEvent) {
       }
       return;
     }
-    case 'key': {
-      // A key pressed while the part has the focus, which it did not use: den-kit's shortcuts and keyboard get it.
-      if (props.preview) return;
-      const init: KeyboardEventInit = {
-        key: String(m.key ?? ''),
-        code: String(m.code ?? ''),
-        metaKey: !!m.meta,
-        ctrlKey: !!m.ctrl,
-        shiftKey: !!m.shift,
-        altKey: !!m.alt,
-        repeat: !!m.repeat,
-        bubbles: true,
-        cancelable: true,
-      };
-      (box.value ?? window).dispatchEvent(
-        new KeyboardEvent(m.kind === 'keyup' ? 'keyup' : 'keydown', init),
-      );
+    case 'focus':
+      // The part's page has the focus. Unless a text field there has it, den-kit takes the keyboard back
+      // and passes the part the keys pressed from here on (relayKey).
+      if (relays && m.typing !== true && document.activeElement === frame.value)
+        box.value?.focus({ preventScroll: true });
       return;
-    }
     case 'asset': {
       const req = m.req,
         id = String(m.id ?? '');
@@ -274,6 +269,26 @@ function picture(): Promise<string | null> {
   });
 }
 
+/** A key the person pressed while the part's box has the focus: den-kit acts on it as on any key, and the part gets a copy. */
+function relayKey(e: KeyboardEvent) {
+  if (!e.isTrusted || e.target !== box.value || !relays || props.preview || !props.play) return;
+  post({
+    type: 'key',
+    kind: e.type,
+    key: e.key,
+    code: e.code,
+    meta: e.metaKey,
+    ctrl: e.ctrlKey,
+    shift: e.shiftKey,
+    alt: e.altKey,
+    repeat: e.repeat,
+  });
+}
+/** The focus left the part (its box and its page): the part hears that the person went elsewhere. */
+function left(e: FocusEvent) {
+  if (relays && !(e.relatedTarget instanceof Node && box.value?.contains(e.relatedTarget)))
+    post({ type: 'blur' });
+}
 function tick(t: number) {
   raf = requestAnimationFrame(tick);
   if (state.value !== 'ready' && state.value !== 'loading') return;
@@ -398,6 +413,10 @@ defineExpose({ state, error });
     class="code-box"
     :class="{ live: play && interactive && state === 'ready' }"
     data-code-part
+    tabindex="-1"
+    @keydown="relayKey"
+    @keyup="relayKey"
+    @focusout="left"
     :data-code-state="state"
     :data-code-error="state === 'error' || state === 'missing' ? (error ?? undefined) : undefined"
   >
@@ -405,6 +424,7 @@ defineExpose({ state, error });
       ref="frame"
       class="page"
       title="code part"
+      tabindex="-1"
       sandbox="allow-scripts allow-same-origin"
       :allow="allow"
       :class="{ shown: state === 'ready' || state === 'loading' }"
@@ -417,6 +437,7 @@ defineExpose({ state, error });
 .code-box {
   position: absolute;
   inset: 0;
+  outline: none;
 }
 .page {
   position: absolute;

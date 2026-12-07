@@ -105,6 +105,11 @@ The same part can be placed several times with different props.
 - `kit.size`, `kit.onResize(fn)` — the box in design pixels (draw for
   `devicePixelRatio`).
 - `kit.mode` — `'play'` or `'edit'` (being laid out; no mouse then).
+- Keys: den-kit keeps the keyboard. After the musician presses a part, the keys they
+  press reach den-kit (its shortcuts, the computer keyboard's notes) and, as
+  `keydown` / `keyup` events, the part's element that was pressed; a part cannot
+  keep a key from den-kit. Only while an `<input>`, `<textarea>`, `<select>` or
+  `contenteditable` element of the part has the focus do the keys stay in the part.
 - `await kit.asset(path)` — a file of the work (assets/…) as a URL you can use,
   or null when there is none.
 - A code part reaches only its own origin and the origins the musician allowed

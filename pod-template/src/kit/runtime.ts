@@ -2,10 +2,11 @@
 // opens this page in a frame on the plugin with ?part=<name>&el=<element id>
 // &host=<its origin>, and they talk with postMessage only:
 //   page → den-kit: hello (the part's settings), ready, set / end (moves), error,
-//                   log, picture (a PNG of the part), asset? (a picture by id), key
-//                   (keys the part does not use), missing (no such part)
+//                   log, picture (a PNG of the part), asset? (a picture by id), focus
+//                   (this page has the focus; a text field has it or not), missing (no such part)
 //   den-kit → page: init, props, controls, frame (sound + values), look, size,
-//                   mode, picture? (asks for one), asset (a URL on the page's own origin, or bytes)
+//                   mode, picture? (asks for one), asset (a URL on the page's own origin, or bytes),
+//                   key (a key the person pressed), blur (the person went elsewhere)
 import type { Audio, ControlValue, Kit, Part, PropSpecs, PropValues } from './index';
 import { CONTROLS, type ControlId } from './controls';
 import { picture } from './picture';
@@ -95,29 +96,76 @@ if (import.meta.hot) {
   import.meta.hot.on('vite:ws:connect', () => post({ type: 'hmr', state: 'connected' }));
 }
 
-// Keys the part does not use go on to den-kit (⌘Z, the computer keyboard's notes, Space…), so clicking a
-// part does not take the keyboard away. A part that uses a key calls preventDefault() on it.
+// Keys. den-kit keeps the keyboard, so that the keys it acts on are the ones a person pressed: when this
+// page gets the focus and no text field here has it, den-kit takes the focus back and sends the keys pressed
+// from then on (`key`). They arrive here as keydown / keyup events on the element that had the focus, which
+// keeps counting as focused (its blur waits) until den-kit says the person went elsewhere (`blur`). While a
+// text field here has the focus, the keys stay in this page and den-kit sees none of them.
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
-for (const kind of ['keydown', 'keyup'] as const) {
-  window.addEventListener(kind, e => {
-    if (typing(e.target)) return;
-    setTimeout(() => {
-      if (!e.defaultPrevented)
-        post({
-          type: 'key',
-          kind,
-          key: e.key,
-          code: e.code,
-          meta: e.metaKey,
-          ctrl: e.ctrlKey,
-          shift: e.shiftKey,
-          alt: e.altKey,
-          repeat: e.repeat,
-        });
-    });
+// Told once the focus has settled: the window gets it before the element that was pressed does.
+let telling = false;
+const tellFocus = () => {
+  if (telling) return;
+  telling = true;
+  setTimeout(() => {
+    telling = false;
+    if (document.hasFocus()) post({ type: 'focus', typing: typing(document.activeElement) });
   });
-}
+};
+window.addEventListener('focus', tellFocus);
+document.addEventListener('focusin', tellFocus);
+document.addEventListener('focusout', tellFocus);
+/** The element whose focus den-kit holds: it lost the focus with this window, and has not heard so. */
+let kept: Element | null = null;
+const lose = (target: EventTarget) => {
+  target.dispatchEvent(new FocusEvent('blur'));
+  target.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+};
+for (const type of ['blur', 'focusout'] as const)
+  window.addEventListener(
+    type,
+    e => {
+      const target = e.target;
+      if (!e.isTrusted || !(target instanceof Element) || (e as FocusEvent).relatedTarget) return;
+      // The focus went to no other element here: to nothing, or away with the window. The element hears
+      // of the first at once, and of the second when den-kit says the person went elsewhere.
+      e.stopImmediatePropagation();
+      if (type === 'focusout') return;
+      setTimeout(() => {
+        if (document.hasFocus()) lose(target);
+        else kept = target;
+      });
+    },
+    true,
+  );
+document.addEventListener('focusin', e => {
+  if (kept && kept !== e.target) lose(kept);
+  kept = null;
+});
+window.addEventListener('message', (e: MessageEvent) => {
+  if (e.source !== window.parent || (host !== '*' && e.origin !== host)) return;
+  const m = e.data as { denkit?: number; type?: string } & Record<string, unknown>;
+  if (!m || m.denkit !== 1) return;
+  if (m.type === 'key')
+    (kept ?? document.activeElement ?? document.body).dispatchEvent(
+      new KeyboardEvent(m.kind === 'keyup' ? 'keyup' : 'keydown', {
+        key: String(m.key ?? ''),
+        code: String(m.code ?? ''),
+        metaKey: !!m.meta,
+        ctrlKey: !!m.ctrl,
+        shiftKey: !!m.shift,
+        altKey: !!m.alt,
+        repeat: !!m.repeat,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  else if (m.type === 'blur' && kept) {
+    lose(kept);
+    kept = null;
+  }
+});
 
 // A WebGL canvas keeps its picture between frames, so den-kit can take a picture of it.
 const getContext = HTMLCanvasElement.prototype.getContext;
@@ -515,6 +563,7 @@ export function boot(modules: Modules) {
         part: partName,
         props: d.props ?? {},
         interactive: d.interactive !== false,
+        keys: 2,
       });
     },
     error =>

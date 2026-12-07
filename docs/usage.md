@@ -115,6 +115,11 @@ A code part is part of the plugin screen written in code, in the web project tha
 Project workspace keeps for each work. The [code-part guide](../pod-template/AGENTS.md)
 and the [API definitions](../pod-template/src/kit/index.ts) describe how to write one.
 
+After you click a code part, the keyboard still works as everywhere else: the shortcuts
+and the computer keys that play notes reach den-kit, and the part gets the same keys.
+While you type in a text field of a code part, den-kit's shortcuts wait until you click
+outside it. A code part cannot press a key for you.
+
 A code part runs in a frame at the work's own address. It reaches nothing else unless
 you allow it: a work lists the addresses its code parts need, each with a reason (the
 AI can add to the list), and **Network and devices for code parts** in the Project tab
