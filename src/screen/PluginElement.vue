@@ -21,6 +21,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   (e: 'set', id: string, values: Record<string, number | boolean>, gesture: string): void;
+  /** A canvas's error (null once it draws), with the line of its code when known. */
+  (e: 'canvasStatus', error: string | null, line?: number): void;
 }>();
 const meters = inject<Ref<Meters> | null>(LEVEL, null);
 const el = computed(() => props.element);
@@ -152,6 +154,7 @@ const stroke = computed(() =>
       :controls="controls"
       :play="play"
       @set="(id, values, gesture) => emit('set', id, values, gesture)"
+      @status="(error, line) => emit('canvasStatus', error, line)"
     />
     <PluginCode
       v-else-if="el.kind === 'code'"

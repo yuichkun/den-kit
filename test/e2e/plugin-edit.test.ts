@@ -403,6 +403,44 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it("a canvas's code editor shows the draft's error at full size, also for a canvas larger than the preview", async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addElement',
+          element: {
+            kind: 'canvas',
+            code: 'export default (ctx, f) => ctx.fillRect(0, 0, f.w, f.h);',
+            rect: { x: 20, y: 20, w: 640, h: 360 },
+          },
+        },
+      ]),
+    );
+    await kit(page, k => k.select(['canvas1']));
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=canvas-editor]');
+    await page.fill(
+      '[data-testid=canvas-source]',
+      'export default function draw(ctx, f) {\n  ctx.fillRect(0, 0, f.w, f.h);\n  ctx.fillRect(0, 0, nope.w, 1);\n}',
+    );
+    const status = page.locator('[data-testid=canvas-status]');
+    await status.waitFor({ timeout: 10000 });
+    assert.equal(await status.textContent(), 'Drawing: nope is not defined (line 3)');
+    // Its text is not scaled down with the preview.
+    assert.ok((await status.boundingBox())!.height >= 14);
+    // Fixed: the error goes.
+    await page.fill(
+      '[data-testid=canvas-source]',
+      'export default function draw(ctx, f) {\n  ctx.fillRect(0, 0, f.w, f.h);\n}',
+    );
+    await status.waitFor({ state: 'detached', timeout: 10000 });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('decorations never block the controls under them while playing; lamps follow their switch', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
