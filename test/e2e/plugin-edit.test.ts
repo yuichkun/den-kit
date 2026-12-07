@@ -840,6 +840,43 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it('a press on a canvas that handles the mouse takes the focus from the AI prompt: the computer keys play after it', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.evaluate(() =>
+      (window as any).__kit.commit([
+        {
+          op: 'addElement',
+          element: {
+            kind: 'canvas',
+            code: 'export default { draw(ctx, f) { ctx.clearRect(0, 0, f.w, f.h); }, pointer() {} };',
+            rect: { x: 40, y: 40, w: 300, h: 200 },
+          },
+        },
+      ]),
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-element=canvas1] .canvas-box[data-interactive]');
+    // A request half typed, then a press on the canvas.
+    await page.click('[data-testid=ai-input]');
+    await page.keyboard.type('rain');
+    const b = (await page.locator('[data-element=canvas1] .canvas-box').boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute('data-testid')),
+      'plugin-view',
+    );
+    // A plays its note instead of going into the prompt, which keeps what was typed.
+    await page.keyboard.down('KeyA');
+    await page.waitForFunction(() => (window as any).__kit.heldNotes.value.length === 1);
+    await page.keyboard.up('KeyA');
+    assert.equal(await page.inputValue('[data-testid=ai-input]'), 'rain');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a work opens with every value showing (text bound to its controls)', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
