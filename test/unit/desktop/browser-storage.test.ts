@@ -294,4 +294,44 @@ describe("the development host's storage", () => {
     expect(await browserStorage(local(), factory).read(WORK)).toBeNull();
     expect(await browserStorage(local(), factory).keys('den-kit:')).toEqual([]);
   });
+
+  it('a write or removal on its way as the page goes away is not undone by a record written as a page went away before', async () => {
+    const { factory, hold, peek } = database();
+    /** A page that went away after saving `value`: it is kept in the database for that. */
+    const wentAway = async (value: string) => {
+      const page = new EventTarget();
+      const storage = browserStorage(local(), factory, page);
+      await storage.keys('den-kit:');
+      page.dispatchEvent(new Event('pagehide'));
+      await storage.write(WORK, value);
+      await settle();
+    };
+    /** The next page changes the record; it goes away while the records still have the change on its way. */
+    const goesAway = async (
+      change: (storage: ReturnType<typeof browserStorage>) => Promise<void>,
+    ) => {
+      const page = new EventTarget();
+      const storage = browserStorage(local(), factory, page);
+      await storage.keys('den-kit:');
+      const letGo = hold(RECORDS_DB);
+      const changed = change(storage);
+      await settle();
+      page.dispatchEvent(new Event('pagehide'));
+      await changed;
+      await settle();
+      return letGo;
+    };
+    await wentAway('older');
+    let letGo = await goesAway(storage => storage.write(WORK, 'newer'));
+    expect(peek(LEAVING_DB, WORK)).toBe('newer');
+    letGo();
+    await settle();
+    expect(await browserStorage(local(), factory).read(WORK)).toBe('newer');
+    await wentAway('older');
+    letGo = await goesAway(storage => storage.remove(WORK));
+    expect(peek(LEAVING_DB, WORK)).toBeUndefined();
+    letGo();
+    await settle();
+    expect(await browserStorage(local(), factory).read(WORK)).toBeNull();
+  });
 });

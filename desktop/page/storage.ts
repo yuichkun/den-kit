@@ -109,6 +109,13 @@ function idbRecords(
       waiting.delete(letGo);
     }
   };
+  /** Changes `key` in `leaving` (committed at once). */
+  const leave = (key: string, edit: (s: IDBObjectStore) => void): IDBTransaction => {
+    const { tx, records: s } = records('readwrite', leaving!);
+    edit(s);
+    tx.commit?.();
+    return tx;
+  };
   /** A record written as the page went away, or null. */
   const left = async (key: string): Promise<string | null> => {
     if (!leaving) return null;
@@ -142,24 +149,26 @@ function idbRecords(
       const { tx, records: s } = records('readwrite', away ?? db);
       s.put(value, key);
       tx.commit?.();
-      if (!(await keptHere(tx)) || away) return;
+      if (away) return;
+      if (!(await keptHere(tx))) {
+        // The page went away first: kept in `leaving` too, so that no older record there is read instead.
+        if (leaving) leave(key, l => l.put(value, key));
+        return;
+      }
       forget(key);
       // Newer than a record written as a page went away (this one, back from the back/forward cache, or another).
-      if (leaving) {
-        const { tx: older, records: l } = records('readwrite', leaving);
-        l.delete(key);
-        older.commit?.();
-        await keptHere(older);
-      }
+      if (leaving) await keptHere(leave(key, l => l.delete(key)));
     },
     async remove(key) {
-      for (const where of leaving ? [db, leaving] : [db]) {
+      // From both at once: the page may go away before either is kept.
+      const done = [db, leaving].flatMap(where => {
+        if (!where) return [];
         const { tx, records: s } = records('readwrite', where);
         s.delete(key);
         tx.commit?.();
-        if (!(await keptHere(tx))) return;
-      }
-      forget(key);
+        return [keptHere(tx)];
+      });
+      if ((await Promise.all(done)).every(Boolean)) forget(key);
     },
     async keys(prefix) {
       const found = new Set<string>();
