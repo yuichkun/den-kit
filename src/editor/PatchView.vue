@@ -644,7 +644,7 @@ defineExpose({ openPalette, fit });
       <InkToolbar v-if="inking" view="patch" />
       <Palette
         v-if="palette"
-        :style="{ left: `${palette.x}px`, top: `${palette.y}px` }"
+        :at="{ x: palette.x, y: palette.y }"
         @pick="pick"
         @close="palette = null"
       />

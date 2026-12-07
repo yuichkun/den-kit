@@ -2,17 +2,29 @@
 // The search popup (Tab on the patch) for adding a block, a control or a part by name.
 // Only a moving mouse chooses a row, so rows that slide under a resting mouse
 // while typing never take the choice.
-import { computed, nextTick, onMounted, ref, useId } from 'vue';
+import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
 import type { NodeDef } from '../work/catalog.ts';
 import { partUses } from '../work/parts.ts';
 import { useSession } from './context.ts';
 import { composing } from './keys.ts';
+import { fitPopupStyle } from './popup-fit.ts';
 
+/** `at`: where its top left corner goes in the patch, which it moves to fit the patch. */
+const props = defineProps<{ at: { x: number; y: number } }>();
 const emit = defineEmits<{ (e: 'pick', type: string): void; (e: 'close'): void }>();
 const session = useSession();
 const query = ref('');
 const input = ref<HTMLInputElement | null>(null);
 const active = ref(0);
+const box = ref<HTMLElement | null>(null);
+const place = ref<Record<string, string>>({});
+async function fit() {
+  place.value = {};
+  await nextTick();
+  if (box.value) place.value = fitPopupStyle(box.value, props.at);
+}
+onMounted(fit);
+watch(() => `${props.at.x},${props.at.y}`, fit);
 const order = [
   'part',
   'mine',
@@ -116,7 +128,7 @@ function key(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="palette" @pointerdown.stop>
+  <div ref="box" class="palette" :style="place" @pointerdown.stop>
     <input
       ref="input"
       v-model="query"
@@ -149,8 +161,8 @@ function key(e: KeyboardEvent) {
 .palette {
   position: absolute;
   z-index: 20;
-  width: 320px;
-  max-height: 420px;
+  width: min(320px, var(--room-width, 320px));
+  max-height: min(420px, var(--room-height, 420px));
   display: flex;
   flex-direction: column;
   background: var(--app-chrome);
