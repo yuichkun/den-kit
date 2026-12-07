@@ -341,6 +341,29 @@ describe('building the plugin screen by hand', () => {
       null,
       { timeout: 10000 },
     );
+    // Code that does not load shows why, and still does after a frame's time limit has passed.
+    await page.evaluate(
+      code => (window as any).__kit.commit([{ op: 'updateElement', id: 'canvas1', set: { code } }]),
+      'export default function draw(ctx, f) { ctx.fillRect(0, 0, 10, ; }',
+    );
+    const loadError = () =>
+      page.evaluate(() =>
+        document
+          .querySelector('[data-element=canvas1] [data-canvas-error]')
+          ?.getAttribute('data-canvas-error'),
+      );
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[data-element=canvas1] [data-canvas-error]')
+          ?.getAttribute('data-canvas-error')
+          ?.startsWith('Loading: '),
+      null,
+      { timeout: 10000 },
+    );
+    const why = await loadError();
+    await page.waitForTimeout(2500);
+    assert.equal(await loadError(), why);
     // An endless loop: stopped after the time limit, with a message; the editor still answers.
     await kit(page, k =>
       k.commit([
