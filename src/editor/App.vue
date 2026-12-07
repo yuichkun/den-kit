@@ -526,7 +526,7 @@ async function importPatch(e: Event) {
             </div>
             <button
               v-if="focusMode"
-              class="leave-focus"
+              class="primary leave-focus"
               data-testid="leave-focus"
               @click="setFocus(false)"
             >
