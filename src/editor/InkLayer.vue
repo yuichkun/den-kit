@@ -342,7 +342,7 @@ defineExpose({ finishText });
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.note.note {
+.mark[data-kind='note'] .note {
   background: color-mix(in srgb, var(--pen) 28%, var(--note-body));
   color: var(--note-text);
   border: 2px solid var(--pen);

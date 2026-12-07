@@ -173,6 +173,52 @@ describe('sketching for the AI', () => {
   );
 
   it(
+    'a text is plain letters in its colour, as in the picture for the AI; a sticky note has its paper',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      await page.click('[data-testid=view-plugin]');
+      const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
+      await panel.waitFor();
+      await page.keyboard.press('p');
+      await page.click('[data-testid=ink-bar] [data-color="#ffd166"]');
+      const b = (await panel.boundingBox())!;
+      for (const [tool, y, words] of [
+        ['note', 20, 'a note'],
+        ['text', 160, 'a text'],
+      ] as const) {
+        await page.click(`[data-testid=ink-bar] [data-tool=${tool}]`);
+        await page.mouse.click(b.x + 20, b.y + y);
+        await page.waitForSelector('[data-testid=ink-note-input]');
+        await page.keyboard.type(words);
+        await page.keyboard.press('Enter');
+      }
+      const look = (kind: string) =>
+        page.locator(`[data-ink=plugin] [data-kind=${kind}] .note`).evaluate(el => {
+          const s = getComputedStyle(el);
+          return {
+            paper: s.backgroundColor,
+            border: s.borderTopWidth,
+            shadow: s.boxShadow,
+            color: s.color,
+          };
+        });
+      const note = await look('note');
+      assert.notEqual(note.paper, 'rgba(0, 0, 0, 0)', 'a sticky note has its paper');
+      assert.equal(note.border, '2px');
+      assert.deepEqual(await look('text'), {
+        paper: 'rgba(0, 0, 0, 0)',
+        border: '0px',
+        shadow: 'none',
+        color: 'rgb(255, 209, 102)',
+      });
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it(
     'a box attaches its module to a short LLM request; an arrow goes with a picture of the patch',
     { timeout: 180000 },
     async () => {
