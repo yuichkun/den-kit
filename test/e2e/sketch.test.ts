@@ -275,6 +275,66 @@ describe('sketching for the AI', () => {
   );
 
   it(
+    'on the patch, the letters of a note and a text zoom with their box, so what fit still fits',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      const pane = (await page.locator('.vue-flow__pane').boundingBox())!;
+      await page.keyboard.press('p');
+      for (const [tool, x, words] of [
+        ['note', 40, 'turn the cutoff down a bit and add reverb'],
+        ['text', 320, 'louder here'],
+      ] as const) {
+        await page.click(`[data-testid=ink-bar] [data-tool=${tool}]`);
+        await page.mouse.click(pane.x + x, pane.y + pane.height - 200);
+        await page.waitForSelector('[data-testid=ink-note-input]');
+        await page.keyboard.type(words);
+        await page.keyboard.press('Enter');
+      }
+      await page.keyboard.press('Escape');
+      // Each box on screen: its width, the size of its letters, and whether its words fit.
+      const boxes = () =>
+        page.locator('[data-ink=patch] .note').evaluateAll(els =>
+          els.map(el => {
+            const r = el.getBoundingClientRect();
+            const scale = r.width / (el as HTMLElement).offsetWidth;
+            return {
+              width: r.width,
+              letters: parseFloat(getComputedStyle(el).fontSize) * scale,
+              fits: el.scrollHeight <= el.clientHeight + 1,
+            };
+          }),
+        );
+      const made = await boxes();
+      assert.deepEqual(
+        made.map(b => [Math.round(b.letters), b.fits]),
+        [
+          [15, true],
+          [15, true],
+        ],
+        'made with 15 px letters that fit',
+      );
+      for (let i = 0; i < 3; i++) {
+        await page.keyboard.press('Control+Minus');
+        await page.waitForTimeout(400);
+      }
+      const zoomed = await boxes();
+      zoomed.forEach((b, i) => {
+        const was = made[i]!;
+        assert.ok(b.width < was.width * 0.8, `the patch zoomed out: ${JSON.stringify(b)}`);
+        assert.ok(
+          Math.abs(b.letters / b.width / (was.letters / was.width) - 1) < 0.02,
+          `letters in step with the box: ${JSON.stringify([was, b])}`,
+        );
+        assert.equal(b.fits, true, 'what fit still fits');
+      });
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it(
     'a stylus draws where it touches nothing and works as usual on a knob; the first time it says so; it can be turned off',
     { timeout: 120000 },
     async () => {
