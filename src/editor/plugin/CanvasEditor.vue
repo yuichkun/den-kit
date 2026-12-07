@@ -1,12 +1,15 @@
 <script setup lang="ts">
 // The code of a canvas, with a live preview: the draft runs as you type
 // (after a pause), so mistakes show at once; Apply (⌘Enter) puts it on the plugin.
+// What is typed stays a draft until Apply (code-draft.ts).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CanvasElement } from '../../work/ui.ts';
 import { pluginSpec } from '../../screen/build.ts';
 import { CANVAS_TEMPLATE } from '../../screen/inserts.ts';
 import PluginWindow from '../../screen/PluginWindow.vue';
 import type { PluginSpec } from '../../screen/spec.ts';
+import { useCodeDraft } from '../code-draft.ts';
+import CodeNotice from '../CodeNotice.vue';
 import { useSession } from '../context.ts';
 import { controlWriter } from '../play.ts';
 import CodeArea from '../CodeArea.vue';
@@ -17,8 +20,13 @@ const session = useSession();
 const element = computed(
   () => session.doc.value.ui.elements[props.id] as CanvasElement | undefined,
 );
-const code = ref(element.value?.code ?? CANVAS_TEMPLATE);
-const propsText = ref(JSON.stringify(element.value?.props ?? {}, null, 1));
+type Draft = { code: string; props: string };
+const saved = (): Draft => ({
+  code: element.value?.code ?? CANVAS_TEMPLATE,
+  props: JSON.stringify(element.value?.props ?? {}, null, 1),
+});
+const code = ref(saved().code);
+const propsText = ref(saved().props);
 const preview = ref(code.value);
 const status = ref<string | null>(null);
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -35,6 +43,24 @@ const parsedProps = computed(() => {
   } catch {
     return null;
   }
+});
+/** Settings that parse compare as what they apply, however they are spaced. */
+const settingsKey = (text: string) => {
+  try {
+    return JSON.stringify(JSON.parse(text || '{}'));
+  } catch {
+    return text;
+  }
+};
+const draft = useCodeDraft<Draft>({
+  saved,
+  draft: () => ({ code: code.value, props: propsText.value }),
+  load: d => {
+    code.value = d.code;
+    propsText.value = d.props;
+  },
+  key: d => JSON.stringify([d.code, settingsKey(d.props)]),
+  close: () => emit('close'),
 });
 const dirty = computed(
   () =>
@@ -61,19 +87,97 @@ const spec = computed<PluginSpec | null>(() => {
     items: [{ kind: 'element', id: el.id, element: draft }],
   };
 });
-function apply() {
+/** Apply; over a change to the work only when asked (`over`). */
+function apply(over = false) {
+  if (draft.changed.value && !over) return false;
   if (!parsedProps.value) {
     session.toast('warn', 'Settings must be a JSON object, e.g. {"speed": 2}.');
-    return;
+    return false;
   }
   const r = session.commit(
-    [{ op: 'updateElement', id: props.id, set: { code: code.value, props: parsedProps.value } }],
+    [
+      {
+        op: 'updateElement',
+        id: props.id,
+        set: { code: code.value, props: parsedProps.value },
+      },
+    ],
     { label: `Edit ${props.id} code` },
   );
-  if (!r.ok) session.toast('warn', r.error.message);
+  if (!r.ok) {
+    session.toast('warn', r.error.message);
+    return false;
+  }
+  draft.applied();
+  draft.ask.value = null;
   // Apply turns itself off: the code keeps the keys.
-  else source.value?.focus();
+  source.value?.focus();
+  return true;
 }
+function template() {
+  if (code.value !== saved().code) draft.ask.value = 'template';
+  else code.value = CANVAS_TEMPLATE;
+}
+// An answered question gives the keys back to the code.
+watch(draft.ask, a => {
+  if (!a) source.value?.focus();
+});
+const notice = computed(() => {
+  const keep = {
+    id: 'keep',
+    label: 'Keep editing',
+    run: () => (draft.ask.value = null),
+  };
+  if (draft.ask.value === 'template')
+    return {
+      text: 'Replace your code with the template?',
+      focus: true,
+      actions: [
+        {
+          id: 'replace',
+          label: 'Replace',
+          run: () => {
+            code.value = CANVAS_TEMPLATE;
+            draft.ask.value = null;
+          },
+        },
+        keep,
+      ],
+    };
+  if (draft.ask.value === 'close')
+    return {
+      text: 'Your changes are not applied.',
+      focus: true,
+      actions: [
+        ...(draft.changed.value
+          ? []
+          : [
+              {
+                id: 'apply',
+                label: 'Apply and close',
+                primary: true,
+                run: () => apply() && emit('close'),
+              },
+            ]),
+        { id: 'discard', label: 'Discard', run: () => emit('close') },
+        keep,
+      ],
+    };
+  if (draft.changed.value)
+    return {
+      text: 'The code changed while you were editing (by the AI or another edit).',
+      focus: false,
+      actions: [
+        { id: 'load', label: 'Use the changed code', run: draft.reload },
+        {
+          id: 'overwrite',
+          label: 'Apply mine instead',
+          run: () => apply(true),
+        },
+      ],
+    };
+  return null;
+});
 function key(e: KeyboardEvent) {
   if (e.key === 'Tab') {
     e.preventDefault();
@@ -85,11 +189,6 @@ function key(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
     e.preventDefault();
     apply();
-  }
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    e.stopPropagation();
-    emit('close');
   }
 }
 // The preview plays: a canvas that handles the mouse moves the real controls (one ⌘Z each press).
@@ -103,17 +202,24 @@ onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=plugin-v
 </script>
 
 <template>
-  <div class="overlay" @pointerdown.self="emit('close')">
+  <div class="overlay" @pointerdown.self="draft.requestClose">
     <div class="modal" data-testid="canvas-editor">
       <header>
         <b>Canvas {{ id }}</b
         ><span class="muted"
           >JavaScript, drawn on a canvas each frame · ⌘/Ctrl+Enter applies · Esc closes</span
-        ><span style="flex: 1" /><button @click="code = CANVAS_TEMPLATE">Template</button
-        ><button class="primary" :disabled="!dirty" data-testid="canvas-apply" @click="apply">
+        ><span style="flex: 1" /><button @click="template">Template</button
+        ><button
+          class="primary"
+          :disabled="!dirty || draft.changed.value"
+          :title="draft.changed.value ? 'The code changed while you were editing' : undefined"
+          data-testid="canvas-apply"
+          @click="apply()"
+        >
           Apply</button
-        ><button @click="emit('close')">Close</button>
+        ><button @click="draft.requestClose">Close</button>
       </header>
+      <CodeNotice v-if="notice" :key="notice.text" v-bind="notice" />
       <div class="body">
         <CodeArea
           ref="source"
@@ -133,7 +239,9 @@ onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=plugin-v
               @change="onChange"
             />
           </div>
-          <div v-if="status" class="issue error" data-testid="canvas-status">{{ status }}</div>
+          <div v-if="status" class="issue error" data-testid="canvas-status">
+            {{ status }}
+          </div>
           <h4>Settings (f.props)</h4>
           <CodeArea
             v-model="propsText"
@@ -156,7 +264,13 @@ onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=plugin-v
 </template>
 
 <style scoped>
+/* A column, so the notice can come and go between the header and the body. */
+.modal {
+  display: flex;
+  flex-direction: column;
+}
 .body {
+  flex: 1;
   display: grid;
   grid-template-columns: 1fr 300px;
   min-height: 0;
