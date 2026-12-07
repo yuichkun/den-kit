@@ -1,8 +1,10 @@
 // The web host's files (web/page.ts, as `vp run build` makes them in dist/) on a
 // server: what any place that serves them must do. It answers only for its own
-// public origin, serves web.html at /, and sends the compile worker's script with
-// its policy (src/sound/compile/worker-policy.ts); without that header den-kit
-// compiles no codebox. `vp run web:serve` runs it; KIT_WEB_ORIGIN is the address
+// public origin, serves web.html at /, and sends the scripts of the workers that run
+// code in a work with their policies: the compile worker's
+// (src/sound/compile/worker-policy.ts), without which den-kit compiles no codebox, and
+// the canvas worker's (src/screen/canvas-policy.ts), which keeps a canvas's drawing
+// code from the network. `vp run web:serve` runs it; KIT_WEB_ORIGIN is the address
 // people open (default http://127.0.0.1:5190), and it listens on that port, or on
 // KIT_WEB_PORT behind a proxy that ends TLS.
 import { createReadStream } from 'node:fs';
@@ -15,6 +17,11 @@ import {
   isCompileWorkerScript,
   WORKER_SCRIPTS,
 } from '../src/sound/compile/worker-policy.ts';
+import {
+  canvasWorkerPolicy,
+  CANVAS_WORKER_SCRIPTS,
+  isCanvasWorkerScript,
+} from '../src/screen/canvas-policy.ts';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -66,7 +73,9 @@ export function webServer(root: string, origin: string) {
         'content-length': size,
         ...(isCompileWorkerScript(name)
           ? { 'content-security-policy': compileWorkerPolicy(origin, WORKER_SCRIPTS.build) }
-          : {}),
+          : isCanvasWorkerScript(name)
+            ? { 'content-security-policy': canvasWorkerPolicy(origin, CANVAS_WORKER_SCRIPTS.build) }
+            : {}),
         'x-content-type-options': 'nosniff',
         // A build names its files in assets/ after their contents; the pages name the files.
         'cache-control': name.startsWith('/assets/')

@@ -20,6 +20,10 @@ import {
 
 let h: Pick<Harness, 'browser' | 'url'>;
 let server: Server;
+/** A server at another address, and the paths the pages asked it for. */
+let outside: Server;
+let away = '';
+const hits: string[] = [];
 /** Every request the pages made, with its response status. */
 const requests: Array<{ url: string; status: number }> = [];
 before(async () => {
@@ -35,10 +39,22 @@ before(async () => {
     args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'],
   });
   h = { browser, url };
+  outside = createServer((req, res) => {
+    hits.push(req.url ?? '');
+    res.writeHead(200, {
+      'content-type': 'text/javascript',
+      'access-control-allow-origin': '*',
+      'cross-origin-resource-policy': 'cross-origin',
+    });
+    res.end('export default 1;');
+  });
+  await new Promise<void>(resolve => outside.listen(0, '127.0.0.1', resolve));
+  away = `http://127.0.0.1:${(outside.address() as { port: number }).port}`;
 });
 after(async () => {
   await h?.browser.close();
   await new Promise<void>(resolve => server.close(() => resolve()));
+  await new Promise<void>(resolve => outside.close(() => resolve()));
 });
 
 // Run fn(window.__kit) in the page (fn is serialized; it must not close over test variables).
@@ -107,6 +123,47 @@ describe('the web host', () => {
     assert.deepEqual(await kit(page, k => k.toasts.value.map((t: any) => t.text)), []);
     assert.ok(size > 100_000, `the work file holds the player (${size} bytes)`);
     assert.ok(requests.some(r => r.url.endsWith('/player/manifest.json') && r.status === 200));
+    await page.close();
+  });
+
+  it('loads pictures and fonts only from its own address and from memory, whatever CSS asks for', async () => {
+    const { page } = await open();
+    hits.length = 0;
+    await page.evaluate(async away => {
+      const style = document.head.appendChild(document.createElement('style'));
+      style.textContent = `@font-face{font-family:page-font;src:url(${away}/page-font)} body::before{content:"x";font-family:page-font;background:url(${away}/page-css)}`;
+      await new Promise(resolve => {
+        const img = new Image();
+        img.onload = img.onerror = resolve;
+        img.src = `${away}/page-img`;
+      });
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      style.remove();
+    }, away);
+    assert.deepEqual(hits, []);
+    await page.close();
+  });
+
+  it('draws a canvas whose code reaches no other server, under the policy its server sends', async () => {
+    const { page } = await open();
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.keyboard.press('Control+KeyE');
+    await page.waitForSelector('[data-testid=plugin-edit].active');
+    await page.keyboard.press('Shift+Space');
+    await page.keyboard.type('canvas');
+    await page.waitForSelector('[data-testid=insert-menu] .item.current[data-insert=canvas]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-element=canvas1] canvas');
+    hits.length = 0;
+    // The drawing code asks another server for a module: the worker's policy refuses it, and the canvas draws on.
+    await page.evaluate(
+      code => (window as any).__kit.commit([{ op: 'updateElement', id: 'canvas1', set: { code } }]),
+      `import('${away}/from-canvas').catch(() => undefined);\nexport default function draw(ctx) { ctx.fillRect(0, 0, 4, 4); }`,
+    );
+    await page.waitForTimeout(1500);
+    assert.equal(await page.locator('[data-element=canvas1] [data-canvas-error]').count(), 0);
+    assert.deepEqual(hits, []);
     await page.close();
   });
 

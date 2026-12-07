@@ -13,7 +13,7 @@ afterEach(async () => {
   }
 });
 
-it('serves the web host to its own address only, with the compile worker under its policy', async () => {
+it('serves the web host to its own address only, with the compile and canvas workers under their policies', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'den-kit-web-'));
   const root = join(dir, 'dist');
   mkdirSync(join(root, 'assets'), { recursive: true });
@@ -56,12 +56,16 @@ it('serves the web host to its own address only, with the compile worker under i
   expect((await get('/assets')).status).toBe(404);
   expect((await get('/%')).status).toBe(400);
   expect((await get('/', 'kit.example', 'HEAD')).body).toBe('');
-  // Only the compile worker's script carries the policy, which names the address people open.
+  // Only the scripts of the workers that run code in a work carry policies, which name the address
+  // people open: each loads only the build's scripts (the canvas also its drawing code, from a blob).
   const worker = await get('/assets/compiler.worker-Ab_1-c.js');
   expect(worker.headers['content-security-policy']).toBe(
     "default-src 'none'; script-src https://kit.example/assets/ 'unsafe-eval' 'wasm-unsafe-eval'",
   );
   expect(worker.headers['cache-control']).toBe('public, max-age=31536000, immutable');
-  for (const path of ['/', '/assets/canvas.worker-Xy2.js', '/assets/web-Q9z.js'])
+  expect((await get('/assets/canvas.worker-Xy2.js')).headers['content-security-policy']).toBe(
+    "default-src 'none'; script-src https://kit.example/assets/ blob:",
+  );
+  for (const path of ['/', '/assets/web-Q9z.js'])
     expect((await get(path)).headers['content-security-policy']).toBeUndefined();
 });

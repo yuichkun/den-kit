@@ -2,6 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- Pictures and fonts load only from this page's own address and from memory, whatever a work's look asks for. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="img-src 'self' data: blob:; font-src 'self' data: blob:"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>den-kit</title>
     <link
