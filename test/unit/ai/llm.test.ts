@@ -675,6 +675,26 @@ describe('when something does not work', () => {
     expect(line(p.id).status).toBe('thinking');
   });
 
+  it('what was being added to a request the bridge lost fails with it and does not run on its own', () => {
+    const o = llm.run('make a pad');
+    const add = llm.run('and make it darker');
+    expect(t.last('llm.steer')).toMatchObject({ id: add.id, target: o.id });
+    const starts = t.sent.filter(m => m.t === 'llm.start').length;
+    t.emit({ t: 'welcome', running: [] });
+    expect(line(o.id)).toMatchObject({
+      status: 'failed',
+      message: expect.stringMatching(/restarted and lost this request and what you added/),
+    });
+    expect(line(add.id)).toMatchObject({
+      status: 'failed',
+      live: false,
+      message: expect.stringMatching(/Not added.*restarted/),
+      fix: expect.stringMatching(/together with the request/),
+    });
+    expect(t.sent.filter(m => m.t === 'llm.start').length).toBe(starts);
+    expect(llm.running).toBe(false);
+  });
+
   it('Codex not signed in: the line says what to run', () => {
     t.status.value = {
       ...t.status.value,
