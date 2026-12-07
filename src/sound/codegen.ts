@@ -716,14 +716,15 @@ export function generate(
             // waits (the voice keeps the old gate, note and velocity); then the voice
             // restarts and fades in over fadeOut+1..fadeOut+fadeIn. Only an audible voice
             // fades (level: a peak follower of what the voice sends to Voice Mix); a start
-            // during the fade-in turns back from the current position. Both fades follow a
-            // smoothstep curve, so they add no corner of their own. voiceTake holds first
-            // whether this start takes an audible voice, then whether the voice is fading out.
+            // during the fade-in turns back from the current position, to a whole sample so
+            // the fade-out still ends on fadeOut. Both fades follow a smoothstep curve, so
+            // they add no corner of their own. voiceTake holds first whether this start takes
+            // an audible voice, then whether the voice is fading out.
             for (const line of [
               'voiceFade.write(n * 4, select(voiceFade.read(n * 4).gt(0).and(voiceFade.read(n * 4).lt(fadeOut + fadeIn)), voiceFade.read(n * 4).add(1), f32(0)));',
               'voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).mul(fadeDecay)));',
               'voiceTake.write(n, voiceControls.read(n * 3 + 2).and(clear.not()).and(voiceFade.read(n * 4).gt(0).or(voiceFade.read(n * 4 + 3).gt(fadeAudible))));',
-              'voiceFade.write(n * 4, select(clear, f32(0), select(voiceTake.read(n), select(voiceFade.read(n * 4).gt(fadeOut), f32(fadeOut + fadeOut * fadeOut / fadeIn).sub(voiceFade.read(n * 4).mul(fadeOut / fadeIn)), voiceFade.read(n * 4)).max(1), voiceFade.read(n * 4))));',
+              'voiceFade.write(n * 4, select(clear, f32(0), select(voiceTake.read(n), select(voiceFade.read(n * 4).gt(fadeOut), f32(fadeOut + fadeOut * fadeOut / fadeIn).sub(voiceFade.read(n * 4).mul(fadeOut / fadeIn)).floor(), voiceFade.read(n * 4)).max(1), voiceFade.read(n * 4))));',
               'voiceControls.write(n * 3 + 2, voiceControls.read(n * 3 + 2).and(voiceTake.read(n).not()).or(voiceFade.read(n * 4).eq(fadeOut)));',
               'voiceFade.write(n * 4 + 1, select(voiceFade.read(n * 4).gt(fadeOut), voiceFade.read(n * 4).sub(fadeOut).div(fadeIn), f32(1).sub(voiceFade.read(n * 4).div(fadeOut))));',
               'voiceFade.write(n * 4 + 1, voiceFade.read(n * 4 + 1).mul(voiceFade.read(n * 4 + 1)).mul(f32(3).sub(voiceFade.read(n * 4 + 1).mul(2))));',

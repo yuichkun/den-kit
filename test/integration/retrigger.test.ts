@@ -10,7 +10,7 @@ import { generate, RETRIGGER_FADE } from '../../src/sound/codegen.ts';
 import { evaluate } from '../../src/sound/compile/evaluate.ts';
 import { WORKS } from '../../src/screen/showcase/index.ts';
 import { applyIntents, type Intent } from '../../src/work/ops.ts';
-import type { PatchDocument } from '../../src/work/schema.ts';
+import { emptyDocument, type PatchDocument } from '../../src/work/schema.ts';
 import { starter } from '../../src/work/starters.ts';
 import { loadRegistry } from '../helpers/registry.ts';
 
@@ -180,5 +180,62 @@ describe('a note that takes a sounding voice', () => {
     const free = steps(x, quantum(times[0]!), quantum(times[4]!)).first;
     for (let k = 4; k < notes.length; k++)
       expect(steps(x, ...around(quantum(times[k]!))).first).toBeLessThan(free * 2.5);
+  });
+
+  it('a note during the fade-in still restarts the voice, at every sample rate', async () => {
+    // Voice In's trigger pulses, counted by a History loop and sent out through Voice Mix.
+    const connect = (a: string, b: string): Intent => ({
+      op: 'connect',
+      from: { node: a.split('.')[0]!, port: a.split('.')[1]! },
+      to: { node: b.split('.')[0]!, port: b.split('.')[1]! },
+    });
+    const counter = edit(emptyDocument('t', 't'), [
+      {
+        op: 'addNode',
+        node: {
+          id: 'voice1',
+          type: 'kit.voiceIn',
+          config: { mode: 'mono', capacity: 1, legato: false },
+        },
+      },
+      { op: 'addNode', node: { id: 'hist1', type: 'kit.history' } },
+      { op: 'addNode', node: { id: 'sum1', type: 'kit.add' } },
+      { op: 'addNode', node: { id: 'mix1', type: 'kit.voiceMix' } },
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      connect('voice1.trigger', 'sum1.a'),
+      connect('hist1.out', 'sum1.b'),
+      connect('sum1.out', 'hist1.in'),
+      connect('sum1.out', 'mix1.in'),
+      connect('mix1.out', 'out1.left'),
+    ]);
+    const g = generate(counter, catalog);
+    expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
+    const { processor } = evaluate(g.source, registry);
+    for (const rate of [44100, 48000, 96000, 176400, 192000]) {
+      // A note, a retrigger, and a third note 3 quanta later: inside the fade-in at every rate.
+      const at = (q: number, type: 'noteOn' | 'noteOff') => ({
+        name: 'midi',
+        atSample: q * 128,
+        payload: { type, note: 48, velocity: 100, channel: 0 },
+      });
+      const fadeIn = Math.round(RETRIGGER_FADE.in * rate),
+        out = Math.round(RETRIGGER_FADE.out * rate);
+      const third = Math.ceil((out + 1) / 128);
+      expect(third * 128).toBeLessThan(out + fadeIn);
+      const result = await renderOffline(processor, {
+        sampleRate: rate,
+        duration: 0.2,
+        events: [
+          at(1, 'noteOn'),
+          at(10, 'noteOff'),
+          at(10, 'noteOn'),
+          at(10 + third, 'noteOff'),
+          at(10 + third, 'noteOn'),
+        ],
+        params: Object.fromEntries(Object.entries(g.values).map(([k, v]) => [k, [v]])),
+      });
+      const x = result.outputs.main![0]!;
+      expect({ rate, triggers: Math.round(x[x.length - 1]!) }).toEqual({ rate, triggers: 3 });
+    }
   });
 });
