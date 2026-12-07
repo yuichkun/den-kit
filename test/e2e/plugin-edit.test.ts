@@ -1197,6 +1197,39 @@ export default {
     await page.close();
   });
 
+  it("a knob's name too long for it ends in an ellipsis inside the knob, as a slider's does", async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'kl',
+            type: 'ui.knob',
+            label: 'Delay Feedback Amount, Left and Right',
+            panel: { x: 40, y: 40, w: 84, h: 96 },
+          },
+        },
+      ]),
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-testid=plugin-view] dk-knob');
+    const label = await page.evaluate(() => {
+      const knob = document.querySelector('[data-testid=plugin-view] dk-knob')!;
+      const el = knob.shadowRoot!.querySelector<HTMLElement>('.label')!;
+      const [k, l] = [knob.getBoundingClientRect(), el.getBoundingClientRect()];
+      return {
+        inside: l.left >= k.left - 0.5 && l.right <= k.right + 0.5,
+        ellipsis:
+          getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth,
+      };
+    });
+    assert.deepEqual(label, { inside: true, ellipsis: true });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('Enter presses a focused button or switch and leaves the focus on it (rule 6); elsewhere it goes to the AI input', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
