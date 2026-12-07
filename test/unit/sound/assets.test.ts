@@ -221,9 +221,9 @@ describe('the samples a slot gets', () => {
     length: channels[0]!.length,
     getChannelData: (c: number) => Float32Array.from(channels[c]!),
   });
-  it('mono mixes the channels; left and right pick one; a mono file gives both the same', () => {
+  it('left and right pick one channel; a mono file gives both the same', () => {
     const stereo = decoded([1, 0.5], [0, -0.5]);
-    expect([...slotSamples(stereo, 'mono')]).toEqual([0.5, 0]);
+    expect([...slotSamples(stereo, 'left')]).toEqual([1, 0.5]);
     expect([...slotSamples(stereo, 'right')]).toEqual([0, -0.5]);
     const mono = decoded([0.25, 0.75]);
     expect([...slotSamples(mono, 'right')]).toEqual([...slotSamples(mono, 'left')]);
@@ -232,7 +232,7 @@ describe('the samples a slot gets', () => {
     const long = decoded(
       Array.from({ length: ASSET_FRAMES + 10 }, (_, i) => (i === 3 ? NaN : 0.1)),
     );
-    const out = slotSamples(long, 'mono');
+    const out = slotSamples(long, 'left');
     expect(out.length).toBe(ASSET_FRAMES);
     expect(out[3]).toBe(0);
     expect(out[4]).toBeCloseTo(0.1, 6);

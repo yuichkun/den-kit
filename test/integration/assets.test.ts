@@ -1,6 +1,6 @@
 // Audio assets reach the sound, with the real den blocks, rendered offline and
-// checked against the samples that were sent: a sampler plays its sound on each
-// note, a codebox reads an asset's audio and bytes through @den-kit/assets, and
+// checked against the samples that were sent: a sampler plays the two channels of
+// its sound on each note, a codebox reads an asset's audio and bytes through @den-kit/assets, and
 // pointing a sampler at another sound does not change the program.
 import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { renderOffline } from '@unworklet/offline';
@@ -49,7 +49,7 @@ async function work(intents: Intent[]): Promise<PatchDocument> {
 }
 
 describe('a sampler plays an audio asset', () => {
-  async function samplerWork() {
+  async function samplerWork(port = 'out') {
     return work([
       {
         op: 'addNode',
@@ -66,7 +66,7 @@ describe('a sampler plays an audio asset', () => {
       { op: 'addNode', node: { id: 'vca1', type: 'kit.mul' } },
       { op: 'addNode', node: { id: 'mix1', type: 'kit.voiceMix' } },
       { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
-      wire('sampler1.out', 'vca1.a'),
+      wire(`sampler1.${port}`, 'vca1.a'),
       wire('voice1.velocity', 'vca1.b'),
       wire('vca1.out', 'mix1.in'),
       wire('mix1.out', 'out1.left'),
@@ -79,7 +79,11 @@ describe('a sampler plays an audio asset', () => {
     expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
     expect(currentAssets(doc, catalog, g)).toEqual([
       {
-        slot: { event: 'kitAsset0', kind: 'mono', node: 'sampler1', config: 'sound' },
+        slot: { event: 'kitAsset0', kind: 'left', node: 'sampler1', config: 'sound' },
+        path: 'assets/tone.wav',
+      },
+      {
+        slot: { event: 'kitAsset1', kind: 'right', node: 'sampler1', config: 'sound' },
         path: 'assets/tone.wav',
       },
     ]);
@@ -89,7 +93,10 @@ describe('a sampler plays an audio asset', () => {
       sampleRate: 48000,
       duration: 0.12,
       params: params(g.values),
-      messages: [{ name: 'kitAsset0', payload: { data: sound }, atQuantum: 0 }],
+      messages: [
+        { name: 'kitAsset0', payload: { data: sound }, atQuantum: 0 },
+        { name: 'kitAsset1', payload: { data: sound }, atQuantum: 0 },
+      ],
       events: [
         {
           name: 'midi',
@@ -105,6 +112,41 @@ describe('a sampler plays an audio asset', () => {
     for (let k = 0; k < 4000; k++) expect(out[start + k]).toBeCloseTo(sound[k]!, 5);
     // One-shot: after the sound it is silent.
     expect(out[start + 4100]).toBe(0);
+  });
+
+  it('left and right play the two channels of the sound, and out their mean', async () => {
+    const left = ramp(4000, 0.25, 0.75);
+    const right = ramp(4000, 0.2, 0.1);
+    const played = async (port: string) => {
+      const g = generate(await samplerWork(port), catalog);
+      expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
+      const { processor } = evaluate(g.source, registry);
+      const result = await renderOffline(processor, {
+        sampleRate: 48000,
+        duration: 0.1,
+        params: params(g.values),
+        messages: [
+          { name: 'kitAsset0', payload: { data: left }, atQuantum: 0 },
+          { name: 'kitAsset1', payload: { data: right }, atQuantum: 0 },
+        ],
+        events: [
+          {
+            name: 'midi',
+            atSample: 0,
+            payload: { type: 'noteOn', note: 60, velocity: 127, channel: 0 },
+          },
+        ],
+      });
+      const out = result.outputs.main![0]!;
+      const start = out.findIndex(s => Math.abs(s) > 1e-6);
+      return out.slice(start, start + 4000);
+    };
+    const [l, r, mean] = [await played('left'), await played('right'), await played('out')];
+    for (let k = 0; k < 4000; k++) {
+      expect(l[k]).toBeCloseTo(left[k]!, 5);
+      expect(r[k]).toBeCloseTo(right[k]!, 5);
+      expect(mean[k]).toBeCloseTo((left[k]! + right[k]!) / 2, 5);
+    }
   });
 
   it('without samples it is silent, and pointing it at another sound does not change the program', async () => {
