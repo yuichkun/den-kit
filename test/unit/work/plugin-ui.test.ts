@@ -583,6 +583,25 @@ describe('the plugin screen: look, widget styles, size, assets, underlay', () =>
       ],
     ).toBeUndefined();
   });
+  it('a rename keeps from the name what a file name can keep, as adding a file does, and refuses a name with none of it', () => {
+    const doc = base();
+    const renamed = (name: string) =>
+      Object.keys(
+        assetsOf(apply(doc, { op: 'updateAsset', id: wood.id, set: { name } }).doc.files),
+      );
+    expect(renamed('1キック')).toEqual(['assets/1.jpg']);
+    expect(renamed('Oak オーク')).toEqual(['assets/Oak.jpg']);
+    expect(renamed('<b>oak</b>')).toEqual(['assets/b-oak--b.jpg']);
+    expect(renamed('../oak')).toEqual(['assets/oak.jpg']);
+    expect(renamed('x'.repeat(250))).toEqual([`assets/${'x'.repeat(80)}.jpg`]);
+    for (const name of ['オーク', '🌳', 'オーク.jpg', '.', '..']) {
+      const e = failure(() => apply(doc, { op: 'updateAsset', id: wood.id, set: { name } }));
+      expect(e.message, name).toBe(
+        `"${name.replace(/\.jpg$/, '')}" has no character a file name can keep.`,
+      );
+      expect(e.hint).toContain('ASCII letters, digits, spaces and _ . @ + -');
+    }
+  });
   it("replaceAsset puts other contents in an asset's place: its path, type, source and licence stay, and it undoes", () => {
     const doc = base();
     const other = `sha256-${'c'.repeat(64)}`;

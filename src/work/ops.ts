@@ -61,10 +61,12 @@ import {
 } from './schema.ts';
 import { checkSpread, spreadable, stackable } from './stacks.ts';
 import {
+  FILE_NAME_RULE,
   WORK_LIMITS,
   checkPath,
   isTextPath,
   overLimits,
+  plainFileName,
   renamedFile,
   splitFileName,
   typeOfPath,
@@ -1106,12 +1108,18 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         else next.source = intent.set.source;
       }
       if (intent.set?.name !== undefined) {
-        const typed = String(intent.set.name)
-          .trim()
-          .replace(/[^A-Za-z0-9_.@+ -]/g, '-');
+        const typed = String(intent.set.name).trim();
         if (!typed) fail('bad-value', 'An asset needs a name.');
+        // Kept as a file's name is kept when it is added; a name with nothing to keep is refused.
+        const plain = plainFileName(typed);
+        if (!plain.stem)
+          fail(
+            'bad-value',
+            `"${typed.slice(0, typed.length - plain.ext.length)}" has no character a file name can keep.`,
+            `Use ${FILE_NAME_RULE}, such as "kick 2".`,
+          );
         // The extension says what the file is (typeOfPath), so a rename keeps it.
-        const name = renamedFile(old!.name, typed, old!.mime);
+        const name = renamedFile(old!.name, `${plain.stem}${plain.ext}`, old!.mime);
         if (name === null) {
           const { ext } = splitFileName(old!.name, old!.mime);
           fail(
