@@ -796,6 +796,30 @@ describe('hearing a part alone', () => {
         .map(e => e.from.node),
     ).toEqual(['level1_gain1']);
   });
+  it('never a gate: with the amp envelope inside, its done leaves the part first, and the sound is what is heard', () => {
+    const doc = apply(bass(), {
+      op: 'makePart',
+      ids: ['osc1', 'filter1', 'vca1', 'aenv1'],
+      name: 'Synth',
+    }).doc;
+    expect(doc.parts.synth!.outputs.map(o => doc.nodes[o.node]!.config.type)).toEqual([
+      'gate',
+      'signal',
+    ]);
+    const flat = flatten(doc, catalog, { solo: ['synth1'] }).doc;
+    const into = (port: string) =>
+      Object.values(flat.edges).filter(e => e.to.node === 'out1' && e.to.port === port);
+    // One sound output: left only, and Out's right takes the left.
+    expect(into('right')).toEqual([]);
+    const mix = into('left')[0]!.from.node;
+    expect(Object.values(flat.edges).find(e => e.to.node === mix)!.from).toEqual({
+      node: 'synth1_vca1',
+      port: 'out',
+    });
+    const g = generate(doc, catalog, { solo: ['synth1'] });
+    expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
+    expect(g.issues.some(i => i.code === 'solo-silent')).toBe(false);
+  });
 });
 
 describe('saving and loading parts', () => {

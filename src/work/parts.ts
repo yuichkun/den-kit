@@ -226,7 +226,7 @@ export interface Flattened {
 }
 
 export interface FlattenOptions {
-  /** Hear only this part: the chain of uses from the main patch down; its first outputs go to Out instead of what normally does. */
+  /** Hear only this part: the chain of uses from the main patch down; its first outputs that carry sound go to Out instead of what normally does. */
   solo?: readonly NodeId[];
 }
 
@@ -790,7 +790,7 @@ export function flatten(
   return { doc: flat, origin, edges: edgeOrigin, shared, issues, expanded: true };
 }
 
-/** Hear one part alone: its first output (and second, as the right channel) go to Out instead of what normally does; copies are summed. */
+/** Hear one part alone: its first output that carries sound (and the second, as the right channel) go to Out instead of what normally does, never a gate such as an envelope's done; copies are summed. */
 function solo(
   flat: PatchDocument,
   catalog: Catalog,
@@ -832,6 +832,7 @@ function solo(
     use = path.at(-1)!;
   const out = Object.values(flat.nodes).find(n => n.type === 'kit.out');
   const sources = part.outputs
+    .filter(o => env.doc.nodes[o.node]?.config.type !== 'gate')
     .slice(0, 2)
     .map(o => parents.flatMap(p => env.sourceOf(p, { node: use, port: o.id })));
   if (!out || !sources[0]?.length) {
@@ -840,7 +841,7 @@ function solo(
       code: 'solo-silent',
       node: path[0],
       message: out
-        ? `${part.name} has no output connected inside, so there is nothing to hear alone.`
+        ? `${part.name} has no sound output connected inside, so there is nothing to hear alone.`
         : 'Hearing a part alone needs an Out node.',
     });
     return;
