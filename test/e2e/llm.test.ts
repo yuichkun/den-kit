@@ -237,6 +237,8 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
       const line = await settled(page, 'slow please', 30000);
       assert.equal(line.status, 'applied', JSON.stringify(line));
       assert.equal(await kit(page, k => k.doc.value.nodes.cut1.values.hz), 2400);
+      // The request it went into stays the latest line, with what it did.
+      assert.equal(await page.locator('[data-testid=ai-result] .ask').textContent(), 'slow please');
       assert.deepEqual(errors, []);
       await page.close();
     },
