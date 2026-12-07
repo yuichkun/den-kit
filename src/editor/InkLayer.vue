@@ -197,6 +197,10 @@ function badge(m: Mark): Point {
   if (m.from) return m.from;
   return m.points?.[0] ?? [0, 0];
 }
+/** A note's letters: 15 px when it is made (180 wide then, a text 220), then in step with its box as the view zooms. */
+function letters(kind: Mark['kind'], w: number): string {
+  return `${(15 * w) / (kind === 'note' ? 180 : 220)}px`;
+}
 defineExpose({ finishText });
 </script>
 
@@ -271,7 +275,7 @@ defineExpose({ finishText });
             xmlns="http://www.w3.org/1999/xhtml"
             class="note"
             :class="m.kind"
-            :style="{ fontSize: `${15 / zoom}px` }"
+            :style="{ fontSize: letters(m.kind, m.rect.w) }"
           >
             <textarea
               v-if="editing === m.id"
