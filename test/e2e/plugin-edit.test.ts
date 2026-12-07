@@ -993,6 +993,37 @@ export default {
     await page.close();
   });
 
+  it('a needle meter draws its needle in a narrow box, such as the size a meter is added at', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'vu1', type: 'ui.meter', panel: { x: 300, y: 120, w: 24, h: 120 } },
+        },
+        { op: 'setStyle', node: 'vu1', style: { skin: { name: 'needle' } } },
+      ]),
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-testid=plugin-view] dk-scope');
+    await page.waitForTimeout(300); // a few frames
+    // More than the face's own colour: the scale and the needle are drawn on it.
+    const colours = await page.evaluate(() => {
+      const canvas = document
+        .querySelector('[data-testid=plugin-view] dk-scope')!
+        .shadowRoot!.querySelector('canvas')!;
+      const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+      const seen = new Set<number>();
+      for (let i = 0; i < data.length; i += 4)
+        seen.add((data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]!);
+      return seen.size;
+    });
+    assert.ok(colours > 8, `only ${colours} colours on the face`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it("the look and the skins change from the inspector; the start screen starts a work in another work's look", async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
