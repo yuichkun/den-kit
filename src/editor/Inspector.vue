@@ -4,7 +4,7 @@
 import { computed, ref, watch } from 'vue';
 import { isParamInput, type ConfigDef, type PortDef } from '../work/catalog.ts';
 import type { ConfigValue } from '../work/schema.ts';
-import { RANGE_UNITS, membersOf, partInterface, usesOf } from '../work/parts.ts';
+import { RANGE_UNITS, membersOf, partInterface, scopeHere, usesOf } from '../work/parts.ts';
 import type { PartParam } from '../work/schema.ts';
 import { describeDiff } from '../work/library.ts';
 import { describeFace } from '../work/face.ts';
@@ -28,7 +28,15 @@ const node = computed(() =>
 );
 const def = computed(() => (node.value ? session.catalog.find(node.value.type) : undefined));
 const scope = computed(() =>
-  node.value ? (session.validation.value.analysis.scope.get(node.value.id) ?? 'global') : 'global',
+  node.value
+    ? scopeHere(
+        session.doc.value,
+        session.catalog,
+        session.partPath.value,
+        node.value.id,
+        session.validation.value,
+      )
+    : 'global',
 );
 const label = ref('');
 watch(

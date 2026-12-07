@@ -311,4 +311,24 @@ describe('parts', () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
+
+  it("inside a part the inspector says what runs per voice, and an envelope's gate follows the note", async () => {
+    const { page, errors } = await fresh();
+    await pick(page, ['osc1', 'filter1', 'vca1', 'aenv1']);
+    await page.keyboard.press('Control+KeyG');
+    await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=part-crumbs]');
+    await page.click('.vue-flow__node[data-id="filter1"] header');
+    assert.match(
+      (await page.locator('[data-testid=inspector] .msub').textContent()) ?? '',
+      /filter1 · runs per voice · inside /,
+    );
+    await page.click('.vue-flow__node[data-id="aenv1"] header');
+    const gate = page.locator('[data-testid=inspector] .row', { hasText: /^\s*gate/ }).first();
+    assert.match((await gate.textContent()) ?? '', /follows gate/);
+    assert.equal(await page.locator('[data-param-toggle="gate"]').count(), 0, 'not a knob to show');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 });
