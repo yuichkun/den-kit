@@ -1240,6 +1240,15 @@ export class KitSession {
         probes: g.probes.length,
         assets: this.assetLoads(),
       });
+      // This version plays now: a load error it showed goes (its compile error cannot be, as it compiled).
+      if (
+        this.generated.value.hash === artifact.hash &&
+        this.engine.currentHash === artifact.hash &&
+        this.compileStatus.value === 'error'
+      ) {
+        this.compileStatus.value = 'ok';
+        this.compileMessage.value = `Compiled in ${(artifact.compileMs / 1000).toFixed(2)} s`;
+      }
     } catch (error) {
       this.toast(
         'error',
