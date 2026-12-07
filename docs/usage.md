@@ -85,6 +85,14 @@ file does not recompile. A codebox reads assets with
 `import { audio, bytes } from '@den-kit/assets'`,
 naming each file by its path written out, such as `audio('assets/kick.wav')`.
 
+## Beats
+
+Add a **Step Sequencer** module and press its steps: each row is one sound, and each step
+is a sixteenth note. Connect a row's output to the **gate** of a Sampler, and the Sampler
+plays its file on every step that is on. **Bpm** sets the tempo, **Swing** starts every
+second step late, and **Run** stops the loop and takes it back to the first step. The
+inspector sets how many rows and steps the module has. Pressing a step does not recompile.
+
 ## Saving and backups
 
 den-kit keeps one work locally and autosaves it with its assets. Starting a work on the

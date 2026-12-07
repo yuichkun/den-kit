@@ -372,6 +372,8 @@ export class LlmWorkspace {
       };
     }
     const probe = { id: 'probe', type, pos: { x: 0, y: 0 }, config: {}, values: {} };
+    const grid = catalog.grid(probe),
+      steps = new Set(grid.flat());
     const input = (p: PortDef) => ({
       id: p.id,
       signal: p.type,
@@ -405,8 +407,11 @@ export class LlmWorkspace {
             : 'per voice inside Voice In … Voice Mix, otherwise once',
         inputs: catalog
           .inputs(probe)
-          .filter(p => !p.hidden)
+          .filter(p => !p.hidden && !steps.has(p.id))
           .map(input),
+        steps: grid.length
+          ? `gate inputs ${grid[0]![0]} … ${grid.at(-1)!.at(-1)}, one per step of each row (off by default): set them with setValue`
+          : undefined,
         outputs: catalog.outputs(probe).map(p => ({ id: p.id, signal: p.type })),
         config: def.config.map(c => ({
           id: c.id,
