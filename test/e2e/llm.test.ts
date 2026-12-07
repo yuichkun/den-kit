@@ -286,6 +286,33 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
       await page.close();
     },
   );
+  it(
+    'a request’s running time counts from when it was sent, however long the panel sat idle',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await ready(page);
+      await page.waitForTimeout(4000);
+      await prompt(page, 'silent model', true);
+      // Read the running time while the 1.5 s request is still going.
+      const shown: string[] = [];
+      for (let i = 0; i < 12; i++) {
+        await page.waitForTimeout(100);
+        const live = await kit(page, k => k.requests.history.value.at(-1)?.live);
+        if (!live) break;
+        shown.push((await page.textContent('[data-testid=ai-time]')) ?? '');
+      }
+      await settled(page, 'silent model', 30000);
+      const seconds = shown
+        .map(t => /([\d.]+) (m?s)/.exec(t))
+        .filter(m => m !== null)
+        .map(m => (m[2] === 's' ? Number(m[1]) : Number(m[1]) / 1000));
+      assert.ok(seconds.length > 0, `no running time was shown: ${JSON.stringify(shown)}`);
+      assert.ok(Math.max(...seconds) < 3, `the running time started late: ${shown.join(', ')}`);
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
 });
 
 describe('LLM path, not signed in', () => {
