@@ -403,6 +403,25 @@ describe('sketching for the AI', () => {
         await page.keyboard.press(key);
       assert.deepEqual(await look(), plugin);
       assert.equal(await page.locator('[data-testid=insert-menu]').count(), 0);
+      // Settings over the views keeps its keys: Tab moves through it, Esc closes it, the pen stays.
+      await page.evaluate(() => window.dispatchEvent(new Event('den-kit:open-settings')));
+      await page.waitForFunction(
+        () => document.activeElement?.getAttribute('data-testid') === 'desktop-settings',
+      );
+      await page.keyboard.press('Tab');
+      assert.equal(
+        await page.evaluate(() => {
+          const a = document.activeElement!;
+          return (
+            a.closest('[data-testid=desktop-settings]') !== null &&
+            a.getAttribute('role') !== 'dialog'
+          );
+        }),
+        true,
+      );
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid=desktop-settings]', { state: 'detached' });
+      assert.equal(await page.locator('[data-testid=ink-bar]').count(), 1);
       await page.keyboard.press('Escape');
       await page.keyboard.press('Backspace');
       assert.equal(await kit(page, (k, id) => k.doc.value.nodes[id].panel ?? null, knob), null);

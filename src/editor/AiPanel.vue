@@ -14,7 +14,7 @@ import { attachmentsOf, type Attachment } from '../ai/attachments.ts';
 import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
 import { useSession } from './context.ts';
-import { heldByPen, offerEnter, startScreenOpen } from './keys.ts';
+import { dialogOpen, heldByPen, offerEnter, startScreenOpen } from './keys.ts';
 import { sketchSummary, type SketchView } from '../ai/sketch.ts';
 import { takeSketch } from './sketch-send.ts';
 
@@ -253,8 +253,8 @@ function keydown(e: KeyboardEvent) {
     focus();
     return;
   }
-  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z takes back the last mark, not an edit; the editing keys are held back.
-  if (session.inking.value && !inOtherField(e)) {
+  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z takes back the last mark, not an edit; the editing keys are held back. A dialog over the views keeps all of them.
+  if (session.inking.value && !inOtherField(e) && !dialogOpen()) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
