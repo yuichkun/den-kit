@@ -169,7 +169,7 @@ describe("a work's conversation", () => {
       { ...starter('pad', catalog), id: 'from-elsewhere', name: 'From elsewhere' },
       async () => null,
     );
-    expect(await s.importWork(file)).toBe(true);
+    expect(await s.importWork(file.bytes)).toBe(true);
     expect(s.doc.value.name).toBe('From elsewhere');
     expect(s.conversation.value).toBeNull();
     await tick();

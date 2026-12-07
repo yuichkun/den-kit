@@ -8,6 +8,7 @@ import {
   SelectionMode,
   VueFlow,
   useVueFlow,
+  useHandle,
   getRectOfNodes,
   getTransformForBounds,
   type Connection,
@@ -21,6 +22,7 @@ import '@vue-flow/core/dist/style.css';
 import '@vue-flow/core/dist/theme-default.css';
 import { createsCycle } from '../work/scope.ts';
 import type { Intent } from '../work/ops.ts';
+import type { PatchEdge } from '../work/schema.ts';
 import { scopeHere } from '../work/parts.ts';
 import { copiesOf } from '../work/stacks.ts';
 import { useSession } from './context.ts';
@@ -35,6 +37,7 @@ import { clearSpot } from './placement.ts';
 import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
+import { steadyList } from './steady.ts';
 
 const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
 const session = useSession();
@@ -76,6 +79,9 @@ const issuesByNode = computed(() => {
   return map;
 });
 
+// A module or cable whose content did not change keeps its object, so a change draws only what it changed.
+const steadyNodes = steadyList();
+const steadyEdges = steadyList();
 const nodes = computed(() => {
   const doc = session.doc.value;
   const path = session.partPath.value;
@@ -84,7 +90,7 @@ const nodes = computed(() => {
   const connected = new Map<string, string[]>();
   for (const e of Object.values(doc.edges))
     (connected.get(e.to.node) ?? connected.set(e.to.node, []).get(e.to.node)!).push(e.to.port);
-  return Object.values(doc.nodes)
+  const list = Object.values(doc.nodes)
     .filter(here)
     .map(node => ({
       id: node.id,
@@ -99,7 +105,29 @@ const nodes = computed(() => {
         touch: touches.value.get(node.id),
       },
     }));
+  return steadyNodes(list);
 });
+/**
+ * The modules Vue Flow is given: a new list only when modules come, go or change order, since a new
+ * list makes Vue Flow draw every cable again; a module that changed goes to Vue Flow on its own.
+ */
+const flowNodes = shallowRef<typeof nodes.value>([]);
+watch(
+  nodes,
+  list => {
+    const shown = flowNodes.value;
+    if (list.length !== shown.length || list.some((n, i) => n.id !== shown[i]!.id)) {
+      flowNodes.value = list;
+      return;
+    }
+    list.forEach((n, i) => {
+      if (n === shown[i]) return;
+      shown[i] = n;
+      flow.updateNode(n.id, n);
+    });
+  },
+  { immediate: true },
+);
 
 const edges = computed(() => {
   const doc = session.doc.value;
@@ -116,7 +144,7 @@ const edges = computed(() => {
   };
   // A cable from copies is thick (one signal per copy); into a single input it is summed there.
   const copies = (id: string) => copiesOf(session.catalog, doc.nodes[id]);
-  return Object.values(doc.edges)
+  const list = Object.values(doc.edges)
     .filter(e => doc.nodes[e.from.node] && here(doc.nodes[e.from.node]!))
     .map(e => ({
       id: e.id,
@@ -126,6 +154,7 @@ const edges = computed(() => {
       target: e.to.node,
       targetHandle: e.to.port,
       selected: selectedEdges.value.includes(e.id),
+      hidden: e.id === lifted.value?.id,
       data: {
         ...look(e.from.node, e.from.port),
         copies: copies(e.from.node),
@@ -135,6 +164,7 @@ const edges = computed(() => {
           doc.nodes[e.to.node]?.type !== 'kit.splay',
       },
     }));
+  return steadyEdges(list);
 });
 
 function commit(intents: Intent[], label?: string) {
@@ -155,8 +185,75 @@ function onConnect(c: Connection) {
   ]);
 }
 function isValidConnection(c: Connection) {
+  // Vue Flow asks about every cable each time the cables change: one in the work is valid.
+  if ('id' in c && typeof c.id === 'string' && session.doc.value.edges[c.id]) return true;
   if (c.source === c.target) return false;
   return !createsCycle(session.doc.value, c.source, c.target);
+}
+// ---- moving a cable's end at an input -----------------------------------------------
+// A drag from an input that has a cable lifts that end of the cable instead of starting a
+// new one. Dropped on another input, the cable moves there; dropped on the empty patch, it
+// is unplugged; dropped anywhere else, it stays where it was. Each is one undo step. An
+// input without a cable starts a new cable, as an output does.
+/** The cable whose input end is in the hand: Vue Flow draws a line from its output to the pointer in its place. */
+const lifted = shallowRef<PatchEdge | null>(null);
+/** The lifted cable landed on an input during this drag. */
+let landed = false;
+const liftedEnd = useHandle({
+  nodeId: () => lifted.value?.from.node ?? '',
+  handleId: () => lifted.value?.from.port ?? null,
+  type: 'source',
+  edgeUpdaterType: 'source',
+  // Only an input takes the end. (Vue Flow reads this option as a getter of the check.)
+  isValidConnection: () => (c: Connection) => {
+    const to = session.doc.value.nodes[c.target];
+    if (!to || !c.targetHandle || !session.catalog.input(to, c.targetHandle)) return false;
+    return isValidConnection(c);
+  },
+  onEdgeUpdate: (_event, c) => {
+    const edge = lifted.value;
+    landed = true;
+    if (!edge || !c.targetHandle) return;
+    if (c.target === edge.to.node && c.targetHandle === edge.to.port) return;
+    commit(
+      [
+        { op: 'disconnect', id: edge.id },
+        {
+          op: 'connect',
+          from: { ...edge.from },
+          to: { node: c.target, port: c.targetHandle },
+          replace: true,
+        },
+      ],
+      'Move a cable',
+    );
+  },
+  onEdgeUpdateEnd: event => {
+    const edge = lifted.value;
+    lifted.value = null;
+    if (!edge || landed || !session.doc.value.edges[edge.id]) return;
+    const at = 'changedTouches' in event ? event.changedTouches[0] : event;
+    const under = at && document.elementFromPoint(at.clientX, at.clientY);
+    // The pane holds the modules and the other cables too: only a drop on the patch itself unplugs.
+    if (under?.closest('.vue-flow__pane') && !under.closest('.vue-flow__node, .vue-flow__edge'))
+      commit([{ op: 'disconnect', id: edge.id }], 'Unplug');
+  },
+});
+function onLift(event: MouseEvent) {
+  if (event.button !== 0) return;
+  const el = (event.target as HTMLElement).closest<HTMLElement>('.vue-flow__handle.target');
+  const node = el?.dataset.nodeid;
+  const port = el?.dataset.handleid;
+  if (!node || !port) return;
+  const edge = Object.values(session.doc.value.edges).find(
+    e => e.to.node === node && e.to.port === port,
+  );
+  if (!edge) return;
+  // Vue Flow's own handler on the input would start a new cable from it.
+  event.stopPropagation();
+  landed = false;
+  lifted.value = edge;
+  liftedEnd.handlePointerDown(event);
 }
 function onDragStop(event: NodeDragEvent) {
   const intents: Intent[] = event.nodes
@@ -592,6 +689,7 @@ defineExpose({ openPalette, fit });
       class="patch-view"
       tabindex="0"
       data-testid="patch-view"
+      @mousedown.capture="onLift"
       @dragover.prevent
       @drop="onDrop"
     >
@@ -599,7 +697,7 @@ defineExpose({ openPalette, fit });
          the middle button drags the view. A cable lands only between an output and an input. -->
       <VueFlow
         id="den-kit"
-        :nodes="nodes"
+        :nodes="flowNodes"
         :edges="edges"
         :apply-default="false"
         :delete-key-code="null"

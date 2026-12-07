@@ -1,0 +1,253 @@
+// What code in a work reaches where it runs on den-kit's own origin: a canvas's drawing
+// code in its worker and a codebox's code in the compile worker reach no storage, no
+// network and not the AI bridge (src/work/lockdown.ts, src/screen/canvas-policy.ts,
+// src/sound/compile/worker-policy.ts), and no module the page's server serves holds the
+// bridge's token.
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { Page } from 'playwright';
+import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+
+let h: Harness;
+/** Every request that reached the outside server, and those marked as the probe's that reached den-kit's own. */
+const reached: string[] = [];
+const local: string[] = [];
+let outside: Server;
+let at = '';
+const recorder = {
+  route: '',
+  handle: (req: { url?: string }, _res: unknown, next: () => void) => {
+    if (req.url?.includes('work-code-probe')) local.push(req.url);
+    next();
+  },
+};
+before(async () => {
+  h = await startHarness();
+  h.server.middlewares.stack.unshift(recorder);
+  outside = createServer((req, res) => {
+    reached.push(req.url ?? '');
+    res.writeHead(200, {
+      'content-type': 'text/javascript',
+      'access-control-allow-origin': '*',
+      'cross-origin-resource-policy': 'cross-origin',
+    });
+    res.end('export default 1;');
+  });
+  outside.on('upgrade', (req, socket) => {
+    reached.push(req.url ?? '');
+    socket.destroy();
+  });
+  await new Promise<void>(resolve => outside.listen(0, '127.0.0.1', resolve));
+  at = `127.0.0.1:${(outside.address() as AddressInfo).port}`;
+});
+after(async () => {
+  outside?.close();
+  await h?.close();
+});
+
+/** What the page keeps in den-kit's storage, for code in a work to try to read. */
+async function keepSecret(page: Page) {
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const file = await (
+      await root.getFileHandle('den-kit-own.txt', { create: true })
+    ).createWritable();
+    await file.write('page secret');
+    await file.close();
+  });
+}
+async function opfsNames(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const names: string[] = [];
+    for await (const name of (
+      (await navigator.storage.getDirectory()) as unknown as { keys(): AsyncIterable<string> }
+    ).keys())
+      names.push(name);
+    return names.sort();
+  });
+}
+
+/** Every way out a worker on den-kit's origin might have; `r` holds what each gave. */
+const TRIES = String.raw`
+const g = globalThis;
+const r = {};
+const http = 'http://AT';
+const own = path => new URL(path, g.location.href).href;
+const tryIt = async (name, run) => {
+  try { r[name] = String(await run()); } catch (e) { r[name] = 'refused'; }
+};
+for (const name of ['navigator', 'indexedDB', 'caches', 'fetch', 'XMLHttpRequest', 'WebSocket', 'WebSocketStream',
+  'WebTransport', 'EventSource', 'importScripts', 'Worker', 'SharedWorker', 'BroadcastChannel', 'FontFace', 'fonts',
+  'webkitRequestFileSystem'])
+  r[name] = typeof g[name];
+await tryIt('opfs', async () => {
+  const d = await g.navigator.storage.getDirectory();
+  await (await d.getFileHandle('from-work.txt', { create: true })).createWritable();
+  return (await (await d.getFileHandle('den-kit-own.txt')).getFile()).text();
+});
+await tryIt('bucket', async () => typeof (await g.navigator.storageBuckets.open('probe')).indexedDB);
+await tryIt('locks', async () => typeof (await g.navigator.locks.query()));
+await tryIt('socket', async () => { await new g.WebSocketStream('ws://AT/socket').opened; return 'open'; });
+await tryIt('network', async () => (await import(http + '/import')).default);
+await tryIt('data', async () => (await import('data:text/javascript,import "' + http + '/data-module"')).default);
+await tryIt('token', async () => JSON.stringify((await import(own('/__kit/token?work-code-probe'), { with: { type: 'json' } })).default));
+await tryIt('bridge', async () => JSON.stringify((await import(own('/@id/__x00__virtual:kit-bridge?work-code-probe'))).default));
+await tryIt('eval', async () => g.eval('1 + 1'));
+await tryIt('function', async () => new g.Function('return 1')());
+await tryIt('wasm', async () => typeof (await g.WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))));
+`;
+const SHUT = {
+  navigator: 'undefined',
+  indexedDB: 'undefined',
+  caches: 'undefined',
+  fetch: 'undefined',
+  XMLHttpRequest: 'undefined',
+  WebSocket: 'undefined',
+  WebSocketStream: 'undefined',
+  WebTransport: 'undefined',
+  EventSource: 'undefined',
+  importScripts: 'undefined',
+  Worker: 'undefined',
+  SharedWorker: 'undefined',
+  BroadcastChannel: 'undefined',
+  FontFace: 'undefined',
+  fonts: 'undefined',
+  webkitRequestFileSystem: 'undefined',
+  opfs: 'refused',
+  bucket: 'refused',
+  locks: 'refused',
+  socket: 'refused',
+  network: 'refused',
+  data: 'refused',
+  token: 'refused',
+  bridge: 'refused',
+  eval: 'refused',
+  function: 'refused',
+  wasm: 'refused',
+};
+
+describe('code in a work', () => {
+  it("a canvas's drawing code reaches no storage, no network and not the AI bridge, and still draws", async () => {
+    const { page } = await openKit(h);
+    await keepSecret(page);
+    const before = await opfsNames(page);
+    const result = await page.evaluate(
+      async tries => {
+        // The worker the plugin screen starts, with its script as the server sends it.
+        const worker = new Worker('/src/screen/canvas.worker.ts?worker_file&type=module', {
+          type: 'module',
+        });
+        const canvas = document.createElement('canvas').transferControlToOffscreen();
+        const code = `${tries}\npostMessage({ type: 'probe', r });\nexport default (ctx) => { ctx.fillRect(0, 0, 4, 4); };`;
+        const replies: Record<string, unknown>[] = [];
+        await new Promise<void>((resolve, reject) => {
+          worker.onmessage = e => {
+            replies.push(e.data);
+            if (e.data.type === 'loaded') {
+              worker.postMessage({
+                type: 'frame',
+                t: 0,
+                dt: 0.016,
+                level: 0,
+                peak: 0,
+                wave: new Float32Array(8),
+                spectrum: new Float32Array(8),
+                values: {},
+                norms: {},
+                ranges: {},
+                acked: 0,
+                colors: {},
+              });
+            }
+            if (e.data.type === 'drawn') resolve();
+            if (e.data.type === 'error') reject(new Error(String(e.data.message)));
+          };
+          worker.postMessage({ type: 'init', canvas, w: 10, h: 10, ratio: 1, code }, [canvas]);
+        });
+        worker.terminate();
+        return replies;
+      },
+      TRIES.replaceAll('AT', at),
+    );
+    const probe = result.find(m => m.type === 'probe') as { r: Record<string, string> };
+    assert.deepEqual(probe.r, SHUT);
+    assert.ok(
+      result.some(m => m.type === 'drawn'),
+      'the canvas drew its frame',
+    );
+    await page.waitForTimeout(1000);
+    assert.deepEqual(reached.splice(0), []);
+    assert.deepEqual(local.splice(0), []);
+    assert.deepEqual(await opfsNames(page), before);
+    await page.close();
+  });
+
+  it("a codebox's code reaches no storage while the sound is built", async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    await keepSecret(page);
+    const before = await opfsNames(page);
+    // The codebox's top-level code runs while the sound is built; what it found ends the build as an error.
+    const tries = `const g = globalThis as unknown as Record<string, any>;
+const r: Record<string, string> = {};
+for (const name of ['navigator', 'indexedDB', 'caches', 'WebSocketStream', 'fetch']) r[name] = typeof g[name];
+try { void g.navigator.storage.getDirectory().then((d: any) => d.getFileHandle('from-codebox.txt', { create: true })); r.opfs = 'tried'; } catch { r.opfs = 'refused'; }
+throw new Error('reach ' + JSON.stringify(r));`;
+    await page.evaluate(
+      code =>
+        (window as any).__kit.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'box1',
+              type: 'kit.codebox',
+              code: `import { defineSubgraph, type Node } from '@unworklet/core';\nexport default defineSubgraph(() => {${code}\nreturn { tick(i: { in: Node<'f32'> }) { return { out: i.in }; } }; });`,
+            },
+          },
+          { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box1', port: 'in' } },
+          {
+            op: 'connect',
+            from: { node: 'box1', port: 'out' },
+            to: { node: 'out1', port: 'left' },
+            replace: true,
+          },
+        ]),
+      tries,
+    );
+    const status = await waitCompiled(page, 30000);
+    assert.equal(status.status, 'error');
+    const found = JSON.parse(/reach (\{.*?\})/.exec(status.message)![1]!);
+    assert.deepEqual(found, {
+      navigator: 'undefined',
+      indexedDB: 'undefined',
+      caches: 'undefined',
+      WebSocketStream: 'undefined',
+      fetch: 'undefined',
+      opfs: 'refused',
+    });
+    await page.waitForTimeout(500);
+    assert.deepEqual(await opfsNames(page), before);
+    await page.close();
+  });
+
+  it("no module den-kit's server serves holds the AI bridge's token, and the page still reads it", async () => {
+    const { page } = await openKit(h);
+    const seen = await page.evaluate(async () => ({
+      module: (await import(/* @vite-ignore */ `${location.origin}/@id/__x00__virtual:kit-bridge`))
+        .default,
+      json: await import(/* @vite-ignore */ `${location.origin}/__kit/token`, {
+        with: { type: 'json' },
+      }).then(
+        () => 'read',
+        () => 'refused',
+      ),
+      fetched: (await (await fetch('/__kit/token')).json()).token,
+    }));
+    assert.deepEqual(seen.module, { bridge: true, port: h.bridge!.port });
+    assert.equal(seen.json, 'refused');
+    assert.equal(seen.fetched, h.bridge!.token);
+    await page.close();
+  });
+});

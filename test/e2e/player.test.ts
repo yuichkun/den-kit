@@ -661,6 +661,28 @@ describe('the player page', () => {
       timeout: 10000,
     });
 
+  it("starts the sound on a click anywhere on the page or a key press, showing the work's name and keys until then", async () => {
+    const site = await serve(build, ISOLATED);
+    const name: string = json(build.get('build.json')).document.name;
+    const clicked = await h.browser.newPage();
+    await clicked.goto(`${site}/index.html`);
+    const start = await clicked.waitForSelector('[data-testid=player-start]', { timeout: 30000 });
+    const text = (await start.textContent()) ?? '';
+    assert.ok(text.includes(name), text);
+    assert.match(text, /Click anywhere to play/);
+    assert.match(text, /Then play with the keys A–K; Z and X change the octave\./);
+    // A corner of the page, far from where a button would sit.
+    await clicked.mouse.click(10, 10);
+    await waitPlaying(clicked);
+    await clicked.close();
+    const pressed = await h.browser.newPage();
+    await pressed.goto(`${site}/index.html`);
+    await pressed.waitForSelector('[data-testid=player-start]', { timeout: 30000 });
+    await pressed.keyboard.press('a');
+    await waitPlaying(pressed);
+    await pressed.close();
+  });
+
   it('brings the sound back on a click anywhere or a key press after the browser or device suspends it', async () => {
     const player = await playing();
     await suspend(player);

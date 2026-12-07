@@ -1,28 +1,58 @@
 <script setup lang="ts">
 // The dialog that edits a codebox: its source, its inputs and outputs, and the problems
-// the type check and the compiler find.
+// the type check and the compiler find. What is typed stays a draft until Apply
+// (code-draft.ts).
 import { computed, ref, watch } from 'vue';
 import { indent } from './indent.ts';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import { droppedCables, type PortRenames } from '../work/ops.ts';
 import type { PatchEdge, PatchNode, PortSpec } from '../work/schema.ts';
+import { useCodeDraft } from './code-draft.ts';
 import { useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
+import CodeNotice from './CodeNotice.vue';
 import { composing } from './keys.ts';
 
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 const session = useSession();
 const node = computed(() => session.doc.value.nodes[props.id]);
-const code = ref(node.value?.code || CODEBOX_TEMPLATE);
+type Draft = { code: string; inputs: PortSpec[]; outputs: PortSpec[] };
+const saved = (): Draft =>
+  JSON.parse(
+    JSON.stringify({
+      code: node.value?.code ?? CODEBOX_TEMPLATE,
+      inputs: node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }],
+      outputs: node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }],
+    }),
+  );
 /**
  * A port row: `was` is the id the codebox has for it, so typing a new name renames that port (rows added here have
  * none). `lost` is the id of the port it stood for while an undo has taken that port away.
  */
 type PortRow = PortSpec & { was?: string; lost?: string };
 const rows = (list: PortSpec[]): PortRow[] => list.map(p => ({ ...p, was: p.id }));
-const inputs = ref<PortRow[]>(rows(node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }]));
-const outputs = ref<PortRow[]>(rows(node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }]));
+const specs = (list: PortRow[]): PortSpec[] => list.map(({ id, type }) => ({ id, type }));
+const code = ref('');
+const inputs = ref<PortRow[]>([]);
+const outputs = ref<PortRow[]>([]);
+function load(d: Draft) {
+  code.value = d.code;
+  inputs.value = rows(d.inputs);
+  outputs.value = rows(d.outputs);
+}
+load(saved());
+const draft = useCodeDraft<Draft>({
+  saved,
+  draft: () => ({
+    code: code.value,
+    inputs: specs(inputs.value),
+    outputs: specs(outputs.value),
+  }),
+  load,
+  key: d => JSON.stringify(d),
+  close: () => emit('close'),
+});
 /** What this dialog applied: the ports before and after, old id → new id per side, and the ports it added. */
 interface Applied {
   before: string;
@@ -33,11 +63,12 @@ interface Applied {
 const applied: Applied[] = [];
 const portsKey = (ports: PatchNode['ports']) => JSON.stringify(ports ?? null);
 /**
- * When undo or redo changes the codebox's ports behind the dialog, each row follows the port
- * it stood for, through what this dialog applied: back when it is undone, forward when it is
+ * When undo or redo changes the codebox's ports under typed rows, each row follows the port it
+ * stood for, through what this dialog applied: back when it is undone, forward when it is
  * redone. A port it added goes with the undo, whatever its name, and its row stands for it
  * again when the redo brings it back. Any other change keeps the rows whose port is still
- * there; a row whose port went is a new port. So Apply after an undone rename renames again.
+ * there; a row whose port went is a new port. So applying the typed rows over an undone rename
+ * renames again. (Rows that nothing was typed into show the work's ports again: code-draft.ts.)
  */
 watch(
   () => node.value?.ports,
@@ -73,7 +104,6 @@ watch(
   // Before apply() reads the rows again after its own commit.
   { flush: 'sync' },
 );
-const specs = (list: PortRow[]): PortSpec[] => list.map(({ id, type }) => ({ id, type }));
 const renamed = (list: PortRow[]) =>
   Object.fromEntries(list.filter(p => p.was && p.was !== p.id).map(p => [p.was!, p.id]));
 const cable = (e: PatchEdge) => `${e.from.node}.${e.from.port} → ${e.to.node}.${e.to.port}`;
@@ -92,9 +122,14 @@ const dirty = computed(
   () =>
     code.value !== (node.value?.code ?? '') ||
     JSON.stringify({ i: specs(inputs.value), o: specs(outputs.value) }) !==
-      JSON.stringify({ i: node.value?.ports?.inputs, o: node.value?.ports?.outputs }),
+      JSON.stringify({
+        i: node.value?.ports?.inputs,
+        o: node.value?.ports?.outputs,
+      }),
 );
-function apply() {
+/** Apply; over a change to the work only when asked (`over`). */
+function apply(over = false) {
+  if (draft.changed.value && !over) return false;
   const before = session.doc.value;
   const renames: PortRenames = { inputs: renamed(inputs.value), outputs: renamed(outputs.value) };
   const r = session.commit(
@@ -111,7 +146,7 @@ function apply() {
   );
   if (!r.ok) {
     session.toast('warn', r.error.message);
-    return;
+    return false;
   }
   const portsBefore = before.nodes[props.id]?.ports;
   const added = (side: 'inputs' | 'outputs') => {
@@ -133,6 +168,8 @@ function apply() {
     p.was = p.id;
     p.lost = undefined;
   }
+  draft.applied();
+  draft.ask.value = null;
   // A port that is gone takes its cables with it: say so, or the sound just stops.
   const dropped = droppedCables(before, session.doc.value, props.id);
   if (dropped.length)
@@ -142,7 +179,72 @@ function apply() {
     );
   // Apply turns itself off: the code keeps the keys.
   source.value?.focus();
+  return true;
 }
+function template() {
+  if (code.value !== saved().code) draft.ask.value = 'template';
+  else code.value = CODEBOX_TEMPLATE;
+}
+// An answered question gives the keys back to the code.
+watch(draft.ask, a => {
+  if (!a) source.value?.focus();
+});
+const notice = computed(() => {
+  const keep = {
+    id: 'keep',
+    label: 'Keep editing',
+    run: () => (draft.ask.value = null),
+  };
+  if (draft.ask.value === 'template')
+    return {
+      text: 'Replace your code with the template?',
+      focus: true,
+      actions: [
+        {
+          id: 'replace',
+          label: 'Replace',
+          run: () => {
+            code.value = CODEBOX_TEMPLATE;
+            draft.ask.value = null;
+          },
+        },
+        keep,
+      ],
+    };
+  if (draft.ask.value === 'close')
+    return {
+      text: 'Your changes are not applied.',
+      focus: true,
+      actions: [
+        ...(draft.changed.value
+          ? []
+          : [
+              {
+                id: 'apply',
+                label: 'Apply and close',
+                primary: true,
+                run: () => apply() && emit('close'),
+              },
+            ]),
+        { id: 'discard', label: 'Discard', run: () => emit('close') },
+        keep,
+      ],
+    };
+  if (draft.changed.value)
+    return {
+      text: 'The code changed while you were editing (by the AI or another edit). Problems are for the changed code.',
+      focus: false,
+      actions: [
+        { id: 'load', label: 'Use the changed code', run: draft.reload },
+        {
+          id: 'overwrite',
+          label: 'Apply mine instead',
+          run: () => apply(true),
+        },
+      ],
+    };
+  return null;
+});
 function tab(e: KeyboardEvent) {
   if (composing(e)) return;
   if (e.key === 'Tab') {
@@ -159,15 +261,22 @@ const add = (list: PortRow[], stem: string) => {
 </script>
 
 <template>
-  <div class="overlay" @pointerdown.self="emit('close')">
+  <div class="overlay" @pointerdown.self="draft.requestClose">
     <div class="modal" data-testid="codebox-editor">
       <header>
         <b>Codebox {{ id }}</b
-        ><span class="muted">unworklet core API · ⌘/Ctrl+Enter applies</span
-        ><span style="flex: 1" /><button @click="code = CODEBOX_TEMPLATE">Template</button
-        ><button class="primary" :disabled="!dirty" @click="apply">Apply</button
-        ><button @click="emit('close')">Close</button>
+        ><span class="muted">unworklet core API · ⌘/Ctrl+Enter applies · Esc closes</span
+        ><span style="flex: 1" /><button @click="template">Template</button
+        ><button
+          class="primary"
+          :disabled="!dirty || draft.changed.value"
+          :title="draft.changed.value ? 'The code changed while you were editing' : undefined"
+          @click="apply()"
+        >
+          Apply</button
+        ><button @click="draft.requestClose">Close</button>
       </header>
+      <CodeNotice v-if="notice" :key="notice.text" v-bind="notice" />
       <div class="body">
         <CodeArea
           ref="source"
@@ -195,7 +304,8 @@ const add = (list: PortRow[], stem: string) => {
           <button @click="add(outputs, 'out')">+ output</button>
           <h4>Problems</h4>
           <div v-if="!issues.length" class="muted">
-            None. {{ session.compileStatus.value === 'compiling' ? 'Compiling…' : '' }}
+            None.
+            {{ session.compileStatus.value === 'compiling' ? 'Compiling…' : '' }}
           </div>
           <div
             v-for="(i, k) in issues"
@@ -218,7 +328,13 @@ const add = (list: PortRow[], stem: string) => {
 </template>
 
 <style scoped>
+/* A column, so the notice can come and go between the header and the body. */
+.modal {
+  display: flex;
+  flex-direction: column;
+}
 .body {
+  flex: 1;
   display: grid;
   grid-template-columns: 1fr 260px;
   min-height: 0;

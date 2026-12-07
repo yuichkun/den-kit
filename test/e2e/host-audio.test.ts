@@ -16,6 +16,7 @@ import {
   outputPeak,
   recordOutput,
   reloadKit,
+  savedRecord,
   startHarness,
   waitCompiled,
   type Harness,
@@ -124,11 +125,7 @@ async function emptyPatch(page: Page) {
 /** Opens the page again with the work as it is now. */
 async function reopenWith(page: Page, name: string) {
   await kit(page, k => k.saveNow());
-  await page.waitForFunction(
-    name => localStorage.getItem('den-kit:editor:work')?.includes(name),
-    name,
-    { timeout: 10000 },
-  );
+  await savedRecord(page, 'den-kit:editor:work', name);
   await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
   await reloadKit(page);
   await page.waitForFunction(() => (window as unknown as K).__kit !== undefined, null, {
@@ -539,6 +536,12 @@ describe("den-kit's sound inside a host's audio", () => {
     }
     const rotations = await kit(page, k => k.engine.stats.rotations);
     assert.ok(rotations >= 1, `rotations ${rotations}`);
+    // A replaced context plays on until the swap has faded it out.
+    await page.waitForFunction(() =>
+      (window as unknown as K).__hostAudio.contexts
+        .slice(0, -1)
+        .every((c: AudioContext) => c.state === 'closed'),
+    );
     const made = await contexts(page);
     assert.deepEqual(made, {
       states: [...Array.from({ length: rotations }, () => 'closed'), 'running'],
