@@ -7,6 +7,7 @@
 import { computed, nextTick, ref } from 'vue';
 import type { PortDef } from '../work/catalog.ts';
 import { useSession } from './context.ts';
+import { composing } from './keys.ts';
 
 const props = defineProps<{ node: string; port: PortDef; value: number | boolean | undefined }>();
 const session = useSession();
@@ -91,8 +92,8 @@ function finish() {
     ref="input"
     v-model="text"
     class="value-input nodrag"
-    @keydown.enter="finish"
-    @keydown.escape="editing = false"
+    @keydown.enter="!composing($event) && finish()"
+    @keydown.escape="!composing($event) && (editing = false)"
     @blur="finish"
   />
   <span

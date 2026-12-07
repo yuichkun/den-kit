@@ -4,8 +4,10 @@
 // groups, the reference picture laid under the editor, and the assets (pictures,
 // fonts) all of these use. Pure data and checks: ops.ts edits it, persistence.ts
 // loads it, the plugin renderer draws it. Every value that reaches CSS passes a
-// check here first (colours, numbers, asset references), so a patch file or an
-// AI edit cannot smuggle anything into the page.
+// check here first (colours, numbers, asset references), and the look's CSS is
+// written out again by css.ts, so a patch file or an AI edit cannot smuggle
+// anything into the page.
+import { cssUrls, scopedCss } from './css.ts';
 import {
   HASH,
   PART_NAME,
@@ -1095,8 +1097,7 @@ export function assetUses(
     const f = ui.look.tokens[key];
     if (f && !FONTS[f]) add(f, `${key} token`);
   }
-  for (const m of (ui.look.css ?? '').matchAll(/url\(\s*['"]?asset:(assets\/[^'")\s]+)['"]?\s*\)/g))
-    add(m[1], 'css');
+  for (const target of cssUrls(ui.look.css ?? '')) add(cssAsset(target) ?? undefined, 'css');
   for (const el of Object.values(ui.elements)) {
     fills(el.style?.fill, el.id);
     if (el.kind === 'image') add(el.asset, el.id);
@@ -1124,20 +1125,26 @@ function controlOfId(style: WidgetStyle): ControlKind | undefined {
   return style.skin ? CONTROL_KINDS.find(c => skinDef(c, style.skin!.name)) : undefined;
 }
 
+/** The asset a url() in look CSS names: `asset:PATH`. */
+const cssAsset = (target: string): string | null => {
+  const path = /^asset:(.+)$/.exec(target.trim())?.[1];
+  return isAssetPath(path) ? path : null;
+};
 /**
- * Plugin CSS, made safe to put in the page: comments and @import dropped, every
- * url() except url(asset:PATH) (resolved through `resolve`) replaced by none, and
- * nothing that could close the style element.
+ * The look's CSS for the page: a rule that applies only inside `root` (a selector den-kit
+ * wrote) and loads only the work's own assets, through `resolve`. src/work/css.ts says
+ * what the rule can hold.
  */
-export function sanitizeCss(css: string, resolve: (asset: string) => string | null): string {
-  return css
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/@import[^;]*;?/gi, '')
-    .replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (_m, _q, target: string) => {
-      const asset = /^asset:(.+)$/.exec(target.trim());
-      const url = asset && isAssetPath(asset[1]) ? resolve(asset[1]) : null;
-      return url ? `url("${url.replace(/["\\\n]/g, '')}")` : 'none';
-    })
-    .replace(/<\/?style/gi, '')
-    .replace(/expression\s*\(/gi, '(');
+export function lookCss(
+  css: string,
+  scope: { root: string; prefix: string },
+  resolve: (asset: string) => string | null,
+): string {
+  return scopedCss(css, {
+    ...scope,
+    url: target => {
+      const asset = cssAsset(target);
+      return asset === null ? null : resolve(asset);
+    },
+  });
 }

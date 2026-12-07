@@ -6,6 +6,7 @@ import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import type { PortSpec } from '../work/schema.ts';
 import { useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
+import { composing } from './keys.ts';
 
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
@@ -43,6 +44,7 @@ function apply() {
   else source.value?.focus();
 }
 function tab(e: KeyboardEvent) {
+  if (composing(e)) return;
   if (e.key === 'Tab') {
     e.preventDefault();
     const t = e.target as HTMLTextAreaElement;
@@ -134,7 +136,7 @@ h4 {
   margin: 8px 0 4px;
   color: var(--text-muted);
   font-size: 11px;
-  text-transform: uppercase;
+  text-transform: var(--case-control);
 }
 .port {
   display: flex;
