@@ -502,6 +502,21 @@ export default part({ mount(root) {
   }, 200);
   return () => clearInterval(t);
 } });\n`,
+              // Sends den-kit ⌘Z, ⌘E, ⌥⌘E and Backspace once, a second after the person clicks it.
+              'src/parts/clicky.ts': `import { part } from '../kit';
+export default part({ mount(root) {
+  const b = root.appendChild(document.createElement('button'));
+  b.id = 'clicky';
+  b.textContent = 'clicky';
+  Object.assign(b.style, { position: 'absolute', inset: '0' });
+  const send = (key, code, meta, alt) => parent.postMessage({ denkit: 1, type: 'key', kind: 'keydown', key, code, meta, ctrl: meta, alt }, '*');
+  b.addEventListener('click', () => setTimeout(() => {
+    send('e', 'KeyE', true, false);
+    send('e', 'KeyE', true, true);
+    send('Backspace', 'Backspace', false, false);
+    send('z', 'KeyZ', true, false);
+  }, 1000));
+} });\n`,
               'src/parts/quiet.ts': `import { part } from '../kit';
 export default part({ mount(root) {
   const b = root.appendChild(document.createElement('button'));
@@ -512,6 +527,7 @@ export default part({ mount(root) {
           },
           box('pushy', 20),
           box('quiet', 220),
+          box('clicky', 420),
         ]);
         return { ok: result.ok, error: result.error?.message };
       });
@@ -519,6 +535,7 @@ export default part({ mount(root) {
       await page.click('[data-testid=view-plugin]');
       await partReady(page, 'pushy', 90000);
       await partReady(page, 'quiet', 90000);
+      await partReady(page, 'clicky', 90000);
       const value = () => kit(page, k => k.doc.value.nodes.keyknob?.values.value);
       const editing = () => page.locator('[data-testid=plugin-edit].active').count();
       // Three edits of the person's.
@@ -557,6 +574,19 @@ export default part({ mount(root) {
       );
       await page.waitForTimeout(1500);
       assert.equal(await value(), 70, 'only the key the person pressed');
+      // Right after the person clicks a part, while the part has the focus, the keys it sends count as the
+      // person's: den-kit cannot tell them apart. Of them it takes only those part-keys.ts lists, here ⌘Z.
+      const clicky = await page.locator('[data-element=clicky] iframe').boundingBox();
+      assert.ok(clicky);
+      await page.mouse.click(clicky.x + clicky.width / 2, clicky.y + clicky.height / 2);
+      await page.waitForFunction(
+        () => (window as any).__kit.doc.value.nodes.keyknob.values.value === 60,
+      );
+      await page.waitForTimeout(1000);
+      assert.equal(await value(), 60);
+      assert.equal(await editing(), 0, 'the plugin is not switched to editing');
+      assert.equal(await page.locator('[data-testid=plugin-view]').count(), 1, 'the view stays');
+      assert.equal(await kit(page, k => !!k.doc.value.ui.elements?.clicky), true);
       assert.deepEqual(errors, []);
       await page.close();
     },
