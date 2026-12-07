@@ -102,6 +102,26 @@ const onResize = () => {
 const dockWidth = computed(() =>
   Math.min(aiWidth.value, Math.max(300, Math.round(windowWidth.value * 0.36))),
 );
+// The inspector's column, and the least room the patch or plugin keeps between the docked
+// panels: enough for the palette's categories and two module tiles.
+const INSPECTOR_WIDTH = 270;
+const CENTER_MIN_WIDTH = 520;
+// When the panel would leave less than that, it folds away, and ⌘J or ✦ AI open it over
+// the right side instead. The person's choice for wide windows stays as it was.
+const aiOver = computed(
+  () => windowWidth.value - INSPECTOR_WIDTH - dockWidth.value < CENTER_MIN_WIDTH,
+);
+const aiOverOpen = ref(false);
+watch(aiOver, over => {
+  if (over) aiOverOpen.value = false;
+});
+const aiShown = computed({
+  get: () => (aiOver.value ? aiOverOpen.value : aiOpen.value),
+  set: (open: boolean) => {
+    if (aiOver.value) aiOverOpen.value = open;
+    else aiOpen.value = open;
+  },
+});
 function resizeAi(e: PointerEvent) {
   e.preventDefault();
   const el = e.currentTarget as HTMLElement;
@@ -216,7 +236,7 @@ function keys(e: KeyboardEvent) {
   if (field && !field.matches('[data-testid=ai-input]') && !(settled && mod)) return;
   if (mod && !e.altKey && !e.shiftKey && e.code === 'KeyJ') {
     e.preventDefault();
-    aiOpen.value = !aiOpen.value;
+    aiShown.value = !aiShown.value;
     return;
   }
   if (mod && e.altKey && e.code === 'KeyE') {
@@ -333,7 +353,7 @@ function openNew() {
 function started(asked: boolean) {
   starting.value = false;
   view.value = 'patch';
-  if (asked) aiOpen.value = true;
+  if (asked) aiShown.value = true;
 }
 async function exportPatch() {
   menu.value = false;
@@ -386,7 +406,10 @@ async function importPatch(e: Event) {
     v-else
     class="kit-shell"
     :class="{ focus: focusMode }"
-    :style="{ '--ai-w': aiOpen ? `${dockWidth}px` : '0px' }"
+    :style="{
+      '--ai-w': aiShown ? `${dockWidth}px` : '0px',
+      '--inspector-w': `${INSPECTOR_WIDTH}px`,
+    }"
   >
     <div v-show="!focusMode" class="toolbar">
       <div class="group">
@@ -476,11 +499,11 @@ async function importPatch(e: Event) {
         status.text
       }}</span>
       <button
-        v-if="!aiOpen && session.requests"
+        v-if="!aiShown && session.requests"
         class="ai-toggle"
         data-testid="ai-open"
         title="Show the AI panel (⌘J)"
-        @click="aiOpen = true"
+        @click="aiShown = true"
       >
         ✦ AI <span class="kbd-hint">⌘J</span>
       </button>
@@ -532,8 +555,9 @@ async function importPatch(e: Event) {
       </div>
       <div
         v-if="session.requests"
-        v-show="aiOpen"
+        v-show="aiShown"
         class="ai-dock"
+        :class="{ over: aiOver }"
         data-testid="ai-dock"
         :style="{ width: `${dockWidth}px` }"
       >
@@ -544,9 +568,9 @@ async function importPatch(e: Event) {
           :requests="session.requests"
           :llm="session.llm"
           :view="view"
-          @request="aiOpen = true"
+          @request="aiShown = true"
           @leave="backToCanvas"
-          @close="aiOpen = false"
+          @close="aiShown = false"
           @show-plugin="view = 'plugin'"
         />
       </div>

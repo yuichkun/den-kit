@@ -1,0 +1,147 @@
+// A narrow window, such as a laptop's browser zoomed in: the AI panel folds away and opens
+// over the workspace, the palette keeps its categories and tiles in reach, and the
+// inspector, the plugin and its Edit inspector stay readable. Wide windows stay as they
+// were. Browser zoom is emulated by the CSS size it leaves (1280×720 at 125% is 1024×576).
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Locator, Page } from 'playwright';
+import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+
+const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
+const overlaps = (
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+/** Nothing covers the middle of the element: a click there reaches it. */
+async function reachable(el: Locator) {
+  await el.scrollIntoViewIfNeeded();
+  return el.evaluate(e => {
+    const r = e.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return !!hit && (hit === e || e.contains(hit));
+  });
+}
+/** Every category of the palette can be pressed, and pressing it shows its tiles. */
+async function categoriesWork(page: Page, label: string) {
+  const buttons = page.locator('[data-testid=grid-palette] .catgrid button');
+  const count = await buttons.count();
+  assert.ok(count > 10, label);
+  for (let i = 0; i < count; i++) {
+    const b = buttons.nth(i);
+    const name = (await b.textContent())!.trim();
+    assert.ok(await reachable(b), `${label}: ${name} can be pressed`);
+    await b.click();
+    assert.match((await b.getAttribute('class')) ?? '', /\bon\b/, `${label}: ${name}`);
+  }
+  await page
+    .locator('[data-testid=grid-palette] .catgrid button', { hasText: 'Oscillator' })
+    .click();
+}
+
+let h: Harness;
+before(async () => {
+  h = await startHarness({ codex: true });
+});
+after(async () => {
+  await h?.close();
+});
+
+const NARROW = [
+  { width: 1024, height: 576 }, // 1280×720 at 125%
+  { width: 1024, height: 768 },
+  { width: 853, height: 480 }, // 1280×720 at 150%
+];
+
+describe('a narrow window', () => {
+  for (const viewport of NARROW)
+    it(`${viewport.width}×${viewport.height}: everything stays in reach`, async () => {
+      const { page, errors } = await openKit(h, { viewport });
+      await waitCompiled(page);
+      // The AI panel is folded; ✦ AI opens it over the right side, ⌘J folds it again.
+      assert.equal(await page.locator('[data-testid=ai-dock]').isVisible(), false);
+      const workspace = await box(page, '[data-testid=workspace]');
+      assert.ok(workspace.width >= 520, JSON.stringify(workspace));
+      // The palette: the categories and at least two whole tiles.
+      const tiles = await box(page, '[data-testid=grid-palette] .tiles');
+      assert.ok(tiles.width >= 2 * 92 + 10, JSON.stringify(tiles));
+      assert.ok(await reachable(page.locator('[data-testid=grid-palette] .tile').nth(1)));
+      await categoriesWork(page, `${viewport.width}`);
+      // The inspector shows the selected module.
+      await page.locator('.vue-flow__node[data-id=filter1]').click();
+      assert.ok(
+        await reachable(
+          page.locator('[data-testid=inspector] input, [data-testid=inspector] select').first(),
+        ),
+      );
+      assert.ok((await box(page, '[data-testid=inspector]')).width >= 240);
+      // The AI panel, over the workspace, readable and ready for a request.
+      await page.click('[data-testid=ai-open]');
+      await page.waitForSelector('[data-testid=ai-dock]', { state: 'visible' });
+      const dock = await box(page, '[data-testid=ai-dock]');
+      assert.ok(dock.width >= 300 && dock.height > viewport.height * 0.8, JSON.stringify(dock));
+      assert.ok(await reachable(page.locator('[data-testid=ai-input]')));
+      assert.equal(
+        (await box(page, '[data-testid=workspace]')).width,
+        workspace.width,
+        'opens over the workspace, which keeps its size',
+      );
+      await page.keyboard.press('Control+j');
+      await page.waitForSelector('[data-testid=ai-dock]', { state: 'hidden' });
+      // The plugin is scaled to the workspace, large enough to read, in Play and in Edit
+      // (a window 480 high limits it by its height).
+      await page.click('[data-testid=view-plugin]');
+      const panel = await box(page, '[data-testid=plugin-view] [data-testid=panel]');
+      assert.ok(panel.width >= 380, JSON.stringify(panel));
+      await page.click('[data-testid=plugin-edit]');
+      await page.waitForSelector('[data-testid=plugin-edit].active');
+      assert.ok(await reachable(page.locator('[data-testid=plugin-add]')));
+      assert.ok(await reachable(page.locator('[data-testid=plugin-inspector] select').first()));
+      assert.ok((await box(page, '[data-testid=plugin-inspector]')).width >= 240);
+      assert.ok((await box(page, '[data-testid=plugin-view] [data-testid=panel]')).width >= 380);
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+
+  it('narrower still: the categories become a row of tabs above the tiles', async () => {
+    const { page, errors } = await openKit(h, { viewport: { width: 800, height: 600 } });
+    await waitCompiled(page);
+    const palette = await box(page, '[data-testid=grid-palette]');
+    assert.ok(palette.height <= 113, 'the palette keeps its height');
+    const cats = await box(page, '[data-testid=grid-palette] .catgrid');
+    const tiles = await box(page, '[data-testid=grid-palette] .tiles');
+    assert.ok(cats.y + cats.height <= tiles.y + 1, 'the tabs sit above the tiles');
+    assert.ok(tiles.width > palette.width - 2, 'the tiles take the whole width');
+    assert.ok(await reachable(page.locator('[data-testid=grid-palette] .tile').nth(2)));
+    await categoriesWork(page, '800');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
+describe('a wide window', () => {
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 1280, height: 720 },
+  ])
+    it(`${viewport.width}×${viewport.height}: the AI panel docks beside the workspace as before`, async () => {
+      const { page, errors } = await openKit(h, { viewport });
+      await waitCompiled(page);
+      const dock = await box(page, '[data-testid=ai-dock]'),
+        workspace = await box(page, '[data-testid=workspace]'),
+        palette = await box(page, '[data-testid=grid-palette]'),
+        cats = await box(page, '[data-testid=grid-palette] .cats');
+      assert.ok(!overlaps(dock, workspace));
+      assert.equal(dock.width, 400);
+      assert.ok(
+        Math.abs(workspace.width - (viewport.width - 270 - 400)) <= 1,
+        JSON.stringify(workspace),
+      );
+      // The categories are a column of 330px beside the tiles.
+      assert.equal(cats.width, 330);
+      assert.equal(cats.height, palette.height - 1);
+      assert.equal(await page.locator('[data-testid=grid-palette].narrow').count(), 0);
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+});

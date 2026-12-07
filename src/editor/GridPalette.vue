@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // Docked module palette (Grid style): category columns on the left, module
 // tiles on the right. Click a tile to add it at the view centre or drag it onto
-// the canvas; the search field filters across all categories.
-import { computed, ref } from 'vue';
+// the canvas; the search field filters across all categories. Narrower than the categories
+// and two tiles, the categories become one row of tabs above the tiles.
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { NodeDef } from '../work/catalog.ts';
 import { partUses } from '../work/parts.ts';
 import { latest } from '../work/library.ts';
@@ -101,6 +102,15 @@ const tileName = (d: Tile) =>
     : d.type.startsWith('part:')
       ? `◇ ${d.title}`
       : d.title;
+// ---- narrow: the categories' column and two tiles no longer fit ----
+const NARROW_WIDTH = 548;
+const root = ref<HTMLElement | null>(null);
+const narrow = ref(false);
+const sizes = new ResizeObserver(([entry]) => {
+  narrow.value = entry.contentRect.width < NARROW_WIDTH;
+});
+onMounted(() => sizes.observe(root.value!));
+onBeforeUnmount(() => sizes.disconnect());
 // ---- My parts: files and removing ----
 const file = ref<HTMLInputElement | null>(null);
 async function exportMine() {
@@ -131,7 +141,7 @@ function removeMine(id: string) {
 </script>
 
 <template>
-  <div class="grid-palette" data-testid="grid-palette">
+  <div ref="root" class="grid-palette" :class="{ narrow }" data-testid="grid-palette">
     <div class="cats">
       <input
         v-model="query"
@@ -391,5 +401,38 @@ function removeMine(id: string) {
 .small {
   padding: 2px 8px;
   font-size: 11px;
+}
+/* Narrow: the search and a row of category tabs that scrolls sideways, the tiles below. */
+.narrow {
+  flex-direction: column;
+}
+.narrow .cats {
+  width: auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-right: 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.narrow .search {
+  width: 120px;
+  flex: none;
+}
+.narrow .catgrid {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.narrow .catgrid button {
+  flex: none;
+  overflow: visible;
+}
+.narrow .tiles {
+  min-height: 0;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 </style>

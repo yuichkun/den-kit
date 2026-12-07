@@ -1,4 +1,4 @@
-// The workspace in the browser: the AI panel sits next to the canvas (never over it), work
+// The workspace in the browser: the AI panel sits next to the canvas on a wide window (never over it), work
 // goes by keyboard (request, stop, undo, back to the canvas), nothing ever asks
 // you to choose, the patch keys (⌘A, nudge, fit, zoom), the plugin view that
 // scales to its window (Patch ⇄ Plugin, Play ⇄ Edit, full screen) and the start
@@ -50,10 +50,10 @@ after(async () => {
 });
 
 describe('the AI panel', () => {
-  it('sits next to the canvas and never over it, at any width; ⌘J hides it and the canvas takes the room', async () => {
+  it('sits next to the canvas and never over it on a wide window; ⌘J hides it and the canvas takes the room', async () => {
     for (const viewport of [
       { width: 1440, height: 900 },
-      { width: 1100, height: 760 },
+      { width: 1280, height: 720 },
     ]) {
       const { page, errors } = await openKit(h, { viewport });
       await waitCompiled(page);
