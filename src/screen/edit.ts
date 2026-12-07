@@ -85,7 +85,10 @@ export function distribute(
   return out;
 }
 
-/** Move all by the same (dx, dy), only as far as keeps at least a corner of each inside the plugin. */
+/**
+ * Move all by the same (dx, dy), only as far as keeps at least a corner of each inside the plugin. Each axis moves only
+ * the way it is pushed: things dragged past an edge are never pulled back against the key, nor along the other axis.
+ */
 export function nudge(
   rects: Readonly<Record<string, Rect>>,
   dx: number,
@@ -93,13 +96,17 @@ export function nudge(
   frame: Rect,
 ): Record<string, Rect> {
   const all = Object.values(rects);
-  const x = Math.min(
-    ...all.map(r => frame.w - 8 - r.x),
-    Math.max(...all.map(r => 8 - r.w - r.x), dx),
+  const along = (d: number, low: number, high: number) =>
+    d > 0 ? Math.max(0, Math.min(high, d)) : d < 0 ? Math.min(0, Math.max(low, d)) : 0;
+  const x = along(
+    dx,
+    Math.max(...all.map(r => 8 - r.w - r.x)),
+    Math.min(...all.map(r => frame.w - 8 - r.x)),
   );
-  const y = Math.min(
-    ...all.map(r => frame.h - 8 - r.y),
-    Math.max(...all.map(r => 8 - r.h - r.y), dy),
+  const y = along(
+    dy,
+    Math.max(...all.map(r => 8 - r.h - r.y)),
+    Math.min(...all.map(r => frame.h - 8 - r.y)),
   );
   const out: Record<string, Rect> = {};
   for (const [id, r] of Object.entries(rects)) out[id] = { ...r, x: r.x + x, y: r.y + y };

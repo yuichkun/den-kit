@@ -136,13 +136,16 @@ export function controlFor(
   if (port.role === 'audio')
     throw new ControlError(`${req.node}.${req.port} is an audio input; a control cannot drive it.`);
   const gate = port.type === 'gate';
+  const use = gate
+    ? 'is on/off: use ui.toggle or ui.button'
+    : 'takes a number: use ui.knob or ui.slider';
   const type: ControlType = req.type ?? (gate ? 'ui.toggle' : 'ui.knob');
-  if (gate !== (type === 'ui.toggle' || type === 'ui.button'))
+  if (!Object.hasOwn(CONTROL_SIZE, type))
     throw new ControlError(
-      gate
-        ? `${req.node}.${req.port} is on/off: use ui.toggle or ui.button.`
-        : `${req.node}.${req.port} takes a number: use ui.knob or ui.slider.`,
+      `${JSON.stringify(req.type)} is not a control: ${req.node}.${req.port} ${use}.`,
     );
+  if (gate !== (type === 'ui.toggle' || type === 'ui.button'))
+    throw new ControlError(`${req.node}.${req.port} ${use}.`);
   const prefix =
     type === 'ui.knob'
       ? 'knob'

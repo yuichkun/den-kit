@@ -3,7 +3,8 @@
 // arrows, sticky notes and texts, kept in the view's own coordinates (the
 // plugin's design pixels, the patch's positions) so they stay put when the
 // view zooms, scrolls or scales. Marks are for the AI: not part of the work,
-// not in the undo history. A stylus draws on touch; otherwise pick a tool
+// not in its undo history (the sketch keeps its own, for ⌘Z and ⇧⌘Z while
+// drawing). A stylus draws on touch; otherwise pick a tool
 // (the ✎ in the AI panel, or P). Sent marks stay, dimmed, while the AI works.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useSession } from './context.ts';
@@ -44,7 +45,7 @@ function start(e: PointerEvent, kind: NonNullable<typeof session.inking.value>) 
   }
   if (kind === 'eraser') {
     const id = (e.target as Element | null)?.closest?.('[data-mark]')?.getAttribute('data-mark');
-    if (id && !sent.value[id]) session.removeMark(props.view, id);
+    if (id && !sent.value[id]) session.rubOut(props.view, [id]);
     return;
   }
   const p = toView(e);
@@ -52,12 +53,12 @@ function start(e: PointerEvent, kind: NonNullable<typeof session.inking.value>) 
   if (kind === 'note' || kind === 'text') {
     const w = (kind === 'note' ? 180 : 220) / zoom.value,
       h = (kind === 'note' ? 96 : 40) / zoom.value;
-    const added = session.addMark(props.view, {
-      kind,
-      color,
-      rect: { x: p[0], y: p[1], w, h },
-      text: '',
-    });
+    // No change to the sketch yet: a note left empty goes away without a trace (finishText).
+    const added = session.addMark(
+      props.view,
+      { kind, color, rect: { x: p[0], y: p[1], w, h }, text: '' },
+      false,
+    );
     editing.value = added.id;
     typed.value = '';
     void nextTick(() =>
@@ -159,13 +160,19 @@ function wheel(e: WheelEvent) {
   e.preventDefault();
   below.dispatchEvent(new WheelEvent('wheel', e));
 }
+/** The most a note or text holds, counted as its field counts (a character outside the BMP, such as an emoji, takes 2). */
+const NOTE_MAX = 300;
 function finishText() {
   const id = editing.value;
   editing.value = null;
   if (!id) return;
-  const text = typed.value.trim().slice(0, 300);
-  if (text) session.updateMark(props.view, id, { text });
-  else session.removeMark(props.view, id);
+  let text = typed.value.trim().slice(0, NOTE_MAX);
+  // Never half a character: an emoji cut at the limit goes as a whole.
+  if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1);
+  if (text) {
+    session.updateMark(props.view, id, { text });
+    session.markDone(props.view, id);
+  } else session.removeMark(props.view, id);
 }
 function textKey(e: KeyboardEvent) {
   if (e.isComposing) return;
@@ -196,6 +203,10 @@ function badge(m: Mark): Point {
   if (m.rect) return [m.rect.x, m.rect.y];
   if (m.from) return m.from;
   return m.points?.[0] ?? [0, 0];
+}
+/** A note's letters: 15 px when it is made (180 wide then, a text 220), then in step with its box as the view zooms. */
+function letters(kind: Mark['kind'], w: number): string {
+  return `${(15 * w) / (kind === 'note' ? 180 : 220)}px`;
 }
 defineExpose({ finishText });
 </script>
@@ -270,19 +281,24 @@ defineExpose({ finishText });
           <div
             xmlns="http://www.w3.org/1999/xhtml"
             class="note"
-            :class="m.kind"
-            :style="{ fontSize: `${15 / zoom}px` }"
+            :class="[m.kind, { editing: editing === m.id }]"
+            :style="{ fontSize: letters(m.kind, m.rect.w) }"
           >
-            <textarea
-              v-if="editing === m.id"
-              v-model="typed"
-              spellcheck="false"
-              placeholder="type…"
-              data-testid="ink-note-input"
-              @keydown="textKey"
-              @blur="finishText"
-              @pointerdown.stop
-            />
+            <template v-if="editing === m.id">
+              <textarea
+                v-model="typed"
+                :maxlength="NOTE_MAX"
+                spellcheck="false"
+                placeholder="type…"
+                data-testid="ink-note-input"
+                @keydown="textKey"
+                @blur="finishText"
+                @pointerdown.stop
+              />
+              <span v-if="typed.length >= NOTE_MAX" class="limit" data-testid="ink-note-limit"
+                >Up to {{ NOTE_MAX }} characters</span
+              >
+            </template>
             <span v-else>{{ m.text }}</span>
           </div>
         </foreignObject>
@@ -364,6 +380,21 @@ defineExpose({ finishText });
   color: inherit;
   font: inherit;
   padding: 0;
+}
+/* While typing, the limit shows under what is typed. */
+.note.editing {
+  display: flex;
+  flex-direction: column;
+}
+.note.editing textarea {
+  flex: 1;
+  min-height: 0;
+}
+.note .limit {
+  flex: none;
+  font-family: var(--font-ui);
+  font-size: 0.75em;
+  font-weight: 400;
 }
 .badge text {
   font-family: var(--font-ui);

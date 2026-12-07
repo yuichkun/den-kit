@@ -22,7 +22,7 @@ export interface CanvasPointer {
   meta: boolean;
 }
 export type CanvasPointerType = 'down' | 'move' | 'up' | 'wheel' | 'double' | 'leave';
-/** One thing the mouse did: a press, a move, a release, a wheel turn (dy, about ±100 a notch), a double click, leaving the canvas. */
+/** One thing the mouse did: a press, a move, a release, a wheel turn (dy, 100 a notch of a mouse wheel; a trackpad sends less at a time), a double click, leaving the canvas. */
 export interface CanvasPointerEvent {
   type: CanvasPointerType;
   x: number;

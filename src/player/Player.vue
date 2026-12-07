@@ -19,9 +19,10 @@ import { pluginSpec } from '../screen/build.ts';
 import { POD, type CodePartSource } from '../screen/code-frames.ts';
 import { computerKeys } from '../screen/computer-keys.ts';
 import { applyIntents, type Intent } from '../work/ops.ts';
+import { assetText } from '../work/files.ts';
 import { parseDocument } from '../work/persistence.ts';
 import type { PatchDocument } from '../work/schema.ts';
-import { assetFontFamily, assetsOf, isFontAsset } from '../work/ui.ts';
+import { assetFontFamilies, assetsOf, isFontAsset } from '../work/ui.ts';
 import {
   PARTS_FOLDER,
   PLAYABLE_MANIFEST,
@@ -54,6 +55,7 @@ const parts: CodePartSource = {
   reloads: ref(0),
   ensure: async () => undefined,
   report: () => undefined,
+  fileText: path => assetText(doc.value?.files ?? {}, path),
 };
 provide(POD, parts);
 
@@ -124,8 +126,10 @@ async function registerFonts(work: PatchDocument) {
       .filter(isFontAsset)
       .map(async asset => {
         try {
-          const face = new FontFace(assetFontFamily(asset.id), `url("${asset.id}")`);
-          document.fonts.add(await face.load());
+          const faces = await Promise.all(
+            assetFontFamilies(asset.id).map(f => new FontFace(f, `url("${asset.id}")`).load()),
+          );
+          for (const face of faces) document.fonts.add(face);
         } catch {
           // A font that cannot be read shows as the fallback font, as in the editor.
         }
@@ -213,9 +217,13 @@ function note(n: number, on: boolean, velocity = 100, source?: string) {
   held.value = engine.heldNotes;
 }
 
+// The keys play as in den-kit, and ⌘. stops what it stops there.
 const keys = computerKeys({
-  octaveStart: 60,
   onNote: (n, velocity) => note(n, velocity > 0, velocity),
+  onStopAll: () => {
+    engine.panic();
+    held.value = engine.heldNotes;
+  },
 });
 let midi: Promise<() => void> | null = null;
 /** MIDI controllers play notes too; asked for when the person starts the sound, like den-kit's start overlay. */
