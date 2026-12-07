@@ -252,8 +252,10 @@ export default defineConfig({
     target: 'es2022',
     chunkSizeWarningLimit: 20000,
     reportCompressedSize: false,
-    // The desktop app's page; index.html is the development host, served by `vp run dev` only.
-    rolldownOptions: { input: { desktop: join(kit, 'desktop.html') } },
+    // The desktop app's page and the web host's; index.html is the development host, served by `vp run dev` only.
+    rolldownOptions: {
+      input: { desktop: join(kit, 'desktop.html'), web: join(kit, 'web.html') },
+    },
   },
   test: {
     projects: [

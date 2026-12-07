@@ -134,6 +134,16 @@ to keep first. The command refuses to delete data while den-kit is running.
 Use `vp run desktop:clean --dry-run` to print the target without deleting it.
 The app bundle, exported files, and repository `.env` are preserved.
 
+## Serve the web host
+
+`vp run build` also builds the web host (`web/page.ts`) into `dist/web.html`: den-kit as
+static files for a browser, without the AI, the project tools and code parts.
+`vp run web:serve` serves the build at [http://127.0.0.1:5190/](http://127.0.0.1:5190/).
+To serve it elsewhere, set `KIT_WEB_ORIGIN` to the address people open, and `KIT_WEB_PORT`
+and `KIT_WEB_BIND` to where the server listens behind a proxy that ends TLS. Any other
+static server works when it sends the compile worker's script with the header that
+`web/server.ts` sets; without it, patches with a codebox do not compile.
+
 ## Storybook
 
 [Storybook](https://storybook.js.org/docs) shows the plugin's ready-made controls
@@ -206,7 +216,7 @@ integration and e2e tests need the build.
 Run suites separately with `vp run test:unit`, `vp run test:integration`, and
 `vp run test:e2e`. Unit tests (`test/unit`, a folder per module) cover a module's own
 logic, integration tests run modules together in Node (compiling blocks, the AI bridge,
-the pod, the desktop app's server), and e2e tests drive the editor in Chromium. Run one
+the pod, the desktop app's server, the web host's server), and e2e tests drive the editor in Chromium. Run one
 file with `vp test run <file>`, or `node --test <file>` for an e2e file. `vp run test:stories` runs the controls' stories
 ([Storybook](#storybook)). `vp run test:desktop` checks the works' sandbox in Electron
 (what a code part can reach, its frame, WebRTC, DNS prefetching and devices); CI

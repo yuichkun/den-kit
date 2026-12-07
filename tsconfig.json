@@ -19,6 +19,7 @@
     "src/**/*.vue",
     "bridge/**/*.ts",
     "desktop/**/*.ts",
+    "web/**/*.ts",
     "scripts/**/*.ts",
     "test/**/*.ts",
     "env.d.ts",

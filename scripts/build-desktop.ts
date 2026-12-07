@@ -47,10 +47,10 @@ const preload = await build({
   target: 'node24',
   metafile: true,
 });
-// The builds' package lists are for the license notices, not for the app.
+// The builds' package lists are for the license notices, and web.html is the web host's page: neither is for the app.
 cpSync(join(root, 'dist'), join(app, 'renderer'), {
   recursive: true,
-  filter: source => basename(source) !== BUNDLED_PACKAGES,
+  filter: source => ![BUNDLED_PACKAGES, 'web.html'].includes(basename(source)),
 });
 cpSync(join(root, 'build/icon.png'), join(resources, 'icon.png'));
 writeFileSync(

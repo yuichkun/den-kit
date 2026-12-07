@@ -43,6 +43,7 @@ flowchart TD
   host["host: what a host provides"]
   desktop["desktop app"]
   dev["development host"]
+  web["web host"]
   editor --> ai & screen & sound & workspace & work & host
   player --> screen & sound & work
   ai --> screen & sound & workspace & work & host
@@ -51,6 +52,7 @@ flowchart TD
   workspace --> work & host
   desktop -. implements .-> host
   dev -. implements .-> host
+  web -. implements .-> host
 ```
 
 `editor` opens a work from the host's storage and starts `sound`, `screen` and `workspace`, and
@@ -62,9 +64,9 @@ them outside den-kit. No module refers to the desktop app or any other host: the
 ([principle 4](principles.md#4-host-and-os-differences-sit-behind-interfaces)). Code in a
 work imports none of these modules: a code part imports the kit, which includes `behaviors`,
 and any npm package; a codebox uses the unworklet core API and the asset API; a canvas's
-drawing code gets only the frame its worker passes in (`src/screen/canvas.worker.ts`). The desktop app (`desktop/`) and the development
-host that `vp run dev` serves (`dev/`) implement `host`; both run the local AI bridge in
-`bridge/`, which connects den-kit's tools to the agent runtime.
+drawing code gets only the frame its worker passes in (`src/screen/canvas.worker.ts`). The desktop app (`desktop/`), the development
+host that `vp run dev` serves (`dev/`) and the web host (`web/`) implement `host`; the first two
+run the local AI bridge in `bridge/`, which connects den-kit's tools to the agent runtime.
 
 ## How a change moves
 
@@ -227,5 +229,7 @@ the sound to `screen`.
 | Lifecycle      | Updates that download in the background and install on quit, and saving before a restart                                                                                                                                                           | electron-updater                                                                                                                                                                                                           |
 
 The desktop app in `desktop/` is the host this repository ships; the [README](../README.md)
-says which systems it is released for. A host elsewhere, such as inside Suara Portal,
+says which systems it is released for. The web host in `web/` is static files for a browser: it
+provides Storage (the browser's own) and Screen capture (a shared tab), and nothing that needs a
+server of its own or a key, so it has no AI, no workspace and no sandbox. A host elsewhere, such as inside Suara Portal,
 implements the same interfaces.
