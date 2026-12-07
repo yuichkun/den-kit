@@ -10,6 +10,7 @@
 // ⌥A ⌥D ⌥W ⌥S ⌥H ⌥V align, ⌃⌥H ⌃⌥V spread, ⇧⌘L lock, ⇧⌘H hide, Delete removes,
 // ⌘C ⌘V ⌘D copy. Files dropped on it become assets, and a picture also lands on
 // the plugin. Every change is a commit like in the patch, so ⌘Z undoes it.
+import { refusalForPeople } from '../work/op-error.ts';
 import { useTouches } from './touches.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Intent } from '../work/ops.ts';
@@ -117,7 +118,7 @@ function designPoint(clientX: number, clientY: number) {
 function commit(intents: Intent[], label: string, gesture?: string) {
   if (!intents.length) return null;
   const r = session.commit(intents, { label, gesture });
-  if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+  if (!r.ok) session.toast('warn', refusalForPeople(r.error));
   return r.ok ? r : null;
 }
 

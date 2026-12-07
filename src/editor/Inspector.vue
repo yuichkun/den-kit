@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The patch's inspector: what the selected module is and does, its label, copies
 // (×N), inputs, part, face and My parts actions, or what several selected modules share.
+import { refusalForPeople } from '../work/op-error.ts';
 import { computed, ref, watch } from 'vue';
 import { isParamInput, type ConfigDef, type PortDef } from '../work/catalog.ts';
 import type { ConfigValue } from '../work/schema.ts';
@@ -85,7 +86,7 @@ const incoming = (port: string) =>
 
 function commit(...args: Parameters<typeof session.commit>) {
   const r = session.commit(...args);
-  if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+  if (!r.ok) session.toast('warn', refusalForPeople(r.error));
   return r;
 }
 function setConfig(c: ConfigDef, raw: string | boolean) {

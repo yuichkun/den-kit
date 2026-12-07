@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Patch canvas (Vue Flow). The document is the source of truth: Vue Flow only
 // renders it; every user gesture becomes a session.commit() intent.
+import { refusalForPeople } from '../work/op-error.ts';
 import { useTouches } from './touches.ts';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
@@ -139,7 +140,7 @@ const edges = computed(() => {
 
 function commit(intents: Intent[], label?: string) {
   const r = session.commit(intents, { label });
-  if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+  if (!r.ok) session.toast('warn', refusalForPeople(r.error));
   return r;
 }
 

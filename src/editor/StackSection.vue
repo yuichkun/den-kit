@@ -3,6 +3,7 @@
 // how each knob differs between them, drawn as one bar per copy. Changing the
 // count recompiles; how a knob spreads (amount, kind, a copy's own value) is
 // played live, like turning a knob.
+import { refusalForPeople } from '../work/op-error.ts';
 import { computed } from 'vue';
 import type { PortDef } from '../work/catalog.ts';
 import { formatCpu } from '../work/cost.ts';
@@ -46,7 +47,7 @@ function commit(
   options: Parameters<typeof session.commit>[1] = {},
 ) {
   const r = session.commit(intents, options);
-  if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+  if (!r.ok) session.toast('warn', refusalForPeople(r.error));
   return r;
 }
 function setCount(raw: number) {

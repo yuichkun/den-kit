@@ -3,6 +3,7 @@
 // look, text, binding, code), or with nothing selected the plugin itself (size,
 // theme, colours and fonts, background, default skins, CSS, reference picture);
 // then the assets and the layers.
+import { refusalForPeople } from '../../work/op-error.ts';
 import { computed, ref, watch } from 'vue';
 import { THEMES, type PanelRect } from '../../work/schema.ts';
 import {
@@ -129,7 +130,7 @@ function commit(intents: Intent[], label: string, key?: string) {
     g = gesture.id;
   }
   const r = session.commit(intents, { label, gesture: g });
-  if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+  if (!r.ok) session.toast('warn', refusalForPeople(r.error));
   return r;
 }
 const setRect = (patch: Partial<PanelRect>) => {

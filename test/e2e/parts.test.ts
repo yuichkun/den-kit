@@ -171,6 +171,35 @@ describe('parts', () => {
     await page.close();
   });
 
+  it('⇧⌘G on a part that runs as copies is refused in words for a person, and the part stays picked', async () => {
+    const { page, errors } = await fresh();
+    await pick(page, ['filter1']);
+    await page.keyboard.press('Control+KeyG');
+    await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
+    const use: string = await kit(page, k => k.selection.value[0]);
+    await kit(page, k => {
+      const r = k.commit([{ op: 'setCount', node: k.selection.value[0], count: 2 }]);
+      if (!r.ok) throw r.error;
+    });
+    for (const how of ['keys', 'inspector']) {
+      await page.click(`.vue-flow__node[data-id="${use}"] header`);
+      if (how === 'keys') await page.keyboard.press('Control+Shift+KeyG');
+      else await page.click('[data-testid=part-unpack]');
+      const toast = page.locator('[data-testid=toast]:has-text("before unpacking")').last();
+      await toast.waitFor();
+      assert.equal(
+        (await toast.textContent())?.trim(),
+        `${use} runs as ×2 copies; set it to ×1 before unpacking it.`,
+        how,
+      );
+      assert.deepEqual(await kit(page, k => k.selection.value), [use], how);
+      await toast.waitFor({ state: 'detached', timeout: 8000 });
+    }
+    assert.equal(Object.keys(await kit(page, k => k.doc.value.parts)).length, 1);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a part used twice: an edit inside reaches both; the inspector shows a knob on the part, hears it alone and makes an own copy', async () => {
     const { page, errors } = await fresh();
     await kit(page, k => {

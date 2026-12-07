@@ -4,6 +4,7 @@
 // from and its licence, and is renamed without its extension (which says what
 // the file is). A picture can go on the plugin, become the background or
 // the reference picture under it.
+import { refusalForPeople } from '../../work/op-error.ts';
 import { computed, ref } from 'vue';
 import {
   assetFontFamily,
@@ -41,7 +42,7 @@ const over = ref(false);
 
 function commit(...args: Parameters<typeof session.commit>) {
   const r = session.commit(...args);
-  if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+  if (!r.ok) session.toast('warn', refusalForPeople(r.error));
   return r;
 }
 async function addFiles(files: FileList | File[] | null) {
