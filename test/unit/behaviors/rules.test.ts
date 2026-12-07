@@ -357,6 +357,26 @@ describe('rule 10: every control sends begin, value and end; one drag is one ges
     slider.wheel({ up: true });
     expect(r.kinds()).toEqual(['begin', 'value', 'end', 'begin', 'value', 'end']);
   });
+  it('a notch or a key in the middle of a drag is part of the drag', () => {
+    const knob = new Knob(range, 50);
+    const r = record(knob);
+    knob.pointerDown({ x: 0, y: 100 });
+    knob.pointerMove({ x: 0, y: 90 });
+    knob.wheel({ up: true });
+    knob.keyDown({ key: 'ArrowUp' });
+    knob.pointerMove({ x: 0, y: 80 });
+    knob.pointerUp();
+    expect(r.kinds()).toEqual(['begin', 'value', 'value', 'value', 'value', 'end']);
+    const pad = new XYPad(
+      { x: { min: 0, max: 1 }, y: { min: 0, max: 1 } },
+      { width: 100, height: 100 },
+    );
+    const p = record(pad);
+    pad.pointerDown({ x: 10, y: 10 });
+    pad.keyDown({ key: 'ArrowRight' });
+    pad.pointerUp();
+    expect(p.kinds()).toEqual(['begin', 'value', 'value', 'end']);
+  });
   it('a value set elsewhere sends nothing', () => {
     const knob = new Knob(range, 50);
     const r = record(knob);
