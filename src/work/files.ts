@@ -145,6 +145,40 @@ export function typeOfPath(path: string): { type: string; as?: ReadAs } {
   return TYPES[ext] ?? { type: isTextPath(path) ? 'text/plain' : 'application/octet-stream' };
 }
 
+/** The sound formats den-kit plays, as a notice names them. */
+export const SOUND_FORMATS = 'WAV, MP3, OGG, FLAC, M4A';
+/** Extensions of sound files den-kit does not play. */
+const OTHER_SOUNDS: ReadonlySet<string> = new Set([
+  'aif',
+  'aiff',
+  'aifc',
+  'caf',
+  'wma',
+  'aac',
+  'opus',
+  'oga',
+  'weba',
+  'au',
+  'snd',
+  'amr',
+  'ape',
+  'wv',
+  'alac',
+  'm4b',
+  'ra',
+]);
+/**
+ * Whether a file is sound that den-kit does not play: its name ends as such a sound's does, or the name
+ * says no type den-kit knows and `type` (the media type the file arrived with) says sound.
+ */
+export function isOtherSound(name: string, type = ''): boolean {
+  const ext = name.split('/').at(-1)!.split('.').at(-1)!.toLowerCase();
+  return OTHER_SOUNDS.has(ext) || (!TYPES[ext] && !isTextPath(name) && type.startsWith('audio/'));
+}
+/** What a person is told when a file isOtherSound names has gone into the work. */
+export const otherSoundNotice = (name: string) =>
+  `"${name}" was added to the work's files, but it is not a sound file den-kit reads (${SOUND_FORMATS}): a Sampler cannot play it.`;
+
 /**
  * A file's name as a person edits it, and the extension that says what the file is: the
  * name's own when it says the file's type, otherwise the usual one for the type.

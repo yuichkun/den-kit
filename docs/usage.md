@@ -83,6 +83,10 @@ two channels, and **Mono** their mean. Choosing another file does not recompile.
 reads assets with `import { audio, bytes } from '@den-kit/assets'`,
 naming each file by its path written out, such as `audio('assets/kick.wav')`.
 
+den-kit does not play sound in other formats, such as AIFF. The patch leaves such a file
+out; dropped on the plugin or added in the asset panel, it is kept as a file that no
+Sampler lists. den-kit says so when the file is added.
+
 ## Saving and backups
 
 den-kit keeps one work locally and autosaves it with its assets. Starting a work on the

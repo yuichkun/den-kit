@@ -74,6 +74,7 @@ import { typeOfPath } from '../work/files.ts';
 import { readWorkFile, writeWorkFile, type PlayableBuild } from '../work/work-file.ts';
 import { buildPlayable } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
+import { SOUND_FORMATS, isOtherSound, otherSoundNotice } from '../work/files.ts';
 import { lookAt, type LookResult } from '../screen/look.ts';
 import {
   assetFontFamily,
@@ -1316,6 +1317,8 @@ export class KitSession {
       }
     }
     await this.syncAssets();
+    if (isOtherSound(file.name ?? meta.name, file.type))
+      this.toast('warn', otherSoundNotice(meta.name));
     return assetsOf(this.doc.value.files)[meta.id] ?? meta;
   }
 
@@ -1333,10 +1336,7 @@ export class KitSession {
     for (const file of files) {
       const name = file.name ?? 'file';
       if (typeOfPath(assetName(name)).as !== 'audio') {
-        this.toast(
-          'warn',
-          `"${name}" is not a sound file den-kit reads (WAV, MP3, OGG, FLAC, M4A).`,
-        );
+        this.toast('warn', `"${name}" is not a sound file den-kit reads (${SOUND_FORMATS}).`);
         continue;
       }
       try {

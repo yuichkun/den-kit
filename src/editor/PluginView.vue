@@ -33,7 +33,7 @@ import type { PluginItem, PluginSpec, Rect } from '../screen/spec.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import InsertMenu from './plugin/InsertMenu.vue';
 import { starterPart, withTemplate } from '../workspace/template.ts';
-import { partPath, typeOfPath } from '../work/files.ts';
+import { isOtherSound, partPath, typeOfPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
 import { useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
@@ -374,6 +374,8 @@ async function dropFiles(e: DragEvent) {
   for (const file of Array.from(e.dataTransfer.files)) {
     const meta = await session.addAssetFile(file);
     if (!meta) continue;
+    // A sound den-kit does not play: adding it said so.
+    if (isOtherSound(file.name, file.type)) continue;
     if (!meta.mime.startsWith('image/')) {
       session.toast(
         'info',
