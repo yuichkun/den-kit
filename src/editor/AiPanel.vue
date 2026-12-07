@@ -37,7 +37,8 @@ const text = ref('');
 const input = ref<HTMLTextAreaElement | null>(null);
 const list = ref<HTMLElement | null>(null);
 const turns = computed(() => requests.history.value);
-const latestId = computed(() => turns.value.at(-1)?.id);
+// A line added to a running request is never the latest: the request it went into is.
+const latestId = computed(() => turns.value.findLast(o => o.status !== 'merged')?.id);
 const showEarlier = ref(false);
 // ---- attachments: the selection, minus what was left out for this request ----
 const session = useSession();
