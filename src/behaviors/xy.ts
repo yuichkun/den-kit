@@ -53,6 +53,8 @@ export class XYPad {
     this.size = { width, height };
   }
   pointerDown(input: PointerInput) {
+    // A second press during a drag is not another drag.
+    if (this.dragging) return;
     this.dragging = true;
     this.events.emit({ type: 'begin' });
     const p = this.at(input);
@@ -80,6 +82,11 @@ export class XYPad {
     };
     const to = moves[input.key];
     if (!to) return false;
+    // In the middle of a drag, the key is part of the drag.
+    if (this.dragging) {
+      this.moveTo(to[0], to[1]);
+      return true;
+    }
     this.events.emit({ type: 'begin' });
     this.moveTo(to[0], to[1]);
     this.events.emit({ type: 'end' });
