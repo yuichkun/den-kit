@@ -150,9 +150,9 @@ export function typeOfPath(path: string): { type: string; as?: ReadAs } {
  * name's own when it says the file's type, otherwise the usual one for the type.
  */
 export function splitFileName(name: string, type: string): { stem: string; ext: string } {
-  const dot = name.lastIndexOf('.');
-  const own = dot > 0 && /^\.[A-Za-z0-9]{1,10}$/.test(name.slice(dot)) ? name.slice(dot) : '';
-  if (typeOfPath(name).type === type) return { stem: own ? name.slice(0, dot) : name, ext: own };
+  const own = extensionOf(name);
+  if (typeOfPath(name).type === type)
+    return { stem: own ? name.slice(0, -own.length) : name, ext: own };
   const usual = Object.keys(TYPES).find(ext => TYPES[ext]!.type === type);
   return { stem: name, ext: usual ? `.${usual}` : '' };
 }
@@ -163,10 +163,16 @@ export function splitFileName(name: string, type: string): { stem: string; ext: 
  * type gets the file's (splitFileName), so renaming never changes what a file is read as.
  */
 export function renamedFile(from: string, to: string, type: string): string | null {
-  if (typeOfPath(to).type === type) return to;
-  const ext = to.includes('.') ? to.split('.').at(-1)!.toLowerCase() : '';
+  const ext = extensionOf(to).slice(1).toLowerCase();
+  if (ext && typeOfPath(to).type === type) return to;
   if (TYPES[ext] || (ext && isTextPath(to))) return null;
   return `${to}${splitFileName(from, type).ext}`;
+}
+
+/** A name's extension with its dot ('' when it has none): up to ten letters and digits after the last dot. */
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && /^\.[A-Za-z0-9]{1,10}$/.test(name.slice(dot)) ? name.slice(dot) : '';
 }
 
 const starts = (b: Uint8Array, sig: readonly number[], at = 0) =>

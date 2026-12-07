@@ -189,6 +189,10 @@ describe("the work's files", () => {
     expect(renamedFile('a.jpg', 'b.jpeg', 'image/jpeg')).toBe('b.jpeg');
     expect(renamedFile('tone.wav', 'kick.png', 'audio/wav')).toBeNull();
     expect(renamedFile('notes.md', 'todo', 'text/plain')).toBe('todo.md');
+    // A file den-kit does not read keeps its extension too.
+    expect(renamedFile('table.bin', 'lookup', 'application/octet-stream')).toBe('lookup.bin');
+    expect(renamedFile('font.sf2', 'piano', 'application/octet-stream')).toBe('piano.sf2');
+    expect(renamedFile('README', 'NOTES', 'application/octet-stream')).toBe('NOTES');
     // A name whose extension does not say its type gets the type's own.
     expect(splitFileName('kick', 'audio/wav')).toEqual({ stem: 'kick', ext: '.wav' });
     expect(renamedFile('kick', 'kick', 'audio/wav')).toBe('kick.wav');
