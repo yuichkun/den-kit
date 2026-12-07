@@ -197,14 +197,14 @@ function onEdgesChange(changes: EdgeChange[]) {
     }
   selectedEdges.value = [...set].filter(id => session.doc.value.edges[id]);
 }
+/** Deletes the selected cables and modules the view shows: one selected before it went out of view, such as a cable now inside a part, stays. */
 function deleteSelection() {
+  const shown = (id: string) => !!session.doc.value.nodes[id] && here(session.doc.value.nodes[id]!);
   const intents: Intent[] = [
     ...selectedEdges.value
-      .filter(id => session.doc.value.edges[id])
+      .filter(id => session.doc.value.edges[id] && shown(session.doc.value.edges[id]!.from.node))
       .map(id => ({ op: 'disconnect' as const, id })),
-    ...session.selection.value
-      .filter(id => session.doc.value.nodes[id])
-      .map(id => ({ op: 'removeNode' as const, id })),
+    ...session.selection.value.filter(shown).map(id => ({ op: 'removeNode' as const, id })),
   ];
   // Disconnects of edges that removeNode also removes would fail; drop them.
   const removing = new Set(session.selection.value);
