@@ -101,6 +101,8 @@ export function partKeys(): (m: PartKeyMessage, context: PartKeyContext) => Part
     const note = noteKey(key);
     if (!note) return null;
     if (type === 'keydown') notes.set(id, note);
-    return event(type, note, NOTE_CODES[note], {}, repeat);
+    // The Shift the person held stays. P always comes with it: on den-kit's page P alone picks up the
+    // sketch pen and Shift+P plays the note.
+    return event(type, note, NOTE_CODES[note], { shift: shift || note === 'p' }, repeat);
   };
 }

@@ -106,7 +106,6 @@ describe('the keys den-kit takes from a code part', () => {
     expect(partKey(down({ key: 'a', code: 'Digit1', shift: true }), person)).toMatchObject({
       key: 'a',
       code: 'KeyA',
-      shiftKey: false,
     });
     expect(
       partKey(down({ key: 'Z', code: 'KeyZ', meta: true, shift: true }), person),
@@ -115,5 +114,20 @@ describe('the keys den-kit takes from a code part', () => {
       key: 'z',
       code: 'KeyZ',
     });
+  });
+
+  it('keeps the Shift of a note key, and passes P on as Shift+P so that it plays the note, not the pen', () => {
+    expect(partKey(down({ key: 'A', code: 'KeyA', shift: true }), person)).toMatchObject({
+      key: 'a',
+      code: 'KeyA',
+      shiftKey: true,
+    });
+    expect(partKey(down({ key: 'a', code: 'KeyA' }), person)).toMatchObject({ shiftKey: false });
+    for (const shift of [false, true])
+      expect(partKey(down({ key: 'p', code: 'KeyP', shift }), person)).toMatchObject({
+        key: 'p',
+        code: 'KeyP',
+        shiftKey: true,
+      });
   });
 });
