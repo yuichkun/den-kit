@@ -76,6 +76,24 @@ describe('kit_get_plugin', () => {
       catalog,
     ).doc;
     const withPicture = describePlugin(pictured, catalog);
+    // A reference picture under the editor: all of it, as it counts as read.
+    expect(
+      describePlugin(
+        applyIntents(
+          pictured,
+          [
+            {
+              op: 'setUnderlay',
+              underlay: { asset: 'assets/den-kit/starfield.jpg', opacity: 0.4, visible: false },
+            },
+          ],
+          catalog,
+        ).doc,
+        catalog,
+      ),
+    ).toContain(
+      'Reference picture laid under the editor: assets/den-kit/starfield.jpg, opacity 0.4, hidden (',
+    );
     // Back to front: the gallery (a canvas), then the meter.
     const order = ['"id":"canvas1"', '"id":"mlevel"'].map(s => withPicture.indexOf(s));
     expect(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1]!))).toBe(true);

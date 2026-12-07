@@ -226,7 +226,7 @@ export function pluginPage(
   }
   if (doc.ui.underlay)
     add(
-      `Reference picture laid under the editor: ${doc.ui.underlay.asset} (the person's guide for the layout; look at it with kit_view_picture).`,
+      `Reference picture laid under the editor: ${doc.ui.underlay.asset}, opacity ${doc.ui.underlay.opacity}${doc.ui.underlay.visible ? '' : ', hidden'} (the person's guide for the layout; look at it with kit_view_picture).`,
       key => key === 'ui/underlay',
     );
   const token = (t: TokenName) => `${t} ${look.tokens[t] ?? `${base[t]} (theme)`}`;
@@ -382,14 +382,18 @@ const elementShown = (el: UiElement) => (key: string) =>
   !(el.kind === 'canvas' && within(key, `element:${el.id}/code`)) &&
   !(el.kind === 'svg' && el.svg.length > SOURCE_SHOWN && within(key, `element:${el.id}/svg`));
 
-/** What widgetLine shows of a control: that it is there, its label, place, look and value (with the range of a knob or slider). */
+/**
+ * What widgetLine shows whole of a control: that it is there, its label, place and look, the value of an XY pad or a
+ * switch, and the unit and scale of a knob or slider. Not a knob's or slider's value and range, which it rounds
+ * (kit_get_patch shows them exactly).
+ */
 function widgetShown(doc: PatchDocument, id: string) {
   const type = doc.nodes[id]?.type;
   const values =
     type === 'ui.xy'
       ? ['value:x', 'value:y']
       : type === 'ui.knob' || type === 'ui.slider'
-        ? ['value:value', 'config:min', 'config:max', 'config:unit', 'config:scale']
+        ? ['config:unit', 'config:scale']
         : type === 'ui.toggle' || type === 'ui.button'
           ? ['value:value']
           : [];

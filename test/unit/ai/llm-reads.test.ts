@@ -108,7 +108,8 @@ const KINDS: Record<string, Kind> = {
     ai: apply({ op: 'setValue', node: 'knob1', port: 'value', value: 0.8 }),
     now: d => d.nodes.knob1!.values.value,
     theirs: 0.2,
-    shownBy: ['kit_get_patch', 'kit_get_plugin'],
+    // The plugin listing rounds a knob's value, so only the patch shows it exactly.
+    shownBy: ['kit_get_patch'],
   },
   "a control's place": {
     person: [{ op: 'setRect', id: 'knob1', rect: { x: 300, y: 200, w: 64, h: 80 } }],
@@ -226,7 +227,7 @@ describe('what a tool cuts or does not show is not read', () => {
     const refused = await label(cut);
     expect(refused.success).toBe(false);
     expect(refused.text).toContain(
-      `Read them again with kit_get_patch {"node":"${cut}"} (module ${cut}, module ${cut} (label))`,
+      `Read it again with kit_get_patch {"node":"${cut}"} (module ${cut} (label))`,
     );
     expect(doc().nodes[cut]!.label).toBe('mine too');
     // The page the note names shows it.
@@ -720,6 +721,83 @@ describe('what a tool cuts or does not show is not read', () => {
     const r = await restyle();
     expect(r.success, r.text).toBe(true);
     expect(opacity()).toBe(1);
+    t.done(o.id);
+  });
+
+  it("a knob's value that the plugin listing rounds counts as read only where it is shown exactly", async () => {
+    const { session, t, o, call, doc } = request();
+    const set = (value: number) =>
+      session.commit([{ op: 'setValue', node: 'knob1', port: 'value', value }] as Intent[]).ok;
+    expect(set(0.1234)).toBe(true);
+    await call('kit_get_plugin');
+    // The person turns the knob a little: the listing rounds it to what it showed before.
+    expect(set(0.12349)).toBe(true);
+    const listing = await call('kit_get_plugin');
+    expect(listing.text).toContain('"value":"0.123"');
+    const turn = () =>
+      call('kit_apply_ops', {
+        ops: [{ op: 'setValue', node: 'knob1', port: 'value', value: 0.5 }],
+      });
+    const refused = await turn();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('Read it again with kit_get_patch');
+    expect(doc().nodes.knob1!.values.value).toBe(0.12349);
+    await call('kit_get_patch');
+    const r = await turn();
+    expect(r.success, r.text).toBe(true);
+    expect(doc().nodes.knob1!.values.value).toBe(0.5);
+    t.done(o.id);
+  });
+
+  it('a refusal over a control the person added names the read that shows what the AI changes of it', async () => {
+    const { session, t, o, call, doc } = request();
+    // The person adds a knob with its place on the plugin, which kit_get_patch does not show.
+    expect(
+      session.commit([
+        {
+          op: 'addNode',
+          node: { id: 'knob3', type: 'ui.knob', panel: { x: 100, y: 100, w: 64, h: 80 } },
+        },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    await call('kit_get_patch');
+    const move = () =>
+      call('kit_apply_ops', {
+        ops: [{ op: 'setRect', id: 'knob3', rect: { x: 300, y: 100, w: 64, h: 80 } }],
+      });
+    const refused = await move();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('Read it again with kit_get_plugin {"element":"knob3"}');
+    expect(doc().nodes.knob3!.panel?.x).toBe(100);
+    await call('kit_get_plugin', { element: 'knob3' });
+    const r = await move();
+    expect(r.success, r.text).toBe(true);
+    expect(doc().nodes.knob3!.panel?.x).toBe(300);
+    t.done(o.id);
+  });
+
+  it('a control the person added counts as read for what the AI changes of it only where that was shown exactly', async () => {
+    const { session, t, o, call, doc } = request();
+    // The person adds a knob: the plugin listing shows its value rounded.
+    expect(
+      session.commit([
+        { op: 'addNode', node: { id: 'knob2', type: 'ui.knob', values: { value: 0.12349 } } },
+        { op: 'setPanel', node: 'knob2', panel: { x: 100, y: 100, w: 64, h: 80 } },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    await call('kit_get_plugin');
+    const turn = () =>
+      call('kit_apply_ops', {
+        ops: [{ op: 'setValue', node: 'knob2', port: 'value', value: 0.5 }],
+      });
+    const refused = await turn();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('Read it again with kit_get_patch');
+    expect(doc().nodes.knob2!.values.value).toBe(0.12349);
+    await call('kit_get_patch');
+    const r = await turn();
+    expect(r.success, r.text).toBe(true);
+    expect(doc().nodes.knob2!.values.value).toBe(0.5);
     t.done(o.id);
   });
 
