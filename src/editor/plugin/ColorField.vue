@@ -4,6 +4,7 @@
 // the default. Changes go out as you pick (`live`) and when done.
 import { computed, ref, watch } from 'vue';
 import { COLOR_TOKENS, isColor } from '../../work/ui.ts';
+import { composing } from '../keys.ts';
 
 const props = defineProps<{ value?: string; placeholder?: string; clearable?: boolean }>();
 const emit = defineEmits<{ (e: 'update', value: string | null, done: boolean): void }>();
@@ -49,7 +50,7 @@ function commitText() {
       spellcheck="false"
       :data-committed="value ?? ''"
       @change="commitText"
-      @keydown.enter="commitText"
+      @keydown.enter="!composing($event) && commitText()"
     />
     <button
       v-if="clearable !== false && value"

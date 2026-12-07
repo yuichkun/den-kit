@@ -6,15 +6,18 @@
 // that miss the field reach the patch, where Backspace deletes the selected module.
 import { computed, nextTick, ref } from 'vue';
 import type { PortDef } from '../work/catalog.ts';
+import { knobConfig } from '../screen/controls.ts';
 import { useSession } from './context.ts';
+import { composing } from './keys.ts';
 
 const props = defineProps<{ node: string; port: PortDef; value: number | boolean | undefined }>();
 const session = useSession();
 const editing = ref(false);
 const text = ref('');
 const input = ref<HTMLInputElement>();
-const min = computed(() => props.port.uiMin ?? props.port.min ?? 0);
-const max = computed(() => props.port.uiMax ?? props.port.max ?? 1);
+// The plugin's knobs' range: a log input that would start at 0 drags from a small step (1 ms for a time).
+const min = computed(() => knobConfig(props.port).min);
+const max = computed(() => knobConfig(props.port).max);
 const log = computed(() => props.port.scale === 'log' && min.value > 0);
 const shown = computed(() => {
   if (props.port.type === 'gate') return props.value ? 'on' : 'off';
@@ -91,8 +94,8 @@ function finish() {
     ref="input"
     v-model="text"
     class="value-input nodrag"
-    @keydown.enter="finish"
-    @keydown.escape="editing = false"
+    @keydown.enter="!composing($event) && finish()"
+    @keydown.escape="!composing($event) && (editing = false)"
     @blur="finish"
   />
   <span
