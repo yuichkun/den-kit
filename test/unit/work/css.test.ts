@@ -138,13 +138,13 @@ describe("a work's CSS, written out for the page", () => {
     expect(
       inner('@keyframes "a b"{to{opacity:0}} .a{animation:"a b" 1s;animation-name:"a b","c"}'),
     ).toBe('@keyframes r-a\\ b{to{opacity:0}} .a{animation:r-a\\ b 1s;animation-name:r-a\\ b,"c"}');
-    // Through var(): the fallback, and a custom property's value.
+    // Through var(): the fallback, and the value of a custom property an animation reads, also through another.
     expect(
       inner(
-        '@keyframes spin{to{rotate:1turn}} .a{--motion:spin;--other:"spin" linear;animation:var(--motion, spin) 1s infinite;animation-name:var(--motion,spin);color:var(--c, spin)}',
+        '@keyframes spin{to{rotate:1turn}} .a{--motion:spin;--inner:spin;--outer:var(--inner) 1s;--other:spin;--quoted:"spin" linear;animation:var(--motion, spin) 1s infinite, var(--outer);animation-name:var(--quoted,spin);color:var(--other, spin)}',
       ),
     ).toBe(
-      '@keyframes r-spin{to{rotate:1turn}} .a{--motion:r-spin;--other:"spin" linear;animation:var(--motion, r-spin) 1s infinite;animation-name:var(--motion,r-spin);color:var(--c, spin)}',
+      '@keyframes r-spin{to{rotate:1turn}} .a{--motion:r-spin;--inner:r-spin;--outer:var(--inner) 1s;--other:spin;--quoted:r-spin linear;animation:var(--motion, r-spin) 1s infinite, var(--outer);animation-name:var(--quoted,r-spin);color:var(--other, spin)}',
     );
     // In the shorthand, a word that can be a keyword is the keyword the first time, in each animation.
     expect(

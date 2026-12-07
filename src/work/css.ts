@@ -10,7 +10,7 @@
 //   out, which covers everything else that loads a file (image-set(), @import,
 //   @font-face) and everything that declares for the whole page (@property);
 // - @keyframes names with `prefix` in front, so they cannot replace the page's own.
-//   The same names in animations, and in custom properties an animation may read, follow.
+//   The same names in animations, and in the custom properties an animation reads, follow.
 //
 // The page limits how far a rule inside `root` can paint (src/screen/PluginWindow.vue).
 
@@ -57,8 +57,8 @@ for (const [property, words] of Object.entries({
 const TIMING_FUNCTIONS = new Set(['linear', 'cubic-bezier', 'steps']);
 /**
  * How a value names keyframes: `names` (every word is a name), `shorthand` (words by their
- * place), or `loose`, where the place is not known: a custom property's value, which an
- * animation may read through var(), or a var() fallback in a shorthand. There a word that
+ * place), or `loose`, where the place is not known: the value of a custom property that an
+ * animation reads through var(), or a var() fallback in a shorthand. There a word that
  * can be a keyword is taken as the keyword.
  */
 type Naming = 'names' | 'shorthand' | 'loose';
@@ -356,6 +356,45 @@ function keyframesNames(nodes: Node[], names = new Set<string>()): Set<string> {
   return names;
 }
 
+/** The custom properties a value reads through var(), at any depth. */
+function variablesRead(nodes: Node[], into = new Set<string>()): Set<string> {
+  for (const n of nodes) {
+    if (n.t === 'fn' && n.v.toLowerCase() === 'var') {
+      const first = n.body.find(c => c.t !== 'ws');
+      if (first?.t === 'ident') into.add(first.v);
+    }
+    if (n.t === 'fn' || n.t === 'block') variablesRead(n.body, into);
+  }
+  return into;
+}
+/** The custom properties an animation's name can come from: those an animation reads, and those these read. */
+function animatedProperties(tree: Node[]): Set<string> {
+  const animated = new Set<string>();
+  /** Custom property → the custom properties its values read. */
+  const reads = new Map<string, Set<string>>();
+  const walk = (nodes: Node[]) => {
+    let start = true;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i]!;
+      if (n.t === 'block') walk(n.body);
+      if (start && n.t === 'ident') {
+        let k = i + 1;
+        while (nodes[k]?.t === 'ws') k++;
+        if (isPunct(nodes[k], ':')) {
+          const value = nodes.slice(k + 1, statementEnd(nodes, k + 1));
+          if (ANIMATION.has(n.v.toLowerCase())) variablesRead(value, animated);
+          else if (n.v.startsWith('--'))
+            variablesRead(value, reads.get(n.v) ?? reads.set(n.v, new Set()).get(n.v)!);
+        }
+      }
+      if (n.t !== 'ws') start = isPunct(n, ';') || isCurly(n);
+    }
+  };
+  walk(tree);
+  for (const property of animated) for (const read of reads.get(property) ?? []) animated.add(read);
+  return animated;
+}
+
 /**
  * A work's CSS as a rule that applies only inside `options.root`, made of what the
  * header of this file lists.
@@ -363,6 +402,7 @@ function keyframesNames(nodes: Node[], names = new Set<string>()): Set<string> {
 export function scopedCss(css: string, options: ScopedCssOptions): string {
   const tree = parse(tokenize(css));
   const names = keyframesNames(tree);
+  const animated = animatedProperties(tree);
   const out = new Writer();
   const renamed = (name: string) => identText(`${options.prefix}-${name}`);
   const writeUrl = (target: string | null) => {
@@ -401,7 +441,7 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
         while (nodes[k]?.t === 'ws') k++;
         animation = !isPunct(nodes[k], ':')
           ? null
-          : n.v.startsWith('--')
+          : animated.has(n.v)
             ? 'loose'
             : (ANIMATION.get(n.v.toLowerCase()) ?? null);
         taken.clear();
@@ -412,7 +452,7 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
       // A name of the CSS's own keyframes, as an identifier or a string, unless it stands as a keyword.
       let name = !!animation && (n.t === 'ident' || n.t === 'str') && names.has(n.v);
       if (animation === 'loose')
-        name &&= n.t === 'ident' && !ANIMATION_KEYWORDS.has(n.v.toLowerCase());
+        name &&= n.t === 'str' || !ANIMATION_KEYWORDS.has(n.v.toLowerCase());
       // A var() fallback starts after the variable's name.
       if (fallback && !animation && isPunct(n, ',')) animation = fallback;
       if (animation === 'shorthand') {
