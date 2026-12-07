@@ -399,6 +399,36 @@ describe('widgets under the fingers', () => {
 });
 
 describe('the start screen', () => {
+  it('on a low window, scrolls to the row the keys move to: the work, the look, the sound', async () => {
+    const { page, errors } = await openKit(h, {
+      startScreen: true,
+      start: false,
+      viewport: { width: 1280, height: 720 },
+    });
+    await page.waitForSelector('[data-testid=start-screen]');
+    const inView = (sel: string) =>
+      page.evaluate(s => {
+        const r = document.querySelector(s)!.getBoundingClientRect();
+        // Within a pixel: scrolling into view can leave a fraction of one past the edge.
+        return (
+          r.top >= -1 && r.bottom <= innerHeight + 1 && r.left >= -1 && r.right <= innerWidth + 1
+        );
+      }, sel);
+    await page.keyboard.press('Tab'); // the works
+    await page.keyboard.press('ArrowDown');
+    assert.ok(await inView('.work.current'), 'the work chosen shows');
+    await page.keyboard.press('Tab'); // the looks
+    for (let i = 0; i < 2; i++) {
+      await page.keyboard.press('ArrowRight');
+      assert.ok(await inView('[data-testid=start-looks] .chip.on'), `look ${i + 2} shows`);
+    }
+    await page.keyboard.press('Tab'); // sound only
+    assert.ok(await inView('.row.sounds .chip.on'), 'the sound chosen shows');
+    await page.keyboard.press('Shift+Tab'); // back to the looks
+    assert.ok(await inView('[data-testid=start-looks] .chip.on'), 'the look shows again');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
   it('opens on the first launch only; arrows and Enter start a work (and the sound); ⌥⌘N brings it back; Esc keeps the patch', async () => {
     const { page, errors } = await openKit(h, { startScreen: true, start: false });
     await page.waitForSelector('[data-testid=start-screen]');
