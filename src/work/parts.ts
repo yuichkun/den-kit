@@ -899,7 +899,7 @@ function solo(
 // ---- mapping back ------------------------------------------------------------------------
 
 /** "use_inner_node" → "node (in use › inner)"; a copy "osc1_3" → "osc1". */
-export function readableIds(message: string, flat: Flattened): string {
+export function readableIds(message: string, flat: Pick<Flattened, 'expanded' | 'origin'>): string {
   if (!flat.expanded) return message;
   const name = (path: NodeId[], port?: string) =>
     `${path.at(-1)}${port ? `.${port}` : ''}${path.length > 1 ? ` (in ${path.slice(0, -1).join(' › ')})` : ''}`;
@@ -913,7 +913,10 @@ export function readableIds(message: string, flat: Flattened): string {
 }
 
 /** A problem found on the expanded patch, in terms of the patch as it is drawn (`node` is what the main patch shows; `path` goes inside). */
-export function mapIssue(issue: Issue, flat: Flattened): Issue {
+export function mapIssue(
+  issue: Issue,
+  flat: Pick<Flattened, 'expanded' | 'origin'> & Partial<Pick<Flattened, 'edges'>>,
+): Issue {
   if (!flat.expanded) return issue;
   const mapped: Issue = { ...issue, message: readableIds(issue.message, flat) };
   const path = issue.node ? flat.origin[issue.node] : undefined;
@@ -922,7 +925,7 @@ export function mapIssue(issue: Issue, flat: Flattened): Issue {
     if (path.length > 1) mapped.path = path;
     else delete mapped.path;
   }
-  if (issue.edge) mapped.edge = flat.edges[issue.edge] ?? issue.edge;
+  if (issue.edge) mapped.edge = flat.edges?.[issue.edge] ?? issue.edge;
   return mapped;
 }
 
