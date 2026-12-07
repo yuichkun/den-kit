@@ -169,6 +169,22 @@ describe('LlmWorkspace', () => {
     expect(ws.landed).toBe(0);
   });
 
+  it('an op that does not exist is refused with the ops kit_apply_ops takes, shorthands included', async () => {
+    const { ws, landed } = workspace();
+    const r = await ws.call('kit_apply_ops', { ops: [{ op: 'noSuchOp' }] });
+    expect(r.success).toBe(false);
+    const schema = KIT_TOOLS.find(t => t.name === 'kit_apply_ops')!.inputSchema as {
+      properties: { ops: { items: { properties: { op: { enum: string[] } } } } };
+    };
+    const ops = schema.properties.ops.items.properties.op.enum;
+    expect(r.text).toContain(`Unknown op "noSuchOp". Valid ops: ${ops.join(', ')}.\n`);
+    for (const op of ['addControl', 'putFace', 'makeScreenPart', 'placeMyPart', 'wearLook'])
+      expect(ops).toContain(op);
+    // Edits people's operations use that this tool does not take are not offered.
+    expect(r.text).not.toMatch(/setCode|setUnderlay|removeAsset|setProjectFiles|importPart/);
+    expect(landed).toEqual([]);
+  });
+
   it('an edit that does not compile lands nothing; the problems (with codebox lines) go back', async () => {
     let fail = false;
     const { ws, state } = workspace({

@@ -32,6 +32,7 @@ import {
 } from './plugin-tools.ts';
 import { PICTURE_DOC, SHOWCASE_ASSETS } from '../screen/showcase/assets.ts';
 import { checkPlugin, formatPluginIssue } from '../screen/checks.ts';
+import { KIT_TOOLS } from './llm-spec.ts';
 import type { LookResult } from '../screen/look.ts';
 
 import type { ToolOutput } from '../host/ai.ts';
@@ -431,10 +432,16 @@ export class LlmWorkspace {
       return { success: false, text: 'ops must be a non-empty array of edit objects.' };
     const { catalog } = this.deps;
     const before = this.deps.read();
-    const refuse = (error: OpError, at: number) => ({
-      success: false,
-      text: `Edit #${at + 1} (${JSON.stringify(ops[at]).slice(0, 200)}) was rejected: ${error.message}${error.hint ? ` ${error.hint}` : ''}\nNothing was applied; fix it and send the whole list again.`,
-    });
+    const refuse = (error: OpError, at: number) => {
+      // An op that does not exist: name the ops this tool takes, not the edits they become (ops.ts).
+      const hint = error.hint?.startsWith('Valid ops:')
+        ? `Valid ops: ${APPLY_OPS.join(', ')}.`
+        : error.hint;
+      return {
+        success: false,
+        text: `Edit #${at + 1} (${JSON.stringify(ops[at]).slice(0, 200)}) was rejected: ${error.message}${hint ? ` ${hint}` : ''}\nNothing was applied; fix it and send the whole list again.`,
+      };
+    };
     let expanded, trial;
     try {
       expanded = expandOps(before, catalog, ops, { myParts: this.deps.myParts?.() });
@@ -1037,6 +1044,12 @@ export class LlmWorkspace {
 const LISTEN_RATE = 48000;
 /** The most of a project file one kit_read_file shows. */
 const MAX_FILE_SHOWN = 60000;
+/** The ops kit_apply_ops takes, as its schema lists them (the shorthands included). */
+const APPLY_OPS = (
+  KIT_TOOLS.find(t => t.name === 'kit_apply_ops')!.inputSchema as {
+    properties: { ops: { items: { properties: { op: { enum: string[] } } } } };
+  }
+).properties.ops.items.properties.op.enum;
 
 /** `doc` with the intents applied; null when they no longer apply (landing them then says why). */
 function appliedTo(doc: PatchDocument, intents: Intent[], catalog: Catalog): PatchDocument | null {
