@@ -983,13 +983,19 @@ export class PodSession {
    * is left to the next sync.
    */
   private async putBack(paths: readonly string[]) {
-    // Another work's assets never go onto this work's disk: this work's sync writes them once it is back.
-    if (this.otherWork()) {
-      for (const path of paths) this.knownAssets.delete(path);
-      return;
-    }
     if (!paths.length) return;
     const host = this.host!;
+    // Another work's assets never go onto this work's disk: this work's sync writes them once it is back. What a
+    // command made where den-kit wrote nothing comes out now.
+    if (this.otherWork()) {
+      const made = paths.filter(path => !this.knownAssets.delete(path));
+      if (made.length)
+        await host.run(`rm -f -- ${made.map(q).join(' ')}`, {
+          cwd: this.projectDir,
+          timeoutMs: 60_000,
+        });
+      return;
+    }
     const assets = assetsOf(this.session.doc.value.files);
     const written: string[] = [],
       gone: string[] = [];

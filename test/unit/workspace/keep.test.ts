@@ -188,4 +188,36 @@ describe('reading the project back', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(files.has(at(kick.id))).toBe(true);
   });
+
+  it('a file a command made under assets/ that den-kit does not keep is taken out, also when another work opened while the project was read', async () => {
+    const { pod, files, host, session } = harness({ 'src/main.ts': 'work\n' });
+    const ready = pod.ensure();
+    await vi.advanceTimersByTimeAsync(1000);
+    await ready;
+    const at = (path: string) => `${pod.projectDir}/${path}`;
+    const mine = session.doc.value;
+    // A command makes a file whose name no work file can have; another work opens while den-kit reads the project.
+    const made = 'assets/kick#2.wav';
+    files.set(at(made), 'RIFF');
+    const run = host.run.bind(host);
+    let open = true;
+    host.run = async (command, options) => {
+      if (open) {
+        open = false;
+        (session.doc as { value: typeof mine }).value = { ...mine, id: 'another-work' };
+      }
+      return run(command, options);
+    };
+    const land = vi.fn(() => ({ ok: true as const }));
+    const { skipped } = await pod.keepChanges(land);
+    expect(land).not.toHaveBeenCalled();
+    expect(skipped).toEqual([
+      expect.stringMatching(/^assets\/kick#2\.wav \(.* den-kit took it out of the project\)$/),
+    ]);
+    expect(files.has(at(made))).toBe(false);
+    // Its work comes back: the preview never serves the file.
+    (session.doc as { value: typeof mine }).value = mine;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(files.has(at(made))).toBe(false);
+  });
 });
