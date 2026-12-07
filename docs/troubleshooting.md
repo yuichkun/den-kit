@@ -12,9 +12,10 @@ den-kit starts its sound on the first click or key press. What it shows, and wha
 - **Sound paused**: click anywhere to resume.
 - **No sound**, with the reason under it: click anywhere to try again.
 - **Nothing to play** in the toolbar: connect a module to **Out**.
-- **Error** in the toolbar: the patch does not compile, so den-kit keeps playing the last
-  version that did. The reason shows at the top of the view, or on the module marked **!**
-  when you hold the pointer over the mark. Fix the patch, or undo (`⌘Z`).
+- **Error** in the toolbar: the patch does not compile, or its sound could not start, so
+  den-kit keeps playing the last version that did. The reason shows at the top of the view,
+  or on the module marked **!** when you hold the pointer over the mark. Fix the patch, or
+  undo (`⌘Z`).
 - **Sound is muted** at the top of the view: the patch kept making runaway or invalid audio,
   often from a feedback loop. Change the patch or undo, and the sound comes back. `⌘.` also
   turns it back on, and den-kit mutes it again if the patch still runs away.
