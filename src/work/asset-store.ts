@@ -3,7 +3,7 @@
 // so a saved work stays small and the same file added twice is kept once.
 // Files shipped with den-kit are plain URLs. Without storage (tests) the bytes
 // stay in memory for the session.
-import { checkFile, sha256, shippedPath, typeOfPath } from './files.ts';
+import { checkFile, plainFileName, sha256, shippedPath, typeOfPath } from './files.ts';
 import { MAX_ASSET_BYTES, type AssetMeta } from './ui.ts';
 
 /** Where contents are kept: the host's storage. */
@@ -47,16 +47,7 @@ async function soundReads(bytes: Uint8Array): Promise<boolean> {
 
 /** A file name the work can keep: plain characters, its extension kept ("file" when no other character is plain). */
 export function assetName(name: string): string {
-  const trimmed = name.trim();
-  const dot = trimmed.lastIndexOf('.');
-  // The extension says what the file is (typeOfPath), so it is kept apart from the rest of the name.
-  const ext = dot > 0 && /^\.[A-Za-z0-9]{1,10}$/.test(trimmed.slice(dot)) ? trimmed.slice(dot) : '';
-  const stem = (ext ? trimmed.slice(0, dot) : trimmed)
-    .replace(/[^A-Za-z0-9_.@+ -]/g, '-')
-    .slice(-(80 - ext.length))
-    // Where a name may start and end (checkPath).
-    .replace(/^[^A-Za-z0-9_@]+/, '')
-    .replace(/[\s.+-]+$/, '');
+  const { stem, ext } = plainFileName(name);
   return `${stem || 'file'}${ext}`;
 }
 
