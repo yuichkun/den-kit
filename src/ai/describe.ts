@@ -1,5 +1,7 @@
 // Compact English description of a patch for LLM tools.
-// Deterministic and size-bounded, to keep the request context concise.
+// Deterministic and size-bounded, to keep the request context concise. A name
+// people or the AI wrote is quoted as a JSON string, so it reads as one value
+// whatever it holds, and no text people wrote starts a line of its own.
 import type { Catalog } from '../work/catalog.ts';
 import { formatCpu } from '../work/cost.ts';
 import { formatIssue, type Issue } from '../work/issues.ts';
@@ -11,6 +13,8 @@ import { validate } from '../work/validate.ts';
 
 const fmt = (v: unknown) =>
   typeof v === 'number' ? String(Math.round(v * 10000) / 10000) : String(v);
+/** Free text on a line of its own kind: as written, or as a JSON string when a line break would end the line. */
+const oneLine = (text: string) => (/[\r\n]/.test(text) ? JSON.stringify(text) : text);
 
 export interface DescribeOptions {
   maxChars?: number;
@@ -30,7 +34,7 @@ export function describePatch(
   const voice = nodes.find(n => n.type === 'kit.voiceIn');
   const parts = Object.values(doc.parts).sort((a, b) => a.id.localeCompare(b.id));
   lines.push(
-    `Patch "${doc.name}": ${nodes.length} nodes, ${Object.values(doc.edges).filter(e => !doc.nodes[e.from.node]?.inside).length} cables${parts.length ? `, ${parts.length} part${parts.length === 1 ? '' : 's'} (listed after the main patch)` : ''}.${voice ? ` Voice In ${voice.id}: ${voice.config.mode}, ${voice.config.mode === 'mono' ? 1 : voice.config.capacity} voice(s)${voice.config.mode === 'mono' ? `, legato ${voice.config.legato}` : ''}.` : ' No Voice In (effect or generator).'}`,
+    `Patch ${JSON.stringify(doc.name)}: ${nodes.length} nodes, ${Object.values(doc.edges).filter(e => !doc.nodes[e.from.node]?.inside).length} cables${parts.length ? `, ${parts.length} part${parts.length === 1 ? '' : 's'} (listed after the main patch)` : ''}.${voice ? ` Voice In ${voice.id}: ${voice.config.mode}, ${voice.config.mode === 'mono' ? 1 : voice.config.capacity} voice(s)${voice.config.mode === 'mono' ? `, legato ${voice.config.legato}` : ''}.` : ' No Voice In (effect or generator).'}`,
   );
   const stacked = Object.values(doc.nodes).some(n => copiesOf(catalog, n) > 1);
   lines.push(
@@ -45,12 +49,12 @@ export function describePatch(
     const def = catalog.find(node.type);
     if (!def) return `${indent}- ${node.id}: MISSING BLOCK ${node.type}`;
     if (def.kind === 'comment')
-      return `${indent}- ${node.id}: comment "${(node.text ?? '').slice(0, 80)}"`;
+      return `${indent}- ${node.id}: comment ${JSON.stringify((node.text ?? '').slice(0, 80))}`;
     const part = node.part ? doc.parts[node.part] : undefined;
     const title =
       def.kind === 'part'
         ? part
-          ? `Part "${part.name}" (part ${part.id})`
+          ? `Part ${JSON.stringify(part.name)} (part ${part.id})`
           : `MISSING PART ${node.part}`
         : def.kind === 'partIn' || def.kind === 'partOut'
           ? `${def.title} "${portName(doc, node)}"`
@@ -85,7 +89,7 @@ export function describePatch(
       .flatMap(port =>
         edgesFrom(doc, node.id, port.id).map(e => `${port.id}→${e.to.node}.${e.to.port}`),
       );
-    const label = node.label ? ` "${node.label}"` : '';
+    const label = node.label ? ` ${JSON.stringify(node.label)}` : '';
     const bits = [
       `${indent}- ${node.id}${label}: ${title}${count > 1 ? ` ×${count}` : ''}${scope}`,
     ];
@@ -109,10 +113,10 @@ export function describePatch(
       .map(n => (n.inside ? `${n.id} (inside ${n.inside})` : n.id));
     const params = part.params.map(
       p =>
-        `${p.id}=${p.node}.${p.port}${p.label ? ` "${p.label}"` : ''}${p.range ? ` (${p.range.min}–${p.range.max}${p.range.unit ? ` ${p.range.unit}` : ''}${p.range.scale === 'log' ? ', log' : ''})` : ''}`,
+        `${p.id}=${p.node}.${p.port}${p.label ? ` ${JSON.stringify(p.label)}` : ''}${p.range ? ` (${p.range.min}–${p.range.max}${p.range.unit ? ` ${p.range.unit}` : ''}${p.range.scale === 'log' ? ', log' : ''})` : ''}`,
     );
     lines.push(
-      `Part ${part.id} "${part.name}"${part.from ? ` (from My parts: ${part.from.id} v${part.from.version})` : ''}${part.doc ? ` — ${part.doc}` : ''}. Used by: ${uses.join(', ') || 'nothing'}. Inputs: ${part.inputs.map(p => `${p.id} (${p.node})`).join(', ') || 'none'}. Parameters: ${params.join(', ') || 'none'}. Outputs: ${part.outputs.map(p => `${p.id} (${p.node})`).join(', ') || 'none'}. Face: ${faceText(part)}. Inside (nodes with inside: "${part.id}"):`,
+      `Part ${part.id} ${JSON.stringify(part.name)}${part.from ? ` (from My parts: ${part.from.id} v${part.from.version})` : ''}${part.doc ? ` — ${oneLine(part.doc)}` : ''}. Used by: ${uses.join(', ') || 'nothing'}. Inputs: ${part.inputs.map(p => `${p.id} (${p.node})`).join(', ') || 'none'}. Parameters: ${params.join(', ') || 'none'}. Outputs: ${part.outputs.map(p => `${p.id} (${p.node})`).join(', ') || 'none'}. Face: ${faceText(part)}. Inside (nodes with inside: "${part.id}"):`,
     );
     for (const node of all.filter(n => n.inside === part.id)) lines.push(line(node, '  '));
   }

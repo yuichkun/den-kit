@@ -108,7 +108,7 @@ export function describePlugin(
   const look = doc.ui.look;
   const lines: string[] = [];
   lines.push(
-    `Plugin "${doc.name}": ${doc.panel.width}×${doc.panel.height} px (design pixels; it scales to the window). Base theme: ${doc.panel.theme}.`,
+    `Plugin ${JSON.stringify(doc.name)}: ${doc.panel.width}×${doc.panel.height} px (design pixels; it scales to the window). Base theme: ${doc.panel.theme}.`,
   );
   lines.push(
     doc.ui.brief
