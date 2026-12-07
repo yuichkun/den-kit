@@ -64,6 +64,12 @@ const stereoOut = [out('left', 'L'), out('right', 'R')];
 const delayBytes = (seconds: number, sampleRate: number, heads = 2) =>
   heads * 4 * (Math.ceil(seconds * sampleRate) + 2);
 
+/** How the Musical LFO's rate knob reads and how far it turns in each mode: den takes rate as Hz in free mode and as BPM in tempo mode. */
+const MUSICAL_LFO_RATE: Record<'free' | 'tempo', Partial<PortDef>> = {
+  free: { unit: 'Hz', uiMax: 20 },
+  tempo: { unit: 'bpm', uiMin: 30, uiMax: 300 },
+};
+
 export const denBlocks: NodeDef[] = [
   {
     type: 'den.oscillator',
@@ -334,10 +340,9 @@ export const denBlocks: NodeDef[] = [
         doc: 'Tempo mode: beats per cycle.',
       },
     ],
-    inputs: [
+    inputs: node => [
       ctl('rate', 2, 0, 1000, {
-        unit: 'Hz',
-        uiMax: 20,
+        ...MUSICAL_LFO_RATE[node.config.mode === 'tempo' ? 'tempo' : 'free'],
         doc: 'Free: Hz [0,20]. Tempo: BPM.',
         roles: ['rate'],
       }),

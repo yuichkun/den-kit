@@ -87,8 +87,10 @@ function drag(e: DragEvent, type: string) {
   e.dataTransfer?.setData('application/x-den-kit', type);
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
 }
+/** A tile's ports are those of a module of its type as it is when added, with its default settings. */
+const added = (d: Tile) => ({ id: '', type: d.type, pos: { x: 0, y: 0 }, config: {}, values: {} });
 const ins = (d: Tile) =>
-  (typeof d.inputs === 'function' ? [] : d.inputs)
+  (typeof d.inputs === 'function' ? d.inputs(added(d)) : d.inputs)
     .filter(p => p.role === 'audio' || p.type === 'gate')
     .slice(0, 2);
 const outs = (d: Tile) => (typeof d.outputs === 'function' ? [] : d.outputs).slice(0, 2);
