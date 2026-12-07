@@ -9,11 +9,13 @@ import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
 import {
   MAX_LLM_TEXT,
   type AIStatus,
+  type AIWording,
   type LlmEvent,
   type LlmInbound,
   type ToolOutput,
 } from '../../../src/host/ai.ts';
 import { developerWording } from '../../../dev/ai-wording.ts';
+import { desktopWording } from '../../../desktop/page/ai-wording.ts';
 import type { WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { clone, randomId } from '../../../src/work/schema.ts';
@@ -24,7 +26,7 @@ import { testSession } from '../../helpers/test-session.ts';
 
 class FakeTransport {
   online = true;
-  readonly wording = developerWording;
+  wording: AIWording = developerWording;
   readonly status = shallowRef<AIStatus>({
     codex: { state: 'ok', images: false, model: 'GPT-6.1-Sol' },
   });
@@ -728,6 +730,22 @@ describe('when something does not work', () => {
     });
     expect(t.sent.filter(m => m.t === 'llm.start').length).toBe(starts);
     expect(llm.running).toBe(false);
+  });
+
+  it("the host words what was lost with the request: the desktop app's lines do not name the bridge", () => {
+    t.wording = desktopWording;
+    const o = llm.run('make a pad');
+    const add = llm.run('and make it darker');
+    t.emit({ t: 'welcome', running: [] });
+    for (const id of [o.id, add.id]) {
+      expect(line(id)).toMatchObject({
+        status: 'failed',
+        message: expect.stringMatching(
+          /The AI connection was interrupted\. Try sending your request again/,
+        ),
+      });
+      expect(`${line(id).message} ${line(id).fix ?? ''}`).not.toMatch(/bridge/i);
+    }
   });
 
   it('Codex not signed in: the line says what to run', () => {

@@ -886,16 +886,20 @@ export class LlmController {
       // A request the host no longer knows was lost (it restarted).
       if (turn && !m.running.includes(turn.id)) {
         // What was being added to it is lost with it and does not run on its own: the person sends
-        // the request again with it.
+        // the request again with it. The host words it, as it words the request's failure.
         const steers = [...this.steering.values()];
         this.steering.clear();
+        const lost = this.bridge.wording.failure({
+          message: 'Not added: the AI bridge restarted and lost the request.',
+          fix: 'Send it again together with the request.',
+        });
         for (const line of steers)
           this.requests.upsert({
             ...line,
             status: 'failed',
             live: false,
-            message: 'Not added: the AI bridge restarted and lost the request.',
-            fix: 'Send it again together with the request.',
+            message: lost.message,
+            fix: lost.fix,
           });
         this.finish(turn, {
           kind: 'done',
