@@ -1095,13 +1095,16 @@ export class KitSession {
 
   // ---- Change propagation ------------------------------------------------------
   /**
-   * Memory keeps the contents the work names, and the URLs of assets the work no longer has are let go of: undo
-   * brings an asset back with a URL found anew, its contents read from the storage.
+   * Memory keeps the contents the work names, and a path that is gone or holds other contents than its URL was made
+   * from lets go of that URL (the store lets go of the URLs of contents the work no longer names): syncAssets finds
+   * it one anew, so undo brings an asset back with a URL found anew, its contents read from the storage.
    */
   private forgetUnusedAssets() {
     const assets = assetsOf(this.doc.value.files);
     this.assets.use(Object.values(assets).flatMap(a => (a.hash ? [a.hash] : [])));
-    const gone = [...this.assetSources.keys()].filter(id => !assets[id]);
+    const gone = [...this.assetSources]
+      .filter(([id, source]) => !assets[id] || assetSource(assets[id]!) !== source)
+      .map(([id]) => id);
     if (!gone.length) return;
     for (const id of gone) this.assetSources.delete(id);
     const urls = { ...this.assetUrls.value };

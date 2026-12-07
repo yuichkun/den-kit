@@ -1,7 +1,8 @@
 // The URLs the editor shows the work's pictures and fonts with: a path that holds
 // other contents (the file removed and added again, that undone) shows those
 // contents, and a font at that path is registered again under the path's families.
-// A removed file's URL is let go of, and undo finds one again.
+// A removed file's URL is let go of, and undo finds one again, as it does for a file whose
+// contents are replaced and that undone before the new ones show.
 // A file den-kit ships comes only from den-kit's own origin.
 import { resolveObjectURL } from 'node:buffer';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -149,6 +150,44 @@ describe("the URLs of the work's pictures and fonts", () => {
     // The slow read ends: what the page shows still shows the file.
     release();
     await slow;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(text(await shown(k, 'assets/logo.svg'))).toContain('red');
+  });
+
+  it('a file whose contents are replaced, and that undone before the new ones show, shows its own contents again', async () => {
+    const contents = new Map<string, Uint8Array>();
+    const k = new KitSession({
+      storage: null,
+      createWorker: () =>
+        ({
+          postMessage() {},
+          terminate() {},
+          onmessage: null,
+          onerror: null,
+          onmessageerror: null,
+        }) as never,
+      engine: { setParam() {}, setAssets() {}, unload() {}, running: false } as never,
+      assets: new AssetStore({
+        readContent: async hash => contents.get(hash) ?? null,
+        writeContent: async (hash, bytes) => void contents.set(hash, bytes),
+      }),
+    });
+    k.restore('bass');
+    await k.addAssetFile(picture('red'));
+    const blue = new Uint8Array(await picture('blue').arrayBuffer());
+    const hash = await k.assets.put(blue);
+    expect(
+      k.commit([
+        {
+          op: 'replaceAsset',
+          id: 'assets/logo.svg',
+          contents: { hash, bytes: blue.length, width: 4, height: 4 },
+        },
+      ]).ok,
+    ).toBe(true);
+    // Undone at once, while the new contents' URL is still being found.
+    k.undo();
+    await k.syncAssets();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(text(await shown(k, 'assets/logo.svg'))).toContain('red');
   });
