@@ -147,10 +147,11 @@ the sound to `screen`.
   from a URL or a command in the workspace makes it. A command may also replace an asset's
   contents or remove it, but not change an asset the sound reads: the sound changes only on
   the patch. An asset records where it came from and its license.
-- The plugin screen refers to assets by path. A code part gets their URLs from the kit,
-  served from the code part's own origin so that ordinary loaders work, and can also import
-  them when it is built. den blocks take audio assets through asset parameters. A codebox reads
-  them through the asset API: audio as channels of samples, anything else as bytes.
+- The plugin screen refers to assets by path. A code part gets the URL of any file under
+  `assets/`, text files included, from the kit, on the code part's own origin so that
+  ordinary loaders work, and can also import them when it is built. den blocks take audio
+  assets through asset parameters. A codebox reads them through the asset API: audio as
+  channels of samples, anything else as bytes.
 - Assets are loaded fully into memory, up to a size limit.
 
 ## Code in a work
