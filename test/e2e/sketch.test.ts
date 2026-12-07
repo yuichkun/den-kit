@@ -437,6 +437,54 @@ describe('sketching for the AI', () => {
   );
 
   it(
+    'Enter pressed again while the sketch is drawn for the AI sends it once',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
+        timeout: 30000,
+      });
+      await page.click('[data-testid=view-plugin]');
+      const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
+      await panel.waitFor();
+      await page.keyboard.press('p');
+      const b = (await panel.boundingBox())!;
+      await drag(page, [
+        [b.x + 50, b.y + 50],
+        [b.x + 120, b.y + 80],
+        [b.x + 200, b.y + 60],
+      ]);
+      await page.keyboard.press('Escape');
+      const lines = await kit(page, k => k.requests.history.value.length);
+      const steers = h.codex!.sent('turn/steer').length;
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type('make it like this');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(
+        n => {
+          const h = (window as any).__kit.requests.history.value;
+          return h.length > n && !h.some((o: any) => o.live);
+        },
+        lines,
+        { timeout: 60000 },
+      );
+      const sent = await page.evaluate(
+        n =>
+          (window as any).__kit.requests.history.value
+            .slice(n)
+            .map((o: any) => [o.text, o.sketch?.parts.length]),
+        lines,
+      );
+      assert.deepEqual(sent, [['make it like this', 1]]);
+      assert.equal(h.codex!.sent('turn/steer').length, steers);
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it(
     'a sketch laid under the plugin becomes the reference picture to build on',
     { timeout: 120000 },
     async () => {

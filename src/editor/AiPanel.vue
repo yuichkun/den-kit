@@ -112,6 +112,8 @@ const SKETCH_REQUEST = 'Do what my sketch shows.';
 const preparing = ref(false);
 
 async function send(value: string) {
+  // The marks of the request being sent are taken once its sketch is drawn: until then Enter waits, and what is typed stays.
+  if (preparing.value) return;
   const request = value.trim();
   text.value = ''; // the request moves to the history; the prompt is ready for the next one
   resize();
