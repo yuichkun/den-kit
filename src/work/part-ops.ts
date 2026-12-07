@@ -28,6 +28,7 @@ import {
   clone,
   nextEdgeId,
   nextNodeId,
+  own,
   type NodeId,
   type ParamRange,
   type PartDef,
@@ -54,7 +55,8 @@ const byPlace = (a: PatchNode, b: PatchNode) =>
 const MAX_PARAMS = 8;
 
 export function requirePart(doc: PatchDocument, id: unknown): PartDef {
-  if (typeof id !== 'string' || !doc.parts[id]) {
+  const part = own(doc.parts, id);
+  if (!part) {
     const known = Object.values(doc.parts).map(p => `${p.id} (${p.name})`);
     fail(
       'unknown-part',
@@ -64,11 +66,11 @@ export function requirePart(doc: PatchDocument, id: unknown): PartDef {
         : 'The patch has no parts yet (makePart makes one from modules).',
     );
   }
-  return doc.parts[id as string]!;
+  return part!;
 }
 
 function requireUse(doc: PatchDocument, id: unknown): PatchNode & { part: string } {
-  const n = typeof id === 'string' ? doc.nodes[id] : undefined;
+  const n = own(doc.nodes, id);
   if (!n) fail('unknown-node', `No node "${String(id)}".`);
   if (n!.type !== 'kit.part' || !n!.part) fail('not-part', `${n!.id} is not a part.`);
   requirePart(doc, n!.part);
@@ -158,9 +160,7 @@ export function makePart(
   const doc = () => draft.doc;
   const ids = [...new Set(Array.isArray(intent.ids) ? intent.ids : [])];
   if (!ids.length) fail('bad-intent', 'makePart needs the ids of the modules to put in the part.');
-  for (const id of ids)
-    if (typeof id !== 'string' || !doc().nodes[id])
-      fail('unknown-node', `No node "${String(id)}".`);
+  for (const id of ids) if (!own(doc().nodes, id)) fail('unknown-node', `No node "${String(id)}".`);
   const scope = doc().nodes[ids[0]!]!.inside;
   if (ids.some(id => doc().nodes[id]!.inside !== scope))
     fail(
@@ -670,7 +670,7 @@ export function addParam(
 ) {
   const { catalog } = draft;
   const def = requirePart(draft.doc, intent.part);
-  const n = draft.doc.nodes[intent.node];
+  const n = own(draft.doc.nodes, intent.node);
   if (!n || n.inside !== def.id)
     fail(
       'unknown-node',
@@ -786,7 +786,7 @@ export function checkPlacement(
     if (
       def?.kind === 'part' &&
       typeof part === 'string' &&
-      doc.parts[part] &&
+      own(doc.parts, part) &&
       (part === host.id || partUsesDeep(doc, part, host.id))
     )
       fail('part-recursion', `${doc.parts[part]!.name} cannot be used inside itself.`);
