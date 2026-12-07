@@ -895,14 +895,20 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       const renames = intent.ports ? checkRenames(draft, node, intent.ports, intent.renames) : null;
       if (!intent.ports && intent.renames !== undefined)
         fail('bad-ports', 'renames needs ports: send the new inputs and outputs too.');
-      if (intent.ports && JSON.stringify(intent.ports) !== JSON.stringify(node.ports)) {
-        draft.apply({
-          op: 'setField',
-          node: node.id,
-          field: 'ports',
-          from: node.ports,
-          to: intent.ports,
-        });
+      const renaming = !!renames && renames.inputs.length + renames.outputs.length > 0;
+      // Two ports swapping names can leave the declarations as they were: the renames still move.
+      if (
+        intent.ports &&
+        (renaming || JSON.stringify(intent.ports) !== JSON.stringify(node.ports))
+      ) {
+        if (JSON.stringify(intent.ports) !== JSON.stringify(node.ports))
+          draft.apply({
+            op: 'setField',
+            node: node.id,
+            field: 'ports',
+            from: node.ports,
+            to: intent.ports,
+          });
         if (renames) movePorts(draft, node.id, renames);
         pruneAfterPortChange(draft, node.id);
       }

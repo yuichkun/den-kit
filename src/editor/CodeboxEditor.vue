@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The dialog that edits a codebox: its source, its inputs and outputs, and the problems
 // the type check and the compiler find.
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import { droppedCables, type PortRenames } from '../work/ops.ts';
 import type { PatchEdge, PortSpec } from '../work/schema.ts';
@@ -18,6 +18,25 @@ type PortRow = PortSpec & { was?: string };
 const rows = (list: PortSpec[]): PortRow[] => list.map(p => ({ ...p, was: p.id }));
 const inputs = ref<PortRow[]>(rows(node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }]));
 const outputs = ref<PortRow[]>(rows(node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }]));
+/**
+ * When the codebox's ports change behind the dialog (undo, redo), each row follows the port
+ * it stood for: a row whose port is gone takes the one that came in its place, in order,
+ * and is a new port when none did. So Apply after an undone rename keeps the cables.
+ */
+function follow(list: PortRow[], before: PortSpec[], after: PortSpec[]) {
+  const now = after.map(p => p.id);
+  const came = now.filter(id => !before.some(p => p.id === id) && !list.some(r => r.was === id));
+  for (const row of list)
+    if (row.was !== undefined && !now.includes(row.was)) row.was = came.shift();
+}
+watch(
+  () => node.value?.ports,
+  (after, before) => {
+    if (!after || !before) return;
+    follow(inputs.value, before.inputs, after.inputs);
+    follow(outputs.value, before.outputs, after.outputs);
+  },
+);
 const specs = (list: PortRow[]): PortSpec[] => list.map(({ id, type }) => ({ id, type }));
 const renamed = (list: PortRow[]) =>
   Object.fromEntries(list.filter(p => p.was && p.was !== p.id).map(p => [p.was!, p.id]));

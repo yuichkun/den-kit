@@ -363,6 +363,17 @@ describe('ops: rejection keeps the document untouched', () => {
       ]);
       expect(r.doc.nodes.box1!.values.in).toBe(0.3);
       undone(doc, r);
+      // Swapped in place, the declarations stay the same; the cables and values still move.
+      const same = apply(doc, {
+        op: 'setCode',
+        node: 'box1',
+        code: 'x',
+        ports: { inputs: sig('in', 'amt'), outputs: sig('out') },
+        renames: { inputs: { in: 'amt', amt: 'in' } },
+      });
+      expect(cables(same.doc)).toEqual(cables(r.doc));
+      expect(same.doc.nodes.box1!.values.in).toBe(0.3);
+      undone(doc, same);
     });
     it('reordering and adding keep every cable and value; a new input gets its default', () => {
       const doc = patched();

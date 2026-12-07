@@ -577,6 +577,12 @@ describe('patch editor', () => {
       false,
       'nothing was disconnected',
     );
+    // Undone with the editor open, the rows still stand for the ports: Apply renames them again.
+    await kit(page, k => k.undo());
+    assert.equal(await snapshot(page), before);
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['kit.gain->src', 'ui.knob->level']);
     // The rename is one step: one undo brings the old names, cables and value back.
     await page.click('[data-testid=codebox-editor] button:text-is("Close")');
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
