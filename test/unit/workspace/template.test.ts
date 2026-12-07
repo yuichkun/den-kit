@@ -76,6 +76,38 @@ describe('pod template', () => {
   it('the starter part is valid TypeScript', () => {
     expect(syntaxErrors(starterPart('meter'))).toEqual([]);
   });
+  it("a .tsx code part passes the project's check until it holds JSX, as the guide says", () => {
+    const files = templateFiles();
+    const { config } = ts.parseConfigFileTextToJson('tsconfig.json', files['tsconfig.json']!);
+    const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, '/work');
+    const path = '/work/src/parts/meter.tsx';
+    const check = (part: string) => {
+      const project = new Map(
+        Object.entries({ ...files, ...kitFiles(), 'src/kit/controls.ts': controlsSource({}) }).map(
+          ([name, text]) => [`/work/${name}`, text],
+        ),
+      ).set(path, part);
+      const host = ts.createCompilerHost(options);
+      const { readFile, fileExists } = host;
+      host.readFile = name => project.get(name) ?? readFile(name);
+      host.fileExists = name => project.has(name) || fileExists(name);
+      host.directoryExists = name =>
+        [...project.keys()].some(file => file.startsWith(`${name}/`)) ||
+        ts.sys.directoryExists(name);
+      const program = ts.createProgram([path], { ...options, types: [] }, host);
+      const source = program.getSourceFile(path)!;
+      return [
+        ...program.getSyntacticDiagnostics(source),
+        ...program.getSemanticDiagnostics(source),
+      ].map(d => d.code);
+    };
+    expect(check(starterPart('meter'))).toEqual([]);
+    // TS17004: Cannot use JSX unless the '--jsx' flag is provided.
+    expect(check(`${starterPart('meter')}\nexport const label = <b>Level</b>;\n`)).toContain(17004);
+    expect(files['AGENTS.md']).toContain(
+      '`.tsx` is taken as a name too, but the project\nis not set up for JSX',
+    );
+  });
   it("controls.ts lists the patch's controls with their ranges, as valid TypeScript", () => {
     const doc = applyIntents(
       starter('bass', catalog),

@@ -17,8 +17,8 @@ Use them as you would in any web project.
 ## Code parts
 
 A code part is a file `src/parts/<name>.ts` (name: a lowercase letter, then up to
-39 lowercase letters, digits or dashes; `.tsx` works too) whose default export is
-`part({...})`:
+39 lowercase letters, digits or dashes; `.tsx` is taken as a name too, but the project
+is not set up for JSX) whose default export is `part({...})`:
 
 ```ts
 import { CONTROLS, behaviors, part } from '../kit';
