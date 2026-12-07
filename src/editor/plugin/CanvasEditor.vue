@@ -6,6 +6,7 @@ import type { CanvasElement } from '../../work/ui.ts';
 import { pluginSpec } from '../../screen/build.ts';
 import { CANVAS_TEMPLATE } from '../../screen/inserts.ts';
 import PluginWindow from '../../screen/PluginWindow.vue';
+import { indent } from '../indent.ts';
 import type { PluginSpec } from '../../screen/spec.ts';
 import { useSession } from '../context.ts';
 import { controlWriter } from '../play.ts';
@@ -77,10 +78,7 @@ function apply() {
 function key(e: KeyboardEvent) {
   if (e.key === 'Tab') {
     e.preventDefault();
-    const t = e.target as HTMLTextAreaElement;
-    const s = t.selectionStart;
-    code.value = code.value.slice(0, s) + '  ' + code.value.slice(t.selectionEnd);
-    requestAnimationFrame(() => t.setSelectionRange(s + 2, s + 2));
+    indent(e.target as HTMLTextAreaElement);
   }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
     e.preventDefault();
