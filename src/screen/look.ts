@@ -7,7 +7,7 @@
 import { createApp, h, nextTick, type App } from 'vue';
 import type { Catalog } from '../work/catalog.ts';
 import type { PatchDocument } from '../work/schema.ts';
-import { assetFontFamily, isFontAsset, assetsOf } from '../work/ui.ts';
+import { assetFontFamilies, isFontAsset, assetsOf } from '../work/ui.ts';
 import { pluginSpec } from './build.ts';
 import { capture, pngBytes } from './capture.ts';
 import {
@@ -316,7 +316,9 @@ export async function lookAt(
       Object.values(assetsOf(doc.files))
         .filter(isFontAsset)
         .flatMap(a =>
-          options.assetUrls[a.id] ? [[assetFontFamily(a.id), options.assetUrls[a.id]!]] : [],
+          options.assetUrls[a.id]
+            ? assetFontFamilies(a.id).map(family => [family, options.assetUrls[a.id]!])
+            : [],
         ),
     );
     const base = { width: W, height: H, fontUrls, rootStyle: { transform: 'none' } };

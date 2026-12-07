@@ -21,7 +21,7 @@ import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { parseDocument } from '../../src/work/persistence.ts';
 import { PLAYER_FOLDER } from '../../src/work/playable.ts';
-import { assetFontFamily } from '../../src/work/ui.ts';
+import { assetFontFamilies } from '../../src/work/ui.ts';
 import { readZip } from '../../src/work/zip.ts';
 
 const TYPES: Record<string, string> = {
@@ -234,14 +234,16 @@ describe('the playable build', () => {
         null,
         { timeout: 30000 },
       );
-      // The work's font, under the family its screen names it by.
+      // The work's font, under the families its screen and its CSS name it by.
       assert.ok(
         await player.evaluate(
-          family =>
-            [...document.fonts].some(
-              f => f.family.replace(/"/g, '') === family && f.status === 'loaded',
+          families =>
+            families.every(family =>
+              [...document.fonts].some(
+                f => f.family.replace(/"/g, '') === family && f.status === 'loaded',
+              ),
             ),
-          assetFontFamily('assets/title.woff2'),
+          assetFontFamilies('assets/title.woff2'),
         ),
         "the work's font is loaded",
       );
