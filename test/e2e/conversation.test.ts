@@ -165,6 +165,31 @@ describe('attachments and the conversation', () => {
     await page.close();
   });
 
+  it('a request of several lines shows them as it went to the AI', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
+      timeout: 30000,
+    });
+    await page.fill('[data-testid=ai-input]', 'line A\nline B\n\nline C');
+    await page.press('[data-testid=ai-input]', 'Enter');
+    await page.waitForFunction(
+      () => (window as any).__kit.requests.history.value.at(-1)?.live === false,
+      null,
+      { timeout: 30000 },
+    );
+    const start = h.codex!.sent('turn/start').at(-1) as {
+      params: { input: Array<{ type: string; text?: string }> };
+    };
+    assert.equal(start.params.input.at(-1)!.text, 'line A\nline B\n\nline C');
+    assert.equal(
+      await page.locator('[data-testid=ai-result] .ask').innerText(),
+      'line A\nline B\n\nline C',
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it("the work's conversation goes on after a reload and shows what was said; another work has its own", async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
