@@ -317,3 +317,31 @@ describe('a work opened while the project tools start', () => {
     expect(h.create).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('a terminal command running when another work opens', () => {
+  it('keeps what it changed out of the work opened since', async () => {
+    const h = harness();
+    await boot(h);
+    const mine = h.session.doc.value;
+    const run = h.host.run.bind(h.host);
+    h.host.run = async (script, options) => {
+      if (script.includes('edit-mine')) {
+        h.files.set('/home/test/work/src/parts/mine.ts', 'export default "edited";');
+        // Another work opens (an import) while the command runs.
+        (h.session.doc as Ref<PatchDocument>).value = {
+          ...mine,
+          id: 'another-work',
+          files: { 'src/parts/theirs.ts': { text: 'export default {};' } },
+        } as PatchDocument;
+      }
+      return run(script, options);
+    };
+    const ran = h.pod.runForYou('edit-mine');
+    await vi.advanceTimersByTimeAsync(1000);
+    const { changed } = await ran;
+    expect(changed).toEqual([]);
+    expect(h.session.doc.value.files).toEqual({
+      'src/parts/theirs.ts': { text: 'export default {};' },
+    });
+  });
+});

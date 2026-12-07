@@ -164,6 +164,7 @@ class ProjectRetryFailed extends PodUnavailable {
 const NPM_INSTALL =
   'npm install --ignore-scripts --registry=https://registry.npmjs.org/ --no-audit --no-fund';
 
+const OTHER_WORK = 'another work is open now, and the project is the work that started its tools';
 const otherWorkError = () =>
   new PodUnavailable(
     'The project tools in this window belong to the work that started them.',
@@ -521,8 +522,10 @@ export class PodSession {
   async keepChanges(land: Land): Promise<ReadBack> {
     if (!this.host) return { changes: {}, skipped: [] };
     return this.enqueue(async () => {
-      this.unread = false;
       const doc = this.session.doc.value;
+      // What the project holds is its own work's: it never lands in another work opened since.
+      if (doc.id !== this.work) return { changes: {}, skipped: [], refused: OTHER_WORK };
+      this.unread = false;
       const { files, assets, skipped } = await this.readBack(doc);
       const base = textFiles(doc.files);
       const stored = assetsOf(doc.files);
@@ -561,6 +564,11 @@ export class PodSession {
       }
       if (Object.keys(files).some(shown)) this.reloads.value++;
       if (!intents.length) return { changes, skipped };
+      if (this.session.doc.value.id !== doc.id) {
+        // Another work opened while the project was read: read it again once its work is back.
+        this.unread = true;
+        return { changes: {}, skipped, refused: OTHER_WORK };
+      }
       const landed = land(intents);
       if (!landed.ok) {
         await this.putBack([...assets.keys()]);
@@ -969,7 +977,8 @@ export class PodSession {
    * is left to the next sync.
    */
   private async putBack(paths: readonly string[]) {
-    if (!paths.length) return;
+    // Another work's assets never go onto this work's disk.
+    if (!paths.length || this.otherWork()) return;
     const host = this.host!;
     const assets = assetsOf(this.session.doc.value.files);
     const written: string[] = [],
