@@ -21,9 +21,7 @@ const patch = (open: () => KitSession): StoryObj => ({
 const meta = {
   title: 'Editor/Patch',
   tags: ['editor', '!autodocs'],
-  // The accessibility check reports, without failing: each module's title is a header, so the
-  // patch has as many banner landmarks as modules.
-  parameters: { ...editorParameters, a11y: { test: 'todo' } },
+  parameters: editorParameters,
   play: async ({ canvasElement }) => {
     await patchDrawn(canvasElement);
   },
