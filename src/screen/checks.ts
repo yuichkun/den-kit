@@ -9,6 +9,7 @@ import type { Catalog } from '../work/catalog.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import { CONTROL_OF } from '../work/skins.ts';
 import { assetUses, stackOrder, type Fill, type UiElement, assetsOf } from '../work/ui.ts';
+import { contrastRatio, luminance } from './contrast.ts';
 import { intersects } from './edit.ts';
 import { partNames, textFiles } from '../work/files.ts';
 import type { Rect } from './spec.ts';
@@ -316,16 +317,7 @@ export interface TextBox {
   size: number;
   bold: boolean;
 }
-/** WCAG relative luminance of an sRGB colour (0..255). */
-export function luminance(r: number, g: number, b: number): number {
-  const c = (v: number) => {
-    const s = v / 255;
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * c(r) + 0.7152 * c(g) + 0.0722 * c(b);
-}
-export const contrastRatio = (l1: number, l2: number) =>
-  (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+export { contrastRatio, luminance };
 export interface Pixels {
   data: Uint8ClampedArray;
   width: number;

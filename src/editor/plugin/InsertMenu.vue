@@ -5,7 +5,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { INSERTABLES } from '../../screen/inserts.ts';
 import { isImageAsset, assetsOf } from '../../work/ui.ts';
 import { useSession } from '../context.ts';
-import { fitPopupStyle, keepInSight } from '../popup-fit.ts';
+import { fitPopupStyle } from '../popup-fit.ts';
 
 /** `at`: where its top left corner goes on the stage, which it moves to fit the stage. */
 const props = defineProps<{ at: { x: number; y: number } }>();
@@ -22,7 +22,10 @@ async function fit() {
   if (box.value) place.value = fitPopupStyle(box.value, props.at);
 }
 watch(() => `${props.at.x},${props.at.y}`, fit);
-watch(current, () => nextTick(() => keepInSight(box.value?.querySelector('.item.current'))));
+// The arrow keys move through the rows from the field; the list scrolls to keep the one picked in view.
+watch(current, () =>
+  nextTick(() => box.value?.querySelector('.item.current')?.scrollIntoView({ block: 'nearest' })),
+);
 const rows = computed(() => {
   const q = query.value.trim().toLowerCase();
   const pictures = Object.values(assetsOf(session.doc.value.files))

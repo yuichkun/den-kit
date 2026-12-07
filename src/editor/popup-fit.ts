@@ -59,13 +59,3 @@ export function fitPopupStyle(
     '--room-height': `${p.roomHeight}px`,
   };
 }
-
-/** Scrolls a popup's list just enough to show `row`, without scrolling anything around the popup. */
-export function keepInSight(row: Element | null | undefined) {
-  const list = row?.parentElement;
-  if (!row || !list) return;
-  const r = row.getBoundingClientRect(),
-    l = list.getBoundingClientRect();
-  if (r.top < l.top) list.scrollTop -= l.top - r.top;
-  else if (r.bottom > l.bottom) list.scrollTop += r.bottom - l.bottom;
-}
