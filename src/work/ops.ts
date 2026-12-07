@@ -656,7 +656,9 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         config,
         values: {},
       };
-      if (spec.label) node.label = String(spec.label).slice(0, 80);
+      if (spec.label !== undefined && spec.label !== null && typeof spec.label !== 'string')
+        fail('bad-intent', 'label is text.');
+      if (spec.label) node.label = spec.label.slice(0, 80);
       if (spec.inside !== undefined) node.inside = spec.inside;
       if (def.kind === 'part') {
         node.part = spec.part!;
@@ -804,8 +806,19 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'disconnectInput': {
-      requireNode(draft, intent.to?.node);
-      for (const edge of edgesInto(draft.doc, intent.to.node, intent.to.port))
+      const node = requireNode(draft, intent.to?.node);
+      if (typeof intent.to.port !== 'string')
+        fail('bad-intent', 'disconnectInput needs to: {node, port}, the input to free.');
+      if (!catalog.input(node, intent.to.port))
+        fail(
+          'unknown-port',
+          `${node.id} has no input "${intent.to.port}".`,
+          `Inputs: ${catalog
+            .inputs(node)
+            .map(p => p.id)
+            .join(', ')}`,
+        );
+      for (const edge of edgesInto(draft.doc, node.id, intent.to.port))
         draft.apply({ op: 'removeEdge', edge });
       return;
     }
@@ -908,7 +921,9 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
     }
     case 'setLabel': {
       const node = requireNode(draft, intent.node);
-      const to = intent.label ? String(intent.label).slice(0, 80) : undefined;
+      if (intent.label !== undefined && intent.label !== null && typeof intent.label !== 'string')
+        fail('bad-intent', 'label is text (or null to remove it).');
+      const to = intent.label ? intent.label.slice(0, 80) : undefined;
       if (node.label === to) return;
       draft.apply({ op: 'setField', node: node.id, field: 'label', from: node.label, to });
       return;
@@ -917,13 +932,10 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       const node = requireNode(draft, intent.node);
       if (catalog.get(node.type).kind !== 'comment')
         fail('not-comment', `${node.id} is not a comment.`);
-      draft.apply({
-        op: 'setField',
-        node: node.id,
-        field: 'text',
-        from: node.text,
-        to: String(intent.text).slice(0, 2000),
-      });
+      if (typeof intent.text !== 'string') fail('bad-intent', 'text must be a string.');
+      const to = intent.text.slice(0, 2000);
+      if (to === node.text) return;
+      draft.apply({ op: 'setField', node: node.id, field: 'text', from: node.text, to });
       return;
     }
     case 'setPanel': {
@@ -1000,7 +1012,9 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
     case 'arrange':
       return arrange(draft, intent.ids, intent.to);
     case 'group': {
-      const ids = [...new Set(intent.ids ?? [])];
+      if (!Array.isArray(intent.ids))
+        fail('bad-intent', 'group needs ids: the things on the plugin to group.');
+      const ids = [...new Set(intent.ids)];
       const stack = new Set(stackIds(draft));
       for (const id of ids) if (!stack.has(id)) fail('unknown-id', `"${id}" is not on the plugin.`);
       // A part's face (`<use>Face`) is a group even when it is one control.
@@ -1100,15 +1114,16 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
     case 'updateAsset': {
       const old = assetsOf(draft.doc.files)[intent.id];
       if (!old) fail('unknown-asset', `No asset "${intent.id}".`);
+      if (!intent.set || typeof intent.set !== 'object')
+        fail('bad-intent', 'updateAsset needs set: {name?, source?}.');
       const next: Record<string, unknown> = { ...old! };
       if (intent.set?.source !== undefined) {
         if (intent.set.source === null) delete next.source;
         else next.source = intent.set.source;
       }
       if (intent.set?.name !== undefined) {
-        const typed = String(intent.set.name)
-          .trim()
-          .replace(/[^A-Za-z0-9_.@+ -]/g, '-');
+        if (typeof intent.set.name !== 'string') fail('bad-value', 'An asset name is text.');
+        const typed = intent.set.name.trim().replace(/[^A-Za-z0-9_.@+ -]/g, '-');
         if (!typed) fail('bad-value', 'An asset needs a name.');
         // The extension says what the file is (typeOfPath), so a rename keeps it.
         const name = renamedFile(old!.name, typed, old!.mime);
@@ -1289,7 +1304,8 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       const seen = new Set<string>();
       const list = intent.network.map(n => {
         const origin = networkOrigin(String((n as { origin?: unknown })?.origin ?? ''));
-        const reason = String((n as { reason?: unknown })?.reason ?? '').trim();
+        const given = (n as { reason?: unknown })?.reason;
+        const reason = typeof given === 'string' ? given.trim() : '';
         if (!origin)
           fail(
             'bad-intent',
