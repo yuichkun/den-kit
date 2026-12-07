@@ -174,7 +174,7 @@ li.active {
 .cat {
   font-size: 10px;
   color: var(--text-muted);
-  text-transform: uppercase;
+  text-transform: var(--case-control);
   margin-left: 4px;
 }
 </style>
