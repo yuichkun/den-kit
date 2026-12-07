@@ -522,6 +522,36 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it('an SVG as long as the work takes is read whole with "element"', async () => {
+    const { session, t, o, call, doc } = request();
+    const rect = '<rect width="1" height="1"/>';
+    const svg = (fill: string) =>
+      `<svg viewBox="0 0 10 10">${rect.repeat(7000)}<circle r="4" fill="${fill}"/></svg>`;
+    expect(svg('red').length).toBeGreaterThan(190000);
+    expect(
+      session.commit([
+        {
+          op: 'addElement',
+          element: {
+            id: 'art1',
+            kind: 'svg',
+            svg: svg('red'),
+            rect: { x: 0, y: 0, w: 100, h: 100 },
+          },
+        },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    const whole = await call('kit_get_plugin', { element: 'art1' });
+    expect(whole.text).not.toContain('(cut,');
+    const r = await call('kit_apply_ops', {
+      ops: [{ op: 'updateElement', id: 'art1', set: { svg: svg('green') } }],
+    });
+    expect(r.success, r.text).toBe(true);
+    const el = doc().ui.elements.art1!;
+    expect(el.kind === 'svg' ? el.svg : null).toBe(svg('green'));
+    t.done(o.id);
+  });
+
   it('a look whose CSS is longer than the plugin list shows is read only with "look"', async () => {
     const { session, t, o, call, doc } = request();
     const css = (color: string) => `.x { color: ${color}; }\n${'/* pad */\n'.repeat(60)}`;

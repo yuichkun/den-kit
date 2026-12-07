@@ -134,7 +134,7 @@ export const dataUrl = (bytes: Uint8Array, mime: string) => {
 };
 /** How much of a codebox's code kit_get_patch shows (all of it with "node"). */
 const CODE_SHOWN = 4000;
-/** How much text a read of one source shows (kit_get_patch "node" for a part; kit_get_plugin "element", "look"). */
+/** How much text a read of one source shows (kit_get_patch "node" for a part; kit_get_plugin "look"). */
 const MAX_SOURCE_SHOWN = 60000;
 /**
  * What a module's entry in kit_get_patch shows of it: all but its cables and its place and look on the
@@ -228,8 +228,8 @@ export class LlmWorkspace {
           });
           if (one) {
             const { full, marks } = joinLines(one);
-            // A canvas alone is never cut: the work limits its code, and it could not be read whole anywhere else.
-            const limit = text('canvas') ? Infinity : MAX_SOURCE_SHOWN;
+            // A canvas or a decoration alone is never cut: the work limits its source, and it could not be read whole anywhere else.
+            const limit = text('canvas') || text('element') ? Infinity : MAX_SOURCE_SHOWN;
             return { success: true, text: this.read(doc, full, marks, limit) };
           }
           // The listing, a page of it when it is long: a page counts as read what it shows.
