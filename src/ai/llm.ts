@@ -888,6 +888,14 @@ export class LlmController {
       // The bridge refused it: it would be refused as a request of its own too.
       if (event.error?.code === 'refused') {
         this.steering.delete(line.id);
+        // Its sketch did not reach the AI: the marks are new marks again, not the request's.
+        const turn = this.turn;
+        if (turn && line.sketch?.parts.length)
+          turn.sketch = turn.sketch.filter(p => !line.sketch!.parts.includes(p));
+        if (line.sketch?.ids?.length) {
+          this.session.markSent(line.sketch.ids, line.id);
+          this.session.releaseSent(line.id, true);
+        }
         const failure = this.bridge.wording.failure(event.error);
         this.requests.upsert({
           ...line,

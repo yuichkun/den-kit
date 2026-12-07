@@ -534,6 +534,17 @@ describe('while it works', () => {
     expect(line(add.id)).toMatchObject({ status: 'failed', live: false });
     t.done(p.id);
     expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id, p.id]);
+
+    // The marks of a refused addition are new marks again: the request ending does not take them.
+    const q = llm.run('hello once more');
+    const sketched = llm.run('and this sketch', {
+      sketch: { parts: [{ view: 'patch', marks: 1, text: 'a circle' }], ids: ['m1'] },
+    });
+    expect(session.sentMarks.value).toMatchObject({ m1: q.id });
+    t.done(sketched.id, 'failed', { message: 'llm.steer images are too large', code: 'refused' });
+    expect(session.sentMarks.value.m1).toBeUndefined();
+    t.done(q.id);
+    expect(line(sketched.id).status).toBe('failed');
   });
 
   it("den-kit's notes too long to send are cut to fit, and the AI and the request's line are told", () => {
