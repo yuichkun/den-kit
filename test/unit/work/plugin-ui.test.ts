@@ -567,14 +567,14 @@ describe('the plugin screen: look, widget styles, size, assets, underlay', () =>
       id: 'assets/wood.jpg',
       set: { name: 'Oak', source: { title: 'Oak', license: 'CC0', url: 'https://ambientcg.com' } },
     }).doc;
-    // Renaming moves the file, and everything that showed it follows.
+    // Renaming moves the file (its extension kept), and everything that showed it follows.
     expect(assetsOf(renamed.files)['assets/wood.jpg']).toBeUndefined();
-    expect(assetsOf(renamed.files)['assets/Oak']).toMatchObject({
-      name: 'Oak',
+    expect(assetsOf(renamed.files)['assets/Oak.jpg']).toMatchObject({
+      name: 'Oak.jpg',
       source: { license: 'CC0' },
     });
     expect(Object.values(renamed.ui.elements).find(e => e.kind === 'image')).toMatchObject({
-      asset: 'assets/Oak',
+      asset: 'assets/Oak.jpg',
     });
     const freed = apply(doc, { op: 'removeElement', id: 'image1' }).doc;
     expect(
@@ -717,6 +717,47 @@ describe('the plugin screen: look, widget styles, size, assets, underlay', () =>
     expect(
       failure(() => apply(full, text, shrink(100 * mb - 50 * 1024), { op: 'setName', name: 'x' })),
     ).toMatchObject({ code: 'too-large', index: 1 });
+  });
+  it('a work holds at most 2,000 files, and a text file at most 1 MB; an edit over either is refused as a whole', () => {
+    const doc = base();
+    const room = WORK_LIMITS.files - Object.keys(doc.files).length;
+    const notes = (n: number, from = 0) =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [`notes/${from + i}.txt`, 'x']));
+    const full = apply(doc, { op: 'setProjectFiles', files: notes(room) }).doc;
+    expect(Object.keys(full.files)).toHaveLength(WORK_LIMITS.files);
+    expect(
+      failure(() => apply(full, { op: 'setProjectFiles', files: notes(1, room) })),
+    ).toMatchObject({ code: 'too-large', message: expect.stringMatching(/at most 2000 files/) });
+    expect(
+      failure(() =>
+        apply(full, {
+          op: 'addAsset',
+          asset: { ...font, id: 'assets/one-more.woff2', name: 'one-more.woff2' },
+        }),
+      ).code,
+    ).toBe('too-large');
+    // Removing one makes room for another in the same edit.
+    expect(
+      Object.keys(
+        apply(full, { op: 'setProjectFiles', files: { 'notes/0.txt': null, ...notes(1, room) } })
+          .doc.files,
+      ),
+    ).toHaveLength(WORK_LIMITS.files);
+    const mb = 1024 * 1024;
+    expect(
+      apply(doc, { op: 'setProjectFiles', files: { 'notes.txt': 'a'.repeat(mb) } }).doc.files[
+        'notes.txt'
+      ],
+    ).toEqual({ text: 'a'.repeat(mb) });
+    const tooLong = failure(() =>
+      apply(
+        doc,
+        { op: 'setName', name: 'Longer notes' },
+        { op: 'setProjectFiles', files: { 'notes.txt': 'a'.repeat(mb + 1) } },
+      ),
+    );
+    expect(tooLong).toMatchObject({ code: 'too-large', index: 1 });
+    expect(tooLong.message).toMatch(/notes\.txt is larger than 1 MB/);
   });
   it('the underlay is a picture asset with an opacity, shown only while editing', () => {
     const r = undoes(base(), {

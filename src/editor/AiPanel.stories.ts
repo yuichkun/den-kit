@@ -43,9 +43,6 @@ export const Empty: Story = panel();
 
 /** Requests that changed the work, one taken back, one shared out to sub-agents, one that failed. */
 export const Conversation: Story = {
-  // The accessibility check reports, without failing: dimmed text in the conversation (what went
-  // with a request, a request taken back, the sub-agents' lines) is below 4.5:1 contrast.
-  parameters: { a11y: { test: 'todo' } },
   ...panel(
     [
       {

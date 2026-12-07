@@ -437,6 +437,11 @@ export default part({ mount(root, kit) {
       await f.focus('#own-knob');
       await page.keyboard.press('ArrowUp');
       await near(71);
+      // Rule 2: a double-click returns it to the control's default, as den-kit's own knob does
+      // (a knob with no initial value starts from its min).
+      await f.dblclick('#own-knob');
+      await near(0);
+      await kit(page, k => k.undo());
       await kit(page, k => k.undo());
       await kit(page, k => k.undo());
       assert.equal(await value(), 50);

@@ -31,9 +31,6 @@ const notes = (onNote: (e: Event) => void) =>
 const meta = {
   title: 'Controls/Keyboard',
   component: 'dk-keyboard',
-  // The accessibility check reports, without failing: the letters on the keys are below 4.5:1
-  // contrast.
-  parameters: { a11y: { test: 'todo' } },
   args: { start: 48, octaves: 2, skin: 'piano', onNote: fn() },
   argTypes: {
     skin: {
