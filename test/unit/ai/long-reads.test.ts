@@ -130,9 +130,59 @@ describe('kit_get_patch on a big patch', () => {
     const past = await ws.call('kit_get_patch', { from: 5000 });
     expect(past.success).toBe(false);
     expect(past.text).toMatch(
-      /^There is no entry 5000: the patch lists \d+ \(cables, problems, then modules\)\./,
+      /^There is no entry 5000: the patch lists \d+ \(parts, cables, problems, then modules\)\./,
     );
     expect((await ws.call('kit_get_patch', { from: 0 })).success).toBe(false);
+  });
+
+  it('lists every part definition, so a summary given up for room loses none: inputs, outputs, parameters with their ranges, face', async () => {
+    const parts: Intent[] = [];
+    for (let k = 1; k <= 60; k++)
+      parts.push({
+        op: 'makePart',
+        ids: [`osc${100 + k}`, `filter${100 + k}`, `gain${100 + k}`],
+        name: `Chain ${k}`,
+        id: `chain${k}`,
+      });
+    parts.push({
+      op: 'addParam',
+      part: 'chain7',
+      node: 'filter107',
+      port: 'resonance',
+      label: 'Res',
+      range: { min: 0.5, max: 4, unit: 'q' },
+    });
+    parts.push({
+      op: 'updatePart',
+      part: 'chain7',
+      face: {
+        width: 220,
+        height: 130,
+        controls: [
+          {
+            param: 'resonance',
+            type: 'ui.knob',
+            rect: { x: 12, y: 28, w: 84, h: 96 },
+            label: 'Res',
+          },
+        ],
+        elements: [
+          { id: 'title1', kind: 'text', text: 'CHAIN', rect: { x: 12, y: 6, w: 196, h: 20 } },
+        ],
+      },
+    });
+    const doc = big(60, parts);
+    const texts = await pages(workspace(doc), 'kit_get_patch');
+    // The summary gave up its room, part lines and all: the screen's line follows its counts and load.
+    expect(texts[0].split('\n')[2]).toMatch(/^The plugin screen/);
+    for (const part of Object.values(doc.parts))
+      expect(
+        count(texts, new RegExp(` \\{"id": "${part.id}", "name": "${part.name}", `, 'g')),
+        part.id,
+      ).toBe(1);
+    expect(texts.join('\n')).toMatch(
+      / \{"id": "chain7", "name": "Chain 7", "inputs": \[[^\]]*\], "outputs": \[\{"id": [^\]]*\], "params": \[.*\{"id": "[^"]+", "node": "filter107", "port": "resonance", "label": "Res", "range": \{"min": 0\.5, "max": 4, "unit": "q"\}\}.*"face": \{"width": 220, "height": 130, "controls": \[\{"param": "resonance", /,
+    );
   });
 
   it('keeps a small patch whole, with its summary', async () => {

@@ -308,6 +308,19 @@ export class LlmWorkspace {
     const problems = validate(doc, catalog)
       .issues.filter(i => i.severity !== 'info')
       .map(formatIssue);
+    // Each part's definition (its inputs, outputs, parameters with their ranges, face): only the summary says it otherwise.
+    const parts = Object.values(doc.parts).map(p =>
+      oneLine({
+        id: p.id,
+        name: p.name,
+        doc: p.doc,
+        from: p.from,
+        inputs: p.inputs,
+        outputs: p.outputs,
+        params: p.params,
+        face: p.face,
+      }),
+    );
     // The short lists first, so a patch too long for one answer leaves out modules rather than cables.
     const list = (title: string, name: string, items: string[]): Row[] =>
       items.length
@@ -317,6 +330,7 @@ export class LlmWorkspace {
           ]
         : [{ text: `${title}: none.` }];
     const lists = [
+      ...(parts.length ? list('Parts', 'parts', parts) : []),
       ...list('Cables', 'cables', cables),
       ...list('Problems', 'problems', problems),
       ...list('Modules', 'nodes', nodes.map(oneLine)),
@@ -325,7 +339,8 @@ export class LlmWorkspace {
       n => n.panel && catalog.find(n.type)?.kind === 'widget',
     ).length;
     const screen = `The plugin screen (${doc.panel.width}×${doc.panel.height}): ${onPlugin} control${onPlugin === 1 ? '' : 's'} and ${Object.keys(doc.ui.elements).length} decoration${Object.keys(doc.ui.elements).length === 1 ? '' : 's'} — kit_get_plugin shows it.`;
-    // The summary gives up its room first (the lists say all it says), down to its first lines: the counts and the load.
+    // The summary gives up its room first, down to its first lines (the counts and the load): the lists hold what the work
+    // has, and what only the summary says is worked out from it (which modules run per voice, which controls are on the plugin).
     const summary = (maxChars: number) =>
       describePatch(doc, catalog, { maxChars, includeIssues: false });
     const room = MAX_TEXT - lists.reduce((n, r) => n + r.text.length + 1, 0) - screen.length - 2;
@@ -338,6 +353,7 @@ export class LlmWorkspace {
           : whole.split('\n').slice(0, 2).join('\n');
     const text = page([{ text: `${head}\n${screen}\n` }, ...lists], from, {
       lists: {
+        parts: { noun: 'part definitions', title: 'Parts (continued):' },
         cables: { noun: 'cables', title: 'Cables (continued):' },
         problems: { noun: 'problems', title: 'Problems (continued):' },
         nodes: { noun: 'modules', title: 'Modules (continued):' },
@@ -348,7 +364,7 @@ export class LlmWorkspace {
     if (text === null)
       return {
         success: false,
-        text: `There is no entry ${from}: the patch lists ${cables.length + problems.length + nodes.length} (cables, problems, then modules). kit_get_patch without "from" starts at the first.`,
+        text: `There is no entry ${from}: the patch lists ${parts.length + cables.length + problems.length + nodes.length} (parts, cables, problems, then modules). kit_get_patch without "from" starts at the first.`,
       };
     return { success: true, text };
   }
