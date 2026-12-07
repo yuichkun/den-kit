@@ -132,10 +132,9 @@ files have not changed since.
 - A code part loads scripts only from its work's own address, but what it fetches
   from an address you allowed it can still run as WebAssembly or in a worker of its
   own.
-- Canvas drawing code runs in a Worker with APIs such as `fetch` disabled, but
-  dynamic `import()` still loads code from the network: in the macOS app only
-  from BrowserPod's hosts and the addresses allowed for the work, in a browser
-  from anywhere.
+- In a playable build, canvas drawing code can load code from the network with
+  dynamic `import()` unless the server sends the canvas worker's script with its
+  policy (`src/screen/canvas-policy.ts`).
 - The Sampler and a codebox's `audio()` use the first 65,536 samples of a file (about
   1.4 seconds). `bytes()` reads the first 64 KB.
 - An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its

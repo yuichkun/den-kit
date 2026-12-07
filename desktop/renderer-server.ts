@@ -1,6 +1,6 @@
 // den-kit's built page on the app's local server: only for 127.0.0.1 on the app's
 // port, cross-origin isolated (COOP, COEP), with frames only from the works'
-// sandbox origins, and the compile worker's script with its own policy.
+// sandbox origins, and the compile and canvas workers' scripts with their own policies.
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { resolve, sep, extname } from 'node:path';
@@ -10,6 +10,11 @@ import {
   isCompileWorkerScript,
   WORKER_SCRIPTS,
 } from '../src/sound/compile/worker-policy.ts';
+import {
+  canvasWorkerPolicy,
+  CANVAS_WORKER_SCRIPTS,
+  isCanvasWorkerScript,
+} from '../src/screen/canvas-policy.ts';
 
 /** Normal profiles keep a fixed origin; isolated checks can coexist with an open user app. */
 export function appPort(env: NodeJS.ProcessEnv = process.env): number {
@@ -75,10 +80,12 @@ export function rendererServer(root: string) {
         'cross-origin-opener-policy': 'same-origin',
         'cross-origin-embedder-policy': 'require-corp',
         // Frames come only from the works' sandbox origins (desktop/sandbox.ts); the
-        // compile worker's script has its own policy (src/sound/compile/worker-policy.ts).
+        // workers that run code in a work have their own policies.
         'content-security-policy': isCompileWorkerScript(name)
           ? compileWorkerPolicy(APP_ORIGIN, WORKER_SCRIPTS.build)
-          : `frame-src http://*.localhost:${APP_PORT}`,
+          : isCanvasWorkerScript(name)
+            ? canvasWorkerPolicy(APP_ORIGIN, CANVAS_WORKER_SCRIPTS.build)
+            : `frame-src http://*.localhost:${APP_PORT}`,
         'x-content-type-options': 'nosniff',
         'cache-control': 'no-cache',
       });
