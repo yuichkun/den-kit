@@ -340,6 +340,57 @@ describe('patch editor', () => {
     await inside.close();
   });
 
+  it('modules selected with a box keep their knobs and clicks, also when a later selection is made', async () => {
+    const { page } = await fresh();
+    const node = (id: string) => page.locator(`.vue-flow__node[data-id="${id}"]`);
+    const env = (await node('fenv1').boundingBox())!,
+      depth = (await node('fdepth1').boundingBox())!;
+    // A box from the empty canvas above Filter Env over it and Filter Depth.
+    await dragBetween(
+      page,
+      { x: env.x - 10, y: env.y - 20 },
+      { x: depth.x + depth.width / 2, y: env.y + env.height / 2 },
+    );
+    assert.deepEqual((await kit(page, k => k.selection.value)).sort(), ['fdepth1', 'fenv1']);
+    const pos = () => kit(page, k => [k.doc.value.nodes.fenv1.pos, k.doc.value.nodes.fdepth1.pos]);
+    const at = await pos();
+    const turn = async () => {
+      const knob = (await node('fenv1').locator('.grid-knob.big svg').first().boundingBox())!;
+      await dragBetween(
+        page,
+        { x: knob.x + knob.width / 2, y: knob.y + knob.height / 2 },
+        { x: knob.x + knob.width / 2, y: knob.y - 40 },
+      );
+    };
+    const attack0 = await kit(page, k => k.doc.value.nodes.fenv1.values.attack);
+    await turn();
+    assert.ok((await kit(page, k => k.doc.value.nodes.fenv1.values.attack)) > attack0);
+    assert.deepEqual(await pos(), at);
+    // ⌘-click takes one module out of the selection.
+    await node('fdepth1')
+      .locator('header')
+      .click({ modifiers: ['ControlOrMeta'] });
+    assert.deepEqual(await kit(page, k => k.selection.value), ['fenv1']);
+    // After a click on empty canvas, ⌘A selects every module, and their knobs still turn.
+    await page.mouse.click(env.x - 10, env.y - 20);
+    await page.keyboard.press('ControlOrMeta+KeyA');
+    const attack1 = await kit(page, k => k.doc.value.nodes.fenv1.values.attack);
+    await turn();
+    assert.ok((await kit(page, k => k.doc.value.nodes.fenv1.values.attack)) > attack1);
+    assert.deepEqual(await pos(), at);
+    // Dragging one of the selected modules by its title still moves them all.
+    const title = (await node('fenv1').locator('header').boundingBox())!;
+    await dragBetween(
+      page,
+      { x: title.x + 20, y: title.y + 8 },
+      { x: title.x + 20, y: title.y + 8 + 48 },
+    );
+    const [envAt, depthAt] = await pos();
+    assert.ok(envAt.y > at[0].y);
+    assert.equal(depthAt.y - at[1].y, envAt.y - at[0].y);
+    await page.close();
+  });
+
   it('turning a face knob changes the AudioParam value without recompiling, as one undo step', async () => {
     const { page } = await fresh();
     const started = await kit(page, k => k.compiler.stats.started);
