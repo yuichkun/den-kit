@@ -1,7 +1,7 @@
 // When the audio engine replaces its AudioContext: every node made counts (a disposed node's processor keeps
 // running until its context closes), a quiet moment is taken when there is one, the sound plays on in the old
-// context until the swap, with its volume and health mute, and a node that cannot be made is tried once more in a
-// new context while its load is still the newest.
+// context until the swap, with its volume, health mute and input, and a node that cannot be made is tried once
+// more in a new context while its load is still the newest.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createNode } from '@unworklet/core';
 import { AudioEngine, type EngineOptions, type LoadInfo } from '../../../src/sound/audio-engine.ts';
@@ -51,7 +51,13 @@ class FakeContext {
   async close() {
     this.state = 'closed';
   }
+  createBuffer() {
+    return { getChannelData: () => new Float32Array(48000) };
+  }
 }
+
+/** Every connection made, from node to node. */
+const wires: Array<[unknown, unknown]> = [];
 
 class FakeNode {
   gain: FakeParam;
@@ -61,9 +67,17 @@ class FakeNode {
     this.gain = new FakeParam(options.gain ?? 1);
   }
   connect<T>(target: T): T {
+    wires.push([this, target]);
     return target;
   }
   disconnect() {}
+}
+
+/** A test input's source: an oscillator or a buffer played. */
+class FakeSource extends FakeNode {
+  onended: (() => void) | null = null;
+  start() {}
+  stop() {}
 }
 
 class FakeAnalyser extends FakeNode {
@@ -85,11 +99,14 @@ const made: Array<{
 beforeEach(() => {
   FakeContext.made = [];
   made.length = 0;
+  wires.length = 0;
   roomFor = Infinity;
   vi.stubGlobal('AudioContext', FakeContext);
   vi.stubGlobal('GainNode', FakeNode);
   vi.stubGlobal('AnalyserNode', FakeAnalyser);
   vi.stubGlobal('WaveShaperNode', FakeNode);
+  vi.stubGlobal('OscillatorNode', FakeSource);
+  vi.stubGlobal('AudioBufferSourceNode', FakeSource);
   vi.mocked(createNode).mockImplementation((async (ctx: FakeContext) => {
     if (ctx.nodes >= roomFor)
       throw new Error(
@@ -300,5 +317,25 @@ describe('replacing the audio context', () => {
     await dropped;
     expect(engine.currentHash).toBe(null);
     expect(engine.stats.rotations).toBe(0);
+  });
+
+  it("feeds an effect's input where it plays on, in the old context", async () => {
+    const engine = await running({ rotateAfterNodes: 2 });
+    const effect = (): LoadInfo => ({ ...info(), audioIn: true });
+    const bus = () => (engine as unknown as { inputBus: FakeNode }).inputBus;
+    engine.setTestSignal('off');
+    engine.noteOn(48);
+    for (const hash of ['a', 'b']) await engine.load(artifact(hash), effect());
+    const old = bus();
+    roomFor = 0;
+    await expect(engine.load(artifact('c'), effect())).rejects.toThrow(/Out of memory/);
+    expect(bus()).not.toBe(old);
+    wires.length = 0;
+    engine.setTestSignal('noise');
+    expect(wires.some(([, to]) => to === old)).toBe(true);
+    expect(wires.some(([, to]) => to === bus())).toBe(false);
+    expect(old.gain.value).toBe(1);
+    engine.setTestSignal('off');
+    await engine.dispose();
   });
 });

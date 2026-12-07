@@ -7,8 +7,8 @@
 // has a time limit.
 // The context is replaced now and then (shouldRotate): it cannot unload a module, and a
 // disposed node's processor keeps running, and keeps its memory, until its context closes.
-// The sound plays on in the old context, with its volume and health mute, until the next
-// swap crossfades into the new one.
+// The sound plays on in the old context, with its volume, health mute and input, until the
+// next swap crossfades into the new one.
 import { createNode, type CompiledProcessor, type UnworkletNode } from '@unworklet/core';
 import { makeWorkletNamespaceFromMeta } from '@unworklet/core/worklet';
 import type { Artifact } from './compile/protocol.ts';
@@ -40,6 +40,8 @@ interface Live {
   ctx: AudioContext;
   /** Its context's master gain: the volume and the health mute. */
   master: GainNode;
+  /** Its context's input bus: what an effect hears goes in there. */
+  input: GainNode;
   /** The key of what was sent to each asset slot. */
   sent: Map<string, string>;
 }
@@ -316,10 +318,11 @@ export class AudioEngine {
         this.rotating = null;
       });
     if (this.rotating) await this.rotating;
-    if (serial !== this.loadSerial || !this.ctx || !this.master) return; // a newer load won, or the engine was let go of
+    if (serial !== this.loadSerial || !this.ctx || !this.master || !this.inputBus) return; // a newer load won, or the engine was let go of
     const hosted = !!this.options.host;
     const ctx = this.ctx;
     const master = this.master;
+    const input = this.inputBus;
     let urls = this.urls.get(artifact.hash);
     if (!urls) {
       urls = {
@@ -376,7 +379,7 @@ export class AudioEngine {
     this.settling(this.sendAssets(node, sent));
     node.outputs.main!.connect(gain);
     gain.connect(this.rawAnalyser!);
-    if (info.audioIn && node.inputs.main) this.inputBus!.connect(node.inputs.main);
+    if (info.audioIn && node.inputs.main) input.connect(node.inputs.main);
     node.onError(event => {
       if (event.code !== 'sab-unavailable')
         this.events.error?.('message' in event ? String(event.message) : JSON.stringify(event));
@@ -388,7 +391,7 @@ export class AudioEngine {
         if (this.current?.node === node || this.incoming === node) this.onHealth();
       });
     this.attachProbes(node, info.probes);
-    const live: Live = { node, gain, artifact, info, ctx, master, sent };
+    const live: Live = { node, gain, artifact, info, ctx, master, input, sent };
     // Wall time is not audio time: a newly resumed device may take longer to start rendering, and a host may hold
     // its audio still for any length of time.
     const rendered = ctx.currentTime + 256 / ctx.sampleRate;
@@ -462,7 +465,7 @@ export class AudioEngine {
       /* ok */
     }
     try {
-      if (live.node.inputs.main) this.inputBus?.disconnect(live.node.inputs.main);
+      if (live.node.inputs.main) live.input.disconnect(live.node.inputs.main);
     } catch {
       /* ok */
     }
@@ -768,7 +771,7 @@ export class AudioEngine {
         : await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
           });
-      if (serial !== this.liveInputSerial || this.ctx !== ctx) {
+      if (serial !== this.liveInputSerial || this.sounding().ctx !== ctx) {
         for (const t of stream.getTracks()) t.stop();
         return;
       }
@@ -784,9 +787,14 @@ export class AudioEngine {
     }
   }
 
+  /** Where the sound plays, and what it hears goes in: a replaced context's while its sound plays on (rotate). */
+  private sounding(): { ctx: AudioContext | null; bus: GainNode | null } {
+    const live = this.current;
+    return live ? { ctx: live.ctx, bus: live.input } : { ctx: this.ctx, bus: this.inputBus };
+  }
+
   private applyTestSignal() {
-    const ctx = this.ctx,
-      bus = this.inputBus;
+    const { ctx, bus } = this.sounding();
     // The audio input stays open from one patch to the next: opening it again leaves a gap in what an effect hears.
     // One whose tracks have all ended is opened again.
     if (
