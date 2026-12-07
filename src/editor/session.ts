@@ -498,7 +498,7 @@ export class KitSession {
     const entry = this.myParts.value.parts[id];
     if (!entry) return { ok: false, message: `There is no “${id}” in My parts.` };
     const last = latest(entry);
-    const here = placedUnchanged(this.doc.value, entry);
+    const here = placedUnchanged(this.doc.value, entry, this.myParts.value);
     const intents: Intent[] = here
       ? [
           {

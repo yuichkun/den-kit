@@ -239,16 +239,28 @@ export function bundleHash(bundle: PartBundle): string {
   return hashString(canonicalJson(shape));
 }
 
-/** The part of `doc` that is `entry`'s newest version, unchanged: placing `entry` again adds a use of it. */
-export function placedUnchanged(doc: PatchDocument, entry: MyPart): PartDef | undefined {
+/**
+ * The part of `doc` that is `entry`'s newest version, unchanged: placing `entry` again adds a use of it. The part
+ * may name `entry` by an id it was brought in under, and its version by that copy's number (sourceEntry).
+ */
+export function placedUnchanged(
+  doc: PatchDocument,
+  entry: MyPart,
+  library: Library,
+): PartDef | undefined {
   const last = latest(entry);
   const hash = bundleHash(last.bundle);
-  return Object.values(doc.parts).find(
-    p =>
-      p.from?.id === entry.id &&
-      p.from.version === last.version &&
-      bundleHash(extractBundle(doc, p.id)) === hash,
-  );
+  const ids = new Set([
+    entry.id,
+    ...(entry.origin ? [entry.origin] : []),
+    ...(entry.aliases ?? []),
+  ]);
+  return Object.values(doc.parts).find(p => {
+    if (!p.from || !ids.has(p.from.id) || bundleHash(extractBundle(doc, p.id)) !== hash)
+      return false;
+    const source = sourceEntry(library, p.from, hash);
+    return source?.entry.id === entry.id && source.version === last.version;
+  });
 }
 
 export interface SaveResult {

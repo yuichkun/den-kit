@@ -19,6 +19,7 @@ import {
   mergeLibrary,
   libraryAssets,
   parseLibrary,
+  placedUnchanged,
   removeFromLibrary,
   saveToLibrary,
   sourceEntry,
@@ -794,6 +795,8 @@ describe('My parts files', () => {
       entry: { id: 'tone' },
       version: 2,
     });
+    // Placing Alice's tone again in that work adds a use of the part it has.
+    expect(placedUnchanged(placed, tone, back.library)?.id).toBe('tone');
     // A file that brings no new version still names his copy for Alice's tone.
     const alias = mergeLibrary(alice, atBob.library);
     expect(alias.updated).toEqual([]);

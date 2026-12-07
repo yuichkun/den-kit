@@ -758,7 +758,7 @@ export function expandOps(
           /* the edit itself will say what is wrong */
         }
       }
-      const placed = placedUnchanged(here, entry);
+      const placed = placedUnchanged(here, entry, context.myParts!);
       if (placed) {
         intents.push({
           op: 'addNode',
