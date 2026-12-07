@@ -9,6 +9,9 @@ import { applyIntents } from '../../../src/work/ops.ts';
 import type { PodHost, PodRunResult, Portal } from '../../../src/host/workspace.ts';
 import { DEV_PORT, PodSession, type WorkspaceSession } from '../../../src/workspace/pod-session.ts';
 import { kitFiles } from '../../../src/screen/kit-files.ts';
+import type { AssetMeta } from '../../../src/work/ui.ts';
+
+const KICK = new Uint8Array([1, 2, 3]);
 
 const success = (output = ''): PodRunResult => ({ exitCode: 0, output, timedOut: false, ms: 1 });
 const pods: PodSession[] = [];
@@ -21,16 +24,20 @@ afterEach(() => {
 });
 
 /** A pod whose disk is a map: it lists the project's files (as git does, without .git) and removes files; other commands just succeed. */
-function harness(project: Record<string, string>) {
+function harness(project: Record<string, string>, asset?: AssetMeta) {
   const doc = applyIntents(
     starter('bass', catalog),
-    [{ op: 'setProjectFiles', files: project }],
+    [
+      { op: 'setProjectFiles', files: project },
+      ...(asset ? [{ op: 'addAsset' as const, asset }] : []),
+    ],
     catalog,
   ).doc;
   const session = {
     catalog,
     doc: shallowRef(doc),
-    assets: { read: async () => null },
+    // The asset's contents are here; no other file's.
+    assets: { read: async (meta: AssetMeta) => (meta.id === asset?.id ? KICK : null) },
     soundAssets: () => [],
   } as unknown as WorkspaceSession;
   const files = new Map<string, string>();
@@ -144,5 +151,41 @@ describe('reading the project back', () => {
     expect(land).toHaveBeenCalledWith([
       { op: 'setProjectFiles', files: { 'src/main.ts': 'command\n' } },
     ]);
+  });
+
+  it('an asset a command took out while another work opened is back in the project once its work is', async () => {
+    const kick: AssetMeta = {
+      id: 'assets/kick.wav',
+      name: 'kick.wav',
+      mime: 'audio/wav',
+      bytes: KICK.length,
+      hash: `sha256-${'a'.repeat(64)}`,
+    };
+    const { pod, files, host, session } = harness({ 'src/main.ts': 'work\n' }, kick);
+    const ready = pod.ensure();
+    await vi.advanceTimersByTimeAsync(1000);
+    await ready;
+    const at = (path: string) => `${pod.projectDir}/${path}`;
+    expect(files.has(at(kick.id))).toBe(true);
+    const mine = session.doc.value;
+    // A command takes the asset out; another work opens (an import) while den-kit reads the project.
+    files.delete(at(kick.id));
+    const run = host.run.bind(host);
+    let open = true;
+    host.run = async (command, options) => {
+      if (open) {
+        open = false;
+        (session.doc as { value: typeof mine }).value = { ...mine, id: 'another-work' };
+      }
+      return run(command, options);
+    };
+    const land = vi.fn(() => ({ ok: true as const }));
+    await pod.keepChanges(land);
+    expect(land).not.toHaveBeenCalled();
+    expect(files.has(at(kick.id))).toBe(false);
+    // Undo: its work comes back, and den-kit writes the asset into the project again.
+    (session.doc as { value: typeof mine }).value = mine;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(files.has(at(kick.id))).toBe(true);
   });
 });

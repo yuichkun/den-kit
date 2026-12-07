@@ -565,14 +565,16 @@ export class PodSession {
         }
       }
       if (Object.keys(files).some(shown)) this.reloads.value++;
-      if (!intents.length) return { changes, skipped };
       if (this.session.doc.value.id !== doc.id) {
         // Another work opened while the project was read: what was read stays unread, so that its work, once
         // back, is not written over what the command changed, and the next read back brings that in.
         this.known = knownBefore;
         this.unread = true;
-        return { changes: {}, skipped, refused: OTHER_WORK };
+        return intents.length
+          ? { changes: {}, skipped, refused: OTHER_WORK }
+          : { changes, skipped };
       }
+      if (!intents.length) return { changes, skipped };
       const landed = land(intents);
       if (!landed.ok) {
         await this.putBack([...assets.keys()]);
@@ -981,8 +983,12 @@ export class PodSession {
    * is left to the next sync.
    */
   private async putBack(paths: readonly string[]) {
-    // Another work's assets never go onto this work's disk.
-    if (!paths.length || this.otherWork()) return;
+    // Another work's assets never go onto this work's disk: this work's sync writes them once it is back.
+    if (this.otherWork()) {
+      for (const path of paths) this.knownAssets.delete(path);
+      return;
+    }
+    if (!paths.length) return;
     const host = this.host!;
     const assets = assetsOf(this.session.doc.value.files);
     const written: string[] = [],
