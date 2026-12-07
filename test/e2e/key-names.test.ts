@@ -65,6 +65,29 @@ describe('key names', () => {
     });
   }
 
+  it('on Windows, the toolbar keeps to one line in a 1366×768 window at 150%', async () => {
+    const { page, errors } = await openKit(h, {
+      initScript: onSystem('Windows'),
+      viewport: { width: Math.round(1366 / 1.5), height: Math.round(768 / 1.5) },
+    });
+    await waitCompiled(page);
+    // The AI panel folds away in this window, and its button names Ctrl+J on the toolbar.
+    const bar = await page.evaluate(() => {
+      const middle = (q: string) => {
+        const r = document.querySelector(q)!.getBoundingClientRect();
+        return (r.top + r.bottom) / 2;
+      };
+      return {
+        ai: document.querySelector('[data-testid=ai-open]')!.textContent,
+        apart: Math.abs(middle('[data-testid=patch-name]') - middle('[data-testid=ai-open]')),
+      };
+    });
+    assert.match(bar.ai ?? '', /Ctrl\+J/);
+    assert.ok(bar.apart < 2, `the AI button is ${bar.apart}px from the name's line`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it("on a Mac, the screens name a Mac's keys", async () => {
     const { page, errors } = await openKit(h, { initScript: onSystem('macOS') });
     await waitCompiled(page);
