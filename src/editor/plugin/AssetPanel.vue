@@ -15,6 +15,7 @@ import {
 } from '../../work/ui.ts';
 import { placePicture } from '../../screen/edit.ts';
 import { useSession } from '../context.ts';
+import { vLabelled } from '../labelled.ts';
 
 const session = useSession();
 const doc = computed(() => session.doc.value);
@@ -159,7 +160,7 @@ function remove(a: AssetMeta) {
       Drop pictures (PNG, JPEG, WebP, SVG) or fonts here or on the plugin.
     </div>
     <div v-if="asset" class="detail" data-testid="asset-detail">
-      <div class="row">
+      <div v-labelled class="row">
         <label>Name</label
         ><input
           type="text"
@@ -181,7 +182,7 @@ function remove(a: AssetMeta) {
       <div class="muted small">
         {{ asset.mime }} · {{ size(asset) }}{{ asset.url ? ' · ships with den-kit' : '' }}
       </div>
-      <div class="row">
+      <div v-labelled class="row">
         <label>Source</label
         ><input
           type="text"
@@ -190,7 +191,7 @@ function remove(a: AssetMeta) {
           @change="source('title', ($event.target as HTMLInputElement).value)"
         />
       </div>
-      <div class="row">
+      <div v-labelled class="row">
         <label>Author</label
         ><input
           type="text"
@@ -198,7 +199,7 @@ function remove(a: AssetMeta) {
           @change="source('author', ($event.target as HTMLInputElement).value)"
         />
       </div>
-      <div class="row">
+      <div v-labelled class="row">
         <label>Link</label
         ><input
           type="text"
@@ -207,7 +208,7 @@ function remove(a: AssetMeta) {
           @change="source('url', ($event.target as HTMLInputElement).value)"
         />
       </div>
-      <div class="row">
+      <div v-labelled class="row">
         <label>Licence</label
         ><input
           type="text"
