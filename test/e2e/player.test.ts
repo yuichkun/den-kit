@@ -1,7 +1,8 @@
 // The playable build without den-kit: the work file den-kit exports carries it; one
 // static server serves it, another one on a second origin serves the built code
 // parts (built with a picture of the work that a part imports). The player plays
-// when clicked, the computer keys play notes, a code part shows from its own
+// when clicked, the computer keys play notes in the octave den-kit plays them in
+// and ⌘. stops all sound as it does in den-kit, a code part shows from its own
 // origin, the work's own font and a control's pictures are loaded, and moving a
 // control changes only the player's own state. The record and the build are of
 // the work as it was when the export started: the build's document is the
@@ -564,6 +565,27 @@ describe('the player page', () => {
       'This build cannot be played: the server did not send processor.wasm. Put the whole build folder on the server, then reload this page.',
     );
     assert.equal(await player.locator('[data-testid=player-start]').count(), 0);
+    await player.close();
+  });
+
+  it('plays the computer keys in the octave den-kit plays them in, and stops all sound on ⌘. as den-kit does', async () => {
+    const player = await playing();
+    const held = () => player.evaluate(() => (window as any).__player.engine.heldNotes);
+    // A is C3, as in den-kit; Z and X move an octave.
+    await player.keyboard.down('a');
+    assert.deepEqual(await held(), [48]);
+    await player.keyboard.up('a');
+    await player.keyboard.press('z');
+    await player.keyboard.down('a');
+    assert.deepEqual(await held(), [36]);
+    await player.keyboard.up('a');
+    await player.keyboard.press('x');
+    // A held note stops on ⌘. (Ctrl+. here).
+    await player.keyboard.down('s');
+    assert.deepEqual(await held(), [50]);
+    await player.keyboard.press('ControlOrMeta+Period');
+    assert.deepEqual(await held(), []);
+    await player.keyboard.up('s');
     await player.close();
   });
 });

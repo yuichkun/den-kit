@@ -212,9 +212,13 @@ function note(n: number, on: boolean, velocity = 100) {
   held.value = engine.heldNotes;
 }
 
+// The keys play as in den-kit, and ⌘. stops what it stops there.
 const keys = computerKeys({
-  octaveStart: 60,
   onNote: (n, velocity) => note(n, velocity > 0, velocity),
+  onStopAll: () => {
+    engine.panic();
+    held.value = engine.heldNotes;
+  },
 });
 let midi: MIDIAccess | null = null;
 /** MIDI controllers play notes too; asked for when the person starts the sound, like den-kit's start overlay. */
