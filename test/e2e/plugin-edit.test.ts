@@ -165,7 +165,10 @@ describe('building the plugin screen by hand', () => {
     await frames(page);
     assert.equal(await current(), 'knob');
     const knobs = () =>
-      kit(page, k => Object.values<any>(k.doc.value.nodes).filter((n: any) => n.type === 'ui.knob').length);
+      kit(
+        page,
+        k => Object.values<any>(k.doc.value.nodes).filter((n: any) => n.type === 'ui.knob').length,
+      );
     const n0 = await knobs();
     await page.keyboard.press('Enter');
     await page.waitForSelector('[data-testid=insert-menu]', { state: 'detached' });

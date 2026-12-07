@@ -110,7 +110,11 @@ describe('patch editor', () => {
     for (const c of 'delay') {
       await page.keyboard.type(c);
       await frames(page);
-      assert.equal(await active(), await row(0).getAttribute('data-type'), `after "${c}" the top row is chosen`);
+      assert.equal(
+        await active(),
+        await row(0).getAttribute('data-type'),
+        `after "${c}" the top row is chosen`,
+      );
     }
     const second = (await row(1).boundingBox())!;
     await page.mouse.move(second.x + 10, second.y + second.height / 2);
@@ -120,12 +124,16 @@ describe('patch editor', () => {
     await frames(page);
     const top = await row(0).getAttribute('data-type');
     assert.equal(await active(), top);
-    const types = () => kit(page, k => Object.values<any>(k.doc.value.nodes).map((n: any) => n.type));
+    const types = () =>
+      kit(page, k => Object.values<any>(k.doc.value.nodes).map((n: any) => n.type));
     const before = await types();
     await page.keyboard.press('Enter');
     const after = await types();
     assert.equal(after.length, before.length + 1);
-    assert.equal(after.filter((t: string) => t === top).length, before.filter((t: string) => t === top).length + 1);
+    assert.equal(
+      after.filter((t: string) => t === top).length,
+      before.filter((t: string) => t === top).length + 1,
+    );
     assert.deepEqual(errors, []);
     await page.close();
   });
