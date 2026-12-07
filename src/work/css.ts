@@ -451,6 +451,11 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
       }
       // A name of the CSS's own keyframes, as an identifier or a string, unless it stands as a keyword.
       let name = !!animation && (n.t === 'ident' || n.t === 'str') && names.has(n.v);
+      // The word of `!important` is no name.
+      let before = i - 1;
+      while (nodes[before]?.t === 'ws') before--;
+      const marked = nodes[before];
+      if (marked?.t === 'delim' && marked.v === '!') name = false;
       if (animation === 'loose')
         name &&= n.t !== 'ident' || !ANIMATION_KEYWORDS.has(n.v.toLowerCase());
       // A var() fallback starts after the variable's name.
