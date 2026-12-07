@@ -240,6 +240,8 @@ export class KitSession {
   private historyListeners = new Set<HistoryListener>();
   /** By the step of a fresh start: the conversation undoing or redoing that step goes back to. */
   private conversationBack = new Map<string, string | null>();
+  /** By the step that laid the sketch under the plugin: the marks undoing it brings back (redoing rubs them out again). */
+  private marksBack = new Map<string, Mark[]>();
   private compileSerial = 0;
   private compileTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -354,6 +356,7 @@ export class KitSession {
     else {
       this.history.clear();
       this.conversationBack.clear();
+      this.marksBack.clear();
     }
     this.historyVersion.value++;
     this.doc.value = {
@@ -953,11 +956,13 @@ export class KitSession {
     });
   }
 
-  /** Apply intents as one transaction (work's commit()). Returns the resolved ops, or the error. */
+  /** Apply intents as one transaction (work's commit()). Returns the resolved ops and the step's id, or the error. */
   commit(
     intents: Intent[],
     options: CommitOptions = {},
-  ): { ok: true; ops: ResolvedOp[]; created: string[] } | { ok: false; error: OpError } {
+  ):
+    | { ok: true; ops: ResolvedOp[]; created: string[]; step?: string }
+    | { ok: false; error: OpError } {
     const r = commitWork(this.history, this.doc.value, intents, catalog, options);
     if (!r.ok) return r;
     if (!r.tx) return { ok: true, ops: [], created: r.created };
@@ -965,7 +970,7 @@ export class KitSession {
     this.doc.value = r.doc;
     this.afterChange(r.ops.some(isStructural), r.ops);
     for (const listener of this.listeners) listener(r.tx, r.doc);
-    return { ok: true, ops: r.ops, created: r.created };
+    return { ok: true, ops: r.ops, created: r.created, step: r.tx.id };
   }
 
   /** Undo the last step; what someone else changed after it stays (and is said in a toast). */
@@ -983,6 +988,7 @@ export class KitSession {
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
     this.replacedAgain(r.tx);
+    this.marksAgain(r.tx, true);
     if (r.kept.length)
       this.toast(
         'info',
@@ -998,6 +1004,7 @@ export class KitSession {
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
       this.replacedAgain(r.tx);
+      this.marksAgain(r.tx, false);
       for (const l of this.historyListeners) l('redo', r.tx);
     }
     return r?.tx ?? null;
@@ -1013,6 +1020,28 @@ export class KitSession {
     const back = this.conversationBack.get(tx.id) ?? null;
     this.conversationBack.set(tx.id, this.conversation.value);
     this.keepConversation(back);
+  }
+  /** Undoing (`back`) the step that laid the sketch under the plugin brings its marks back; redoing rubs them out again. */
+  private marksAgain(tx: Transaction, back: boolean) {
+    const marks = (tx.merged ?? [tx.id]).map(id => this.marksBack.get(id)).find(Boolean);
+    if (!marks) return;
+    const gone = new Set(marks.map(m => m.id));
+    const others = this.sketch.value.plugin.filter(m => !gone.has(m.id));
+    if (!back) {
+      this.sketch.value = { ...this.sketch.value, plugin: others };
+      return;
+    }
+    // A mark whose number one drawn since took gets the next number.
+    const returned: Mark[] = [];
+    for (const mark of marks) {
+      const there = [...others, ...returned];
+      returned.push(
+        there.some(m => m.n === mark.n)
+          ? { ...mark, n: there.reduce((max, m) => Math.max(max, m.n), 0) + 1 }
+          : mark,
+      );
+    }
+    this.sketch.value = { ...this.sketch.value, plugin: [...others, ...returned] };
   }
   onTransaction(listener: TransactionListener) {
     this.listeners.add(listener);
@@ -1400,8 +1429,18 @@ export class KitSession {
     else this.fontFaces.delete(asset.id);
   }
 
-  /** Add a dropped file as an asset of the patch (one undo step); null when it is refused. */
-  async addAssetFile(file: Blob & { name?: string }): Promise<AssetMeta | null> {
+  /**
+   * Add a dropped file as an asset of the patch, in one undo step with what `then` does with it (its intents, under
+   * its label; `committed` is told that step's id as it is taken); null when it is refused.
+   */
+  async addAssetFile(
+    file: Blob & { name?: string },
+    then?: {
+      label: string;
+      intents: (asset: AssetMeta) => Intent[];
+      committed?: (step: string) => void;
+    },
+  ): Promise<AssetMeta | null> {
     let meta: AssetMeta;
     try {
       meta = await this.assets.add(file, path => !!this.doc.value.files[path]);
@@ -1409,15 +1448,51 @@ export class KitSession {
       this.toast('warn', error instanceof Error ? error.message : String(error));
       return null;
     }
-    if (!assetsOf(this.doc.value.files)[meta.id]) {
-      const r = this.commit([{ op: 'addAsset', asset: meta }], { label: `Add ${meta.name}` });
+    const intents: Intent[] = [
+      ...(assetsOf(this.doc.value.files)[meta.id]
+        ? []
+        : [{ op: 'addAsset' as const, asset: meta }]),
+      ...(then?.intents(meta) ?? []),
+    ];
+    if (intents.length) {
+      const r = this.commit(intents, { label: then?.label ?? `Add ${meta.name}` });
       if (!r.ok) {
         this.toast('warn', r.error.message);
         return null;
       }
+      if (r.step) then?.committed?.(r.step);
     }
     await this.syncAssets();
     return assetsOf(this.doc.value.files)[meta.id] ?? meta;
+  }
+  /**
+   * Lay the sketch on the plugin under it as a picture to build on (one undo step with adding the picture's file),
+   * and rub out the marks it was drawn from that were not sent: undoing the step brings them back. False when it is
+   * refused.
+   */
+  async laySketchUnder(png: Blob): Promise<boolean> {
+    const drawn = this.unsentMarks('plugin');
+    let laid = false;
+    await this.addAssetFile(new File([png], 'sketch.png', { type: 'image/png' }), {
+      label: 'Sketch under the plugin',
+      intents: asset => [
+        { op: 'setUnderlay', underlay: { asset: asset.id, opacity: 0.6, visible: true } },
+      ],
+      // With the step itself, so that nothing else done meanwhile (a request's edit) takes the marks.
+      committed: step => {
+        laid = true;
+        const ids = new Set(drawn.map(m => m.id));
+        const rubbed = this.sketch.value.plugin.filter(
+          m => ids.has(m.id) && !this.sentMarks.value[m.id],
+        );
+        this.sketch.value = {
+          ...this.sketch.value,
+          plugin: this.sketch.value.plugin.filter(m => !rubbed.includes(m)),
+        };
+        this.marksBack.set(step, rubbed);
+      },
+    });
+    return laid;
   }
 
   /**
