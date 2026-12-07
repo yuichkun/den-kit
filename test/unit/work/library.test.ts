@@ -725,6 +725,27 @@ describe('My parts files', () => {
       version: 1,
     });
   });
+  it('a part that comes under a fresh id again keeps the id it came from before as an alias', () => {
+    const step = (value: number) =>
+      apply(toned(), { op: 'setValue', node: 'filter1', port: 'resonance', value }).doc;
+    const as = (id: string, value: number, origin?: string): Library => {
+      const entry = save(emptyLibrary(), step(value), 'tone').entry;
+      return { parts: { [id]: { ...entry, id, ...(origin ? { origin } : {}) } } };
+    };
+    // Here, x and tone are other parts; the file's x came from a tone under a fresh id elsewhere.
+    const here: Library = { parts: { ...as('x', 1).parts, ...as('tone', 2).parts } };
+    const file = as('x', 3, 'tone');
+    const merged = mergeLibrary(here, file);
+    expect(merged.added).toHaveLength(1);
+    const entry = merged.library.parts[merged.added[0]!]!;
+    expect(entry).toMatchObject({ origin: 'x', aliases: ['tone'] });
+    // A work placed from that tone still finds it.
+    const hash = bundleHash(file.parts.x!.versions[0]!.bundle);
+    expect(sourceEntry(merged.library, { id: 'tone', version: 1, hash }, hash)).toEqual({
+      entry,
+      version: 1,
+    });
+  });
   it('a version a file brought under another number is found by its contents', () => {
     // Two copies of the same My part went apart: v2 is B here and C there.
     const a = save(emptyLibrary(), toned(), 'tone', 1);

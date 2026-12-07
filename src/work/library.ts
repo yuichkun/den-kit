@@ -789,7 +789,7 @@ function aliasesOf(raw: unknown, id: string): { aliases?: string[] } {
  * (its origin, or an alias), or both came from the same id. Its other versions go after the ones
  * here (the same content is not added twice), and its id, when it is another, becomes an alias of
  * the one here. Any other entry is a new part; one whose id is another part's here gets a fresh id
- * and keeps the file's as its origin.
+ * and keeps the file's as its origin (and the origin the file gave it as an alias).
  */
 export function mergeLibrary(
   library: Library,
@@ -813,7 +813,17 @@ export function mergeLibrary(
     if (!here) {
       if (Object.keys(parts).length >= MAX_LIBRARY_PARTS) break;
       const id = taken ? entryIdFor({ parts }, entry.name) : entry.id;
-      parts[id] = { ...clone(entry), id, ...(taken ? { origin: entry.id } : {}) };
+      // Under a fresh id it keeps the file's id as its origin, and the origin the file gave it as an alias.
+      const remapped = taken
+        ? {
+            origin: entry.id,
+            ...aliasesOf(
+              [...(entry.aliases ?? []), entry.origin].filter(a => a !== entry.id),
+              id,
+            ),
+          }
+        : {};
+      parts[id] = { ...clone(entry), id, ...remapped };
       added.push(id);
       continue;
     }
