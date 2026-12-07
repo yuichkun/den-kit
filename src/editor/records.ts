@@ -15,6 +15,8 @@ export interface HostRecords extends StorageLike {
   flush(): Promise<void>;
   /** Read a key again (another window changed it); a change made here that is still on its way, or made during the read, stays. */
   refresh(key: string): Promise<void>;
+  /** Settles once the changes to a key so far have reached the host's storage: true when its last change is kept. */
+  kept(key: string): Promise<boolean>;
   /** Whether a record the host keeps could not be read, so it is left as it was. */
   unread(): boolean;
 }
@@ -96,6 +98,11 @@ export async function hostRecords(
       while (pending.size) await drain();
       await writing;
       if (unkept.size) throw new Error(`Not saved: ${[...unkept].join(', ')}.`);
+    },
+    async kept(key) {
+      while (pending.has(key)) await drain();
+      await writing;
+      return !unkept.has(key);
     },
     async refresh(key) {
       if (pending.has(key) || inFlight === key) return;

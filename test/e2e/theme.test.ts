@@ -3,6 +3,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import { THEMES } from '../../src/editor/theme.ts';
 import { openKit, reloadKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -65,4 +66,58 @@ describe("den-kit's theme", () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
+
+  it('keeps the text of a button with its own fill readable under the mouse, in every theme', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.keyboard.press('Control+Shift+KeyF');
+    await page.waitForSelector('[data-testid=leave-focus]');
+    // The toolbar's "Update ready" shows only in the desktop app when an update is staged; its rule is global.
+    await page.evaluate(() => {
+      const b = document.createElement('button');
+      b.className = 'update-ready';
+      b.textContent = 'Update ready';
+      b.style.cssText = 'position:fixed;left:10px;top:10px;z-index:99';
+      document.body.append(b);
+    });
+    for (const t of THEMES) {
+      await page.evaluate(id => (document.documentElement.dataset.theme = id), t.id);
+      for (const sel of ['[data-testid=leave-focus]', '.update-ready']) {
+        await page.hover(sel);
+        const [text, fill, hint] = await page.locator(sel).evaluate(e => {
+          const c = getComputedStyle(e);
+          const k = e.querySelector('.kbd-hint');
+          return [c.color, c.backgroundColor, k ? getComputedStyle(k).color : c.color];
+        });
+        // An opaque fill, so the text does not depend on what is under the button (the work, in full screen).
+        assert.equal(
+          rgba(fill)[3],
+          1,
+          `${t.id} ${sel}: the fill under the mouse is opaque (${fill})`,
+        );
+        const ratio = contrast(rgba(text), rgba(fill));
+        assert.ok(ratio >= 4.5, `${t.id} ${sel}: ${text} on ${fill} is ${ratio.toFixed(2)}:1`);
+        const key = contrast(rgba(hint), rgba(fill));
+        assert.ok(key >= 4.5, `${t.id} ${sel}: the key's hint is ${key.toFixed(2)}:1`);
+      }
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 });
+
+/** A computed color, `rgb()`, `rgba()` or `color(srgb …)`, as 0–1 channels and alpha. */
+function rgba(css: string): [number, number, number, number] {
+  const n = css.match(/[\d.]+/g)!.map(Number);
+  const srgb = css.startsWith('color(');
+  const [r, g, b] = n.slice(0, 3).map(v => (srgb ? v : v / 255)) as [number, number, number];
+  return [r, g, b, n[3] ?? 1];
+}
+function contrast(a: number[], b: number[]) {
+  const lum = ([r, g, b]: number[]) => {
+    const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * lin(r!) + 0.7152 * lin(g!) + 0.0722 * lin(b!);
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+}

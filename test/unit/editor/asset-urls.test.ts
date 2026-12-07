@@ -1,12 +1,12 @@
 // The URLs the editor shows the work's pictures and fonts with: a path that holds
 // other contents (the file removed and added again, that undone) shows those
-// contents, and a font at that path is registered again under the path's family.
+// contents, and a font at that path is registered again under the path's families.
 // A file den-kit ships comes only from den-kit's own origin.
 import { resolveObjectURL } from 'node:buffer';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { KitSession } from '../../../src/editor/session.ts';
 import { AssetStore } from '../../../src/work/asset-store.ts';
-import { assetFontFamily } from '../../../src/work/ui.ts';
+import { assetFontFamilies } from '../../../src/work/ui.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -71,7 +71,7 @@ describe("the URLs of the work's pictures and fonts", () => {
     expect(text(await shown(k, 'assets/logo.svg'))).toContain('red');
   });
 
-  it("a font at a path that holds other contents is registered again, once, under the path's family", async () => {
+  it("a font at a path that holds other contents is registered again, once, under the path's families", async () => {
     const k = session();
     const fonts = new Set<object>();
     vi.stubGlobal('document', { fonts });
@@ -93,9 +93,9 @@ describe("the URLs of the work's pictures and fonts", () => {
     expect(k.commit([{ op: 'removeAsset', id: 'assets/title.woff' }]).ok).toBe(true);
     await k.addAssetFile(font(2));
     const url = k.assetUrls.value['assets/title.woff'];
-    expect([...fonts]).toEqual([
-      { family: assetFontFamily('assets/title.woff'), source: `url("${url}")` },
-    ]);
+    expect([...fonts]).toEqual(
+      assetFontFamilies('assets/title.woff').map(family => ({ family, source: `url("${url}")` })),
+    );
     expect(await shown(k, 'assets/title.woff')).toEqual(
       new Uint8Array([0x77, 0x4f, 0x46, 0x46, 2]),
     );

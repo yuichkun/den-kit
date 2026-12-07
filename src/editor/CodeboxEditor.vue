@@ -3,12 +3,14 @@
 // the type check and the compiler find. What is typed stays a draft until Apply
 // (code-draft.ts).
 import { computed, ref, watch } from 'vue';
+import { indent } from './indent.ts';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import type { PortSpec } from '../work/schema.ts';
 import { useCodeDraft } from './code-draft.ts';
 import { useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
 import CodeNotice from './CodeNotice.vue';
+import { composing } from './keys.ts';
 
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
@@ -43,7 +45,16 @@ const draft = useCodeDraft<Draft>({
   key: d => JSON.stringify(d),
   close: () => emit('close'),
 });
-const issues = computed(() => session.issues.value.filter(i => i.node === props.id));
+// A problem inside a part names the use on the main patch and the codebox at the end of its path;
+// a part used more than once has the same problem in each use, and it is listed once.
+const issues = computed(() => {
+  const seen = new Set<string>();
+  return session.issues.value.filter(i => {
+    if ((i.path?.at(-1) ?? i.node) !== props.id) return false;
+    const key = JSON.stringify([i.severity, i.code, i.line, i.column, i.message]);
+    return !seen.has(key) && !!seen.add(key);
+  });
+});
 const source = ref<InstanceType<typeof CodeArea> | null>(null);
 const dirty = computed(
   () =>
@@ -143,12 +154,10 @@ const notice = computed(() => {
   return null;
 });
 function tab(e: KeyboardEvent) {
+  if (composing(e)) return;
   if (e.key === 'Tab') {
     e.preventDefault();
-    const t = e.target as HTMLTextAreaElement;
-    const s = t.selectionStart;
-    code.value = code.value.slice(0, s) + '  ' + code.value.slice(t.selectionEnd);
-    requestAnimationFrame(() => t.setSelectionRange(s + 2, s + 2));
+    indent(e.target as HTMLTextAreaElement);
   }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') apply();
 }
@@ -248,7 +257,7 @@ h4 {
   margin: 8px 0 4px;
   color: var(--text-muted);
   font-size: 11px;
-  text-transform: uppercase;
+  text-transform: var(--case-control);
 }
 .port {
   display: flex;

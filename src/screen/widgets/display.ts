@@ -172,8 +172,10 @@ export class DkScope extends DkElement {
       g.fillStyle = lamp;
       g.fillRect(0, 0, w, h);
     }
-    // The scale fits the face both ways: a wide face gets the full arc, a narrow one a smaller radius (labels stay inside).
-    const fontPx = Math.round(h * 0.085),
+    // The scale fits the face both ways: a wide face gets the full arc, a narrow one a smaller radius (labels stay inside)
+    // and smaller labels, so the radius stays above 0; labels too small to read (under 6 px) are left out.
+    const fontPx = Math.min(Math.round(h * 0.085), Math.floor(w / 6)),
+      figures = fontPx >= 6 * devicePixelRatio,
       a0 = -48,
       a1 = 48;
     const r = Math.min(h * 0.98, (w / 2 - fontPx * 1.4) / (0.97 * Math.sin((a1 * Math.PI) / 180))),
@@ -208,7 +210,7 @@ export class DkScope extends DkElement {
       g.lineTo(x1, y1);
       g.stroke();
       g.fillStyle = mark >= 0 ? red : ink;
-      g.fillText(mark > 0 ? `+${mark}` : String(Math.abs(mark)), tx, ty);
+      if (figures) g.fillText(mark > 0 ? `+${mark}` : String(Math.abs(mark)), tx, ty);
     }
     g.fillStyle = ink;
     g.font = `${Math.round(h * 0.13)}px ${font}`;

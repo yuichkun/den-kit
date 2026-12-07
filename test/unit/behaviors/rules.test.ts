@@ -11,6 +11,7 @@ import {
   Switch,
   XYPad,
   keyAt,
+  notchesOf,
   scopePoints,
   type BehaviorEvent,
 } from '../../../src/behaviors/index.ts';
@@ -87,6 +88,77 @@ describe('rule 3: a wheel notch is 1% of the range, 0.1% with Shift', () => {
     const slider = new Slider(range, { orientation: 'vertical', length: 300 }, 50);
     slider.wheel({ up: false });
     near(slider.value, 49);
+  });
+  // Wheel events as Chromium builds them (components/input/web_input_event_builders_mac.mm,
+  // ui/events/blink/web_input_event_builders_win.cc, third_party/blink/.../wheel_event.cc):
+  // deltaY = -delta / ratio and wheelDeltaY = trunc(ticks * 120 / ratio), where a macOS mouse
+  // notch is delta = 40 × NSEvent.deltaY (0.1 a slow notch, more when accelerated) and
+  // ticks = ±1 without acceleration; a macOS trackpad is delta = its points and
+  // ticks = points / 40; a Windows notch is delta = 100 px and ticks = 1; Chromium's own
+  // events (ui/events/blink/web_input_event.cc: a Linux notch, touchpads) have
+  // ticks = delta / 120.
+  const chromium = (delta: number, ticks: number, ratio: number) => ({
+    deltaX: 0,
+    deltaY: -delta / ratio,
+    deltaMode: 0,
+    wheelDeltaX: 0,
+    wheelDeltaY: Math.trunc((ticks * 120) / ratio),
+  });
+  const turn = (b: Knob | Slider, e: Parameters<typeof notchesOf>[0], ratio = 1, shift = false) => {
+    const n = notchesOf(e, ratio).y;
+    b.wheel({ up: n < 0, shift, notches: Math.abs(n) });
+  };
+  it('a mouse notch is 1% on every platform: macOS (slow and accelerated, Retina or not), Windows, Linux', () => {
+    const knob = new Knob(range, 50);
+    turn(knob, chromium(-0.1 * 40, -1, 2), 2); // macOS, slow notch down, Retina
+    near(knob.value, 49);
+    turn(knob, chromium(0.1 * 40, 1, 1), 1); // macOS, slow notch up
+    near(knob.value, 50);
+    turn(knob, chromium(1.6 * 40, 1, 2), 2); // macOS, accelerated: still one notch
+    near(knob.value, 51);
+    turn(knob, chromium(100, 1, 1), 1); // Windows
+    near(knob.value, 52);
+    turn(knob, chromium(100 * 1.5, 1, 1.5), 1.5); // Windows at 150%
+    near(knob.value, 53);
+    turn(knob, chromium(120, 1, 1), 1); // Linux
+    near(knob.value, 54);
+    turn(knob, chromium(-120, -1, 1), 1, true); // with Shift
+    near(knob.value, 53.9);
+  });
+  it('a trackpad moves by as much as it scrolls, however it splits the scrolling into events', () => {
+    // macOS: 40 points a notch, in whole points. Touchpads that come through Chromium's own
+    // events (Linux, Windows precision touchpads): 120 px a notch, in any fraction.
+    const ways: Array<[perNotch: number, sizes: number[]]> = [
+      [40, [1, 2, 5]],
+      [120, [0.5, 1, 3]],
+    ];
+    for (const [perNotch, sizes] of ways)
+      for (const size of sizes)
+        for (const ratio of [1, 2]) {
+          const slider = new Slider(range, { orientation: 'vertical', length: 300 }, 50);
+          const count = perNotch / size;
+          for (let i = 0; i < count; i++)
+            turn(slider, chromium(size, size / perNotch, ratio), ratio);
+          near(slider.value, 51);
+          for (let i = 0; i < count; i++)
+            turn(slider, chromium(-size, -size / perNotch, ratio), ratio);
+          near(slider.value, 50);
+        }
+  });
+  it('an event without wheelDelta is read from deltaY: 100 px, 3 lines or a page a notch', () => {
+    const at = (deltaY: number, deltaMode = 0) => notchesOf({ deltaX: 0, deltaY, deltaMode }).y;
+    near(at(100), 1);
+    near(at(-4), -0.04);
+    near(at(3, 1), 1);
+    near(at(-1, 2), -1);
+    near(notchesOf({ deltaX: 0, deltaY: 0, deltaMode: 0, wheelDeltaY: 120 }).y, 0);
+    // An event made by script: Chromium copies deltaY into wheelDeltaY.
+    near(notchesOf({ deltaX: 0, deltaY: 3, deltaMode: 1, wheelDeltaY: 3 }).y, 1);
+  });
+  it('Shift turns a macOS mouse wheel sideways: the notch is along x', () => {
+    const e = { deltaX: -4, deltaY: 0, deltaMode: 0, wheelDeltaX: 120, wheelDeltaY: 0 };
+    near(notchesOf(e).x, -1);
+    near(notchesOf(e).y, 0);
   });
 });
 
@@ -356,6 +428,47 @@ describe('rule 10: every control sends begin, value and end; one drag is one ges
     slider.keyDown({ key: 'ArrowUp' });
     slider.wheel({ up: true });
     expect(r.kinds()).toEqual(['begin', 'value', 'end', 'begin', 'value', 'end']);
+  });
+  it('a notch or a key in the middle of a drag is part of the drag', () => {
+    const knob = new Knob(range, 50);
+    const r = record(knob);
+    knob.pointerDown({ x: 0, y: 100 });
+    knob.pointerMove({ x: 0, y: 90 });
+    knob.wheel({ up: true });
+    knob.keyDown({ key: 'ArrowUp' });
+    knob.pointerMove({ x: 0, y: 80 });
+    knob.pointerUp();
+    expect(r.kinds()).toEqual(['begin', 'value', 'value', 'value', 'value', 'end']);
+    const pad = new XYPad(
+      { x: { min: 0, max: 1 }, y: { min: 0, max: 1 } },
+      { width: 100, height: 100 },
+    );
+    const p = record(pad);
+    pad.pointerDown({ x: 10, y: 10 });
+    pad.keyDown({ key: 'ArrowRight' });
+    pad.pointerUp();
+    expect(p.kinds()).toEqual(['begin', 'value', 'value', 'end']);
+  });
+  it('a second press during a drag is not another gesture', () => {
+    const knob = new Knob(range, 50);
+    const r = record(knob);
+    knob.pointerDown({ x: 0, y: 100 });
+    knob.pointerDown({ x: 0, y: 50 });
+    knob.pointerMove({ x: 0, y: 90 });
+    knob.pointerUp();
+    knob.pointerUp();
+    knob.wheel({ up: true });
+    expect(r.kinds()).toEqual(['begin', 'value', 'end', 'begin', 'value', 'end']);
+    const pad = new XYPad(
+      { x: { min: 0, max: 1 }, y: { min: 0, max: 1 } },
+      { width: 100, height: 100 },
+    );
+    const p = record(pad);
+    pad.pointerDown({ x: 10, y: 10 });
+    pad.pointerDown({ x: 50, y: 50 });
+    pad.pointerUp();
+    pad.pointerUp();
+    expect(p.kinds()).toEqual(['begin', 'value', 'end']);
   });
   it('a value set elsewhere sends nothing', () => {
     const knob = new Knob(range, 50);
