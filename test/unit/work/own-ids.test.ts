@@ -45,8 +45,8 @@ function base(): PatchDocument {
 }
 
 const rect = { x: 0, y: 0, w: 10, h: 10 };
-/** An operation that names `id`, and the code of its refusal. */
-const CASES: Array<[string, (id: string) => Intent, string]> = [
+/** An operation that names `id`, the code of its refusal, and what the refusal says (default: the id). */
+const CASES: Array<[string, (id: string) => Intent, string, string?]> = [
   ['removeNode', id => ({ op: 'removeNode', id }), 'unknown-node'],
   ['disconnect', id => ({ op: 'disconnect', id }), 'unknown-edge'],
   ['setValue', id => ({ op: 'setValue', node: id, port: 'freq', value: 1 }), 'unknown-node'],
@@ -85,6 +85,12 @@ const CASES: Array<[string, (id: string) => Intent, string]> = [
     'unknown-part',
   ],
   [
+    'addElement of a kind',
+    id => ({ op: 'addElement', element: { kind: id, rect } }),
+    'bad-value',
+    'element kind must be one of',
+  ],
+  [
     'a text bound to a control',
     id => ({ op: 'addElement', element: { kind: 'text', bind: id, rect } }),
     'unknown-node',
@@ -92,7 +98,7 @@ const CASES: Array<[string, (id: string) => Intent, string]> = [
 ];
 
 describe('ids every object has name nothing in a work', () => {
-  for (const [name, make, code] of CASES)
+  for (const [name, make, code, says] of CASES)
     it(`${name}: refused as unknown, the work and its history as they were`, () => {
       const doc = base();
       const before = JSON.stringify(doc);
@@ -103,7 +109,7 @@ describe('ids every object has name nothing in a work', () => {
         if (r.ok) continue;
         // "__proto__" is not shaped like an id at all, so a check of the shape may refuse it first.
         if (id !== '__proto__') expect(r.error.code, id).toBe(code);
-        expect(r.error.message, id).toContain(`"${id}`);
+        expect(r.error.message, id).toContain(says ?? `"${id}`);
       }
       expect(JSON.stringify(doc)).toBe(before);
       expect(history.canUndo).toBe(false);
