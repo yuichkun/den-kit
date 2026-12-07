@@ -1,7 +1,8 @@
 // Audio assets and the safety stage in a real browser, measured from the output
-// (nothing has to be heard): a sampler plays an audio asset of the work, a
-// codebox plays one through @den-kit/assets, pointing a sampler at another sound
-// does not recompile, and broken audio (NaN) is muted before the speakers.
+// (nothing has to be heard): a sampler plays an audio asset of the work, sound
+// files dropped on the patch become Samplers that play them, a codebox plays an
+// asset through @den-kit/assets, pointing a sampler at another sound does not
+// recompile, and broken audio (NaN) is muted before the speakers.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -37,39 +38,74 @@ async function settle(page: Page) {
   );
   await page.waitForTimeout(300);
 }
+/** A mono 16-bit WAV of a sine (or silence), in base64 (to hand to the page). */
+function wav(amplitude: number): string {
+  const rate = 48000,
+    frames = 24000;
+  const view = new DataView(new ArrayBuffer(44 + frames * 2));
+  const text = (at: number, s: string) =>
+    [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + frames * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, frames * 2, true);
+  for (let i = 0; i < frames; i++)
+    view.setInt16(
+      44 + i * 2,
+      Math.round(32767 * amplitude * Math.sin((2 * Math.PI * 220 * i) / rate)),
+      true,
+    );
+  return Buffer.from(view.buffer).toString('base64');
+}
 /** Adds a mono 16-bit WAV of a sine (or silence) as an asset; returns its path. */
 async function addWav(page: Page, name: string, amplitude: number): Promise<string> {
   return page.evaluate(
-    async ({ name, amplitude }) => {
-      const rate = 48000,
-        frames = 24000;
-      const view = new DataView(new ArrayBuffer(44 + frames * 2));
-      const text = (at: number, s: string) =>
-        [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
-      text(0, 'RIFF');
-      view.setUint32(4, 36 + frames * 2, true);
-      text(8, 'WAVE');
-      text(12, 'fmt ');
-      view.setUint32(16, 16, true);
-      view.setUint16(20, 1, true);
-      view.setUint16(22, 1, true);
-      view.setUint32(24, rate, true);
-      view.setUint32(28, rate * 2, true);
-      view.setUint16(32, 2, true);
-      view.setUint16(34, 16, true);
-      text(36, 'data');
-      view.setUint32(40, frames * 2, true);
-      for (let i = 0; i < frames; i++)
-        view.setInt16(
-          44 + i * 2,
-          Math.round(32767 * amplitude * Math.sin((2 * Math.PI * 220 * i) / rate)),
-          true,
-        );
+    async ({ wav, name }) => {
       const k = (window as unknown as K).__kit;
-      const meta = await k.addAssetFile(new File([view.buffer], name, { type: 'audio/wav' }));
+      const bytes = Uint8Array.from(atob(wav), c => c.charCodeAt(0));
+      const meta = await k.addAssetFile(new File([bytes], name, { type: 'audio/wav' }));
       return meta.id as string;
     },
-    { name, amplitude },
+    { wav: wav(amplitude), name },
+  );
+}
+/** Drops files on the patch at a point of the page, as a drag from the desktop ends. */
+async function dropOnPatch(
+  page: Page,
+  files: Array<{ name: string; amplitude: number }>,
+  at: { x: number; y: number },
+) {
+  await page.evaluate(
+    ({ files, at }) => {
+      const dt = new DataTransfer();
+      for (const f of files)
+        dt.items.add(
+          new File([Uint8Array.from(atob(f.wav), c => c.charCodeAt(0))], f.name, {
+            type: 'audio/wav',
+          }),
+        );
+      const target = document.querySelector('[data-testid=patch-view] .vue-flow__pane')!;
+      for (const type of ['dragover', 'drop'])
+        target.dispatchEvent(
+          new DragEvent(type, {
+            dataTransfer: dt,
+            clientX: at.x,
+            clientY: at.y,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+    },
+    { files: files.map(f => ({ name: f.name, wav: wav(f.amplitude) })), at },
   );
 }
 
@@ -138,6 +174,111 @@ describe('audio assets in the sound', () => {
     await page.waitForTimeout(200);
     assert.ok((await outputPeak(page, 300)) > 0.1, 'the tone again');
     assert.equal(await kit(page, k => k.engine.stats.created), before.created);
+    await page.close();
+  });
+
+  it('sound files dropped on the patch become Samplers that play them, where they were dropped; one undo takes the drop back', async () => {
+    const page = await ready();
+    const samplers = () =>
+      kit(page, k =>
+        Object.values<any>(k.doc.value.nodes)
+          .filter(n => n.type === 'den.samplePlayer')
+          .map(n => ({ id: n.id, label: n.label, config: n.config, pos: n.pos })),
+      );
+    const sounds = () =>
+      kit(page, k => Object.keys(k.doc.value.files).filter(p => p.startsWith('assets/')));
+    const box = (await page.locator('[data-testid=patch-view]').boundingBox())!;
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await dropOnPatch(
+      page,
+      [
+        { name: 'tone.wav', amplitude: 0.5 },
+        { name: 'quiet.wav', amplitude: 0 },
+      ],
+      at,
+    );
+    await page.waitForFunction(
+      () =>
+        Object.values<any>((window as unknown as K).__kit.doc.value.nodes).filter(
+          n => n.type === 'den.samplePlayer',
+        ).length === 2,
+    );
+    const made = await samplers();
+    assert.deepEqual(
+      made.map((n: any) => [n.label, n.config]),
+      [
+        ['tone', { sound: 'assets/tone.wav', loop: false }],
+        ['quiet', { sound: 'assets/quiet.wav', loop: false }],
+      ],
+    );
+    assert.deepEqual(await sounds(), ['assets/tone.wav', 'assets/quiet.wav']);
+    // The first lands where the files were dropped (drawn there), the next below it; both are selected.
+    const drawn = (await page.locator(`.vue-flow__node[data-id="${made[0].id}"]`).boundingBox())!;
+    assert.ok(
+      at.x >= drawn.x && at.x <= drawn.x + drawn.width && at.y >= drawn.y - 24,
+      `the Sampler is drawn at the drop: ${JSON.stringify({ at, drawn })}`,
+    );
+    assert.equal(
+      await page
+        .locator(`.vue-flow__node[data-id="${made[0].id}"]`)
+        .innerText()
+        .then(t => /tone/.test(t)),
+      true,
+    );
+    assert.deepEqual([made[1].pos.x - made[0].pos.x, made[1].pos.y - made[0].pos.y], [0, 144]);
+    assert.deepEqual(
+      await kit(page, k => k.selection.value),
+      made.map((n: any) => n.id),
+    );
+    // The dropped sound plays, with no step in between.
+    const tone = made[0].id as string;
+    await page.evaluate(
+      tone =>
+        (window as unknown as K).__kit.commit([
+          {
+            op: 'connect',
+            from: { node: tone, port: 'out' },
+            to: { node: 'out1', port: 'left' },
+            replace: true,
+          },
+          { op: 'setConfig', node: tone, key: 'loop', value: true },
+        ]),
+      tone,
+    );
+    await settle(page);
+    await page.evaluate(
+      tone =>
+        (window as unknown as K).__kit.commit([
+          { op: 'setValue', node: tone, port: 'gate', value: true },
+        ]),
+      tone,
+    );
+    await page.waitForTimeout(200);
+    const playing = await outputPeak(page, 300);
+    assert.ok(playing > 0.1, `the dropped sound plays (peak ${playing})`);
+    // ⌘Z takes back the two steps made after the drop, then, in one step, the whole drop.
+    await kit(page, k => k.undo());
+    await kit(page, k => k.undo());
+    assert.equal((await samplers()).length, 2);
+    await kit(page, k => k.undo());
+    assert.deepEqual(await samplers(), []);
+    assert.deepEqual(await sounds(), []);
+    // A file that is not a sound is left out with a reason.
+    await page.evaluate(at => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['notes'], 'notes.txt', { type: 'text/plain' }));
+      document.querySelector('[data-testid=patch-view] .vue-flow__pane')!.dispatchEvent(
+        new DragEvent('drop', {
+          dataTransfer: dt,
+          clientX: at.x,
+          clientY: at.y,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }, at);
+    await page.waitForSelector('[data-testid=toast]:has-text("is not a sound file")');
+    assert.deepEqual(await sounds(), []);
     await page.close();
   });
 

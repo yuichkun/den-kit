@@ -53,7 +53,24 @@ function setCount(raw: number) {
   const n = Math.max(1, Math.min(MAX_COUNT, Math.round(raw)));
   commit([{ op: 'setCount', node: props.node.id, count: n }], { label: `×${n} ${props.node.id}` });
 }
+/** What was typed in a number field, or null for empty text or not a number (`Number('')` is 0). */
+function typed(e: Event): number | null {
+  const raw = (e.target as HTMLInputElement).value;
+  const v = Number(raw);
+  return raw.trim() === '' || !Number.isFinite(v) ? null : v;
+}
+/**
+ * A typed count: empty or not a number leaves the count as it was. The field then shows the
+ * count, also when what was typed is held at a limit the count already has (nothing redraws it).
+ */
+function typeCount(e: Event) {
+  const v = typed(e);
+  if (v !== null) setCount(v);
+  (e.target as HTMLInputElement).value = String(copiesOf(session.catalog, latest()));
+}
 const spreadOf = (p: PortDef) => props.node.spread?.[p.id];
+/** The node as the patch has it right after a commit (the prop catches up on the next render). */
+const latest = () => session.doc.value.nodes[props.node.id] ?? props.node;
 const base = (p: PortDef) => Number(props.node.values[p.id] ?? p.default ?? 0);
 function setSpread(p: PortDef, spread: Spread | null, gesture?: string) {
   commit([{ op: 'setSpread', node: props.node.id, port: p.id, spread }], {
@@ -81,6 +98,12 @@ function setAmount(p: PortDef, value: number, gesture?: string) {
   const old = spreadOf(p);
   if (!old || !Number.isFinite(value)) return;
   setSpread(p, { ...old, amount: Number(value.toPrecision(4)) }, gesture);
+}
+/** A typed amount: empty or not a number leaves it as it was, and the field shows the amount. */
+function typeAmount(p: PortDef, e: Event) {
+  const v = typed(e);
+  if (v !== null) setAmount(p, v);
+  (e.target as HTMLInputElement).value = String(latest().spread?.[p.id]?.amount ?? 0);
 }
 function reroll(p: PortDef) {
   const old = spreadOf(p);
@@ -157,7 +180,7 @@ const fmt = (v: number) => {
         step="1"
         :value="count"
         data-testid="stack-count"
-        @change="setCount(Number(($event.target as HTMLInputElement).value))"
+        @change="typeCount"
       />
       <span class="quick"
         ><button
@@ -271,7 +294,7 @@ const fmt = (v: number) => {
             class="num"
             step="any"
             :value="spreadOf(p)?.amount ?? 0"
-            @change="setAmount(p, Number(($event.target as HTMLInputElement).value))"
+            @change="typeAmount(p, $event)"
           />
         </div>
       </div>
