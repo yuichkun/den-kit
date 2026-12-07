@@ -5,6 +5,8 @@
 // stand-in (this machine's bash, git, Node and npm behind BrowserPod's interface);
 // the code parts' frames, the page's cross-origin isolation and the message
 // protocol are the real ones.
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Frame, Page } from 'playwright';
@@ -489,6 +491,102 @@ export default part({ mount(root, kit) {
       );
       assert.deepEqual(errors, []);
       await page.close();
+    },
+  );
+
+  it(
+    "den-kit takes a code part's picture only as a PNG data URL: the look shows the kit's picture and loads nothing else a part answers",
+    { timeout: 180000 },
+    async () => {
+      // A request to this server can only come from den-kit's page: a part's frame reaches only its own origin.
+      const requests: string[] = [];
+      const server = createServer((req, res) => {
+        requests.push(`${req.method} ${req.url}`);
+        res.writeHead(404).end();
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}/picture.png`;
+      try {
+        const { page, errors } = await openKit(h);
+        await waitCompiled(page);
+        const parts = {
+          // Its picture is the kit's own: a PNG data: URL of its green box.
+          'src/parts/drawn.ts': `import { part } from '../kit';
+export default part({ mount(root) { root.style.background = 'rgb(0, 160, 0)'; } });\n`,
+          // Answers each request for its picture with an address, before the kit's picture of its magenta box is ready.
+          'src/parts/linked.ts': `import { part } from '../kit';
+export default part({ mount(root) {
+  root.style.background = 'rgb(255, 0, 255)';
+  const answer = (e: MessageEvent) => {
+    if (e.data?.denkit === 1 && e.data.type === 'picture')
+      parent.postMessage({ denkit: 1, type: 'picture', seq: e.data.seq, png: ${JSON.stringify(address)} }, '*');
+  };
+  addEventListener('message', answer);
+  return () => removeEventListener('message', answer);
+} });\n`,
+        };
+        const created = await page.evaluate(parts => {
+          const k = (window as any).__kit;
+          const files = Object.fromEntries(
+            [...k.pod.wanted()].filter(
+              ([p]) => !p.startsWith('src/kit/behaviors/') && p !== 'src/kit/controls.ts',
+            ),
+          );
+          const box = (part: string, x: number) => ({
+            op: 'addElement',
+            element: {
+              id: `${part}1`,
+              kind: 'code',
+              part,
+              rect: { x, y: 20, w: 160, h: 120 },
+              props: {},
+            },
+          });
+          const result = k.commit([
+            { op: 'setProjectFiles', files: { ...files, ...parts } },
+            box('drawn', 20),
+            box('linked', 220),
+          ]);
+          return { ok: result.ok, error: result.error?.message };
+        }, parts);
+        assert.equal(created.ok, true, JSON.stringify(created.error));
+        await page.click('[data-testid=view-plugin]');
+        await partReady(page, 'drawn1', 90000);
+        await partReady(page, 'linked1', 90000);
+        // The look draws the plugin with each part's picture: the colour in the middle of each part's box.
+        const seen = await page.evaluate(async () => {
+          const k = (window as any).__kit;
+          const r = await k.look({ picture: true });
+          const image = await createImageBitmap(new Blob([r.png], { type: 'image/png' }));
+          const g = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+          g.drawImage(image, 0, 0);
+          const scale = image.width / k.doc.value.panel.width;
+          const middle = (id: string) => {
+            const { x, y, w, h } = k.doc.value.ui.elements[id].rect;
+            const at = g.getImageData(
+              Math.round((x + w / 2) * scale),
+              Math.round((y + h / 2) * scale),
+              1,
+              1,
+            );
+            return Array.from(at.data);
+          };
+          return { drawn: middle('drawn1'), linked: middle('linked1') };
+        });
+        const near = (pixel: number[], rgb: number[]) =>
+          rgb.every((v, i) => Math.abs(pixel[i] - v) <= 8);
+        assert.ok(near(seen.drawn, [0, 160, 0]), `drawn1 shows ${seen.drawn}`);
+        // The answer that is not a PNG data URL is no picture (the kit's picture after it comes too late).
+        assert.ok(!near(seen.linked, [255, 0, 255]), `linked1 shows ${seen.linked}`);
+        // A request den-kit's page made during the look has reached the server by now.
+        await page.waitForTimeout(500);
+        assert.deepEqual(requests, []);
+        assert.deepEqual(errors, []);
+        await page.close();
+      } finally {
+        server.close();
+        server.closeAllConnections();
+      }
     },
   );
 
