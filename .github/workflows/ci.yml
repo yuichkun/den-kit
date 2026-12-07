@@ -1,7 +1,5 @@
 name: CI
 on:
-  push:
-    branches: [main]
   pull_request:
   # The Release workflow reruns every check on the exact merge commit it is about to publish.
   workflow_call:
