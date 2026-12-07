@@ -922,7 +922,21 @@ export class KitSession {
     if (!marks) return;
     const gone = new Set(marks.map(m => m.id));
     const others = this.sketch.value.plugin.filter(m => !gone.has(m.id));
-    this.sketch.value = { ...this.sketch.value, plugin: back ? [...others, ...marks] : others };
+    if (!back) {
+      this.sketch.value = { ...this.sketch.value, plugin: others };
+      return;
+    }
+    // A mark whose number one drawn since took gets the next number.
+    const returned: Mark[] = [];
+    for (const mark of marks) {
+      const there = [...others, ...returned];
+      returned.push(
+        there.some(m => m.n === mark.n)
+          ? { ...mark, n: there.reduce((max, m) => Math.max(max, m.n), 0) + 1 }
+          : mark,
+      );
+    }
+    this.sketch.value = { ...this.sketch.value, plugin: [...others, ...returned] };
   }
   onTransaction(listener: TransactionListener) {
     this.listeners.add(listener);

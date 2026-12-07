@@ -71,4 +71,21 @@ describe('the sketch laid under the plugin', () => {
     k.undo();
     expect([k.doc.value.ui.underlay, k.sketch.value.plugin.length]).toEqual([undefined, 1]);
   });
+  it('gives a mark brought back the next number when one drawn since took its number', async () => {
+    const k = session();
+    const rect = (x: number) => ({
+      kind: 'rect' as const,
+      color: '#ff4d6d',
+      rect: { x, y: 0, w: 50, h: 50 },
+    });
+    k.addMark('plugin', rect(0));
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
+    expect(await k.laySketchUnder(png())).toBe(true);
+    k.addMark('plugin', rect(1));
+    k.undo();
+    expect(k.sketch.value.plugin.map(m => [m.rect!.x, m.n])).toEqual([
+      [1, 1],
+      [0, 2],
+    ]);
+  });
 });
