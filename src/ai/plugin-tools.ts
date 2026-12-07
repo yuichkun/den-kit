@@ -44,7 +44,7 @@ import { formatValue } from '../screen/format.ts';
 import { CANVAS_CURSORS } from '../screen/canvas-api.ts';
 import { partNames, textFiles, typeOfPath, type ReadAs } from '../work/files.ts';
 import { fieldOf, within, type Line } from './shown.ts';
-import { pageOf, type Page, type Row } from './pages.ts';
+import { oneLine, pageOf, type Page, type Row } from './pages.ts';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
 const rectText = (r: { x: number; y: number; w: number; h: number }) =>
@@ -278,12 +278,16 @@ export function pluginPage(
       ? `Assets in this patch (${assets.length}; bundled pictures can be used by id, kit_ui_reference "pictures"):`
       : 'Assets in this patch: none. Bundled pictures can be used by id (kit_ui_reference "pictures").',
   );
-  for (const a of assets)
+  for (const a of assets) {
+    // What it is, then all the work keeps of it that this does not say (its type, size, contents and credit), since
+    // the line counts the file as read.
+    const { mime, bytes, hash, url, source } = a;
     entry(
       'assets',
-      ` ${a.id} (${assetKind(a)}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''})`,
+      ` ${a.id} (${assetKind(a)}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''}) ${oneLine({ mime, bytes, hash, url, source })}`,
       key => key === `file:${a.id}`,
     );
+  }
   const worn = wornSkins(doc, catalog);
   add('');
   add(`On the plugin, back to front${worn}:`);

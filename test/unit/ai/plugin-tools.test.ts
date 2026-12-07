@@ -134,6 +134,28 @@ describe('kit_get_plugin', () => {
     expect(text).toContain('assets/clip.mp4 (video)');
     expect(text).toContain('assets/table.bin (file, application/octet-stream)');
     expect(text).toContain('assets/scene.glb (file, model/gltf-binary)');
+    // All the work keeps of an asset, as the line counts it as read: its contents and its whole credit too.
+    const credited = applyIntents(
+      doc,
+      [
+        {
+          op: 'updateAsset',
+          id: 'assets/loop.wav',
+          set: {
+            source: {
+              title: 'Loop',
+              author: 'Someone',
+              url: 'https://example.com/loop',
+              license: 'CC0',
+            },
+          },
+        },
+      ],
+      catalog,
+    ).doc;
+    expect(describePlugin(credited, catalog)).toContain(
+      `assets/loop.wav (sound: Loop) {"mime": "audio/wav", "bytes": 10, "hash": "${h(3)}", "source": {"title": "Loop", "author": "Someone", "url": "https://example.com/loop", "license": "CC0"}}`,
+    );
   });
 
   it('a plain patch: nothing on the plugin yet, theme tokens, controls kept off the plugin listed', () => {
