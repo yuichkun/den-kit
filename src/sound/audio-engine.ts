@@ -101,8 +101,8 @@ export class AudioEngine {
   };
   private current: Live | null = null;
   private fading: Live[] = [];
-  /** The velocity of each press still down, per note, oldest first. */
-  private held = new Map<number, number[]>();
+  /** Each press still down, per note, oldest first: its velocity, and where it came from (a MIDI input), if known. */
+  private held = new Map<number, Array<{ velocity: number; source?: string }>>();
   private urls = new Map<string, { moduleUrl: string; wasmUrl: string }>();
   private testSignal: TestSignal = 'chords';
   private inputBus: GainNode | null = null;
@@ -375,8 +375,8 @@ export class AudioEngine {
     for (const [name, value] of Object.entries(info.values)) this.applyParam(live, name, value);
     // Send held notes once the new node has started, including keys pressed while it was loading.
     if (info.voices)
-      for (const [note, velocities] of this.held)
-        for (const velocity of velocities)
+      for (const [note, presses] of this.held)
+        for (const { velocity } of presses)
           node.midi.midi?.send({ type: 'noteOn', channel: 0, note, velocity } as never);
     this.stats.swaps++;
     this.retryAfterChange(); // a new patch gets a fresh chance if the old one had to be muted
@@ -545,17 +545,25 @@ export class AudioEngine {
 
   // A note held from two places at once (a computer key and a click, two MIDI devices) is two presses, each with
   // its own note-on and note-off: the patch's voices pair each note-off with the oldest press of that note.
-  noteOn(note: number, velocity = 100) {
+  // A note-off ends a press from its own source only (a MIDI input, or none for the on-screen and computer keys).
+  noteOn(note: number, velocity = 100, source?: string) {
     if (note < 0 || note > 127) return;
-    this.held.set(note, [...(this.held.get(note) ?? []), velocity]);
+    this.held.set(note, [...(this.held.get(note) ?? []), { velocity, source }]);
     this.send({ type: 'noteOn', channel: 0, note, velocity });
   }
-  noteOff(note: number) {
+  noteOff(note: number, source?: string) {
     const presses = this.held.get(note);
-    if (!presses) return;
-    presses.shift();
+    const i = presses?.findIndex(p => p.source === source) ?? -1;
+    if (!presses || i < 0) return;
+    presses.splice(i, 1);
     if (!presses.length) this.held.delete(note);
     this.send({ type: 'noteOff', channel: 0, note, velocity: 0 });
+  }
+  /** Every press from a source ends, as when the MIDI input it came from goes away. */
+  releaseSource(source: string) {
+    for (const [note, presses] of Array.from(this.held))
+      for (let n = presses.filter(p => p.source === source).length; n > 0; n--)
+        this.noteOff(note, source);
   }
   allNotesOff() {
     this.releaseHeld();
@@ -563,7 +571,8 @@ export class AudioEngine {
   }
   /** Every press of every held note ends. */
   private releaseHeld() {
-    for (const note of Array.from(this.held.keys())) while (this.held.has(note)) this.noteOff(note);
+    for (const [note, presses] of Array.from(this.held))
+      for (const source of presses.map(p => p.source)) this.noteOff(note, source);
   }
   get heldNotes() {
     return [...this.held.keys()];

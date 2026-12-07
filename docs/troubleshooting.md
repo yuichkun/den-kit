@@ -15,6 +15,9 @@ den-kit starts its sound on the first click or key press. What it shows, and wha
 - **Error** in the toolbar: the patch does not compile, so den-kit keeps playing the last
   version that did. The reason shows at the top of the view, or on the module marked **!**
   when you hold the pointer over the mark. Fix the patch, or undo (`⌘Z`).
+- A **Sampler** or **codebox** marked **!** that says a file **is not in the work**: it
+  names a path the work does not have, so it plays nothing. Paths match exactly, letter
+  case included, and start with `assets/`; the mark names the asset it likely means.
 - **Sound is muted** at the top of the view: the patch kept making runaway or invalid audio,
   often from a feedback loop. Change the patch or undo, and the sound comes back. `⌘.` also
   turns it back on, and den-kit mutes it again if the patch still runs away.

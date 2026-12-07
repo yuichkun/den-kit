@@ -152,6 +152,23 @@ describe('the LLM and parts', () => {
     expect(t.sent.filter(m => m.t === 'llm.start')).toHaveLength(2);
     expect(String(t.last('llm.start')!.context)).not.toMatch(/inside part "Drop"/);
   });
+  it('a request made on the plugin while a part is open on the patch is not about the part', () => {
+    const session = makeSession();
+    session.loadStarter('bass');
+    const requests = new AiRequests(session);
+    const t = new FakeTransport();
+    const llm = new LlmController(session, requests, t as unknown as LlmTransport);
+    session.llm = llm;
+    session.commit([{ op: 'makePart', ids: ['osc1', 'filter1'], name: 'Drop' }]);
+    session.enterPart('drop1');
+    session.seeing.value = { view: 'plugin', edit: false, full: false };
+    llm.run('a darker screen');
+    const context = String(t.last('llm.start')!.context);
+    expect(context).not.toMatch(/inside part "Drop"/);
+    expect(context).toMatch(/The person is looking at the plugin/);
+    // Back on the patch, the person is inside the part again.
+    expect(session.partPath.value).toEqual(['drop1']);
+  });
   it('kit_apply_ops makes a part, uses it again and edits inside; the ids it tried are the ids that land', async () => {
     const state = { live: starter('bass', catalog) };
     const landed: Intent[][] = [];

@@ -53,7 +53,8 @@ export type ClientMessage =
   /**
    * Start an LLM turn; `thread` goes on with an earlier conversation (the runtime keeps it), `instructions`
    * are used for a new one. `context` is den-kit's notes about the moment, sent before the person's
-   * `text`; `images` are data: URLs that come with it.
+   * `text`; `images` are data: URLs that come with it. One the bridge refuses is answered with a failed
+   * `done` (code `refused`).
    */
   | {
       t: 'llm.start';
@@ -66,7 +67,7 @@ export type ClientMessage =
     }
   /** Read what was said in a conversation (answered with `conversation`). */
   | { t: 'llm.conversation'; id: string; thread: string }
-  /** Add `text` (and pictures) to the running turn of request `target` (answered with `steered` or a failed `done`). */
+  /** Add `text` (and pictures) to the running turn of request `target` (answered with `steered` or a failed `done`; refused: code `refused`). */
   | {
       t: 'llm.steer';
       id: string;
@@ -125,8 +126,14 @@ function images(value: unknown): string[] | undefined | null {
 const context = (value: unknown) =>
   value === undefined || (typeof value === 'string' && value.length <= MAX_LLM_TEXT);
 
+/** A message the bridge refused; `request`: the id of the request it would have started or added to. */
+export interface Refusal {
+  error: string;
+  request?: string;
+}
+
 /** Shape check for messages from the browser (the bridge never trusts the socket). */
-export function parseClientMessage(raw: string): ClientMessage | { error: string } {
+export function parseClientMessage(raw: string): ClientMessage | Refusal {
   let data: unknown;
   try {
     data = JSON.parse(raw);
@@ -134,6 +141,14 @@ export function parseClientMessage(raw: string): ClientMessage | { error: string
     return { error: 'not JSON' };
   }
   if (!isObject(data) || typeof data.t !== 'string') return { error: 'missing message type' };
+  const parsed = parse(data as Record<string, unknown> & { t: string });
+  // A refused request is named, so that it ends at once instead of waiting for an answer.
+  return 'error' in parsed && (data.t === 'llm.start' || data.t === 'llm.steer') && isId(data.id)
+    ? { ...parsed, request: data.id }
+    : parsed;
+}
+
+function parse(data: Record<string, unknown> & { t: string }): ClientMessage | Refusal {
   switch (data.t) {
     case 'hello':
       return typeof data.protocol === 'number' &&
@@ -159,9 +174,10 @@ export function parseClientMessage(raw: string): ClientMessage | { error: string
         return { error: 'bad llm.start' };
       if (!data.text.trim() || data.text.length > MAX_LLM_TEXT)
         return { error: `llm.start text must be 1–${MAX_LLM_TEXT} characters` };
-      if (!context(data.context)) return { error: 'bad llm.start context' };
+      if (!context(data.context))
+        return { error: `llm.start context must be up to ${MAX_LLM_TEXT} characters` };
       if (data.instructions.length > MAX_INSTRUCTIONS)
-        return { error: 'llm.start instructions are too long' };
+        return { error: `llm.start instructions must be up to ${MAX_INSTRUCTIONS} characters` };
       const pictures = images(data.images);
       if (pictures === null)
         return { error: `llm.start images must be up to ${MAX_LLM_IMAGES} data:image/ URLs` };
@@ -191,7 +207,8 @@ export function parseClientMessage(raw: string): ClientMessage | { error: string
       const pictures = images(data.images);
       if (pictures === null)
         return { error: `llm.steer images must be up to ${MAX_LLM_IMAGES} data:image/ URLs` };
-      if (!context(data.context)) return { error: 'bad llm.steer context' };
+      if (!context(data.context))
+        return { error: `llm.steer context must be up to ${MAX_LLM_TEXT} characters` };
       return {
         t: 'llm.steer',
         id: data.id,

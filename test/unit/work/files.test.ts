@@ -6,6 +6,7 @@ import {
   checkPath,
   isText,
   partNames,
+  plainFileName,
   readFiles,
   renamedFile,
   sha256,
@@ -61,6 +62,18 @@ describe("the work's files", () => {
     });
     expect(r).toEqual({ ok: false, reason: expect.stringMatching(/at most 100 MB/) });
     expect(hashed).toBe(false);
+  });
+
+  it('refuses a text file over 1 MB, and keeps one of 1 MB as text', async () => {
+    const mb = 1024 * 1024;
+    expect(await checkFile('src/data.json', text('a'.repeat(mb)), sha256)).toMatchObject({
+      ok: true,
+      file: { text: expect.any(String) },
+    });
+    expect(await checkFile('src/data.json', text('a'.repeat(mb + 1)), sha256)).toEqual({
+      ok: false,
+      reason: expect.stringMatching(/a text file may hold at most 1 MB/),
+    });
   });
 
   it('knows file formats by their first bytes', () => {
@@ -198,5 +211,20 @@ describe("the work's files", () => {
     expect(renamedFile('kick', 'kick', 'audio/wav')).toBe('kick.wav');
     expect(splitFileName('pic.wav', 'image/png')).toEqual({ stem: 'pic.wav', ext: '.png' });
     expect(renamedFile('pic.wav', 'pic', 'image/png')).toBe('pic.png');
+  });
+
+  it('keeps from a name what a file name can keep, its extension apart', () => {
+    expect(plainFileName(' Kick キック.wav ')).toEqual({ stem: 'Kick', ext: '.wav' });
+    expect(plainFileName('kick v1.2')).toEqual({ stem: 'kick v1', ext: '.2' });
+    expect(plainFileName('../../evil.wav')).toEqual({ stem: 'evil', ext: '.wav' });
+    expect(plainFileName('a/b\\c')).toEqual({ stem: 'a-b-c', ext: '' });
+    // Nothing to keep: a name only in Japanese, or only dots.
+    expect(plainFileName('キック.wav')).toEqual({ stem: '', ext: '.wav' });
+    expect(plainFileName('🥁')).toEqual({ stem: '', ext: '' });
+    expect(plainFileName('..')).toEqual({ stem: '', ext: '' });
+    // At most 80 characters with the extension, the end of the name kept.
+    const long = plainFileName(`${'a'.repeat(100)} take 3.wav`);
+    expect(long.stem.length + long.ext.length).toBe(80);
+    expect(long.stem.endsWith('take 3')).toBe(true);
   });
 });

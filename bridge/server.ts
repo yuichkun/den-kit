@@ -376,7 +376,19 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       }
       const parsed = parseClientMessage(data.toString());
       if ('error' in parsed) {
-        send(socket, { t: 'error', message: parsed.error });
+        // A request the bridge refused fails, so that the page does not wait for it.
+        if (tab && parsed.request)
+          send(socket, {
+            t: 'llm.event',
+            id: parsed.request,
+            event: {
+              kind: 'done',
+              status: 'failed',
+              error: { message: parsed.error, code: 'refused' },
+              ms: 0,
+            },
+          });
+        else send(socket, { t: 'error', message: parsed.error });
         return;
       }
       if (!tab) {

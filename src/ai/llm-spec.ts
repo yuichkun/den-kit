@@ -30,8 +30,12 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_get_patch',
     description:
-      'Read the patch as it is now: every module (id, type, label, settings, knob values, codebox code) and every cable, plus a readable summary and any problems. Call this first, and again whenever you are unsure of ids or an edit was refused (the user edits too).',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      'Read the patch as it is now: every module (id, type, label, settings, knob values, codebox code) and every cable, plus a readable summary and any problems. Call this first, and again whenever you are unsure of ids or an edit was refused (the user edits too). With "node": that module alone (its code not cut, with its place and its cables), or that part\'s definition (both when a part has the id of a module). A patch too long for one answer ends by saying what it left out and the "from" that reads on: call it again with that "from" before you rely on modules you have not seen.',
+    inputSchema: {
+      type: 'object',
+      properties: { node: { type: 'string' }, from: { type: 'number', minimum: 1 } },
+      additionalProperties: false,
+    },
   },
   {
     name: 'kit_list_blocks',
@@ -73,7 +77,7 @@ export const KIT_TOOLS: ToolSpec[] = [
       '  {"op":"addParam","part":"drop","node":"lfo3","port":"rate","label":"Rate"}  (show a free knob inside on the part: each use sets its own) · {"op":"removeParam","part":"drop","id":"rate"}',
       '  A parameter can have its own knob range: "range":{"min":0,"max":1,"unit":"st","scale"?:"log"} on addParam, or {"op":"updatePart","part":"saw","ranges":{"detune":{"min":0,"max":1,"unit":"st"}}} (null = the inner knob\'s). Give one when the knob inside is a math block (its range is huge).',
       '  {"op":"updatePart","part":"drop","name":"Rain drop","doc":"One drop: a noise burst through a bandpass"} · {"op":"unpackPart","node":"drop2"}  (back to ordinary modules) · {"op":"detachPart","node":"drop2"}  (this use gets its own copy)',
-      '  {"op":"placeMyPart","id":"rainDrop"}  (a part the person saved in My parts — kit_list_blocks lists them — comes into this patch with one use; then use it like any part)',
+      '  {"op":"placeMyPart","id":"rainDrop"}  (a part the person saved in My parts — kit_list_blocks lists them — comes into this patch with one use, or is one more use of it when that version is here unchanged; then use it like any part)',
       "Faces (a part's own little screen; kit_get_patch says each part's face):",
       '  {"op":"putFace","node":"drop1","at":{"x":24,"y":96}}  (put the face of this use on the plugin: controls wired to its parameters plus decorations, grouped as "drop1Face"; putting it again replaces it in place; "at" optional)',
       '  {"op":"updatePart","part":"drop","face":{"width":220,"height":130,"controls":[{"param":"cutoff","type":"ui.knob","rect":{"x":12,"y":28,"w":84,"h":96},"label":"Tone"}],"elements":[{"kind":"text","text":"DROP","rect":{"x":12,"y":6,"w":196,"h":20}}]}}  (the part\'s own face: rects inside the face box; controls only for its parameters; text and lamps bind to a control by parameter id; null = the default face, its name over a knob per parameter). Then putFace each use to show it.',
@@ -247,10 +251,15 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_get_plugin',
     description:
-      'Read the plugin screen as it is now: its size and look (colour and font tokens, background, default skins), everything on it back to front (controls with their skin, value, range and what they drive; decorations and code parts with their exact fields), controls kept off it, groups, assets and the screen project\'s parts. With "canvas": one canvas element\'s whole code.',
+      'Read the plugin screen as it is now: its size and look (colour and font tokens, background, default skins), everything on it back to front (controls with their skin, value, range and what they drive; decorations and code parts with their exact fields), controls kept off it, groups, assets and the screen project\'s parts. With "canvas": one canvas element\'s whole code. With "element": one decoration or control whole (an SVG or canvas source not cut; a control\'s place, look, values and settings). With "look": true, the whole look (its CSS not cut). A screen too long for one answer ends by saying what it left out and the "from" that reads on.',
     inputSchema: {
       type: 'object',
-      properties: { canvas: { type: 'string' } },
+      properties: {
+        canvas: { type: 'string' },
+        element: { type: 'string' },
+        look: { type: 'boolean' },
+        from: { type: 'number', minimum: 1 },
+      },
       additionalProperties: false,
     },
   },
@@ -475,6 +484,7 @@ The patch model
   export default defineSubgraph(() => ({ tick(i: { in: Node<'f32'>; drive: Node<'f32'> }) { return { out: i.in.mul(i.drive).tanh() }; } }));
   Declare its ports with kit_write_codebox; inputs become knobs when unconnected.
 - Audio assets in the sound: a Sampler (den.samplePlayer) plays one; set its sound config to the asset's path (assets/…): it plays the first 65,536 frames (about 1.4 s): left and right are the sound's two channels (a mono sound is the same in both), out is their mean. A codebox reads assets with import { audio, bytes } from '@den-kit/assets', the path written out: audio('assets/kick.wav').read(channel, position) gives a sample (two channels, 0 outside the sound), bytes('assets/table.bin').at(index) a byte.
+- Beats: a Step Sequencer (kit.stepSequencer) loops rows of sixteenth-note steps at its bpm. Each step is a gate input named by row and number (a1 … a16, b1 …): turn steps on and off with setValue (true or false); kit_get_patch shows each row as x (on) and - (off). Connect a row's output (a, b, …) to the gate of a Sampler for each drum sound.
 
 Parts (build small, listen, then reuse)
 - A part is a piece of patch defined once and used in several places (kit.part nodes; each use has its own parameter values). Nodes inside a part have "inside": "<part id>"; kit_get_patch lists every part, its uses, inputs, parameters, outputs and what is inside.
