@@ -570,6 +570,21 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it('a look whose CSS is as long as the work takes is read whole with "look", line breaks and all', async () => {
+    const { session, t, o, call, doc } = request();
+    // Each line break is two characters in the answer.
+    const css = `.x { color: red; }\n/*${'\n'.repeat(31000)}*/`;
+    expect(session.commit([{ op: 'setLook', look: { css } }]).ok).toBe(true);
+    const whole = await call('kit_get_plugin', { look: true });
+    expect(whole.text).not.toContain('(cut,');
+    const r = await call('kit_apply_ops', {
+      ops: [{ op: 'setLook', look: { tokens: { accent: '#00ff00' } } }],
+    });
+    expect(r.success, r.text).toBe(true);
+    expect(doc().ui.look.css).toBe(css);
+    t.done(o.id);
+  });
+
   it("a canvas's code is read only when kit_get_plugin shows that canvas alone", async () => {
     const { session, t, o, call, doc } = request();
     const canvas = (body: string) => `export default function draw(g) { ${body} }`;
@@ -741,6 +756,54 @@ describe('what a tool cuts or does not show is not read', () => {
     const styled = await style();
     expect(styled.success, styled.text).toBe(true);
     expect(doc().nodes.keys1!.style?.tokens?.accent).toBe('#00ff00');
+    t.done(o.id);
+  });
+
+  it('assets too many for one answer count as read once every page of them was read', async () => {
+    const { session, t, o, call, doc } = request();
+    const id = (i: number) => `assets/s${i}.wav`;
+    const asset = (i: number, title: string) => ({
+      id: id(i),
+      name: `s${i}.wav`,
+      mime: 'audio/wav',
+      bytes: 44,
+      hash: `sha256-${String(i).padStart(64, '0')}`,
+      source: { title },
+    });
+    expect(
+      session.commit(
+        Array.from({ length: 100 }, (_, i) => ({
+          op: 'addAsset',
+          asset: asset(i, `${i} `.padEnd(300, 't')),
+        })) as Intent[],
+      ).ok,
+    ).toBe(true);
+    const first = await call('kit_get_plugin');
+    expect(first.text).toContain('Assets in this patch (100;');
+    const next =
+      /Not shown \(no room\): (\d+) of 100 assets[^\n]*kit_get_plugin \{"from": (\d+)\}/.exec(
+        first.text,
+      );
+    expect(next, first.text.slice(-300)).not.toBeNull();
+    // The person removes an asset the first page had no room for.
+    expect(session.commit([{ op: 'removeAsset', id: id(99) }] as Intent[]).ok).toBe(true);
+    const add = () =>
+      call('kit_apply_ops', { ops: [{ op: 'addAsset', asset: asset(99, 'mine') }] });
+    await call('kit_get_plugin');
+    const refused = await add();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('Read it again with kit_get_plugin (file assets/s99.wav)');
+    // Every page of the assets at this revision: the list is read whole, with what is not in it.
+    let from: number | undefined;
+    for (let pages = 0; pages < 20; pages++) {
+      const page = await call('kit_get_plugin', from ? { from } : {});
+      const more = /of \d+ assets[^\n]*kit_get_plugin \{"from": (\d+)\}/.exec(page.text);
+      if (!more) break;
+      from = Number(more[1]);
+    }
+    const r = await add();
+    expect(r.success, r.text).toBe(true);
+    expect(Object.keys(doc().files)).toContain(id(99));
     t.done(o.id);
   });
 

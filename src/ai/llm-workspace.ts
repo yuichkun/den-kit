@@ -28,6 +28,7 @@ import {
   describeUiOp,
   expandOps,
   CSS_SHOWN,
+  ASSETS_LISTED,
   pluginPage,
   pluginSource,
   screenChanged,
@@ -134,7 +135,7 @@ export const dataUrl = (bytes: Uint8Array, mime: string) => {
 };
 /** How much of a codebox's code kit_get_patch shows (all of it with "node"). */
 const CODE_SHOWN = 4000;
-/** How much text a read of one source shows (kit_get_patch "node" for a part; kit_get_plugin "look"). */
+/** How much text a read of one part's definition shows (kit_get_patch "node"). */
 const MAX_SOURCE_SHOWN = 60000;
 /**
  * What a module's entry in kit_get_patch shows of it: all but its cables and its place and look on the
@@ -181,7 +182,7 @@ export class LlmWorkspace {
 
   /** What each read of the work showed this AI in this request (kit_get_patch, kit_get_plugin; newest last): the revision, and the parts it showed whole. All are kept: an older read still counts for what no later one showed. kit_look shows a picture and checks, not the work's data. */
   private readonly reads: Array<{ revision: number; covers(key: ChangeKey): boolean }> = [];
-  /** The entries of each list of kit_get_patch its pages have shown at one revision of the work: a list shown through, on one page or over several, counts as read whole. */
+  /** The entries of each list of kit_get_patch, and of kit_get_plugin's assets, its pages have shown at one revision of the work: a list shown through, on one page or over several, counts as read whole. */
   private readonly listsShown = new Map<string, { revision: number; entries: Set<number> }>();
   /** The revision its request started at: what changed before it counts as read, as the request is about the work as it was then. */
   private readonly started: number;
@@ -228,9 +229,8 @@ export class LlmWorkspace {
           });
           if (one) {
             const { full, marks } = joinLines(one);
-            // A canvas or a decoration alone is never cut: the work limits its source, and it could not be read whole anywhere else.
-            const limit = text('canvas') || text('element') ? Infinity : MAX_SOURCE_SHOWN;
-            return { success: true, text: this.read(doc, full, marks, limit) };
+            // Never cut: the work limits each of these sources, and it could not be read whole anywhere else.
+            return { success: true, text: this.read(doc, full, marks, Infinity) };
           }
           // The listing, a page of it when it is long: a page counts as read what it shows.
           const listed = pluginPage(doc, this.deps.catalog, {
@@ -240,6 +240,15 @@ export class LlmWorkspace {
             from: typeof a.from === 'number' ? a.from : undefined,
           });
           this.reads.push({ revision: doc.revision, covers: listed.covers });
+          if (
+            this.listShown(
+              'plugin assets',
+              doc.revision,
+              listed.lists.assets!,
+              (typeof a.from === 'number' ? a.from : 1) === 1,
+            )
+          )
+            this.reads.push({ revision: doc.revision, covers: ASSETS_LISTED });
           return { success: true, text: listed.text };
         }
         case 'kit_look':
@@ -480,16 +489,25 @@ export class LlmWorkspace {
       };
     this.reads.push({ revision: doc.revision, covers: listed.covers });
     for (const [name, covers] of Object.entries(shownWhole)) {
-      const { total, shown: entriesShown } = listed.lists[name]!;
-      let seen = this.listsShown.get(name);
-      if (seen?.revision !== doc.revision)
-        this.listsShown.set(name, (seen = { revision: doc.revision, entries: new Set() }));
-      for (const i of entriesShown) seen.entries.add(i);
-      // A list with no entries is shown by the first page, which has every list's title.
-      if (total ? seen.entries.size === total : from === 1)
+      if (this.listShown(name, doc.revision, listed.lists[name]!, from === 1))
         this.reads.push({ revision: doc.revision, covers });
     }
     return { success: true, text: listed.text };
+  }
+
+  /** Notes the entries of a list a page shows, and says whether every entry of it was shown at this revision, on one page or over several. */
+  private listShown(
+    name: string,
+    revision: number,
+    page: { total: number; shown: number[] },
+    first: boolean,
+  ): boolean {
+    let seen = this.listsShown.get(name);
+    if (seen?.revision !== revision)
+      this.listsShown.set(name, (seen = { revision, entries: new Set() }));
+    for (const i of page.shown) seen.entries.add(i);
+    // A list with no entries is shown by the first page, which has every list's title.
+    return page.total ? seen.entries.size === page.total : first;
   }
 
   /** A read of the work (kit_get_patch, kit_get_plugin): the text the model gets, and what it shows whole counts as read at `doc`'s revision. */

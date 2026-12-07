@@ -87,7 +87,7 @@ describe('kit_get_plugin', () => {
     );
     expect(withPicture).toContain('slider bar (look: radius 3, label "top")');
     expect(withPicture).toMatch(
-      /Assets in this patch: assets\/den-kit\/starfield\.jpg \(picture 1600×1067: Night sky/,
+      /Assets in this patch \(1; [^\n]*\):\n assets\/den-kit\/starfield\.jpg \(picture 1600×1067: Night sky/,
     );
     // One part's whole code on request.
     expect(describePlugin(doc, catalog, { canvas: 'canvas1' })).toContain('const AXES');

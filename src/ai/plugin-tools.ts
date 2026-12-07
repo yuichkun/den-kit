@@ -257,11 +257,20 @@ export function pluginPage(
       key => key === 'ui/groups',
     );
   const assets = Object.values(assetsOf(doc.files));
+  // An entry each, so a work with many assets goes on in pages; the list read whole says that one not listed is not there (ASSETS_LISTED).
   add(
-    `Assets in this patch: ${assets.length ? assets.map(a => `${a.id} (${assetKind(a)}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''})`).join('; ') : 'none'}. Bundled pictures can be used by id (kit_ui_reference "pictures").`,
-    // Every asset, and that one not listed is not there; groups that are not there, likewise.
-    key => key.startsWith('file:') || (key === 'ui/groups' && !groups.length),
+    assets.length
+      ? `Assets in this patch (${assets.length}; bundled pictures can be used by id, kit_ui_reference "pictures"):`
+      : 'Assets in this patch: none. Bundled pictures can be used by id (kit_ui_reference "pictures").',
+    // Groups that are not there.
+    key => key === 'ui/groups' && !groups.length,
   );
+  for (const a of assets)
+    entry(
+      'assets',
+      ` ${a.id} (${assetKind(a)}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''})`,
+      key => key === `file:${a.id}`,
+    );
   const worn = wornSkins(doc, catalog);
   add('');
   add(`On the plugin, back to front${worn}:`);
@@ -303,6 +312,7 @@ export function pluginPage(
   const entries = lines.filter(l => l.list !== undefined).length;
   const shown = pageOf(lines, options.from ?? 1, {
     lists: {
+      assets: { noun: 'assets', title: 'Assets in this patch (continued):' },
       plugin: {
         noun: 'things on the plugin',
         title: `On the plugin, back to front${worn} (continued):`,
@@ -315,10 +325,12 @@ export function pluginPage(
   });
   if (shown === null)
     throw new Error(
-      `There is no entry ${options.from}: the plugin lists ${entries} (what is on it, the controls not on it, then the problems). kit_get_plugin without "from" starts at the first.`,
+      `There is no entry ${options.from}: the plugin lists ${entries} (the assets, what is on it, the controls not on it, then the problems). kit_get_plugin without "from" starts at the first.`,
     );
   return shown;
 }
+/** What kit_get_plugin's list of assets shows once every entry of it was shown: each file of the work, and that one not listed is not there. */
+export const ASSETS_LISTED = (key: string) => key.startsWith('file:');
 const OFF_PLUGIN = 'Controls in the patch but not on the plugin';
 const PROBLEMS = 'Problems found by the checks';
 
