@@ -55,7 +55,9 @@ work before.
 
 ## Common shortcuts
 
-These shortcuts apply outside text inputs. The table uses macOS key names.
+These shortcuts apply outside text inputs. den-kit's docs use macOS key names; on Windows
+and Linux, press `Ctrl` for `⌘`, `Alt` for `⌥` and `Shift` for `⇧`, as den-kit's screens
+show there.
 
 | Shortcut                          | Action                                        |
 | --------------------------------- | --------------------------------------------- |

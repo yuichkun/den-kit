@@ -228,11 +228,14 @@ describe('audio engine', () => {
       0.3,
     );
     await glides('undo', k => k.undo(), 0.3, 1);
-    // Pitch in steps is not glided: a new note number is there at once.
+    // Pitch in steps is not glided: the first new note number the sound takes is 72, not a step on the way there.
     const note = await kit(page, async k => {
+      const param = k.engine.current.node.params.note1_note;
       k.commit([{ op: 'setValue', node: 'note1', port: 'note', value: 72 }]);
-      await new Promise(r => setTimeout(r, 6));
-      return k.engine.current.node.params.note1_note.value;
+      // `value` follows the audio thread, which a busy machine can hold back past a fixed wait.
+      for (let waited = 0; param.value === 60 && waited < 2000; waited += 2)
+        await new Promise(r => setTimeout(r, 2));
+      return param.value;
     });
     assert.equal(note, 72);
     await page.close();
