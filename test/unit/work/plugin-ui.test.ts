@@ -14,8 +14,10 @@ import { documentHash, parseDocument, serializeDocument } from '../../../src/wor
 import { PATCH_VERSION, emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
 import {
+  assetUses,
   isColor,
-  sanitizeCss,
+  emptyUi,
+  lookCss,
   stackOrder,
   withGroups,
   type AssetMeta,
@@ -913,18 +915,34 @@ describe('skins', () => {
   });
 });
 
-describe('plugin CSS', () => {
-  it("drops imports and every url() except the patch's own assets, and cannot close the style element", () => {
+describe('look CSS', () => {
+  const root = { root: '[data-plugin-root="p1"]', prefix: 'p1' };
+  it("applies only inside the plugin and loads only the work's own assets", () => {
     const css =
       '@import url(https://x/y.css); .a{background:url(https://evil/p.png)} .b{background:url("asset:assets/wood.jpg")} .c{background:url(asset:gone)}/* x */</style><script>';
-    const out = sanitizeCss(css, id =>
+    const out = lookCss(css, root, id =>
       id === 'assets/wood.jpg' ? 'blob:http://localhost/123' : null,
     );
-    expect(out).not.toContain('@import');
-    expect(out).not.toContain('evil');
-    expect(out).toContain('url("blob:http://localhost/123")');
-    expect(out).toContain('.c{background:none}');
-    expect(out).not.toMatch(/<\/?style/i);
+    expect(out).toBe(
+      '@scope ([data-plugin-root="p1"]) {\n.a{background:none} .b{background:url("blob:http://localhost/123")} .c{background:none}< /style><script>\n}',
+    );
+    // An asset that is not loaded yet, and a path that is not an asset's.
+    expect(lookCss('.a{background:url(asset:assets/wood.jpg)}', root, () => null)).toContain(
+      '.a{background:none}',
+    );
+    expect(lookCss('.a{background:url(asset:../x)}', root, () => 'blob:x')).toContain(
+      '.a{background:none}',
+    );
+  });
+
+  it('counts an asset the CSS names as used, however the url() is spelled', () => {
+    const ui = emptyUi();
+    ui.look.css =
+      '.a{background:url(asset:assets/a.png)} .b{mask:u\\72l("asset:assets/b c.png")} .c{d:url(https://x/assets/d.png)}';
+    expect([...assetUses(ui, [])]).toEqual([
+      ['assets/a.png', ['css']],
+      ['assets/b c.png', ['css']],
+    ]);
   });
 });
 

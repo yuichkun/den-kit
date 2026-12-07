@@ -175,6 +175,11 @@ the sound to `screen`.
   without fetch, sockets or storage (what still gets through is in
   [usage.md](usage.md#known-limitations)), reads the parameters and the sound, and moves
   controls the way a hand would, each move an operation.
+- The look's CSS is in the document and applies in den-kit's own page, so its text never
+  reaches the page: `src/work/css.ts` reads it as CSS and writes a rule that applies only
+  inside the plugin screen and loads only the work's assets, and the plugin's window
+  contains whatever that rule paints. Every den-kit page also loads pictures and fonts only
+  from its own origin and from memory.
 - A work can list the origins its code parts need, each with a reason, and the AI can add to
   the list. The person allows them for that work, and the host keeps that permission, never
   the work, so a work never arrives with network access already allowed.
