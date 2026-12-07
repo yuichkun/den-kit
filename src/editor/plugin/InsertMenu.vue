@@ -140,7 +140,7 @@ input {
 .group {
   color: var(--text-muted);
   font-size: 11px;
-  text-transform: uppercase;
+  text-transform: var(--case-control);
   letter-spacing: 0.06em;
 }
 .empty {

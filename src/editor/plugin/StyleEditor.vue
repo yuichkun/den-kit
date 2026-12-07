@@ -11,6 +11,7 @@ import {
 import ColorField from './ColorField.vue';
 import FillList from './FillList.vue';
 import NumberField from './NumberField.vue';
+import { vLabelled } from '../labelled.ts';
 
 const props = defineProps<{
   value: ElementStyle | undefined;
@@ -56,7 +57,7 @@ const addShadow = (glow: boolean) =>
       :assets="assets"
       @update="(fills: Fill[], done: boolean) => patch({ fill: fills }, done)"
     />
-    <div class="row">
+    <div v-labelled class="row">
       <label>{{ shape === 'line' ? 'Line' : 'Border' }}</label
       ><ColorField
         :value="value?.stroke?.color"
@@ -78,7 +79,7 @@ const addShadow = (glow: boolean) =>
         "
       />
     </div>
-    <div v-if="value?.stroke" class="row">
+    <div v-if="value?.stroke" v-labelled class="row">
       <label>Width</label
       ><NumberField
         :value="value.stroke.width"
@@ -99,7 +100,7 @@ const addShadow = (glow: boolean) =>
         <option>dotted</option>
       </select>
     </div>
-    <div v-if="shape !== 'ellipse' && shape !== 'line'" class="row">
+    <div v-if="shape !== 'ellipse' && shape !== 'line'" v-labelled class="row">
       <label>Corners</label
       ><NumberField
         :value="value?.radius"
@@ -110,7 +111,7 @@ const addShadow = (glow: boolean) =>
         @update="v => patch({ radius: v || null })"
       />
     </div>
-    <div class="row">
+    <div v-labelled class="row">
       <label>Opacity</label
       ><input
         type="range"
@@ -177,7 +178,7 @@ const addShadow = (glow: boolean) =>
       <button type="button" class="tiny" @click="addShadow(false)">+ Shadow</button
       ><button type="button" class="tiny" @click="addShadow(true)">+ Glow</button>
     </div>
-    <div class="row">
+    <div v-labelled class="row">
       <label>Rotate</label
       ><NumberField
         :value="value?.rotate"
@@ -188,7 +189,7 @@ const addShadow = (glow: boolean) =>
         @update="v => patch({ rotate: v || null })"
       />
     </div>
-    <div class="row">
+    <div v-labelled class="row">
       <label>Blend</label
       ><select
         :value="value?.blend ?? 'normal'"
@@ -204,7 +205,7 @@ const addShadow = (glow: boolean) =>
         <option v-for="b in BLEND_MODES" :key="b" :value="b">{{ b }}</option>
       </select>
     </div>
-    <div class="row">
+    <div v-labelled class="row">
       <label>Blur</label
       ><NumberField
         :value="value?.blur"
@@ -223,7 +224,7 @@ const addShadow = (glow: boolean) =>
   margin: 8px 0 2px;
   font-size: 12px;
   color: var(--text-muted);
-  text-transform: uppercase;
+  text-transform: var(--case-control);
   letter-spacing: 0.06em;
 }
 .row label {
