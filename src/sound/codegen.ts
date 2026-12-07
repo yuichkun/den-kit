@@ -886,7 +886,8 @@ export function generate(
       );
     for (const p of params)
       out.push(
-        `const ${p.name} = param.f32({ default: ${num(p.default)}, min: ${num(p.min)}, max: ${num(p.max)}, automationRate: 'a-rate' }).named('${p.name}');`,
+        // A control's min may be above its max; the AudioParam takes the values between them.
+        `const ${p.name} = param.f32({ default: ${num(p.default)}, min: ${num(Math.min(p.min, p.max))}, max: ${num(Math.max(p.min, p.max))}, automationRate: 'a-rate' }).named('${p.name}');`,
       );
     if (voiceInNode) {
       const c = voiceInNode.config;

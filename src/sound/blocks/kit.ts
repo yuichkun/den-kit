@@ -655,7 +655,10 @@ const valuePort = (node: PatchNode, id = 'value'): PortDef => {
     type: 'signal',
     role: 'control',
     hidden: true,
-    default: Math.min(max, Math.max(min, Number(node.config.initial ?? min))),
+    default: Math.min(
+      Math.max(min, max),
+      Math.max(Math.min(min, max), Number(node.config.initial ?? min)),
+    ),
     min,
     max,
     scale: node.config.scale === 'log' ? 'log' : 'linear',
