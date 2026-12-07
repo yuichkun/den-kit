@@ -132,15 +132,28 @@ export function pluginLines(
     ];
   }
   if (options.element) {
-    const el = doc.ui.elements[options.element];
-    if (!el)
+    const id = options.element;
+    const el = doc.ui.elements[id];
+    if (el)
+      return [
+        {
+          text: `Decoration ${el.id}:\n${JSON.stringify(el, null, 1)}`,
+          covers: key => within(key, `element:${el.id}`),
+        },
+      ];
+    const n = isWidget(doc, catalog, id) ? doc.nodes[id]! : null;
+    if (!n)
       throw new Error(
-        `No decoration "${options.element}". Decorations: ${Object.keys(doc.ui.elements).join(', ') || 'none'}.`,
+        `No decoration or control "${id}". On the plugin: ${stackOrder(doc.ui, []).join(', ') || 'nothing'}.`,
       );
+    const { label, panel, style, values, config } = n;
     return [
       {
-        text: `Decoration ${el.id}:\n${JSON.stringify(el, null, 1)}`,
-        covers: key => within(key, `element:${el.id}`),
+        text: `Control ${id} (${n.type}):\n${JSON.stringify({ label, panel: panel ?? null, style, values, config }, null, 1)}`,
+        covers: key =>
+          within(key, `node:${id}`) &&
+          (['', 'label', 'panel', 'style'].includes(fieldOf(key)) ||
+            /^(value|config):/.test(fieldOf(key))),
       },
     ];
   }
@@ -201,8 +214,36 @@ export function pluginLines(
     .filter(n => n.panel && isWidget(doc, catalog, n.id))
     .map(n => n.id);
   const order = stackOrder(doc.ui, placed);
+  // The short facts come before the long list, so a cut leaves them whole; each line of the list is also read alone
+  // with "element".
+  const unplaced = new Set(
+    Object.values(doc.nodes)
+      .filter(n => !n.panel && isWidget(doc, catalog, n.id))
+      .map(n => `node:${n.id}/panel`),
+  );
   add('');
-  add('On the plugin, back to front:');
+  add(
+    `On the plugin, back to front: ${order.join(', ') || 'nothing yet'}.`,
+    // The order, that a decoration not in it is gone, and that a control not in it is not placed.
+    key =>
+      key === 'ui/order' ||
+      unplaced.has(key) ||
+      (key.startsWith('element:') && !doc.ui.elements[key.slice(8).split('/')[0]!]),
+  );
+  const groups = Object.entries(doc.ui.groups);
+  if (groups.length)
+    add(
+      `Groups (move together): ${groups.map(([g, m]) => `${g} = [${m.join(', ')}]`).join('; ')}`,
+      key => key === 'ui/groups',
+    );
+  const assets = Object.values(assetsOf(doc.files));
+  add(
+    `Assets in this patch: ${assets.length ? assets.map(a => `${a.id} (${isFontAsset(a) ? 'font' : 'picture'}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''})`).join('; ') : 'none'}. Bundled pictures can be used by id (kit_ui_reference "pictures").`,
+    // Every asset, and that one not listed is not there; groups that are not there, likewise.
+    key => key.startsWith('file:') || (key === 'ui/groups' && !groups.length),
+  );
+  add('');
+  add('Each, back to front (one alone: kit_get_plugin {"element":"<id>"}):');
   if (!order.length) add(' (nothing yet)');
   for (const id of order) {
     const el = doc.ui.elements[id];
@@ -213,19 +254,6 @@ export function pluginLines(
       );
     else add(` ${widgetLine(doc, catalog, id)}`, widgetShown(doc, id));
   }
-  // The whole list: its order, that a decoration not in it is gone, and that a control not in it is not placed.
-  const unplaced = new Set(
-    Object.values(doc.nodes)
-      .filter(n => !n.panel && isWidget(doc, catalog, n.id))
-      .map(n => `node:${n.id}/panel`),
-  );
-  const last = lines.at(-1)!;
-  const own = last.covers;
-  last.covers = key =>
-    !!own?.(key) ||
-    key === 'ui/order' ||
-    unplaced.has(key) ||
-    (key.startsWith('element:') && !doc.ui.elements[key.slice(8).split('/')[0]!]);
   const off = Object.values(doc.nodes).filter(
     n =>
       !n.panel &&
@@ -237,19 +265,6 @@ export function pluginLines(
       `\nControls in the patch but not on the plugin (put one on with setPanel; a canvas can move them with f.set): ${off.map(n => widgetLine(doc, catalog, n.id)).join(' · ')}`,
       key => off.some(n => widgetShown(doc, n.id)(key)),
     );
-  const groups = Object.entries(doc.ui.groups);
-  if (groups.length)
-    add(
-      `\nGroups (move together): ${groups.map(([g, m]) => `${g} = [${m.join(', ')}]`).join('; ')}`,
-      key => key === 'ui/groups',
-    );
-  const assets = Object.values(assetsOf(doc.files));
-  add('');
-  add(
-    `Assets in this patch: ${assets.length ? assets.map(a => `${a.id} (${isFontAsset(a) ? 'font' : 'picture'}${a.width ? ` ${a.width}×${a.height}` : ''}${PICTURE_DOC[a.id] ? `: ${PICTURE_DOC[a.id]}` : a.source?.title ? `: ${a.source.title}` : ''})`).join('; ') : 'none'}. Bundled pictures can be used by id (kit_ui_reference "pictures").`,
-    // Every asset, and that one not listed is not there; groups that are not there, likewise.
-    key => key.startsWith('file:') || (key === 'ui/groups' && !groups.length),
-  );
   const parts = partNames(doc.files);
   const sources = Object.keys(textFiles(doc.files));
   add('');

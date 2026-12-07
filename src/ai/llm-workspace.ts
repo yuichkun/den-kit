@@ -915,18 +915,16 @@ export class LlmWorkspace {
     if (this.isTextFile(key)) return 'kit_read_file';
     const doc = this.deps.read();
     const head = key.split('/')[0]!;
+    // A decoration or a control's place and look: read alone, which always shows it whole.
     if (head.startsWith('element:')) {
       const id = head.slice('element:'.length);
-      const el = doc.ui.elements[id];
-      return el?.kind === 'canvas' || el?.kind === 'svg'
-        ? `kit_get_plugin {"element":"${id}"}`
-        : 'kit_get_plugin';
+      return doc.ui.elements[id] ? `kit_get_plugin {"element":"${id}"}` : 'kit_get_plugin';
     }
+    if (head.startsWith('node:') && ['panel', 'style'].includes(fieldOf(key)))
+      return `kit_get_plugin {"element":"${head.slice('node:'.length)}"}`;
     if (key === 'ui/look' && (doc.ui.look.css ?? '').length > CSS_SHOWN)
       return 'kit_get_plugin {"look":true}';
     if (key.startsWith('file:') || key.startsWith('ui/') || key === 'doc/theme')
-      return 'kit_get_plugin';
-    if (key.startsWith('node:') && ['panel', 'style'].includes(fieldOf(key)))
       return 'kit_get_plugin';
     if (head.startsWith('node:') && fieldOf(key) === 'code') {
       const id = head.slice('node:'.length);

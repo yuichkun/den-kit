@@ -251,7 +251,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_get_plugin',
     description:
-      'Read the plugin screen as it is now: its size and look (colour and font tokens, background, default skins), everything on it back to front (controls with their skin, value, range and what they drive; decorations and code parts with their exact fields), controls kept off it, groups, assets and the screen project\'s parts. With "canvas": one canvas element\'s whole code. With "element": one decoration whole (an SVG or canvas source not cut). With "look": true, the whole look (its CSS not cut).',
+      'Read the plugin screen as it is now: its size and look (colour and font tokens, background, default skins), everything on it back to front (controls with their skin, value, range and what they drive; decorations and code parts with their exact fields), controls kept off it, groups, assets and the screen project\'s parts. With "canvas": one canvas element\'s whole code. With "element": one decoration or control whole (an SVG or canvas source not cut; a control\'s place, look, values and settings). With "look": true, the whole look (its CSS not cut).',
     inputSchema: {
       type: 'object',
       properties: {

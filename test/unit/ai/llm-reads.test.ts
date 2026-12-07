@@ -179,7 +179,7 @@ describe('after the person changes something, what the AI reads decides whether 
           expect(r.text).toContain('after you read the work');
           // It names a tool that shows the change.
           expect(r.text).toMatch(
-            new RegExp(`Read (it|them) again with (${k.shownBy.join('|')}) \\(`),
+            new RegExp(`Read (it|them) again with (${k.shownBy.join('|')})( \\{[^}]*\\})? \\(`),
           );
           expect(k.now(doc())).toEqual(k.theirs);
         }
@@ -453,7 +453,9 @@ describe('what a tool cuts or does not show is not read', () => {
     await call('kit_get_patch');
     const refused = await back();
     expect(refused.success).toBe(false);
-    expect(refused.text).toContain('Read it again with kit_get_plugin (module meter1 (panel))');
+    expect(refused.text).toContain(
+      'Read it again with kit_get_plugin {"element":"meter1"} (module meter1 (panel))',
+    );
     expect(doc().nodes.meter1!.panel).toBeUndefined();
     await call('kit_get_plugin');
     const r = await back();
@@ -477,6 +479,53 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it('the order on the plugin counts as read from a long listing, and a control off the plugin is read alone', async () => {
+    const { session, t, o, call, doc } = request();
+    // Long decorations make the listing longer than it shows.
+    expect(
+      session.commit(
+        Array.from({ length: 15 }, (_, i) => ({
+          op: 'addElement',
+          element: {
+            id: `note${i}`,
+            kind: 'text',
+            text: 'n'.repeat(2000),
+            rect: { x: 0, y: i * 10, w: 50, h: 10 },
+          },
+        })) as Intent[],
+      ).ok,
+    ).toBe(true);
+    expect(session.commit([{ op: 'arrange', ids: ['note0'], to: 'front' }] as Intent[]).ok).toBe(
+      true,
+    );
+    const arrange = () =>
+      call('kit_apply_ops', { ops: [{ op: 'arrange', ids: ['note1'], to: 'front' }] });
+    expect((await arrange()).success).toBe(false);
+    expect((await call('kit_get_plugin')).text).toMatch(/… \(cut, \d+ chars\)$/);
+    const r = await arrange();
+    expect(r.success, r.text).toBe(true);
+    expect(doc().ui.order.at(-1)).toBe('note1');
+    // A keyboard off the plugin is not in the listing; read alone, its look counts as read.
+    expect(
+      session.commit([
+        { op: 'addNode', node: { id: 'keys1', type: 'ui.keyboard' } },
+        { op: 'setStyle', node: 'keys1', style: { tokens: { accent: '#ff0000' } } },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    const style = () =>
+      call('kit_apply_ops', {
+        ops: [{ op: 'setStyle', node: 'keys1', style: { tokens: { accent: '#00ff00' } } }],
+      });
+    const refused = await style();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('kit_get_plugin {"element":"keys1"}');
+    await call('kit_get_plugin', { element: 'keys1' });
+    const styled = await style();
+    expect(styled.success, styled.text).toBe(true);
+    expect(doc().nodes.keys1!.style?.tokens?.accent).toBe('#00ff00');
+    t.done(o.id);
+  });
+
   it('a refusal over things two tools show names both', async () => {
     const { session, t, o, call } = request();
     expect(
@@ -493,7 +542,7 @@ describe('what a tool cuts or does not show is not read', () => {
     });
     expect(r.success).toBe(false);
     expect(r.text).toContain(
-      'Read them again with kit_get_patch (module cut1 (hz)) and kit_get_plugin (title1 on the plugin (text))',
+      'Read them again with kit_get_patch (module cut1 (hz)) and kit_get_plugin {"element":"title1"} (title1 on the plugin (text))',
     );
     t.done(o.id);
   });
