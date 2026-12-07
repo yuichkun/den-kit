@@ -173,14 +173,21 @@ onMounted(() => {
   document.addEventListener('keydown', key, true);
   void nextTick(() => input.value?.focus());
 });
-// On a small window the sheet scrolls: keep what the keys are on in view.
+// On a small window the sheet scrolls: keep what the keys are on in view, which is in the
+// section they are in (the work chosen stays marked while the keys are on the looks).
 const sheet = ref<HTMLElement | null>(null);
+const KEYS_ON: Record<Section, string> = {
+  describe: '.describe',
+  works: '.work.current',
+  looks: '.row.looks .chip.on',
+  sounds: '.row.sounds .chip.on',
+};
 watch(
   [work, look, sound, section],
   () =>
     void nextTick(() =>
       sheet.value
-        ?.querySelector<HTMLElement>('.row.current, .work.current')
+        ?.querySelector<HTMLElement>(KEYS_ON[section.value])
         ?.scrollIntoView({ block: 'nearest' }),
     ),
 );
