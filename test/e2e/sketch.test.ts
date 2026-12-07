@@ -9,7 +9,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { openKit, savedRecord, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown, arg?: unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit, ${JSON.stringify(arg ?? null)})`);
@@ -292,9 +292,7 @@ describe('sketching for the AI', () => {
       });
       await pen('[data-testid=plugin-view] [data-testid=panel]', 80, 20);
       assert.equal(await marks(page, 'plugin').count(), 2);
-      await page.waitForFunction(
-        () => localStorage.getItem('den-kit:editor:stylus-draws') === 'off',
-      );
+      assert.equal(await savedRecord(page, 'den-kit:editor:stylus-draws', 'off'), 'off');
       assert.deepEqual(errors, []);
       await page.close();
     },

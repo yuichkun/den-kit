@@ -1,82 +1,158 @@
-// The Storage of the development host's page: records in localStorage, the contents
-// of work files in IndexedDB. A content the database refuses is not reported as kept.
+// The Storage of the development host's page: records and the contents of work files in
+// IndexedDB, records an earlier den-kit kept in localStorage moved there when they are read,
+// and records in localStorage where IndexedDB cannot be opened. What the database refuses is
+// not reported as kept.
 import { describe, expect, it } from 'vite-plus/test';
 import { browserStorage } from '../../../desktop/page/storage.ts';
 
-/** A localStorage of its own. */
-function records(): globalThis.Storage {
+/** A localStorage of its own that holds at most `quota` characters, as a browser's holds about 5 MB. */
+function records(quota = Infinity): globalThis.Storage {
   const data = new Map<string, string>();
+  const size = () => [...data].reduce((n, [k, v]) => n + k.length + v.length, 0);
   return {
     get length() {
       return data.size;
     },
     key: i => [...data.keys()][i] ?? null,
     getItem: key => data.get(key) ?? null,
-    setItem: (key, value) => void data.set(key, value),
+    setItem(key, value) {
+      if (size() - (data.get(key)?.length ?? 0) + key.length + value.length > quota)
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      data.set(key, value);
+    },
     removeItem: key => void data.delete(key),
     clear: () => data.clear(),
   };
 }
 
-/** An IndexedDB with one object store whose writes fail while `full()` says so. */
-function database(full: () => boolean) {
-  const data = new Map<string, unknown>();
-  type Handlers = Record<string, ((...args: unknown[]) => void) | null | unknown>;
+type Callback = (() => void) | null;
+interface Request {
+  result?: unknown;
+  error?: unknown;
+  onsuccess: Callback;
+  onerror: Callback;
+}
+
+/**
+ * An IndexedDB of named databases with one object store each. Transactions run one at a time
+ * in the order they were made, as readwrite transactions on one store do; a transaction ends
+ * once its requests, and those its callbacks made, are done. Writes fail while `full()` says so.
+ */
+function database(full: () => boolean = () => false) {
+  const stores = new Map<string, Map<string, unknown>>();
+  const queue: (() => void)[] = [];
+  let running = false;
   const later = (fn: () => void) => setTimeout(fn, 0);
-  const db = {
-    transaction() {
-      const tx: Handlers = { error: null };
-      const end = (ok: boolean) =>
-        later(() => {
-          if (ok) (tx.oncomplete as (() => void) | undefined)?.();
-          else {
-            tx.error = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-            (tx.onerror as (() => void) | undefined)?.();
-            (tx.onabort as (() => void) | undefined)?.();
-          }
-        });
-      tx.objectStore = () => ({
-        get(key: string) {
-          const r: Handlers = {};
-          later(() => {
-            r.result = data.get(key);
-            (r.onsuccess as (() => void) | undefined)?.();
-            end(true);
-          });
-          return r;
-        },
-        put(value: unknown, key: string) {
-          const r: Handlers = {};
-          const ok = !full();
-          later(() => {
-            if (ok) {
-              data.set(key, value);
-              (r.onsuccess as (() => void) | undefined)?.();
-            } else {
-              r.error = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-              (r.onerror as (() => void) | undefined)?.();
-            }
-            end(ok);
-          });
-          return r;
-        },
-      });
-      return tx;
-    },
+  const next = () => {
+    const start = queue.shift();
+    running = !!start;
+    start?.();
   };
-  return {
-    open() {
-      const r: Handlers = { result: db };
-      later(() => (r.onsuccess as (() => void) | undefined)?.());
+  const stats = { commits: 0 };
+  const open = (name: string) => {
+    const known = stores.has(name);
+    if (!known) stores.set(name, new Map());
+    const data = stores.get(name)!;
+    const db = {
+      onversionchange: null as Callback,
+      close() {},
+      transaction() {
+        const tx = {
+          error: null as unknown,
+          oncomplete: null as Callback,
+          onerror: null as Callback,
+          onabort: null as Callback,
+          commit: () => void stats.commits++,
+          objectStore: () => store,
+        };
+        const pending: (() => boolean)[] = [];
+        let failed = false;
+        const request = (run: (r: Request) => boolean): Request => {
+          const r: Request = { onsuccess: null, onerror: null };
+          pending.push(() => run(r));
+          return r;
+        };
+        const store = {
+          get: (key: string) =>
+            request(r => {
+              r.result = data.get(key);
+              r.onsuccess?.();
+              return true;
+            }),
+          getAllKeys: () =>
+            request(r => {
+              r.result = [...data.keys()];
+              r.onsuccess?.();
+              return true;
+            }),
+          put: (value: unknown, key: string) =>
+            request(r => {
+              if (full()) {
+                r.error = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+                r.onerror?.();
+                return false;
+              }
+              data.set(key, value);
+              r.onsuccess?.();
+              return true;
+            }),
+          delete: (key: string) =>
+            request(r => {
+              data.delete(key);
+              r.onsuccess?.();
+              return true;
+            }),
+        };
+        const step = () =>
+          later(() => {
+            const run = pending.shift();
+            if (run && !failed) {
+              if (!run()) failed = true;
+              step();
+              return;
+            }
+            if (failed) {
+              tx.error = new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+              tx.onerror?.();
+              tx.onabort?.();
+            } else tx.oncomplete?.();
+            next();
+          });
+        queue.push(step);
+        if (!running) {
+          running = true;
+          later(next);
+        }
+        return tx;
+      },
+    };
+    const r = {
+      result: db,
+      onupgradeneeded: null as Callback,
+      onsuccess: null as Callback,
+      onerror: null as Callback,
+      onblocked: null as Callback,
+    };
+    later(() => {
+      if (!known) r.onupgradeneeded?.();
+      r.onsuccess?.();
+    });
+    return r;
+  };
+  const factory = {
+    open: (name: string) => {
+      const r = open(name);
+      (r.result as { createObjectStore?: () => void }).createObjectStore = () => undefined;
       return r;
     },
   } as unknown as IDBFactory;
+  return { factory, stats };
 }
 
 describe("the development host's storage", () => {
   it('a content the database refuses is not reported as kept; once it is kept, another page reads it', async () => {
     let full = true;
-    const factory = database(() => full);
+    const { factory } = database(() => full);
     const storage = browserStorage(records(), factory);
     const bytes = new Uint8Array([1, 2, 3]);
     await expect(storage.writeContent('sha256-a', bytes)).rejects.toThrow(/quota/i);
@@ -84,5 +160,70 @@ describe("the development host's storage", () => {
     full = false;
     await storage.writeContent('sha256-a', bytes);
     expect(await browserStorage(records(), factory).readContent('sha256-a')).toEqual(bytes);
+  });
+
+  it('keeps records in IndexedDB: one larger than localStorage holds is kept, and another page reads it', async () => {
+    const { factory, stats } = database();
+    const local = records(1000);
+    const storage = browserStorage(local, factory);
+    const work = JSON.stringify({ text: 'x'.repeat(10_000) });
+    await storage.write('den-kit:editor:work', work);
+    // Committed at once: a record saved as the page goes away is kept.
+    expect(stats.commits).toBe(1);
+    expect(local.length).toBe(0);
+    const other = browserStorage(records(1000), factory);
+    expect(await other.keys('den-kit:editor:')).toEqual(['den-kit:editor:work']);
+    expect(await other.read('den-kit:editor:work')).toBe(work);
+    await other.remove('den-kit:editor:work');
+    expect(await storage.read('den-kit:editor:work')).toBeNull();
+  });
+
+  it('a record write the database refuses is not reported as kept', async () => {
+    let full = true;
+    const { factory } = database(() => full);
+    const storage = browserStorage(records(), factory);
+    await expect(storage.write('den-kit:editor:work', 'a')).rejects.toThrow(/quota/i);
+    expect(await storage.read('den-kit:editor:work')).toBeNull();
+    full = false;
+    await storage.write('den-kit:editor:work', 'a');
+    expect(await storage.read('den-kit:editor:work')).toBe('a');
+  });
+
+  it('moves a record an earlier den-kit kept in localStorage when it is read; a write made meanwhile wins', async () => {
+    const { factory } = database();
+    const local = records();
+    local.setItem('den-kit:editor:work', 'from localStorage');
+    local.setItem('den-kit:editor:my-parts', 'parts');
+    local.setItem('den-kit:theme', 'tile-light');
+    const storage = browserStorage(local, factory);
+    expect((await storage.keys('den-kit:editor:')).sort()).toEqual([
+      'den-kit:editor:my-parts',
+      'den-kit:editor:work',
+    ]);
+    expect(await storage.read('den-kit:editor:work')).toBe('from localStorage');
+    // Moved: the database keeps it, localStorage no longer does; what den-kit does not read stays.
+    expect(local.getItem('den-kit:editor:work')).toBeNull();
+    expect(local.getItem('den-kit:theme')).toBe('tile-light');
+    expect(await browserStorage(records(), factory).read('den-kit:editor:work')).toBe(
+      'from localStorage',
+    );
+    // A read that moves a record, and a write of it made before the read is done: the write stays.
+    const read = storage.read('den-kit:editor:my-parts');
+    const write = storage.write('den-kit:editor:my-parts', 'newer parts');
+    expect(await read).toBe('parts');
+    await write;
+    expect(await storage.read('den-kit:editor:my-parts')).toBe('newer parts');
+    expect(local.getItem('den-kit:editor:my-parts')).toBeNull();
+  });
+
+  it('keeps records in localStorage where IndexedDB cannot be opened', async () => {
+    const local = records();
+    const storage = browserStorage(local, null);
+    await storage.write('den-kit:editor:work', 'a');
+    expect(local.getItem('den-kit:editor:work')).toBe('a');
+    expect(await storage.keys('den-kit:editor:')).toEqual(['den-kit:editor:work']);
+    expect(await storage.read('den-kit:editor:work')).toBe('a');
+    await storage.remove('den-kit:editor:work');
+    expect(local.length).toBe(0);
   });
 });
