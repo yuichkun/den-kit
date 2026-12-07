@@ -33,13 +33,27 @@ const CLOSER = { '(': ')', '[': ']', '{': '}' } as const;
 
 /** At-rules a work's CSS may use; each one only groups or animates rules inside the scope. */
 const AT_RULES = new Set(['media', 'supports', 'container', 'keyframes']);
-/** Properties whose value names @keyframes. */
-const ANIMATION = new Set([
-  'animation',
-  'animation-name',
-  '-webkit-animation',
-  '-webkit-animation-name',
+/** Properties whose value names @keyframes: the shorthands also take the keywords below. */
+const ANIMATION = new Map<string, 'names' | 'shorthand'>([
+  ['animation', 'shorthand'],
+  ['-webkit-animation', 'shorthand'],
+  ['animation-name', 'names'],
+  ['-webkit-animation-name', 'names'],
 ]);
+/**
+ * Keywords of the animation shorthand, by the property each sets. In one animation, the
+ * first word that can be a property's keyword is that keyword; the same word again is a name.
+ */
+const ANIMATION_KEYWORDS = new Map<string, string>();
+for (const [property, words] of Object.entries({
+  timing: 'linear ease ease-in ease-out ease-in-out step-start step-end',
+  iteration: 'infinite',
+  direction: 'normal reverse alternate alternate-reverse',
+  fill: 'none forwards backwards both',
+  state: 'running paused',
+}))
+  for (const word of words.split(' ')) ANIMATION_KEYWORDS.set(word, property);
+const TIMING_FUNCTIONS = new Set(['linear', 'cubic-bezier', 'steps']);
 /** Functions a work's CSS may use: none of them loads a file. url() is handled apart. */
 const FUNCTIONS = new Set(
   [
@@ -349,7 +363,9 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
   /** `statements`: the list holds rules and declarations (the whole text, or a `{}` block). */
   const write = (nodes: Node[], statements: boolean) => {
     let start = true,
-      animation = false;
+      animation: 'names' | 'shorthand' | null = null;
+    /** The shorthand properties whose keyword the animation being read already has. */
+    const taken = new Set<string>();
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i]!;
       if (n.t === 'at') {
@@ -374,21 +390,39 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
       if (statements && start && n.t === 'ident') {
         let k = i + 1;
         while (nodes[k]?.t === 'ws') k++;
-        animation = isPunct(nodes[k], ':') && ANIMATION.has(n.v.toLowerCase());
+        animation = (isPunct(nodes[k], ':') && ANIMATION.get(n.v.toLowerCase())) || null;
+        taken.clear();
+        writeNode(n, false);
+        start = false;
+        continue;
       }
-      writeNode(n, animation);
+      // A name of the CSS's own keyframes, as an identifier or a string, unless it stands as a keyword.
+      let name = !!animation && (n.t === 'ident' || n.t === 'str') && names.has(n.v);
+      if (animation === 'shorthand') {
+        if (isPunct(n, ',')) taken.clear();
+        else if (n.t === 'fn' && TIMING_FUNCTIONS.has(n.v.toLowerCase())) taken.add('timing');
+        else if (n.t === 'ident') {
+          const property = ANIMATION_KEYWORDS.get(n.v.toLowerCase());
+          if (property && !taken.has(property)) {
+            taken.add(property);
+            name = false;
+          }
+        }
+      }
+      writeNode(n, name);
       if (n.t === 'ws') continue;
       start = isPunct(n, ';') || isCurly(n);
-      if (start) animation = false;
+      if (start) animation = null;
     }
   };
-  const writeNode = (n: Node, animation: boolean) => {
+  /** `name`: the node names keyframes of this CSS. */
+  const writeNode = (n: Node, name: boolean) => {
     switch (n.t) {
       case 'ws':
         out.space();
         break;
       case 'ident':
-        out.put(animation && names.has(n.v) ? renamed(n.v) : identText(n.v));
+        out.put(name ? renamed(n.v) : identText(n.v));
         break;
       case 'fn': {
         const kind = n.v.toLowerCase();
@@ -409,7 +443,7 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
         writeUrl(n.v);
         break;
       case 'str':
-        out.put(stringText(n.v));
+        out.put(name ? renamed(n.v) : stringText(n.v));
         break;
       case 'hash':
         out.put(`#${n.id ? identText(n.v) : nameText(n.v)}`);

@@ -135,7 +135,17 @@ describe("a work's CSS, written out for the page", () => {
     ).toBe(
       '@keyframes r-spin{to{rotate:360deg}} .a{animation:r-spin 1s linear} .b{animation-name: r-spin, pulse; color:spin}',
     );
-    expect(inner('@keyframes "a b"{to{opacity:0}}')).toBe('@keyframes r-a\\ b{to{opacity:0}}');
+    expect(
+      inner('@keyframes "a b"{to{opacity:0}} .a{animation:"a b" 1s;animation-name:"a b","c"}'),
+    ).toBe('@keyframes r-a\\ b{to{opacity:0}} .a{animation:r-a\\ b 1s;animation-name:r-a\\ b,"c"}');
+    // In the shorthand, a word that can be a keyword is the keyword the first time, in each animation.
+    expect(
+      inner(
+        '@keyframes linear{to{opacity:0}} @keyframes both{to{opacity:0}} .a{animation:linear 1s linear infinite, both 2s ease both, steps(2) linear both both;animation-name:linear}',
+      ),
+    ).toBe(
+      '@keyframes r-linear{to{opacity:0}} @keyframes r-both{to{opacity:0}} .a{animation:linear 1s r-linear infinite, both 2s ease r-both, steps(2) r-linear both r-both;animation-name:r-linear}',
+    );
     expect(inner('@keyframes {to{opacity:0}} .k{color:red}')).toBe('.k{color:red}');
   });
 
