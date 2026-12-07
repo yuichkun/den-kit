@@ -4,9 +4,10 @@
 // Nothing compiles here and nothing is saved: a value moved on the screen is the
 // player's own state (the sound follows it), never the work's record. The sound
 // starts when the person clicks, and comes back on any click or key after the
-// browser or device suspends it; the computer keys and MIDI play notes. The code
-// parts come from their own origin, named by ?parts=: never from the player's
-// origin, where they could reach the player.
+// browser or device suspends it; the computer keys and MIDI play notes. On an origin
+// the browser does not let play (neither https nor localhost), it says so instead of
+// offering to play. The code parts come from their own origin, named by ?parts=:
+// never from the player's origin, where they could reach the player.
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
 import { AudioEngine } from '../sound/audio-engine.ts';
@@ -108,6 +109,13 @@ onMounted(async () => {
       partsMessage.value = manifest.parts
         ? `serve the build's ${PARTS_FOLDER} folder from another origin and open this page with ?parts= and its address.`
         : 'this build has no code parts.';
+    // The browser gives the sound its AudioWorklet only on a secure origin: https or localhost.
+    if (!window.isSecureContext) {
+      state.value = 'failed';
+      message.value =
+        'This page plays sound only over https or from localhost. Put the build folder on an https server, or open it from localhost, then reload this page.';
+      return;
+    }
     state.value = 'ready';
   } catch (error) {
     state.value = 'failed';

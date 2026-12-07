@@ -8,13 +8,16 @@
 // record's without the text files, which only the record keeps. The build plays
 // the whole sound, whatever the editor has soloed. The sound comes back after the
 // browser or device suspends it, and after the audio device closes; a build missing
-// one of its files says so instead of offering to play. Needs den-kit's player build
-// (vp run build makes dist/player/).
+// one of its files, and a page on an origin the browser does not let play, say so
+// instead of offering to play, and a page opened as a file says how to open it. Needs
+// den-kit's player build (vp run build makes dist/player/).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createServer, type Server } from 'node:http';
-import { extname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { Page } from 'playwright';
 import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
@@ -565,5 +568,49 @@ describe('the player page', () => {
     );
     assert.equal(await player.locator('[data-testid=player-start]').count(), 0);
     await player.close();
+  });
+
+  it('says the page needs https or localhost to play, instead of offering to play, on an origin the browser does not let play', async () => {
+    const site = await serve(build, ISOLATED);
+    const player = await h.browser.newPage();
+    // As on a plain http address other than localhost, where the browser has no AudioWorklet.
+    await player.addInitScript(() =>
+      Object.defineProperty(window, 'isSecureContext', { value: false }),
+    );
+    await player.goto(`${site}/index.html`);
+    await player.waitForFunction(
+      () =>
+        document.querySelector('[data-testid=player]')?.getAttribute('data-state') !== 'loading',
+      null,
+      { timeout: 30000 },
+    );
+    assert.equal(await player.getAttribute('[data-testid=player]', 'data-state'), 'failed');
+    assert.equal(
+      await player.textContent('[data-testid=player-message]'),
+      'This page plays sound only over https or from localhost. Put the build folder on an https server, or open it from localhost, then reload this page.',
+    );
+    assert.equal(await player.locator('[data-testid=player-start]').count(), 0);
+    // The work's screen still shows.
+    await player.waitForSelector('[data-testid=player] .window');
+    await player.close();
+  });
+
+  it('says how to open the page when its index.html is opened as a file', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'den-kit-build-'));
+    try {
+      for (const [path, data] of build) {
+        mkdirSync(dirname(join(folder, path)), { recursive: true });
+        writeFileSync(join(folder, path), data);
+      }
+      const player = await h.browser.newPage();
+      await player.goto(pathToFileURL(join(folder, 'index.html')).href);
+      assert.equal(
+        (await player.textContent('[data-testid=player-file]'))?.trim(),
+        'This page plays only from a web server. Put the build folder on an https server, or serve it from localhost, then open its index.html there.',
+      );
+      await player.close();
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
