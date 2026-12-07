@@ -2,7 +2,7 @@
 // every transaction to keep each use of a part in step with its definition
 // (its inputs, parameters and outputs), dropping parts nothing uses any more.
 // Everything is expressed as resolved ops, so it undoes exactly.
-import type { Catalog, PortDef } from './catalog.ts';
+import { checkPortValue, clampPortValue, type Catalog, type PortDef } from './catalog.ts';
 import { freeSpotNear } from './layout.ts';
 import { fail } from './op-error.ts';
 import type { ResolvedOp } from './ops.ts';
@@ -28,6 +28,7 @@ import {
   clone,
   nextEdgeId,
   nextNodeId,
+  own,
   type NodeId,
   type ParamRange,
   type PartDef,
@@ -41,6 +42,7 @@ import {
   type Value,
   type XY,
 } from './schema.ts';
+import { cutText } from './text.ts';
 
 export interface PartDraft {
   doc: PatchDocument;
@@ -54,7 +56,8 @@ const byPlace = (a: PatchNode, b: PatchNode) =>
 const MAX_PARAMS = 8;
 
 export function requirePart(doc: PatchDocument, id: unknown): PartDef {
-  if (typeof id !== 'string' || !doc.parts[id]) {
+  const part = own(doc.parts, id);
+  if (!part) {
     const known = Object.values(doc.parts).map(p => `${p.id} (${p.name})`);
     fail(
       'unknown-part',
@@ -64,11 +67,11 @@ export function requirePart(doc: PatchDocument, id: unknown): PartDef {
         : 'The patch has no parts yet (makePart makes one from modules).',
     );
   }
-  return doc.parts[id as string]!;
+  return part!;
 }
 
 function requireUse(doc: PatchDocument, id: unknown): PatchNode & { part: string } {
-  const n = typeof id === 'string' ? doc.nodes[id] : undefined;
+  const n = own(doc.nodes, id);
   if (!n) fail('unknown-node', `No node "${String(id)}".`);
   if (n!.type !== 'kit.part' || !n!.part) fail('not-part', `${n!.id} is not a part.`);
   requirePart(doc, n!.part);
@@ -141,7 +144,7 @@ function autoName(doc: PatchDocument, catalog: Catalog, ids: readonly NodeId[]):
     titles.length > 3
       ? `${titles.slice(0, 2).join(' + ')} + ${titles.length - 2} more`
       : titles.join(' + ');
-  return name.slice(0, 48) || 'Part';
+  return cutText(name, 48) || 'Part';
 }
 
 /**
@@ -158,9 +161,7 @@ export function makePart(
   const doc = () => draft.doc;
   const ids = [...new Set(Array.isArray(intent.ids) ? intent.ids : [])];
   if (!ids.length) fail('bad-intent', 'makePart needs the ids of the modules to put in the part.');
-  for (const id of ids)
-    if (typeof id !== 'string' || !doc().nodes[id])
-      fail('unknown-node', `No node "${String(id)}".`);
+  for (const id of ids) if (!own(doc().nodes, id)) fail('unknown-node', `No node "${String(id)}".`);
   const scope = doc().nodes[ids[0]!]!.inside;
   if (ids.some(id => doc().nodes[id]!.inside !== scope))
     fail(
@@ -178,7 +179,7 @@ export function makePart(
   const moving = flowOrder(doc(), chosen);
   const name =
     typeof intent.name === 'string' && intent.name.trim()
-      ? intent.name.trim().slice(0, 60)
+      ? cutText(intent.name.trim(), 60)
       : autoName(doc(), catalog, moving);
   const partId = intent.id ?? partIdFor(doc(), name);
   if (!PART_ID_PATTERN.test(partId))
@@ -472,7 +473,7 @@ export function detachPart(
   if (usesOf(doc(), def.id).length < 2)
     fail('not-shared', `${def.name} is used only here, so it is already its own.`);
   let name =
-    typeof intent.name === 'string' && intent.name.trim() ? intent.name.trim().slice(0, 60) : '';
+    typeof intent.name === 'string' && intent.name.trim() ? cutText(intent.name.trim(), 60) : '';
   if (!name) {
     const names = new Set(Object.values(doc().parts).map(p => p.name));
     for (let k = 2; ; k++)
@@ -533,14 +534,15 @@ export function updatePart(
   const def = requirePart(draft.doc, intent.part);
   const next = clone(def);
   if (intent.name !== undefined) {
-    const name = String(intent.name ?? '')
-      .trim()
-      .slice(0, 60);
+    if (typeof intent.name !== 'string') fail('bad-value', 'A part name is text.');
+    const name = cutText(intent.name.trim(), 60);
     if (!name) fail('bad-value', 'A part needs a name.');
     next.name = name;
   }
   if (intent.doc !== undefined) {
-    const text = intent.doc === null ? '' : String(intent.doc).trim().slice(0, 600);
+    if (intent.doc !== null && typeof intent.doc !== 'string')
+      fail('bad-value', 'A part description is text (or null to remove it).');
+    const text = intent.doc === null ? '' : cutText(intent.doc.trim(), 600);
     if (text) next.doc = text;
     else delete next.doc;
   }
@@ -592,7 +594,7 @@ export function updatePart(
   const labels = intent.labels ?? {};
   if (typeof labels !== 'object') fail('bad-intent', 'labels is {portOrParamId: "Label" | null}.');
   for (const [id, raw] of Object.entries(labels)) {
-    const label = typeof raw === 'string' ? raw.trim().slice(0, 40) : '';
+    const label = typeof raw === 'string' ? cutText(raw.trim(), 40) : '';
     const param = next.params.find(p => p.id === id);
     const port = [...next.inputs, ...next.outputs].find(p => p.id === id);
     if (param) {
@@ -670,7 +672,7 @@ export function addParam(
 ) {
   const { catalog } = draft;
   const def = requirePart(draft.doc, intent.part);
-  const n = draft.doc.nodes[intent.node];
+  const n = own(draft.doc.nodes, intent.node);
   if (!n || n.inside !== def.id)
     fail(
       'unknown-node',
@@ -702,7 +704,7 @@ export function addParam(
     const next = clone(def),
       param = next.params.find(p => p.id === existing.id)!;
     if (typeof intent.label === 'string' && intent.label.trim())
-      param.label = intent.label.trim().slice(0, 40);
+      param.label = cutText(intent.label.trim(), 40);
     if (intent.range !== undefined && intent.range !== null)
       param.range = checkParamRange(intent.range, port!, `${n!.id}.${port!.id}`);
     if (JSON.stringify(next) !== JSON.stringify(def))
@@ -718,7 +720,7 @@ export function addParam(
   const id = intent.id ?? freePortId(port!.id, taken, 'param');
   const label =
     typeof intent.label === 'string' && intent.label.trim()
-      ? intent.label.trim().slice(0, 40)
+      ? cutText(intent.label.trim(), 40)
       : undefined;
   const range =
     intent.range !== undefined && intent.range !== null
@@ -786,7 +788,7 @@ export function checkPlacement(
     if (
       def?.kind === 'part' &&
       typeof part === 'string' &&
-      doc.parts[part] &&
+      own(doc.parts, part) &&
       (part === host.id || partUsesDeep(doc, part, host.id))
     )
       fail('part-recursion', `${doc.parts[part]!.name} cannot be used inside itself.`);
@@ -913,7 +915,7 @@ export function syncPorts(draft: PartDraft) {
   }
 }
 
-/** A use's ports changed: drop cables to ports that are gone, give new parameters a value, forget values of removed ones. */
+/** A use's ports changed: drop cables to ports that are gone, give new parameters a value, keep values in range, forget values of removed ones. */
 function followPorts(draft: PartDraft, id: NodeId) {
   const node = draft.doc.nodes[id]!;
   const inputs = draft.catalog.inputs(node),
@@ -938,6 +940,12 @@ function followPorts(draft: PartDraft, id: NodeId) {
         from: undefined,
         to: def.default ?? (def.type === 'gate' ? false : 0),
       });
+  // A parameter whose new range leaves its value out takes the value to the nearest end.
+  for (const [port, def] of params) {
+    const value = draft.doc.nodes[id]!.values[port];
+    if (typeof value === 'number' && Number.isFinite(value) && checkPortValue(def, value))
+      draft.apply({ op: 'setValue', node: id, port, from: value, to: clampPortValue(def, value) });
+  }
   // Spreads of parameters that are gone (or no longer knobs) go too.
   const spread = draft.doc.nodes[id]!.spread;
   if (spread) {

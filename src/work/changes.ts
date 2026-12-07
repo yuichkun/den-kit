@@ -7,7 +7,7 @@
 import type { ResolvedOp } from './ops.ts';
 
 export type ChangeKey = string;
-/** When an author last read the work: one revision for all of it, or one for each key it changes. */
+/** When an author last read the work: one revision for all of it, or one for each key. */
 export type ReadAt = number | ((key: ChangeKey) => number);
 export interface Change {
   revision: number;
@@ -129,37 +129,41 @@ export class ChangeLog {
   }
 
   /**
-   * What someone other than `author` changed after `revision` (for each key the
-   * ops change, when it gives one per key) in what the ops touch: what an author
-   * who read the work then has not seen. An undo is a change too: the AI is told
-   * when the person took its edit back.
+   * What someone other than `author` changed after `revision` in what the ops
+   * touch: what an author who read the work then has not seen. When `revision`
+   * gives one per key, it is asked for `at`, what both the change and the ops touch:
+   * the narrower of the two keys, as one holds the other (one value of a module the
+   * ops remove, or the one value the ops set of a module someone added). An undo is
+   * a change too: the AI is told when the person took its edit back.
    */
   unseen(
     ops: readonly ResolvedOp[],
     revision: ReadAt,
     author: string,
-  ): Array<{ key: ChangeKey; change: Change }> {
-    const found = new Map<ChangeKey, Change>();
+  ): Array<{ key: ChangeKey; change: Change; at: ChangeKey }> {
+    const found = new Map<ChangeKey, { key: ChangeKey; change: Change; at: ChangeKey }>();
     for (const op of ops)
-      for (const key of keysOf(op)) {
-        const read = typeof revision === 'number' ? revision : revision(key);
+      for (const key of keysOf(op))
         for (const [k, list] of this.around(key)) {
           const last = list.at(-1);
+          const at = k.length > key.length ? k : key;
+          const read = typeof revision === 'number' ? revision : revision(at);
           if (last && last.change.revision > read && last.change.author !== author)
-            found.set(k, last.change);
+            found.set(k, { key: k, change: last.change, at });
         }
-      }
-    return [...found].map(([key, change]) => ({ key, change }));
+    return [...found.values()];
   }
 
   /**
    * Edits by someone other than `author` after `revision` that still stand
-   * (not undone): what undoing `author`'s earlier change must leave as it is.
+   * (not undone), apart from those of the transactions `own`: what undoing
+   * `author`'s earlier change must leave as it is.
    */
   standing(
     ops: readonly ResolvedOp[],
     revision: number,
     author: string,
+    own: readonly string[] = [],
   ): Array<{ key: ChangeKey; change: Change }> {
     const found = new Map<ChangeKey, Change>();
     for (const op of ops)
@@ -170,7 +174,8 @@ export class ChangeLog {
               e.kind !== 'undo' &&
               !e.undone &&
               e.change.revision > revision &&
-              e.change.author !== author
+              e.change.author !== author &&
+              !own.includes(e.change.tx)
             )
               found.set(k, e.change);
     return [...found].map(([key, change]) => ({ key, change }));

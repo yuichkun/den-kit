@@ -13,7 +13,8 @@
 //     ten times finer.
 //  2. Double-clicking a knob or a slider returns it to its default value.
 //  3. One wheel notch moves a knob or a slider by 1% of its range; with Shift,
-//     by 0.1%.
+//     by 0.1%. A trackpad moves it by as much as it scrolls, counted in notches
+//     as the browser counts them (`notchesOf` in dom.ts).
 //  4. The keyboard follows WAI-ARIA's slider: the arrow keys move by 1% of the
 //     range, Shift with an arrow and Page Up / Page Down by 10%, Home and End go
 //     to the minimum and the maximum.

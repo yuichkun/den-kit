@@ -13,6 +13,16 @@ import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts'
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
+/** Lets the browser draw a few frames, so it updates what is under a resting mouse. */
+const frames = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>(r => {
+        let n = 3;
+        const tick = () => (--n ? requestAnimationFrame(tick) : r());
+        requestAnimationFrame(tick);
+      }),
+  );
 interface ElementInfo {
   id: string;
   kind: string;
@@ -31,6 +41,27 @@ const els = (page: Page): Promise<ElementInfo[]> =>
 /** A 2×2 red PNG as bytes. */
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR42mP4z8DwH4QZYAwAR8oH+Rq28akAAAAASUVORK5CYII=';
+/** A 10 ms mono WAV of silence (16-bit PCM at 48 kHz), as bytes. */
+function silentWav(): number[] {
+  const frames = 480;
+  const view = new DataView(new ArrayBuffer(44 + frames * 2));
+  const text = (at: number, s: string) =>
+    [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + frames * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 48000, true);
+  view.setUint32(28, 96000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, frames * 2, true);
+  return Array.from(new Uint8Array(view.buffer));
+}
 
 let h: Harness;
 before(async () => {
@@ -137,21 +168,79 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it('Shift+Space adds the top match after typing, even with the mouse resting over the list; moving the mouse still picks a row', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await page.keyboard.press('Shift+Space');
+    const menu = (await page.locator('[data-testid=insert-menu]').boundingBox())!;
+    // The list opens in the middle of the plugin, where the mouse usually is.
+    await page.mouse.move(menu.x + menu.width / 2, menu.y + menu.height * 0.3);
+    const current = () => page.locator('.insert-menu .item.current').getAttribute('data-insert');
+    let restedOnAnother = false;
+    for (const c of 'knob') {
+      await page.keyboard.type(c);
+      await frames(page);
+      assert.equal(
+        await page.locator('.insert-menu .item').first().getAttribute('data-insert'),
+        await current(),
+        `after "${c}" the top row is chosen`,
+      );
+      // Only the chosen row is lit, also while another row is under the resting mouse.
+      const rows = await page.evaluate(() => {
+        const all = [...document.querySelectorAll<HTMLElement>('.insert-menu .item')];
+        return {
+          lit: all
+            .filter(row => getComputedStyle(row).backgroundColor !== 'rgba(0, 0, 0, 0)')
+            .map(row => row.dataset.insert),
+          under: all.find(row => row.matches(':hover'))?.dataset.insert ?? null,
+        };
+      });
+      assert.deepEqual(rows.lit, [await current()], `after "${c}" only the chosen row is lit`);
+      restedOnAnother ||= rows.under !== null && rows.under !== (await current());
+    }
+    assert.ok(restedOnAnother, 'the mouse rested over a row that was not the chosen one');
+    // A name that matches comes before a description that mentions it (the lamp's).
+    assert.equal(await current(), 'knob');
+    // Moving the mouse over a row chooses it.
+    const second = (await page.locator('.insert-menu .item').nth(1).boundingBox())!;
+    await page.mouse.move(second.x + 10, second.y + second.height / 2);
+    assert.equal(
+      await current(),
+      await page.locator('.insert-menu .item').nth(1).getAttribute('data-insert'),
+    );
+    // Typing again goes back to the top row, and Enter adds it.
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('b');
+    await frames(page);
+    assert.equal(await current(), 'knob');
+    const knobs = () =>
+      kit(
+        page,
+        k => Object.values<any>(k.doc.value.nodes).filter((n: any) => n.type === 'ui.knob').length,
+      );
+    const n0 = await knobs();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=insert-menu]', { state: 'detached' });
+    assert.equal(await knobs(), n0 + 1, 'Enter added a knob');
+    assert.ok(!(await els(page)).some(e => e.kind === 'led'), 'no lamp was added');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a sound file dropped on the plugin becomes an asset, and den-kit says where to use it', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await pluginEdit(page);
-    await page.evaluate(() => {
+    await page.evaluate(wav => {
       const dt = new DataTransfer();
-      dt.items.add(
-        new File([new TextEncoder().encode('RIFF\0\0\0\0WAVE')], 'kick.wav', { type: 'audio/wav' }),
-      );
+      dt.items.add(new File([Uint8Array.from(wav)], 'kick.wav', { type: 'audio/wav' }));
       document
         .querySelector('.stage')!
         .dispatchEvent(
           new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }),
         );
-    });
+    }, silentWav());
     await page.waitForSelector('[data-testid=toast]:has-text("Sound")');
     assert.equal(
       await page.locator('[data-testid=toast]').innerText(),
@@ -164,6 +253,47 @@ describe('building the plugin screen by hand', () => {
         Object.values<any>(k.doc.value.nodes).filter(n => n.type === 'den.samplePlayer').length,
       ]),
       [['assets/kick.wav'], [], 0],
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a sound file the browser cannot read is refused with the reason, on the plugin and on the patch', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    // A WAV's head with an encoding no browser reads: it would only ever play as silence.
+    const broken = silentWav();
+    broken[20] = 0x34;
+    broken[21] = 0x12;
+    await page.evaluate(wav => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(wav)], 'broken.wav', { type: 'audio/wav' }));
+      document
+        .querySelector('.stage')!
+        .dispatchEvent(
+          new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }),
+        );
+    }, broken);
+    await page.waitForSelector('[data-testid=toast]:has-text("broken.wav")');
+    assert.equal(
+      await page.locator('[data-testid=toast]').innerText(),
+      '"broken.wav" could not be read as sound (the file may be damaged).',
+    );
+    const samplers = await page.evaluate(
+      async wav =>
+        (window as any).__kit.addSamplers(
+          [new File([Uint8Array.from(wav)], 'broken.wav', { type: 'audio/wav' })],
+          { x: 0, y: 0 },
+        ),
+      broken,
+    );
+    assert.deepEqual(samplers, []);
+    assert.deepEqual(
+      await kit(page, k =>
+        Object.keys(k.doc.value.files).filter((p: string) => p.startsWith('assets/')),
+      ),
+      [],
     );
     assert.deepEqual(errors, []);
     await page.close();
@@ -341,6 +471,29 @@ describe('building the plugin screen by hand', () => {
       null,
       { timeout: 10000 },
     );
+    // Code that does not load shows why, and still does after a frame's time limit has passed.
+    await page.evaluate(
+      code => (window as any).__kit.commit([{ op: 'updateElement', id: 'canvas1', set: { code } }]),
+      'export default function draw(ctx, f) { ctx.fillRect(0, 0, 10, ; }',
+    );
+    const loadError = () =>
+      page.evaluate(() =>
+        document
+          .querySelector('[data-element=canvas1] [data-canvas-error]')
+          ?.getAttribute('data-canvas-error'),
+      );
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[data-element=canvas1] [data-canvas-error]')
+          ?.getAttribute('data-canvas-error')
+          ?.startsWith('Loading: '),
+      null,
+      { timeout: 10000 },
+    );
+    const why = await loadError();
+    await page.waitForTimeout(2500);
+    assert.equal(await loadError(), why);
     // An endless loop: stopped after the time limit, with a message; the editor still answers.
     await kit(page, k =>
       k.commit([
@@ -384,6 +537,99 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it('a canvas keeps its picture and its setup when it moves or the work changes elsewhere, also in its code editor', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    // It paints once and never clears, counts its setups and keeps a drag in f.state; it tells
+    // the test what it sees through its error line, the one way out of its worker.
+    const code = `let setups = 0;
+export default {
+  setup(ctx, f) { setups++; f.state.drag = false; },
+  draw(ctx, f) {
+    f.state.n = (f.state.n || 0) + 1;
+    if (f.state.n === 1) { ctx.fillStyle = '#f00'; ctx.fillRect(0, 0, 10, 10); }
+    postMessage({ type: 'error', message: JSON.stringify({ setups, red: ctx.getImageData(2, 2, 1, 1).data[0] }) });
+  },
+  pointer(e, f) {
+    if (e.type === 'down') { f.state.drag = true; f.setNorm('kq', e.x / f.w); }
+    else if (e.type === 'move' && f.state.drag) f.setNorm('kq', e.x / f.w);
+    else if (e.type === 'up') f.state.drag = false;
+  },
+};`;
+    await page.evaluate(
+      code =>
+        (window as any).__kit.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'kq',
+              type: 'ui.knob',
+              label: 'Q',
+              pos: { x: -300, y: 0 },
+              config: { min: 0, max: 10, scale: 'linear', unit: '' },
+              values: { value: 0 },
+            },
+          },
+          {
+            op: 'addElement',
+            element: { kind: 'canvas', code, rect: { x: 40, y: 40, w: 300, h: 60 } },
+          },
+        ]),
+      code,
+    );
+    await pluginEdit(page);
+    const main = '[data-testid=plugin-view] [data-element=canvas1] .canvas-box';
+    const seen = async (box: string) => {
+      await page.evaluate(
+        () =>
+          new Promise(r => {
+            let n = 0;
+            const next = () => (++n >= 10 ? r(null) : requestAnimationFrame(next));
+            requestAnimationFrame(next);
+          }),
+      );
+      return page.evaluate(
+        box => JSON.parse(document.querySelector(box)?.getAttribute('data-canvas-error') ?? 'null'),
+        box,
+      );
+    };
+    await page.waitForSelector(`${main}[data-canvas-error]`);
+    assert.deepEqual(await seen(main), { setups: 1, red: 255 });
+    // Moved: the same picture, no new setup.
+    await kit(page, k =>
+      k.commit([
+        { op: 'updateElement', id: 'canvas1', set: { rect: { x: 60, y: 40, w: 300, h: 60 } } },
+      ]),
+    );
+    assert.deepEqual(await seen(main), { setups: 1, red: 255 });
+    // The same canvas without its report: in the code editor's preview, a drag kept in f.state
+    // follows the mouse to its end, while every step changes the work.
+    await page.evaluate(
+      code => (window as any).__kit.commit([{ op: 'updateElement', id: 'canvas1', set: { code } }]),
+      code.replace(/\n\s*postMessage\(.*\);/, ''),
+    );
+    await page.waitForSelector(`${main}:not([data-canvas-error])`);
+    await kit(page, k => k.select(['canvas1']));
+    await page.keyboard.press('Enter');
+    const preview =
+      '[data-testid=canvas-editor] [data-element=canvas1] .canvas-box[data-interactive]';
+    await page.waitForSelector(preview);
+    const b = (await page.locator(preview).boundingBox())!;
+    await page.mouse.move(b.x + b.width * 0.2, b.y + b.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 12; i++) {
+      await page.mouse.move(b.x + b.width * (0.2 + 0.05 * i), b.y + b.height / 2);
+      await page.evaluate(
+        () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))),
+      );
+    }
+    await page.mouse.up();
+    const kq: number = await kit(page, k => k.doc.value.nodes.kq.values.value);
+    assert.ok(Math.abs(kq - 8) < 0.2, `the drag ended at ${kq}, not 8`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it("a canvas's code editor has the keys while open: after Apply they edit the code, and the plugin behind never takes them", async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
@@ -413,6 +659,44 @@ describe('building the plugin screen by hand', () => {
     await page.keyboard.press('Backspace');
     await page.waitForTimeout(200);
     assert.deepEqual(await kit(page, k => k.doc.value.ui.elements.canvas1?.rect ?? null), rect);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it("a canvas's code editor shows the draft's error at full size, also for a canvas larger than the preview", async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addElement',
+          element: {
+            kind: 'canvas',
+            code: 'export default (ctx, f) => ctx.fillRect(0, 0, f.w, f.h);',
+            rect: { x: 20, y: 20, w: 640, h: 360 },
+          },
+        },
+      ]),
+    );
+    await kit(page, k => k.select(['canvas1']));
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=canvas-editor]');
+    await page.fill(
+      '[data-testid=canvas-source]',
+      'export default function draw(ctx, f) {\n  ctx.fillRect(0, 0, f.w, f.h);\n  ctx.fillRect(0, 0, nope.w, 1);\n}',
+    );
+    const status = page.locator('[data-testid=canvas-status]');
+    await status.waitFor({ timeout: 10000 });
+    assert.equal(await status.textContent(), 'Drawing: nope is not defined (line 3)');
+    // Its text is not scaled down with the preview.
+    assert.ok((await status.boundingBox())!.height >= 14);
+    // Fixed: the error goes.
+    await page.fill(
+      '[data-testid=canvas-source]',
+      'export default function draw(ctx, f) {\n  ctx.fillRect(0, 0, f.w, f.h);\n}',
+    );
+    await status.waitFor({ state: 'detached', timeout: 10000 });
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -479,6 +763,55 @@ describe('building the plugin screen by hand', () => {
     assert.equal(await page.locator('[data-element=led1] .led.lit').count(), 0);
     await page.click('[data-widget=sw1] dk-toggle');
     await page.waitForSelector('[data-element=led1] .led.lit');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a canvas that handled the mouse and then broke lets the mouse through, with the usual cursor', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    // It hides the cursor while the mouse is over it, and breaks on a press.
+    const code = `export default {
+  draw(ctx, f) {
+    if (f.pointer.over) f.cursor('none');
+    if (f.state.broken) throw new Error('broke');
+  },
+  pointer(e, f) { if (e.type === 'down') f.state.broken = true; },
+};`;
+    await page.evaluate(
+      code =>
+        (window as any).__kit.commit([
+          {
+            op: 'addElement',
+            element: { kind: 'canvas', code, rect: { x: 40, y: 40, w: 300, h: 100 } },
+          },
+        ]),
+      code,
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    const box = '[data-testid=plugin-view] [data-element=canvas1] .canvas-box';
+    await page.waitForSelector(`${box}[data-interactive]`);
+    const b = (await page.locator(box).boundingBox())!;
+    await page.mouse.move(b.x + 50, b.y + 50);
+    await page.waitForFunction(
+      box => (document.querySelector(box) as HTMLElement).style.cursor === 'none',
+      box,
+    );
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForSelector(`${box}[data-canvas-error]`);
+    await page.mouse.move(b.x + 60, b.y + 60);
+    assert.deepEqual(
+      await page.evaluate(box => {
+        const el = document.querySelector(box) as HTMLElement;
+        return {
+          cursor: el.style.cursor,
+          mouse: getComputedStyle(el).pointerEvents,
+          interactive: el.hasAttribute('data-interactive'),
+        };
+      }, box),
+      { cursor: '', mouse: 'none', interactive: false },
+    );
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -614,6 +947,126 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it('a press on a canvas that handles the mouse takes the focus from the AI prompt: the computer keys play after it', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.evaluate(() =>
+      (window as any).__kit.commit([
+        {
+          op: 'addElement',
+          element: {
+            kind: 'canvas',
+            code: 'export default { draw(ctx, f) { ctx.clearRect(0, 0, f.w, f.h); }, pointer() {} };',
+            rect: { x: 40, y: 40, w: 300, h: 200 },
+          },
+        },
+      ]),
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-element=canvas1] .canvas-box[data-interactive]');
+    // A request half typed, then a press on the canvas.
+    await page.click('[data-testid=ai-input]');
+    await page.keyboard.type('rain');
+    const b = (await page.locator('[data-element=canvas1] .canvas-box').boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute('data-testid')),
+      'plugin-view',
+    );
+    // A plays its note instead of going into the prompt, which keeps what was typed.
+    await page.keyboard.down('KeyA');
+    await page.waitForFunction(() => (window as any).__kit.heldNotes.value.length === 1);
+    await page.keyboard.up('KeyA');
+    assert.equal(await page.inputValue('[data-testid=ai-input]'), 'rain');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a canvas draws at the pixels it is shown with: turned, in a larger window, on a denser screen', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    // The code reports its canvas's pixels the way the worker reports an error, so the box shows them.
+    const CODE = `export default ctx =>
+  postMessage({ type: 'error', message: ctx.canvas.width + 'x' + ctx.canvas.height });`;
+    await page.evaluate(
+      code =>
+        (window as any).__kit.commit([
+          {
+            op: 'addElement',
+            element: { id: 'flat', kind: 'canvas', code, rect: { x: 40, y: 40, w: 300, h: 60 } },
+          },
+          {
+            op: 'addElement',
+            element: {
+              id: 'turned',
+              kind: 'canvas',
+              code,
+              rect: { x: 40, y: 200, w: 300, h: 60 },
+              style: { rotate: 90 },
+            },
+          },
+        ]),
+      CODE,
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-element=turned] .canvas-box[data-canvas-error]');
+    /** Each canvas's pixels, and the pixels a 300 × 60 canvas is shown with now (the plugin's scale, the screen's density). */
+    const pixels = () =>
+      page.evaluate(() => {
+        const panel = document.querySelector<HTMLElement>(
+          '[data-testid=plugin-view] [data-testid=panel]',
+        )!;
+        const k = (panel.getBoundingClientRect().width / panel.offsetWidth) * devicePixelRatio;
+        const of = (id: string) =>
+          (
+            document
+              .querySelector(`[data-element=${id}] .canvas-box`)
+              ?.getAttribute('data-canvas-error') ?? '0x0'
+          )
+            .split('x')
+            .map(Number);
+        return {
+          shown: [Math.round(300 * k), Math.round(60 * k)],
+          flat: of('flat'),
+          turned: of('turned'),
+        };
+      });
+    /** Waits until a canvas is shown wider than `wider` pixels and both canvases have as many. */
+    const sharp = async (when: string, wider = 0) => {
+      const ok = (p: { shown: number[]; flat: number[]; turned: number[] }) =>
+        p.shown[0]! > wider &&
+        [p.flat, p.turned].every(c => c.every((v, i) => Math.abs(v - p.shown[i]!) <= 1));
+      let p = await pixels();
+      for (let i = 0; i < 60 && !ok(p); i++) {
+        await page.waitForTimeout(50);
+        p = await pixels();
+      }
+      assert.ok(ok(p), `${when}: ${JSON.stringify(p)}`);
+      return p.shown;
+    };
+    const start = await sharp('at the start');
+    await page.setViewportSize({ width: 1900, height: 1200 });
+    const larger = await sharp('in a larger window', start[0]! * 1.2);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1900,
+      height: 1200,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    // An emulated screen does not make the page look at its media queries again; a real one does.
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'screen' });
+    const denser = await sharp('on a denser screen', larger[0]! * 1.5);
+    assert.ok(
+      Math.abs(denser[0]! - larger[0]! * 2) <= 1,
+      `twice the pixels (${larger} → ${denser})`,
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a work opens with every value showing (text bound to its controls)', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
@@ -633,6 +1086,67 @@ describe('building the plugin screen by hand', () => {
     await shows('340 Hz');
     await shows('0.720');
     await shows('3.40 oct');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a needle meter draws its needle in a narrow box, such as the size a meter is added at', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'vu1', type: 'ui.meter', panel: { x: 300, y: 120, w: 24, h: 120 } },
+        },
+        { op: 'setStyle', node: 'vu1', style: { skin: { name: 'needle' } } },
+      ]),
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-testid=plugin-view] dk-scope');
+    await page.waitForTimeout(300); // a few frames
+    // More than the face's own colour: the scale and the needle are drawn on it.
+    const colours = await page.evaluate(() => {
+      const canvas = document
+        .querySelector('[data-testid=plugin-view] dk-scope')!
+        .shadowRoot!.querySelector('canvas')!;
+      const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+      const seen = new Set<number>();
+      for (let i = 0; i < data.length; i += 4)
+        seen.add((data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]!);
+      return seen.size;
+    });
+    assert.ok(colours > 8, `only ${colours} colours on the face`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a canvas stopped by an error draws again once new props fix it', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addElement',
+          element: {
+            kind: 'canvas',
+            code: 'export default (ctx, f) => { ctx.fillStyle = f.props.color.trim(); ctx.fillRect(0, 0, f.w, f.h); };',
+            props: {},
+            rect: { x: 40, y: 40, w: 200, h: 100 },
+          },
+        },
+      ]),
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    const box = '[data-testid=plugin-view] [data-element=canvas1] .canvas-box';
+    await page.waitForSelector(`${box}[data-canvas-error*="trim"]`, { timeout: 10000 });
+    await kit(page, k =>
+      k.commit([{ op: 'updateElement', id: 'canvas1', set: { props: { color: 'red' } } }]),
+    );
+    await page.waitForSelector(`${box}:not([data-canvas-error])`, { timeout: 10000 });
+    // And it keeps drawing.
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator(`${box}[data-canvas-error]`).count(), 0);
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -810,6 +1324,39 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it("a knob's name too long for it ends in an ellipsis inside the knob, as a slider's does", async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'kl',
+            type: 'ui.knob',
+            label: 'Delay Feedback Amount, Left and Right',
+            panel: { x: 40, y: 40, w: 84, h: 96 },
+          },
+        },
+      ]),
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-testid=plugin-view] dk-knob');
+    const label = await page.evaluate(() => {
+      const knob = document.querySelector('[data-testid=plugin-view] dk-knob')!;
+      const el = knob.shadowRoot!.querySelector<HTMLElement>('.label')!;
+      const [k, l] = [knob.getBoundingClientRect(), el.getBoundingClientRect()];
+      return {
+        inside: l.left >= k.left - 0.5 && l.right <= k.right + 0.5,
+        ellipsis:
+          getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth,
+      };
+    });
+    assert.deepEqual(label, { inside: true, ellipsis: true });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('Enter presses a focused button or switch and leaves the focus on it (rule 6); elsewhere it goes to the AI input', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
@@ -950,6 +1497,41 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it('arrows on one thing are one undo step; moving the next thing right after starts a step of its own', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    await kit(page, k => {
+      k.commit(
+        [20, 200].map(y => ({
+          op: 'addElement',
+          element: { kind: 'shape', shape: 'rect', rect: { x: 300, y, w: 60, h: 40 } },
+        })),
+      );
+      k.select([]);
+    });
+    const at = () =>
+      kit(page, k =>
+        ['shape1', 'shape2'].map(id => {
+          const r = k.doc.value.ui.elements[id].rect;
+          return `${r.x},${r.y}`;
+        }),
+      );
+    await page.click('[data-shield=shape1]');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await page.click('[data-shield=shape2]');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    assert.deepEqual(await at(), ['302,20', '300,202']);
+    await page.keyboard.press('Control+KeyZ');
+    assert.deepEqual(await at(), ['302,20', '300,200']);
+    await page.keyboard.press('Control+KeyZ');
+    assert.deepEqual(await at(), ['300,20', '300,200']);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('an empty plugin says how to start in one sentence, on two lines at most', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
@@ -965,6 +1547,62 @@ describe('building the plugin screen by hand', () => {
       return text.getBoundingClientRect().height / scale / line;
     });
     assert.ok(lines <= 2.5, `the hint takes ${lines.toFixed(1)} lines`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('in Edit mode a press anywhere on a control picks it up, a black key of a keyboard too; in Play the key plays', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'keys', type: 'ui.keyboard', panel: { x: 20, y: 20, w: 400, h: 120 } },
+        },
+      ]),
+    );
+    await pluginEdit(page);
+    // The middle of the first black key, as the page draws it.
+    const black = await page.evaluate(() => {
+      const keyboard = document.querySelector('[data-widget=keys] dk-keyboard')!;
+      const key = keyboard.shadowRoot!.querySelector<HTMLElement>('.b')!;
+      const r = key.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, note: Number(key.dataset.note) };
+    });
+    assert.equal(
+      await page.evaluate(
+        ({ x, y }) => (document.elementFromPoint(x, y) as HTMLElement | null)?.dataset.shield,
+        black,
+      ),
+      'keys',
+      'the edit layer is on top of the black key',
+    );
+    const before = await kit(page, k => k.doc.value.nodes.keys.panel.x);
+    await page.mouse.move(black.x, black.y);
+    await page.mouse.down();
+    assert.deepEqual(await kit(page, k => k.heldNotes.value), [], 'no note plays in Edit mode');
+    await page.mouse.move(black.x + 40, black.y + 10, { steps: 5 });
+    await page.mouse.up();
+    assert.deepEqual(await kit(page, k => k.selection.value), ['keys']);
+    assert.ok(
+      (await kit(page, k => k.doc.value.nodes.keys.panel.x)) > before,
+      'the keyboard moved',
+    );
+    // In Play mode the same black key plays its note.
+    await page.keyboard.press('Control+KeyE');
+    await page.waitForSelector('[data-testid=plugin-edit]:not(.active)');
+    const moved = await page.evaluate(() => {
+      const key = document
+        .querySelector('[data-widget=keys] dk-keyboard')!
+        .shadowRoot!.querySelector<HTMLElement>('.b')!;
+      const r = key.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    await page.mouse.move(moved.x, moved.y);
+    await page.mouse.down();
+    await page.waitForFunction(n => (window as any).__kit.heldNotes.value.includes(n), black.note);
+    await page.mouse.up();
     assert.deepEqual(errors, []);
     await page.close();
   });
