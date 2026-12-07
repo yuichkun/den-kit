@@ -176,10 +176,14 @@ const load = computed(() => {
   const cpu = session.validation.value.cost.cpu;
   return cpu < 0.25 ? null : { text: formatCpu(cpu), heavy: cpu > COST_LIMITS.warnCpu };
 });
-// Problems that belong to the whole patch (not one module) and the safety mute.
+// Problems that belong to the whole patch (not one module), the safety mute and the stop of ⌘..
 const banner = computed(() => {
   const lines: string[] = [];
   if (session.healthMessage.value) lines.push(session.healthMessage.value);
+  if (session.soundStopped.value)
+    lines.push(
+      'Sound is stopped (⌘.). Play a note, or change the patch or the Input, and it plays again.',
+    );
   for (const i of session.issues.value)
     if (!i.node && i.severity === 'error') lines.push(i.message);
   if (session.compileStatus.value === 'error' && !session.compileIssues.value.some(i => i.node))

@@ -169,6 +169,8 @@ export class KitSession {
   readonly healthMuted = ref(false);
   /** Shown as a banner while the safety stage keeps the output muted. */
   readonly healthMessage = ref('');
+  /** ⌘. stopped the sound, and nothing has brought it back yet. */
+  readonly soundStopped = ref(false);
   /** Notes held from the on-screen keyboard, the computer keyboard or MIDI (for the keyboard display). */
   readonly heldNotes = ref<number[]>([]);
   readonly midiState = ref<'off' | 'on' | 'denied' | 'unsupported'>('off');
@@ -263,6 +265,7 @@ export class KitSession {
               if (message && !muted) this.toast('warn', message);
               this.healthMessage.value = muted ? message : '';
             },
+            stopped: stopped => (this.soundStopped.value = stopped),
             error: message => this.toast('error', `Audio: ${message}`),
             startable: () => this.startHostedSound(),
           },
@@ -1210,7 +1213,7 @@ export class KitSession {
     this.engine.noteOff(note);
     this.heldNotes.value = this.engine.heldNotes;
   }
-  /** Stop everything (⌘.): release notes and reset DSP state. */
+  /** Stop everything (⌘.): release notes, reset DSP state and stop the output until something is played again. */
   panic() {
     this.engine.panic();
     this.heldNotes.value = this.engine.heldNotes;

@@ -34,7 +34,7 @@ includes.
    output to an input to connect them. Turn unconnected input knobs to change
    the sound without recompiling.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
-   keys. `Z` and `X` change octaves; `⌘.` stops all notes.
+   keys. `Z` and `X` change octaves; `⌘.` stops all sound.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
    Use “→ Plugin” in the patch inspector to expose an input as a control.
 5. Type an AI request such as “add reverb” or “make a bass with a

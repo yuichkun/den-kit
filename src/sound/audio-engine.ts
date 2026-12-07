@@ -41,6 +41,8 @@ interface Live {
 export interface EngineEvents {
   state?: (state: EngineState, message: string) => void;
   health?: (message: string, muted: boolean) => void;
+  /** The output was stopped by `panic`, or sounds again. */
+  stopped?: (stopped: boolean) => void;
   error?: (message: string) => void;
   /** The context a start left waiting has begun to run: a start now succeeds. */
   startable?: () => void;
@@ -117,6 +119,8 @@ export class AudioEngine {
   /** The node being swapped in (not yet `current`): it may run away in its very first render quanta. */
   private incoming: Node | null = null;
   private healthMuted = false;
+  /** `panic` stopped the output: it stays quiet until `resume`. */
+  private stopped = false;
   private loadSerial = 0;
   /** The values the newest load began with, kept up to date until its node plays. */
   private loadingValues: Record<string, number> | null = null;
@@ -216,7 +220,7 @@ export class AudioEngine {
     this.urls.clear();
     this.stats.registrations = 0;
     this.rawAnalyser = new AnalyserNode(ctx, { fftSize: 2048 });
-    this.master = new GainNode(ctx, { gain: this.volume });
+    this.master = new GainNode(ctx, { gain: this.stopped ? 0 : this.volume });
     this.outAnalyser = new AnalyserNode(ctx, { fftSize: 2048 });
     let last: AudioNode = this.rawAnalyser.connect(this.master);
     // The computer's speakers get the output clipped; a host that runs the audio gets it as the patch puts it out.
@@ -376,6 +380,7 @@ export class AudioEngine {
           node.midi.midi?.send({ type: 'noteOn', channel: 0, note, velocity } as never);
     this.stats.swaps++;
     this.retryAfterChange(); // a new patch gets a fresh chance if the old one had to be muted
+    this.resume(); // a new patch is heard
     if (previous) {
       previous.gain.gain.cancelScheduledValues(now);
       previous.gain.gain.setValueAtTime(previous.gain.gain.value, now);
@@ -534,7 +539,7 @@ export class AudioEngine {
 
   setVolume(volume: number) {
     this.volume = Math.max(0, Math.min(1, volume));
-    if (this.master && this.ctx && !this.healthMuted)
+    if (this.master && this.ctx && !this.healthMuted && !this.stopped)
       this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.01);
   }
 
@@ -565,22 +570,42 @@ export class AudioEngine {
   }
 
   private send(event: Record<string, unknown>) {
+    if (event.type === 'noteOn') this.resume(); // a note played is heard
     // Note-offs go to every live node (incl. fading ones) so nothing sticks across a swap.
     for (const live of [this.current, ...this.fading]) live?.node.midi.midi?.send(event as never);
   }
 
-  /** Panic: release everything and reset all DSP state (History, codebox state, delays). */
+  /**
+   * Panic: release everything, reset all DSP state (History, codebox state, delays) and stop the output, so that
+   * the test input of an effect and a patch that sounds by itself are quiet too. The output stays stopped until a
+   * note is played, a patch is swapped in or the test input is picked (`resume`): to change what brings it back,
+   * change who calls `resume`.
+   */
   panic() {
     this.stopPhrase();
     this.allNotesOff();
     for (const live of [this.current, ...this.fading])
       live?.node.events.reset?.emit({ value: 1 } as never);
     this.healthTimes = [];
+    // A patch the safety stage muted is turned back on instead: it is quiet already.
     if (this.healthMuted) {
       this.healthMuted = false;
       this.setVolume(this.volume);
       this.events.health?.('Audio reset.', false);
+    } else if (this.master && this.ctx && !this.stopped) {
+      this.stopped = true;
+      this.master.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.005);
+      this.events.stopped?.(true);
     }
+  }
+
+  /** The output `panic` stopped sounds again. */
+  private resume() {
+    if (!this.stopped) return;
+    this.stopped = false;
+    this.setVolume(this.volume);
+    this.events.stopped?.(false);
   }
 
   /** The patch changed: give a muted patch another chance (it mutes again if it still runs away). */
@@ -615,7 +640,7 @@ export class AudioEngine {
       false,
     );
     setTimeout(() => {
-      if (!this.healthMuted && this.master && this.ctx)
+      if (!this.healthMuted && !this.stopped && this.master && this.ctx)
         this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.05);
     }, 250);
   }
@@ -637,6 +662,7 @@ export class AudioEngine {
   // ---- Test input for effect patches -------------------------------------------
   setTestSignal(signal: TestSignal) {
     this.testSignal = signal;
+    this.resume(); // the input picked is heard
     this.applyTestSignal();
   }
   get testSignalKind() {
