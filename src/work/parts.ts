@@ -974,6 +974,21 @@ export function expandedId(
   return [...path.map(seg), seg(node)].join('_');
 }
 
+/** Whether `node` runs per voice, seen from the part entered through `path`: inside parts, as its expanded first copy does. */
+export function scopeHere(
+  doc: PatchDocument,
+  catalog: Catalog,
+  path: readonly NodeId[],
+  node: NodeId,
+  checked: { analysis: Analysis; flatAnalysis: Analysis },
+): Scope {
+  return (
+    (path.length
+      ? checked.flatAnalysis.scope.get(expandedId(doc, path, node, catalog))
+      : checked.analysis.scope.get(node)) ?? 'global'
+  );
+}
+
 // ---- what one place in the patch looks like ------------------------------
 
 /**

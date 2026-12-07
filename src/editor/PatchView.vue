@@ -21,7 +21,7 @@ import '@vue-flow/core/dist/style.css';
 import '@vue-flow/core/dist/theme-default.css';
 import { createsCycle } from '../work/scope.ts';
 import type { Intent } from '../work/ops.ts';
-import { expandedId } from '../work/parts.ts';
+import { scopeHere } from '../work/parts.ts';
 import { copiesOf } from '../work/stacks.ts';
 import { useSession } from './context.ts';
 import KitNode from './KitNode.vue';
@@ -80,10 +80,7 @@ const nodes = computed(() => {
   const doc = session.doc.value;
   const path = session.partPath.value;
   const v = session.validation.value;
-  const scopeOf = (id: string) =>
-    (path.length
-      ? v.flatAnalysis.scope.get(expandedId(doc, path, id, session.catalog))
-      : v.analysis.scope.get(id)) ?? 'global';
+  const scopeOf = (id: string) => scopeHere(doc, session.catalog, path, id, v);
   const connected = new Map<string, string[]>();
   for (const e of Object.values(doc.edges))
     (connected.get(e.to.node) ?? connected.set(e.to.node, []).get(e.to.node)!).push(e.to.port);

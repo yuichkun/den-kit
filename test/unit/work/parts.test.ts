@@ -15,7 +15,7 @@ import {
   type Intent,
   type ResolvedOp,
 } from '../../../src/work/ops.ts';
-import { flatten, MAX_EXPANDED, partIdFor, usesOf } from '../../../src/work/parts.ts';
+import { flatten, MAX_EXPANDED, partIdFor, scopeHere, usesOf } from '../../../src/work/parts.ts';
 import { formatIssue } from '../../../src/work/issues.ts';
 import { documentHash, parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { PATCH_VERSION, type PatchDocument } from '../../../src/work/schema.ts';
@@ -724,6 +724,18 @@ describe('what the checks and the compiler say, in terms of the patch as drawn',
     expect(v.analysis.scope.get('tone1')).toBe('voice');
     expect(v.analysis.live.has('tone1')).toBe(true);
     expect(v.flatAnalysis.scope.get('tone1_osc1')).toBe('voice');
+  });
+  it('seen from inside a part, a module runs per voice as what it expands into does (the first copy of a stacked use)', () => {
+    const doc = apply(toned().doc, { op: 'makePart', ids: ['gain1'], name: 'Level' }).doc;
+    const v = validate(doc, catalog);
+    expect(v.analysis.scope.get('filter1')).toBeUndefined();
+    expect(scopeHere(doc, catalog, [], 'tone1', v)).toBe('voice');
+    expect(scopeHere(doc, catalog, ['tone1'], 'filter1', v)).toBe('voice');
+    expect(scopeHere(doc, catalog, ['level1'], 'gain1', v)).toBe('global');
+    const stacked = apply(doc, { op: 'setCount', node: 'tone1', count: 2 }).doc;
+    expect(scopeHere(stacked, catalog, ['tone1'], 'filter1', validate(stacked, catalog))).toBe(
+      'voice',
+    );
   });
   it('a codebox inside a part used twice is one module (inlined and type-checked once) with an instance per use', () => {
     const doc = apply(
