@@ -305,7 +305,8 @@ export class LlmWorkspace {
     const problems = validate(doc, catalog)
       .issues.filter(i => i.severity !== 'info')
       .map(formatIssue);
-    const text = JSON.stringify({ name: doc.name, nodes, cables, problems }, null, 1);
+    const parts = Object.values(doc.parts);
+    const text = JSON.stringify({ name: doc.name, parts, nodes, cables, problems }, null, 1);
     const onPlugin = Object.values(doc.nodes).filter(
       n => n.panel && catalog.find(n.type)?.kind === 'widget',
     ).length;
@@ -313,31 +314,34 @@ export class LlmWorkspace {
     const described = describePatch(doc, catalog, { maxChars: 6000, includeIssues: false });
     const head = `${described}\n${screen}`;
     const at = head.length + 2;
-    // What it shows whole: each part (in the description), each module (in the JSON, apart from its place on the
-    // plugin and its look there, and code too long to show), the cables, and that what is not listed is not there.
+    // What it shows whole, in the JSON: each part's definition, each module (apart from its place on the plugin and its
+    // look there, and code too long to show), the cables, and that what is not listed is not there.
     const marks: Mark[] = [
       { end: head.length, covers: key => key === 'doc/name' || key === 'doc/size' },
     ];
-    for (const part of Object.values(doc.parts)) {
-      const end = `Inside (nodes with inside: "${part.id}"):`;
-      const i = described.indexOf(end);
-      if (i >= 0)
-        marks.push({ end: i + end.length, covers: key => within(key, `part:${part.id}`) });
-    }
-    if (!/\n… \(truncated, \d+ nodes\)$/.test(described))
-      marks.push({
-        end: described.length,
-        covers: key => key.startsWith('part:') && !doc.parts[key.slice(5).split('/')[0]!],
-      });
     let from = 0;
-    for (const node of nodes) {
-      const entry = JSON.stringify(node, null, 1).replaceAll('\n', '\n  ');
+    /** Where an entry of a list in the JSON ends (-1: not found). */
+    const entryEnd = (item: unknown) => {
+      const entry = JSON.stringify(item, null, 1).replaceAll('\n', '\n  ');
       const i = text.indexOf(entry, from);
-      if (i < 0) continue;
+      if (i < 0) return -1;
       from = i + entry.length;
+      return at + from;
+    };
+    for (const part of parts) {
+      const end = entryEnd(part);
+      if (end >= 0) marks.push({ end, covers: key => within(key, `part:${part.id}`) });
+    }
+    marks.push({
+      end: at + text.indexOf('\n "nodes": '),
+      covers: key => key.startsWith('part:') && !doc.parts[key.slice(5).split('/')[0]!],
+    });
+    for (const node of nodes) {
+      const end = entryEnd(node);
+      if (end < 0) continue;
       const codeCut = (doc.nodes[node.id]?.code?.length ?? 0) > CODE_SHOWN;
       marks.push({
-        end: at + from,
+        end,
         covers: key => {
           if (!within(key, `node:${node.id}`)) return false;
           const field = fieldOf(key);

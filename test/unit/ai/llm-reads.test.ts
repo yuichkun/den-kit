@@ -220,6 +220,36 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it("a part's definition counts as read after kit_get_patch even when the patch's summary cuts it off", async () => {
+    const { session, t, o, call, doc } = request();
+    // Thirty parts make the summary longer than it shows: the last of them are cut off it.
+    const type = doc().nodes.gain1!.type;
+    const ids = Array.from({ length: 30 }, (_, i) => `p${String(i).padStart(2, '0')}`);
+    expect(
+      session.commit(
+        ids.flatMap(id => [
+          { op: 'addNode', node: { id: `${id}n`, type, pos: { x: 0, y: 900 } } },
+          { op: 'makePart', ids: [`${id}n`], name: `Part ${id}`, id },
+        ]) as Intent[],
+      ).ok,
+    ).toBe(true);
+    const read = (await call('kit_get_patch')).text;
+    expect(read).toContain('… (truncated');
+    expect(read).not.toContain('Inside (nodes with inside: "p29")');
+    expect(session.commit([{ op: 'updatePart', part: 'p29', name: 'Mine' }]).ok).toBe(true);
+    const rename = () =>
+      call('kit_apply_ops', { ops: [{ op: 'updatePart', part: 'p29', name: 'AI' }] });
+    const refused = await rename();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('Read it again with kit_get_patch (part p29)');
+    expect(doc().parts.p29!.name).toBe('Mine');
+    await call('kit_get_patch');
+    const r = await rename();
+    expect(r.success, r.text).toBe(true);
+    expect(doc().parts.p29!.name).toBe('AI');
+    t.done(o.id);
+  });
+
   it("a codebox's code longer than kit_get_patch shows is not read", async () => {
     const { session, t, o, call, doc } = request();
     const long = `${code('abs')}\n// ${'y'.repeat(5000)}`;
