@@ -530,7 +530,7 @@ export function uiReference(
       ].join('\n');
     case 'canvas':
       return [
-        'Canvas elements: JavaScript that draws on a canvas every frame, in a worker (no page, no network). export default draw(ctx, f), or { setup(ctx, f), draw(ctx, f), pointer(e, f) }.',
+        'Canvas elements: JavaScript that draws on a canvas every frame, in a worker that has only computing and drawing (no page, no network, no storage, no importing other code, no eval, new Function or WebAssembly). export default draw(ctx, f), or { setup(ctx, f), draw(ctx, f), pointer(e, f) }.',
         'f (each frame): f.w, f.h (its size in design px; the canvas is already scaled) · f.t, f.dt (seconds) · f.level, f.peak (the sound now, 0..1) · f.wave (256 samples) · f.spectrum (64 bands, 0..1, low to high)',
         "  f.value(id) (a control's value in its units), f.norm(id) (0..1), f.xy(id), f.on(id), f.range(id) → {min, max, log, unit} · f.color(\"accent\") (the look's colours) · f.props (the element's props) · f.state (kept between frames; setup runs again after a resize)",
         'With pointer(e, f), the canvas takes the mouse while the plugin plays (not while editing): e.type is "down", "move", "up", "wheel", "double" or "leave"; e.x, e.y in the canvas; e.dx, e.dy (moves since the last event; wheel: 100 a notch of a mouse wheel, less at a time from a trackpad); e.shift, e.alt, e.meta. f.pointer = {x, y, over, down, …} for drawing hover and press.',

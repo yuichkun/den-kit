@@ -48,12 +48,12 @@ export interface BridgeClientOptions {
   settings?: AISettingsControl | 'bridge' | null;
   /** Signing in in den-kit, when this host offers it. */
   account?: AIAccount | null;
-  /** Per-launch token injected by `dev` (virtual:kit-bridge); null when no bridge was started. */
+  /** The bridge's per-launch token (from the host's preload, or fetchBridgeToken); null when no bridge was started. */
   token: string | null;
   url?: string;
   tab?: string;
   createSocket?: (url: string) => SocketLike;
-  /** Re-read the token after a bridge restart (GET /__kit/token through the Vite proxy). */
+  /** Re-read the token after a bridge restart (fetchBridgeToken by default). */
   fetchToken?: () => Promise<string | null>;
   backoff?: { baseMs: number; maxMs: number };
 }
@@ -105,7 +105,7 @@ export class BridgeClient implements AI {
     this.tab = options.tab ?? Math.random().toString(36).slice(2, 10);
     this.createSocket =
       options.createSocket ?? (url => new WebSocket(url) as unknown as SocketLike);
-    this.fetchToken = options.fetchToken ?? defaultFetchToken;
+    this.fetchToken = options.fetchToken ?? fetchBridgeToken;
     this.backoff = options.backoff ?? { baseMs: 500, maxMs: 10000 };
   }
 
@@ -418,7 +418,8 @@ function defaultUrl() {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${WS_PATH}`;
 }
 
-async function defaultFetchToken(): Promise<string | null> {
+/** The bridge's token, read with fetch() from the page's own server, which gives it to nothing else (bridge/server.ts). */
+export async function fetchBridgeToken(): Promise<string | null> {
   const res = await fetch('/__kit/token', { cache: 'no-store' });
   if (!res.ok) return null;
   const data = (await res.json()) as { token?: unknown };

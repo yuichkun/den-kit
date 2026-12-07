@@ -31,7 +31,8 @@ includes.
 
 1. Choose an example on the start screen, or open a new work.
 2. In **Patch**, add modules from the palette or press `Tab` to search. Drag an
-   output to an input to connect them. Turn unconnected input knobs to change
+   output to an input to connect them. Drag the end of a cable at an input to
+   another input to move it, or onto the empty patch to unplug it. Turn unconnected input knobs to change
    the sound without recompiling.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
    keys. `Z` and `X` change octaves; `⌘.` stops all notes. A MIDI controller that goes
@@ -76,6 +77,9 @@ show there.
 | `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
 | `⌘J`                              | Show or hide the AI panel.                    |
 
+When the window is too narrow to keep the AI panel beside the patch, the panel starts
+hidden, and `⌘J` or **✦ AI** opens it over the right side of the workspace.
+
 ## Sounds from files
 
 Drop audio files (WAV, MP3, OGG, FLAC or M4A) on the patch: each becomes an asset of the
@@ -105,6 +109,10 @@ start screen, or importing a work file, replaces it: export it first to keep it.
 work and the contents of its files, so it opens on another computer; use it for backups.
 It also carries the work's playable build when den-kit can make one. A file may hold at
 most 100 MB (a text file 1 MB), and a work at most 2,000 files and 500 MB together.
+
+If den-kit's storage has lost the contents of some of a work's files, den-kit names
+them when it opens the work. Those files do not show or play, and an exported work
+file leaves them out and says which; the rest of the work exports as usual.
 
 The macOS app stores its data in
 `~/Library/Application Support/den-kit/`. Its local server uses port `5247`;
@@ -153,10 +161,9 @@ files have not changed since.
 - A code part loads scripts only from its work's own address, but what it fetches
   from an address you allowed it can still run as WebAssembly or in a worker of its
   own.
-- Canvas drawing code runs in a Worker with APIs such as `fetch` disabled, but
-  dynamic `import()` still loads code from the network: in the macOS app only
-  from BrowserPod's hosts and the addresses allowed for the work, in a browser
-  from anywhere.
+- In a playable build, canvas drawing code can load code from the network with
+  dynamic `import()` unless the server sends the canvas worker's script with its
+  policy (`src/screen/canvas-policy.ts`).
 - MIDI plays notes only: the sustain pedal, other controllers and pitch bend do nothing.
 - The Sampler and a codebox's `audio()` use the first 65,536 samples of a file (about
   1.4 seconds). `bytes()` reads the first 64 KB.

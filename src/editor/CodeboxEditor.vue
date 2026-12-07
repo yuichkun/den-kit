@@ -1,12 +1,15 @@
 <script setup lang="ts">
 // The dialog that edits a codebox: its source, its inputs and outputs, and the problems
-// the type check and the compiler find.
-import { computed, ref } from 'vue';
+// the type check and the compiler find. What is typed stays a draft until Apply
+// (code-draft.ts).
+import { computed, ref, watch } from 'vue';
 import { indent } from './indent.ts';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import type { PortSpec } from '../work/schema.ts';
+import { useCodeDraft } from './code-draft.ts';
 import { useKeys, useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
+import CodeNotice from './CodeNotice.vue';
 import { composing } from './keys.ts';
 
 const props = defineProps<{ id: string }>();
@@ -14,13 +17,35 @@ const emit = defineEmits<{ (e: 'close'): void }>();
 const session = useSession();
 const keyName = useKeys();
 const node = computed(() => session.doc.value.nodes[props.id]);
-const code = ref(node.value?.code || CODEBOX_TEMPLATE);
-const inputs = ref<PortSpec[]>(
-  JSON.parse(JSON.stringify(node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }])),
-);
-const outputs = ref<PortSpec[]>(
-  JSON.parse(JSON.stringify(node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }])),
-);
+type Draft = { code: string; inputs: PortSpec[]; outputs: PortSpec[] };
+const saved = (): Draft =>
+  JSON.parse(
+    JSON.stringify({
+      code: node.value?.code ?? CODEBOX_TEMPLATE,
+      inputs: node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }],
+      outputs: node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }],
+    }),
+  );
+const code = ref('');
+const inputs = ref<PortSpec[]>([]);
+const outputs = ref<PortSpec[]>([]);
+function load(d: Draft) {
+  code.value = d.code;
+  inputs.value = d.inputs;
+  outputs.value = d.outputs;
+}
+load(saved());
+const draft = useCodeDraft<Draft>({
+  saved,
+  draft: () => ({
+    code: code.value,
+    inputs: inputs.value,
+    outputs: outputs.value,
+  }),
+  load,
+  key: d => JSON.stringify(d),
+  close: () => emit('close'),
+});
 // A problem inside a part names the use on the main patch and the codebox at the end of its path;
 // a part used more than once has the same problem in each use, and it is listed once.
 const issues = computed(() => {
@@ -36,9 +61,14 @@ const dirty = computed(
   () =>
     code.value !== (node.value?.code ?? '') ||
     JSON.stringify({ i: inputs.value, o: outputs.value }) !==
-      JSON.stringify({ i: node.value?.ports?.inputs, o: node.value?.ports?.outputs }),
+      JSON.stringify({
+        i: node.value?.ports?.inputs,
+        o: node.value?.ports?.outputs,
+      }),
 );
-function apply() {
+/** Apply; over a change to the work only when asked (`over`). */
+function apply(over = false) {
+  if (draft.changed.value && !over) return false;
   const r = session.commit(
     [
       {
@@ -50,10 +80,80 @@ function apply() {
     ],
     { label: `Edit ${props.id} code` },
   );
-  if (!r.ok) session.toast('warn', r.error.message);
+  if (!r.ok) {
+    session.toast('warn', r.error.message);
+    return false;
+  }
+  draft.applied();
+  draft.ask.value = null;
   // Apply turns itself off: the code keeps the keys.
-  else source.value?.focus();
+  source.value?.focus();
+  return true;
 }
+function template() {
+  if (code.value !== saved().code) draft.ask.value = 'template';
+  else code.value = CODEBOX_TEMPLATE;
+}
+// An answered question gives the keys back to the code.
+watch(draft.ask, a => {
+  if (!a) source.value?.focus();
+});
+const notice = computed(() => {
+  const keep = {
+    id: 'keep',
+    label: 'Keep editing',
+    run: () => (draft.ask.value = null),
+  };
+  if (draft.ask.value === 'template')
+    return {
+      text: 'Replace your code with the template?',
+      focus: true,
+      actions: [
+        {
+          id: 'replace',
+          label: 'Replace',
+          run: () => {
+            code.value = CODEBOX_TEMPLATE;
+            draft.ask.value = null;
+          },
+        },
+        keep,
+      ],
+    };
+  if (draft.ask.value === 'close')
+    return {
+      text: 'Your changes are not applied.',
+      focus: true,
+      actions: [
+        ...(draft.changed.value
+          ? []
+          : [
+              {
+                id: 'apply',
+                label: 'Apply and close',
+                primary: true,
+                run: () => apply() && emit('close'),
+              },
+            ]),
+        { id: 'discard', label: 'Discard', run: () => emit('close') },
+        keep,
+      ],
+    };
+  if (draft.changed.value)
+    return {
+      text: 'The code changed while you were editing (by the AI or another edit). Problems are for the changed code.',
+      focus: false,
+      actions: [
+        { id: 'load', label: 'Use the changed code', run: draft.reload },
+        {
+          id: 'overwrite',
+          label: 'Apply mine instead',
+          run: () => apply(true),
+        },
+      ],
+    };
+  return null;
+});
 function tab(e: KeyboardEvent) {
   if (composing(e)) return;
   if (e.key === 'Tab') {
@@ -70,15 +170,23 @@ const add = (list: PortSpec[], stem: string) => {
 </script>
 
 <template>
-  <div class="overlay" @pointerdown.self="emit('close')">
+  <div class="overlay" @pointerdown.self="draft.requestClose">
     <div class="modal" data-testid="codebox-editor">
       <header>
         <b>Codebox {{ id }}</b
-        ><span class="muted">unworklet core API · {{ keyName('mod+Enter') }} applies</span
-        ><span style="flex: 1" /><button @click="code = CODEBOX_TEMPLATE">Template</button
-        ><button class="primary" :disabled="!dirty" @click="apply">Apply</button
-        ><button @click="emit('close')">Close</button>
+        ><span class="muted"
+          >unworklet core API · {{ keyName('mod+Enter') }} applies · Esc closes</span
+        ><span style="flex: 1" /><button @click="template">Template</button
+        ><button
+          class="primary"
+          :disabled="!dirty || draft.changed.value"
+          :title="draft.changed.value ? 'The code changed while you were editing' : undefined"
+          @click="apply()"
+        >
+          Apply</button
+        ><button @click="draft.requestClose">Close</button>
       </header>
+      <CodeNotice v-if="notice" :key="notice.text" v-bind="notice" />
       <div class="body">
         <CodeArea
           ref="source"
@@ -106,7 +214,8 @@ const add = (list: PortSpec[], stem: string) => {
           <button @click="add(outputs, 'out')">+ output</button>
           <h4>Problems</h4>
           <div v-if="!issues.length" class="muted">
-            None. {{ session.compileStatus.value === 'compiling' ? 'Compiling…' : '' }}
+            None.
+            {{ session.compileStatus.value === 'compiling' ? 'Compiling…' : '' }}
           </div>
           <div
             v-for="(i, k) in issues"
@@ -129,7 +238,13 @@ const add = (list: PortSpec[], stem: string) => {
 </template>
 
 <style scoped>
+/* A column, so the notice can come and go between the header and the body. */
+.modal {
+  display: flex;
+  flex-direction: column;
+}
 .body {
+  flex: 1;
   display: grid;
   grid-template-columns: 1fr 260px;
   min-height: 0;

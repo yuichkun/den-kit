@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The AI panel: a full-height column on the right, next to (never over) the
-// patch or the plugin. Press Enter to send a request to the LLM, which edits
+// The AI panel: a full-height column on the right, next to the patch or the
+// plugin (over them only in a window too narrow for both). Press Enter to send a request to the LLM, which edits
 // the patch step by step while the line below shows what it does. Nothing here
 // asks you to choose; ⌘Z takes a request back, Esc stops the LLM. What is
 // selected rides along with the request (the chips above the prompt; × or
