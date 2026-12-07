@@ -41,6 +41,7 @@ import {
   edgesOf,
   nextEdgeId,
   nextNodeId,
+  own,
   type ConfigValue,
   type EdgeId,
   type NodeId,
@@ -577,7 +578,7 @@ export function applyIntents(
 /** An asset config names one of the work's assets, of the kind it takes, or nothing. */
 function checkAssetConfig(draft: Draft, c: ConfigDef, value: ConfigValue | undefined) {
   if (c.kind !== 'asset' || value === '' || typeof value !== 'string') return;
-  if (!draft.doc.files[value])
+  if (!own(draft.doc.files, value))
     fail(
       'unknown-asset',
       `No asset "${value}".`,
@@ -588,7 +589,8 @@ function checkAssetConfig(draft: Draft, c: ConfigDef, value: ConfigValue | undef
 }
 
 function requireNode(draft: Draft, id: unknown): PatchNode {
-  if (typeof id !== 'string' || !draft.doc.nodes[id]) {
+  const node = own(draft.doc.nodes, id);
+  if (!node) {
     const known = Object.keys(draft.doc.nodes).sort();
     fail(
       'unknown-node',
@@ -596,7 +598,7 @@ function requireNode(draft: Draft, id: unknown): PatchNode {
       known.length ? `Existing nodes: ${known.join(', ')}` : 'The patch is empty.',
     );
   }
-  return draft.doc.nodes[id];
+  return node!;
 }
 
 function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
@@ -798,7 +800,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'disconnect': {
-      const edge = draft.doc.edges[intent.id];
+      const edge = own(draft.doc.edges, intent.id);
       if (!edge) fail('unknown-edge', `No edge "${intent.id}".`);
       draft.apply({ op: 'removeEdge', edge });
       return;
@@ -974,8 +976,8 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return updateElement(draft, intent.id, intent.set);
     case 'setRect': {
       const rect = checkRect(intent.rect);
-      if (draft.doc.ui.elements[intent.id]) return updateElement(draft, intent.id, { rect });
-      const node = draft.doc.nodes[intent.id];
+      if (own(draft.doc.ui.elements, intent.id)) return updateElement(draft, intent.id, { rect });
+      const node = own(draft.doc.nodes, intent.id);
       if (!node) fail('unknown-id', `Nothing called "${intent.id}" on the plugin.`);
       if (catalog.get(node!.type).kind !== 'widget')
         fail('not-widget', `${node!.id} is not a UI widget; only widgets appear on the plugin.`);
@@ -1018,7 +1020,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'ungroup': {
-      if (!draft.doc.ui.groups[intent.id])
+      if (!own(draft.doc.ui.groups, intent.id))
         fail(
           'unknown-id',
           `No group "${intent.id}".`,
@@ -1098,7 +1100,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'updateAsset': {
-      const old = assetsOf(draft.doc.files)[intent.id];
+      const old = own(assetsOf(draft.doc.files), intent.id);
       if (!old) fail('unknown-asset', `No asset "${intent.id}".`);
       const next: Record<string, unknown> = { ...old! };
       if (intent.set?.source !== undefined) {
@@ -1142,7 +1144,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'replaceAsset': {
-      const old = assetsOf(draft.doc.files)[intent.id];
+      const old = own(assetsOf(draft.doc.files), intent.id);
       if (!old) fail('unknown-asset', `No asset "${intent.id}".`);
       const c = intent.contents;
       if (!c || typeof c !== 'object')
@@ -1162,7 +1164,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'removeAsset': {
-      const old = assetsOf(draft.doc.files)[intent.id];
+      const old = own(assetsOf(draft.doc.files), intent.id);
       if (!old) fail('unknown-asset', `No asset "${intent.id}".`);
       const uses = usesOfAsset(draft.doc, intent.id);
       if (uses.length)
@@ -1185,7 +1187,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         const u = intent.underlay;
         if (!u || typeof u !== 'object')
           fail('bad-intent', 'underlay is {asset, opacity, visible} or null.');
-        const asset = assetsOf(draft.doc.files)[u.asset];
+        const asset = own(assetsOf(draft.doc.files), u.asset);
         if (!asset) fail('unknown-asset', `No asset "${u.asset}".`);
         if (!asset!.mime.startsWith('image/'))
           fail('bad-asset', `Asset "${u.asset}" is not a picture.`);
@@ -1369,7 +1371,8 @@ function checkedSpread(catalog: Catalog, node: PatchNode, portId: PortId, raw: u
 
 // ---- the plugin's screen ------------------------------------------------------------------
 function checkContext(draft: Draft): CheckContext {
-  const widgets: Record<string, true> = {};
+  // No prototype: a bind to "constructor" names no control.
+  const widgets: Record<string, true> = Object.create(null);
   for (const n of Object.values(draft.doc.nodes))
     if (draft.catalog.find(n.type)?.kind === 'widget') widgets[n.id] = true;
   return { assets: assetsOf(draft.doc.files), nodes: widgets };
@@ -1384,7 +1387,8 @@ function stackIds(draft: Draft): string[] {
   return stackOrder(draft.doc.ui, placedWidgets(draft));
 }
 function requireElement(draft: Draft, id: unknown): UiElement {
-  if (typeof id !== 'string' || !draft.doc.ui.elements[id]) {
+  const element = own(draft.doc.ui.elements, id);
+  if (!element) {
     const known = Object.keys(draft.doc.ui.elements).sort();
     fail(
       'unknown-element',
@@ -1392,7 +1396,7 @@ function requireElement(draft: Draft, id: unknown): UiElement {
       known.length ? `Elements: ${known.join(', ')}` : 'The plugin has no decorations yet.',
     );
   }
-  return draft.doc.ui.elements[id as string]!;
+  return element!;
 }
 /** Groups without these ids; groups left with fewer than two members dissolve. */
 function withoutMembers(groups: PluginUi['groups'], ids: readonly string[]): PluginUi['groups'] {

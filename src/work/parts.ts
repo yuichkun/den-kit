@@ -104,7 +104,9 @@ export function partIdFor(
     .map((w, i) => (i ? w[0]!.toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase()))
     .join('');
   const base = camel.replace(/^[^a-z]+/, '').slice(0, 24) || 'part';
-  if (!Object.hasOwn(doc.parts, base) && !taken.has(base)) return base;
+  // Every object already has a "constructor" or a "toString": a part never takes those ids.
+  if (!(base in Object.prototype) && !Object.hasOwn(doc.parts, base) && !taken.has(base))
+    return base;
   for (let n = 2; ; n++) {
     const id = `${base}${n}`;
     if (!Object.hasOwn(doc.parts, id) && !taken.has(id)) return id;
