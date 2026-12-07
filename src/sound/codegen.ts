@@ -6,6 +6,8 @@
 //   knob turn never recompiles.
 // - Voice In / Voice Mix replicate den's createInstrument loop exactly (voice
 //   controls, deferred retrigger, CC120 capture, release at block end).
+// - A block den-kit writes itself (a descriptor's `kit`) is written out once, above
+//   the processor, and ticked like a codebox: an object of inputs in, of outputs out.
 // - unworklet 0.4.1 expands expression DAGs recursively, so any non-trivial signal
 //   that is read more than once (or by every voice) is written once per sample into
 //   a transient slot and read from there. Single-use signals stay expressions, like
@@ -35,6 +37,8 @@ export interface ParamInfo {
   max: number;
   default: number;
   gate: boolean;
+  /** Takes a new value at once (see LoadInfo in audio-engine.ts): a gate, or a pitch set in steps. */
+  stepped: boolean;
 }
 export interface Generated {
   /** Empty when there is nothing to compile or errors block compilation. */
@@ -56,8 +60,11 @@ export interface Generated {
   origin: Record<NodeId, NodeId[]>;
   /** Ids of the generated program's nodes (for attributing compile errors). */
   nodes: NodeId[];
-  /** Codebox sources by generated node id (a codebox inside a part appears once per use). */
-  boxes: Record<NodeId, { code: string; inputs: PortSpec[]; outputs: PortSpec[] }>;
+  /** Codebox sources by generated node id; `copies` are the generated nodes that share that source and its problems (itself included). */
+  boxes: Record<
+    NodeId,
+    { code: string; inputs: PortSpec[]; outputs: PortSpec[]; copies: NodeId[] }
+  >;
   /** Where the assets the sound reads are loaded: samplers' sounds and what codeboxes read. */
   assets: AssetSlot[];
 }
@@ -65,7 +72,7 @@ export interface Generated {
 const RESERVED = new Set(
   (
     'break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await async of ' +
-    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo residentSample CAPACITY_16'
+    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo residentSample CAPACITY_16 kitStepSequencer musicalClock defineSubgraph'
   ).split(' '),
 );
 const jsName = (id: string) => (RESERVED.has(id) ? `${id}$` : id);
@@ -121,9 +128,12 @@ export function generate(
   ];
   // Copies of a codebox (a part used twice, a stacked codebox) share one module: it is inlined, and checked, once.
   const boxOf = new Map<string, NodeId>();
+  const copies = new Map<string, NodeId[]>();
   for (const n of Object.values(doc.nodes).sort((a, b) => a.id.localeCompare(b.id)))
-    if (n.code !== undefined && catalog.find(n.type)?.kind === 'codebox' && !boxOf.has(n.code))
-      boxOf.set(n.code, n.id);
+    if (n.code !== undefined && catalog.find(n.type)?.kind === 'codebox') {
+      if (!boxOf.has(n.code)) boxOf.set(n.code, n.id);
+      (copies.get(n.code) ?? copies.set(n.code, []).get(n.code)!).push(n.id);
+    }
   const mapping = {
     origin: flat.origin,
     nodes: Object.keys(doc.nodes),
@@ -132,7 +142,12 @@ export function generate(
         const n = doc.nodes[id]!;
         return [
           id,
-          { code: n.code ?? '', inputs: n.ports?.inputs ?? [], outputs: n.ports?.outputs ?? [] },
+          {
+            code: n.code ?? '',
+            inputs: n.ports?.inputs ?? [],
+            outputs: n.ports?.outputs ?? [],
+            copies: copies.get(n.code ?? '') ?? [id],
+          },
         ];
       }),
     ),
@@ -195,11 +210,14 @@ export function generate(
     const name = flat.shared[n.id]?.[port.id] ?? `${n.id}_${port.id}`;
     if (!params.some(p => p.name === name)) {
       const gate = port.type === 'gate';
+      // A knob or slider on the panel takes its unit from its config.
+      const unit = port.unit ?? (def(n.id).kind === 'widget' ? n.config.unit : undefined);
       const info: ParamInfo = {
         name,
         node: n.id,
         port: port.id,
         gate,
+        stepped: gate || unit === 'note' || unit === 'st',
         min: gate ? 0 : (port.min ?? -1e6),
         max: gate ? 1 : (port.max ?? 1e6),
         default: Number(defaultValue(port)),
@@ -378,14 +396,6 @@ export function generate(
   for (const id of codeboxIds) {
     const inlined = inlineCodebox(id, node(id).code ?? '');
     issues.push(...inlined.issues);
-    for (const path of [...inlined.assets.audio, ...inlined.assets.bytes])
-      if (!doc.files[path])
-        issues.push({
-          severity: 'warning',
-          code: 'missing-asset',
-          node: id,
-          message: `${id} reads "${path}", which is not in the work, so it reads nothing.`,
-        });
     inlined.assets.audio.forEach(p => boxAudio.add(p));
     inlined.assets.bytes.forEach(p => boxBytes.add(p));
     top.push(`// ${id}: codebox`);
@@ -401,23 +411,32 @@ export function generate(
   const assets: AssetSlot[] = [];
   const assetLines: string[] = [];
   const residents = new Map<string, { left: string; right: string }>();
-  const resident = (event: string) => {
+  const resident = (event: string, fresh?: string) => {
     need('@denaudio/den/sample', 'residentSample');
     need('@unworklet/core', 'CAPACITY_16');
     assetLines.push(
       `const ${event} = instantiate(residentSample, { capacity: ${ASSET_FRAMES}, sourceSampleRate: sampleRate }, { name: '${event}' });`,
-      `event<{ data: Float32Array }>({ from: 'main', name: '${event}', capacity: CAPACITY_16, payloadCapacity: ${ASSET_FRAMES * 4} }).onReceive(({ data }) => ${event}.load(data));`,
+      `event<{ data: Float32Array }>({ from: 'main', name: '${event}', capacity: CAPACITY_16, payloadCapacity: ${ASSET_FRAMES * 4} }).onReceive(({ data }) => { ${event}.load(data);${fresh ? ` ${fresh}.write(true);` : ''} });`,
     );
   };
+  // A den block's sound that arrives while its gate is on plays from its start: den does not restart a held gate on a new
+  // sound, so the block is reset for the sample its sound arrives in (when the work opens, the gate is on before the sound arrives).
+  const freshFlags = new Map<NodeId, string>();
   for (const id of [...pre, ...post, ...voiceOrder]) {
     const den = def(id).den;
     for (const key of Object.keys(den?.assets ?? {})) {
       const left = `kitAsset${assets.length}`;
+      const fresh = `${left}_fresh`;
+      assetLines.push(`const ${fresh} = state.bool(false).named('${fresh}');`);
+      freshFlags.set(
+        id,
+        freshFlags.has(id) ? `${freshFlags.get(id)}.or(${fresh}.read())` : `${fresh}.read()`,
+      );
       assets.push({ event: left, kind: 'left', node: id, config: key });
-      resident(left);
+      resident(left, fresh);
       const right = `kitAsset${assets.length}`;
       assets.push({ event: right, kind: 'right', node: id, config: key });
-      resident(right);
+      resident(right, fresh);
       residents.set(`${id}.${key}`, { left, right });
     }
   }
@@ -448,6 +467,7 @@ export function generate(
   }
 
   // Instances.
+  const kitBlocks = new Set<string>();
   const instanceLines: string[] = [];
   const voiceInstances: string[] = [];
   const instanceExpr = (id: NodeId, name: string): string | null => {
@@ -455,6 +475,18 @@ export function generate(
       n = node(id);
     if (d.kind === 'codebox')
       return `instantiate(${jsName(boxOf.get(n.code ?? '') ?? id)}Box, { sampleRate }, { name: ${name} })`;
+    if (d.kind === 'block' && d.kit) {
+      // den-kit's own block: its subgraph is written out once, above the processor.
+      if (!kitBlocks.has(d.kit.name)) {
+        kitBlocks.add(d.kit.name);
+        for (const m of d.imports ?? []) need(m.module, ...m.names);
+        top.push(`// ${d.title}: den-kit's own block`);
+        for (const line of `const ${d.kit.name} = ${d.kit.source};`.split('\n'))
+          top.lines.push(line);
+      }
+      const fields = Object.entries(catalog.config(n)).map(([k, v]) => `${k}: ${lit(v)}`);
+      return `instantiate(${d.kit.name}, { ${['sampleRate', ...fields].join(', ')} }, { name: ${name} })`;
+    }
     if (d.kind !== 'block' || !d.den) return null;
     need(d.den.module, d.den.export);
     const config = catalog.config(n);
@@ -579,6 +611,7 @@ export function generate(
         const arg = (portId: PortId) => {
           const port = ports.get(portId)!;
           let expr = inputExpr(n, port, scope);
+          if (portId === 'reset' && freshFlags.has(id)) expr = `${expr}.or(${freshFlags.get(id)})`;
           // A cleared voice starts cold: stateful blocks see silence on their audio inputs (den createInstrument).
           if (
             scope === 'voice' &&
@@ -594,6 +627,9 @@ export function generate(
         if (d.kind === 'codebox') {
           const ins = (n.ports?.inputs ?? []).map(p => `${p.id}: ${arg(p.id)}`);
           call = `${holder}.${jsName(id)}.tick({ ${ins.join(', ')} })`;
+        } else if (d.kit) {
+          const ins = inputsOf().map(p => `${p.id}: ${arg(p.id)}`);
+          call = `${holder}.${jsName(id)}.tick({ ${ins.join(', ')} })`;
         } else {
           const args = d.den!.call.args.map(a =>
             typeof a === 'string'
@@ -607,6 +643,8 @@ export function generate(
         mark(id, w.push(`const ${name} = ${call};`));
         if (d.kind === 'codebox')
           for (const p of n.ports?.outputs ?? []) bindOutput(id, p.id, `${name}.${p.id}`, scope);
+        else if (d.kit)
+          for (const p of catalog.outputs(n)) bindOutput(id, p.id, `${name}.${p.id}`, scope);
         else if (typeof d.den!.call.returns === 'string')
           bindOutput(id, d.den!.call.returns, name, scope);
         else {
@@ -764,6 +802,8 @@ export function generate(
           );
         });
         w.push('panic.write(false);');
+        for (const asset of assets)
+          if (asset.kind === 'left' && asset.node) w.push(`${asset.event}_fresh.write(false);`);
         if (voiceInNode) {
           w.push('rendered.write(true);');
           w.push('live.write(true);');
@@ -886,7 +926,8 @@ export function generate(
       );
     for (const p of params)
       out.push(
-        `const ${p.name} = param.f32({ default: ${num(p.default)}, min: ${num(p.min)}, max: ${num(p.max)}, automationRate: 'a-rate' }).named('${p.name}');`,
+        // A control's min may be above its max; the AudioParam takes the values between them.
+        `const ${p.name} = param.f32({ default: ${num(p.default)}, min: ${num(Math.min(p.min, p.max))}, max: ${num(Math.max(p.min, p.max))}, automationRate: 'a-rate' }).named('${p.name}');`,
       );
     if (voiceInNode) {
       const c = voiceInNode.config;
@@ -1013,6 +1054,11 @@ export function currentValues(
     values[p.name] = value === undefined ? p.default : Number(value);
   }
   return values;
+}
+
+/** The AudioParams of `generated` that take a new value at once instead of gliding to it. */
+export function steppedParams(generated: Pick<Generated, 'params'>): string[] {
+  return generated.params.filter(p => p.stepped).map(p => p.name);
 }
 
 /**

@@ -1,6 +1,7 @@
 // Audio assets reach the sound, with the real den blocks, rendered offline and
 // checked against the samples that were sent: a sampler plays the two channels of
-// its sound on each note, a codebox reads an asset's audio and bytes through @den-kit/assets, and
+// its sound on each note, a sound that arrives while a sampler's gate is on plays from its
+// start, a codebox reads an asset's audio and bytes through @den-kit/assets, and
 // pointing a sampler at another sound does not change the program.
 import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { renderOffline } from '@unworklet/offline';
@@ -174,6 +175,48 @@ describe('a sampler plays an audio asset', () => {
     const g2 = generate(other, catalog);
     expect(g2.hash).toBe(g.hash);
     expect(currentAssets(other, catalog, g2)[0]!.path).toBe('assets/other.wav');
+  });
+
+  it('a sound that arrives while its gate is on plays from its start', async () => {
+    const doc = await work([
+      {
+        op: 'addNode',
+        node: {
+          id: 'sampler1',
+          type: 'den.samplePlayer',
+          config: { sound: 'assets/tone.wav' },
+          values: { gate: true },
+        },
+      },
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      wire('sampler1.out', 'out1.left'),
+    ]);
+    const g = generate(doc, catalog);
+    expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
+    expect(g.values.sampler1_gate).toBe(1);
+    const first = ramp(2000, 0.25, 0.75);
+    const second = ramp(2000, -0.3, -0.6);
+    const { processor } = evaluate(g.source, registry);
+    // The gate is on from the start; the sound arrives later, as when a work opens, then another one replaces it.
+    const result = await renderOffline(processor, {
+      sampleRate: 48000,
+      duration: 0.15,
+      params: params(g.values),
+      messages: [
+        { name: 'kitAsset0', payload: { data: first }, atQuantum: 4 },
+        { name: 'kitAsset1', payload: { data: first }, atQuantum: 4 },
+        { name: 'kitAsset0', payload: { data: second }, atQuantum: 30 },
+        { name: 'kitAsset1', payload: { data: second }, atQuantum: 30 },
+      ],
+    });
+    const out = result.outputs.main![0]!;
+    const start = out.findIndex(s => Math.abs(s) > 1e-6);
+    expect(start).toBeGreaterThanOrEqual(4 * 128);
+    expect(start).toBeLessThan(4 * 128 + 4);
+    for (let k = 0; k < 2000; k++) expect(out[start + k]).toBeCloseTo(first[k]!, 5);
+    const again = out.findIndex((s, i) => i >= 30 * 128 && s < -1e-6);
+    expect(again).toBeLessThan(30 * 128 + 4);
+    for (let k = 0; k < 2000; k++) expect(out[again + k]).toBeCloseTo(second[k]!, 5);
   });
 });
 

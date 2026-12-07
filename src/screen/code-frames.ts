@@ -31,6 +31,8 @@ export interface CodePartSource {
   readonly devices?: Readonly<Ref<readonly string[]>>;
   /** A file of the work (assets/…) served from the parts' own origin, or null where it is not. */
   fileUrl?(path: string): string | null;
+  /** A text file of the work (assets/…): its text, or null. */
+  fileText?(path: string): string | null;
   /** Start it (code parts on the plugin need it). */
   ensure(): Promise<unknown>;
   report(element: string, patch: Partial<CodePartReport> & { log?: string }): void;

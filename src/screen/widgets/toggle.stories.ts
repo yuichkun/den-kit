@@ -22,9 +22,6 @@ const toggleOf = (canvas: HTMLElement) => canvas.querySelector('dk-toggle') as D
 const meta = {
   title: 'Controls/Switch and button',
   component: 'dk-toggle',
-  // The accessibility check reports, without failing: a second control inside each (its <button>,
-  // which assistive technology can still reach), and on/off letters below 4.5:1 contrast.
-  parameters: { a11y: { test: 'todo' } },
   args: {
     value: false,
     momentary: false,
@@ -72,7 +69,7 @@ export const ButtonAsFootswitch: Story = {
 export const SwitchPressed: Story = {
   play: async ({ canvasElement }) => {
     const toggle = toggleOf(canvasElement);
-    const button = partOf(toggle, 'button');
+    const button = partOf(toggle, '[part=button]');
     pointer(button, 'pointerdown', [10, 10]);
     pointer(button, 'pointerup', [10, 10]);
     await expect(toggle.value).toBe(true);
@@ -87,7 +84,7 @@ export const ButtonHeld: Story = {
   args: { momentary: true, label: 'Push', skin: 'button' },
   play: async ({ canvasElement }) => {
     const toggle = toggleOf(canvasElement);
-    const button = partOf(toggle, 'button');
+    const button = partOf(toggle, '[part=button]');
     pointer(button, 'pointerdown', [10, 10]);
     await expect(toggle.value).toBe(true);
     pointer(button, 'pointerup', [10, 10]);

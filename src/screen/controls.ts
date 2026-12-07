@@ -1,6 +1,6 @@
 // A control on the plugin for a module input: a knob (or a switch for an on/off
-// input) whose range, scale, unit and starting value come from the input, put
-// in free space on the plugin. The inspector's "→ Plugin" and the LLM's
+// input) whose range, scale, unit, starting value and the value a double-click
+// returns it to come from the input, put in free space on the plugin. The inspector's "→ Plugin" and the LLM's
 // addControl both make controls this way, as ordinary intents.
 import type { Catalog, PortDef } from '../work/catalog.ts';
 import type { Intent, NewNode } from '../work/ops.ts';
@@ -136,13 +136,16 @@ export function controlFor(
   if (port.role === 'audio')
     throw new ControlError(`${req.node}.${req.port} is an audio input; a control cannot drive it.`);
   const gate = port.type === 'gate';
+  const use = gate
+    ? 'is on/off: use ui.toggle or ui.button'
+    : 'takes a number: use ui.knob or ui.slider';
   const type: ControlType = req.type ?? (gate ? 'ui.toggle' : 'ui.knob');
-  if (gate !== (type === 'ui.toggle' || type === 'ui.button'))
+  if (!Object.hasOwn(CONTROL_SIZE, type))
     throw new ControlError(
-      gate
-        ? `${req.node}.${req.port} is on/off: use ui.toggle or ui.button.`
-        : `${req.node}.${req.port} takes a number: use ui.knob or ui.slider.`,
+      `${JSON.stringify(req.type)} is not a control: ${req.node}.${req.port} ${use}.`,
     );
+  if (gate !== (type === 'ui.toggle' || type === 'ui.button'))
+    throw new ControlError(`${req.node}.${req.port} ${use}.`);
   const prefix =
     type === 'ui.knob'
       ? 'knob'
@@ -172,7 +175,10 @@ export function controlFor(
   };
   if (gate) widget.values = { value: Boolean(current ?? port.default) };
   else {
-    widget.config = config;
+    widget.config =
+      typeof port.default === 'number'
+        ? { ...config, initial: Math.min(max, Math.max(min, port.default)) }
+        : config;
     widget.values = { value: Math.min(max, Math.max(min, Number(current ?? port.default ?? min))) };
   }
   if (req.style) widget.style = req.style;

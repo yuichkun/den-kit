@@ -10,6 +10,11 @@ import {
   isCompileWorkerScript,
   WORKER_SCRIPTS,
 } from './src/sound/compile/worker-policy.ts';
+import {
+  canvasWorkerPolicy,
+  CANVAS_WORKER_SCRIPTS,
+  isCanvasWorkerScript,
+} from './src/screen/canvas-policy.ts';
 import { bundledPackages } from './scripts/licenses.ts';
 import { build } from 'esbuild';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
@@ -113,26 +118,34 @@ function builtPlayer(): Plugin {
   };
 }
 
-/** The compile worker's script with its Content Security Policy (src/sound/compile/worker-policy.ts). */
-function compileWorkerHeaders(): Plugin {
+/**
+ * The scripts of the workers that run code in a work, each with its Content Security Policy:
+ * the compile worker (src/sound/compile/worker-policy.ts) and the canvas worker
+ * (src/screen/canvas-policy.ts).
+ */
+function workerPolicies(): Plugin {
   const policy =
-    (paths: readonly string[]) => (req: IncomingMessage, res: ServerResponse, next: () => void) => {
-      if (isCompileWorkerScript(new URL(req.url ?? '/', 'http://x').pathname)) {
-        const scheme = (req.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http';
+    (mode: 'build' | 'development') =>
+    (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+      const path = new URL(req.url ?? '/', 'http://x').pathname;
+      const scheme = (req.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http';
+      const origin = `${scheme}://${req.headers.host}`;
+      if (isCompileWorkerScript(path))
+        res.setHeader('content-security-policy', compileWorkerPolicy(origin, WORKER_SCRIPTS[mode]));
+      else if (isCanvasWorkerScript(path))
         res.setHeader(
           'content-security-policy',
-          compileWorkerPolicy(`${scheme}://${req.headers.host}`, paths),
+          canvasWorkerPolicy(origin, CANVAS_WORKER_SCRIPTS[mode]),
         );
-      }
       next();
     };
   return {
-    name: 'den-kit-compile-worker-headers',
+    name: 'den-kit-worker-policies',
     configureServer(server) {
-      server.middlewares.use(policy(WORKER_SCRIPTS.development));
+      server.middlewares.use(policy('development'));
     },
     configurePreviewServer(server) {
-      server.middlewares.use(policy(WORKER_SCRIPTS.build));
+      server.middlewares.use(policy('build'));
     },
   };
 }
@@ -159,9 +172,10 @@ function kitVirtual(): Plugin {
       if (id === '\0virtual:kit-runtime')
         return `export default ${JSON.stringify(await workletRuntime())};`;
       if (id === '\0virtual:kit-types') return `export default ${JSON.stringify(typeFiles())};`;
-      // Set by scripts/dev.ts (and the e2e harness) after the bridge is listening; null in builds.
+      // Whether scripts/dev.ts (or the e2e harness) started the bridge, and its port. Not its token: any script on
+      // this origin can import this module, so the page reads the token with fetch() (bridge/server.ts, TOKEN_PATH).
       if (id === '\0virtual:kit-bridge')
-        return `export default ${JSON.stringify({ token: process.env.KIT_BRIDGE_TOKEN ?? null, port: bridgePort })};`;
+        return `export default ${JSON.stringify({ bridge: !!process.env.KIT_BRIDGE_TOKEN, port: bridgePort })};`;
       // The pod (BrowserPod) boots in the page, so its key goes to the page (.env, read by scripts/dev.ts) — only
       // from the dev server: a build never carries it. KIT_FAKE_POD_URL is set only by the e2e harness (a test stand-in).
       if (id === '\0virtual:kit-pod')
@@ -208,7 +222,7 @@ export default defineConfig({
   plugins: lazyPlugins(() => [
     kitVirtual(),
     builtPlayer(),
-    compileWorkerHeaders(),
+    workerPolicies(),
     vue({ template: { compilerOptions: { isCustomElement: tag => tag.startsWith('dk-') } } }),
     packages.plugin(),
   ]),

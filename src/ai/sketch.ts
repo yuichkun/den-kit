@@ -257,14 +257,14 @@ export function sketchText(
   return `The person sketched on ${where}; ${about}:\n${lines.join('\n')}`;
 }
 
-/** The things marks can be about on the plugin: its controls and decorations. */
+/** The things marks can be about on the plugin: the controls and decorations it draws (not a hidden one). */
 export function pluginTargets(
   doc: {
     nodes: Record<string, { id: string; type: string; label?: string; panel?: Box }>;
     ui: {
       elements: Record<
         string,
-        { id: string; kind: string; rect: Box; text?: unknown; name?: string }
+        { id: string; kind: string; rect: Box; text?: unknown; name?: string; hidden?: boolean }
       >;
     };
   },
@@ -279,11 +279,12 @@ export function pluginTargets(
         label: `${n.id} (${n.type.replace(/^ui\./, '')}${n.label ? ` “${n.label}”` : ''})`,
       });
   for (const e of Object.values(doc.ui.elements))
-    out.push({
-      id: e.id,
-      box: e.rect,
-      label: `${e.id} (${e.kind}${typeof e.text === 'string' ? ` “${e.text.slice(0, 24)}”` : e.name ? ` ${e.name}` : ''})`,
-    });
+    if (!e.hidden)
+      out.push({
+        id: e.id,
+        box: e.rect,
+        label: `${e.id} (${e.kind}${typeof e.text === 'string' ? ` “${e.text.slice(0, 24)}”` : e.name ? ` ${e.name}` : ''})`,
+      });
   return out;
 }
 

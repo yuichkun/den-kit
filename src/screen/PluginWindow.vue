@@ -3,14 +3,17 @@
 // gets and centred on its background, the way a plugin fits any window size. It
 // draws everything on the plugin back to front: the look's background, the
 // widgets in their skins, and the decorations (text, shapes, pictures, SVG,
-// lamps, canvases, code parts), then the look's CSS, scoped to this plugin. Playing
+// lamps, canvases, code parts), then the look's CSS, scoped to this plugin: its rules
+// reach only the panel and what is in it, and the window around the panel contains
+// what they paint, wherever they position it. Playing
 // happens here (widget changes and notes go out as events); editing does not: the
 // plugin view lays its edit layer over each item (`cell` slot) and the plugin (`overlay`).
-import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { skinParams } from '../work/skins.ts';
-import { sanitizeCss } from '../work/ui.ts';
+import { lookCss } from '../work/ui.ts';
 import { boxCss, fillCss, widgetVars, type AssetUrl } from './css.ts';
 import { LEVEL, TAP, analyserTap, type Meters } from './meters.ts';
+import { SCALE } from './canvas-runtime.ts';
 import type { PluginSpec, WidgetSpec } from './spec.ts';
 import PluginElement from './PluginElement.vue';
 
@@ -41,6 +44,8 @@ const emit = defineEmits<{
     by?: string,
   ): void;
   (e: 'note', note: number, on: boolean, velocity: number): void;
+  /** A canvas on the plugin (`element`) has an error, or none once it draws (null). */
+  (e: 'canvasStatus', element: string, error: string | null, line?: number): void;
 }>();
 
 const url: AssetUrl = id => props.assetUrls?.[id] ?? null;
@@ -63,7 +68,7 @@ const scopeId = `p${Math.random().toString(36).slice(2, 9)}`;
 const background = computed(() => props.spec.background.map(f => fillCss(f, url)).filter(Boolean));
 const css = computed(() =>
   props.spec.css
-    ? `@scope ([data-plugin-root="${scopeId}"]) {\n${sanitizeCss(props.spec.css, url)}\n}`
+    ? lookCss(props.spec.css, { root: `[data-plugin-root="${scopeId}"]`, prefix: scopeId }, url)
     : '',
 );
 const underlay = computed(() =>
@@ -101,6 +106,8 @@ function onNote(e: Event) {
   emit('note', d.note, d.on, d.velocity ?? 100);
 }
 
+// The scale, for canvases to draw at the pixels they are shown with.
+provide(SCALE, scale);
 // The sound, for lamps and canvases.
 const meters = shallowRef<Meters>({ level: 0, peak: 0 });
 const tap = analyserTap(() => props.analyser?.(-1) ?? null);
@@ -137,6 +144,18 @@ onBeforeUnmount(() => {
   observer?.disconnect();
   cancelAnimationFrame(raf);
 });
+// Another theme, look font or control text style resizes no control and may load no font, so the controls fit their
+// text to it here.
+watch(
+  () => JSON.stringify([props.spec.vars, props.spec.widgets.map(w => w.style?.textStyle ?? null)]),
+  () => {
+    for (const el of stage.value?.querySelectorAll<HTMLElement & { fitText?: () => void }>(
+      '[data-widget] > *',
+    ) ?? [])
+      el.fitText?.();
+  },
+  { flush: 'post' },
+);
 </script>
 
 <template>
@@ -265,6 +284,7 @@ onBeforeUnmount(() => {
             :play="!editing && !preview"
             :preview="preview"
             @set="(id, values, gesture) => emit('change', id, values, false, gesture, item.id)"
+            @canvas-status="(error, line) => emit('canvasStatus', item.id, error, line)"
           />
           <slot name="cell" :item="item" :scale="scale" />
         </div>
@@ -282,6 +302,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  contain: layout paint style;
 }
 .plugin-window.preview {
   pointer-events: none;

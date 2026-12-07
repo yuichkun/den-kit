@@ -31,17 +31,21 @@ includes.
 
 1. Choose an example on the start screen, or open a new work.
 2. In **Patch**, add modules from the palette or press `Tab` to search. Drag an
-   output to an input to connect them. Turn unconnected input knobs to change
+   output to an input to connect them. Drag the end of a cable at an input to
+   another input to move it, or onto the empty patch to unplug it. Turn unconnected input knobs to change
    the sound without recompiling.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
-   keys. `Z` and `X` change octaves; `⌘.` stops all notes.
+   keys. `Z` and `X` change octaves; `⌘.` stops all notes. A MIDI controller that goes
+   away lets go of the notes it held. Its All Notes Off lets go of every held note, and
+   its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
    Use “→ Plugin” in the patch inspector to expose an input as a control.
 5. Type an AI request such as “add reverb” or “make a bass with a
    neon interface.” Selection attachments and sketches provide context.
 
 Every natural-language request goes through the LLM. You can keep playing and editing
-while AI works. `Esc` stops a request; applied changes remain available to undo. One AI
+while AI works. `Esc` stops a request; applied changes remain available to undo. A
+request sent while one is stopping waits for it, and `Esc` cancels that one too. One AI
 request, including the work of any sub-agents it starts, normally forms one undo step;
 manual edits during that request keep their own undo steps. Each work has one
 conversation: when you open the work again, the next request goes on from it. Loading a
@@ -58,7 +62,7 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 | `⌥⌘E`                             | Switch between Patch and Plugin.              |
 | `⌘E`                              | Switch the Plugin view between Play and Edit. |
 | `⇧⌘F`                             | Toggle the full-screen Plugin view.           |
-| `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo.                                  |
+| `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo, also in the empty AI input.      |
 | `⌥⌘N`                             | Open the start screen for a new work.         |
 | `⌥⌘K` in Plugin Edit mode         | Look the plugin over (✓ Check).               |
 | `⌘A`                              | Select all.                                   |
@@ -68,23 +72,45 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 | `⌘G` / `⇧⌘G` in Patch             | Create / unpack a part.                       |
 | `⇧Space` in Plugin Edit mode      | Add a control, decoration, or code part.      |
 | `P` in Patch or Plugin            | Sketch over the view for an AI request.       |
+| `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
 | `⌘J`                              | Show or hide the AI panel.                    |
+
+When the window is too narrow to keep the AI panel beside the patch, the panel starts
+hidden, and `⌘J` or **✦ AI** opens it over the right side of the workspace.
 
 ## Sounds from files
 
-Add an audio file as an asset, then add a **Sampler** module and choose the file under
-**Files** in the inspector. The Sampler plays the file each time its gate opens (in a
-voice, on each note), or loops it while the gate is open. **L** and **R** carry the file's
-two channels, and **Mono** their mean. Choosing another file does not recompile. A codebox reads assets with `import { audio, bytes } from '@den-kit/assets'`,
+Drop audio files (WAV, MP3, OGG, FLAC or M4A) on the patch: each becomes an asset of the
+work and a **Sampler** module that plays it, named after the file, where you dropped it.
+`⌘Z` takes back the whole drop. A Sampler from the palette plays the asset you choose
+under **Files** in the inspector. The Sampler plays the file each time its gate opens (in a
+voice, on each note), or loops it while the gate is open. A file that arrives while the
+gate is open, as when the work opens or you choose another file, plays from its start.
+**L** and **R** carry the file's two channels, and **Mono** their mean. Choosing another
+file does not recompile. A codebox reads assets with
+`import { audio, bytes } from '@den-kit/assets'`,
 naming each file by its path written out, such as `audio('assets/kick.wav')`.
+
+## Beats
+
+Add a **Step Sequencer** module and press its steps: each row is one sound, and each step
+is a sixteenth note. Connect a row's output to the **gate** of a Sampler, and the Sampler
+plays its file on every step that is on. **Bpm** sets the tempo, **Swing** starts every
+second step late, and **Run** stops the loop and takes it back to the first step. The
+inspector sets how many rows and steps the module has. Pressing a step does not recompile.
 
 ## Saving and backups
 
-Works and assets autosave locally. Use the **Patch** menu to export a work file
-(`.denkit`) or import one. A work file carries the work and the contents of its
-files, so it opens on another computer; use it for backups. It also carries the
-work's playable build when den-kit can make one. A file may hold at most 100 MB
-(a text file 1 MB), and a work at most 2,000 files and 500 MB together.
+den-kit keeps one work locally and autosaves it with its assets. Starting a work on the
+start screen, or importing a work file, replaces it: export it first to keep it. Use the
+**Patch** menu to export a work file (`.denkit`) or import one. A work file carries the
+work and the contents of its files, so it opens on another computer; use it for backups.
+It also carries the work's playable build when den-kit can make one. A file may hold at
+most 100 MB (a text file 1 MB), and a work at most 2,000 files and 500 MB together.
+
+If den-kit's storage has lost the contents of some of a work's files, den-kit names
+them when it opens the work. Those files do not show or play, and an exported work
+file leaves them out and says which; the rest of the work exports as usual.
 
 The macOS app stores its data in
 `~/Library/Application Support/den-kit/`. Its local server uses port `5247`;
@@ -96,7 +122,8 @@ A work file is a ZIP archive. Its `build/` folder is the playable build: a web p
 plays the work without den-kit, with its plugin screen, sound and assets. Put the folder on
 a static web server and open its `index.html`. Click the page to start the sound, then play
 with the computer keys, a MIDI controller or the controls. Moving a control changes only
-that page, never the work.
+that page, never the work. The page's own files are in `build/player/`, apart from the
+work's assets in `build/assets/`, so no file of a work takes the place of one of the page's.
 
 Code parts run from another origin than the page, so that a part cannot reach the page.
 Serve `build/parts/` from a second origin, such as another host name or port, and add its
@@ -132,12 +159,14 @@ files have not changed since.
 - A code part loads scripts only from its work's own address, but what it fetches
   from an address you allowed it can still run as WebAssembly or in a worker of its
   own.
-- Canvas drawing code runs in a Worker with APIs such as `fetch` disabled, but
-  dynamic `import()` still loads code from the network: in the macOS app only
-  from BrowserPod's hosts and the addresses allowed for the work, in a browser
-  from anywhere.
+- In a playable build, canvas drawing code can load code from the network with
+  dynamic `import()` unless the server sends the canvas worker's script with its
+  policy (`src/screen/canvas-policy.ts`).
+- MIDI plays notes only: the sustain pedal, other controllers and pitch bend do nothing.
 - The Sampler and a codebox's `audio()` use the first 65,536 samples of a file (about
   1.4 seconds). `bytes()` reads the first 64 KB.
 - An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its
   extension: `キック.wav`, named only in Japanese, becomes `file.wav`.
+- An AI request takes up to 40,000 characters of notes, sticky notes and sketch text
+  together. The longest are cut to fit, and the request says so.
 - Works do not export as DAW plugins.

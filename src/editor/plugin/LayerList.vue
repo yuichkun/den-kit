@@ -3,6 +3,7 @@
 import { computed } from 'vue';
 import { CONTROL_OF } from '../../work/skins.ts';
 import { groupOf, stackOrder } from '../../work/ui.ts';
+import { cutText } from '../../work/text.ts';
 import { useSession } from '../context.ts';
 
 const session = useSession();
@@ -18,7 +19,7 @@ const rows = computed(() => {
         node = doc.value.nodes[id];
       const kind = el ? (el.kind === 'shape' ? el.shape : el.kind) : CONTROL_OF[node!.type]!;
       const name = el
-        ? (el.name ?? (el.kind === 'text' ? el.text.slice(0, 24) || id : id))
+        ? (el.name ?? (el.kind === 'text' ? cutText(el.text, 24) || id : id))
         : (node!.label ?? id);
       return { id, kind, name, el, group: groupOf(doc.value.ui, id) };
     });

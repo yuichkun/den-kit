@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { applyIntents, OpError, type Intent } from '../../../src/work/ops.ts';
-import type { Transaction } from '../../../src/work/history.ts';
+import { History, commit, type Author, type Transaction } from '../../../src/work/history.ts';
 import type { PatchDocument } from '../../../src/work/schema.ts';
 import {
   describePlugin,
@@ -76,6 +76,24 @@ describe('kit_get_plugin', () => {
       catalog,
     ).doc;
     const withPicture = describePlugin(pictured, catalog);
+    // A reference picture under the editor: all of it, as it counts as read.
+    expect(
+      describePlugin(
+        applyIntents(
+          pictured,
+          [
+            {
+              op: 'setUnderlay',
+              underlay: { asset: 'assets/den-kit/starfield.jpg', opacity: 0.4, visible: false },
+            },
+          ],
+          catalog,
+        ).doc,
+        catalog,
+      ),
+    ).toContain(
+      'Reference picture laid under the editor: assets/den-kit/starfield.jpg, opacity 0.4, hidden (',
+    );
     // Back to front: the gallery (a canvas), then the meter.
     const order = ['"id":"canvas1"', '"id":"mlevel"'].map(s => withPicture.indexOf(s));
     expect(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1]!))).toBe(true);
@@ -87,11 +105,57 @@ describe('kit_get_plugin', () => {
     );
     expect(withPicture).toContain('slider bar (look: radius 3, label "top")');
     expect(withPicture).toMatch(
-      /Assets in this patch: assets\/den-kit\/starfield\.jpg \(picture 1600×1067: Night sky/,
+      /Assets in this patch \(1; [^\n]*\):\n assets\/den-kit\/starfield\.jpg \(picture 1600×1067: Night sky/,
     );
     // One part's whole code on request.
     expect(describePlugin(doc, catalog, { canvas: 'canvas1' })).toContain('const AXES');
     expect(() => describePlugin(doc, catalog, { canvas: 'nope' })).toThrow(/Canvases: canvas1/);
+  });
+
+  it('names each asset by what it is: picture, font, sound, video, or another file with its type', () => {
+    const h = (n: number) => `sha256-${String(n).repeat(64)}`;
+    const base = starter('bass', catalog);
+    const doc: PatchDocument = {
+      ...base,
+      files: {
+        ...base.files,
+        'assets/photo.png': { hash: h(1), bytes: 10, type: 'image/png', width: 4, height: 3 },
+        'assets/face.woff2': { hash: h(2), bytes: 10, type: 'font/woff2' },
+        'assets/loop.wav': { hash: h(3), bytes: 10, type: 'audio/wav' },
+        'assets/clip.mp4': { hash: h(4), bytes: 10, type: 'video/mp4' },
+        'assets/table.bin': { hash: h(5), bytes: 10, type: 'application/octet-stream' },
+        'assets/scene.glb': { hash: h(6), bytes: 10, type: 'model/gltf-binary' },
+      },
+    };
+    const text = describePlugin(doc, catalog);
+    expect(text).toContain('assets/photo.png (picture 4×3)');
+    expect(text).toContain('assets/face.woff2 (font)');
+    expect(text).toContain('assets/loop.wav (sound)');
+    expect(text).toContain('assets/clip.mp4 (video)');
+    expect(text).toContain('assets/table.bin (file, application/octet-stream)');
+    expect(text).toContain('assets/scene.glb (file, model/gltf-binary)');
+    // All the work keeps of an asset, as the line counts it as read: its contents and its whole credit too.
+    const credited = applyIntents(
+      doc,
+      [
+        {
+          op: 'updateAsset',
+          id: 'assets/loop.wav',
+          set: {
+            source: {
+              title: 'Loop',
+              author: 'Someone',
+              url: 'https://example.com/loop',
+              license: 'CC0',
+            },
+          },
+        },
+      ],
+      catalog,
+    ).doc;
+    expect(describePlugin(credited, catalog)).toContain(
+      `assets/loop.wav (sound: Loop) {"mime": "audio/wav", "bytes": 10, "hash": "${h(3)}", "source": {"title": "Loop", "author": "Someone", "url": "https://example.com/loop", "license": "CC0"}}`,
+    );
   });
 
   it('a plain patch: nothing on the plugin yet, theme tokens, controls kept off the plugin listed', () => {
@@ -120,7 +184,7 @@ describe('kit_get_plugin', () => {
       catalog,
     ).doc;
     expect(describePlugin(doc, catalog)).toMatch(
-      /not on the plugin.*"id":"kq".*"drives":\["→ filter1\.resonance"\]/,
+      /not on the plugin[^\n]*:\n \{"id":"kq".*"drives":\["→ filter1\.resonance"\]/,
     );
     expect(describePlugin(doc, catalog, { problems: ['text1 is hard to read'] })).toContain(
       ' - text1 is hard to read',
@@ -164,6 +228,7 @@ describe('kit_apply_ops shorthands', () => {
       catalog.input(doc.nodes.filter1!, 'resonance')!.max,
     ]);
     expect(k1.values.value).toBeCloseTo(0.707);
+    expect(k1.config.initial).toBeCloseTo(0.707);
     expect(k2.config.unit).toBe('s');
     expect(t1.type).toBe('ui.toggle');
     expect(
@@ -328,6 +393,39 @@ describe('the design brief, hand edits, ready looks, pictures', () => {
     expect(describePlugin(d.doc, catalog, { handEdits: ['kbpm (place)'] })).toContain(
       "Changed by the person's own hand (keep these unless the request is about them): kbpm (place).",
     );
+  });
+
+  it('what an undone request left because the person changed it is not told as added by hand', () => {
+    const history = new History();
+    let doc = starter('bass', catalog);
+    const edit = (intents: Intent[], author: Author, group?: string) => {
+      const r = commit(history, doc, intents, catalog, { author, group });
+      if (!r.ok) throw r.error;
+      doc = r.doc;
+    };
+    const ai: Author = { kind: 'ai-llm', take: 'rq1' };
+    // The AI adds a text, the person moves it, the AI goes on; then the person undoes the request.
+    edit(
+      [
+        {
+          op: 'addElement',
+          element: { id: 'memo1', kind: 'text', text: 'Hi', rect: { x: 10, y: 10, w: 80, h: 20 } },
+        },
+      ],
+      ai,
+      'rq1',
+    );
+    edit([{ op: 'setRect', id: 'memo1', rect: { x: 200, y: 40, w: 80, h: 20 } }], {
+      kind: 'human',
+    });
+    edit([{ op: 'setBrief', brief: 'Dark sky' }], ai, 'rq1');
+    const undone = history.undo(doc);
+    if (!undone || !('doc' in undone)) throw new Error('the request was not undone');
+    doc = undone.doc;
+    // The text stays, as the person moved it: their own change is its place, not that it is there.
+    expect(doc.ui.elements.memo1).toBeDefined();
+    expect(doc.ui.brief).toBeUndefined();
+    expect(handEdits(history.entries(), doc, catalog)).toEqual(['memo1 (place)']);
   });
 
   it("wearLook puts a showcase work's look on; the reference lists the looks", () => {
