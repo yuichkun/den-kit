@@ -19,6 +19,7 @@ if (process.isMainFrame && location.origin === expectedOrigin) {
     signIn: () => ipcRenderer.invoke('den-kit:sign-in'),
     cancelSignIn: () => ipcRenderer.invoke('den-kit:cancel-sign-in'),
     signOut: () => ipcRenderer.invoke('den-kit:sign-out'),
+    useAIKey: key => ipcRenderer.invoke('den-kit:ai-key', key),
     reconnectAI: () => ipcRenderer.invoke('den-kit:reconnect-ai'),
     openUsage: () => ipcRenderer.invoke('den-kit:usage'),
     checkForUpdates: () => ipcRenderer.invoke('den-kit:check-updates'),

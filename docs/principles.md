@@ -12,7 +12,8 @@ information about the person, that it can work without.** Anyone who has the app
 what is in it, so the app ships only values that are safe to publish. What den-kit must use
 that costs money or can be abused is handed out by a server, so that its use can be limited,
 changed and stopped without a new release. Sign-in tokens stay with the host, and the page
-never sees them.
+never sees them. A key a person enters passes through the page once, on its way to the host,
+and nothing gives it back to the page.
 
 ## 2. Assume the worst intent
 

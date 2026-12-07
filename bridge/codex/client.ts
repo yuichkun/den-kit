@@ -10,6 +10,9 @@
 // every running request fails with a clear message and the process restarts
 // with backoff.
 //
+// The account is a ChatGPT sign-in or an OpenAI API key the person entered
+// (useApiKey). Codex keeps either in CODEX_HOME; den-kit keeps neither.
+//
 // Every server request is answered (an unanswered one stalls the turn): requests
 // for powers den-kit never grants are declined, anything unknown gets an error.
 // kit_* tool calls arrive through den-kit's MCP server (mcpCall) and go to the
@@ -52,6 +55,7 @@ import {
   type GetAccountResponse,
   type InitializeResponse,
   type ItemNotification,
+  type LoginAccountParams,
   type Model,
   type ModelListResponse,
   type RateLimitSnapshot,
@@ -323,6 +327,13 @@ export function describeRpcError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** An OpenAI API key as a person pastes it, trimmed; throws on anything that is not shaped like one. */
+export function checkedApiKey(value: unknown): string {
+  const key = typeof value === 'string' ? value.trim() : '';
+  if (!/^sk-[A-Za-z0-9_-]{16,400}$/.test(key)) throw new Error('Invalid API key.');
+  return key;
+}
+
 export class CodexClient {
   private statusValue: CodexStatus = { state: 'off', detail: 'Codex has not started.' };
   private listeners = new Set<(status: CodexStatus) => void>();
@@ -367,6 +378,7 @@ export class CodexClient {
   private signInState: 'idle' | 'starting' | 'waiting' | 'checking' | 'complete' | 'error' = 'idle';
   private signInError: string | undefined;
   private chatGPTAccount = false;
+  private apiKeyAccount = false;
   private authAttempt = 0;
   private loginTimer: ReturnType<typeof setTimeout> | null = null;
   private loginPoll: ReturnType<typeof setInterval> | null = null;
@@ -407,6 +419,10 @@ export class CodexClient {
   }
   get chatGPTSignedIn() {
     return this.chatGPTAccount;
+  }
+  /** Requests run on an API key, not on a ChatGPT sign-in. */
+  get usesApiKey() {
+    return this.apiKeyAccount;
   }
   get ready() {
     return (
@@ -631,6 +647,26 @@ export class CodexClient {
   private get cancellationFile() {
     return join(this.home.path, 'den-kit-canceled-login');
   }
+  /**
+   * Use an OpenAI API key instead of a ChatGPT sign-in. Codex saves the key in CODEX_HOME without
+   * checking it, so a wrong key shows only when a request fails. den-kit keeps no copy, and the
+   * trace records the request without the key. signOut removes it.
+   */
+  async useApiKey(key: string) {
+    const apiKey = checkedApiKey(key);
+    if (this.busy) throw new Error('Finish the current AI request before using an API key.');
+    if (this.chatGPTAccount) throw new Error('Sign out of ChatGPT before using an API key.');
+    if (this.signingIn || this.canceling || this.pendingCancellation) await this.cancelSignIn();
+    else this.finishSignIn('idle');
+    if (!this.peer) throw new Error('Codex is not available. Try reconnecting.');
+    const params: LoginAccountParams = { type: 'apiKey', apiKey };
+    await this.peer.request('account/login/start', params, {
+      timeoutMs: this.timeouts.requestMs,
+      traceParams: { type: 'apiKey', apiKey: '[redacted]' },
+    });
+    await this.retry();
+    if (!this.apiKeyAccount) throw new Error('The API key could not be saved.');
+  }
   async signOut() {
     if (this.busy) throw new Error('Finish the current AI request before signing out.');
     if (this.signingIn || this.canceling || this.pendingCancellation) await this.cancelSignIn();
@@ -784,6 +820,7 @@ export class CodexClient {
           model = this.chooseModel(models.data);
         }
         this.chatGPTAccount = chatGPT;
+        this.apiKeyAccount = account.account?.type === 'apiKey';
         if (!account.account && account.requiresOpenaiAuth !== false) {
           this.setStatus({
             state: 'login',
@@ -856,6 +893,7 @@ export class CodexClient {
   private async boot() {
     if (this.stopped) return;
     this.chatGPTAccount = false;
+    this.apiKeyAccount = false;
     this.loginRejected = false;
     this.setStatus({ state: 'starting', detail: 'Starting Codex…' });
     const command = this.options.command ?? resolveCodex(this.options.kitRoot, this.options.env);
@@ -955,6 +993,7 @@ export class CodexClient {
         });
       if (this.proc !== proc) return;
       this.chatGPTAccount = account.account?.type === 'chatgpt';
+      this.apiKeyAccount = account.account?.type === 'apiKey';
       if (this.chatGPTAccount && this.signInState === 'error') this.finishSignIn('complete');
       const model = this.chooseModel(models?.data ?? []);
       this.modelCatalog = (models?.data ?? []).filter(m => !m.hidden);
@@ -1135,6 +1174,7 @@ export class CodexClient {
       )
         return;
       this.chatGPTAccount = false;
+      this.apiKeyAccount = false;
       this.setStatus({
         state: 'login',
         model: this.statusValue.model,
@@ -1712,7 +1752,7 @@ export class CodexClient {
     });
     turn.sink.event({ kind: 'done', status, ...(error ? { error } : {}), ms });
     if (status === 'completed') this.loginRejected = false;
-    else if (error?.code === 'unauthorized') this.recheckLogin();
+    else if (error?.code === 'unauthorized' || error?.code === 'key-rejected') this.recheckLogin();
   }
 
   /** KIT_CODEX_EFFORT, except "ultra": that runs sub-agents by Codex's own rules, outside den-kit's limits. */
@@ -2004,7 +2044,11 @@ export class CodexClient {
               ? 'failed'
               : 'completed';
         if (status === 'failed')
-          this.finish(t, 'failed', explainCodexError(n.turn?.error ?? t.error, this.reloginFix));
+          this.finish(
+            t,
+            'failed',
+            explainCodexError(n.turn?.error ?? t.error, this.reloginFix, this.apiKeyAccount),
+          );
         else
           this.finish(
             t,
@@ -2062,7 +2106,7 @@ export class CodexClient {
         const t = this.turnOf(n.threadId);
         if (!t) return;
         if (n.willRetry) this.retrying(t, n.error);
-        else this.failTurn(t, explainCodexError(n.error, this.reloginFix));
+        else this.failTurn(t, explainCodexError(n.error, this.reloginFix, this.apiKeyAccount));
         return;
       }
       case 'serverRequest/resolved': {

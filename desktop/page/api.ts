@@ -13,6 +13,8 @@ export interface DesktopInfo {
   codex: CodexStatus;
   aiBusy: boolean;
   chatGPTSignedIn: boolean;
+  /** The AI runs on an API key the person entered (the key itself stays in the main process). */
+  aiKey: boolean;
   podConfigured: boolean;
   login: 'idle' | 'starting' | 'waiting' | 'checking' | 'canceling' | 'complete' | 'error';
   loginError?: string;
@@ -30,6 +32,8 @@ export interface DesktopAPI {
   signIn(): Promise<void>;
   cancelSignIn(): Promise<void>;
   signOut(): Promise<void>;
+  /** Hands an OpenAI API key to the main process, which passes it to Codex; nothing returns it. */
+  useAIKey(key: string): Promise<void>;
   reconnectAI(): Promise<DesktopInfo>;
   openUsage(): Promise<void>;
   checkForUpdates(): Promise<DesktopInfo>;

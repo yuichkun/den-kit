@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   accountActions,
   accountStatus,
+  keyActions,
+  looksLikeKey,
   settingsError,
   settingsLocked,
   speedChoice,
@@ -121,5 +123,41 @@ describe('the Speed setting', () => {
     expect(settingsError(new Error('Invalid speed.'), 'settings')).toBe(
       'Choose a speed this model offers.',
     );
+  });
+
+  it('offers the key field only to a person who is not signed in, and removal only while a key is in use', () => {
+    expect(keyActions(account('idle', 'login'))).toEqual({ enter: true, remove: false });
+    expect(keyActions(account('error', 'login'))).toEqual({ enter: true, remove: false });
+    expect(keyActions({ ...account('idle', 'ok'), key: true })).toEqual({
+      enter: false,
+      remove: true,
+    });
+    expect(keyActions(account('complete', 'ok', true))).toBeNull();
+    expect(keyActions(account('waiting', 'login'))).toBeNull();
+    // Ready without a sign-in or a key den-kit was given: nothing to enter or remove.
+    expect(keyActions(account('idle', 'ok'))).toBeNull();
+    expect(keyActions(account('idle', 'starting'))).toBeNull();
+    // A key replaces the sign-in: the person removes it before signing in.
+    expect(accountActions({ ...account('idle', 'ok'), key: true })).toMatchObject({
+      signIn: false,
+      signOut: false,
+    });
+  });
+
+  it('checks the shape of a key before it leaves Settings and explains a refused one', () => {
+    expect(looksLikeKey('  sk-proj-0123456789abcdefghij_-  ')).toBe(true);
+    for (const bad of [
+      '',
+      'sk-short',
+      'hello world',
+      'sk-0123456789abcdefghij more',
+      'pk-0123456789abcdefghij',
+    ])
+      expect(looksLikeKey(bad)).toBe(false);
+    expect(settingsError(new Error('Invalid API key.'), 'key')).toMatch(/starting with sk-/);
+    expect(settingsError(new Error('account/login/start: boom sk-secret'), 'key')).toBe(
+      'The key could not be saved. Try again.',
+    );
+    expect(settingsError(new Error('x'), 'key-remove')).toMatch(/could not be removed/);
   });
 });

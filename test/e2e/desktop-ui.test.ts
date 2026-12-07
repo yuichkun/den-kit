@@ -29,6 +29,7 @@ const info = (overrides: Partial<DesktopInfo> = {}): DesktopInfo => ({
   login: 'idle',
   aiBusy: false,
   chatGPTSignedIn: false,
+  aiKey: false,
   update: { state: 'off' },
   ...overrides,
 });
@@ -46,7 +47,9 @@ function nativeAPI(token: string, initial: DesktopInfo): string {
       },
       signIn: async () => { fixture.calls.push('signIn'); fixture.info.login = 'waiting'; },
       cancelSignIn: async () => { fixture.calls.push('cancelSignIn'); fixture.info.login = 'idle'; },
-      signOut: async () => { fixture.calls.push('signOut'); fixture.info.codex = { state: 'login' }; fixture.info.chatGPTSignedIn = false; },
+      signOut: async () => { fixture.calls.push('signOut'); fixture.info.codex = { state: 'login' }; fixture.info.chatGPTSignedIn = false; fixture.info.aiKey = false; },
+      // The key stays on the host's side: the fixture counts the call and keeps the key out of info.
+      useAIKey: async key => { fixture.calls.push('useAIKey'); fixture.key = key; fixture.info.codex = { state: 'ok', model: 'GPT-6.1-Sol' }; fixture.info.aiKey = true; },
       reconnectAI: async () => {
         fixture.calls.push('reconnectAI');
         fixture.info.codex = { state: 'ok', model: 'GPT-6.1-Sol' };
@@ -124,7 +127,7 @@ describe('desktop interface', () => {
       assert.equal(await page.getByRole('button', { name: 'Manage usage' }).count(), 0);
       assert.doesNotMatch(
         await dialog.innerText(),
-        /BrowserPod|Escentier|Codex is|Starting Codex|Codex crashed|\bLLM\b|copy the conversation|fork|npm (run|ci)|vp (run|install)|API key/i,
+        /BrowserPod|Escentier|Codex is|Starting Codex|Codex crashed|\bLLM\b|copy the conversation|fork|npm (run|ci)|vp (run|install)/i,
       );
       assert.equal(
         await page.locator('[data-testid=desktop-model] option[value="gpt-6.1-sol"]').textContent(),
@@ -332,6 +335,78 @@ describe('desktop interface', () => {
     }
   });
 
+  it('takes an API key in place of a sign-in, never shows it again, and removes it', async () => {
+    const { page, errors } = await openKit(h, {
+      path: 'desktop.html',
+      initScript: nativeAPI(h.bridge!.token, info()),
+    });
+    const key = 'sk-proj-e2e_0123456789abcdefghij';
+    try {
+      await page.click('[data-testid=desktop-settings-open]');
+      const dialog = page.locator('[data-testid=desktop-settings]');
+      await page.locator('[data-testid=desktop-key]').waitFor();
+      assert.equal(
+        await page.locator('[data-testid=desktop-key]').getAttribute('type'),
+        'password',
+      );
+      assert.equal(await page.locator('[data-testid=desktop-key-use]').isDisabled(), true);
+
+      await page.fill('[data-testid=desktop-key]', 'not a key');
+      await page.click('[data-testid=desktop-key-use]');
+      await page.getByText('That does not look like an OpenAI API key').waitFor();
+      assert.deepEqual(await page.evaluate(() => (window as any).__desktopTest.calls), []);
+
+      await page.fill('[data-testid=desktop-key]', ` ${key} `);
+      await page.click('[data-testid=desktop-key-use]');
+      await page.locator('[data-testid=desktop-key-status]').waitFor();
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const t = (window as any).__desktopTest;
+          return { calls: t.calls, key: t.key };
+        }),
+        { calls: ['useAIKey'], key },
+      );
+      // Once handed over, the key is nowhere in the page: no field, no text, no attribute.
+      assert.equal(await page.locator('[data-testid=desktop-key]').count(), 0);
+      assert.equal((await page.content()).includes(key), false);
+      assert.equal(await page.locator('[data-testid=desktop-sign-in]').count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Manage usage' }).count(), 0);
+      assert.match(await dialog.innerText(), /Using an API key/);
+      assert.equal(await page.locator('[data-testid=desktop-model]').isDisabled(), false);
+
+      await page.click('[data-testid=desktop-key-remove]');
+      await page.locator('[data-testid=desktop-key]').waitFor();
+      assert.equal(await page.inputValue('[data-testid=desktop-key]'), '');
+      assert.equal(await page.locator('[data-testid=desktop-sign-in]').isVisible(), true);
+      assert.deepEqual(await page.evaluate(() => (window as any).__desktopTest.calls), [
+        'useAIKey',
+        'signOut',
+      ]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('does not offer the key field to a person signed in with ChatGPT', async () => {
+    const { page, errors } = await openKit(h, {
+      path: 'desktop.html',
+      initScript: nativeAPI(
+        h.bridge!.token,
+        info({ codex: { state: 'ok', plan: 'plus' }, chatGPTSignedIn: true }),
+      ),
+    });
+    try {
+      await page.click('[data-testid=desktop-settings-open]');
+      await page.locator('[data-testid=desktop-sign-out]').waitFor();
+      assert.equal(await page.locator('[data-testid=desktop-key]').count(), 0);
+      assert.equal(await page.locator('[data-testid=desktop-key-remove]').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('does not call a ready transport a signed-in ChatGPT account or offer account actions for it', async () => {
     const { page, errors } = await openKit(h, {
       path: 'desktop.html',
@@ -437,10 +512,7 @@ describe('desktop interface', () => {
           document.querySelector('[data-testid=ai-status-codex]')?.getAttribute('data-state') ===
           'login',
       );
-      assert.match(
-        await page.locator('[data-testid=ai-status-codex]').innerText(),
-        /ChatGPT: sign in/,
-      );
+      assert.match(await page.locator('[data-testid=ai-status-codex]').innerText(), /AI: set up/);
       assert.doesNotMatch(
         (await page.locator('[data-testid=ai-status-codex]').getAttribute('title')) ?? '',
         /Codex|npm run|vp run|\.env|app-server/,
@@ -452,7 +524,7 @@ describe('desktop interface', () => {
       );
       assert.match(
         await page.locator('[data-testid=ai-panel]').innerText(),
-        /Sign in with ChatGPT in Settings/,
+        /Sign in with ChatGPT or enter an OpenAI API key in Settings/,
       );
       assert.doesNotMatch(
         await page.locator('[data-testid=ai-panel]').innerText(),

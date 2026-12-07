@@ -11,8 +11,14 @@ look.
 ## The macOS app
 
 Use **Settings** (`⌘,`) in the app to sign in to ChatGPT and choose a model, reasoning
-effort and speed. ChatGPT sign-in is required for AI requests, which use the signed-in
-account's ChatGPT plan. The model and the plan decide which speeds Settings offers.
+effort and speed. AI requests need a ChatGPT sign-in, and use the signed-in account's
+ChatGPT plan, or an OpenAI API key. The model and the plan decide which speeds Settings offers.
+
+Without a ChatGPT plan, enter an OpenAI API key under **OpenAI API key** in Settings while
+signed out. Requests are then charged to the key's account. den-kit hands the key to the
+bundled Codex, which keeps it unencrypted in the app's data folder, readable only by your
+user account, and Settings does not show it again. OpenAI checks the key when you send a
+request, not when you enter it. **Remove key** deletes it.
 BrowserPod is required and configured by the build: app users do not enter a separate key.
 
 The desktop app's interface is in English, and it bundles only English localizations, so menus and dialogs provided by macOS and Chromium

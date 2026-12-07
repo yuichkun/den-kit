@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Settings: the theme of den-kit's own screens, and what the host lets the person manage
-// there: the AI's model, effort and speed, the AI account, and updates. Every host has the
-// theme; the rest shows when the host provides it.
+// there: the AI's model, effort and speed, the AI account or an API key, and updates. Every
+// host has the theme; the rest shows when the host provides it. A key goes to the host when
+// the person submits it and the field is emptied: Settings never gets it back.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { AIAccount, AISettings, AISettingsControl } from '../host/ai.ts';
 import type { Lifecycle } from '../host/index.ts';
@@ -9,6 +10,8 @@ import {
   accountActions,
   accountStatus,
   effortLabel,
+  keyActions,
+  looksLikeKey,
   settingsError,
   settingsLocked,
   speedChoice,
@@ -42,6 +45,8 @@ const api = {
   signIn: () => props.account!.signIn(),
   cancelSignIn: () => props.account!.cancelSignIn(),
   signOut: () => props.account!.signOut(),
+  useKey: (key: string) => props.account!.key!.use(key),
+  removeKey: () => props.account!.key!.remove(),
   reconnectAI: () => props.account!.reconnect(),
   openUsage: () => props.account!.openUsage(),
   checkForUpdates: () => props.lifecycle?.checkForUpdates() ?? Promise.resolve(),
@@ -77,6 +82,11 @@ const shownSpeed = computed({
   },
 });
 const controls = computed(() => (info.value?.account ? accountActions(info.value.account) : null));
+/** The key the person is typing; emptied as soon as it is handed to the host. */
+const key = ref('');
+const keyControls = computed(() =>
+  props.account?.key && info.value?.account ? keyActions(info.value.account) : null,
+);
 const locked = computed(() => (info.value ? settingsLocked(info.value, busy.value) : true));
 /** A request is running: the AI settings and the restart wait for it. */
 const aiBusy = computed(() => !!(info.value?.ai?.aiBusy || info.value?.account?.aiBusy));
@@ -129,6 +139,15 @@ async function save() {
     speed: shownSpeed.value,
   };
   await action(() => api.saveSettings(settings), 'settings');
+}
+async function useKey() {
+  const entered = key.value;
+  if (!looksLikeKey(entered)) {
+    error.value = settingsError(new Error('Invalid API key.'), 'key');
+    return;
+  }
+  key.value = '';
+  await action(() => api.useKey(entered.trim()), 'key');
 }
 async function reconnect() {
   await action(() => api.reconnectAI(), 'reconnect');
@@ -271,6 +290,51 @@ onBeforeUnmount(() => {
           <p v-if="info.account.loginError" class="settings-error">
             {{ settingsError(info.account.loginError, 'sign-in') }}
           </p>
+          <template v-if="keyControls">
+            <h3>OpenAI API key</h3>
+            <template v-if="keyControls.enter">
+              <label
+                >API key<input
+                  v-model="key"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="sk-…"
+                  data-testid="desktop-key"
+                  :disabled="busy || info.account.aiBusy"
+                  @keydown.enter="useKey"
+              /></label>
+              <div class="actions">
+                <button
+                  :disabled="busy || info.account.aiBusy || !key.trim()"
+                  data-testid="desktop-key-use"
+                  @click="useKey"
+                >
+                  Use this key
+                </button>
+              </div>
+              <p class="help">
+                Without a ChatGPT plan, you can use AI with an OpenAI API key. den-kit does not show
+                the key again after you enter it.
+              </p>
+            </template>
+            <template v-else>
+              <p data-testid="desktop-key-status" role="status">Using an API key</p>
+              <div class="actions">
+                <button
+                  :disabled="busy || info.account.aiBusy"
+                  data-testid="desktop-key-remove"
+                  @click="action(() => api.removeKey(), 'key-remove')"
+                >
+                  Remove key
+                </button>
+              </div>
+              <p class="help">
+                Your requests and relevant work content are sent to OpenAI and are charged to the
+                key's account. After you remove the key, AI requests need a sign-in or a new key.
+              </p>
+            </template>
+          </template>
         </template>
         <template v-if="info.ai">
           <h3>AI settings</h3>
@@ -427,12 +491,14 @@ label {
   margin: 12px 0;
   font-size: 14px;
 }
-select {
+select,
+input {
   min-width: 180px;
   max-width: 300px;
 }
 button,
-select {
+select,
+input {
   border: 1px solid var(--line-subtle);
   background: var(--app-field);
   color: inherit;
@@ -441,8 +507,13 @@ select {
   font: inherit;
   cursor: pointer;
 }
+input {
+  flex: 1;
+  cursor: text;
+}
 button:disabled,
-select:disabled {
+select:disabled,
+input:disabled {
   opacity: 0.5;
   cursor: default;
 }

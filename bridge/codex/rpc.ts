@@ -64,7 +64,7 @@ export class RpcPeer {
   private serial = 0;
   private buffer = '';
   private skipping = false;
-  private queue: string[] = [];
+  private queue: Array<{ line: string; trace: string | null }> = [];
   private waitingDrain = false;
   private closedReason: string | null = null;
 
@@ -106,7 +106,11 @@ export class RpcPeer {
   request<T = unknown>(
     method: string,
     params?: unknown,
-    options: { timeoutMs?: number } = {},
+    options: {
+      timeoutMs?: number;
+      /** What the trace records in place of `params`, for a request that carries a secret. */
+      traceParams?: unknown;
+    } = {},
   ): Promise<T> {
     if (this.closedReason !== null) return Promise.reject(new RpcClosed(this.closedReason));
     const id = ++this.serial;
@@ -117,7 +121,10 @@ export class RpcPeer {
           }, options.timeoutMs)
         : null;
       this.pending.set(id, { method, resolve: resolve as (v: unknown) => void, reject, timer });
-      this.write(params === undefined ? { id, method } : { id, method, params });
+      this.write(
+        params === undefined ? { id, method } : { id, method, params },
+        'traceParams' in options ? { id, method, params: options.traceParams } : undefined,
+      );
     });
   }
 
@@ -145,17 +152,20 @@ export class RpcPeer {
   }
 
   // ---- writing ----------------------------------------------------------------------------
-  private write(message: unknown) {
+  private write(message: unknown, traced?: unknown) {
     if (this.closedReason !== null) return;
-    this.queue.push(`${JSON.stringify(message)}\n`);
+    this.queue.push({
+      line: `${JSON.stringify(message)}\n`,
+      trace: this.trace ? JSON.stringify(traced ?? message) : null,
+    });
     this.flush();
   }
 
   private flush() {
     while (this.queue.length && !this.waitingDrain && this.closedReason === null) {
-      const line = this.queue.shift()!;
+      const { line, trace } = this.queue.shift()!;
       this.stats.sent++;
-      this.trace?.('out', line.slice(0, -1));
+      if (trace !== null) this.trace?.('out', trace);
       try {
         if (!this.output.write(line)) this.waitingDrain = true;
       } catch (error) {

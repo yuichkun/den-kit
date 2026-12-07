@@ -15,7 +15,9 @@ describe('installed-app AI recovery', () => {
     },
   );
   it('offers Settings for sign-in and reconnecting for a lost connection', () => {
-    expect(aiUnavailable(true, 'login')).toMatch(/Sign in with ChatGPT in Settings/);
+    expect(aiUnavailable(true, 'login')).toMatch(
+      /Sign in with ChatGPT or enter an OpenAI API key in Settings/,
+    );
     expect(aiUnavailable(false, 'login')).toMatch(/AI status to reconnect/);
   });
 
@@ -29,6 +31,15 @@ describe('installed-app AI recovery', () => {
       );
       expect(message).toMatch(/Settings|request again|sending it again|reconnect/);
     }
+  });
+
+  it('points a refused or used-up API key to Settings, not to ChatGPT sign-in', () => {
+    const rejected = aiFailure({ code: 'key-rejected', message: '401 Unauthorized' });
+    expect(rejected).toMatch(/did not accept your API key/);
+    expect(rejected).toMatch(/Settings/);
+    const limit = aiFailure({ code: 'key-limit', message: 'usage limit reached' });
+    expect(limit).toMatch(/API key reached its usage limit/);
+    for (const message of [rejected, limit]) expect(message).not.toMatch(/ChatGPT|Codex/);
   });
 
   it('uses account usage recovery for a limit failure instead of asking for installation', () => {
@@ -53,7 +64,7 @@ describe('installed-app AI recovery', () => {
       );
     }
     const signedOut = aiFailure({ code: 'login', message: 'Codex is not signed in.' });
-    expect(signedOut).toMatch(/Sign in with ChatGPT in Settings/);
+    expect(signedOut).toMatch(/Sign in with ChatGPT or enter an OpenAI API key in Settings/);
     expect(signedOut).not.toMatch(/Sign out/);
   });
 });

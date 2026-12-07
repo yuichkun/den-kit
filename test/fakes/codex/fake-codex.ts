@@ -15,7 +15,8 @@
 // (subAgentActivity), and each runs a turn on its own thread with its own MCP session.
 //
 // Environment:
-//   CODEX_HOME            must exist (like the real CLI); auth.json there = signed in
+//   CODEX_HOME            must exist (like the real CLI); auth.json there = signed in (with ChatGPT,
+//                         or with the API key a login saved there)
 //   FAKE_CODEX_AUTH       chatgpt | apiKey | none | no-auth (overrides auth.json)
 //   FAKE_CODEX_LOG        JSONL file: every message received, every violation
 //   FAKE_CODEX_SCENARIOS  scenario module path
@@ -28,7 +29,7 @@
 //   FAKE_CODEX_REFRESH    error: account/read with refreshToken fails (an assumption: how the real
 //                         server answers a refresh it cannot do was not observed)
 //   FAKE_CODEX_ITEMS      refuse: thread/items/list fails (a saved conversation cannot be read back)
-import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -99,6 +100,15 @@ const signedIn = () =>
   (env.FAKE_CODEX_AUTH
     ? ['chatgpt', 'apiKey'].includes(env.FAKE_CODEX_AUTH)
     : !!home && existsSync(join(home, 'auth.json')));
+
+/** auth.json holds an API key (the real server writes exactly this shape, mode 0600). */
+const keySaved = () => {
+  try {
+    return JSON.parse(readFileSync(join(home!, 'auth.json'), 'utf8')).auth_mode === 'apikey';
+  } catch {
+    return false;
+  }
+};
 
 // ---- CLI ---------------------------------------------------------------------------------------
 if (home && !existsSync(home)) {
@@ -1313,7 +1323,7 @@ async function handle(message: Record<string, unknown>) {
         return;
       }
       const account =
-        env.FAKE_CODEX_AUTH === 'apiKey'
+        env.FAKE_CODEX_AUTH === 'apiKey' || (!env.FAKE_CODEX_AUTH && keySaved())
           ? { type: 'apiKey' }
           : signedIn()
             ? { type: 'chatgpt', email: 'user@example.com', planType: 'plus' }
@@ -1354,8 +1364,25 @@ async function handle(message: Record<string, unknown>) {
       return;
     }
     case 'account/login/start': {
+      if (params.type === 'apiKey') {
+        // The real server saves any string without checking it, answers, then notifies.
+        if (typeof params.apiKey !== 'string') {
+          violation('an API key login needs apiKey', { type: params.type });
+          refuse(id, 'Invalid request: missing field `apiKey`');
+          return;
+        }
+        writeFileSync(
+          join(home!, 'auth.json'),
+          JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: params.apiKey }, null, 2),
+          { mode: 0o600 },
+        );
+        respond(id, { type: 'apiKey' });
+        notify('account/login/completed', { loginId: null, success: true, error: null });
+        notify('account/updated', { authMode: 'apikey', planType: null });
+        return;
+      }
       if (params.type !== 'chatgpt') {
-        violation('den-kit must sign in with ChatGPT, not an API key', params);
+        violation('den-kit signs in with ChatGPT or an API key', params);
         refuse(id, 'unsupported login');
         return;
       }
@@ -1470,6 +1497,10 @@ async function handle(message: Record<string, unknown>) {
     case 'account/rateLimits/read':
       if (!signedIn()) {
         refuse(id, 'codex account authentication required to read rate limits');
+        return;
+      }
+      if (!env.FAKE_CODEX_AUTH && keySaved()) {
+        refuse(id, 'chatgpt authentication required to read rate limits');
         return;
       }
       respond(id, {

@@ -96,6 +96,7 @@ function info(): DesktopInfo {
     codex: codex.status,
     aiBusy: codex.busy,
     chatGPTSignedIn: codex.chatGPTSignedIn,
+    aiKey: codex.usesApiKey,
     models: aiModels(codex.models),
     podConfigured: !!operator.browserPodKey,
     login: codex.login.state,
@@ -228,7 +229,7 @@ async function start() {
     model: settings.model || undefined,
     effort: settings.effort || undefined,
     speed: settings.speed || undefined,
-    loginInstruction: 'Open Settings and choose Sign in with ChatGPT.',
+    loginInstruction: 'Open Settings and sign in with ChatGPT or enter an OpenAI API key.',
   });
   storage = new FileStorage(join(data, 'storage'));
   sandbox = new SandboxServer({
@@ -323,6 +324,7 @@ async function start() {
   handle('den-kit:sign-in', () => openChatGPTSignIn(codex, url => shell.openExternal(url)));
   handle('den-kit:cancel-sign-in', () => codex.cancelSignIn());
   handle('den-kit:sign-out', () => codex.signOut());
+  handle('den-kit:ai-key', key => codex.useApiKey(key as string));
   handle('den-kit:reconnect-ai', async () => {
     if (codex.busy) throw new Error('Finish the current AI request before reconnecting.');
     if (signInPending(codex.login.state))

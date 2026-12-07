@@ -1,8 +1,8 @@
-import { rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { fakeCodex, type FakeCodex } from '../helpers/fake-codex.ts';
-import { accountActions } from '../../src/editor/settings-presentation.ts';
+import { accountActions, keyActions } from '../../src/editor/settings-presentation.ts';
 import type { LlmEvent } from '../../bridge/protocol.ts';
 
 const fakes: FakeCodex[] = [];
@@ -653,5 +653,114 @@ describe('desktop ChatGPT account', () => {
     await f.client.configure({ model: 'gpt-6-luna', effort: 'low', speed: '' });
     expect(f.client.status.model).toBe('GPT-6-Luna');
     expect(f.client.ready).toBe(true);
+  });
+});
+
+describe('desktop API key', () => {
+  const KEY = 'sk-proj-test_0123456789abcdefghij';
+  const turn = async (f: FakeCodex, text: string) => {
+    const events: LlmEvent[] = [];
+    f.client.startTurn(
+      { key: `r${Math.random()}`, text, instructions: 'You are a test.' },
+      { event: e => events.push(e), toolCall: () => undefined },
+    );
+    await until(() => events.some(e => e.kind === 'done'));
+    return events.find(e => e.kind === 'done')!;
+  };
+
+  it('hands the key to Codex, becomes ready without a ChatGPT account, and removes it on sign-out', async () => {
+    const trace: string[] = [],
+      log: string[] = [];
+    const f = setup({
+      signedIn: false,
+      client: { trace: (_direction, line) => trace.push(line), log: line => log.push(line) },
+    });
+    await f.client.start();
+    expect(f.client.status.state).toBe('login');
+    expect(f.client.usesApiKey).toBe(false);
+
+    await f.client.useApiKey(`  ${KEY}\n`);
+    expect(f.client.ready).toBe(true);
+    expect(f.client.usesApiKey).toBe(true);
+    expect(f.client.chatGPTSignedIn).toBe(false);
+    expect(f.client.status.plan).toBeUndefined();
+    expect(f.client.models.map(m => m.id)).toContain('gpt-6.1-sol');
+    expect(f.sent('account/login/start')).toEqual([
+      expect.objectContaining({ params: { type: 'apiKey', apiKey: KEY } }),
+    ]);
+    // Codex keeps the key (as the real server does: auth.json, for the owner only); den-kit's own
+    // records of the exchange do not.
+    const file = join(f.home, 'auth.json');
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+      auth_mode: 'apikey',
+      OPENAI_API_KEY: KEY,
+    });
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(trace.some(line => line.includes('account/login/start'))).toBe(true);
+    expect([...trace, ...log].join('\n')).not.toContain(KEY);
+    expect(JSON.stringify(f.client.status)).not.toContain(KEY);
+    const info = {
+      login: f.client.login.state,
+      codex: f.client.status,
+      signedIn: f.client.chatGPTSignedIn,
+      key: f.client.usesApiKey,
+    };
+    expect(keyActions(info)).toEqual({ enter: false, remove: true });
+
+    expect(await turn(f, 'hello')).toMatchObject({ status: 'completed' });
+
+    await f.client.signOut();
+    expect(f.client.status.state).toBe('login');
+    expect(f.client.usesApiKey).toBe(false);
+    expect(existsSync(file)).toBe(false);
+    expect(await turn(f, 'hello')).toMatchObject({ status: 'failed', error: { code: 'login' } });
+    expect(f.violations()).toEqual([]);
+  });
+
+  it('keeps using the key after a restart', async () => {
+    const f = setup({ signedIn: false });
+    await f.client.start();
+    await f.client.useApiKey(KEY);
+    await f.client.retry();
+    expect(f.client.ready).toBe(true);
+    expect(f.client.usesApiKey).toBe(true);
+    expect(f.violations()).toEqual([]);
+  });
+
+  it('refuses a malformed key before anything is sent, and a key while signed in with ChatGPT', async () => {
+    const f = setup({ signedIn: false });
+    await f.client.start();
+    for (const bad of ['', 'hello', 'sk-short', 'sk-0123456789abcdefghij with space', 42])
+      await expect(f.client.useApiKey(bad as string)).rejects.toThrow('Invalid API key.');
+    expect(f.sent('account/login/start')).toEqual([]);
+    expect(f.client.status.state).toBe('login');
+
+    const signedIn = setup();
+    await signedIn.client.start();
+    await expect(signedIn.client.useApiKey(KEY)).rejects.toThrow(/Sign out of ChatGPT/);
+    expect(signedIn.sent('account/login/start')).toEqual([]);
+    expect(signedIn.client.chatGPTSignedIn).toBe(true);
+  });
+
+  it('names a refused key and a used-up key as such, and stays ready for a corrected one', async () => {
+    const f = setup({ signedIn: false, client: { loginInstruction: 'Open Settings.' } });
+    await f.client.start();
+    await f.client.useApiKey(KEY);
+    expect(await turn(f, 'unauthorized please')).toMatchObject({
+      status: 'failed',
+      error: { code: 'key-rejected', message: 'OpenAI did not accept the API key.' },
+    });
+    expect(await turn(f, 'usage limit please')).toMatchObject({
+      status: 'failed',
+      error: { code: 'key-limit' },
+    });
+    // Codex still holds the key, so the person removes it or enters another one in Settings.
+    await new Promise(r => setTimeout(r, 150));
+    expect(f.client.status.state).toBe('ok');
+    expect(f.client.usesApiKey).toBe(true);
+    await f.client.signOut();
+    await f.client.useApiKey(`${KEY}2`);
+    expect(f.client.ready).toBe(true);
+    expect(f.violations()).toEqual([]);
   });
 });

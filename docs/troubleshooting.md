@@ -36,15 +36,17 @@ output or volume setting of its own.
 [The macOS app](usage.md#the-macos-app) says how ChatGPT sign-in works. The status at the top
 of the AI panel (`⌘J`) shows the connection:
 
-- **ChatGPT: sign in**: click it, or open **Settings** (`⌘,`), and choose **Sign in with
+- **AI: set up**: click it, or open **Settings** (`⌘,`), and choose **Sign in with
   ChatGPT**. Sign in on the page that opens in your browser; Settings then says **Signed in**.
   If sign-in does not finish, Settings says why: choose **Sign in with ChatGPT** again.
+  Without a ChatGPT plan, enter an OpenAI API key there instead.
 - **AI starting…**: wait a moment, then send the request again.
 - **AI offline**, **AI disconnected** or **AI unavailable**: click the status to reconnect.
   For the last two, **Reconnect AI** in Settings does the same. If den-kit still does not
   connect, quit and reopen it.
 
-When a request fails, the AI panel says what to do under the request.
+When a request fails, the AI panel says what to do under the request. If it says OpenAI did
+not accept your API key, choose **Remove key** in Settings and enter the key again.
 
 Requests count toward your ChatGPT plan's usage limits. Once half of the current usage window
 is used, the status shows how much, such as **AI 72%**; hold the pointer over it to see when

@@ -17,6 +17,21 @@ export interface SettingsInfo {
 export const signInPending = (login: AIAccountInfo['login']) =>
   ['starting', 'waiting', 'checking', 'canceling'].includes(login);
 
+/** An OpenAI API key as a person pastes it; the host checks it again. */
+export const looksLikeKey = (value: string) => /^sk-[A-Za-z0-9_-]{16,400}$/.test(value.trim());
+
+/**
+ * What the key section offers: a field to enter a key while the person is not signed in and no sign-in
+ * runs, and removing the key while one is in use; null hides the section.
+ */
+export function keyActions(
+  info: Pick<AIAccountInfo, 'login' | 'codex' | 'signedIn' | 'key'>,
+): { enter: boolean; remove: boolean } | null {
+  if (signInPending(info.login) || info.signedIn) return null;
+  if (info.key) return { enter: false, remove: true };
+  return info.codex.state === 'login' ? { enter: true, remove: false } : null;
+}
+
 export function accountStatus(
   state: CodexStatus['state'],
   login: AIAccountInfo['login'],
@@ -41,11 +56,11 @@ export function accountStatus(
 }
 
 /** Recovery stays available after every terminal state, including a failed refresh. */
-export function accountActions(info: Pick<AIAccountInfo, 'login' | 'codex' | 'signedIn'>) {
+export function accountActions(info: Pick<AIAccountInfo, 'login' | 'codex' | 'signedIn' | 'key'>) {
   const pending = signInPending(info.login);
   const available = info.codex.state === 'ok' || info.codex.state === 'login';
   return {
-    signIn: !pending && available && !info.signedIn,
+    signIn: !pending && available && !info.signedIn && !info.key,
     cancel: pending,
     signOut: !pending && available && info.signedIn,
     reconnect: !pending && (info.codex.state === 'error' || info.codex.state === 'off'),
@@ -107,6 +122,8 @@ export type SettingsAction =
   | 'settings'
   | 'sign-in'
   | 'sign-out'
+  | 'key'
+  | 'key-remove'
   | 'usage'
   | 'reconnect'
   | 'update-check'
@@ -132,6 +149,14 @@ export function settingsError(error: unknown, action: SettingsAction): string {
     return 'Sign-in could not be completed. Try again.';
   }
   if (action === 'sign-out') return 'Sign-out could not be completed. Try again.';
+  if (action === 'key') {
+    if (/invalid API key/i.test(detail))
+      return 'That does not look like an OpenAI API key. Paste the whole key, starting with sk-.';
+    if (/finish the current AI request/i.test(detail))
+      return 'Wait for the current AI request to finish, then enter the key.';
+    return 'The key could not be saved. Try again.';
+  }
+  if (action === 'key-remove') return 'The key could not be removed. Try again.';
   if (action === 'usage') return 'The usage page could not be opened. Try again.';
   if (action === 'reconnect') return 'AI could not reconnect. Try again, or restart den-kit.';
   if (action === 'update-check') return 'Updates could not be checked. Try again later.';

@@ -1,11 +1,12 @@
 // The pinned Codex binary itself, offline: does the real 0.160.1 app-server
-// accept exactly what den-kit sends, and connect to den-kit's MCP server? CODEX_HOME
+// accept exactly what den-kit sends, connect to den-kit's MCP server, and take an API key
+// in place of a sign-in? CODEX_HOME
 // is an empty temp directory (not signed in) and every proxy variable points at a
 // closed port except for loopback, so nothing leaves the machine and no model is
 // ever called. Skipped where the binary is missing.
 import { describe, expect, it } from 'vite-plus/test';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RpcPeer } from '../../bridge/codex/rpc.ts';
@@ -190,6 +191,42 @@ describe.skipIf(isProblem(command))('the real pinned Codex app-server (offline)'
         images: true,
       });
       expect(client.status.fix).toContain('vp run codex:login');
+    } finally {
+      await client.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180000);
+
+  it('CodexClient hands the pinned binary an API key, which it saves for the owner only, and removes it on sign-out', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kit-codex-real-'));
+    const home = join(dir, 'home');
+    const key = 'sk-proj-offline_0123456789abcdefghij';
+    const trace: string[] = [];
+    const client = new CodexClient({
+      kitRoot: KIT_ROOT,
+      env: offline(home),
+      home: { path: home, isolated: true },
+      workdir: dir,
+      trace: (_direction, line) => trace.push(line),
+    });
+    try {
+      await client.start();
+      expect(client.status.state).toBe('login');
+      await client.useApiKey(key);
+      expect(client.status).toMatchObject({ state: 'ok', model: expect.any(String) });
+      expect(client.usesApiKey).toBe(true);
+      expect(client.chatGPTSignedIn).toBe(false);
+      const file = join(home, 'auth.json');
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({
+        auth_mode: 'apikey',
+        OPENAI_API_KEY: key,
+      });
+      if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(trace.join('\n')).not.toContain(key);
+      await client.signOut();
+      expect(client.status.state).toBe('login');
+      expect(client.usesApiKey).toBe(false);
+      expect(existsSync(file)).toBe(false);
     } finally {
       await client.stop();
       rmSync(dir, { recursive: true, force: true });

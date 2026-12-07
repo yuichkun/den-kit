@@ -75,7 +75,8 @@ To add a theme, add a block to tokens.css that sets every token, and add the the
 den-kit's screens are for people making instruments and effects. They show what helps them
 do a task, choose an option, recover from an error, or understand what happens to their
 data. Who pays for a service and whose account or key it uses, the plumbing between den-kit
-and its services, and switches that compare implementations stay off them. A technical
+and its services, and switches that compare implementations stay off them, except an account
+or key the person signs in to or enters themselves. A technical
 detail that is needed goes in the developer docs or in a section labeled Diagnostics, and
 a failure tells the person what they can do, not how to set up a development environment.
 

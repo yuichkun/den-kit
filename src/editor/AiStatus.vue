@@ -36,8 +36,12 @@ const codex = computed(() => {
   if (c.state === 'login')
     return {
       cls: 'wait',
-      text: 'ChatGPT: sign in',
-      title: why || 'Open Settings to sign in with ChatGPT.',
+      text: b.account?.key ? 'AI: set up' : 'ChatGPT: sign in',
+      title:
+        why ||
+        (b.account?.key
+          ? 'Open Settings to sign in with ChatGPT or enter an OpenAI API key.'
+          : 'Open Settings to sign in with ChatGPT.'),
       retry: true,
     };
   if (c.state === 'error')

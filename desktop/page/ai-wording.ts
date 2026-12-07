@@ -6,7 +6,8 @@ import type { AIWording, CodexStatus, LlmError } from '../../src/host/ai.ts';
 export function aiUnavailable(online: boolean, state?: CodexStatus['state']): string {
   if (!online)
     return 'The AI connection was lost. Click the AI status to reconnect, then send your request again.';
-  if (state === 'login') return 'Sign in with ChatGPT in Settings to send an AI request.';
+  if (state === 'login')
+    return 'Sign in with ChatGPT or enter an OpenAI API key in Settings to send an AI request.';
   if (state === 'starting') return 'AI is starting. Try again in a moment.';
   return 'AI is unavailable. Click the AI status to reconnect, then try again.';
 }
@@ -18,8 +19,12 @@ export function aiFailure(error?: LlmError): string {
   if (code === 'connection-timeout' || code === 'response-timeout')
     return 'ChatGPT did not respond. Check your internet connection and send your request again. If it keeps failing, quit and reopen den-kit.';
   if (code === 'login') {
-    return 'Sign in with ChatGPT in Settings, then send your request again.';
+    return 'Sign in with ChatGPT or enter an OpenAI API key in Settings, then send your request again.';
   }
+  if (code === 'key-rejected')
+    return 'OpenAI did not accept your API key. Open Settings, remove the key, enter a valid one and send your request again.';
+  if (code === 'key-limit')
+    return 'Your API key reached its usage limit. Try again later, or use another key in Settings.';
   if (
     /(?:not signed in|unauthorized|authentication|sign[- ]in|token expired|\b401\b)/i.test(message)
   ) {

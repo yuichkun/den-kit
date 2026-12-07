@@ -128,11 +128,13 @@ export interface AIWording {
   skippedQuestion: string | null;
 }
 
-/** The person's account with the AI's provider as den-kit shows it: signed in or not. */
+/** The person's account with the AI's provider as den-kit shows it: signed in or not, or on a key. */
 export interface AIAccountInfo {
   codex: CodexStatus;
   aiBusy: boolean;
   signedIn: boolean;
+  /** Requests run on an API key the person entered. den-kit never gets the key itself back. */
+  key?: boolean;
   login: 'idle' | 'starting' | 'waiting' | 'checking' | 'canceling' | 'complete' | 'error';
   loginError?: string;
 }
@@ -175,6 +177,15 @@ export interface AISettingsControl {
   save(settings: AISettings): Promise<AISettingsInfo>;
 }
 
+/**
+ * Using the AI with an API key the person enters instead of a sign-in. The key goes to the host once
+ * and stays there: nothing here reads it back.
+ */
+export interface AIKey {
+  use(key: string): Promise<void>;
+  remove(): Promise<void>;
+}
+
 /** Signing in to the AI's provider inside den-kit, when the host lets the person do that here. */
 export interface AIAccount {
   info(): Promise<AIAccountInfo>;
@@ -184,6 +195,8 @@ export interface AIAccount {
   reconnect(): Promise<AIAccountInfo>;
   /** Opens the provider's page about the person's usage. */
   openUsage(): Promise<void>;
+  /** Null or absent when the host takes no API key. */
+  readonly key?: AIKey | null;
 }
 
 export interface AI {

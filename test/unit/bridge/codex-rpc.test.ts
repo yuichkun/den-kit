@@ -211,4 +211,35 @@ describe('RpcPeer', () => {
     await expect(r).rejects.toBeInstanceOf(RpcClosed);
     expect(peer.closed).toBe(true);
   });
+
+  it('writes a secret to the server but records the stand-in in the trace', async () => {
+    const input = new PassThrough();
+    const written: string[] = [],
+      traced: string[] = [];
+    const output = new Writable({
+      write(chunk, _enc, cb) {
+        written.push(chunk.toString());
+        cb();
+      },
+    });
+    const peer = new RpcPeer(
+      input,
+      output,
+      { onRequest: () => undefined, onNotification: () => undefined },
+      { trace: (direction, line) => traced.push(`${direction} ${line}`) },
+    );
+    const done = peer.request(
+      'account/login/start',
+      { type: 'apiKey', apiKey: 'sk-secret' },
+      { traceParams: { type: 'apiKey', apiKey: '[redacted]' } },
+    );
+    input.write('{"id":1,"result":{"type":"apiKey"}}\n');
+    await done;
+    expect(written.join('')).toContain('"apiKey":"sk-secret"');
+    expect(traced.join('\n')).not.toContain('sk-secret');
+    expect(traced[0]).toBe(
+      'out {"id":1,"method":"account/login/start","params":{"type":"apiKey","apiKey":"[redacted]"}}',
+    );
+    peer.close('done');
+  });
 });

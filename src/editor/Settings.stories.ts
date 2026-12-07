@@ -1,5 +1,6 @@
 // Settings (Settings.vue) in Storybook: the theme in every host, and the AI's settings, the
-// ChatGPT account and updates in the hosts that let the person manage them in den-kit.
+// ChatGPT account or an API key, and updates in the hosts that let the person manage them in
+// den-kit.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, waitFor } from 'storybook/test';
@@ -40,7 +41,28 @@ const account: AIAccount = {
   signOut: async () => {},
   reconnect: async () => info,
   openUsage: async () => {},
+  key: { use: async () => {}, remove: async () => {} },
 };
+/** Not signed in, in a host that also takes an API key. */
+const signedOut: AIAccountInfo = {
+  codex: { state: 'login' },
+  aiBusy: false,
+  signedIn: false,
+  login: 'idle',
+};
+/** Running on a key the person entered. */
+const onKey: AIAccountInfo = {
+  codex: { state: 'ok' },
+  aiBusy: false,
+  signedIn: false,
+  key: true,
+  login: 'idle',
+};
+const accountWith = (state: AIAccountInfo): AIAccount => ({
+  ...account,
+  info: async () => state,
+  reconnect: async () => state,
+});
 /** The development host keeps a choice until it stops, and says so. */
 const development: AISettingsInfo = {
   ...ai,
@@ -104,6 +126,20 @@ export const Theme: Story = dialog({ settings: null, account: null, lifecycle: n
 
 /** The desktop app: the theme, the ChatGPT account and AI settings, and an update to install. */
 export const Account: Story = dialog({ settings, account, lifecycle });
+
+/** Not signed in: ChatGPT sign-in, or an OpenAI API key for a person without a ChatGPT plan. */
+export const SignedOut: Story = dialog({
+  settings: { info: async () => null, save: async () => ai },
+  account: accountWith(signedOut),
+  lifecycle: null,
+});
+
+/** AI running on an API key, which the person can remove. */
+export const ApiKey: Story = dialog({
+  settings: { info: async () => ({ ...ai, codex: { state: 'ok' } }), save: async () => ai },
+  account: accountWith(onKey),
+  lifecycle: null,
+});
 
 /** The development host: the theme, and AI settings that last until `vp run dev` stops. */
 export const DevelopmentHost: Story = dialog({

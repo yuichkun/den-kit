@@ -43,6 +43,7 @@ const accountInfo = (info: DesktopInfo): AIAccountInfo => ({
   codex: info.codex,
   aiBusy: info.aiBusy,
   signedIn: info.chatGPTSignedIn,
+  key: info.aiKey,
   login: info.login,
   loginError: info.loginError,
 });
@@ -53,6 +54,7 @@ const account: AIAccount = {
   signOut: () => shell.signOut(),
   reconnect: async () => accountInfo(await shell.reconnectAI()),
   openUsage: () => shell.openUsage(),
+  key: { use: key => shell.useAIKey(key), remove: () => shell.signOut() },
 };
 const quitTasks = new Set<() => Promise<void>>();
 const lifecycle: Lifecycle = {

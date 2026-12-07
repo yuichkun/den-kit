@@ -46,6 +46,8 @@ export type Account =
   | { type: 'apiKey' }
   | { type: 'chatgpt'; email: string | null; planType: string }
   | { type: 'amazonBedrock'; usesCodexManagedCredentials: boolean };
+/** Sign-in in the browser, or an OpenAI API key that Codex saves in CODEX_HOME/auth.json without checking it. */
+export type LoginAccountParams = { type: 'chatgpt' } | { type: 'apiKey'; apiKey: string };
 export interface GetAccountResponse {
   account: Account | null;
   requiresOpenaiAuth: boolean;
@@ -306,10 +308,14 @@ export interface RateLimitsUpdatedNotification {
   rateLimits: RateLimitSnapshot;
 }
 
-/** A short reason and fix for a failed turn, from its codexErrorInfo. */
+/**
+ * A short reason and fix for a failed turn, from its codexErrorInfo. `apiKey`: the account is an API
+ * key, whose refusals get their own codes (key-rejected, key-limit).
+ */
 export function explainCodexError(
   error: TurnError | null | undefined,
   loginHint: string,
+  apiKey = false,
 ): { message: string; code: string; fix?: string } {
   const info = error?.codexErrorInfo ?? null;
   const code =
@@ -319,6 +325,18 @@ export function explainCodexError(
         ? (Object.keys(info)[0] ?? 'other')
         : 'other';
   const message = error?.message || 'The LLM turn failed.';
+  if (apiKey && code === 'unauthorized')
+    return {
+      code: 'key-rejected',
+      message: 'OpenAI did not accept the API key.',
+      fix: 'Remove the key and enter a valid one.',
+    };
+  if (apiKey && code === 'usageLimitExceeded')
+    return {
+      code: 'key-limit',
+      message: 'The API key’s usage limit is reached.',
+      fix: 'Raise the key’s limit or use another key, or keep editing by hand meanwhile.',
+    };
   switch (code) {
     case 'usageLimitExceeded':
       return {

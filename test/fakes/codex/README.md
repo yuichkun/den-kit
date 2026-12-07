@@ -18,6 +18,12 @@ and a dead proxy, so no model was ever called. The fake copies them.
   `account/rateLimits/read` → error "codex account authentication required to read rate limits";
   `model/list` still works (bundled catalog; default `gpt-6.1-sol`, text+image, effort `low`,
   Fast as the service tier `priority`).
+- `account/login/start` with `{type:"apiKey", apiKey}` → `{type:"apiKey"}`, then
+  `account/login/completed` (`loginId: null`) and `account/updated` (`authMode: "apikey"`). The
+  key is saved unchecked (an empty string too) in `CODEX_HOME/auth.json` (mode 0600) as
+  `{auth_mode:"apikey", OPENAI_API_KEY}`; `account/read` → `{account:{type:"apiKey"}}`;
+  `account/rateLimits/read` → error "chatgpt authentication required to read rate limits";
+  `model/list` is unchanged. `account/logout` removes `auth.json`.
 - `thread/start` with den-kit's parameters (ephemeral, `environments: []`,
   read-only, approval `never`, `config` disabling web search and the
   apps/plugins/multi-agent/shell features, dynamic tools) is accepted with
