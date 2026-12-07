@@ -1079,7 +1079,8 @@ export class LlmController {
         this.activity(turn, agent, 'responding…');
         if (lead) {
           agent.message = '';
-          this.update(turn, { reply: tail(event.text) });
+          // The answer as written: only the stream while it comes in shows its end.
+          this.update(turn, { reply: event.text });
         } else {
           agent.message = event.text;
           this.syncLanes(turn);

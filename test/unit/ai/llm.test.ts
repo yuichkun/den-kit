@@ -284,6 +284,18 @@ describe('a request', () => {
     expect(String(t.last('llm.start')!.context)).toMatch(/may have changed since your last turn/);
   });
 
+  it('a long reply shows whole once it is written; while it streams, its end shows', () => {
+    const o = llm.run('explain every module');
+    const said = Array.from({ length: 30 }, (_, i) => `Sentence ${i + 1} explains a module.`).join(
+      ' ',
+    );
+    t.event(o.id, { kind: 'delta', text: said });
+    expect(line(o.id).reply).toBe(`…${said.slice(-700)}`);
+    t.event(o.id, { kind: 'message', text: said });
+    t.done(o.id);
+    expect(line(o.id)).toMatchObject({ status: 'reply', reply: said });
+  });
+
   it('a new conversation starts when the person loads another patch', async () => {
     const o = llm.run('explain');
     t.event(o.id, { kind: 'thread', thread: 'th1', fresh: false });
