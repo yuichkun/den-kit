@@ -313,14 +313,9 @@ function textKey(e: KeyboardEvent) {
 function openMenu(at: { x: number; y: number }, clientX?: number, clientY?: number) {
   const stage = stageEl.value?.getBoundingClientRect();
   if (!stage) return;
-  const left = Math.min(
-    stage.width - 370,
-    Math.max(8, (clientX ?? stage.left + stage.width / 2 - 180) - stage.left),
-  );
-  const top = Math.min(
-    stage.height - 300,
-    Math.max(8, (clientY ?? stage.top + stage.height / 3) - stage.top),
-  );
+  // The menu moves itself to fit the stage.
+  const left = (clientX ?? stage.left + stage.width / 2 - 180) - stage.left;
+  const top = (clientY ?? stage.top + stage.height / 3) - stage.top;
   menu.value = { left, top, at };
 }
 function insert(key: string, asset?: string) {
@@ -857,7 +852,7 @@ const selectionBox = computed(() => {
       <InkToolbar v-if="inking" view="plugin" @underlay="layUnder" />
       <InsertMenu
         v-if="menu"
-        :style="{ left: `${menu.left}px`, top: `${menu.top}px` }"
+        :at="{ x: menu.left, y: menu.top }"
         @pick="insert"
         @close="menu = null"
       />
