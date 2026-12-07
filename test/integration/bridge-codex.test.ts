@@ -755,9 +755,20 @@ describe('pictures, token counts, effort and speed', () => {
     ).toEqual(['text', 'image']);
     noViolations(fake);
   });
-  it("pictures that are not data:image URLs or too many of them, and den-kit's notes over the limit, are refused", async () => {
-    const { bridge } = await setup();
+  it("pictures that are not data:image URLs or too many of them, and den-kit's notes over the limit, are refused: the request fails at once", async () => {
+    const { bridge, fake } = await setup();
     const s = await tab(bridge);
+    const refused = async (id: string, reason: RegExp) =>
+      expect(await s.nextOf('llm.event')).toEqual({
+        t: 'llm.event',
+        id,
+        event: {
+          kind: 'done',
+          status: 'failed',
+          error: { message: expect.stringMatching(reason), code: 'refused' },
+          ms: 0,
+        },
+      });
     s.send({
       t: 'llm.start',
       id: 'b1',
@@ -765,7 +776,7 @@ describe('pictures, token counts, effort and speed', () => {
       instructions: 'x',
       images: ['https://example.com/a.png'],
     });
-    expect(await s.nextOf('error')).toMatchObject({ message: expect.stringMatching(/images/) });
+    await refused('b1', /images/);
     s.send({
       t: 'llm.start',
       id: 'b2',
@@ -773,7 +784,7 @@ describe('pictures, token counts, effort and speed', () => {
       instructions: 'x',
       images: Array(5).fill('data:image/png;base64,AA'),
     });
-    expect(await s.nextOf('error')).toMatchObject({ message: expect.stringMatching(/images/) });
+    await refused('b2', /images/);
     s.send({
       t: 'llm.start',
       id: 'b3',
@@ -781,7 +792,19 @@ describe('pictures, token counts, effort and speed', () => {
       instructions: 'x',
       context: 'n'.repeat(MAX_LLM_TEXT + 1),
     });
-    expect(await s.nextOf('error')).toMatchObject({ message: 'bad llm.start context' });
+    await refused('b3', /context must be up to 40000 characters/);
+    s.send({
+      t: 'llm.steer',
+      id: 'b4',
+      target: 'b0',
+      text: 'x',
+      context: 'n'.repeat(MAX_LLM_TEXT + 1),
+    });
+    await refused('b4', /llm.steer context/);
+    // A message that names no request is still answered with an error.
+    s.send({ t: 'llm.stop' });
+    expect(await s.nextOf('error')).toMatchObject({ message: 'bad llm.stop' });
+    expect(fake.sent('turn/start')).toHaveLength(0);
   });
   it('token counts of a conversation reach the tab', async () => {
     const { bridge } = await setup();
@@ -1157,7 +1180,14 @@ describe('tabs coming and going', () => {
     const { bridge } = await setup();
     const s = await tab(bridge);
     s.send({ t: 'llm.start', id: 'r1', text: '', instructions: '' });
-    expect((await s.nextOf('error')).message).toMatch(/llm.start text/);
+    expect(await s.nextOf('llm.event')).toMatchObject({
+      id: 'r1',
+      event: {
+        kind: 'done',
+        status: 'failed',
+        error: { message: expect.stringMatching(/llm.start text/) },
+      },
+    });
     s.send({
       t: 'tool.result',
       id: 'r1',

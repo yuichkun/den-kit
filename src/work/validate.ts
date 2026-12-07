@@ -159,15 +159,9 @@ function validateGraph(
         message: 'Codebox has no code yet.',
       });
     if (node.type === 'kit.voiceIn') {
-      const capacity = Number(node.config.capacity ?? 1),
+      // The voices the sound runs (codegen): mono always one, whatever capacity is kept from poly.
+      const capacity = node.config.mode === 'mono' ? 1 : Number(node.config.capacity ?? 4),
         held = Number(node.config.heldCapacity ?? 16);
-      if (node.config.mode === 'mono' && capacity !== 1)
-        issues.push({
-          severity: 'error',
-          code: 'bad-config',
-          node: node.id,
-          message: 'Mono Voice In has exactly one voice (capacity 1).',
-        });
       if (held < capacity)
         issues.push({
           severity: 'error',

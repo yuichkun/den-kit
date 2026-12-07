@@ -154,4 +154,42 @@ describe('the LLM builds the plugin screen', () => {
       await page.close();
     },
   );
+
+  it(
+    'a large plugin with a photo behind it: kit_look still sends its picture, small enough for the bridge',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
+        timeout: 30000,
+      });
+      const from = h.codex!.mcpCalls().length;
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type('make a photo screen');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(
+        () => {
+          const o = (window as any).__kit.requests.history.value.at(-1);
+          return o && o.text === 'make a photo screen' && !o.live && o.status !== 'thinking';
+        },
+        null,
+        { timeout: 90000 },
+      );
+      const look = h
+        .codex!.mcpCalls()
+        .slice(from)
+        .find(c => c.tool === 'kit_look');
+      assert.ok(look, 'kit_look was called');
+      assert.match(look.text, /^Looked at the plugin \(1200×1200\)\. The picture is attached\./);
+      assert.doesNotMatch(look.text, /too large/);
+      assert.deepEqual(look.types, ['text', 'image'], look.text);
+      assert.equal(look.images[0]!.mimeType, 'image/png');
+      // At its full 1200 px the PNG of this photo is too large for the bridge (2,000,000 characters).
+      const full = await kit(page, async k => (await k.look({ picture: true })).png.length);
+      assert.ok(Math.ceil(full / 3) * 4 > 2_000_000, `${full} bytes`);
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
 });

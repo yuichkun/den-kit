@@ -207,6 +207,21 @@ export function analyze(doc: PatchDocument, catalog: Catalog): Analysis {
         stack.push(n);
       }
   if (mixes.some(m => live.has(m))) for (const v of voiceIns) live.add(v);
+  // A control has one value for every voice, so a per-voice signal cannot move one the sound reads.
+  for (const edge of edges) {
+    const target = doc.nodes[edge.to.node];
+    const def = target && catalog.find(target.type);
+    if (def?.kind !== 'widget' || def.scope === 'global' || !live.has(target!.id)) continue;
+    if (scope.get(edge.from.node) === 'voice' && typeOf(edge.from.node) !== 'kit.voiceMix')
+      issues.push({
+        severity: 'error',
+        code: 'voice-to-global',
+        node: target!.id,
+        port: edge.to.port,
+        edge: edge.id,
+        message: `${def.title} is global; per-voice signals must pass through Voice Mix first.`,
+      });
+  }
 
   // 3. Order. Condense the voice side into one super node `@voices`; a mix output is a global source after it.
   const VOICES = '@voices';

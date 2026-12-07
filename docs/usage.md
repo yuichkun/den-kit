@@ -43,7 +43,8 @@ includes.
    neon interface.” Selection attachments and sketches provide context.
 
 Every natural-language request goes through the LLM. You can keep playing and editing
-while AI works. `Esc` stops a request; applied changes remain available to undo. One AI
+while AI works. `Esc` stops a request; applied changes remain available to undo. A
+request sent while one is stopping waits for it, and `Esc` cancels that one too. One AI
 request, including the work of any sub-agents it starts, normally forms one undo step;
 manual edits during that request keep their own undo steps. Each work has one
 conversation: when you open the work again, the next request goes on from it. Loading a
@@ -70,7 +71,7 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 | `⌘G` / `⇧⌘G` in Patch             | Create / unpack a part.                       |
 | `⇧Space` in Plugin Edit mode      | Add a control, decoration, or code part.      |
 | `P` in Patch or Plugin            | Sketch over the view for an AI request.       |
-| `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch.            |
+| `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
 | `⌘J`                              | Show or hide the AI panel.                    |
 
 ## Sounds from files
@@ -159,4 +160,6 @@ files have not changed since.
   1.4 seconds). `bytes()` reads the first 64 KB.
 - An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its
   extension: `キック.wav`, named only in Japanese, becomes `file.wav`.
+- An AI request takes up to 40,000 characters of notes, sticky notes and sketch text
+  together. The longest are cut to fit, and the request says so.
 - Works do not export as DAW plugins.

@@ -117,16 +117,14 @@ export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise
   const doc = parsed.doc;
 
   const stored = new Map<string, Uint8Array>();
+  /** Contents that do not hash to their name: each file that uses them is said below. */
+  const damaged = new Set<string>();
   const build: PlayableBuild = {};
   for (const entry of entries) {
     if (entry.path.startsWith(CONTENTS)) {
       const hash = entry.path.slice(CONTENTS.length);
       if (!HASH.test(hash) || (await sha256(entry.data)) !== hash) {
-        report.push({
-          severity: 'warning',
-          code: 'damaged-content',
-          message: `The work file holds damaged contents (${hash.slice(0, 20)}…); the files that use them are left out.`,
-        });
+        damaged.add(hash);
         continue;
       }
       stored.set(hash, entry.data);
@@ -145,7 +143,12 @@ export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise
         message: `${path}: ${why}; left out.`,
       });
     };
-    if (!data) leaveOut('its contents are not in the work file');
+    if (!data)
+      leaveOut(
+        damaged.has(file.hash)
+          ? 'its contents are damaged in the work file'
+          : 'its contents are not in the work file',
+      );
     else if (data.length !== file.bytes) leaveOut('its size does not match its contents');
     else if (typeOfPath(path).as && !sniff(data).includes(file.type))
       leaveOut(`it is not ${file.type}, as it says`);
