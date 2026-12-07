@@ -320,7 +320,12 @@ export const denBlocks: NodeDef[] = [
     keywords: ['lfo', 'tempo', 'sync', 'square', 'triangle'],
     config: [
       enumConfig('mode', ['free', 'tempo'], 'free'),
-      enumConfig('waveform', ['sine', 'triangle', 'saw', 'square'], 'triangle'),
+      enumConfig(
+        'waveform',
+        ['sine', 'triangle', 'saw', 'square'],
+        'triangle',
+        'Sine costs far more to run than the other shapes; LFO (den.lfo) is a light sine.',
+      ),
       {
         id: 'beatsPerCycle',
         kind: 'enum',
