@@ -700,9 +700,11 @@ describe('My parts files', () => {
     const entry = merged.library.parts[a.entry.id]!;
     expect(entry.versions.map(v => v.version)).toEqual([1, 2, 3]);
     expect(bundleHash(entry.versions[2]!.bundle)).toBe(there.from.hash);
-    // Their work records C as v2: it is v3 here, as it was placed or changed since.
+    // Their work records C as v2: it is v3 here, as it was placed or changed since, also when
+    // changed into what v2 is here.
     expect(sourceEntry(merged.library, there.from, there.from.hash)).toEqual({ entry, version: 3 });
     expect(sourceEntry(merged.library, there.from, 'changed')).toEqual({ entry, version: 3 });
+    expect(sourceEntry(merged.library, there.from, here.from.hash)).toEqual({ entry, version: 3 });
     // Saved here unchanged, it is already in My parts as v3: no new version, no new part.
     const doc = step(a.doc, 3);
     doc.parts.tone = { ...doc.parts.tone!, from: there.from };
@@ -746,6 +748,26 @@ describe('My parts files', () => {
     expect(back.updated).toEqual(['tone']);
     expect(back.library.parts.tone!.versions.map(v => v.version)).toEqual([1, 2]);
     expect(back.library.parts[id]).toBeUndefined();
+    // A work Bob placed from his copy names it by its id there: it belongs to Alice's tone, also
+    // after My parts went through a file, and saving it unchanged adds nothing.
+    const square2 = { id, version: 2, hash: bundleHash(extractBundle(square.doc, 'tone')) };
+    const tone = back.library.parts.tone!;
+    expect(sourceEntry(back.library, square2, square2.hash)).toEqual({ entry: tone, version: 2 });
+    const read = parseLibrary(serializeLibrary(back.library), catalog);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.library.parts.tone!.aliases).toEqual([id]);
+    expect(sourceEntry(read.library, square2, square2.hash)?.version).toBe(2);
+    const placed = square.doc;
+    placed.parts.tone = { ...placed.parts.tone!, from: square2 };
+    expect(saveToLibrary(back.library, placed, 'tone', 4)).toMatchObject({
+      unchanged: true,
+      entry: { id: 'tone' },
+      version: 2,
+    });
+    // A file that brings no new version still names his copy for Alice's tone.
+    const alias = mergeLibrary(alice, atBob.library);
+    expect(alias.updated).toEqual([]);
+    expect(alias.library.parts.tone!.aliases).toEqual([id]);
     expect(back.added).toHaveLength(1);
     const bobs = back.library.parts[back.added[0]!]!;
     expect(bobs).toMatchObject({ origin: 'tone' });
