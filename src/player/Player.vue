@@ -10,7 +10,13 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
 import { AudioEngine } from '../sound/audio-engine.ts';
-import { currentAssets, currentValues, generate, type Generated } from '../sound/codegen.ts';
+import {
+  currentAssets,
+  currentValues,
+  generate,
+  steppedParams,
+  type Generated,
+} from '../sound/codegen.ts';
 import type { Artifact } from '../sound/compile/protocol.ts';
 import type { AssetLoad } from '../sound/assets.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
@@ -168,6 +174,7 @@ async function start() {
   try {
     await engine.load(artifact, {
       values: { ...g.values },
+      stepped: steppedParams(g),
       voices: !!g.voices,
       audioIn: g.audioIn,
       probes: g.probes.length,

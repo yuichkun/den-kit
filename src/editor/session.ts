@@ -3,7 +3,13 @@
 // through commit() with an author, so humans and AI edit the same way.
 import { shallowRef, ref, computed, markRaw, triggerRef, watch } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
-import { currentAssets, currentValues, generate, type Generated } from '../sound/codegen.ts';
+import {
+  currentAssets,
+  currentValues,
+  generate,
+  steppedParams,
+  type Generated,
+} from '../sound/codegen.ts';
 import type { AssetLoad } from '../sound/assets.ts';
 import {
   History,
@@ -1101,6 +1107,7 @@ export class KitSession {
     try {
       await this.engine.load(artifact, {
         values: { ...g.values },
+        stepped: steppedParams(g),
         voices: !!g.voices,
         audioIn: g.audioIn,
         probes: g.probes.length,

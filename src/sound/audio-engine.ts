@@ -1,7 +1,8 @@
 // Live audio: one 48 kHz AudioContext, compiled artifacts swapped in with a short
 // crossfade, held notes re-sent and the audio input kept open across swaps, knob
-// values applied as AudioParams, assets decoded and sent to the processor that
-// reads them, and a safety stage (clipper + health mute) in front of the speakers.
+// values applied as AudioParams that glide to a new value (PARAM_GLIDE_SECONDS) unless
+// stepped, assets decoded and sent to the processor that reads them, and a safety
+// stage (clipper + health mute) in front of the speakers.
 // Where a host runs the audio (EngineHost), the output leaves as the patch puts it
 // out, with the health mute alone, and nothing that needs the host's audio to run
 // has a time limit.
@@ -18,8 +19,16 @@ export type EngineState = 'off' | 'starting' | 'running' | 'suspended' | 'error'
  */
 export type TestSignal = 'off' | 'chords' | 'drums' | 'noise' | 'guitar' | 'input';
 
+/**
+ * How long an AudioParam takes to move (95% of the way) to a new value. den-kit's own modules (Gain, Mul, Mix) use a value as it is,
+ * so a value set at once would jump the sound in one sample and click.
+ */
+export const PARAM_GLIDE_SECONDS = 0.015;
+
 export interface LoadInfo {
   values: Record<string, number>;
+  /** AudioParams that take a new value at once, where a value in between means nothing: gates, and pitch in steps. */
+  stepped?: readonly string[];
   voices: boolean;
   audioIn: boolean;
   probes: number;
@@ -469,7 +478,15 @@ export class AudioEngine {
     const param = live.node.params[name];
     if (!param) return;
     const v = Math.fround(Math.max(param.minValue, Math.min(param.maxValue, value)));
-    param.setValueAtTime(v, live.ctx.currentTime);
+    const now = live.ctx.currentTime;
+    if (live.info.stepped?.includes(name)) {
+      param.cancelScheduledValues(now);
+      param.setValueAtTime(v, now);
+      return;
+    }
+    // setTargetAtTime starts from wherever the param is, even partway through an earlier glide (a drag sends a value
+    // every frame). Anchoring a ramp at `param.value` instead jumps for a sample: `value` lags the audio thread.
+    param.setTargetAtTime(v, now, PARAM_GLIDE_SECONDS / 3);
   }
 
   /** What the asset slots should hold now: anything that changed is decoded and sent, without recompiling. */

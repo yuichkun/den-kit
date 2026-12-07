@@ -147,6 +147,148 @@ describe('audio engine', () => {
     await page.close();
   });
 
+  it('a value set at once glides there: a typed value, a reset, the AI and undo move the sound without a jump', async () => {
+    const { page } = await ready();
+    // A steady 0.5 through a Gain to the left output: the output is 0.5 × gain, so a jump in the gain is a jump in
+    // the sound. A note number (pitch in steps) feeds a silent Gain on the right.
+    await kit(page, k =>
+      k.commit([
+        { op: 'addNode', node: { id: 'dc1', type: 'kit.value', values: { value: 0.5 } } },
+        { op: 'addNode', node: { id: 'g1', type: 'kit.gain', values: { gain: 1 } } },
+        { op: 'addNode', node: { id: 'note1', type: 'kit.mtof', values: { note: 60 } } },
+        { op: 'addNode', node: { id: 'mute1', type: 'kit.gain', values: { gain: 0 } } },
+        { op: 'connect', from: { node: 'dc1', port: 'out' }, to: { node: 'g1', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'g1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+        { op: 'connect', from: { node: 'note1', port: 'out' }, to: { node: 'mute1', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'mute1', port: 'out' },
+          to: { node: 'out1', port: 'right' },
+          replace: true,
+        },
+      ]),
+    );
+    await settle(page);
+    await page.waitForFunction(
+      () => {
+        const k = (window as unknown as K).__kit;
+        return k.engine.currentHash === k.generated.value.hash;
+      },
+      null,
+      { timeout: 60000 },
+    );
+    await page.waitForTimeout(100);
+    // Records while `change` runs; the largest step between two samples, and where the sound starts and ends.
+    const across = async (change: (k: any) => unknown) => {
+      const recording = recordOutput(page, 14400);
+      await page.waitForTimeout(150);
+      await kit(page, change);
+      const left = (await recording).patch[0];
+      let step = 0;
+      for (let i = 1; i < left.length; i++)
+        step = Math.max(step, Math.abs(left[i]! - left[i - 1]!));
+      return { step, from: left[0]!, to: left[left.length - 1]! };
+    };
+    const glides = async (what: string, change: (k: any) => unknown, from: number, to: number) => {
+      const r = await across(change);
+      assert.ok(
+        Math.abs(r.from - 0.5 * from) < 1e-4 && Math.abs(r.to - 0.5 * to) < 1e-4,
+        `${what}: ${JSON.stringify(r)}`,
+      );
+      // Set at once, the whole change lands between two samples; it is spread over the glide instead.
+      assert.ok(r.step < (0.5 * Math.abs(to - from)) / 100, `${what}: a step of ${r.step}`);
+    };
+    await glides(
+      'a typed value',
+      k => k.commit([{ op: 'setValue', node: 'g1', port: 'gain', value: 0.2 }]),
+      1,
+      0.2,
+    );
+    // What a double-click on a knob commits: its default, as its own gesture.
+    await glides(
+      'a reset',
+      k =>
+        k.commit([{ op: 'setValue', node: 'g1', port: 'gain', value: 1 }], { gesture: 'reset-1' }),
+      0.2,
+      1,
+    );
+    await glides(
+      'the AI',
+      k =>
+        k.commit([{ op: 'setValue', node: 'g1', port: 'gain', value: 0.3 }], {
+          author: { kind: 'ai-llm', take: 'quieter' },
+        }),
+      1,
+      0.3,
+    );
+    await glides('undo', k => k.undo(), 0.3, 1);
+    // Pitch in steps is not glided: a new note number is there at once.
+    const note = await kit(page, async k => {
+      k.commit([{ op: 'setValue', node: 'note1', port: 'note', value: 72 }]);
+      await new Promise(r => setTimeout(r, 6));
+      return k.engine.current.node.params.note1_note.value;
+    });
+    assert.equal(note, 72);
+    await page.close();
+  });
+
+  it('a drag that moves a value every frame keeps up with the hand and does not click', async () => {
+    const { page } = await ready();
+    await kit(page, k =>
+      k.commit([
+        { op: 'addNode', node: { id: 'dc1', type: 'kit.value', values: { value: 0.5 } } },
+        { op: 'addNode', node: { id: 'g1', type: 'kit.gain', values: { gain: 1 } } },
+        { op: 'connect', from: { node: 'dc1', port: 'out' }, to: { node: 'g1', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'g1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]),
+    );
+    await settle(page);
+    await page.waitForFunction(
+      () => {
+        const k = (window as unknown as K).__kit;
+        return k.engine.currentHash === k.generated.value.hash;
+      },
+      null,
+      { timeout: 60000 },
+    );
+    await page.waitForTimeout(100);
+    const recording = recordOutput(page, 48000);
+    await page.waitForTimeout(150);
+    // 1 → 0.2 in 40 moves, one a frame, as one gesture; how far the AudioParam is behind the hand at each move.
+    const behind: number[] = await kit(page, async k => {
+      const param = k.engine.current.node.params.g1_gain;
+      const lags: number[] = [];
+      for (let n = 1; n <= 40; n++) {
+        const value = 1 - (0.8 * n) / 40;
+        k.commit([{ op: 'setValue', node: 'g1', port: 'gain', value }], { gesture: 'drag-1' });
+        await new Promise(r => setTimeout(r, 16));
+        lags.push(Math.abs(param.value - value));
+      }
+      await new Promise(r => setTimeout(r, 100));
+      lags.push(Math.abs(param.value - 0.2));
+      return lags;
+    });
+    const left = (await recording).patch[0];
+    let step = 0;
+    for (let i = 1; i < left.length; i++) step = Math.max(step, Math.abs(left[i]! - left[i - 1]!));
+    // Each move is 0.02 of gain (0.01 of the sound): never more than a fraction of it between two samples.
+    assert.ok(step < 0.002, `a step of ${step}`);
+    // A frame after each move the AudioParam has (nearly) caught up, and it ends where the hand stopped.
+    assert.ok(Math.max(...behind.slice(0, -1)) < 0.02, `behind the hand by ${behind}`);
+    assert.ok(behind.at(-1)! < 1e-6, `ends ${behind.at(-1)} away`);
+    await page.close();
+  });
+
   it('what the patch puts out reaches the speakers at the output volume, with no delay and nothing else changed', async () => {
     const { page } = await ready();
     await kit(page, k => k.engine.noteOn(48, 100));
