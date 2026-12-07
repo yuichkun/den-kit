@@ -2,7 +2,8 @@
 // run as copies (×N badge, stacked box, thick cable, Σ where it is summed) and
 // it plays; spreading a knob draws a bar per copy, and moving the spread or
 // drawing the bars changes the sound without recompiling and undoes in one
-// step; a count too big to build is refused with a reason while the last
+// step; an emptied count or amount field leaves the value as it was; a count
+// too big to build is refused with a reason while the last
 // sound plays on; Splay and Copy number are in the palette.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -125,6 +126,39 @@ describe('copies (×N)', () => {
     await page.close();
   });
 
+  it('an emptied count or amount field leaves the value as it was; a typed number out of range shows what was set', async () => {
+    const { page, errors } = await fresh();
+    await select(page, 'osc1');
+    await page.click('[data-testid=stack-section] [data-count="8"]');
+    const count = page.locator('[data-testid=stack-count]');
+    const osc = () => kit(page, k => k.doc.value.nodes.osc1);
+    await count.fill('');
+    await count.press('Enter');
+    assert.equal((await osc()).count, 8, 'an empty count leaves ×8');
+    assert.equal(await count.inputValue(), '8');
+    await page.click('[data-testid=stack-section] [data-count="1"]');
+    await count.fill('-3');
+    await count.press('Enter');
+    assert.equal(await kit(page, k => k.doc.value.nodes.osc1.count ?? 1), 1);
+    assert.equal(await count.inputValue(), '1', 'the field shows the count it was held at');
+    await count.fill('2.6');
+    await count.press('Enter');
+    assert.equal((await osc()).count, 3);
+    assert.equal(await count.inputValue(), '3');
+
+    await page.click('[data-testid=stack-section] [data-count="4"]');
+    await page.selectOption('[data-spread-kind=frequency]', 'range');
+    const amount = page.locator('[data-spread=frequency] .amount input.num');
+    const before = (await osc()).spread.frequency.amount;
+    assert.ok(before > 0, `a range spread starts with an amount (${before})`);
+    await amount.fill('');
+    await amount.press('Enter');
+    assert.equal((await osc()).spread.frequency.amount, before, 'an empty amount leaves it');
+    assert.equal(await amount.inputValue(), String(before));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a count too big to build is refused with a reason and the last sound plays on; ×1 builds again', async () => {
     const { page, errors } = await fresh();
     // The pad: four voices, so ×128 oscillators would be 512 of them.
@@ -199,6 +233,47 @@ describe('copies (×N)', () => {
       0,
       'Splay takes every copy: nothing is summed',
     );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('inside a part, the bars of a knob that is a parameter start from the value of the use, as it plays', async () => {
+    const { page, errors } = await fresh();
+    const use: string = await kit(page, k => {
+      k.commit([{ op: 'makePart', ids: ['osc1', 'filter1', 'vca1'], name: 'Tone' }]);
+      const id = Object.keys(k.doc.value.nodes).find(n => k.doc.value.nodes[n].type === 'kit.part');
+      k.commit([{ op: 'setValue', node: id, port: 'resonance', value: 3 }]);
+      k.enterPart(id);
+      return id;
+    });
+    assert.equal(await kit(page, k => k.partPath.value.length), 1, `inside ${use}`);
+    await select(page, 'filter1');
+    await page.click('[data-testid=stack-section] [data-count="4"]');
+    assert.equal(
+      await kit(
+        page,
+        k =>
+          k.commit([
+            {
+              op: 'setSpread',
+              node: 'filter1',
+              port: 'resonance',
+              spread: { kind: 'range', amount: 1 },
+            },
+          ]).ok,
+      ),
+      true,
+    );
+    // The use's resonance is 3: the four copies play 2, 2.67, 3.33 and 4 (the knob inside keeps 0.707).
+    await page.waitForFunction(() =>
+      (document.querySelector('[data-spread=resonance] .ends span')?.textContent ?? '').startsWith(
+        '2.0',
+      ),
+    );
+    const ends = await page.$$eval('[data-spread=resonance] .ends span', els =>
+      els.map(e => parseFloat(e.textContent ?? '')),
+    );
+    assert.deepEqual(ends, [2, 4]);
     assert.deepEqual(errors, []);
     await page.close();
   });

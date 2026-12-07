@@ -37,7 +37,8 @@ const text = ref('');
 const input = ref<HTMLTextAreaElement | null>(null);
 const list = ref<HTMLElement | null>(null);
 const turns = computed(() => requests.history.value);
-const latestId = computed(() => turns.value.at(-1)?.id);
+// A line added to a running request is never the latest: the request it went into is.
+const latestId = computed(() => turns.value.findLast(o => o.status !== 'merged')?.id);
 const showEarlier = ref(false);
 // ---- attachments: the selection, minus what was left out for this request ----
 const session = useSession();
@@ -111,12 +112,15 @@ const SKETCH_REQUEST = 'Do what my sketch shows.';
 const preparing = ref(false);
 
 async function send(value: string) {
+  // The marks of the request being sent are taken once its sketch is drawn: until then Enter waits, and what is typed stays.
+  if (preparing.value) return;
   const request = value.trim();
   text.value = ''; // the request moves to the history; the prompt is ready for the next one
   resize();
   const sketched = sketchParts.value.length > 0;
   if (!request && !sketched) return;
   emit('request');
+  pinned = true; // a request sent ends the reading: its line shows
   let attached = attachments.value.length ? attachments.value.map(a => ({ ...a })) : undefined;
   leftOut.value = []; // left out of that request only
   const taken = sketched ? await sketchNow() : null;
@@ -151,7 +155,7 @@ async function sketchNow() {
   }
 }
 
-// Keep the newest line in view while it changes (unless the user scrolled up to read).
+// Keep the newest line in view while it changes (unless the person scrolled up to read, until they send a request).
 let pinned = true;
 function onScroll() {
   const el = list.value;
@@ -253,7 +257,8 @@ function keydown(e: KeyboardEvent) {
     focus();
     return;
   }
-  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z takes back the last mark, not an edit; the editing keys are held back. A dialog over the views keeps all of them.
+  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z and ⇧⌘Z (or ⌘Y) take back and do again
+  // changes to the sketch, not edits; the editing keys are held back. A dialog over the views keeps all of them.
   if (session.inking.value && !inOtherField(e) && !dialogOpen()) {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -261,10 +266,17 @@ function keydown(e: KeyboardEvent) {
       session.inking.value = null;
       return;
     }
-    if (mod && !e.altKey && e.code === 'KeyZ' && !inPrompt(e) && inkView.value) {
+    if (
+      mod &&
+      !e.altKey &&
+      (e.code === 'KeyZ' || e.code === 'KeyY') &&
+      !inPrompt(e) &&
+      inkView.value
+    ) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (!e.shiftKey) session.undoMark(inkView.value);
+      if (e.code === 'KeyZ' && !e.shiftKey) session.undoMark(inkView.value);
+      else session.redoMark(inkView.value);
       return;
     }
     // The keys that edit the patch or the plugin do nothing: the pen only draws.
@@ -745,12 +757,6 @@ kbd {
   border-radius: var(--radius-panel);
   background: var(--app-chrome);
   border-left: 3px solid var(--line-subtle);
-  opacity: 0.8;
-}
-.turn.latest,
-.turn.live {
-  opacity: 1;
-  background: var(--app-chrome);
 }
 .turn.s-applied {
   border-left-color: var(--state-ok);
@@ -771,6 +777,7 @@ kbd {
 .ask {
   color: var(--text-primary);
   font-size: 16px;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .answer {

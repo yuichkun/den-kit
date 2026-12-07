@@ -3,9 +3,11 @@
 // beside it (docs/design-system.md).
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
+import { expect, userEvent } from 'storybook/test';
 import { catalog } from '../sound/blocks/index.ts';
 import { WORKS } from '../screen/showcase/index.ts';
 import { applyIntents } from '../work/ops.ts';
+import { emptyDocument } from '../work/schema.ts';
 import { starter } from '../work/starters.ts';
 import PatchView from './PatchView.vue';
 import type { KitSession } from './session.ts';
@@ -21,9 +23,7 @@ const patch = (open: () => KitSession): StoryObj => ({
 const meta = {
   title: 'Editor/Patch',
   tags: ['editor', '!autodocs'],
-  // The accessibility check reports, without failing: each module's title is a header, so the
-  // patch has as many banner landmarks as modules.
-  parameters: { ...editorParameters, a11y: { test: 'todo' } },
+  parameters: editorParameters,
   play: async ({ canvasElement }) => {
     await patchDrawn(canvasElement);
   },
@@ -75,3 +75,61 @@ export const InsideAPart: Story = patch(() => {
   session.enterPart('saw1');
   return session;
 });
+
+/**
+ * A beat: a Step Sequencer whose rows play three Samplers. Pressing a step turns it on or off.
+ */
+export const Steps: Story = {
+  ...patch(() =>
+    storySession(
+      applyIntents(
+        emptyDocument('Beat'),
+        [
+          {
+            op: 'addNode',
+            node: {
+              id: 'seq1',
+              type: 'kit.stepSequencer',
+              pos: { x: 0, y: 0 },
+              values: { a1: true, a5: true, a9: true, a13: true, b5: true, b13: true, c3: true },
+            },
+          },
+          ...['kick', 'snare', 'hat'].map((id, k) => ({
+            op: 'addNode' as const,
+            node: { id, type: 'den.samplePlayer', label: id, pos: { x: 480, y: k * 132 } },
+          })),
+          { op: 'addNode', node: { id: 'mix1', type: 'kit.mix', pos: { x: 660, y: 0 } } },
+          { op: 'addNode', node: { id: 'out1', type: 'kit.out', pos: { x: 840, y: 0 } } },
+          ...['kick', 'snare', 'hat'].flatMap((id, k) => [
+            {
+              op: 'connect' as const,
+              from: { node: 'seq1', port: 'abc'[k]! },
+              to: { node: id, port: 'gate' },
+            },
+            {
+              op: 'connect' as const,
+              from: { node: id, port: 'out' },
+              to: { node: 'mix1', port: `in${k + 1}` },
+            },
+          ]),
+          {
+            op: 'connect',
+            from: { node: 'mix1', port: 'out' },
+            to: { node: 'out1', port: 'left' },
+          },
+        ],
+        catalog,
+      ).doc,
+    ),
+  ),
+  play: async ({ canvasElement }) => {
+    await patchDrawn(canvasElement);
+    const step = (id: string) => canvasElement.querySelector<HTMLElement>(`[data-step="${id}"]`)!;
+    await expect(step('a1')).toHaveAttribute('aria-pressed', 'true');
+    await expect(step('c7')).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.click(step('c7'));
+    await expect(step('c7')).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(step('a1'));
+    await expect(step('a1')).toHaveAttribute('aria-pressed', 'false');
+  },
+};

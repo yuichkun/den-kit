@@ -12,6 +12,7 @@
 // may use only the devices the person allowed for this work. Messages count only
 // from that frame's window and origin.
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { typeOfPath } from '../work/files.ts';
 import { COLOR_TOKENS, FONT_TOKENS, tokenVar, type CodeElement } from '../work/ui.ts';
 import { toUnit } from './format.ts';
 import { TAP } from './meters.ts';
@@ -243,6 +244,12 @@ function onMessage(e: MessageEvent) {
       const own = pod?.fileUrl?.(id);
       if (own) {
         post({ type: 'asset', req, url: own });
+        return;
+      }
+      const text = pod?.fileText?.(id);
+      if (text != null) {
+        const bytes = new TextEncoder().encode(text).buffer;
+        post({ type: 'asset', req, bytes, mime: `${typeOfPath(id).type};charset=utf-8` }, [bytes]);
         return;
       }
       const url = props.url(id);

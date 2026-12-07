@@ -147,6 +147,30 @@ describe('parts', () => {
     await page.close();
   });
 
+  it('⇧⌘G on two picked parts unpacks both as one undo step', async () => {
+    const { page, errors } = await fresh();
+    await pick(page, ['filter1']);
+    await page.keyboard.press('Control+KeyG');
+    await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
+    const first: string = await kit(page, k => k.selection.value[0]);
+    await page.keyboard.press('Control+KeyD');
+    await page.waitForFunction(f => (window as any).__kit.selection.value[0] !== f, first);
+    const second: string = await kit(page, k => k.selection.value[0]);
+    await waitCompiled(page);
+    const packed = await snapshot(page);
+    const size0 = await kit(page, k => k.history.size);
+    await page.click(`.vue-flow__node[data-id="${first}"] header`, { modifiers: ['Shift'] });
+    assert.deepEqual((await kit(page, k => k.selection.value)).sort(), [first, second].sort());
+    await page.keyboard.press('Control+Shift+KeyG');
+    await page.waitForFunction(() => !Object.keys((window as any).__kit.doc.value.parts).length);
+    assert.equal(await kit(page, k => k.history.size), size0 + 1);
+    assert.equal(await kit(page, k => k.selection.value.length), 2, 'both are picked');
+    await page.keyboard.press('Control+KeyZ');
+    assert.equal(await snapshot(page), packed);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a part used twice: an edit inside reaches both; the inspector shows a knob on the part, hears it alone and makes an own copy', async () => {
     const { page, errors } = await fresh();
     await kit(page, k => {
@@ -308,6 +332,26 @@ describe('parts', () => {
     assert.ok(
       (await page.locator('.code-view .line.hl').first().textContent())!.includes('level1_gain1'),
     );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it("inside a part the inspector says what runs per voice, and an envelope's gate follows the note", async () => {
+    const { page, errors } = await fresh();
+    await pick(page, ['osc1', 'filter1', 'vca1', 'aenv1']);
+    await page.keyboard.press('Control+KeyG');
+    await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=part-crumbs]');
+    await page.click('.vue-flow__node[data-id="filter1"] header');
+    assert.match(
+      (await page.locator('[data-testid=inspector] .msub').textContent()) ?? '',
+      /filter1 · runs per voice · inside /,
+    );
+    await page.click('.vue-flow__node[data-id="aenv1"] header');
+    const gate = page.locator('[data-testid=inspector] .row', { hasText: /^\s*gate/ }).first();
+    assert.match((await gate.textContent()) ?? '', /follows gate/);
+    assert.equal(await page.locator('[data-param-toggle="gate"]').count(), 0, 'not a knob to show');
     assert.deepEqual(errors, []);
     await page.close();
   });

@@ -37,7 +37,7 @@ import { partPath, typeOfPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
 import { useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
-import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
+import { claimEnter, codeEditorOpen, composing, startScreenOpen } from './keys.ts';
 import { controlWriter } from './play.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
@@ -126,12 +126,19 @@ const onChange = controlWriter(session);
 
 // ---- checking (the same look-over the AI gets: overlaps, edges, fit, contrast, labels, wiring) ----
 const checks = ref<{ running: boolean; issues: PluginIssue[]; stale: boolean } | null>(null);
+/** The latest check: a look that ends after a newer one started is not shown. */
+let checkRun = 0;
 async function runCheck() {
+  const run = ++checkRun;
+  // An edit that lands while it looks (the person's, or an AI request's) leaves the list stale.
+  const looked = session.doc.value;
   checks.value = { running: true, issues: checks.value?.issues ?? [], stale: false };
   try {
-    const seen = await session.look();
-    if (checks.value) checks.value = { running: false, issues: seen.issues, stale: false };
+    const seen = await session.look({ doc: looked });
+    if (checks.value && run === checkRun)
+      checks.value = { running: false, issues: seen.issues, stale: session.doc.value !== looked };
   } catch (error) {
+    if (run !== checkRun) return;
     session.toast(
       'warn',
       `Could not check the plugin: ${error instanceof Error ? error.message : String(error)}`,
@@ -299,6 +306,7 @@ function endText(save: boolean) {
   void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus());
 }
 function textKey(e: KeyboardEvent) {
+  if (composing(e)) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
@@ -313,14 +321,9 @@ function textKey(e: KeyboardEvent) {
 function openMenu(at: { x: number; y: number }, clientX?: number, clientY?: number) {
   const stage = stageEl.value?.getBoundingClientRect();
   if (!stage) return;
-  const left = Math.min(
-    stage.width - 370,
-    Math.max(8, (clientX ?? stage.left + stage.width / 2 - 180) - stage.left),
-  );
-  const top = Math.min(
-    stage.height - 300,
-    Math.max(8, (clientY ?? stage.top + stage.height / 3) - stage.top),
-  );
+  // The menu moves itself to fit the stage.
+  const left = (clientX ?? stage.left + stage.width / 2 - 180) - stage.left;
+  const top = (clientY ?? stage.top + stage.height / 3) - stage.top;
   menu.value = { left, top, at };
 }
 function insert(key: string, asset?: string) {
@@ -547,7 +550,8 @@ function onKey(e: KeyboardEvent) {
     setRects(
       e.altKey ? grow(rects, x * s, y * s) : nudge(rects, x * s, y * s, frame.value),
       e.altKey ? 'Resize' : 'Nudge',
-      repeatGesture(e.altKey ? 'grow' : 'nudge'),
+      // Arrows on the same things are one step; on other things they start another.
+      repeatGesture(`${e.altKey ? 'grow' : 'nudge'} ${Object.keys(rects).sort().join(' ')}`),
     );
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && !mod) {
     e.preventDefault();
@@ -624,21 +628,12 @@ async function layUnder() {
   const marks = session.marksHere('plugin');
   if (!marks.length) return;
   const png = await underlayPicture({ width: W.value, height: H.value }, marks);
-  const meta = await session.addAssetFile(new File([png], 'sketch.png', { type: 'image/png' }));
-  if (
-    !meta ||
-    !commit(
-      [{ op: 'setUnderlay', underlay: { asset: meta.id, opacity: 0.6, visible: true } }],
-      'Sketch under the plugin',
-    )
-  )
-    return;
-  session.clearSketch('plugin', true);
+  if (!(await session.laySketchUnder(png))) return;
   session.inking.value = null;
   emit('update:edit', true);
   session.toast(
     'info',
-    'The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ⌘Z takes it back).',
+    'The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ⌘Z takes it back, marks and all).',
   );
 }
 /** What the person sees of the plugin: its scale on screen. */
@@ -698,6 +693,7 @@ const selectionBox = computed(() => {
       <select
         :value="doc.panel.theme"
         data-testid="plugin-theme"
+        aria-label="Base theme"
         title="Base theme (the look's own colours stay on top)"
         @change="
           commit(
@@ -857,7 +853,7 @@ const selectionBox = computed(() => {
       <InkToolbar v-if="inking" view="plugin" @underlay="layUnder" />
       <InsertMenu
         v-if="menu"
-        :style="{ left: `${menu.left}px`, top: `${menu.top}px` }"
+        :at="{ x: menu.left, y: menu.top }"
         @pick="insert"
         @close="menu = null"
       />

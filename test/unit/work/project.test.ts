@@ -139,6 +139,16 @@ describe('screen project: setProjectFiles', () => {
         ),
       ).code,
     ).toBe('too-large');
+    // Text with a NUL character is not text a work keeps: reading the work would leave it out.
+    const nul = failure(() =>
+      applyIntents(
+        doc,
+        [{ op: 'setProjectFiles', files: { 'src/data.ts': 'export const a = "x\u0000y";\n' } }],
+        catalog,
+      ),
+    );
+    expect(nul.code).toBe('bad-file');
+    expect(nul.message).toContain('src/data.ts holds a NUL character');
     const many = Object.fromEntries(
       Array.from({ length: WORK_LIMITS.files + 1 }, (_, i) => [`f${i}.ts`, 'x']),
     );

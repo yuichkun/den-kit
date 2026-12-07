@@ -108,6 +108,84 @@ describe("a codebox's assets", () => {
     expect(removed.ok).toBe(false);
     if (!removed.ok) expect(removed.error.message).toMatch(/box1's code/);
   });
+
+  it('that are not in the work are a warning on the codebox, with its line and the name the work has', async () => {
+    const bytes = new TextEncoder().encode('kick');
+    const reads = (...paths: string[]) =>
+      [
+        "import { defineSubgraph } from '@unworklet/core';",
+        "import { audio, bytes } from '@den-kit/assets';",
+        'export default defineSubgraph(() => {',
+        ...paths.map(
+          (p, i) => `  const a${i} = ${p.endsWith('.bin') ? 'bytes' : 'audio'}('${p}');`,
+        ),
+        '  return { tick: () => ({ out: 0 }) };',
+        '});',
+      ].join('\n');
+    const doc = applyIntents(
+      emptyDocument('t', 't'),
+      [
+        {
+          op: 'addAsset',
+          asset: {
+            id: 'assets/Kick.wav',
+            name: 'Kick.wav',
+            mime: 'audio/wav',
+            bytes: bytes.length,
+            hash: await sha256(bytes),
+          },
+        },
+        { op: 'addNode', node: { id: 'box1', type: 'kit.codebox' } },
+        {
+          op: 'setCode',
+          node: 'box1',
+          code: reads('assets/Kick.wav', 'assets/kick.wav', 'Kick.wav', 'assets/table.bin'),
+        },
+      ],
+      catalog,
+    ).doc;
+    const missing = validate(doc, catalog).issues.filter(i => i.code === 'missing-asset');
+    expect(missing).toEqual([
+      {
+        severity: 'warning',
+        code: 'missing-asset',
+        node: 'box1',
+        line: 5,
+        message:
+          'box1 reads "assets/kick.wav", which is not in the work, so it reads nothing. Did you mean "assets/Kick.wav"?',
+      },
+      expect.objectContaining({
+        line: 6,
+        message: expect.stringMatching(
+          /^box1 reads "Kick\.wav".*Did you mean "assets\/Kick\.wav"\?$/,
+        ),
+      }),
+      expect.objectContaining({
+        line: 7,
+        message: 'box1 reads "assets/table.bin", which is not in the work, so it reads nothing.',
+      }),
+    ]);
+
+    // Inside a part, and copied (×N): once, on the module the patch shows, with the path inside.
+    const part = applyIntents(
+      doc,
+      [
+        { op: 'setCode', node: 'box1', code: reads('assets/kick.wav') },
+        { op: 'makePart', ids: ['box1'], name: 'Reader', node: 'reader1' },
+        { op: 'setCount', node: 'reader1', count: 3 },
+      ],
+      catalog,
+    ).doc;
+    const inPart = validate(part, catalog).issues.filter(i => i.code === 'missing-asset');
+    expect(inPart).toEqual([
+      expect.objectContaining({
+        node: 'reader1',
+        line: 4,
+        message: expect.stringMatching(/"assets\/kick\.wav".*Did you mean "assets\/Kick\.wav"\?/),
+      }),
+    ]);
+    expect(inPart[0]!.path?.at(-1)).toBe('box1');
+  });
 });
 
 /** applyIntents, with a refusal as a value. */
@@ -172,6 +250,30 @@ describe("a sampler's sound", () => {
     const removed = attempt(doc, [{ op: 'removeAsset', id: 'assets/kick.wav' }]);
     expect(removed.ok).toBe(false);
     if (!removed.ok) expect(removed.error.message).toMatch(/sampler1's sound/);
+  });
+
+  it('stays a sound when renamed: the extension is kept, and a name of another kind is refused', async () => {
+    const { doc } = await work([set('assets/kick.wav')]);
+    const rename = (id: string, name: string) =>
+      attempt(doc, [{ op: 'updateAsset', id, set: { name } }]);
+    const kept = rename('assets/kick.wav', 'boom');
+    expect(kept.ok && Object.keys(kept.doc.files).filter(p => p.startsWith('assets/'))).toEqual([
+      'assets/logo.png',
+      'assets/boom.wav',
+    ]);
+    expect(kept.ok && kept.doc.nodes.sampler1!.config.sound).toBe('assets/boom.wav');
+    // A name that is not an extension stays part of the name.
+    const dotted = rename('assets/kick.wav', 'kick v1.2');
+    expect(dotted.ok && dotted.doc.files['assets/kick v1.2.wav']).toBeTruthy();
+    for (const [id, name] of [
+      ['assets/kick.wav', 'kick.png'],
+      ['assets/logo.png', 'logo.wav'],
+    ] as const) {
+      const r = rename(id, name);
+      expect(r.ok, name).toBe(false);
+      if (!r.ok) expect(r.error.message).toMatch(new RegExp(`"${name}" names`));
+    }
+    expect(rename('assets/kick.wav', ' ').ok).toBe(false);
   });
 
   it('pointing at a file that is gone is a warning: it plays nothing', async () => {
