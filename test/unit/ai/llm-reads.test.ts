@@ -466,6 +466,24 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it('a codebox as long as the work takes is read whole with "node", lines, quotes and all', async () => {
+    const { session, t, o, call, doc } = request();
+    const head = `${code('abs')}\n`;
+    // 64,000 characters, the most a codebox holds; each line break and quote is two characters in the answer.
+    const long = (head + '//"\n'.repeat((64000 - head.length) / 4)).padEnd(64000, '/');
+    expect(long.length).toBe(64000);
+    expect(
+      session.commit([{ op: 'setCode', node: 'box1', code: long, ports: PORTS }] as Intent[]).ok,
+    ).toBe(true);
+    const whole = await call('kit_get_patch', { node: 'box1' });
+    expect(whole.text).not.toContain('(cut,');
+    expect(whole.text).toContain('Its cables:');
+    const r = await call('kit_write_codebox', { node: 'box1', code: code('sin'), ...PORTS });
+    expect(r.success, r.text).toBe(true);
+    expect(doc().nodes.box1!.code).toBe(code('sin'));
+    t.done(o.id);
+  });
+
   it('an SVG longer than the plugin list shows is read only with "element"', async () => {
     const { session, t, o, call, doc } = request();
     const svg = (fill: string) =>
@@ -560,6 +578,35 @@ describe('what a tool cuts or does not show is not read', () => {
     await call('kit_get_plugin', { canvas: 'canvas1' });
     expect((await edit()).success).toBe(true);
     expect(codeOf()).toBe(canvas('// ai'));
+    t.done(o.id);
+  });
+
+  it("a canvas's code as long as the work takes is read whole when kit_get_plugin shows that canvas alone", async () => {
+    const { session, t, o, call, doc } = request();
+    const long = 'export default function draw(g) {}\n'.padEnd(64000, '/');
+    expect(
+      session.commit([
+        {
+          op: 'addElement',
+          element: {
+            id: 'canvas1',
+            kind: 'canvas',
+            code: long,
+            rect: { x: 0, y: 0, w: 100, h: 100 },
+          },
+        },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    const whole = await call('kit_get_plugin', { canvas: 'canvas1' });
+    expect(whole.text).not.toContain('(cut,');
+    const r = await call('kit_apply_ops', {
+      ops: [
+        { op: 'updateElement', id: 'canvas1', set: { code: 'export default function draw(g) {}' } },
+      ],
+    });
+    expect(r.success, r.text).toBe(true);
+    const el = doc().ui.elements.canvas1!;
+    expect(el.kind === 'canvas' ? el.code.length : null).toBe(34);
     t.done(o.id);
   });
 
