@@ -7,7 +7,7 @@
 import type { ResolvedOp } from './ops.ts';
 
 export type ChangeKey = string;
-/** When an author last read the work: one revision for all of it, or one for each key it changes. */
+/** When an author last read the work: one revision for all of it, or one for each key that changed. */
 export type ReadAt = number | ((key: ChangeKey) => number);
 export interface Change {
   revision: number;
@@ -129,10 +129,10 @@ export class ChangeLog {
   }
 
   /**
-   * What someone other than `author` changed after `revision` (for each key the
-   * ops change, when it gives one per key) in what the ops touch: what an author
-   * who read the work then has not seen. An undo is a change too: the AI is told
-   * when the person took its edit back.
+   * What someone other than `author` changed after `revision` (for each key that
+   * changed, when it gives one per key) in what the ops touch: what an author who
+   * read the work then has not seen. An undo is a change too: the AI is told when
+   * the person took its edit back.
    */
   unseen(
     ops: readonly ResolvedOp[],
@@ -141,14 +141,13 @@ export class ChangeLog {
   ): Array<{ key: ChangeKey; change: Change }> {
     const found = new Map<ChangeKey, Change>();
     for (const op of ops)
-      for (const key of keysOf(op)) {
-        const read = typeof revision === 'number' ? revision : revision(key);
+      for (const key of keysOf(op))
         for (const [k, list] of this.around(key)) {
           const last = list.at(-1);
+          const read = typeof revision === 'number' ? revision : revision(k);
           if (last && last.change.revision > read && last.change.author !== author)
             found.set(k, last.change);
         }
-      }
     return [...found].map(([key, change]) => ({ key, change }));
   }
 

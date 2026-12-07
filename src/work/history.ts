@@ -304,6 +304,8 @@ export interface CommitOptions {
    * this commit: it fails and says what changed.
    */
   seen?: ReadAt;
+  /** How the author reads again what changed after `seen` (default: read the work again). */
+  reread?: (keys: ChangeKey[]) => string;
 }
 export type CommitResult =
   | {
@@ -357,7 +359,8 @@ export function commit(
             .join('; ')} after you read the work. Nothing was applied.`,
           0,
           'conflict',
-          'Read the work again to see the change, then decide what to do.',
+          options.reread?.(unseen.slice(0, 6).map(u => u.key)) ??
+            'Read the work again to see the change, then decide what to do.',
         ),
       };
   }

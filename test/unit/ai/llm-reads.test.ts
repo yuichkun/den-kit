@@ -1,0 +1,297 @@
+// What the AI has read decides which of its edits land over a person's change
+// (docs/principles.md, principle 3): each tool that reads the work counts as
+// reading only what it showed, so an edit to something the person changed after
+// the AI last saw it fails, saying which tool shows it; an edit to what the AI
+// did see lands. Tools × the kinds of thing a person changes.
+import { describe, expect, it } from 'vite-plus/test';
+import { AiRequests } from '../../../src/ai/requests.ts';
+import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
+import type { WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
+import type { Intent } from '../../../src/work/ops.ts';
+import type { PatchDocument } from '../../../src/work/schema.ts';
+import { testSession } from '../../helpers/test-session.ts';
+import { FakeLlmTransport } from '../../helpers/fake-llm-transport.ts';
+
+const code = (op: string) =>
+  `import { defineSubgraph, type Node } from '@unworklet/core';\nexport default defineSubgraph(() => ({ tick(i: { in: Node<'f32'> }) { return { out: i.in.${op}() }; } }));`;
+const PORTS = { inputs: [{ id: 'in', type: 'signal' }], outputs: [{ id: 'out', type: 'signal' }] };
+
+/** A request on the bass starter with a knob, a title and a codebox the person added before it. */
+function request() {
+  const session = testSession();
+  session.loadStarter('bass');
+  expect(
+    session.commit([
+      { op: 'addNode', node: { id: 'knob1', type: 'ui.knob' } },
+      { op: 'setPanel', node: 'knob1', panel: { x: 20, y: 20, w: 64, h: 80 } },
+      {
+        op: 'addElement',
+        element: {
+          id: 'title1',
+          kind: 'text',
+          text: 'TITLE',
+          rect: { x: 100, y: 20, w: 200, h: 30 },
+        },
+      },
+      { op: 'addNode', node: { id: 'box1', type: 'kit.codebox' } },
+      { op: 'setCode', node: 'box1', code: code('tanh'), ports: PORTS },
+    ] as Intent[]).ok,
+  ).toBe(true);
+  const t = new FakeLlmTransport();
+  const llm = new LlmController(session, new AiRequests(session), t as unknown as LlmTransport, {
+    stopGraceMs: 200,
+    deps: {
+      compile: async () => ({ ok: true, ms: 1 }) as Awaited<ReturnType<WorkspaceDeps['compile']>>,
+      look: async doc => ({
+        issues: [],
+        png: null,
+        width: doc.panel.width,
+        height: doc.panel.height,
+        ms: 1,
+      }),
+    },
+  });
+  session.llm = llm;
+  const o = llm.run('change it');
+  let n = 0;
+  const call = (tool: string, args: unknown = {}) => t.call(o.id, `c${++n}`, tool, args, 4000);
+  return { session, t, o, call, doc: () => session.doc.value };
+}
+
+/** A kind of thing a person changes, the AI's edit of the same thing, and what is there afterwards. */
+interface Kind {
+  person: Intent[];
+  ai: [tool: string, args: unknown];
+  now(doc: PatchDocument): unknown;
+  /** What the person's change left there. */
+  theirs: unknown;
+  /** The tools that show it, so the AI's edit lands after one of them. */
+  shownBy: string[];
+}
+const apply = (...ops: unknown[]): [string, unknown] => ['kit_apply_ops', { ops }];
+const KINDS: Record<string, Kind> = {
+  "a module's value": {
+    person: [{ op: 'setValue', node: 'cut1', port: 'hz', value: 444 }],
+    ai: apply({ op: 'setValue', node: 'cut1', port: 'hz', value: 2000 }),
+    now: d => d.nodes.cut1!.values.hz,
+    theirs: 444,
+    shownBy: ['kit_get_patch'],
+  },
+  "a module's setting": {
+    person: [{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'sine' }],
+    ai: apply({ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'saw' }),
+    now: d => d.nodes.osc1!.config.waveform,
+    theirs: 'sine',
+    shownBy: ['kit_get_patch'],
+  },
+  'a cable': {
+    person: [{ op: 'disconnect', id: 'e4' }],
+    ai: apply({
+      op: 'connect',
+      from: { node: 'cut1', port: 'out' },
+      to: { node: 'filter1', port: 'cutoff' },
+    }),
+    now: d => Object.values(d.edges).some(e => e.to.node === 'filter1' && e.to.port === 'cutoff'),
+    theirs: false,
+    shownBy: ['kit_get_patch'],
+  },
+  "a codebox's code": {
+    person: [{ op: 'setCode', node: 'box1', code: code('abs'), ports: PORTS }] as Intent[],
+    ai: ['kit_write_codebox', { node: 'box1', code: code('sin'), ...PORTS }],
+    now: d => d.nodes.box1!.code,
+    theirs: code('abs'),
+    shownBy: ['kit_get_patch'],
+  },
+  "a control's value": {
+    person: [{ op: 'setValue', node: 'knob1', port: 'value', value: 0.2 }],
+    ai: apply({ op: 'setValue', node: 'knob1', port: 'value', value: 0.8 }),
+    now: d => d.nodes.knob1!.values.value,
+    theirs: 0.2,
+    shownBy: ['kit_get_patch', 'kit_get_plugin'],
+  },
+  "a control's place": {
+    person: [{ op: 'setRect', id: 'knob1', rect: { x: 300, y: 200, w: 64, h: 80 } }],
+    ai: apply({ op: 'setRect', id: 'knob1', rect: { x: 400, y: 100, w: 64, h: 80 } }),
+    now: d => d.nodes.knob1!.panel?.x,
+    theirs: 300,
+    shownBy: ['kit_get_plugin'],
+  },
+  "a control's look": {
+    person: [{ op: 'setStyle', node: 'knob1', style: { tokens: { accent: '#ff0000' } } }],
+    ai: apply({ op: 'setStyle', node: 'knob1', style: { tokens: { accent: '#00ff00' } } }),
+    now: d => d.nodes.knob1!.style?.tokens?.accent,
+    theirs: '#ff0000',
+    shownBy: ['kit_get_plugin'],
+  },
+  'a decoration': {
+    person: [{ op: 'updateElement', id: 'title1', set: { text: 'MY TITLE' } }],
+    ai: apply({ op: 'updateElement', id: 'title1', set: { text: 'AI TITLE' } }),
+    now: d => {
+      const el = d.ui.elements.title1!;
+      return el.kind === 'text' ? el.text : null;
+    },
+    theirs: 'MY TITLE',
+    shownBy: ['kit_get_plugin'],
+  },
+  "the plugin's look": {
+    person: [{ op: 'setLook', look: { tokens: { accent: '#ff0000' } } }],
+    ai: apply({ op: 'setLook', look: { tokens: { accent: '#00ff00' } } }),
+    now: d => d.ui.look.tokens.accent,
+    theirs: '#ff0000',
+    shownBy: ['kit_get_plugin'],
+  },
+};
+
+const READS: Array<[name: string, calls: Array<[string, unknown]>]> = [
+  ['nothing', []],
+  ['kit_look', [['kit_look', {}]]],
+  ['kit_look as seen', [['kit_look', { as: 'seen', view: 'patch' }]]],
+  ['kit_get_patch', [['kit_get_patch', {}]]],
+  ['kit_get_plugin', [['kit_get_plugin', {}]]],
+  [
+    'kit_get_patch and kit_get_plugin',
+    [
+      ['kit_get_patch', {}],
+      ['kit_get_plugin', {}],
+    ],
+  ],
+];
+
+describe('after the person changes something, what the AI reads decides whether its edit of it lands', () => {
+  for (const [kind, k] of Object.entries(KINDS))
+    for (const [read, calls] of READS) {
+      const lands = calls.some(
+        ([tool, args]) => k.shownBy.includes(tool) && !('as' in (args as object)),
+      );
+      it(`${kind}, then ${read}: ${lands ? 'lands' : 'refused'}`, async () => {
+        const { session, t, o, call, doc } = request();
+        // The AI read the work before; the person changes it meanwhile.
+        await call('kit_get_patch');
+        await call('kit_get_plugin');
+        expect(session.commit(k.person).ok).toBe(true);
+        for (const [tool, args] of calls) expect((await call(tool, args)).success).toBe(true);
+        const r = await call(...k.ai);
+        if (lands) {
+          expect(r.success, r.text).toBe(true);
+          expect(k.now(doc())).not.toEqual(k.theirs);
+        } else {
+          expect(r.success, r.text).toBe(false);
+          expect(r.text).toContain('after you read the work');
+          // It names a tool that shows the change.
+          expect(r.text).toMatch(
+            new RegExp(`Read (it|them) again with (${k.shownBy.join('|')}) \\(`),
+          );
+          expect(k.now(doc())).toEqual(k.theirs);
+        }
+        t.done(o.id);
+      });
+    }
+});
+
+describe('what a tool cuts or does not show is not read', () => {
+  it('a module kit_get_patch cuts off is not read; one shown before the cut is', async () => {
+    const { session, t, o, call, doc } = request();
+    // Codeboxes with long code make the patch too long to show whole: the modules after the cut are not shown.
+    const long = (i: number) => `${code('abs')}\n// ${String(i).repeat(3800)}`;
+    const boxes = Array.from({ length: 8 }, (_, i) => `long${i}`);
+    expect(
+      session.commit(
+        boxes.flatMap(id => [
+          { op: 'addNode', node: { id, type: 'kit.codebox' } },
+          { op: 'setCode', node: id, code: long(boxes.indexOf(id)), ports: PORTS },
+        ]) as Intent[],
+      ).ok,
+    ).toBe(true);
+    const read = await call('kit_get_patch');
+    expect(read.text).toMatch(/… \(cut, \d+ chars\)$/);
+    const first = boxes[0]!;
+    const cut = boxes.at(-1)!;
+    expect(read.text).toContain(`"id": "${first}"`);
+    expect(read.text).not.toContain(`"id": "${cut}"`);
+    expect(session.commit([{ op: 'setLabel', node: first, label: 'mine' }]).ok).toBe(true);
+    expect(session.commit([{ op: 'setLabel', node: cut, label: 'mine too' }]).ok).toBe(true);
+    await call('kit_get_patch');
+    const label = (node: string) =>
+      call('kit_apply_ops', { ops: [{ op: 'setLabel', node, label: 'ai' }] });
+    expect((await label(first)).success).toBe(true);
+    expect(doc().nodes[first]!.label).toBe('ai');
+    expect((await label(cut)).success).toBe(false);
+    expect(doc().nodes[cut]!.label).toBe('mine too');
+    t.done(o.id);
+  });
+
+  it("a codebox's code longer than kit_get_patch shows is not read", async () => {
+    const { session, t, o, call, doc } = request();
+    const long = `${code('abs')}\n// ${'y'.repeat(5000)}`;
+    expect(
+      session.commit([{ op: 'setCode', node: 'box1', code: long, ports: PORTS }] as Intent[]).ok,
+    ).toBe(true);
+    await call('kit_get_patch');
+    const r = await call('kit_write_codebox', { node: 'box1', code: code('sin'), ...PORTS });
+    expect(r.success).toBe(false);
+    expect(doc().nodes.box1!.code).toBe(long);
+    t.done(o.id);
+  });
+
+  it("a canvas's code is read only when kit_get_plugin shows that canvas alone", async () => {
+    const { session, t, o, call, doc } = request();
+    const canvas = (body: string) => `export default function draw(g) { ${body} }`;
+    expect(
+      session.commit([
+        {
+          op: 'addElement',
+          element: {
+            id: 'canvas1',
+            kind: 'canvas',
+            code: canvas('// a'),
+            rect: { x: 0, y: 0, w: 100, h: 100 },
+          },
+        },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    await call('kit_get_plugin');
+    expect(
+      session.commit([{ op: 'updateElement', id: 'canvas1', set: { code: canvas('// mine') } }]).ok,
+    ).toBe(true);
+    const edit = () =>
+      call('kit_apply_ops', {
+        ops: [{ op: 'updateElement', id: 'canvas1', set: { code: canvas('// ai') } }],
+      });
+    await call('kit_get_plugin');
+    const refused = await edit();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain(
+      'Read it again with kit_get_plugin (canvas1 on the plugin (code))',
+    );
+    const codeOf = () => {
+      const el = doc().ui.elements.canvas1!;
+      return el.kind === 'canvas' ? el.code : null;
+    };
+    expect(codeOf()).toBe(canvas('// mine'));
+    await call('kit_get_plugin', { canvas: 'canvas1' });
+    expect((await edit()).success).toBe(true);
+    expect(codeOf()).toBe(canvas('// ai'));
+    t.done(o.id);
+  });
+
+  it('a refusal over things two tools show names both', async () => {
+    const { session, t, o, call } = request();
+    expect(
+      session.commit([
+        { op: 'setValue', node: 'cut1', port: 'hz', value: 444 },
+        { op: 'updateElement', id: 'title1', set: { text: 'MY TITLE' } },
+      ]).ok,
+    ).toBe(true);
+    const r = await call('kit_apply_ops', {
+      ops: [
+        { op: 'setValue', node: 'cut1', port: 'hz', value: 2000 },
+        { op: 'updateElement', id: 'title1', set: { text: 'AI TITLE' } },
+      ],
+    });
+    expect(r.success).toBe(false);
+    expect(r.text).toContain(
+      'Read them again with kit_get_patch (module cut1 (hz)) and kit_get_plugin (title1 on the plugin (text))',
+    );
+    t.done(o.id);
+  });
+});

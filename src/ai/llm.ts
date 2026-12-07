@@ -27,7 +27,7 @@ import { ref, shallowRef, watch } from 'vue';
 import type { AiSession } from './session.ts';
 import { randomId } from '../work/schema.ts';
 import type { Intent } from '../work/ops.ts';
-import type { ReadAt } from '../work/changes.ts';
+import type { ChangeKey, ReadAt } from '../work/changes.ts';
 import {
   CompileClient,
   CompileFailure,
@@ -561,7 +561,7 @@ export class LlmController {
       images: !!this.bridge.status.value?.codex.images,
       read: () => this.session.doc.value,
       myParts: () => this.session.myParts.value,
-      land: (intents, label, seen) => this.land(turn, agent, intents, label, seen),
+      land: (intents, label, seen, reread) => this.land(turn, agent, intents, label, seen, reread),
       compile: async (generated, doc) => {
         try {
           const artifact = await this.compilerFor(agent).compile(
@@ -646,7 +646,8 @@ export class LlmController {
     intents: Intent[],
     label: string,
     seen: ReadAt,
-  ): { ok: true } | { ok: false; message: string } {
+    reread?: (keys: ChangeKey[]) => string,
+  ): { ok: true } | { ok: false; message: string; conflict?: true } {
     if (this.turn !== turn || turn.stopping || agent.status !== 'working')
       return { ok: false, message: 'This request was stopped.' };
     if (this.session.loadEpoch.value !== turn.epoch)
@@ -661,12 +662,15 @@ export class LlmController {
       label: `AI: ${label}`,
       group: turn.id,
       seen,
+      reread,
     });
     if (!r.ok)
-      return {
-        ok: false,
-        message: `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''} (the person may have changed the work meanwhile).`,
-      };
+      return r.error.code === 'conflict'
+        ? { ok: false, message: `${r.error.message} ${r.error.hint ?? ''}`.trim(), conflict: true }
+        : {
+            ok: false,
+            message: `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''} (the person may have changed the work meanwhile).`,
+          };
     if (r.ops.length) {
       if (!turn.line.txId) this.update(turn, { txId: this.session.history.peek()?.id });
       const now = performance.now();
