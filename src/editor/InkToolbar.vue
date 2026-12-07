@@ -4,13 +4,14 @@
 // out, keep marks after the AI is done; on the plugin, lay the sketch under it.
 // Esc (or Done) puts the pen down; the marks stay for the next request.
 import { computed } from 'vue';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import { MARK_COLORS, COLOR_NAMES, type SketchView } from '../ai/sketch.ts';
 import type { InkTool } from './session.ts';
 
 const props = defineProps<{ view: SketchView }>();
 const emit = defineEmits<{ (e: 'underlay'): void }>();
 const session = useSession();
+const keyName = useKeys();
 const TOOLS: Array<{ tool: InkTool; icon: string; title: string }> = [
   { tool: 'pen', icon: '✎', title: 'Pen: draw, or circle things (loops go around them)' },
   { tool: 'marker', icon: '▰', title: 'Marker: a thick see-through stroke' },
@@ -62,7 +63,7 @@ const all = computed(() => session.marksHere(props.view).length);
     <button
       type="button"
       class="tool"
-      title="Take back the last mark (⌘Z while drawing)"
+      :title="`Take back the last mark (${keyName('mod+Z')} while drawing)`"
       :disabled="!unsent"
       data-testid="ink-undo"
       @click="session.undoMark(view)"

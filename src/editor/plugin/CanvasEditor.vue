@@ -7,13 +7,14 @@ import { pluginSpec } from '../../screen/build.ts';
 import { CANVAS_TEMPLATE } from '../../screen/inserts.ts';
 import PluginWindow from '../../screen/PluginWindow.vue';
 import type { PluginSpec } from '../../screen/spec.ts';
-import { useSession } from '../context.ts';
+import { useKeys, useSession } from '../context.ts';
 import { controlWriter } from '../play.ts';
 import CodeArea from '../CodeArea.vue';
 
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 const session = useSession();
+const keyName = useKeys();
 const element = computed(
   () => session.doc.value.ui.elements[props.id] as CanvasElement | undefined,
 );
@@ -108,7 +109,8 @@ onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=plugin-v
       <header>
         <b>Canvas {{ id }}</b
         ><span class="muted"
-          >JavaScript, drawn on a canvas each frame · ⌘/Ctrl+Enter applies · Esc closes</span
+          >JavaScript, drawn on a canvas each frame · {{ keyName('mod+Enter') }} applies · Esc
+          closes</span
         ><span style="flex: 1" /><button @click="code = CANVAS_TEMPLATE">Template</button
         ><button class="primary" :disabled="!dirty" data-testid="canvas-apply" @click="apply">
           Apply</button

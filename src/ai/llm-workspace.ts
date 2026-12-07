@@ -259,7 +259,7 @@ export class LlmWorkspace {
           this.summary = String(a.summary ?? '').slice(0, 400) || null;
           return {
             success: true,
-            text: 'OK. Your edits are already on the live patch; the user can undo the whole request with one ⌘Z.',
+            text: 'OK. Your edits are already on the live patch; the user can undo the whole request in one step.',
           };
         }
         default:

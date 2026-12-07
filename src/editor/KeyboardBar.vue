@@ -4,9 +4,10 @@
 // MIDI keyboard (connected automatically). ⌘. stops everything.
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { computerKeys, type ComputerKeys } from '../screen/computer-keys.ts';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 
 const session = useSession();
+const keyName = useKeys();
 /** The note the A key plays. */
 const pc = ref(48);
 let keys: ComputerKeys | null = null;
@@ -39,7 +40,7 @@ function onNote(e: Event) {
   <div
     class="keyboard-bar"
     data-testid="keyboard"
-    title="Play with the keys shown (A–K); Z / X change the octave; ⌘. stops all sound"
+    :title="`Play with the keys shown (A–K); Z / X change the octave; ${keyName('mod+.')} stops all sound`"
   >
     <dk-keyboard
       :start="String(pc - 12)"

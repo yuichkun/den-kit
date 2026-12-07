@@ -36,6 +36,7 @@ import {
 } from '../sound/compile/compile-client.ts';
 import { RenderClient, type RenderWorkerLike } from '../sound/compile/render-client.ts';
 import type { AI, LlmInbound } from '../host/ai.ts';
+import type { KeyNames } from '../host/keys.ts';
 import { MAX_REQUEST, type AgentLane, type AiRequests, type Outcome } from './requests.ts';
 import { developerInstructions } from './llm-spec.ts';
 import { LlmWorkspace, type WorkspaceDeps } from './llm-workspace.ts';
@@ -179,7 +180,8 @@ const TOOL_DONE: Record<string, string> = {
   kit_ui_reference: 'looked up the screen reference',
   kit_read_file: 'read a file',
 };
-const KEPT = 'What it already changed stays; ⌘Z takes it back.';
+const keptNote = (keys: KeyNames) =>
+  `What it already changed stays; ${keys.name('mod+Z')} takes it back.`;
 
 /** Pictures that go with a message (at most MAX_LLM_IMAGES). */
 const pictures = (images: readonly string[]): string[] | undefined =>
@@ -1044,7 +1046,7 @@ export class LlmController {
         ms,
         label: landed ? label : undefined,
         message: turn.stopNote ?? this.bridge.wording.stopped(done.error),
-        note: kept ? KEPT : landed ? undefined : 'Nothing was changed.',
+        note: kept ? keptNote(this.session.keys) : landed ? undefined : 'Nothing was changed.',
       });
     else {
       const failure = this.bridge.wording.failure(done.error);
@@ -1054,7 +1056,7 @@ export class LlmController {
         label: landed ? label : undefined,
         message: failure.message,
         fix: failure.fix,
-        note: kept ? KEPT : undefined,
+        note: kept ? keptNote(this.session.keys) : undefined,
       });
     }
     this.next();

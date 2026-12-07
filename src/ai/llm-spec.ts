@@ -370,7 +370,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_finish',
     description:
-      'Finish: give a one-sentence summary of what you changed, in the language the user wrote in. Your edits are already live; the user can undo the whole request with one ⌘Z. A sub-agent also reports to the agent that started it: names (ids and names others rely on, e.g. "knob3 Drive → drive1.amount"), needs (what it needed outside its scope) and problems (what is left).',
+      'Finish: give a one-sentence summary of what you changed, in the language the user wrote in. Your edits are already live; the user can undo the whole request in one step. A sub-agent also reports to the agent that started it: names (ids and names others rely on, e.g. "knob3 Drive → drive1.amount"), needs (what it needed outside its scope) and problems (what is left).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -443,7 +443,7 @@ Sub-agents
 - Fix the seam before you split: the controls both sides use (addControl, with labels and ranges), the signals a display shows, the names of parts. Land them first with kit_apply_ops.
 - Tell each sub-agent its goal, why, what it may change, and when it is done; it starts with kit_claim_scope and its scope. Scopes of agents working at the same time must not overlap, and while a sub-agent works nobody else changes its scope. The screen project has one holder at a time.
 - If you are a sub-agent: call kit_claim_scope before your first edit, change only your scope, keep the names others rely on (do not remove, rename or rewire what existed when you started), and end with a short report of what you changed and what you need.
-- When they are done, look (kit_look) and listen (kit_listen) once over the whole, then kit_finish. Sub-agents included, the request is one ⌘Z for the person.`;
+- When they are done, look (kit_look) and listen (kit_listen) once over the whole, then kit_finish. Sub-agents included, the request is one undo step for the person.`;
 
 function baseInstructions(blocks: string): string {
   return `You edit a modular synthesizer patch in den-kit, a Bitwig-Grid-like environment whose patch compiles to an AudioWorklet. The user plays it live while you work.

@@ -1,7 +1,7 @@
 // den-kit's side of a code part: what a part gets to read and move. A part is a
 // file in src/parts/ that exports `part({...})`; den-kit shows it on the plugin
 // in its own box, feeds it the controls' values and the sound, and takes back
-// what it moves (the sound follows at once, and ⌘Z takes it back).
+// what it moves (the sound follows at once, and undo takes it back).
 //
 //   import { part } from '../kit';
 //   export default part({

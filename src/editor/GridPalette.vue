@@ -6,11 +6,12 @@ import { computed, ref } from 'vue';
 import type { NodeDef } from '../work/catalog.ts';
 import { partUses } from '../work/parts.ts';
 import { latest } from '../work/library.ts';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import { typeGroup } from './grid-style.ts';
 
 const emit = defineEmits<{ (e: 'add', type: string): void }>();
 const session = useSession();
+const keyName = useKeys();
 const CATEGORIES = [
   ['voice', 'Voice'],
   ['source', 'Oscillator'],
@@ -213,7 +214,7 @@ function removeMine(id: string) {
       <div v-if="!list.length" class="empty">
         {{
           !query && category === 'part'
-            ? 'No parts yet: select modules and press ⌘G.'
+            ? `No parts yet: select modules and press ${keyName('mod+G')}.`
             : !query && category === 'mine'
               ? 'No My parts yet: select a part and press “Save to My parts” in the inspector.'
               : `No module matches “${query}”.`

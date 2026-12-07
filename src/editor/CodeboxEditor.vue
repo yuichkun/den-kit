@@ -4,12 +4,13 @@
 import { computed, ref } from 'vue';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import type { PortSpec } from '../work/schema.ts';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
 
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 const session = useSession();
+const keyName = useKeys();
 const node = computed(() => session.doc.value.nodes[props.id]);
 const code = ref(node.value?.code || CODEBOX_TEMPLATE);
 const inputs = ref<PortSpec[]>(
@@ -64,7 +65,7 @@ const add = (list: PortSpec[], stem: string) => {
     <div class="modal" data-testid="codebox-editor">
       <header>
         <b>Codebox {{ id }}</b
-        ><span class="muted">unworklet core API · ⌘/Ctrl+Enter applies</span
+        ><span class="muted">unworklet core API · {{ keyName('mod+Enter') }} applies</span
         ><span style="flex: 1" /><button @click="code = CODEBOX_TEMPLATE">Template</button
         ><button class="primary" :disabled="!dirty" @click="apply">Apply</button
         ><button @click="emit('close')">Close</button>

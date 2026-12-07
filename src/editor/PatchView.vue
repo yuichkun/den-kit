@@ -20,7 +20,7 @@ import { createsCycle } from '../work/scope.ts';
 import type { Intent } from '../work/ops.ts';
 import { expandedId } from '../work/parts.ts';
 import { copiesOf } from '../work/stacks.ts';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import KitNode from './KitNode.vue';
 import KitEdge from './KitEdge.vue';
 import Palette from './Palette.vue';
@@ -34,6 +34,7 @@ import InkToolbar from './InkToolbar.vue';
 
 const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
 const session = useSession();
+const keyName = useKeys();
 /** What the AIs of a request with members just changed (outlined in their colour). */
 const touches = useTouches(session);
 const flow = useVueFlow('den-kit');
@@ -320,7 +321,10 @@ function makePart() {
     id => session.doc.value.nodes[id] && here(session.doc.value.nodes[id]!),
   );
   if (!ids.length) {
-    session.toast('info', 'Select modules first (drag over them), then ⌘G makes them a part.');
+    session.toast(
+      'info',
+      `Select modules first (drag over them), then ${keyName('mod+G')} makes them a part.`,
+    );
     return;
   }
   const r = commit([{ op: 'makePart', ids }], 'Make a part');
@@ -328,7 +332,7 @@ function makePart() {
     session.select(r.created);
     session.toast(
       'info',
-      'Made a part: Enter (or double-click) goes inside, ⇧⌘G puts the modules back.',
+      `Made a part: Enter (or double-click) goes inside, ${keyName('mod+shift+G')} puts the modules back.`,
     );
   }
 }
