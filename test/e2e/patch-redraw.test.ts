@@ -102,3 +102,26 @@ it('a knob, a move or a selection draws again only what it changes, among 212 mo
   assert.deepEqual(errors, []);
   await page.close();
 });
+
+it('draws the cables of a loop in an opened work, so the person can see and remove them', async () => {
+  // The editor refuses to connect a loop; one comes only with a work that is opened, and the
+  // work's checks name it ('cycle').
+  const { page, errors } = await openKit(h);
+  await page.click('[data-testid=view-patch]');
+  const back = (await page.evaluate(`(() => {
+    const k = window.__kit;
+    const doc = k.doc.value;
+    const back = Object.values(doc.edges).find(e => e.from.node === 'cut1' && e.to.node === 'filter1');
+    const loop = { id: 'loop1', from: { node: 'filter1', port: 'out' }, to: { node: 'cut1', port: 'hz' } };
+    k.replace({ ...doc, edges: { ...doc.edges, loop1: loop } }, 'Open a work with a loop');
+    return back.id;
+  })()`)) as string;
+  for (const id of ['loop1', back])
+    await page.locator(`.vue-flow__edge[data-id="${id}"] path`).first().waitFor();
+  assert.ok(
+    await page.evaluate(`window.__kit.issues.value.some(i => i.code === 'cycle')`),
+    'the loop is among the problems',
+  );
+  assert.deepEqual(errors, []);
+  await page.close();
+});
