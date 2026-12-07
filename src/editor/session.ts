@@ -211,7 +211,7 @@ export class KitSession {
   readonly inkColor = ref<string>(MARK_COLORS[0]);
   /** Keep marks after the AI has dealt with them. */
   readonly inkPinned = ref(false);
-  /** A stylus draws where it touches nothing on a view, without picking the pen first (kept in the browser). */
+  /** A stylus draws where it touches nothing on a view, without picking the pen first (kept in the host's storage). */
   readonly stylusDraws = ref(true);
   private stylusTold = false;
   /** Marks sent with a request (dimmed until it ends): mark id → request id. */

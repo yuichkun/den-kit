@@ -133,9 +133,10 @@ the sound to `screen`.
 - `player` never changes a work's record. Values moved while playing are the player's own
   state.
 - Conversations and settings are not part of a work. The agent runtime keeps each
-  conversation. The host's storage keeps which conversation belongs to which work and what the
-  person allowed for each work, the host keeps its own settings, such as the AI model, and the
-  editor keeps the person's view preferences, such as the theme, in the browser.
+  conversation. The host's storage keeps which conversation belongs to which work, what the
+  person allowed for each work and whether a stylus draws, the host keeps its own settings,
+  such as the AI model, and the editor keeps the person's view preferences, such as the
+  theme, in the browser.
 
 ## Assets
 
@@ -162,7 +163,8 @@ the sound to `screen`.
   and make no other request, whatever it evaluates, and the worker runs no codebox's code
   without it.
 - A code part's source is in the work's files. The host's sandbox serves it in a frame from
-  the work's own origin: while the person edits, it passes requests through to the
+  the work's own origin: while the person edits (all that the development host's sandbox
+  serves), it passes requests through to the
   workspace's dev server, and otherwise it serves the playable build. The frame has no host
   API, cannot navigate away, and has no network access except to the origins the person
   allowed for that work, and it talks to `screen` only through the kit. The sandbox sets these
