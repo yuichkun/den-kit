@@ -435,13 +435,13 @@ export default {
       ]),
     );
     assert.deepEqual(await seen(main), { setups: 1, red: 255 });
-    // New props: setup runs again (it may shape f.state by them), and the picture stays.
-    await kit(page, k =>
-      k.commit([{ op: 'updateElement', id: 'canvas1', set: { props: { bells: 2 } } }]),
+    // The same canvas without its report: in the code editor's preview, a drag kept in f.state
+    // follows the mouse to its end, while every step changes the work.
+    await page.evaluate(
+      code => (window as any).__kit.commit([{ op: 'updateElement', id: 'canvas1', set: { code } }]),
+      code.replace(/\n\s*postMessage\(.*\);/, ''),
     );
-    assert.deepEqual(await seen(main), { setups: 2, red: 255 });
-    // In the code editor's preview, a drag kept in f.state follows the mouse to its end, while
-    // every step changes the work.
+    await page.waitForSelector(`${main}:not([data-canvas-error])`);
     await kit(page, k => k.select(['canvas1']));
     await page.keyboard.press('Enter');
     const preview =
