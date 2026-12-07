@@ -703,6 +703,20 @@ describe('My parts files', () => {
       entry: trimmed.parts[a.entry.id],
       version: 4,
     });
+    // Brought in under another id, a version no longer kept stays linked too: to the one entry that
+    // took the id it records, unless more than one did and the entry with that id is not here.
+    const kept: Library = {
+      parts: { tone: { ...trimmed.parts[a.entry.id]!, id: 'tone', aliases: [a.entry.id] } },
+    };
+    const gone = { ...from, hash: 'gone' };
+    expect(sourceEntry(kept, gone, 'gone')).toEqual({ entry: kept.parts.tone, version: 1 });
+    expect(sourceEntry(kept, { ...gone, version: 9 }, 'gone')).toBeUndefined();
+    const twice: Library = { parts: { ...kept.parts, x2: { ...kept.parts.tone!, id: 'x2' } } };
+    expect(sourceEntry(twice, gone, 'gone')).toBeUndefined();
+    expect(sourceEntry({ parts: { ...twice.parts, ...trimmed.parts } }, gone, 'gone')).toEqual({
+      entry: trimmed.parts[a.entry.id],
+      version: 1,
+    });
   });
   it('a version a file brought under another number is found by its contents', () => {
     // Two copies of the same My part went apart: v2 is B here and C there.
