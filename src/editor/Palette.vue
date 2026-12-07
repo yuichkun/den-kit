@@ -9,8 +9,11 @@ import { useSession } from './context.ts';
 import { composing } from './keys.ts';
 import { fitPopupStyle } from './popup-fit.ts';
 
-/** `at`: where its top left corner goes in the patch, which it moves to fit the patch. */
-const props = defineProps<{ at: { x: number; y: number } }>();
+/**
+ * `at`: where its top left corner goes in the patch, which it moves to fit the patch. `rise`: it
+ * was opened at no point of its own (Tab), so it moves up in a short patch to keep its height.
+ */
+const props = defineProps<{ at: { x: number; y: number }; rise?: boolean }>();
 const emit = defineEmits<{ (e: 'pick', type: string): void; (e: 'close'): void }>();
 const session = useSession();
 const query = ref('');
@@ -21,7 +24,7 @@ const place = ref<Record<string, string>>({});
 async function fit() {
   place.value = {};
   await nextTick();
-  if (box.value) place.value = fitPopupStyle(box.value, props.at);
+  if (box.value) place.value = fitPopupStyle(box.value, props.at, props.rise);
 }
 onMounted(fit);
 watch(() => `${props.at.x},${props.at.y}`, fit);

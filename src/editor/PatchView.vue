@@ -44,7 +44,13 @@ const session = useSession();
 /** What the AIs of a request with members just changed (outlined in their colour). */
 const touches = useTouches(session);
 const flow = useVueFlow('den-kit');
-const palette = ref<{ x: number; y: number; flowX: number; flowY: number } | null>(null);
+const palette = ref<{
+  x: number;
+  y: number;
+  flowX: number;
+  flowY: number;
+  rise: boolean;
+} | null>(null);
 const wrapper = ref<HTMLElement | null>(null);
 const selectedEdges = computed({
   get: () => session.edgeSelection.value,
@@ -507,7 +513,7 @@ function openPalette(event?: MouseEvent) {
   const x = event && box ? event.clientX - box.left : (box?.width ?? 600) / 2 - 160,
     y = event && box ? event.clientY - box.top : 80;
   const p = gridAt({ x: (box?.left ?? 0) + x, y: (box?.top ?? 0) + y });
-  palette.value = { x, y, flowX: p.x, flowY: p.y };
+  palette.value = { x, y, flowX: p.x, flowY: p.y, rise: !event };
 }
 /** Add a module (or a use of a part: `part:<id>`) where the view is: in the main patch or inside the part shown; beside any module already on that spot. */
 function addAt(type: string, x: number, y: number) {
@@ -743,6 +749,7 @@ defineExpose({ openPalette, fit });
       <Palette
         v-if="palette"
         :at="{ x: palette.x, y: palette.y }"
+        :rise="palette.rise"
         @pick="pick"
         @close="palette = null"
       />

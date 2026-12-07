@@ -33,6 +33,18 @@ describe('fitPopup', () => {
     expect(p).toMatchObject({ bottom: 500 - 480, roomHeight: 480 - M });
     expect(p.top).toBeUndefined();
   });
+  it('opened at no point of its own, moves up as far as it needs to keep its height, and no further', () => {
+    const at = { x: 100, y: 80 };
+    expect(fitPopup(at, { width: 1000, height: 800 }, list, true)).toMatchObject({ top: 80 });
+    expect(fitPopup(at, { width: 1000, height: 500 }, list, true)).toMatchObject({
+      top: 500 - M - 420,
+      roomHeight: 420,
+    });
+    expect(fitPopup(at, { width: 1000, height: 300 }, list, true)).toMatchObject({
+      top: M,
+      roomHeight: 300 - 2 * M,
+    });
+  });
   it('keeps the point inside the area', () => {
     expect(fitPopup({ x: 100, y: 900 }, { width: 1000, height: 500 }, list)).toMatchObject({
       bottom: M,
