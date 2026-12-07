@@ -12,6 +12,7 @@ import type { Catalog, PortDef } from '../work/catalog.ts';
 import { currentAssets, generate, type Generated } from '../sound/codegen.ts';
 import { decodeAudio, slotPayload, type Decoded } from '../sound/assets.ts';
 import { describePatch } from './describe.ts';
+import { MAX_TEXT, oneLine, page, type Row } from './pages.ts';
 import { formatIssue, type Issue } from '../work/issues.ts';
 import { applyIntents, OpError, type Intent } from '../work/ops.ts';
 import { PHRASES, phraseEvents, type Phrase } from '../sound/phrases.ts';
@@ -118,7 +119,6 @@ export interface Picture {
   palette: Array<{ color: string; share: number }>;
 }
 
-const MAX_TEXT = 24000;
 const clip = (s: string, n = MAX_TEXT) =>
   s.length > n ? `${s.slice(0, n - 30)}\n… (cut, ${s.length} chars)` : s;
 /** Bytes as a data: URL. */
@@ -173,7 +173,7 @@ export class LlmWorkspace {
     try {
       switch (tool) {
         case 'kit_get_patch':
-          return this.getPatch();
+          return this.getPatch(typeof a.from === 'number' ? a.from : 1);
         case 'kit_list_blocks':
           return this.listBlocks(typeof a.category === 'string' ? a.category : undefined);
         case 'kit_describe_block':
@@ -200,6 +200,7 @@ export class LlmWorkspace {
                   : checkPlugin(doc, this.deps.catalog).map(formatPluginIssue),
                 handEdits: this.deps.handEdits?.(),
                 parts: this.deps.pod?.parts(),
+                from: typeof a.from === 'number' ? a.from : undefined,
               }),
             ),
           };
@@ -274,7 +275,8 @@ export class LlmWorkspace {
   }
 
   // ---- reading -----------------------------------------------------------------
-  private getPatch(): ToolOutput {
+  /** The patch: a readable summary, then every cable, problem and module, one per line; a patch too long for one answer goes on in pages (`from`). */
+  private getPatch(from: number): ToolOutput {
     const { catalog } = this.deps;
     const doc = this.deps.read();
     const nodes = Object.values(doc.nodes).map(n => {
@@ -284,10 +286,10 @@ export class LlmWorkspace {
           ([k, v]) => def?.config.find(c => c.id === k)?.default !== v,
         ),
       );
+      // No title: the instructions' list of modules gives each type's.
       return {
         id: n.id,
         type: n.type,
-        title: def?.title,
         label: n.label,
         inside: n.inside,
         part: n.part,
@@ -306,17 +308,49 @@ export class LlmWorkspace {
     const problems = validate(doc, catalog)
       .issues.filter(i => i.severity !== 'info')
       .map(formatIssue);
-    const text = JSON.stringify({ name: doc.name, nodes, cables, problems }, null, 1);
+    // The short lists first, so a patch too long for one answer leaves out modules rather than cables.
+    const list = (title: string, name: string, items: string[]): Row[] =>
+      items.length
+        ? [
+            { text: `${title} (${items.length}):` },
+            ...items.map(text => ({ text: ` ${text}`, list: name })),
+          ]
+        : [{ text: `${title}: none.` }];
+    const lists = [
+      ...list('Cables', 'cables', cables),
+      ...list('Problems', 'problems', problems),
+      ...list('Modules', 'nodes', nodes.map(oneLine)),
+    ];
     const onPlugin = Object.values(doc.nodes).filter(
       n => n.panel && catalog.find(n.type)?.kind === 'widget',
     ).length;
     const screen = `The plugin screen (${doc.panel.width}×${doc.panel.height}): ${onPlugin} control${onPlugin === 1 ? '' : 's'} and ${Object.keys(doc.ui.elements).length} decoration${Object.keys(doc.ui.elements).length === 1 ? '' : 's'} — kit_get_plugin shows it.`;
-    return {
-      success: true,
-      text: clip(
-        `${describePatch(doc, catalog, { maxChars: 6000, includeIssues: false })}\n${screen}\n\n${text}`,
-      ),
-    };
+    // The summary gives up its room first (the lists say all it says), down to its first lines: the counts and the load.
+    const summary = (maxChars: number) =>
+      describePatch(doc, catalog, { maxChars, includeIssues: false });
+    const room = MAX_TEXT - lists.reduce((n, r) => n + r.text.length + 1, 0) - screen.length - 2;
+    const whole = summary(6000);
+    const head =
+      whole.length <= room
+        ? whole
+        : room >= 1000
+          ? summary(room)
+          : whole.split('\n').slice(0, 2).join('\n');
+    const text = page([{ text: `${head}\n${screen}\n` }, ...lists], from, {
+      lists: {
+        cables: { noun: 'cables', title: 'Cables (continued):' },
+        problems: { noun: 'problems', title: 'Problems (continued):' },
+        nodes: { noun: 'modules', title: 'Modules (continued):' },
+      },
+      continued: `Patch "${doc.name}", continued`,
+      call: n => `kit_get_patch {"from": ${n}}`,
+    });
+    if (text === null)
+      return {
+        success: false,
+        text: `There is no entry ${from}: the patch lists ${cables.length + problems.length + nodes.length} (cables, problems, then modules). kit_get_patch without "from" starts at the first.`,
+      };
+    return { success: true, text };
   }
 
   private listBlocks(category?: string): ToolOutput {

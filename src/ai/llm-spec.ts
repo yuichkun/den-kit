@@ -30,8 +30,12 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_get_patch',
     description:
-      'Read the patch as it is now: every module (id, type, label, settings, knob values, codebox code) and every cable, plus a readable summary and any problems. Call this first, and again whenever you are unsure of ids or an edit was refused (the user edits too).',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      'Read the patch as it is now: every module (id, type, label, settings, knob values, codebox code) and every cable, plus a readable summary and any problems. Call this first, and again whenever you are unsure of ids or an edit was refused (the user edits too). A patch too long for one answer ends by saying what it left out and the "from" that reads on: call it again with that "from" before you rely on modules you have not seen.',
+    inputSchema: {
+      type: 'object',
+      properties: { from: { type: 'number', minimum: 1 } },
+      additionalProperties: false,
+    },
   },
   {
     name: 'kit_list_blocks',
@@ -247,10 +251,10 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_get_plugin',
     description:
-      'Read the plugin screen as it is now: its size and look (colour and font tokens, background, default skins), everything on it back to front (controls with their skin, value, range and what they drive; decorations and code parts with their exact fields), controls kept off it, groups, assets and the screen project\'s parts. With "canvas": one canvas element\'s whole code.',
+      'Read the plugin screen as it is now: its size and look (colour and font tokens, background, default skins), everything on it back to front (controls with their skin, value, range and what they drive; decorations and code parts with their exact fields), controls kept off it, groups, assets and the screen project\'s parts. With "canvas": one canvas element\'s whole code. A screen too long for one answer ends by saying what it left out and the "from" that reads on.',
     inputSchema: {
       type: 'object',
-      properties: { canvas: { type: 'string' } },
+      properties: { canvas: { type: 'string' }, from: { type: 'number', minimum: 1 } },
       additionalProperties: false,
     },
   },

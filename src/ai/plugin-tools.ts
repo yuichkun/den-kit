@@ -43,6 +43,7 @@ import { ControlError, controlFor, type ControlType } from '../screen/controls.t
 import { formatValue } from '../screen/format.ts';
 import { CANVAS_CURSORS } from '../screen/canvas-api.ts';
 import { partNames, textFiles } from '../work/files.ts';
+import { page } from './pages.ts';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
 const rectText = (r: { x: number; y: number; w: number; h: number }) =>
@@ -77,6 +78,7 @@ function skinText(control: ControlKind, skin: Skin | undefined, from: string): s
  * Everything on the plugin, back to front, as one line each (exact fields as
  * JSON, so an edit can start from them), with the look, the controls kept off
  * the plugin, groups and assets. `canvas` returns one canvas element's whole code.
+ * A screen too long for one answer goes on in pages: `from` is the entry a page starts at.
  */
 export function describePlugin(
   doc: PatchDocument,
@@ -89,6 +91,8 @@ export function describePlugin(
       string,
       { state: string; error?: string }
     >;
+    /** The entry the page starts at (1: the first page). */
+    from?: number;
   } = {},
 ): string {
   if (options.canvas) {
@@ -107,6 +111,9 @@ export function describePlugin(
   const base = THEME_TOKENS[doc.panel.theme] ?? THEME_TOKENS.graphite;
   const look = doc.ui.look;
   const lines: string[] = [];
+  const lists = new Map<number, string>();
+  /** A line that is an entry of a list, which a later page goes on with when the screen is too long for one answer. */
+  const entry = (list: string, text: string) => lists.set(lines.push(text) - 1, list);
   lines.push(
     `Plugin "${doc.name}": ${doc.panel.width}×${doc.panel.height} px (design pixels; it scales to the window). Base theme: ${doc.panel.theme}.`,
   );
@@ -143,15 +150,17 @@ export function describePlugin(
     .filter(n => n.panel && isWidget(doc, catalog, n.id))
     .map(n => n.id);
   const order = stackOrder(doc.ui, placed);
-  lines.push('', 'On the plugin, back to front:');
+  const worn = wornSkins(doc, catalog);
+  lines.push('', `On the plugin, back to front${worn}:`);
   if (!order.length) lines.push(' (nothing yet)');
   for (const id of order) {
     const el = doc.ui.elements[id];
     if (el)
-      lines.push(
+      entry(
+        'plugin',
         ` ${elementLine(el)}${el.kind === 'code' && options.parts?.[id] ? ` — ${options.parts[id]!.state}${options.parts[id]!.error ? `: ${clip(options.parts[id]!.error!, 300)}` : ''}` : ''}`,
       );
-    else lines.push(` ${widgetLine(doc, catalog, id)}`);
+    else entry('plugin', ` ${widgetLine(doc, catalog, id)}`);
   }
   const off = Object.values(doc.nodes).filter(
     n =>
@@ -159,11 +168,10 @@ export function describePlugin(
       isWidget(doc, catalog, n.id) &&
       !['ui.keyboard', 'ui.scope', 'ui.meter'].includes(n.type),
   );
-  if (off.length)
-    lines.push(
-      '',
-      `Controls in the patch but not on the plugin (put one on with setPanel; a canvas can move them with f.set): ${off.map(n => widgetLine(doc, catalog, n.id)).join(' · ')}`,
-    );
+  if (off.length) {
+    lines.push('', `${OFF_PLUGIN} (put one on with setPanel; a canvas can move them with f.set):`);
+    for (const n of off) entry('off', ` ${widgetLine(doc, catalog, n.id)}`);
+  }
   const groups = Object.entries(doc.ui.groups);
   if (groups.length)
     lines.push(
@@ -183,14 +191,47 @@ export function describePlugin(
       ? `Screen project (in the pod; kit_bash, kit_read_file, kit_write_file): ${sources.length} files; code parts it offers: ${parts.length ? parts.map(p => `${p} (src/parts/${p}.ts)`).join(', ') : 'none yet'}.`
       : "No screen project yet: your first kit_bash or kit_write_file starts one from den-kit's template (Vite + TypeScript; its AGENTS.md explains code parts).",
   );
-  if (options.problems)
-    lines.push(
-      '',
-      options.problems.length
-        ? `Problems found by the checks:\n${options.problems.map(p => ` - ${p}`).join('\n')}`
-        : 'The checks found no problems.',
+  if (options.problems) {
+    lines.push('', options.problems.length ? `${PROBLEMS}:` : 'The checks found no problems.');
+    for (const p of options.problems) entry('problems', ` - ${p}`);
+  }
+  const text = page(
+    lines.map((text, i) => ({ text, list: lists.get(i) })),
+    options.from ?? 1,
+    {
+      lists: {
+        plugin: {
+          noun: 'things on the plugin',
+          title: `On the plugin, back to front${worn} (continued):`,
+        },
+        off: { noun: 'controls not on the plugin', title: `${OFF_PLUGIN} (continued):` },
+        problems: { noun: 'problems', title: `${PROBLEMS} (continued):` },
+      },
+      continued: `Plugin "${doc.name}", continued`,
+      call: n => `kit_get_plugin {"from": ${n}}`,
+    },
+  );
+  if (text === null)
+    throw new Error(
+      `There is no entry ${options.from}: the plugin lists ${lists.size} (what is on it, the controls not on it, then the problems). kit_get_plugin without "from" starts at the first.`,
     );
-  return lines.join('\n');
+  return text;
+}
+const OFF_PLUGIN = 'Controls in the patch but not on the plugin';
+const PROBLEMS = 'Problems found by the checks';
+
+/** The skins controls wear from the look or the built-in ones, said once rather than on every control. */
+function wornSkins(doc: PatchDocument, catalog: Catalog): string {
+  const kinds = new Set(
+    Object.values(doc.nodes)
+      .filter(n => !n.style?.skin && isWidget(doc, catalog, n.id) && CONTROL_OF[n.type])
+      .map(n => CONTROL_OF[n.type]!),
+  );
+  const look = doc.ui.look.skins;
+  const worn = CONTROL_KINDS.filter(k => kinds.has(k)).map(
+    k => `${k} ${skinText(k, look[k], look[k] ? 'look' : 'default')}`,
+  );
+  return worn.length ? ` (a control with no "skin" of its own wears: ${worn.join('; ')})` : '';
 }
 
 function elementLine(el: UiElement): string {
@@ -206,11 +247,8 @@ function widgetLine(doc: PatchDocument, catalog: Catalog, id: string): string {
   const control = CONTROL_OF[n.type]!;
   const out: Record<string, unknown> = { id, control, label: n.label ?? id };
   if (n.panel) out.panel = n.panel;
-  out.skin = skinText(
-    control,
-    n.style?.skin ?? doc.ui.look.skins[control],
-    n.style?.skin ? 'own' : doc.ui.look.skins[control] ? 'look' : 'default',
-  );
+  // A skin from the look or the built-in one is said once, before the list (wornSkins).
+  if (n.style?.skin) out.skin = skinText(control, n.style.skin, 'own');
   const { skin: _skin, ...style } = n.style ?? {};
   if (Object.keys(style).length) out.style = style;
   if (n.type === 'ui.knob' || n.type === 'ui.slider') {
