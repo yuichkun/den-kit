@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // A knob inside a module: a disc with a pointer, a 270° track and an arc in the value's
 // color, all from the module's colors (KitNode). Vertical drag (Shift = fine), wheel,
-// double-click resets. Emits one gesture id per drag so history merges it.
+// double-click resets. Emits one gesture id per drag so history merges it. A drag ends
+// when it is let go, also when the release is lost: on a move with the main button up,
+// or when the browser takes the pointer capture away.
 import { computed, ref } from 'vue';
 import { formatValue } from './grid-style.ts';
 
@@ -72,21 +74,26 @@ function down(e: PointerEvent) {
   const gesture = `knob-${Math.random().toString(36).slice(2)}`;
   const y0 = e.clientY,
     u0 = u.value;
-  const move = (m: PointerEvent) =>
+  const move = (m: PointerEvent) => {
+    if (m.pointerId !== e.pointerId) return;
+    if ((m.buttons & 1) === 0) return up();
     emit(
       'change',
       Number(fromU(u0 + (y0 - m.clientY) / (m.shiftKey ? 900 : 180)).toPrecision(6)),
       gesture,
     );
+  };
   const up = () => {
     active.value = false;
     el.removeEventListener('pointermove', move as EventListener);
     el.removeEventListener('pointerup', up);
     el.removeEventListener('pointercancel', up);
+    el.removeEventListener('lostpointercapture', up);
   };
   el.addEventListener('pointermove', move as EventListener);
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
+  el.addEventListener('lostpointercapture', up);
 }
 function wheel(e: WheelEvent) {
   if (props.disabled) return;
