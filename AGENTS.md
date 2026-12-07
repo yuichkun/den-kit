@@ -57,7 +57,6 @@ Linear.
 | Releases                                                                 | [RELEASE.md](RELEASE.md)                                                                                            |
 | Code parts, the `kit` API, and what the in-app AI reads in the workspace | [pod-template/AGENTS.md](pod-template/AGENTS.md) and [pod-template/src/kit/index.ts](pod-template/src/kit/index.ts) |
 | What CI runs                                                             | [.github/workflows/](.github/workflows/)                                                                            |
-| What Claude Code sessions do without asking the person                   | [.claude/settings.json](.claude/settings.json)                                                                      |
 | What a pull request description holds                                    | [.github/pull_request_template.md](.github/pull_request_template.md)                                                |
 | Sources of the bundled showcase assets                                   | [public/showcase/SOURCES.md](public/showcase/SOURCES.md)                                                            |
 
