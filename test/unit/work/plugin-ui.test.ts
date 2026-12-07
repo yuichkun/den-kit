@@ -214,6 +214,18 @@ describe('the plugin screen: decorations', () => {
     ); // a picture is not a font
     expect(add({ kind: 'svg', svg: '<script>alert(1)</script>' }).code).toBe('bad-svg');
     expect(add({ kind: 'canvas', code: 'function draw() {}' }).code).toBe('bad-code');
+    expect(add({ kind: 'canvas', code: 'export const draw = () => {};' }).code).toBe('bad-code');
+    // The draw function exported under the default name is a default export too.
+    expect(
+      apply(doc, {
+        op: 'addElement',
+        element: {
+          kind: 'canvas',
+          code: 'function draw(ctx, f) {}\nexport { draw as default };',
+          rect: { x: 0, y: 0, w: 10, h: 10 },
+        } as never,
+      }).created,
+    ).toEqual(['canvas1']);
     expect(add({ kind: 'led', bind: 'ghost' }).code).toBe('unknown-node');
     expect(add({ kind: 'text', text: 'x', bind: '@level' }).code).toBe('bad-bind');
     expect(add({ kind: 'blob' })).toMatchObject({
