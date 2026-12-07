@@ -1022,6 +1022,11 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       // A part's face (`<use>Face`) is a group even when it is one control.
       if (ids.length < (typeof intent.id === 'string' && intent.id.endsWith('Face') ? 1 : 2))
         fail('bad-intent', 'A group needs two or more things.');
+      // Exactly the members of a group: nothing changes, and the group keeps its id (a face stays `<use>Face`).
+      const same = Object.entries(draft.doc.ui.groups).find(
+        ([, members]) => members.length === ids.length && members.every(m => ids.includes(m)),
+      );
+      if (same && (intent.id === undefined || intent.id === same[0])) return;
       const id = intent.id ?? nextNodeId(draft.doc, 'group');
       if (!NODE_ID_PATTERN.test(id))
         fail('bad-id', `Group id "${id}" must match ${NODE_ID_PATTERN}.`);

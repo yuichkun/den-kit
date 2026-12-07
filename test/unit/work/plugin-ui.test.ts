@@ -404,6 +404,18 @@ describe('the plugin screen: stacking and groups', () => {
     doc = undoes(doc, { op: 'ungroup', id: 'pair' }).doc;
     expect(doc.ui.groups).toEqual({});
   });
+  it('grouping exactly the members of a group changes nothing, so a part face keeps its id; another id renames it', () => {
+    let doc = four();
+    doc = apply(doc, { op: 'group', ids: ['a', 'b'] }).doc;
+    expect(apply(doc, { op: 'group', ids: ['b', 'a'] }).ops).toEqual([]);
+    doc = apply(doc, { op: 'group', ids: ['k1', 'k2'], id: 'tone1Face' }).doc;
+    expect(apply(doc, { op: 'group', ids: ['k2', 'k1'] }).ops).toEqual([]);
+    expect(apply(doc, { op: 'group', ids: ['k1', 'k2'], id: 'tone1Face' }).ops).toEqual([]);
+    expect(apply(doc, { op: 'group', ids: ['k1', 'k2'], id: 'pair' }).doc.ui.groups).toEqual({
+      group1: ['a', 'b'],
+      pair: ['k1', 'k2'],
+    });
+  });
 });
 
 describe('the plugin screen: look, widget styles, size, assets, underlay', () => {
