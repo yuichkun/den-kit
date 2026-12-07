@@ -717,7 +717,7 @@ export class AudioEngine {
     if (this.healthTimes.length >= 3) {
       this.healthMuted = true;
       this.events.health?.(
-        'Sound is muted: the patch keeps producing runaway or invalid audio (often a feedback loop). Change the patch or undo (⌘Z) and it comes back.',
+        'Sound is muted: the patch keeps producing runaway or invalid audio (often a feedback loop). Change the patch or undo the last change and it comes back.',
         true,
       );
       return;

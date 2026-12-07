@@ -30,7 +30,7 @@ import {
 } from '../../work/ui.ts';
 import type { Intent } from '../../work/ops.ts';
 import { partNames, partPath } from '../../work/files.ts';
-import { useSession } from '../context.ts';
+import { useKeys, useSession } from '../context.ts';
 import AssetPanel from './AssetPanel.vue';
 import ColorField from './ColorField.vue';
 import FillList from './FillList.vue';
@@ -48,6 +48,7 @@ const emit = defineEmits<{
   (e: 'open-project', path?: string): void;
 }>();
 const session = useSession();
+const keyName = useKeys();
 const doc = computed(() => session.doc.value);
 const look = computed(() => doc.value.ui.look);
 const assets = computed(() => assetsOf(doc.value.files));
@@ -681,32 +682,79 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
       <h3>{{ selected.length }} selected</h3>
       <div class="sub">Align</div>
       <div class="grid3">
-        <button type="button" title="Left (⌥A)" @click="emit('action', 'align-left')">⇤ Left</button
-        ><button type="button" title="Centre (⌥H)" @click="emit('action', 'align-hcenter')">
+        <button
+          type="button"
+          :title="`Left (${keyName('alt+A')})`"
+          @click="emit('action', 'align-left')"
+        >
+          ⇤ Left</button
+        ><button
+          type="button"
+          :title="`Centre (${keyName('alt+H')})`"
+          @click="emit('action', 'align-hcenter')"
+        >
           ↔ Centre</button
-        ><button type="button" title="Right (⌥D)" @click="emit('action', 'align-right')">
+        ><button
+          type="button"
+          :title="`Right (${keyName('alt+D')})`"
+          @click="emit('action', 'align-right')"
+        >
           Right ⇥
         </button>
-        <button type="button" title="Top (⌥W)" @click="emit('action', 'align-top')">⤒ Top</button
-        ><button type="button" title="Middle (⌥V)" @click="emit('action', 'align-vcenter')">
+        <button
+          type="button"
+          :title="`Top (${keyName('alt+W')})`"
+          @click="emit('action', 'align-top')"
+        >
+          ⤒ Top</button
+        ><button
+          type="button"
+          :title="`Middle (${keyName('alt+V')})`"
+          @click="emit('action', 'align-vcenter')"
+        >
           ↕ Middle</button
-        ><button type="button" title="Bottom (⌥S)" @click="emit('action', 'align-bottom')">
+        ><button
+          type="button"
+          :title="`Bottom (${keyName('alt+S')})`"
+          @click="emit('action', 'align-bottom')"
+        >
           Bottom ⤓
         </button>
       </div>
       <div class="sub">Spread evenly</div>
       <div class="row">
-        <button type="button" title="⌃⌥H" @click="emit('action', 'distribute-h')">Across</button
-        ><button type="button" title="⌃⌥V" @click="emit('action', 'distribute-v')">Down</button>
+        <button
+          type="button"
+          :title="keyName('ctrl+alt+H')"
+          @click="emit('action', 'distribute-h')"
+        >
+          Across</button
+        ><button
+          type="button"
+          :title="keyName('ctrl+alt+V')"
+          @click="emit('action', 'distribute-v')"
+        >
+          Down
+        </button>
       </div>
       <div class="row">
-        <button type="button" title="⌘G" :disabled="grouped" @click="emit('action', 'group')">
+        <button
+          type="button"
+          :title="keyName('mod+G')"
+          :disabled="grouped"
+          @click="emit('action', 'group')"
+        >
           Group</button
-        ><button type="button" title="⇧⌘G" @click="emit('action', 'ungroup')">Ungroup</button>
+        ><button type="button" :title="keyName('mod+shift+G')" @click="emit('action', 'ungroup')">
+          Ungroup
+        </button>
       </div>
       <div class="row">
-        <button type="button" title="⌥⌘]" @click="emit('action', 'front')">To front</button
-        ><button type="button" title="⌥⌘[" @click="emit('action', 'back')">To back</button>
+        <button type="button" :title="keyName('mod+alt+]')" @click="emit('action', 'front')">
+          To front</button
+        ><button type="button" :title="keyName('mod+alt+[')" @click="emit('action', 'back')">
+          To back
+        </button>
       </div>
     </div>
 
