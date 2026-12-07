@@ -4,10 +4,16 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
-import { documentHash } from '../../../src/work/persistence.ts';
+import { documentHash, serializeDocument } from '../../../src/work/persistence.ts';
 import { WORK_LIMITS, sha256 } from '../../../src/work/files.ts';
 import { starter } from '../../../src/work/starters.ts';
-import { readWorkFile, workFileName, writeWorkFile } from '../../../src/work/work-file.ts';
+import {
+  WORK_FILE_FORMAT,
+  WORK_FILE_VERSION,
+  readWorkFile,
+  workFileName,
+  writeWorkFile,
+} from '../../../src/work/work-file.ts';
 import { readZip, writeZip } from '../../../src/work/zip.ts';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2]);
@@ -53,6 +59,19 @@ async function work() {
   ).doc;
   const contents = new Map([[hash, PNG]]);
   return { doc, hash, contents };
+}
+
+/** A work file of the bass starter whose playable build holds these files. */
+function withBuild(build: Record<string, Uint8Array>) {
+  const record = {
+    format: WORK_FILE_FORMAT,
+    version: WORK_FILE_VERSION,
+    document: JSON.parse(serializeDocument(starter('bass', catalog))),
+  };
+  return writeZip([
+    { path: 'work.json', data: new TextEncoder().encode(JSON.stringify(record)) },
+    ...Object.entries(build).map(([path, data]) => ({ path: `build/${path}`, data })),
+  ]);
 }
 
 describe('the work file', () => {
@@ -175,5 +194,26 @@ describe('the work file', () => {
     expect(
       await readWorkFile(writeZip([{ path: 'other.json', data: new Uint8Array() }]), catalog),
     ).toEqual({ ok: false, error: expect.stringMatching(/no work\.json/) });
+  });
+
+  it("keeps a build's code parts only within a work's limits; over them, the work opens without them and says so", async () => {
+    const page = { 'index.html': new TextEncoder().encode('<!doctype html>') };
+    const parts = (count: number) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, i) => [`parts/p${i}.js`, new Uint8Array([i % 256])]),
+      );
+    const fits = await readWorkFile(withBuild({ ...page, ...parts(WORK_LIMITS.files) }), catalog);
+    if (!fits.ok) throw new Error(fits.error);
+    expect(Object.keys(fits.build)).toHaveLength(1 + WORK_LIMITS.files);
+    expect(fits.report).toEqual([]);
+    const over = await readWorkFile(
+      withBuild({ ...page, ...parts(WORK_LIMITS.files + 1) }),
+      catalog,
+    );
+    if (!over.ok) throw new Error(over.error);
+    expect(over.build).toEqual(page);
+    expect(over.report).toEqual([
+      expect.objectContaining({ severity: 'warning', code: 'dropped-parts' }),
+    ]);
   });
 });

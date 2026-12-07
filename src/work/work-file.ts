@@ -2,14 +2,15 @@
 // is a ZIP (zip.ts) with `work.json` (the record: the document with its file
 // tree), `contents/<hash>` (the contents of the files that are not text) and,
 // when the work was built, `build/` (the playable build). Reading never trusts
-// the file: sizes are checked before anything is read, every content must hash
+// the file: sizes are checked before anything is read, the build's code parts
+// (den-kit keeps them) must fit in a work's limits, every content must hash
 // to its name, and what den-kit reads itself must be what it says; what is
 // broken is dropped and reported, so the work opens without it.
 import type { Catalog } from './catalog.ts';
 import { HASH, WORK_LIMITS, isContent, sha256, sniff, typeOfPath } from './files.ts';
 import type { Issue } from './issues.ts';
 import { parseDocument, serializeDocument } from './persistence.ts';
-import { PLAYABLE_MANIFEST } from './playable.ts';
+import { PARTS_FOLDER, PLAYABLE_MANIFEST } from './playable.ts';
 import type { PatchDocument } from './schema.ts';
 import { ZipError, readZip, writeZip, type ZipEntry } from './zip.ts';
 
@@ -79,6 +80,18 @@ export type ReadResult =
     }
   | { ok: false; error: string };
 
+/** Whether the build's code parts fit in a work's limits, as many files and as large, each and together. */
+function partsFit(build: PlayableBuild): boolean {
+  const sizes = Object.entries(build)
+    .filter(([path]) => path.startsWith(PARTS_FOLDER))
+    .map(([, data]) => data.length);
+  return (
+    sizes.length <= WORK_LIMITS.files &&
+    sizes.every(size => size <= WORK_LIMITS.fileBytes) &&
+    sizes.reduce((sum, size) => sum + size, 0) <= WORK_LIMITS.workBytes
+  );
+}
+
 /** Read a work file. A file that is not a work file, or is damaged as a whole, is refused with a reason. */
 export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise<ReadResult> {
   let entries: ZipEntry[];
@@ -131,6 +144,15 @@ export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise
       }
       stored.set(hash, entry.data);
     } else if (entry.path.startsWith(BUILD)) build[entry.path.slice(BUILD.length)] = entry.data;
+  }
+  if (!partsFit(build)) {
+    for (const path of Object.keys(build)) if (path.startsWith(PARTS_FOLDER)) delete build[path];
+    report.push({
+      severity: 'warning',
+      code: 'dropped-parts',
+      message:
+        'The code parts as the work file has them built are more than a work may hold; they are left out, and show once the workspace builds them.',
+    });
   }
   const contents = new Map<string, Uint8Array>();
   const files = { ...doc.files };
