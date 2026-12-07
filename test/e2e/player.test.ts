@@ -621,10 +621,19 @@ describe('the player page', () => {
     await all.waitForTimeout(100);
     assert.equal(await all.locator('[data-testid=player-message]').count(), 0);
     await all.close();
-    // A server that never answers for an asset does not hold the rest back.
+    // A server that never answers for an asset holds back neither the rest nor the naming of one it did not send.
     const stalled = await h.browser.newPage();
-    await stalled.goto(`${await serve(whole, ISOLATED, ['assets/logo.svg'])}/index.html`);
+    await stalled.goto(
+      `${await serve(new Map([...whole].filter(([p]) => p !== 'assets/tone.wav')), ISOLATED, [
+        'assets/logo.svg',
+      ])}/index.html`,
+    );
     await ready(stalled);
+    await stalled.waitForSelector('[data-testid=player-message]');
+    assert.equal(
+      await stalled.textContent('[data-testid=player-message]'),
+      'The server did not send assets/tone.wav, so the work plays without it. Put the whole build folder on the server, then reload this page.',
+    );
     await stalled.click('[data-testid=player-start]');
     await waitPlaying(stalled);
     await stalled.close();

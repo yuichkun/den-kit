@@ -97,21 +97,24 @@ async function buildFile(path: string): Promise<Response> {
   return r;
 }
 
-/** Ask the server for each of the work's assets, as its sound and screen will. */
-async function checkAssets(work: PatchDocument) {
+/** Ask the server for each of the work's assets, as its sound and screen will; each one it does not send is named at once. */
+function checkAssets(work: PatchDocument) {
   const paths = Object.keys(assetsOf(work.files));
-  const sent = await Promise.all(
-    paths.map(path =>
-      fetch(path).then(
+  const failed = new Set<string>();
+  for (const path of paths)
+    void fetch(path)
+      .then(
         r => {
           void r.body?.cancel();
           return r.ok;
         },
         () => false,
-      ),
-    ),
-  );
-  missing.value = paths.filter((_, i) => !sent[i]);
+      )
+      .then(sent => {
+        if (sent) return;
+        failed.add(path);
+        missing.value = paths.filter(p => failed.has(p));
+      });
 }
 
 onMounted(async () => {
@@ -121,7 +124,7 @@ onMounted(async () => {
     const read = parseDocument(manifest.document, catalog);
     if (!read.ok) throw new Error(read.error);
     // Alongside, never in the way: a server slow to answer for an asset does not hold the rest back.
-    void checkAssets(read.doc);
+    checkAssets(read.doc);
     const [moduleSource, wasm] = await Promise.all([
       buildFile(PROCESSOR_MODULE).then(r => r.text()),
       buildFile(PROCESSOR_WASM).then(r => r.arrayBuffer()),
