@@ -118,6 +118,7 @@ async function send(value: string) {
   const sketched = sketchParts.value.length > 0;
   if (!request && !sketched) return;
   emit('request');
+  pinned = true; // a request sent ends the reading: its line shows
   let attached = attachments.value.length ? attachments.value.map(a => ({ ...a })) : undefined;
   leftOut.value = []; // left out of that request only
   const taken = sketched ? await sketchNow() : null;
@@ -152,7 +153,7 @@ async function sketchNow() {
   }
 }
 
-// Keep the newest line in view while it changes (unless the user scrolled up to read).
+// Keep the newest line in view while it changes (unless the person scrolled up to read, until they send a request).
 let pinned = true;
 function onScroll() {
   const el = list.value;
