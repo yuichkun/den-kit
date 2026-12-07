@@ -759,6 +759,7 @@ kbd {
 .ask {
   color: var(--text-primary);
   font-size: 16px;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .answer {
