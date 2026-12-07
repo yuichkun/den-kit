@@ -1,83 +1,217 @@
-// The Storage of the development host's page: records in localStorage, the contents
-// of work files in IndexedDB. A content the database refuses is not reported as kept.
-import { describe, expect, it } from 'vite-plus/test';
+// The Storage of the development host's page: records and the contents of work files in
+// IndexedDB, records an earlier den-kit kept in localStorage moved there when they are read,
+// and records in localStorage where IndexedDB cannot be opened. What the database refuses is
+// not reported as kept. What is saved as the page goes away is kept even while a write before
+// it is still on its way.
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { browserStorage } from '../../../desktop/page/storage.ts';
+import { hostRecords } from '../../../src/editor/records.ts';
 
-/** A localStorage of its own. */
-function records(): globalThis.Storage {
+/** A localStorage of its own that holds at most `quota` characters, as a browser's holds about 5 MB. */
+function records(quota = Infinity): globalThis.Storage {
   const data = new Map<string, string>();
+  const size = () => [...data].reduce((n, [k, v]) => n + k.length + v.length, 0);
   return {
     get length() {
       return data.size;
     },
     key: i => [...data.keys()][i] ?? null,
     getItem: key => data.get(key) ?? null,
-    setItem: (key, value) => void data.set(key, value),
+    setItem(key, value) {
+      if (size() - (data.get(key)?.length ?? 0) + key.length + value.length > quota)
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      data.set(key, value);
+    },
     removeItem: key => void data.delete(key),
     clear: () => data.clear(),
   };
 }
 
-/** An IndexedDB with one object store whose writes fail while `full()` says so. */
-function database(full: () => boolean) {
-  const data = new Map<string, unknown>();
-  type Handlers = Record<string, ((...args: unknown[]) => void) | null | unknown>;
+type Callback = (() => void) | null;
+
+/** A key range as IndexedDB's IDBKeyRange.bound makes one: Node has no IndexedDB. */
+const KeyRange = {
+  bound: (lower: string, upper: string, lowerOpen = false, upperOpen = false) => ({
+    includes: (key: string) =>
+      (lowerOpen ? key > lower : key >= lower) && (upperOpen ? key < upper : key <= upper),
+  }),
+};
+type KeyRange = ReturnType<typeof KeyRange.bound>;
+(globalThis as { IDBKeyRange?: unknown }).IDBKeyRange ??= KeyRange;
+/** Whether `key` is `query`: a key, a range, or nothing (every key). */
+const matches = (key: string, query?: string | KeyRange) =>
+  query === undefined || (typeof query === 'string' ? key === query : query.includes(key));
+interface Request {
+  result?: unknown;
+  error?: unknown;
+  onsuccess: Callback;
+  onerror: Callback;
+}
+
+/**
+ * An IndexedDB of named databases with one object store each. In each database, transactions run
+ * one at a time in the order they were made, as readwrite transactions on one store do; a
+ * transaction ends once its requests, and those its callbacks made, are done. Writes fail while
+ * `full()` says so. `hold(name)` keeps the next transaction of a database from ending until it is
+ * let go of, as a large write takes its time.
+ */
+function database(full: () => boolean = () => false) {
+  const stores = new Map<string, Map<string, unknown>>();
+  const queues = new Map<string, { queue: (() => void)[]; running: boolean }>();
+  const held = new Map<string, Promise<void>>();
   const later = (fn: () => void) => setTimeout(fn, 0);
-  const db = {
-    transaction() {
-      const tx: Handlers = { error: null };
-      const end = (ok: boolean) =>
-        later(() => {
-          if (ok) (tx.oncomplete as (() => void) | undefined)?.();
-          else {
-            // As Chromium raises it: a QuotaExceededError with no message.
-            tx.error = new DOMException('', 'QuotaExceededError');
-            (tx.onerror as (() => void) | undefined)?.();
-            (tx.onabort as (() => void) | undefined)?.();
-          }
-        });
-      tx.objectStore = () => ({
-        get(key: string) {
-          const r: Handlers = {};
-          later(() => {
-            r.result = data.get(key);
-            (r.onsuccess as (() => void) | undefined)?.();
-            end(true);
-          });
+  /** Commits by database. */
+  const stats = { commits: {} as Record<string, number> };
+  const open = (name: string) => {
+    const known = stores.has(name);
+    if (!known) stores.set(name, new Map());
+    const data = stores.get(name)!;
+    if (!queues.has(name)) queues.set(name, { queue: [], running: false });
+    const lane = queues.get(name)!;
+    const next = () => {
+      const start = lane.queue.shift();
+      lane.running = !!start;
+      start?.();
+    };
+    const db = {
+      onversionchange: null as Callback,
+      close() {},
+      transaction() {
+        const tx = {
+          error: null as unknown,
+          oncomplete: null as Callback,
+          onerror: null as Callback,
+          onabort: null as Callback,
+          commit: () => void (stats.commits[name] = (stats.commits[name] ?? 0) + 1),
+          objectStore: () => store,
+        };
+        const pending: (() => boolean)[] = [];
+        let failed = false;
+        const request = (run: (r: Request) => boolean): Request => {
+          const r: Request = { onsuccess: null, onerror: null };
+          pending.push(() => run(r));
           return r;
-        },
-        put(value: unknown, key: string) {
-          const r: Handlers = {};
-          const ok = !full();
-          later(() => {
-            if (ok) {
+        };
+        const store = {
+          get: (key: string) =>
+            request(r => {
+              r.result = data.get(key);
+              r.onsuccess?.();
+              return true;
+            }),
+          getAll: (query?: KeyRange) =>
+            request(r => {
+              r.result = [...data].filter(([key]) => matches(key, query)).map(([, value]) => value);
+              r.onsuccess?.();
+              return true;
+            }),
+          getAllKeys: (query?: KeyRange) =>
+            request(r => {
+              r.result = [...data.keys()].filter(key => matches(key, query));
+              r.onsuccess?.();
+              return true;
+            }),
+          put: (value: unknown, key: string) =>
+            request(r => {
+              if (full()) {
+                // As Chromium raises it: a QuotaExceededError with no message.
+                r.error = new DOMException('', 'QuotaExceededError');
+                r.onerror?.();
+                return false;
+              }
               data.set(key, value);
-              (r.onsuccess as (() => void) | undefined)?.();
-            } else {
-              r.error = new DOMException('', 'QuotaExceededError');
-              (r.onerror as (() => void) | undefined)?.();
+              r.onsuccess?.();
+              return true;
+            }),
+          delete: (query: string | KeyRange) =>
+            request(r => {
+              for (const key of data.keys()) if (matches(key, query)) data.delete(key);
+              r.onsuccess?.();
+              return true;
+            }),
+        };
+        const hold = held.get(name);
+        held.delete(name);
+        const step = () =>
+          later(async () => {
+            if (hold) await hold;
+            const run = pending.shift();
+            if (run && !failed) {
+              if (!run()) failed = true;
+              step();
+              return;
             }
-            end(ok);
+            if (failed) {
+              tx.error = new DOMException('', 'QuotaExceededError');
+              tx.onerror?.();
+              tx.onabort?.();
+            } else tx.oncomplete?.();
+            next();
           });
-          return r;
-        },
-      });
-      return tx;
-    },
+        lane.queue.push(step);
+        if (!lane.running) {
+          lane.running = true;
+          later(next);
+        }
+        return tx;
+      },
+    };
+    const r = {
+      result: db,
+      onupgradeneeded: null as Callback,
+      onsuccess: null as Callback,
+      onerror: null as Callback,
+      onblocked: null as Callback,
+    };
+    later(() => {
+      if (!known) r.onupgradeneeded?.();
+      r.onsuccess?.();
+    });
+    return r;
   };
-  return {
-    open() {
-      const r: Handlers = { result: db };
-      later(() => (r.onsuccess as (() => void) | undefined)?.());
+  const factory = {
+    open: (name: string) => {
+      const r = open(name);
+      (r.result as { createObjectStore?: () => void }).createObjectStore = () => undefined;
       return r;
     },
   } as unknown as IDBFactory;
+  const hold = (name: string) => {
+    let letGo = () => {};
+    held.set(name, new Promise<void>(resolve => (letGo = resolve)));
+    return letGo;
+  };
+  /** What a database holds now, outside any transaction. */
+  const peek = (name: string, key: string) => stores.get(name)?.get(key);
+  type Left = { value: unknown; at: number; by: string };
+  /** The records written as pages went away for `key`, outside any transaction. */
+  const lefts = (key: string) =>
+    [...(stores.get(LEAVING_DB) ?? [])]
+      .filter(([entry]) => entry.startsWith(`${key}\u0000`))
+      .map(([, found]) => found as Left);
+  /** The value of the newest of them: by when it was asked for, then by page. */
+  const left = (key: string) =>
+    lefts(key).reduce<Left | undefined>(
+      (n, l) => (!n || n.at < l.at || (n.at === l.at && n.by < l.by) ? l : n),
+      undefined,
+    )?.value;
+  return { factory, stats, hold, peek, left, lefts };
 }
+
+const WORK = 'den-kit:editor:work';
+const PARTS = 'den-kit:editor:my-parts';
+const RECORDS_DB = 'den-kit-records';
+const LEAVING_DB = 'den-kit-records-leaving';
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+const pageshow = () => Object.assign(new Event('pageshow'), { persisted: true });
+const local = () => records();
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("the development host's storage", () => {
   it('a content the database refuses is not reported as kept; once it is kept, another page reads it', async () => {
     let full = true;
-    const factory = database(() => full);
+    const { factory } = database(() => full);
     const storage = browserStorage(records(), factory);
     const bytes = new Uint8Array([1, 2, 3]);
     // Said in words a person can act on, though the browser's error has none.
@@ -88,5 +222,286 @@ describe("the development host's storage", () => {
     full = false;
     await storage.writeContent('sha256-a', bytes);
     expect(await browserStorage(records(), factory).readContent('sha256-a')).toEqual(bytes);
+  });
+
+  it('keeps records in IndexedDB: one larger than localStorage holds is kept, and another page reads it', async () => {
+    const { factory, stats } = database();
+    const local = records(1000);
+    const storage = browserStorage(local, factory);
+    const work = JSON.stringify({ text: 'x'.repeat(10_000) });
+    await storage.write('den-kit:editor:work', work);
+    // Committed at once: a record saved as the page goes away is kept.
+    expect(stats.commits[RECORDS_DB]).toBe(1);
+    expect(local.length).toBe(0);
+    const other = browserStorage(records(1000), factory);
+    expect(await other.keys('den-kit:editor:')).toEqual(['den-kit:editor:work']);
+    expect(await other.read('den-kit:editor:work')).toBe(work);
+    await other.remove('den-kit:editor:work');
+    expect(await storage.read('den-kit:editor:work')).toBeNull();
+  });
+
+  it('a record write the database refuses is not reported as kept', async () => {
+    let full = true;
+    const { factory } = database(() => full);
+    const storage = browserStorage(records(), factory);
+    await expect(storage.write('den-kit:editor:work', 'a')).rejects.toMatchObject({
+      name: 'QuotaExceededError',
+    });
+    expect(await storage.read('den-kit:editor:work')).toBeNull();
+    full = false;
+    await storage.write('den-kit:editor:work', 'a');
+    expect(await storage.read('den-kit:editor:work')).toBe('a');
+  });
+
+  it('moves a record an earlier den-kit kept in localStorage when it is read; a write made meanwhile wins', async () => {
+    const { factory } = database();
+    const local = records();
+    local.setItem('den-kit:editor:work', 'from localStorage');
+    local.setItem('den-kit:editor:my-parts', 'parts');
+    local.setItem('den-kit:theme', 'tile-light');
+    const storage = browserStorage(local, factory);
+    expect((await storage.keys('den-kit:editor:')).sort()).toEqual([
+      'den-kit:editor:my-parts',
+      'den-kit:editor:work',
+    ]);
+    expect(await storage.read('den-kit:editor:work')).toBe('from localStorage');
+    // Moved: the database keeps it, localStorage no longer does; what den-kit does not read stays.
+    expect(local.getItem('den-kit:editor:work')).toBeNull();
+    expect(local.getItem('den-kit:theme')).toBe('tile-light');
+    expect(await browserStorage(records(), factory).read('den-kit:editor:work')).toBe(
+      'from localStorage',
+    );
+    // A read that moves a record, and a write of it made before the read is done: the write stays.
+    const read = storage.read('den-kit:editor:my-parts');
+    const write = storage.write('den-kit:editor:my-parts', 'newer parts');
+    expect(await read).toBe('parts');
+    await write;
+    expect(await storage.read('den-kit:editor:my-parts')).toBe('newer parts');
+    expect(local.getItem('den-kit:editor:my-parts')).toBeNull();
+  });
+
+  it('keeps records in localStorage where IndexedDB cannot be opened', async () => {
+    const local = records();
+    const storage = browserStorage(local, null);
+    await storage.write('den-kit:editor:work', 'a');
+    expect(local.getItem('den-kit:editor:work')).toBe('a');
+    expect(await storage.keys('den-kit:editor:')).toEqual(['den-kit:editor:work']);
+    expect(await storage.read('den-kit:editor:work')).toBe('a');
+    await storage.remove('den-kit:editor:work');
+    expect(local.length).toBe(0);
+  });
+
+  it('keeps what is saved as the page goes away, though the write before it is still on its way', async () => {
+    const { factory, hold, peek, left } = database();
+    const page = new EventTarget();
+    const records = await hostRecords(browserStorage(local(), factory, page), 'den-kit:');
+    records.setItem(WORK, 'first');
+    await records.flush();
+    // A large record on its way when the page goes away; the page saves the work as it goes.
+    const letGo = hold(RECORDS_DB);
+    records.setItem(WORK, 'large');
+    await settle();
+    page.dispatchEvent(new Event('pagehide'));
+    records.setItem(WORK, 'last');
+    // Nothing waits for the large write: what is saved last is in the browser's hands at once,
+    // and kept where no write is on its way.
+    await records.flush();
+    await settle();
+    expect(left(WORK)).toBe('last');
+    expect(peek(RECORDS_DB, WORK)).toBe('first');
+    // The large write ends after the page went away: the next page reads what was saved last.
+    letGo();
+    await settle();
+    expect(peek(RECORDS_DB, WORK)).toBe('large');
+    expect(await browserStorage(local(), factory).read(WORK)).toBe('last');
+    expect(await browserStorage(local(), factory).keys('den-kit:')).toEqual([WORK]);
+  });
+
+  it('a record written after the page goes away and comes back takes the place of one written as it went', async () => {
+    const { factory } = database();
+    const page = new EventTarget();
+    const storage = browserStorage(local(), factory, page);
+    await storage.write(WORK, 'before');
+    page.dispatchEvent(new Event('pagehide'));
+    await storage.write(WORK, 'as it went');
+    await settle();
+    expect(await browserStorage(local(), factory).read(WORK)).toBe('as it went');
+    // Back from the back/forward cache.
+    page.dispatchEvent(pageshow());
+    await storage.write(WORK, 'after');
+    expect(await browserStorage(local(), factory).read(WORK)).toBe('after');
+    await storage.remove(WORK);
+    expect(await browserStorage(local(), factory).read(WORK)).toBeNull();
+    expect(await browserStorage(local(), factory).keys('den-kit:')).toEqual([]);
+  });
+
+  it('a write or removal on its way as the page goes away is not undone by a record written as a page went away before', async () => {
+    const { factory, hold, left } = database();
+    /** A page that went away after saving `value`: it is kept in the database for that. */
+    const wentAway = async (value: string) => {
+      const page = new EventTarget();
+      const storage = browserStorage(local(), factory, page);
+      await storage.keys('den-kit:');
+      page.dispatchEvent(new Event('pagehide'));
+      await storage.write(WORK, value);
+      await settle();
+    };
+    /** The next page changes the record; it goes away while the records still have the change on its way. */
+    const goesAway = async (
+      change: (storage: ReturnType<typeof browserStorage>) => Promise<void>,
+    ) => {
+      const page = new EventTarget();
+      const storage = browserStorage(local(), factory, page);
+      await storage.keys('den-kit:');
+      const letGo = hold(RECORDS_DB);
+      const changed = change(storage);
+      await settle();
+      page.dispatchEvent(new Event('pagehide'));
+      await changed;
+      await settle();
+      return letGo;
+    };
+    await wentAway('older');
+    let letGo = await goesAway(storage => storage.write(WORK, 'newer'));
+    expect(left(WORK)).toBe('newer');
+    letGo();
+    await settle();
+    expect(await browserStorage(local(), factory).read(WORK)).toBe('newer');
+    await wentAway('older');
+    letGo = await goesAway(storage => storage.remove(WORK));
+    expect(left(WORK)).toBeUndefined();
+    letGo();
+    await settle();
+    expect(await browserStorage(local(), factory).read(WORK)).toBeNull();
+  });
+
+  it('a write let go as the page goes away does not bring back a removal asked for after it', async () => {
+    const { factory, hold, left } = database();
+    const page = new EventTarget();
+    const storage = browserStorage(local(), factory, page);
+    await storage.write(WORK, 'before');
+    const letGo = hold(RECORDS_DB);
+    const written = storage.write(WORK, 'written');
+    const removed = storage.remove(WORK);
+    await settle();
+    page.dispatchEvent(new Event('pagehide'));
+    await Promise.all([written, removed]);
+    await settle();
+    expect(left(WORK)).toBeUndefined();
+    letGo();
+    await settle();
+    expect(await browserStorage(local(), factory).read(WORK)).toBeNull();
+  });
+
+  it('what a window saves as it goes away stays when an older write of another window ends', async () => {
+    const { factory, hold, left } = database();
+    const a = browserStorage(local(), factory, new EventTarget());
+    const page = new EventTarget();
+    const b = await hostRecords(browserStorage(local(), factory, page), 'den-kit:');
+    // Window A saves My parts; the write takes its time.
+    const letGo = hold(RECORDS_DB);
+    const older = a.write(PARTS, 'older');
+    await settle();
+    // Window B saves its work and then newer My parts, and goes away while they wait behind A's write.
+    b.setItem(WORK, 'work');
+    b.setItem(PARTS, 'newer');
+    await settle();
+    page.dispatchEvent(new Event('pagehide'));
+    await b.flush();
+    await settle();
+    expect(left(PARTS)).toBe('newer');
+    letGo();
+    await older;
+    await settle();
+    expect(left(PARTS)).toBe('newer');
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('newer');
+    expect(await browserStorage(local(), factory).read(WORK)).toBe('work');
+  });
+
+  it('a write another window let go as it went away does not hide a newer one', async () => {
+    const { factory, hold, left } = database();
+    const page = new EventTarget();
+    const b = browserStorage(local(), factory, page);
+    const a = browserStorage(local(), factory, new EventTarget());
+    await Promise.all([a.keys('den-kit:'), b.keys('den-kit:')]);
+    // B's write is on its way; A asks for a newer one after it; B goes away.
+    const letGo = hold(RECORDS_DB);
+    const older = b.write(PARTS, 'older');
+    await settle();
+    const newer = a.write(PARTS, 'newer');
+    await settle();
+    page.dispatchEvent(new Event('pagehide'));
+    await older;
+    await settle();
+    expect(left(PARTS)).toBe('older');
+    // Both end in the order they were asked for: A's newer write takes the place of B's.
+    letGo();
+    await newer;
+    await settle();
+    expect(left(PARTS)).toBeUndefined();
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('newer');
+  });
+
+  it('a write one window let go as it went away does not take the place of a newer one another window saved as it went', async () => {
+    const { factory, hold, left } = database();
+    const pageA = new EventTarget();
+    const pageB = new EventTarget();
+    const a = browserStorage(local(), factory, pageA);
+    const b = browserStorage(local(), factory, pageB);
+    await Promise.all([a.keys('den-kit:'), b.keys('den-kit:')]);
+    // A's My parts are on their way when B saves newer ones as it goes away.
+    const letGo = hold(RECORDS_DB);
+    const older = a.write(PARTS, 'older');
+    await settle();
+    pageB.dispatchEvent(new Event('pagehide'));
+    await b.write(PARTS, 'newer');
+    await settle();
+    // A goes away too: its write, let go, is kept beside B's, not in its place.
+    pageA.dispatchEvent(new Event('pagehide'));
+    await older;
+    await settle();
+    expect(left(PARTS)).toBe('newer');
+    // A's write ends after both went away: the next page reads B's My parts.
+    letGo();
+    await settle();
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('newer');
+    expect(await browserStorage(local(), factory).keys('den-kit:')).toEqual([PARTS]);
+  });
+
+  it('writes asked for at the same time in two windows keep entries of their own, in one order everywhere', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    const random = vi.spyOn(Math, 'random');
+    const { factory, hold, left, lefts } = database();
+    /** A window whose page sorts by `place` among pages that ask at the same time. */
+    const windowAt = async (place: number) => {
+      const page = new EventTarget();
+      random.mockReturnValueOnce(place);
+      const storage = browserStorage(local(), factory, page);
+      await storage.keys('den-kit:');
+      return { page, storage };
+    };
+    // The sequence of two windows going away, at one clock reading: neither entry takes the other's place.
+    const a = await windowAt(0.1);
+    const b = await windowAt(0.2);
+    const letGo = hold(RECORDS_DB);
+    const older = a.storage.write(PARTS, 'older');
+    await settle();
+    b.page.dispatchEvent(new Event('pagehide'));
+    await b.storage.write(PARTS, 'newer');
+    a.page.dispatchEvent(new Event('pagehide'));
+    await older;
+    await settle();
+    expect(lefts(PARTS)).toHaveLength(2);
+    expect(left(PARTS)).toBe('newer');
+    letGo();
+    await settle();
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('newer');
+    // A write kept in the records that comes after an entry in that order, at the same clock reading, takes
+    // its place.
+    const c = await windowAt(0.9);
+    await c.storage.write(PARTS, 'latest');
+    await settle();
+    expect(lefts(PARTS)).toHaveLength(0);
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('latest');
   });
 });

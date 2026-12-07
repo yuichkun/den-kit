@@ -831,11 +831,17 @@ export class PodSession {
   }
 
   /** den-kit's own steps (logged too, so the person can see what happened). */
-  private async system(command: string, label: string, timeoutMs = 300_000): Promise<PodRunResult> {
+  private async system(
+    command: string,
+    label: string,
+    timeoutMs = 300_000,
+    env?: Record<string, string>,
+  ): Promise<PodRunResult> {
     const host = this.host!;
     const entry = this.begin('den-kit', label);
     const result = await host.run(command, {
       cwd: this.projectDir,
+      env,
       timeoutMs,
       onOutput: text => this.progress(entry, text),
     });
@@ -1215,14 +1221,15 @@ export class PodSession {
 
   /**
    * An install: the only time the pod reaches the internet. Only npm runs then,
-   * from the npm registry, with packages' install scripts off; the network
-   * closes again whatever happens.
+   * from the npm registry, with packages' install scripts off and no program for
+   * git, whatever the project's npm settings say; the network closes again
+   * whatever happens.
    */
   private async npm(command: string, label: string, timeoutMs: number): Promise<PodRunResult> {
     const host = this.host!;
     host.network(true);
     try {
-      return await this.system(command, label, timeoutMs);
+      return await this.system(command, label, timeoutMs, { npm_config_git: 'false' });
     } finally {
       host.network(false);
     }
