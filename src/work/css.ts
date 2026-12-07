@@ -452,7 +452,7 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
       // A name of the CSS's own keyframes, as an identifier or a string, unless it stands as a keyword.
       let name = !!animation && (n.t === 'ident' || n.t === 'str') && names.has(n.v);
       if (animation === 'loose')
-        name &&= n.t === 'str' || !ANIMATION_KEYWORDS.has(n.v.toLowerCase());
+        name &&= n.t !== 'ident' || !ANIMATION_KEYWORDS.has(n.v.toLowerCase());
       // A var() fallback starts after the variable's name.
       if (fallback && !animation && isPunct(n, ',')) animation = fallback;
       if (animation === 'shorthand') {
