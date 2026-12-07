@@ -20,8 +20,10 @@ export interface Issue {
 
 export const hasErrors = (issues: readonly Issue[]) => issues.some(i => i.severity === 'error');
 
+/** One line for the AI; inside a part, the node is named by its path (`use › inner`). */
 export function formatIssue(issue: Issue): string {
-  const where = [issue.node, issue.port].filter(Boolean).join('.');
+  const node = issue.path && issue.path.length > 1 ? issue.path.join(' › ') : issue.node;
+  const where = [node, issue.port].filter(Boolean).join('.');
   const at = issue.line ? `:${issue.line}${issue.column ? `:${issue.column}` : ''}` : '';
   return `${issue.severity} ${issue.code}${where ? ` @${where}${at}` : ''}: ${issue.message}`;
 }

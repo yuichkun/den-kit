@@ -6,6 +6,7 @@ import type { CanvasElement } from '../../work/ui.ts';
 import { pluginSpec } from '../../screen/build.ts';
 import { CANVAS_TEMPLATE } from '../../screen/inserts.ts';
 import PluginWindow from '../../screen/PluginWindow.vue';
+import { indent } from '../indent.ts';
 import type { PluginSpec } from '../../screen/spec.ts';
 import { useKeys, useSession } from '../context.ts';
 import { controlWriter } from '../play.ts';
@@ -80,10 +81,7 @@ function key(e: KeyboardEvent) {
   if (composing(e)) return;
   if (e.key === 'Tab') {
     e.preventDefault();
-    const t = e.target as HTMLTextAreaElement;
-    const s = t.selectionStart;
-    code.value = code.value.slice(0, s) + '  ' + code.value.slice(t.selectionEnd);
-    requestAnimationFrame(() => t.setSelectionRange(s + 2, s + 2));
+    indent(e.target as HTMLTextAreaElement);
   }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
     e.preventDefault();
@@ -97,6 +95,10 @@ function key(e: KeyboardEvent) {
 }
 // The preview plays: a canvas that handles the mouse moves the real controls (one ⌘Z each press).
 const onChange = controlWriter(session);
+// The draft's error, full size under the preview (in the preview it shrinks with the canvas).
+function onStatus(_element: string, error: string | null, line?: number) {
+  status.value = error ? `${error}${line ? ` (line ${line})` : ''}` : null;
+}
 const analyser = (probe: number) =>
   probe >= 0 ? (session.engine.probeAnalysers[probe] ?? null) : session.engine.outAnalyser;
 // Opened from the keyboard (Enter on the canvas): the code takes the keys at once, and gives them back to the plugin view on close.
@@ -135,6 +137,7 @@ onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=plugin-v
               :analyser="analyser"
               :asset-urls="session.assetUrls.value"
               @change="onChange"
+              @canvas-status="onStatus"
             />
           </div>
           <div v-if="status" class="issue error" data-testid="canvas-status">{{ status }}</div>

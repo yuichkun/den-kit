@@ -54,7 +54,11 @@ export interface AiSession {
   pod: PodSession | null;
   commit(intents: Intent[], options?: CommitOptions): CommitResult;
   onHistory(listener: HistoryListener): () => void;
-  look(options?: { picture?: boolean; doc?: PatchDocument }): Promise<LookResult>;
+  look(options?: {
+    picture?: boolean;
+    maxBytes?: number;
+    doc?: PatchDocument;
+  }): Promise<LookResult>;
   /** What the person is looking at now. */
   seeingNow(): Seeing;
   /** Where a view is on the page (CSS pixels). */

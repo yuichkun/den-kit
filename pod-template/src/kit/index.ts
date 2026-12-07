@@ -97,7 +97,7 @@ export interface Kit<P extends PropSpecs = PropSpecs> {
   /** 'play': the musician plays it. 'edit': it is being laid out (it gets no mouse then). */
   readonly mode: 'play' | 'edit';
   onMode(listener: (mode: 'play' | 'edit') => void): () => void;
-  /** A file of the work, by its path (assets/…), as a URL you can use, or null when there is none. */
+  /** A file of the work, by its path (assets/…, text files included), as a URL you can fetch or load, or null when there is none. */
   asset(path: string): Promise<string | null>;
 }
 

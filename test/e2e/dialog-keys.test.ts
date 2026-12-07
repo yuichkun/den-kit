@@ -1,0 +1,90 @@
+// Settings, a dialog over the views, holds every key while it is open: the
+// editor's shortcuts behind it (P for the pen, Enter into a part or to the AI
+// prompt, ⌘K) do nothing, and Esc only closes it, with the pen in hand and
+// while an AI request runs, which keeps running.
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Page } from 'playwright';
+import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+
+const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
+  page.evaluate(`(${fn.toString()})(window.__kit)`);
+const DIALOG = '[role=dialog][aria-modal=true]';
+
+let h: Harness;
+before(async () => {
+  h = await startHarness({ codex: true });
+});
+after(async () => {
+  await h?.close();
+});
+
+/** Opens Settings as ⌘, does; it takes the focus. */
+async function openSettings(page: Page) {
+  await page.evaluate(() => window.dispatchEvent(new Event('den-kit:open-settings')));
+  await page.waitForSelector(DIALOG);
+  await page.waitForFunction(() => document.activeElement?.matches('[role=dialog]'));
+}
+const editor = (page: Page) =>
+  kit(page, k => ({
+    inking: k.inking.value,
+    path: k.partPath.value.join('/'),
+    inDialog: !!document.activeElement?.closest('[role=dialog]'),
+  }));
+const dialogOpen = (page: Page) => page.evaluate(d => !!document.querySelector(d), DIALOG);
+
+describe('keys while Settings is open', () => {
+  it('the editor behind it takes none of them, and Esc closes it at once', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k => {
+      const r = k.commit([{ op: 'makePart', ids: ['filter1'], name: 'Pair' }]);
+      if (!r.ok) throw r.error;
+      k.select([Object.values<any>(k.doc.value.nodes).find(n => n.type === 'kit.part').id]);
+    });
+    await openSettings(page);
+    for (const key of ['p', 'Enter', 'ControlOrMeta+k']) await page.keyboard.press(key);
+    assert.deepEqual(await editor(page), { inking: null, path: '', inDialog: true });
+    assert.ok(await dialogOpen(page));
+    await page.keyboard.press('Escape');
+    assert.equal(await dialogOpen(page), false);
+    assert.deepEqual((await editor(page)).path, '');
+
+    // With the pen in hand, one Esc closes Settings; the pen stays in hand.
+    await page.keyboard.press('p');
+    assert.equal((await editor(page)).inking, 'pen');
+    await openSettings(page);
+    await page.keyboard.press('Escape');
+    assert.equal(await dialogOpen(page), false);
+    assert.equal((await editor(page)).inking, 'pen');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('Esc closes it while an AI request runs, and the request keeps running', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
+      timeout: 30000,
+    });
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('slow down please');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => (window as any).__kit.llm.busy.value, null, {
+      timeout: 20000,
+    });
+    await openSettings(page);
+    await page.keyboard.press('Escape');
+    assert.equal(await dialogOpen(page), false);
+    await page.waitForTimeout(500);
+    assert.equal(await kit(page, k => k.llm.busy.value), true);
+    assert.notEqual(await kit(page, k => k.requests.history.value.at(-1).status), 'stopped');
+    // Esc outside Settings still stops it.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !(window as any).__kit.llm.busy.value, null, {
+      timeout: 30000,
+    });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+});

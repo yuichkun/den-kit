@@ -127,12 +127,19 @@ const onChange = controlWriter(session);
 
 // ---- checking (the same look-over the AI gets: overlaps, edges, fit, contrast, labels, wiring) ----
 const checks = ref<{ running: boolean; issues: PluginIssue[]; stale: boolean } | null>(null);
+/** The latest check: a look that ends after a newer one started is not shown. */
+let checkRun = 0;
 async function runCheck() {
+  const run = ++checkRun;
+  // An edit that lands while it looks (the person's, or an AI request's) leaves the list stale.
+  const looked = session.doc.value;
   checks.value = { running: true, issues: checks.value?.issues ?? [], stale: false };
   try {
-    const seen = await session.look();
-    if (checks.value) checks.value = { running: false, issues: seen.issues, stale: false };
+    const seen = await session.look({ doc: looked });
+    if (checks.value && run === checkRun)
+      checks.value = { running: false, issues: seen.issues, stale: session.doc.value !== looked };
   } catch (error) {
+    if (run !== checkRun) return;
     session.toast(
       'warn',
       `Could not check the plugin: ${error instanceof Error ? error.message : String(error)}`,
@@ -315,14 +322,9 @@ function textKey(e: KeyboardEvent) {
 function openMenu(at: { x: number; y: number }, clientX?: number, clientY?: number) {
   const stage = stageEl.value?.getBoundingClientRect();
   if (!stage) return;
-  const left = Math.min(
-    stage.width - 370,
-    Math.max(8, (clientX ?? stage.left + stage.width / 2 - 180) - stage.left),
-  );
-  const top = Math.min(
-    stage.height - 300,
-    Math.max(8, (clientY ?? stage.top + stage.height / 3) - stage.top),
-  );
+  // The menu moves itself to fit the stage.
+  const left = (clientX ?? stage.left + stage.width / 2 - 180) - stage.left;
+  const top = (clientY ?? stage.top + stage.height / 3) - stage.top;
   menu.value = { left, top, at };
 }
 function insert(key: string, asset?: string) {
@@ -549,7 +551,8 @@ function onKey(e: KeyboardEvent) {
     setRects(
       e.altKey ? grow(rects, x * s, y * s) : nudge(rects, x * s, y * s, frame.value),
       e.altKey ? 'Resize' : 'Nudge',
-      repeatGesture(e.altKey ? 'grow' : 'nudge'),
+      // Arrows on the same things are one step; on other things they start another.
+      repeatGesture(`${e.altKey ? 'grow' : 'nudge'} ${Object.keys(rects).sort().join(' ')}`),
     );
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && !mod) {
     e.preventDefault();
@@ -853,7 +856,7 @@ const selectionBox = computed(() => {
       <InkToolbar v-if="inking" view="plugin" @underlay="layUnder" />
       <InsertMenu
         v-if="menu"
-        :style="{ left: `${menu.left}px`, top: `${menu.top}px` }"
+        :at="{ x: menu.left, y: menu.top }"
         @pick="insert"
         @close="menu = null"
       />

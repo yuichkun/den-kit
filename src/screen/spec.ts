@@ -64,7 +64,7 @@ export interface PluginSpec {
   vars: Record<string, string>;
   /** Background layers; none: the bg token. */
   background: Fill[];
-  /** The look's CSS (sanitised by the renderer). */
+  /** The look's CSS as the work has it (the renderer writes it out again: src/work/css.ts). */
   css: string;
   /** Everything on the plugin, back to front. */
   items: PluginItem[];
