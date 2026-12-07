@@ -712,8 +712,14 @@ describe('My parts files', () => {
     const gone = { ...from, hash: 'gone' };
     expect(sourceEntry(kept, gone, 'gone')).toEqual({ entry: kept.parts.tone, version: 1 });
     expect(sourceEntry(kept, { ...gone, version: 9 }, 'gone')).toBeUndefined();
+    // So does a record without a hash, of a version that entry has.
+    expect(sourceEntry(kept, { id: from.id, version: 4 }, 'changed')).toEqual({
+      entry: kept.parts.tone,
+      version: 4,
+    });
     const twice: Library = { parts: { ...kept.parts, x2: { ...kept.parts.tone!, id: 'x2' } } };
     expect(sourceEntry(twice, gone, 'gone')).toBeUndefined();
+    expect(sourceEntry(twice, { id: from.id, version: 4 }, 'changed')).toBeUndefined();
     expect(sourceEntry({ parts: { ...twice.parts, ...trimmed.parts } }, gone, 'gone')).toEqual({
       entry: trimmed.parts[a.entry.id],
       version: 1,

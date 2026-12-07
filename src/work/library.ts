@@ -93,8 +93,9 @@ export function entryIdFor(library: Library, name: string): string {
  * none here. An entry with that id (or brought in from a file under that id) is the one only when
  * its contents fit: the version the part records is what the part was then (`from.hash`) or is now
  * (`hash`), or another version is, as a file merged here may bring versions under other numbers
- * (mergeLibrary). A version no longer kept (by the entry with that id, or else by the one entry
- * brought in under it), or a record without a hash, cannot be checked and is taken as fitting.
+ * (mergeLibrary). What cannot be checked is taken as fitting, in the entry with that id or else in
+ * the one entry brought in under it where it fits: a record without a hash, of a version the entry
+ * has, and a version older than every one the entry keeps.
  */
 export function sourceEntry(
   library: Library,
@@ -124,10 +125,11 @@ export function sourceEntry(
       if (renumbered) return { entry, version: renumbered.version };
     }
   }
-  const older = entries.filter(
-    e => !versionOf(e, from.version) && from.version < e.versions[0]!.version,
+  const unchecked = entries.filter(e =>
+    versionOf(e, from.version) ? from.hash === undefined : from.version < e.versions[0]!.version,
   );
-  const entry = own && older[0] === own ? own : older.length === 1 ? older[0] : undefined;
+  const entry =
+    own && unchecked[0] === own ? own : unchecked.length === 1 ? unchecked[0] : undefined;
   return entry && { entry, version: from.version };
 }
 
