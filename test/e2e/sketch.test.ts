@@ -240,6 +240,101 @@ describe('sketching for the AI', () => {
   );
 
   it(
+    'marks drawn on the patch and sent from the plugin are read on the modules as the patch drew them',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
+        timeout: 30000,
+      });
+      await page.waitForSelector('[data-testid=patch-view] .vue-flow__node[data-id=fenv1]');
+      await kit(page, k => k.select([]));
+      // From the lower part of the voice input to the lower part of the filter envelope, which the patch draws large.
+      const v = (await page.locator('.vue-flow__node[data-id=voice1]').boundingBox())!;
+      const e = (await page.locator('.vue-flow__node[data-id=fenv1]').boundingBox())!;
+      await page.keyboard.press('p');
+      await page.click('[data-testid=ink-bar] [data-tool=arrow]');
+      await drag(page, [
+        [v.x + v.width / 2, v.y + v.height * 0.9],
+        [(v.x + e.x + e.width) / 2, (v.y + e.y + e.height) / 2],
+        [e.x + e.width / 2, e.y + e.height * 0.9],
+      ]);
+      await page.keyboard.press('Escape');
+      await page.click('[data-testid=view-plugin]');
+      await page.waitForSelector('[data-testid=plugin-view]');
+      const o = await send(page, 'sketch test: wire it like this', true);
+      assert.match(
+        o.reply,
+        /^pictures 1 \[image\/png \d+\]; 1 marks: ① red arrow from voice1 \(Voice In\) to fenv1 \(ADSR “Filter Env”\)$/,
+      );
+      assert.deepEqual(errors, []);
+      assert.deepEqual(h.codex!.violations(), []);
+      await page.close();
+    },
+  );
+
+  it(
+    'on the patch, the letters of a note and a text zoom with their box, so what fit still fits',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      const pane = (await page.locator('.vue-flow__pane').boundingBox())!;
+      await page.keyboard.press('p');
+      for (const [tool, x, words] of [
+        ['note', 40, 'turn the cutoff down a bit and add reverb'],
+        ['text', 320, 'louder here'],
+      ] as const) {
+        await page.click(`[data-testid=ink-bar] [data-tool=${tool}]`);
+        await page.mouse.click(pane.x + x, pane.y + pane.height - 200);
+        await page.waitForSelector('[data-testid=ink-note-input]');
+        await page.keyboard.type(words);
+        await page.keyboard.press('Enter');
+      }
+      await page.keyboard.press('Escape');
+      // Each box on screen: its width, the size of its letters, and whether its words fit.
+      const boxes = () =>
+        page.locator('[data-ink=patch] .note').evaluateAll(els =>
+          els.map(el => {
+            const r = el.getBoundingClientRect();
+            const scale = r.width / (el as HTMLElement).offsetWidth;
+            return {
+              width: r.width,
+              letters: parseFloat(getComputedStyle(el).fontSize) * scale,
+              fits: el.scrollHeight <= el.clientHeight + 1,
+            };
+          }),
+        );
+      const made = await boxes();
+      assert.deepEqual(
+        made.map(b => [Math.round(b.letters), b.fits]),
+        [
+          [15, true],
+          [15, true],
+        ],
+        'made with 15 px letters that fit',
+      );
+      for (let i = 0; i < 3; i++) {
+        await page.keyboard.press('Control+Minus');
+        await page.waitForTimeout(400);
+      }
+      const zoomed = await boxes();
+      zoomed.forEach((b, i) => {
+        const was = made[i]!;
+        assert.ok(b.width < was.width * 0.8, `the patch zoomed out: ${JSON.stringify(b)}`);
+        assert.ok(
+          Math.abs(b.letters / b.width / (was.letters / was.width) - 1) < 0.02,
+          `letters in step with the box: ${JSON.stringify([was, b])}`,
+        );
+        assert.equal(b.fits, true, 'what fit still fits');
+      });
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it(
     'a stylus draws where it touches nothing and works as usual on a knob; the first time it says so; it can be turned off',
     { timeout: 120000 },
     async () => {
@@ -394,8 +489,67 @@ describe('sketching for the AI', () => {
       assert.deepEqual(await kinds(), []);
       await page.keyboard.press('Control+z');
       assert.deepEqual(await kinds(), ['note:bigger knobs', 'rect:']);
+      // A note put down and left empty is no change: ⌘Y still does the rubbing out again.
+      await page.click('[data-testid=ink-bar] [data-tool=note]');
+      await page.mouse.click(...at(0.8, 0.2));
+      await page.waitForSelector('[data-testid=ink-note-input]');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid=ink-note-input]', { state: 'detached' });
+      assert.deepEqual(await kinds(), ['note:bigger knobs', 'rect:']);
+      await page.keyboard.press('Control+y');
+      assert.deepEqual(await kinds(), []);
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await kinds(), ['note:bigger knobs', 'rect:']);
       // None of it touched the work.
       assert.equal(await kit(page, k => k.doc.value.revision), revision);
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it(
+    'Enter pressed again while the sketch is drawn for the AI sends it once',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
+        timeout: 30000,
+      });
+      await page.click('[data-testid=view-plugin]');
+      const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
+      await panel.waitFor();
+      await page.keyboard.press('p');
+      const b = (await panel.boundingBox())!;
+      await drag(page, [
+        [b.x + 50, b.y + 50],
+        [b.x + 120, b.y + 80],
+        [b.x + 200, b.y + 60],
+      ]);
+      await page.keyboard.press('Escape');
+      const lines = await kit(page, k => k.requests.history.value.length);
+      const steers = h.codex!.sent('turn/steer').length;
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type('make it like this');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(
+        n => {
+          const h = (window as any).__kit.requests.history.value;
+          return h.length > n && !h.some((o: any) => o.live);
+        },
+        lines,
+        { timeout: 60000 },
+      );
+      const sent = await page.evaluate(
+        n =>
+          (window as any).__kit.requests.history.value
+            .slice(n)
+            .map((o: any) => [o.text, o.sketch?.parts.length]),
+        lines,
+      );
+      assert.deepEqual(sent, [['make it like this', 1]]);
+      assert.equal(h.codex!.sent('turn/steer').length, steers);
       assert.deepEqual(errors, []);
       await page.close();
     },

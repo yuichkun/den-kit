@@ -73,6 +73,7 @@ export class DkKnob extends DkElement {
         : `<svg viewBox="-5 -5 50 50" part="dial" class="dial-svg">${this.svg(skin, params)}</svg>`;
     this.root.innerHTML = `<style>${BASE_CSS}
       .wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:2px;overflow:hidden}
+      .wrap>.label,.wrap>.value{max-width:100%}
       .dial{position:relative;flex:1 1 auto;min-height:20px;width:100%;display:flex;align-items:center;justify-content:center;cursor:ns-resize}
       .dial-svg{width:100%;height:100%;overflow:visible}
       .inside{font-family:var(--dk-value-font,var(--dk-font,system-ui));font-variant-numeric:tabular-nums}

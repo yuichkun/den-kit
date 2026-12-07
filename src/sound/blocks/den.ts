@@ -354,7 +354,8 @@ export const denBlocks: NodeDef[] = [
       mapConfig: c => ({
         mode: c.mode,
         waveform: c.waveform,
-        beatsPerCycle: Number(c.beatsPerCycle),
+        // den takes beatsPerCycle only in tempo mode; free mode ignores the setting.
+        beatsPerCycle: c.mode === 'tempo' ? Number(c.beatsPerCycle) : 1,
       }),
       call: {
         args: [{ object: ['rate', 'reset', 'seek', 'position', 'phaseOffset', 'hold'] }],

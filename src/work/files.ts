@@ -174,6 +174,26 @@ export function renamedFile(from: string, to: string, type: string): string | nu
   return `${to}${splitFileName(from, type).ext}`;
 }
 
+/** The characters a file name in the work keeps (checkPath), as a person reads the rule. */
+export const FILE_NAME_RULE = 'ASCII letters, digits, spaces and _ . @ + -';
+
+/**
+ * A name a person or a file gave, as a file in the work can keep it: its extension kept
+ * apart, every other character it cannot keep (FILE_NAME_RULE) made "-", at most 80
+ * characters, starting and ending as a name may (checkPath). The stem is '' when nothing
+ * of the name can be kept, as in a name only in Japanese.
+ */
+export function plainFileName(name: string): { stem: string; ext: string } {
+  const trimmed = name.trim();
+  const ext = extensionOf(trimmed);
+  const stem = (ext ? trimmed.slice(0, -ext.length) : trimmed)
+    .replace(/[^A-Za-z0-9_.@+ -]/g, '-')
+    .slice(-(80 - ext.length))
+    .replace(/^[^A-Za-z0-9_@]+/, '')
+    .replace(/[\s.+-]+$/, '');
+  return { stem, ext };
+}
+
 /** A name's extension with its dot ('' when it has none): up to ten letters and digits after the last dot. */
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf('.');

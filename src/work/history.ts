@@ -53,6 +53,8 @@ export interface Transaction {
   replaced?: boolean;
   /** The transactions this step is made of, when several merged into it (a request's, a drag's). */
   merged?: string[];
+  /** Operations of another step that an undo left in place and that joined this one: not its author's own. */
+  carried?: ResolvedOp[];
 }
 
 /** The transactions a step is made of. */
@@ -250,6 +252,7 @@ export class History {
     host.ops = order.map(i => ops[i]!);
     host.stamps = order.map(i => all[i]!);
     host.merged = [...new Set([...txIds(host), ...from])];
+    host.carried = [...(host.carried ?? []), op];
   }
 
   redo(
@@ -334,6 +337,8 @@ export interface CommitOptions {
    * this commit: it fails and says what changed.
    */
   seen?: ReadAt;
+  /** How the author reads again what it has not seen of what changed after `seen`: the keys `seen` was asked for (default: read the work again). */
+  reread?: (keys: ChangeKey[]) => string;
 }
 export type CommitResult =
   | {
@@ -387,7 +392,9 @@ export function commit(
             .join('; ')} after you read the work. Nothing was applied.`,
           0,
           'conflict',
-          'Read the work again to see the change, then decide what to do.',
+          // How to read again what was judged unread, each once.
+          options.reread?.([...new Set(unseen.slice(0, 6).map(u => u.at))]) ??
+            'Read the work again to see the change, then decide what to do.',
         ),
       };
   }

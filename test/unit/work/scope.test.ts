@@ -4,6 +4,7 @@ import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import { emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { validate } from '../../../src/work/validate.ts';
+import { generate } from '../../../src/sound/codegen.ts';
 import { describePatch } from '../../../src/ai/describe.ts';
 import { parseDocument } from '../../../src/work/persistence.ts';
 
@@ -29,6 +30,19 @@ describe('voice scope', () => {
       wire('osc1.out', 'out1.left'),
     );
     expect(codes(doc)).toContain('voice-to-global');
+  });
+  it('a Voice In switched to mono plays one voice whatever capacity it keeps from poly', () => {
+    const pad = starter('pad', catalog);
+    expect(pad.nodes.voice1!.config).toMatchObject({ mode: 'poly', capacity: 4 });
+    const mono = applyIntents(
+      pad,
+      [{ op: 'setConfig', node: 'voice1', key: 'mode', value: 'mono' }],
+      catalog,
+    ).doc;
+    expect(validate(mono, catalog).issues.filter(i => i.severity === 'error')).toEqual([]);
+    const g = generate(mono, catalog);
+    expect(g.source).not.toBe('');
+    expect(g.voices).toMatchObject({ mode: 'mono', capacity: 1 });
   });
   it('Voice Mix needs per-voice input and a Voice In', () => {
     const doc = build(

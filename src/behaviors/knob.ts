@@ -86,7 +86,8 @@ export class Continuous {
 
   /** Rule 3. */
   wheel(input: WheelInput) {
-    const step = (input.shift ? WHEEL_STEP * FINE : WHEEL_STEP) * (input.up ? 1 : -1);
+    const notches = Math.abs(input.notches ?? 1);
+    const step = (input.shift ? WHEEL_STEP * FINE : WHEEL_STEP) * notches * (input.up ? 1 : -1);
     this.change(this.position + step);
   }
 

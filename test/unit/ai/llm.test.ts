@@ -6,8 +6,16 @@ import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { shallowRef } from 'vue';
 import { AiRequests, type Outcome } from '../../../src/ai/requests.ts';
 import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
-import type { AIStatus, LlmEvent, LlmInbound, ToolOutput } from '../../../src/host/ai.ts';
+import {
+  MAX_LLM_TEXT,
+  type AIStatus,
+  type AIWording,
+  type LlmEvent,
+  type LlmInbound,
+  type ToolOutput,
+} from '../../../src/host/ai.ts';
 import { developerWording } from '../../../dev/ai-wording.ts';
+import { desktopWording } from '../../../desktop/page/ai-wording.ts';
 import type { WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { clone, randomId } from '../../../src/work/schema.ts';
@@ -18,7 +26,7 @@ import { testSession } from '../../helpers/test-session.ts';
 
 class FakeTransport {
   online = true;
-  readonly wording = developerWording;
+  wording: AIWording = developerWording;
   readonly status = shallowRef<AIStatus>({
     codex: { state: 'ok', images: false, model: 'GPT-6.1-Sol' },
   });
@@ -278,6 +286,18 @@ describe('a request', () => {
     expect(String(t.last('llm.start')!.context)).toMatch(/may have changed since your last turn/);
   });
 
+  it('a long reply shows whole once it is written; while it streams, its end shows', () => {
+    const o = llm.run('explain every module');
+    const said = Array.from({ length: 30 }, (_, i) => `Sentence ${i + 1} explains a module.`).join(
+      ' ',
+    );
+    t.event(o.id, { kind: 'delta', text: said });
+    expect(line(o.id).reply).toBe(`…${said.slice(-700)}`);
+    t.event(o.id, { kind: 'message', text: said });
+    t.done(o.id);
+    expect(line(o.id)).toMatchObject({ status: 'reply', reply: said });
+  });
+
   it('a new conversation starts when the person loads another patch', async () => {
     const o = llm.run('explain');
     t.event(o.id, { kind: 'thread', thread: 'th1', fresh: false });
@@ -470,6 +490,123 @@ describe('while it works', () => {
     expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id, p.id]);
   });
 
+  it('Esc again while it is stopping: a request that waits for it is not started, and its line says so', () => {
+    const o = llm.run('wobble the cutoff');
+    expect(llm.stop()).toBe(true);
+    const next = llm.run('brighter');
+    expect(line(next.id).message).toMatch(/waits for the running request to stop/);
+    expect(llm.stop()).toBe(true);
+    expect(line(next.id)).toMatchObject({
+      status: 'stopped',
+      live: false,
+      message: 'Not started: it was stopped before it began.',
+    });
+    // Nothing more to stop.
+    expect(llm.stop()).toBe(false);
+    t.done(o.id, 'interrupted');
+    expect(line(o.id).status).toBe('stopped');
+    expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id]);
+    expect(llm.running).toBe(false);
+
+    // An addition that came too late waits for the request: Esc stops it too.
+    const p = llm.run('wobble the cutoff');
+    const late = llm.run('and wider');
+    t.done(late.id, 'failed', {
+      message: 'That request has already finished.',
+      code: 'not-steerable',
+    });
+    expect(line(late.id).message).toMatch(/waits for the running request/);
+    llm.stop();
+    expect(line(late.id)).toMatchObject({ status: 'stopped', live: false });
+    t.done(p.id, 'interrupted');
+    expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id, p.id]);
+  });
+
+  it('a request the bridge refused fails at once and says why; the next one starts', () => {
+    const o = llm.run('hello');
+    t.done(o.id, 'failed', {
+      message: 'llm.start instructions must be up to 60000 characters',
+      code: 'refused',
+    });
+    expect(line(o.id)).toMatchObject({
+      status: 'failed',
+      live: false,
+      message: expect.stringMatching(/instructions must be up to/),
+    });
+    expect(llm.busy.value).toBe(false);
+    const p = llm.run('hello again');
+    expect(t.last('llm.start')).toMatchObject({ id: p.id });
+
+    // A refused addition fails too, instead of running again as a request of its own.
+    const add = llm.run('and this');
+    t.done(add.id, 'failed', { message: 'llm.steer context is too long', code: 'refused' });
+    expect(line(add.id)).toMatchObject({ status: 'failed', live: false });
+    t.done(p.id);
+    expect(t.sent.filter(m => m.t === 'llm.start').map(m => m.id)).toEqual([o.id, p.id]);
+
+    // The marks of a refused addition are new marks again: the request ending does not take them.
+    const q = llm.run('hello once more');
+    const sketched = llm.run('and this sketch', {
+      sketch: { parts: [{ view: 'patch', marks: 1, text: 'a circle' }], ids: ['m1'] },
+    });
+    expect(session.sentMarks.value).toMatchObject({ m1: q.id });
+    t.done(sketched.id, 'failed', { message: 'llm.steer images are too large', code: 'refused' });
+    expect(session.sentMarks.value.m1).toBeUndefined();
+    t.done(q.id);
+    expect(line(sketched.id).status).toBe('failed');
+  });
+
+  it("den-kit's notes too long to send are cut to fit, and the AI and the request's line are told", () => {
+    const note = 'lyrics '.repeat(6430);
+    const o = llm.run('hello with note', {
+      sketch: { parts: [{ view: 'patch', marks: 1, text: `A sticky note says: ${note}` }] },
+    });
+    const sent = t.last('llm.start') as { context: string };
+    expect(sent.context.length).toBeLessThanOrEqual(MAX_LLM_TEXT);
+    expect(sent.context).toMatch(/You edit the live work/);
+    expect(sent.context).toMatch(/A sticky note says: lyrics lyrics .* …\[cut\]/);
+    expect(sent.context).toMatch(/too long to send: only its start is here/);
+    expect(line(o.id).steps).toContain('skipped the end of long text to fit what the AI can take');
+
+    const add = llm.run('and this', {
+      sketch: { parts: [{ view: 'patch', marks: 1, text: note }] },
+    });
+    const steer = t.last('llm.steer') as { context: string };
+    expect(steer.context.length).toBeLessThanOrEqual(MAX_LLM_TEXT);
+    expect(steer.context).toMatch(/adds this while you work/);
+    expect(line(add.id).steps).toEqual([
+      'skipped the end of long text to fit what the AI can take',
+    ]);
+
+    // Notes that fit go as they are.
+    t.done(o.id);
+    llm.run('short');
+    expect((t.last('llm.start') as { context: string }).context).not.toMatch(/\[cut\]/);
+  });
+
+  it('a long sticky note is cut alone: the marks after it, and what it is about, still reach the AI', () => {
+    const marks = [
+      'The person sketched on the patch; the marks are numbered on the picture:',
+      `① yellow note “${'lyrics '.repeat(6430)}” on osc1 (Oscillator) (x 10, y 20, 180×120)`,
+      '② yellow note “shorter” in empty space (x 300, y 20, 180×60)',
+      '③ red arrow from osc1 (Oscillator) to filter1 (Lowpass)',
+    ];
+    const o = llm.run('hello with notes', {
+      sketch: { parts: [{ view: 'patch', marks: 3, text: marks.join('\n') }] },
+    });
+    const sent = t.last('llm.start') as { context: string };
+    expect(sent.context.length).toBeLessThanOrEqual(MAX_LLM_TEXT);
+    const lines = sent.context.split('\n');
+    expect(lines).toContain(marks[2]);
+    expect(lines).toContain(marks[3]);
+    expect(sent.context).toMatch(
+      /① yellow note “lyrics lyrics .* …\[cut\]” on osc1 \(Oscillator\) \(x 10, y 20, 180×120\)\n/,
+    );
+    expect(sent.context).toMatch(/too long to send: only its start is here/);
+    expect(line(o.id).steps).toContain('skipped the end of long text to fit what the AI can take');
+    t.done(o.id);
+  });
+
   it('stopped while the bridge could not hear it: once back, the request is stopped there too', () => {
     const o = llm.run('wobble the cutoff');
     t.online = false;
@@ -568,6 +705,42 @@ describe('when something does not work', () => {
     const p = llm.run('wobble again');
     t.emit({ t: 'welcome', running: [p.id] });
     expect(line(p.id).status).toBe('thinking');
+  });
+
+  it('what was being added to a request the bridge lost fails with it and does not run on its own', () => {
+    const o = llm.run('make a pad');
+    const add = llm.run('and make it darker');
+    expect(t.last('llm.steer')).toMatchObject({ id: add.id, target: o.id });
+    const starts = t.sent.filter(m => m.t === 'llm.start').length;
+    t.emit({ t: 'welcome', running: [] });
+    expect(line(o.id)).toMatchObject({
+      status: 'failed',
+      message: expect.stringMatching(/restarted and lost this request and what you added/),
+    });
+    expect(line(add.id)).toMatchObject({
+      status: 'failed',
+      live: false,
+      message: expect.stringMatching(/Not added.*restarted/),
+      fix: expect.stringMatching(/together with the request/),
+    });
+    expect(t.sent.filter(m => m.t === 'llm.start').length).toBe(starts);
+    expect(llm.running).toBe(false);
+  });
+
+  it("the host words what was lost with the request: the desktop app's lines do not name the bridge", () => {
+    t.wording = desktopWording;
+    const o = llm.run('make a pad');
+    const add = llm.run('and make it darker');
+    t.emit({ t: 'welcome', running: [] });
+    for (const id of [o.id, add.id]) {
+      expect(line(id)).toMatchObject({
+        status: 'failed',
+        message: expect.stringMatching(
+          /The AI connection was interrupted\. Try sending your request again/,
+        ),
+      });
+      expect(`${line(id).message} ${line(id).fix ?? ''}`).not.toMatch(/bridge/i);
+    }
   });
 
   it('Codex not signed in: the line says what to run', () => {
