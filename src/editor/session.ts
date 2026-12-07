@@ -118,6 +118,9 @@ const CONVERSATION_KEY = 'den-kit:conversation:';
 const SAMPLER_STEP = 144;
 /** My parts: saved parts every patch can place (kept apart from any one patch). */
 export const MY_PARTS_KEY = `${RECORD_PREFIX}my-parts`;
+/** What a save to My parts says when the host's storage has no room, in any host. */
+const MY_PARTS_FULL =
+  'My parts could not be saved: there is no space left to keep them. Remove parts you no longer need from My parts and try again.';
 /** Whether a stylus draws where it touches nothing ("off" when the person turned it off). */
 const STYLUS_KEY = `${RECORD_PREFIX}stylus-draws`;
 
@@ -383,7 +386,7 @@ export class KitSession {
     try {
       this.storage?.setItem(MY_PARTS_KEY, serializeLibrary(library));
     } catch {
-      this.toast('warn', 'My parts could not be saved: the browser storage is full.');
+      this.toast('warn', MY_PARTS_FULL);
       return false;
     }
     this.myParts.value = library;
@@ -435,8 +438,7 @@ export class KitSession {
         ok: true,
         message: `“${saved.entry.name}” is already in My parts (v${saved.version}).`,
       };
-    if (!this.storeMyParts(saved.library))
-      return { ok: false, message: 'My parts could not be saved: the browser storage is full.' };
+    if (!this.storeMyParts(saved.library)) return { ok: false, message: MY_PARTS_FULL };
     const r = this.commit([{ op: 'updatePart', part: defId, from: saved.from }], {
       label: `Save ${saved.entry.name} to My parts`,
     });
@@ -541,7 +543,7 @@ export class KitSession {
     if (!this.storeMyParts(merged.library))
       return {
         ok: false,
-        message: 'My parts could not be saved: the browser storage is full.',
+        message: MY_PARTS_FULL,
         report: read.report,
       };
     const carried = Object.values(read.assetData);

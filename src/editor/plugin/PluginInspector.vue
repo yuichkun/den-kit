@@ -40,6 +40,7 @@ import SkinEditor from './SkinEditor.vue';
 import StyleEditor from './StyleEditor.vue';
 import TextStyleEditor from './TextStyleEditor.vue';
 import CodeArea from '../CodeArea.vue';
+import { vLabelled } from '../labelled.ts';
 
 const emit = defineEmits<{
   (e: 'edit-canvas', id: string): void;
@@ -301,7 +302,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           {{ KIND_TITLE[element.kind]
           }}<template v-if="element.kind === 'shape'"> · {{ element.shape }}</template>
         </h3>
-        <div class="row">
+        <div v-labelled class="row">
           <label>Name</label
           ><input
             type="text"
@@ -314,20 +315,24 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           <NumberField
             :value="rect!.x"
             unit="x"
+            label="X"
             @update="v => v !== null && setRect({ x: v })"
           /><NumberField
             :value="rect!.y"
             unit="y"
+            label="Y"
             @update="v => v !== null && setRect({ y: v })"
           /><NumberField
             :value="rect!.w"
             :min="1"
             unit="w"
+            label="Width"
             @update="v => v !== null && setRect({ w: v })"
           /><NumberField
             :value="rect!.h"
             :min="1"
             unit="h"
+            label="Height"
             @update="v => v !== null && setRect({ h: v })"
           />
         </div>
@@ -339,7 +344,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             placeholder="Text ({value} shows the bound control)"
             @change="setEl({ text: textDraft }, 'Text')"
           />
-          <div class="row">
+          <div v-labelled class="row">
             <label>Shows</label
             ><select
               :value="element.bind ?? ''"
@@ -352,7 +357,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             </select>
           </div>
         </template>
-        <div v-else-if="element.kind === 'shape'" class="row">
+        <div v-else-if="element.kind === 'shape'" v-labelled class="row">
           <label>Shape</label
           ><select
             :value="element.shape"
@@ -364,7 +369,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           </select>
         </div>
         <template v-else-if="element.kind === 'image'">
-          <div class="row">
+          <div v-labelled class="row">
             <label>Picture</label
             ><select
               :value="element.asset"
@@ -373,7 +378,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
               <option v-for="a in pictures" :key="a.id" :value="a.id">{{ a.name }}</option>
             </select>
           </div>
-          <div class="row">
+          <div v-labelled class="row">
             <label>Fit</label
             ><select
               :value="element.fit"
@@ -394,7 +399,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           @change="setEl({ svg: textDraft }, 'SVG')"
         />
         <template v-else-if="element.kind === 'led'">
-          <div class="row">
+          <div v-labelled class="row">
             <label>Lights</label
             ><select
               :value="element.bind"
@@ -406,7 +411,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
               </option>
             </select>
           </div>
-          <div class="row">
+          <div v-labelled class="row">
             <label>Colour</label
             ><ColorField
               :value="element.color"
@@ -416,7 +421,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
               "
             />
           </div>
-          <div class="row">
+          <div v-labelled class="row">
             <label>From</label
             ><input
               type="range"
@@ -439,7 +444,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           >
             Edit code
           </button>
-          <div class="row">
+          <div v-labelled class="row">
             <label>Settings</label
             ><input
               v-model="propsDraft"
@@ -452,7 +457,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           </div>
         </template>
         <template v-else-if="element.kind === 'code'">
-          <div class="row">
+          <div v-labelled class="row">
             <label>Part</label
             ><select
               :value="element.part"
@@ -480,7 +485,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             data-testid="code-part-error"
             v-text="codeReport.error"
           />
-          <div v-for="(spec, key) in propSpecs" :key="key" class="row" :data-prop="key">
+          <div v-for="(spec, key) in propSpecs" v-labelled :key="key" class="row" :data-prop="key">
             <label>{{ spec.label ?? key }}</label>
             <input
               v-if="spec.type === 'number'"
@@ -517,7 +522,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
               @change="setProp(String(key), ($event.target as HTMLInputElement).value)"
             />
           </div>
-          <div v-if="!Object.keys(propSpecs).length" class="row">
+          <div v-if="!Object.keys(propSpecs).length" v-labelled class="row">
             <label>Settings</label
             ><input
               v-model="propsDraft"
@@ -587,7 +592,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     <template v-else-if="node && control">
       <div class="section">
         <h3>{{ control }}</h3>
-        <div class="row">
+        <div v-labelled class="row">
           <label>Label</label
           ><input
             v-model="label"
@@ -599,20 +604,24 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           <NumberField
             :value="rect!.x"
             unit="x"
+            label="X"
             @update="v => v !== null && setRect({ x: v })"
           /><NumberField
             :value="rect!.y"
             unit="y"
+            label="Y"
             @update="v => v !== null && setRect({ y: v })"
           /><NumberField
             :value="rect!.w"
             :min="8"
             unit="w"
+            label="Width"
             @update="v => v !== null && setRect({ w: v })"
           /><NumberField
             :value="rect!.h"
             :min="8"
             unit="h"
+            label="Height"
             @update="v => v !== null && setRect({ h: v })"
           />
         </div>
@@ -630,6 +639,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
         <h3>Colours</h3>
         <div
           v-for="t in ['accent', 'track', 'knob', 'pointer', 'fg']"
+          v-labelled
           :key="t"
           class="row"
           :title="TOKEN_DOC[t as never]"
@@ -763,13 +773,14 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
       </div>
       <div class="section">
         <h3>Plugin</h3>
-        <div class="row">
+        <div v-labelled class="row">
           <label>Size</label
           ><NumberField
             :value="doc.panel.width"
             :min="120"
             :max="4000"
             unit="w"
+            label="Width"
             @update="
               v =>
                 v &&
@@ -780,6 +791,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             :min="80"
             :max="4000"
             unit="h"
+            label="Height"
             @update="
               v =>
                 v &&
@@ -787,7 +799,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             "
           />
         </div>
-        <div class="row">
+        <div v-labelled class="row">
           <label>Theme</label
           ><select
             :value="doc.panel.theme"
@@ -803,7 +815,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           </select>
         </div>
         <div class="sub">Colours</div>
-        <div v-for="t in COLOR_TOKENS" :key="t" class="row" :title="TOKEN_DOC[t]">
+        <div v-for="t in COLOR_TOKENS" v-labelled :key="t" class="row" :title="TOKEN_DOC[t]">
           <label>{{ t }}</label
           ><ColorField
             :value="look.tokens[t]"
@@ -812,7 +824,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           />
         </div>
         <div class="sub">Fonts</div>
-        <div v-for="t in FONT_TOKENS" :key="t" class="row" :title="TOKEN_DOC[t]">
+        <div v-for="t in FONT_TOKENS" v-labelled :key="t" class="row" :title="TOKEN_DOC[t]">
           <label>{{ t }}</label
           ><select
             :value="look.tokens[t] ?? ''"
@@ -849,7 +861,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
       </div>
       <div class="section">
         <h3>Controls</h3>
-        <div class="row">
+        <div v-labelled class="row">
           <label>Kind</label
           ><select v-model="defaultSkinControl">
             <option v-for="c in CONTROL_KINDS" :key="c" :value="c">{{ c }}</option>
@@ -884,7 +896,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
       </div>
       <div class="section">
         <h3>Reference picture</h3>
-        <div class="row">
+        <div v-labelled class="row">
           <label>Picture</label
           ><select
             :value="doc.ui.underlay?.asset ?? ''"
@@ -911,7 +923,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             <option v-for="a in pictures" :key="a.id" :value="a.id">{{ a.name }}</option>
           </select>
         </div>
-        <div v-if="doc.ui.underlay" class="row">
+        <div v-if="doc.ui.underlay" v-labelled class="row">
           <label>Opacity</label
           ><input
             type="range"
@@ -1008,7 +1020,7 @@ textarea {
   margin: 8px 0 2px;
   font-size: 12px;
   color: var(--text-muted);
-  text-transform: uppercase;
+  text-transform: var(--case-control);
   letter-spacing: 0.06em;
 }
 .grid3 {

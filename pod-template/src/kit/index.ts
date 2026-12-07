@@ -70,7 +70,7 @@ export interface Kit<P extends PropSpecs = PropSpecs> {
   on(id: ControlId, listener: (value: ControlValue) => void): () => void;
   /**
    * Move a control (clamped to its range). Moves between begin() and end() — one
-   * drag — are one ⌘Z step; moves outside a drag that follow each other closely
+   * drag — are one undo step; moves outside a drag that follow each other closely
    * (wheel turns) are one step too.
    */
   set(id: ControlId, value: ControlValue): void;
@@ -79,7 +79,7 @@ export interface Kit<P extends PropSpecs = PropSpecs> {
   begin(): void;
   end(): void;
   /**
-   * Let a behavior move a control: its gestures become moves (one drag, one ⌘Z
+   * Let a behavior move a control: its gestures become moves (one drag, one undo
    * step), and it follows the control when something else moves it. Returns a
    * function that lets go.
    */

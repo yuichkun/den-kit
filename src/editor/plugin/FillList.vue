@@ -5,6 +5,7 @@ import { computed } from 'vue';
 import { BLEND_MODES, isImageAsset, type AssetMeta, type Fill, type Stop } from '../../work/ui.ts';
 import ColorField from './ColorField.vue';
 import NumberField from './NumberField.vue';
+import { vLabelled } from '../labelled.ts';
 
 const props = defineProps<{ fills: Fill[]; assets: Record<string, AssetMeta> }>();
 const emit = defineEmits<{ (e: 'update', fills: Fill[], done: boolean): void }>();
@@ -126,7 +127,7 @@ function addStop(i: number) {
         </button>
         <button type="button" class="tiny" title="Remove this layer" @click="remove(i)">×</button>
       </div>
-      <div v-if="f.kind === 'color'" class="row">
+      <div v-if="f.kind === 'color'" v-labelled class="row">
         <label>Colour</label
         ><ColorField
           :value="f.color"
@@ -135,7 +136,7 @@ function addStop(i: number) {
         />
       </div>
       <template v-else-if="f.kind === 'linear' || f.kind === 'radial'">
-        <div v-if="f.kind === 'linear'" class="row">
+        <div v-if="f.kind === 'linear'" v-labelled class="row">
           <label>Angle</label
           ><NumberField
             :value="f.angle"
@@ -146,7 +147,7 @@ function addStop(i: number) {
             @update="v => v !== null && set(i, { ...f, angle: v })"
           />
         </div>
-        <div v-else class="row">
+        <div v-else v-labelled class="row">
           <label>Centre</label
           ><NumberField
             :value="Math.round(f.x * 100)"
@@ -183,7 +184,7 @@ function addStop(i: number) {
         </div>
       </template>
       <template v-else>
-        <div class="row">
+        <div v-labelled class="row">
           <label>Picture</label
           ><select
             :value="f.asset"
@@ -192,7 +193,7 @@ function addStop(i: number) {
             <option v-for="a in pictures" :key="a.id" :value="a.id">{{ a.name }}</option>
           </select>
         </div>
-        <div class="row">
+        <div v-labelled class="row">
           <label>Fit</label
           ><select
             :value="f.fit"
@@ -212,7 +213,7 @@ function addStop(i: number) {
           />
         </div>
       </template>
-      <div class="row">
+      <div v-labelled class="row">
         <label>Opacity</label
         ><input
           type="range"

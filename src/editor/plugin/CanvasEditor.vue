@@ -176,7 +176,7 @@ h4 {
   margin: 8px 0 2px;
   color: var(--text-muted);
   font-size: 11px;
-  text-transform: uppercase;
+  text-transform: var(--case-control);
 }
 .preview {
   position: relative;

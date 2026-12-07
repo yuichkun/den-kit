@@ -700,6 +700,7 @@ const selectionBox = computed(() => {
       <select
         :value="doc.panel.theme"
         data-testid="plugin-theme"
+        aria-label="Base theme"
         title="Base theme (the look's own colours stay on top)"
         @change="
           commit(
@@ -715,7 +716,7 @@ const selectionBox = computed(() => {
         v-if="edit"
         class="small"
         data-testid="plugin-add"
-        title="Add text, shapes, pictures, lamps, canvases or controls (Shift+Space)"
+        :title="`Add text, shapes, pictures, lamps, canvases or controls (${keyName('shift+Space')})`"
         @click="openMenu({ x: W / 2, y: H / 2 })"
       >
         + Add <kbd>{{ keyName('shift+Space') }}</kbd>
