@@ -2,7 +2,6 @@
 // other contents (the file removed and added again, that undone) shows those
 // contents, and a font at that path is registered again under the path's family.
 // A file den-kit ships comes only from den-kit's own origin.
-import { resolveObjectURL } from 'node:buffer';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { KitSession } from '../../../src/editor/session.ts';
 import { AssetStore } from '../../../src/work/asset-store.ts';
@@ -33,10 +32,10 @@ const picture = (color: string) =>
   );
 const font = (last: number) =>
   new File([new Uint8Array([0x77, 0x4f, 0x46, 0x46, last])], 'title.woff', { type: 'font/woff' });
-/** The bytes behind the URL the page shows a path with. */
+/** The bytes behind the URL the page shows a path with (a data: URL for an SVG, a blob: URL otherwise). */
 async function shown(k: KitSession, path: string): Promise<Uint8Array | null> {
-  const blob = resolveObjectURL(k.assetUrls.value[path] ?? '');
-  return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  const url = k.assetUrls.value[path];
+  return url ? new Uint8Array(await (await fetch(url)).arrayBuffer()) : null;
 }
 const text = (bytes: Uint8Array | null) => (bytes ? new TextDecoder().decode(bytes) : null);
 

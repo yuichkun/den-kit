@@ -61,6 +61,14 @@ export function freeAssetPath(name: string, taken: (path: string) => boolean): s
   }
 }
 
+/** Bytes as base64, a piece at a time (every byte as an argument of one call would overflow the stack). */
+function base64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let at = 0; at < bytes.length; at += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
+}
+
 export class AssetError extends Error {}
 
 export class AssetStore {
@@ -147,19 +155,31 @@ export class AssetStore {
     }
   }
 
-  /** A URL the page can show the asset with (one per contents); null when its contents are not here. */
+  /**
+   * A URL the page can show the asset with (one per contents and type); null when its contents are not here. Its
+   * type is never the one the work gives: a picture, font, sound or video is what its path's name says, anything
+   * else plain bytes. An SVG is a data: URL, so that opened on its own it never runs on den-kit's origin; the rest
+   * are blob: URLs.
+   */
   async url(meta: AssetMeta): Promise<string | null> {
     if (meta.url) return shippedPath(meta.url);
     const hash = meta.hash;
     if (!hash) return null;
-    let url = this.urls.get(hash);
+    const named = typeOfPath(meta.id);
+    const type = named.as ? named.type : 'application/octet-stream';
+    const key = `${type} ${hash}`;
+    let url = this.urls.get(key);
     if (!url) {
       url = this.bytes(hash).then(bytes =>
-        bytes ? URL.createObjectURL(new Blob([bytes as BlobPart], { type: meta.mime })) : null,
+        !bytes
+          ? null
+          : type === 'image/svg+xml'
+            ? `data:${type};base64,${base64(bytes)}`
+            : URL.createObjectURL(new Blob([bytes as BlobPart], { type })),
       );
-      this.urls.set(hash, url);
+      this.urls.set(key, url);
       // Contents that are not here yet may come later: they are looked for again then.
-      const forget = () => void this.urls.delete(hash);
+      const forget = () => void this.urls.delete(key);
       url.then(made => made || forget(), forget);
     }
     return url;
