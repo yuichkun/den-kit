@@ -96,7 +96,8 @@ A work file is a ZIP archive. Its `build/` folder is the playable build: a web p
 plays the work without den-kit, with its plugin screen, sound and assets. Put the folder on
 a static web server and open its `index.html`. Click the page to start the sound, then play
 with the computer keys, a MIDI controller or the controls. Moving a control changes only
-that page, never the work.
+that page, never the work. The page's own files are in `build/player/`, apart from the
+work's assets in `build/assets/`, so no file of a work takes the place of one of the page's.
 
 Code parts run from another origin than the page, so that a part cannot reach the page.
 Serve `build/parts/` from a second origin, such as another host name or port, and add its
