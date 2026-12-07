@@ -587,8 +587,8 @@ export class AudioEngine {
   /**
    * Panic: release everything, reset all DSP state (History, codebox state, delays) and stop the output, so that
    * the test input of an effect and a patch that sounds by itself are quiet too. The output stays stopped until a
-   * note is played, a patch is swapped in or the test input is picked (`resume`): to change what brings it back,
-   * change who calls `resume`.
+   * note is played, a patch is swapped in, the test input is picked or the session opens a work (`resume`): to
+   * change what brings it back, change who calls `resume`.
    */
   panic() {
     this.stopPhrase();
@@ -610,7 +610,7 @@ export class AudioEngine {
   }
 
   /** The output `panic` stopped sounds again. */
-  private resume() {
+  resume() {
     if (!this.stopped) return;
     this.stopped = false;
     this.setVolume(this.volume);

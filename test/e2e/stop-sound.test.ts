@@ -95,6 +95,17 @@ describe('⌘. stops all sound', () => {
     assert.ok((await peakAfterStop(page)) < 0.001);
     assert.equal((await openWork(page, 'tide')).status, 'ok');
     assert.ok((await peakOnceSounding(page)) > 0.01, 'another work sounds');
+
+    // A work whose sound compiles to the patch already playing brings it back too.
+    assert.equal((await openWork(page, 'rain')).status, 'ok');
+    assert.ok((await peakOnceSounding(page)) > 0.01, 'it rains again');
+    await page.keyboard.press('Control+Period');
+    assert.ok((await peakAfterStop(page)) < 0.001);
+    const swapsBefore = await kit(page, k => k.engine.stats.swaps);
+    assert.equal((await openWork(page, 'rain')).status, 'ok');
+    assert.ok((await peakOnceSounding(page)) > 0.01, 'the same work opened again sounds');
+    assert.equal(await banner(page).count(), 0);
+    assert.equal(await kit(page, k => k.engine.stats.swaps), swapsBefore, 'with no new patch');
     assert.deepEqual(errors, []);
     await page.close();
   });

@@ -403,6 +403,8 @@ export class KitSession {
     this.inking.value = null;
     this.loadEpoch.value++;
     this.afterChange(true);
+    // A work opened brings back the sound ⌘. stopped, also when its sound compiles to the same patch.
+    if (this.soundStopped.value) this.engine.resume();
   }
 
   // ---- My parts: saved parts every patch can place -----------------------------------------
