@@ -367,6 +367,48 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('fits every module in view, also one far from the others, on Shift+1 and when the work opens', async () => {
+    const { page } = await fresh();
+    await kit(page, k =>
+      k.commit([{ op: 'addNode', node: { id: 'far9', type: 'den.lfo', pos: { x: 6000, y: 0 } } }]),
+    );
+    await page.waitForSelector('.vue-flow__node[data-id="far9"]');
+    const outside = () =>
+      page.evaluate(() => {
+        const view = document.querySelector('[data-testid=patch-view]')!.getBoundingClientRect();
+        return [...document.querySelectorAll<HTMLElement>('.vue-flow__node')]
+          .filter(n => {
+            const b = n.getBoundingClientRect();
+            return (
+              b.left < view.left ||
+              b.right > view.right ||
+              b.top < view.top ||
+              b.bottom > view.bottom
+            );
+          })
+          .map(n => n.dataset.id);
+      });
+    await page.keyboard.press('Shift+Digit1');
+    await page.waitForTimeout(600);
+    assert.deepEqual(await outside(), []);
+    // Zoomed in, the view zooms out again as far as the fit, and no further.
+    await page.keyboard.press('Shift+Digit0');
+    await page.waitForTimeout(400);
+    const pane = page.locator('[data-testid=patch-view]');
+    const box = (await pane.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.down('Control');
+    for (let i = 0; i < 40; i++) await page.mouse.wheel(0, 200);
+    await page.keyboard.up('Control');
+    await page.waitForTimeout(300);
+    assert.deepEqual(await outside(), []);
+    // The work opened again: its first view shows every module too.
+    await kit(page, k => k.loadEpoch.value++);
+    await page.waitForTimeout(800);
+    assert.deepEqual(await outside(), []);
+    await page.close();
+  });
+
   it("draws every cable to its ports when den-kit's fonts come late, in the patch and inside a part", async () => {
     // A work with a part of three modules.
     const { page: first } = await fresh();

@@ -8,6 +8,8 @@ import {
   SelectionMode,
   VueFlow,
   useVueFlow,
+  getRectOfNodes,
+  getTransformForBounds,
   type Connection,
   type FitViewParams,
   type NodeDragEvent,
@@ -467,6 +469,17 @@ const measured = computed(
       return !!node?.dimensions.width && !!node.dimensions.height && !!node.handleBounds;
     }),
 );
+/**
+ * How far the view zooms out: to 20%, or as far as it takes to see every module shown, with the
+ * widest padding a fit uses, so that a fit always shows them all.
+ */
+const minZoom = computed(() => {
+  const { width, height } = flow.dimensions.value;
+  const drawn = flow.getNodes.value.filter(n => n.dimensions.width && n.dimensions.height);
+  if (!width || !height || !drawn.length) return 0.2;
+  const all = getTransformForBounds(getRectOfNodes(drawn), width, height, 0, 1, 0.12);
+  return Math.min(0.2, all.zoom);
+});
 /** The fit waiting for the modules to be drawn; a later one replaces it. */
 const waitingFit = shallowRef<FitViewParams | null>(null);
 let unmounted = false;
@@ -577,7 +590,7 @@ defineExpose({ openPalette, fit });
         :apply-default="false"
         :delete-key-code="null"
         :pan-activation-key-code="null"
-        :min-zoom="0.2"
+        :min-zoom="minZoom"
         :max-zoom="2"
         :selection-key-code="true"
         :pan-on-drag="[1, 2]"
