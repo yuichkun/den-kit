@@ -13,7 +13,7 @@ import { MAX_REQUEST, type AgentLane, type AiRequests, type Outcome } from '../a
 import { attachmentsOf, type Attachment } from '../ai/attachments.ts';
 import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import { codeEditorOpen, dialogOpen, heldByPen, offerEnter, startScreenOpen } from './keys.ts';
 import { sketchSummary, type SketchView } from '../ai/sketch.ts';
 import { takeSketch } from './sketch-send.ts';
@@ -42,6 +42,7 @@ const latestId = computed(() => turns.value.findLast(o => o.status !== 'merged')
 const showEarlier = ref(false);
 // ---- attachments: the selection, minus what was left out for this request ----
 const session = useSession();
+const keyName = useKeys();
 const leftOut = ref<string[]>([]);
 watch(
   () => [session.selection.value, session.edgeSelection.value],
@@ -412,7 +413,7 @@ defineExpose({ focus });
       <button
         type="button"
         class="icon"
-        title="Hide the AI panel (⌘J)"
+        :title="`Hide the AI panel (${keyName('mod+J')})`"
         data-testid="ai-close"
         @click="emit('close')"
       >
@@ -440,11 +441,17 @@ defineExpose({ focus });
           <dd>type a request</dd>
           <dt><kbd>Esc</kbd></dt>
           <dd>stop AI · back to the canvas</dd>
-          <dt><kbd>⌘Z</kbd></dt>
+          <dt>
+            <kbd>{{ keyName('mod+Z') }}</kbd>
+          </dt>
           <dd>take a request back</dd>
-          <dt><kbd>⌘J</kbd></dt>
+          <dt>
+            <kbd>{{ keyName('mod+J') }}</kbd>
+          </dt>
           <dd>hide or show this panel</dd>
-          <dt><kbd>⌥⌘E</kbd></dt>
+          <dt>
+            <kbd>{{ keyName('mod+alt+E') }}</kbd>
+          </dt>
           <dd>patch ⇄ plugin</dd>
           <dt><kbd>P</kbd></dt>
           <dd>sketch over the view for the AI</dd>
@@ -517,10 +524,10 @@ defineExpose({ focus });
               type="button"
               class="show"
               data-testid="ai-show-plugin"
-              title="The request changed the plugin screen (⌥⌘E switches)"
+              :title="`The request changed the plugin screen (${keyName('mod+alt+E')} switches)`"
               @click="emit('show-plugin')"
             >
-              Show the plugin <kbd>⌥⌘E</kbd>
+              Show the plugin <kbd>{{ keyName('mod+alt+E') }}</kbd>
             </button>
             <ul
               v-if="o.steps?.length && (o.live || o.id === latestId)"
