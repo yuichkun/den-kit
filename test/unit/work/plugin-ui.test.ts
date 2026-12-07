@@ -567,14 +567,14 @@ describe('the plugin screen: look, widget styles, size, assets, underlay', () =>
       id: 'assets/wood.jpg',
       set: { name: 'Oak', source: { title: 'Oak', license: 'CC0', url: 'https://ambientcg.com' } },
     }).doc;
-    // Renaming moves the file, and everything that showed it follows.
+    // Renaming moves the file (its extension kept), and everything that showed it follows.
     expect(assetsOf(renamed.files)['assets/wood.jpg']).toBeUndefined();
-    expect(assetsOf(renamed.files)['assets/Oak']).toMatchObject({
-      name: 'Oak',
+    expect(assetsOf(renamed.files)['assets/Oak.jpg']).toMatchObject({
+      name: 'Oak.jpg',
       source: { license: 'CC0' },
     });
     expect(Object.values(renamed.ui.elements).find(e => e.kind === 'image')).toMatchObject({
-      asset: 'assets/Oak',
+      asset: 'assets/Oak.jpg',
     });
     const freed = apply(doc, { op: 'removeElement', id: 'image1' }).doc;
     expect(
