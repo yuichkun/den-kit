@@ -136,7 +136,7 @@ export const denBlocks: NodeDef[] = [
     title: 'Sampler',
     category: 'source',
     summary: 'Plays an audio asset of the work, once per gate or looped.',
-    doc: "sound is the path of an audio asset (assets/…); pointing at another one does not recompile. It plays the first 65,536 frames (about 1.4 s at 48 kHz): left and right are the sound's two channels (a mono sound is the same in both), out is their mean. gate starts it (in a voice: each note), trigger restarts it while the gate is on, rate is the speed (1 as recorded, 2 an octave up, negative backwards).",
+    doc: "sound is the path of an audio asset (assets/…); pointing at another one does not recompile. It plays the first 65,536 frames (about 1.4 s at 48 kHz): left and right are the sound's two channels (a mono sound is the same in both), out is their mean. gate starts it (in a voice: each note), and a sound that arrives while it is on plays from its start; trigger restarts it while the gate is on, rate is the speed (1 as recorded, 2 an octave up, negative backwards).",
     keywords: ['sample', 'sampler', 'player', 'one-shot', 'drum', 'audio file', 'wav', 'asset'],
     config: [
       {

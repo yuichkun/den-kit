@@ -8,7 +8,8 @@
 // record's without the text files, which only the record keeps. The build plays
 // the whole sound, whatever the editor has soloed. The sound comes back after the
 // browser or device suspends it, and after the audio device closes; a build missing
-// one of its files says so instead of offering to play. Needs den-kit's player build
+// one of its files says so instead of offering to play. A Sampler whose gate was left
+// on plays its sound as the page starts. Needs den-kit's player build
 // (vp run build makes dist/player/).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -67,6 +68,34 @@ const withoutText = (doc: { files: Record<string, object> }) => ({
   ...doc,
   files: Object.fromEntries(Object.entries(doc.files).filter(([, file]) => !('text' in file))),
 });
+/** A mono 16-bit WAV of a 220 Hz sine, half a second at 48 kHz. */
+function toneWav(amplitude: number): number[] {
+  const rate = 48000,
+    frames = 24000;
+  const view = new DataView(new ArrayBuffer(44 + frames * 2));
+  const text = (at: number, s: string) =>
+    [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + frames * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, frames * 2, true);
+  for (let i = 0; i < frames; i++)
+    view.setInt16(
+      44 + i * 2,
+      Math.round(32767 * amplitude * Math.sin((2 * Math.PI * 220 * i) / rate)),
+      true,
+    );
+  return Array.from(new Uint8Array(view.buffer));
+}
 const servers: Server[] = [];
 async function serve(files: Map<string, Uint8Array>, headers: Record<string, string>) {
   const server = createServer((req, res) => {
@@ -387,6 +416,76 @@ describe('the playable build', () => {
       await page.close();
     },
   );
+  it('plays a Sampler whose gate was left on as the page starts', { timeout: 300000 }, async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const placed = await page.evaluate(async wav => {
+      const k = (window as any).__kit;
+      await k.addAssetFile(new File([new Uint8Array(wav)], 'tone.wav', { type: 'audio/wav' }));
+      const result = k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'smp',
+            type: 'den.samplePlayer',
+            config: { sound: 'assets/tone.wav', loop: true },
+            values: { gate: true },
+          },
+        },
+        {
+          op: 'connect',
+          from: { node: 'smp', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]);
+      return { ok: result.ok, error: result.error?.message };
+    }, toneWav(0.5));
+    assert.equal(placed.ok, true, placed.error);
+    await waitCompiled(page);
+    const build = new Map(
+      [
+        ...entriesOf(
+          await page.evaluate(async () =>
+            Array.from((await (window as any).__kit.exportWork()) as Uint8Array),
+          ),
+        ),
+      ]
+        .filter(([p]) => p.startsWith('build/') && !p.startsWith('build/parts/'))
+        .map(([p, d]) => [p.slice('build/'.length), d] as const),
+    );
+    const site = await serve(build, {
+      'cross-origin-opener-policy': 'same-origin',
+      'cross-origin-embedder-policy': 'require-corp',
+    });
+    const player = await h.browser.newPage();
+    await player.goto(`${site}/index.html`);
+    await player.click('[data-testid=player-start]');
+    await player.waitForFunction(
+      () =>
+        document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'playing',
+      null,
+      { timeout: 30000 },
+    );
+    assert.equal(await player.evaluate(() => (window as any).__player.values().smp_gate), 1);
+    await player.evaluate(() => (window as any).__player.engine.settled());
+    const peak = await player.evaluate(async () => {
+      const analyser: AnalyserNode = (window as any).__player.engine.outAnalyser;
+      const data = new Float32Array(analyser.fftSize);
+      let peak = 0;
+      const end = performance.now() + 1000;
+      while (performance.now() < end) {
+        analyser.getFloatTimeDomainData(data);
+        for (const s of data) peak = Math.max(peak, Math.abs(s));
+        await new Promise(r => setTimeout(r, 20));
+      }
+      return peak;
+    });
+    assert.ok(peak > 0.1, `the Sampler plays (peak ${peak})`);
+    assert.deepEqual(errors, []);
+    await player.close();
+    await page.close();
+  });
 });
 
 describe('the player page', () => {

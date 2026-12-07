@@ -74,7 +74,8 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 
 Add an audio file as an asset, then add a **Sampler** module and choose the file under
 **Files** in the inspector. The Sampler plays the file each time its gate opens (in a
-voice, on each note), or loops it while the gate is open. **L** and **R** carry the file's
+voice, on each note), or loops it while the gate is open. A file that arrives while the
+gate is open, as when the work opens or you choose another file, plays from its start. **L** and **R** carry the file's
 two channels, and **Mono** their mean. Choosing another file does not recompile. A codebox reads assets with `import { audio, bytes } from '@den-kit/assets'`,
 naming each file by its path written out, such as `audio('assets/kick.wav')`.
 
