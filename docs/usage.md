@@ -108,6 +108,10 @@ work and the contents of its files, so it opens on another computer; use it for 
 It also carries the work's playable build when den-kit can make one. A file may hold at
 most 100 MB (a text file 1 MB), and a work at most 2,000 files and 500 MB together.
 
+If den-kit's storage has lost the contents of some of a work's files, den-kit names
+them when it opens the work. Those files do not show or play, and an exported work
+file leaves them out and says which; the rest of the work exports as usual.
+
 The macOS app stores its data in
 `~/Library/Application Support/den-kit/`. Its local server uses port `5247`;
 if another process occupies that port, close it before opening den-kit.

@@ -71,7 +71,7 @@ import {
 } from '../work/persistence.ts';
 import CompilerWorker from '../sound/compile/compiler.worker.ts?worker';
 import { AssetStore, assetName } from '../work/asset-store.ts';
-import { typeOfPath } from '../work/files.ts';
+import { isContent, typeOfPath } from '../work/files.ts';
 import { readWorkFile, writeWorkFile, type PlayableBuild } from '../work/work-file.ts';
 import { buildPlayable } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
@@ -318,6 +318,7 @@ export class KitSession {
       if (read.ok) {
         this.replace(read.doc, 'Restored autosave', false);
         for (const i of read.report) this.toast('warn', i.message);
+        void this.sayMissing(read.doc);
         return true;
       }
       // Keep the broken record for recovery and tell the user. Nothing is saved over it until its copy is kept, and
@@ -1456,6 +1457,25 @@ export class KitSession {
     this.assetUrls.value = next;
     for (const asset of fonts) await this.registerFont(asset, next[asset.id]!);
   }
+  /** The work's files whose contents the storage does not hold (a read that fails counts as missing), sorted. */
+  private async missingContents(doc: PatchDocument): Promise<string[]> {
+    const missing: string[] = [];
+    for (const [path, file] of Object.entries(doc.files)) {
+      if (!isContent(file) || !file.hash || file.url) continue;
+      if (!(await this.assets.bytes(file.hash).catch(() => null))) missing.push(path);
+    }
+    return missing.sort();
+  }
+  /** Say which of a work's files have lost their contents, while that work is still open. */
+  private async sayMissing(doc: PatchDocument) {
+    const missing = await this.missingContents(doc);
+    if (!missing.length || this.doc.value.id !== doc.id) return;
+    const one = missing.length === 1;
+    this.toast(
+      'warn',
+      `${listPaths(missing)} ${one ? 'has' : 'have'} lost ${one ? 'its' : 'their'} contents, so ${one ? 'it does' : 'they do'} not show or play; exporting the work leaves ${one ? 'it' : 'them'} out.`,
+    );
+  }
   /** Register a font asset with the page under its path's families, in place of what the path held before. */
   private async registerFont(asset: AssetMeta, url: string) {
     if (typeof FontFace === 'undefined') return;
@@ -1680,22 +1700,44 @@ export class KitSession {
   }
   /**
    * The work as a work file: its record, the contents of its files (a file that opens anywhere) and its playable
-   * build when it can be made (what is left out of it is said), all as the work was when the export started.
+   * build when it can be made, all as the work was when the export started. What is left out is said: files whose
+   * contents are missing (named once, for the work file and its build), and what the build could not make.
    */
   async exportWork(): Promise<Uint8Array> {
     const doc = this.doc.value;
     let build: PlayableBuild | undefined;
+    let buildMissing: string[] = [];
     try {
       const made = await buildPlayable(this, doc);
       build = made.build;
       for (const note of made.notes) this.toast('warn', note);
+      buildMissing = made.missing;
     } catch (error) {
       this.toast(
         'warn',
         `The work file has no playable build: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    return writeWorkFile(doc, hash => this.assets.bytes(hash), build);
+    const written = await writeWorkFile(
+      doc,
+      hash => this.assets.bytes(hash).catch(() => null),
+      build,
+    );
+    // Each file is named once: what the work file leaves out, its build lacks too.
+    if (written.missing.length)
+      this.toast(
+        'warn',
+        `The work file leaves out ${listPaths(written.missing)}, whose contents are missing.`,
+      );
+    // What only the build lacks: den-kit's own files it could not read (a work file names them
+    // without carrying them), and contents whose read failed while the build was made.
+    const buildOnly = buildMissing.filter(path => !written.missing.includes(path)).sort();
+    if (buildOnly.length)
+      this.toast(
+        'warn',
+        `The playable build leaves out ${listPaths(buildOnly)}: ${buildOnly.length === 1 ? 'it' : 'they'} could not be read (export again).`,
+      );
+    return written.bytes;
   }
   /** Open a work file in place of this work (one undo step); false when it is refused. */
   async importWork(bytes: Uint8Array): Promise<boolean> {
@@ -1779,4 +1821,12 @@ function safeStorage(): StorageLike | null {
   } catch {
     return null;
   }
+}
+
+/** Paths for a message: "a", "a and b", "a, b and c", the rest counted after five. */
+export function listPaths(paths: readonly string[]): string {
+  const shown = paths.length > 5 ? [...paths.slice(0, 5), `${paths.length - 5} more`] : paths;
+  return shown.length > 1
+    ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
+    : (shown[0] ?? '');
 }
