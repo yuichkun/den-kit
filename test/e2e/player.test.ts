@@ -832,7 +832,11 @@ describe('the player page', () => {
     await ready(player);
     const said =
       'The server did not send assets/logo.svg and assets/tone.wav, so the work plays without them. Put the whole build folder on the server, then reload this page.';
-    assert.equal(await player.textContent('[data-testid=player-message]'), said);
+    // Each asset is checked on its own, and the message names each as its answer comes: wait for both.
+    const message = player.locator('[data-testid=player-message]');
+    for (let i = 0; i < 100 && (await message.textContent()) !== said; i++)
+      await player.waitForTimeout(50);
+    assert.equal(await message.textContent(), said);
     await player.click('[data-testid=player-start]');
     await waitPlaying(player);
     assert.equal(await player.textContent('[data-testid=player-message]'), said);
