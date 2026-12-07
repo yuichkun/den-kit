@@ -105,7 +105,8 @@ export class History {
 
   /** Record an applied transaction; `revision` is the work's revision after it. Empty transactions are ignored. */
   record(tx: Transaction, revision = tx.baseRevision + 1) {
-    if (!tx.ops.length) return;
+    // A replacement is a step even when the patches are alike: undo still goes back to the work before.
+    if (!tx.ops.length && !tx.replaced) return;
     this.redoStack = [];
     this.changes.record(tx.ops, {
       revision,
@@ -152,6 +153,8 @@ export class History {
       last.gesture === tx.gesture &&
       sameAuthor(last.author, tx.author) &&
       tx.at - last.at <= this.mergeWindowMs &&
+      !tx.replaced &&
+      !last.replaced &&
       !tx.ops.some(isStructural) &&
       !last.ops.some(isStructural)
     ) {

@@ -8,6 +8,7 @@ import { catalog } from '../../../src/sound/blocks/index.ts';
 import { AssetStore } from '../../../src/work/asset-store.ts';
 import { sha256 } from '../../../src/work/files.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
+import { emptyDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { writeWorkFile } from '../../../src/work/work-file.ts';
 
@@ -59,6 +60,19 @@ describe('importing a work file', () => {
     here.undo();
     expect([here.doc.value.id, here.doc.value.name]).toEqual([id, 'Bass']);
     expect(claims).toEqual([opened, id]);
+  });
+  it('of a work like the open one is still one step: undo goes back to the work before', async () => {
+    const here = session(memoryStorage());
+    here.restore('bass');
+    here.replace(emptyDocument('Untitled'), 'New patch');
+    const id = here.doc.value.id;
+    // The empty work's own file: alike in all but the work, so the replacement has no operations.
+    expect(await here.importWork(await writeWorkFile(here.doc.value, async () => null))).toBe(true);
+    expect(here.doc.value.id).not.toBe(id);
+    here.undo();
+    expect(here.doc.value.id).toBe(id);
+    here.undo();
+    expect(here.doc.value.name).toBe('Bass');
   });
   it('undone after another window opened the work before, says so and saves nothing', async () => {
     const storage = memoryStorage();

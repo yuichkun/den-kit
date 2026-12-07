@@ -5,9 +5,12 @@
 export class WorkLock {
   private held: { id: string; release: () => void } | null = null;
   private claims = new Map<string, Promise<boolean>>();
+  /** The work last claimed: a lock that comes after another work was claimed is let go at once. */
+  private wanted: string | null = null;
 
   /** Hold the lock of a work (letting go of the one held before); false when another window holds it. */
   claim(id: string): Promise<boolean> {
+    this.wanted = id;
     if (this.held?.id === id) return Promise.resolve(true);
     let claim = this.claims.get(id);
     if (!claim) {
@@ -35,6 +38,10 @@ export class WorkLock {
         })
         .catch(() => resolve(true));
     });
+    if (got && this.wanted !== id) {
+      release();
+      return true;
+    }
     if (got) {
       this.held?.release();
       this.held = { id, release };
