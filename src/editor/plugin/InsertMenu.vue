@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // "Add to the plugin": type to filter, arrows and Enter to pick, Esc to close.
-// Pictures list the patch's assets.
+// Pictures list the patch's assets. Only a moving mouse chooses a row, so rows
+// that slide under a resting mouse while typing never take the choice.
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { INSERTABLES } from '../../screen/inserts.ts';
 import { isImageAsset, assetsOf } from '../../work/ui.ts';
@@ -23,13 +24,17 @@ const rows = computed(() => {
     })),
     ...pictures,
   ];
-  return q
-    ? all.filter(r =>
-        `${r.title} ${r.doc} ${r.key} ${'also' in r ? (r.also ?? '') : ''}`
-          .toLowerCase()
-          .includes(q),
-      )
-    : all;
+  if (!q) return all;
+  // Names that start with what was typed come first, then names that hold it, then the rest.
+  const rank = (title: string) => {
+    const t = title.toLowerCase();
+    return t.startsWith(q) ? 0 : t.includes(q) ? 1 : 2;
+  };
+  return all
+    .filter(r =>
+      `${r.title} ${r.doc} ${r.key} ${'also' in r ? (r.also ?? '') : ''}`.toLowerCase().includes(q),
+    )
+    .sort((a, b) => rank(a.title) - rank(b.title));
 });
 function key(e: KeyboardEvent) {
   if (e.key === 'Escape') {
@@ -72,7 +77,7 @@ onMounted(() => {
         class="item as-written"
         :class="{ current: i === current }"
         :data-insert="r.key"
-        @mouseenter="current = i"
+        @mousemove="current = i"
         @click="emit('pick', r.key, r.asset)"
       >
         <span class="title">{{ r.title }}</span

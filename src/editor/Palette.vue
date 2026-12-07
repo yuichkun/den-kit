@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // The search popup (Tab on the patch) for adding a block, a control or a part by name.
+// Only a moving mouse chooses a row, so rows that slide under a resting mouse
+// while typing never take the choice.
 import { computed, nextTick, onMounted, ref, useId } from 'vue';
 import type { NodeDef } from '../work/catalog.ts';
 import { partUses } from '../work/parts.ts';
@@ -130,7 +132,7 @@ function key(e: KeyboardEvent) {
     />
     <ul :id="list" role="listbox" aria-label="Matches">
       <!-- prettier-ignore -->
-      <li v-for="(d, i) in matches" :id="optionId(i)" :key="d.type" role="option" :aria-selected="i === active" :class="{ active: i === active }" :data-type="d.type" @mouseenter="active = i" @click="emit('pick', d.type)">
+      <li v-for="(d, i) in matches" :id="optionId(i)" :key="d.type" role="option" :aria-selected="i === active" :class="{ active: i === active }" :data-type="d.type" @mousemove="active = i" @click="emit('pick', d.type)">
         <b>{{ d.title }}</b> <span class="cat">{{ d.category === 'mine' ? 'my part' : d.category }}</span>
         <div class="muted">{{ d.summary }}</div>
       </li>
