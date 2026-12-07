@@ -666,14 +666,17 @@ function updateMine() {
   margin-top: 4px;
   font-size: 12px;
 }
+/* Names are shown as written: a long one with no spaces (a file's name) breaks where it must. */
 .mname {
   font-size: 15px;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 .msub {
   color: var(--text-muted);
   font-size: 12px;
   margin: 2px 0 4px;
+  overflow-wrap: anywhere;
 }
 .mono {
   font-family: var(--font-mono);
