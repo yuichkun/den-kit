@@ -37,7 +37,7 @@ import { partPath, typeOfPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
 import { useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
-import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
+import { claimEnter, codeEditorOpen, composing, startScreenOpen } from './keys.ts';
 import { controlWriter } from './play.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
@@ -299,6 +299,7 @@ function endText(save: boolean) {
   void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus());
 }
 function textKey(e: KeyboardEvent) {
+  if (composing(e)) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();

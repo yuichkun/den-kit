@@ -6,6 +6,7 @@ import { computed, nextTick, onMounted, ref, useId } from 'vue';
 import type { NodeDef } from '../work/catalog.ts';
 import { partUses } from '../work/parts.ts';
 import { useSession } from './context.ts';
+import { composing } from './keys.ts';
 
 const emit = defineEmits<{ (e: 'pick', type: string): void; (e: 'close'): void }>();
 const session = useSession();
@@ -99,6 +100,7 @@ const show = () =>
     document.getElementById(optionId(active.value))?.scrollIntoView({ block: 'nearest' }),
   );
 function key(e: KeyboardEvent) {
+  if (composing(e)) return;
   if (e.key === 'ArrowDown') {
     active.value = Math.min(matches.value.length - 1, active.value + 1);
     void show();
