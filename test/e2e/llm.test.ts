@@ -281,6 +281,39 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
   );
 
   it(
+    'your edit made while it works, then more of the request: ⌘Z all the way gives back the work before it',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await ready(page);
+      const values = () =>
+        kit(page, k => ({
+          hz: k.doc.value.nodes.cut1.values.hz,
+          gain: k.doc.value.nodes.gain1.values.gain,
+          steps: k.history.size,
+        }));
+      const start = await values();
+      await prompt(page, 'open the filter, then raise the level', true);
+      await page.waitForFunction(
+        () => (window as any).__kit.doc.value.nodes.cut1.values.hz === 1500,
+        null,
+        { timeout: 15000 },
+      );
+      await kit(page, k => k.commit([{ op: 'setValue', node: 'cut1', port: 'hz', value: 444 }]));
+      const line = await settled(page, 'open the filter, then raise the level', 30000);
+      assert.equal(line.status, 'applied', JSON.stringify(line));
+      assert.deepEqual(await values(), { hz: 444, gain: 0.2, steps: start.steps + 2 });
+      await page.locator('[data-testid=ai-input]').blur();
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await values(), { hz: 444, gain: start.gain, steps: start.steps + 1 });
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await values(), start);
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it(
     'a Codex crash fails the request clearly; Codex restarts and the next request works',
     { timeout: 120000 },
     async () => {
