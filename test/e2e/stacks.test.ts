@@ -236,4 +236,45 @@ describe('copies (×N)', () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
+
+  it('inside a part, the bars of a knob that is a parameter start from the value of the use, as it plays', async () => {
+    const { page, errors } = await fresh();
+    const use: string = await kit(page, k => {
+      k.commit([{ op: 'makePart', ids: ['osc1', 'filter1', 'vca1'], name: 'Tone' }]);
+      const id = Object.keys(k.doc.value.nodes).find(n => k.doc.value.nodes[n].type === 'kit.part');
+      k.commit([{ op: 'setValue', node: id, port: 'resonance', value: 3 }]);
+      k.enterPart(id);
+      return id;
+    });
+    assert.equal(await kit(page, k => k.partPath.value.length), 1, `inside ${use}`);
+    await select(page, 'filter1');
+    await page.click('[data-testid=stack-section] [data-count="4"]');
+    assert.equal(
+      await kit(
+        page,
+        k =>
+          k.commit([
+            {
+              op: 'setSpread',
+              node: 'filter1',
+              port: 'resonance',
+              spread: { kind: 'range', amount: 1 },
+            },
+          ]).ok,
+      ),
+      true,
+    );
+    // The use's resonance is 3: the four copies play 2, 2.67, 3.33 and 4 (the knob inside keeps 0.707).
+    await page.waitForFunction(() =>
+      (document.querySelector('[data-spread=resonance] .ends span')?.textContent ?? '').startsWith(
+        '2.0',
+      ),
+    );
+    const ends = await page.$$eval('[data-spread=resonance] .ends span', els =>
+      els.map(e => parseFloat(e.textContent ?? '')),
+    );
+    assert.deepEqual(ends, [2, 4]);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 });
