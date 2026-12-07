@@ -602,7 +602,13 @@ export class LlmController {
       },
       render: request => this.checkRenderer().render(request),
       readAsset: asset => this.session.assets.read(asset),
-      look: (doc, picture) => this.session.look({ doc, picture }),
+      // The picture goes as a PNG data URL (4 characters for every 3 bytes), which must fit the bridge.
+      look: (doc, picture) =>
+        this.session.look({
+          doc,
+          picture,
+          maxBytes: Math.floor((MAX_TOOL_IMAGE - 'data:image/png;base64,'.length) / 4) * 3,
+        }),
       viewPicture: async id => {
         const asset = assetsOf(this.session.doc.value.files)[id] ?? SHOWCASE_ASSETS[id];
         const url =

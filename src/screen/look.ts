@@ -30,6 +30,8 @@ export interface LookOptions {
   picture?: boolean;
   /** The longest side of the picture, in pixels (the design size is scaled down to fit). */
   maxSide?: number;
+  /** The most bytes the picture may have: a larger one is drawn smaller until it fits, or left out. */
+  maxBytes?: number;
   /** The work's pod: code parts are drawn from it (when it is up; the look never starts it). */
   pod?: CodePartSource | null;
 }
@@ -341,11 +343,21 @@ export async function lookAt(
       width = 0,
       height = 0;
     if (options.picture) {
-      const scale = Math.min(1, (options.maxSide ?? 1200) / Math.max(W, H));
-      const shot = scale === 1 ? full : await capture(panel, { ...base, scale });
-      png = await pngBytes(shot.canvas);
-      width = shot.width;
-      height = shot.height;
+      let scale = Math.min(1, (options.maxSide ?? 1200) / Math.max(W, H));
+      let shot = scale === 1 ? full : await capture(panel, { ...base, scale });
+      let bytes = await pngBytes(shot.canvas);
+      // Photos make large PNGs: draw it smaller, by how much it is over and a little more.
+      const max = options.maxBytes ?? Infinity;
+      for (let tries = 0; bytes.length > max && tries < 3; tries++) {
+        scale *= 0.9 * Math.sqrt(max / bytes.length);
+        shot = await capture(panel, { ...base, scale });
+        bytes = await pngBytes(shot.canvas);
+      }
+      if (bytes.length <= max) {
+        png = bytes;
+        width = shot.width;
+        height = shot.height;
+      }
     }
     return {
       issues: dedupe(issues),
