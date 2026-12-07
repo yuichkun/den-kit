@@ -17,6 +17,7 @@ import PluginWindow from '../screen/PluginWindow.vue';
 import { WORKS, type Work } from '../screen/showcase/index.ts';
 import { useSession } from './context.ts';
 import { MAX_REQUEST } from '../ai/requests.ts';
+import { cutText } from '../work/text.ts';
 
 defineProps<{ replaces?: boolean }>();
 const emit = defineEmits<{ (e: 'close', asked: boolean): void; (e: 'settings'): void }>();
@@ -69,7 +70,7 @@ async function start(
   options: { work?: Work; look?: Work; sound?: StarterId | 'empty' | 'part' } = {},
 ) {
   const request = text.value.trim();
-  const name = request ? request.slice(0, 40) : 'Untitled';
+  const name = request ? cutText(request, 40) : 'Untitled';
   void session.ensureAudio().then(ok => {
     if (ok) void session.connectMidi();
   }); // picking is the click that may start sound
@@ -78,7 +79,7 @@ async function start(
   if (kind === 'work' && options.work) session.loadWork(options.work, options.look);
   else if (part) {
     session.replace(
-      partStarter(session.catalog, request ? request.slice(0, 40) : 'Part'),
+      partStarter(session.catalog, request ? cutText(request, 40) : 'Part'),
       'Start from a part',
     );
     session.enterPart('part1');

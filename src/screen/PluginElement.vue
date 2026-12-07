@@ -10,6 +10,7 @@ import type { WidgetSpec } from './spec.ts';
 import PluginCanvas from './PluginCanvas.vue';
 import PluginCode from './PluginCode.vue';
 import { LEVEL, type Meters } from './meters.ts';
+import { wholeText } from '../work/text.ts';
 
 const props = defineProps<{
   element: UiElement;
@@ -76,7 +77,7 @@ const lit = computed(() =>
 const ledColor = computed(() => (el.value.kind === 'led' ? cssColor(el.value.color) : ''));
 const svgSrc = computed(() =>
   el.value.kind === 'svg'
-    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(el.value.svg)}`
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(wholeText(el.value.svg))}`
     : '',
 );
 const stroke = computed(() =>
