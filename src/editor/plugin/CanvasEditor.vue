@@ -9,6 +9,7 @@ import PluginWindow from '../../screen/PluginWindow.vue';
 import type { PluginSpec } from '../../screen/spec.ts';
 import { useKeys, useSession } from '../context.ts';
 import { controlWriter } from '../play.ts';
+import { composing } from '../keys.ts';
 import CodeArea from '../CodeArea.vue';
 
 const props = defineProps<{ id: string }>();
@@ -76,6 +77,7 @@ function apply() {
   else source.value?.focus();
 }
 function key(e: KeyboardEvent) {
+  if (composing(e)) return;
   if (e.key === 'Tab') {
     e.preventDefault();
     const t = e.target as HTMLTextAreaElement;

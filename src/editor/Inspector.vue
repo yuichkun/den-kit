@@ -78,9 +78,14 @@ const issues = computed(() => {
       : i.node === node.value!.id,
   );
 });
-const inputs = computed(() =>
-  node.value ? session.catalog.inputs(node.value).filter(p => !p.hidden) : [],
-);
+/** The inputs listed here. A grid's steps are set on the module; one with a cable in is listed, so the cable can be taken out. */
+const inputs = computed(() => {
+  if (!node.value) return [];
+  const steps = new Set(session.catalog.grid(node.value).flat());
+  return session.catalog
+    .inputs(node.value)
+    .filter(p => !p.hidden && (!steps.has(p.id) || !!incoming(p.id)));
+});
 const incoming = (port: string) =>
   edges.value.find(e => e.to.node === node.value?.id && e.to.port === port);
 

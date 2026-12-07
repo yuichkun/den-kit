@@ -254,7 +254,8 @@ function keydown(e: KeyboardEvent) {
     focus();
     return;
   }
-  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z takes back the last mark, not an edit.
+  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z and ⇧⌘Z (or ⌘Y) take back and do again
+  // changes to the sketch, not edits.
   if (session.inking.value && !inOtherField(e)) {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -262,10 +263,17 @@ function keydown(e: KeyboardEvent) {
       session.inking.value = null;
       return;
     }
-    if (mod && !e.altKey && e.code === 'KeyZ' && !inPrompt(e) && inkView.value) {
+    if (
+      mod &&
+      !e.altKey &&
+      (e.code === 'KeyZ' || e.code === 'KeyY') &&
+      !inPrompt(e) &&
+      inkView.value
+    ) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (!e.shiftKey) session.undoMark(inkView.value);
+      if (e.code === 'KeyZ' && !e.shiftKey) session.undoMark(inkView.value);
+      else session.redoMark(inkView.value);
       return;
     }
   }

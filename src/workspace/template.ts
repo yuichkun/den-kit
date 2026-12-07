@@ -1,8 +1,8 @@
 // The screen project a work starts with (pod-template: Vite, TypeScript,
 // ESLint, den-kit's SDK for code parts, and a guide for the AI), and the one file
 // den-kit writes from the patch on every change: src/kit/controls.ts, the
-// controls a part can read and move, with their ranges, as code (so a wrong id
-// is a type error).
+// controls a part can read and move, with their ranges and the values a
+// double-click returns them to, as code (so a wrong id is a type error).
 import { GENERATED_FILES, textFiles, type WorkFile } from '../work/files.ts';
 import type { Parameter } from '../work/parameters.ts';
 
@@ -69,7 +69,7 @@ export default part({
 
 const literal = (v: unknown) => JSON.stringify(v);
 
-/** src/kit/controls.ts for the patch's controls (knobs, sliders, switches, buttons, XY pads; on the plugin or not). */
+/** src/kit/controls.ts for the patch's controls (knobs, sliders, switches, buttons, XY pads; on the plugin or not). A knob's or slider's entry is a behaviors Range. */
 export function controlsSource(controls: Readonly<Record<string, Parameter>>): string {
   const lines: string[] = [];
   for (const c of Object.values(controls).sort((a, b) => a.id.localeCompare(b.id))) {
@@ -79,6 +79,7 @@ export function controlsSource(controls: Readonly<Record<string, Parameter>>): s
         `min: ${Number(c.min ?? 0)}`,
         `max: ${Number(c.max ?? 1)}`,
         `scale: ${literal(c.scale === 'log' ? 'log' : 'linear')}`,
+        `default: ${Number(c.default.value ?? c.min ?? 0)}`,
       );
       if (c.unit) fields.push(`unit: ${literal(c.unit)}`);
     }

@@ -63,6 +63,18 @@ describe("the work's files", () => {
     expect(hashed).toBe(false);
   });
 
+  it('refuses a text file over 1 MB, and keeps one of 1 MB as text', async () => {
+    const mb = 1024 * 1024;
+    expect(await checkFile('src/data.json', text('a'.repeat(mb)), sha256)).toMatchObject({
+      ok: true,
+      file: { text: expect.any(String) },
+    });
+    expect(await checkFile('src/data.json', text('a'.repeat(mb + 1)), sha256)).toEqual({
+      ok: false,
+      reason: expect.stringMatching(/a text file may hold at most 1 MB/),
+    });
+  });
+
   it('knows file formats by their first bytes', () => {
     expect(sniff(PNG)).toContain('image/png');
     expect(sniff(WAV)).toContain('audio/wav');
