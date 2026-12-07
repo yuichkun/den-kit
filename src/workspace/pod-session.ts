@@ -526,6 +526,8 @@ export class PodSession {
       // What the project holds is its own work's: it never lands in another work opened since.
       if (doc.id !== this.work) return { changes: {}, skipped: [], refused: OTHER_WORK };
       this.unread = false;
+      // What den-kit knew of the project before reading it: known again if the read does not land.
+      const knownBefore = new Map(this.known);
       const { files, assets, skipped } = await this.readBack(doc);
       const base = textFiles(doc.files);
       const stored = assetsOf(doc.files);
@@ -565,7 +567,9 @@ export class PodSession {
       if (Object.keys(files).some(shown)) this.reloads.value++;
       if (!intents.length) return { changes, skipped };
       if (this.session.doc.value.id !== doc.id) {
-        // Another work opened while the project was read: read it again once its work is back.
+        // Another work opened while the project was read: what was read stays unread, so that its work, once
+        // back, is not written over what the command changed, and the next read back brings that in.
+        this.known = knownBefore;
         this.unread = true;
         return { changes: {}, skipped, refused: OTHER_WORK };
       }

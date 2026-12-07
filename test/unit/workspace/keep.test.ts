@@ -79,7 +79,7 @@ function harness(project: Record<string, string>) {
   };
   const pod = new PodSession(session, { kind: 'fake', create: async () => host }, kitFiles());
   pods.push(pod);
-  return { pod, files };
+  return { pod, files, host, session };
 }
 
 describe('reading the project back', () => {
@@ -108,5 +108,41 @@ describe('reading the project back', () => {
     const land = vi.fn(() => ({ ok: true as const }));
     expect(await pod.keepChanges(land)).toEqual({ changes: {}, skipped: [] });
     expect(land).not.toHaveBeenCalled();
+  });
+
+  it('another work opened while the project is read back: nothing lands there, and once its work is back the change is neither written over nor lost', async () => {
+    const { pod, files, host, session } = harness({ 'src/main.ts': 'work\n' });
+    const ready = pod.ensure();
+    await vi.advanceTimersByTimeAsync(1000);
+    await ready;
+    const at = (path: string) => `${pod.projectDir}/${path}`;
+    const mine = session.doc.value;
+    // A command changed a file; another work opens (an import) while den-kit reads the project.
+    files.set(at('src/main.ts'), 'command\n');
+    const run = host.run.bind(host);
+    let open = true;
+    host.run = async (command, options) => {
+      const result = await run(command, options);
+      if (open && command.includes('ls-files -co')) {
+        open = false;
+        (session.doc as { value: typeof mine }).value = { ...mine, id: 'another-work' };
+      }
+      return result;
+    };
+    const land = vi.fn(() => ({ ok: true as const }));
+    expect(await pod.keepChanges(land)).toMatchObject({ changes: {}, refused: expect.any(String) });
+    expect(land).not.toHaveBeenCalled();
+    // Undo: its work comes back, and den-kit writes the work into the project, but not over the command's change.
+    (session.doc as { value: typeof mine }).value = mine;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(files.get(at('src/main.ts'))).toBe('command\n');
+    // The next read back brings it into the work.
+    expect(await pod.keepChanges(land)).toEqual({
+      changes: { 'src/main.ts': 'changed' },
+      skipped: [],
+    });
+    expect(land).toHaveBeenCalledWith([
+      { op: 'setProjectFiles', files: { 'src/main.ts': 'command\n' } },
+    ]);
   });
 });

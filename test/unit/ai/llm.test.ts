@@ -385,7 +385,7 @@ describe('while it works', () => {
     });
   });
 
-  it('loading another patch stops it, and nothing more lands on the new patch, another work', async () => {
+  it('loading another patch stops it; nothing more lands on the new patch, another work that shows none of it', async () => {
     const o = llm.run('wobble');
     session.loadStarter('pad');
     expect(t.last('llm.stop')).toEqual({ t: 'llm.stop', id: o.id });
@@ -393,10 +393,11 @@ describe('while it works', () => {
     expect(r.success).toBe(false);
     expect(session.doc.value.nodes.lfo2).toBeUndefined();
     t.done(o.id, 'interrupted');
+    // The patch loaded is another work: its panel shows only its own requests, as any other work's does.
     expect(requests.history.value).toEqual([]);
   });
 
-  it('undoing a load stops it, and nothing more lands on the work that comes back', async () => {
+  it('undoing a load stops it; nothing more lands on the work that comes back, which shows none of it', async () => {
     session.loadStarter('pad');
     const o = llm.run('wobble');
     session.undo();

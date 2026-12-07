@@ -136,6 +136,7 @@ export function withAI(session: KitSession): KitSession {
   return session;
 }
 
+let stories = 0;
 /** A session on `doc` (the Bass starter unless given), with no storage and no sound. */
 export function storySession(doc: PatchDocument = starter('bass', catalog)): KitSession {
   const session = new KitSession({
@@ -143,7 +144,9 @@ export function storySession(doc: PatchDocument = starter('bass', catalog)): Kit
     createWorker: () => silentCompiler() as unknown as Worker,
     engine: silentEngine(),
   });
-  session.replace(doc, 'Story', false);
+  // A work of its own: stories share one page, and a second session on the same work is a second
+  // window on it, which den-kit refuses.
+  session.replace({ ...doc, id: `story-${++stories}` }, 'Story', false);
   return session;
 }
 
