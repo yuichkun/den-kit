@@ -433,6 +433,14 @@ describe('patch editor', () => {
         Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').values.value,
     );
     assert.ok(after > before, `${before} → ${after}`);
+    // A double-click returns it to the input's default (1000 Hz), not the bottom of its range.
+    await dial.dblclick();
+    const reset = await kit(
+      page,
+      k =>
+        Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').values.value,
+    );
+    assert.ok(Math.abs(reset - 1000) < 1e-6, String(reset));
     await page.selectOption('[data-testid=plugin-theme]', 'neon');
     assert.equal(await kit(page, k => k.doc.value.panel.theme), 'neon');
     // Edit layout: drag the widget.
