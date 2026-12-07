@@ -8,7 +8,7 @@ import audio from 'virtual:kit-host-audio';
 import podConfig from 'virtual:kit-pod';
 import type { Host, PodFactory } from '../src/host/index.ts';
 import { startEditor } from '../src/editor/start.ts';
-import { BridgeClient } from '../desktop/page/bridge-client.ts';
+import { BridgeClient, fetchBridgeToken } from '../desktop/page/bridge-client.ts';
 import { browserStorage } from '../desktop/page/storage.ts';
 import { developerWording } from './ai-wording.ts';
 import { tabCapture } from './tab-capture.ts';
@@ -46,19 +46,21 @@ const workspace: PodFactory = podConfig.fakeUrl
         reason: 'Project tools are not configured.',
         fix: 'Put BROWSERPOD_API_KEY=… in .env (a key from console.browserpod.io), then restart `vp run dev`.',
       };
+// The bridge's token comes from the page's server by fetch(), not from a module that any script here could import.
+const bridgeToken = bridgeConfig.bridge ? await fetchBridgeToken().catch(() => null) : null;
 const host: Host = {
   storage: browserStorage(),
   // Without a token (no bridge was started) the AI says it is offline and the editor works on.
   // Settings chooses the model, effort and speed through the bridge (scripts/dev.ts lets it).
   ai: new BridgeClient({
-    token: bridgeConfig.token,
+    token: bridgeToken,
     wording: developerWording,
     settings: 'bridge',
   }),
   account: null,
   workspace,
   // Code parts load from each work's own origin on the bridge (none without a bridge).
-  sandbox: bridgeConfig.token ? devSandbox(bridgeConfig.token, bridgeConfig.port) : null,
+  sandbox: bridgeToken ? devSandbox(bridgeToken, bridgeConfig.port) : null,
   fetch: null,
   screenCapture: tabCapture(),
   audio,

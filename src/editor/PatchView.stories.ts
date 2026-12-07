@@ -3,7 +3,7 @@
 // beside it (docs/design-system.md).
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
-import { expect, userEvent } from 'storybook/test';
+import { expect, userEvent, waitFor } from 'storybook/test';
 import { catalog } from '../sound/blocks/index.ts';
 import { WORKS } from '../screen/showcase/index.ts';
 import { applyIntents } from '../work/ops.ts';
@@ -75,6 +75,21 @@ export const InsideAPart: Story = patch(() => {
   session.enterPart('saw1');
   return session;
 });
+
+/** A patch narrower than the palette's categories and two tiles: the categories become tabs above the tiles. */
+export const Narrow: Story = {
+  render: () =>
+    // The patch fills its positioned container, as the workspace in App.vue is.
+    mount(
+      storySession(bass()),
+      () => h(PatchView),
+      'display:block;position:relative;height:100vh;width:520px',
+    ),
+  play: async ({ canvasElement }) => {
+    await patchDrawn(canvasElement);
+    await waitFor(() => expect(canvasElement.querySelector('.grid-palette.narrow')).not.toBeNull());
+  },
+};
 
 /**
  * A beat: a Step Sequencer whose rows play three Samplers. Pressing a step turns it on or off.
