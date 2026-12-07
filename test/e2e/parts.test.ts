@@ -275,6 +275,62 @@ describe('parts', () => {
     await page.close();
   });
 
+  it('two parts deep, a knob both parts show shows and sets the value of the outer use', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => {
+      const r = k.commit([
+        { op: 'makePart', ids: ['filter1'], name: 'Inner' },
+        { op: 'makePart', ids: ['cut1', 'inner1'], name: 'Tone' },
+        { op: 'addParam', part: 'tone', node: 'inner1', port: 'resonance', id: 'peak' },
+        { op: 'setValue', node: 'tone1', port: 'peak', value: 5 },
+      ]);
+      if (!r.ok) throw r.error;
+    });
+    await page.dblclick('.vue-flow__node[data-id="tone1"] header');
+    await page.waitForSelector('.vue-flow__node[data-id="inner1"]');
+    await page.dblclick('.vue-flow__node[data-id="inner1"] header');
+    await page.waitForSelector('.vue-flow__node[data-id="filter1"]');
+    await page.click('.vue-flow__node[data-id="filter1"] header');
+    const field = page
+      .locator('[data-testid=inspector] .row', { hasText: 'resonance' })
+      .first()
+      .locator('.value-field');
+    assert.equal(await field.textContent(), '5.00', 'the value that plays');
+    await field.dblclick();
+    await page.keyboard.press('Control+KeyA');
+    await page.keyboard.type('1.5');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+      () => (window as any).__kit.doc.value.nodes.tone1.values.peak === 1.5,
+    );
+    assert.equal(await kit(page, k => k.doc.value.nodes.inner1.values.resonance), 0.707);
+    assert.equal(
+      await kit(
+        page,
+        (k: any) =>
+          (Object.values(k.validation.value.flat.doc.nodes) as any[]).find(
+            n => n.type === 'den.filter',
+          )?.values.resonance,
+      ),
+      1.5,
+      'what plays follows',
+    );
+    assert.equal(await field.textContent(), '1.50');
+    // The ◆ knob on the module turns the same value.
+    const box = await settledBox(
+      page,
+      '.vue-flow__node[data-id="filter1"] [data-param=resonance] svg',
+    );
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y - 40, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForFunction(() => (window as any).__kit.doc.value.nodes.tone1.values.peak > 1.5);
+    assert.equal(await kit(page, k => k.doc.value.nodes.inner1.values.resonance), 0.707);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('the start screen starts from an empty part, opened from the inside; what was typed is asked there', async () => {
     const { page, errors } = await openKit(h, { startScreen: true, start: false });
     await page.waitForSelector('[data-testid=start-screen]');

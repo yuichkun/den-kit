@@ -965,8 +965,8 @@ export function expandedId(
 /**
  * The patch as seen from one place: the main patch (its modules and the
  * parts' uses, not their insides) or the inside of the part entered through
- * `path`, where a knob that is a parameter shows the value of the use it was
- * entered through. Ids are the document's own.
+ * `path`, where a knob that is a parameter shows the value where it is kept
+ * (valueHolder). Ids are the document's own.
  */
 export function partView(doc: PatchDocument, path: readonly NodeId[] = []): PatchDocument {
   const use = path.length ? doc.nodes[path.at(-1)!] : undefined;
@@ -976,17 +976,13 @@ export function partView(doc: PatchDocument, path: readonly NodeId[] = []): Patc
   const nodes: Record<NodeId, PatchNode> = {};
   for (const n of Object.values(doc.nodes)) {
     if (n.inside !== scope) continue;
-    const params =
-      def && use ? def.params.filter(p => p.node === n.id && Object.hasOwn(use.values, p.id)) : [];
-    nodes[n.id] = params.length
-      ? {
-          ...n,
-          values: {
-            ...n.values,
-            ...Object.fromEntries(params.map(p => [p.port, use!.values[p.id]!])),
-          },
-        }
-      : n;
+    const held = (def?.params ?? []).flatMap(p => {
+      if (p.node !== n.id) return [];
+      const at = valueHolder(doc, path, n.id, p.port);
+      const value = doc.nodes[at.node]?.values[at.port];
+      return at.node !== n.id && value !== undefined ? [[p.port, value] as const] : [];
+    });
+    nodes[n.id] = held.length ? { ...n, values: { ...n.values, ...Object.fromEntries(held) } } : n;
   }
   const edges = Object.fromEntries(
     Object.entries(doc.edges).filter(([, e]) => nodes[e.from.node] && nodes[e.to.node]),
@@ -994,7 +990,7 @@ export function partView(doc: PatchDocument, path: readonly NodeId[] = []): Patc
   return { ...doc, nodes, edges };
 }
 
-/** Edits planned on a part's view, as edits of the patch: a knob that is a parameter sets the value of the use it was entered through. */
+/** Edits planned on a part's view, as edits of the patch: a knob that is a parameter sets the value where it is kept (valueHolder). */
 export function fromPartView<T extends { op: string }>(
   doc: PatchDocument,
   path: readonly NodeId[],
@@ -1006,7 +1002,30 @@ export function fromPartView<T extends { op: string }>(
   return intents.map(i => {
     if (i.op !== 'setValue') return i;
     const v = i as unknown as { node: NodeId; port: PortId };
-    const p = def.params.find(q => q.node === v.node && q.port === v.port);
-    return p ? { ...i, node: use.id, port: p.id } : i;
+    const at = valueHolder(doc, path, v.node, v.port);
+    return at.node !== v.node ? { ...i, node: at.node, port: at.port } : i;
   });
+}
+
+/**
+ * Where the value of a knob inside the part entered through `path` is kept: on the use whose
+ * parameter stands for it, and, where the part around shows that parameter in turn, on the use
+ * further out, up to the outermost; on the knob itself when no parameter stands for it.
+ */
+export function valueHolder(
+  doc: PatchDocument,
+  path: readonly NodeId[],
+  node: NodeId,
+  port: PortId,
+): PortRef {
+  let at: PortRef = { node, port };
+  for (const id of [...path].reverse()) {
+    const use = doc.nodes[id];
+    const p = use?.part
+      ? doc.parts[use.part]?.params.find(q => q.node === at.node && q.port === at.port)
+      : undefined;
+    if (!p) break;
+    at = { node: id, port: p.id };
+  }
+  return at;
 }

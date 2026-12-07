@@ -7,7 +7,7 @@ import { computed, ref } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
 import type { PortDef } from '../work/catalog.ts';
 import type { PatchNode } from '../work/schema.ts';
-import { membersOf, usesOf } from '../work/parts.ts';
+import { membersOf, usesOf, valueHolder } from '../work/parts.ts';
 import { formatCpu } from '../work/cost.ts';
 import { copiesOf } from '../work/stacks.ts';
 import type { Issue } from '../work/issues.ts';
@@ -78,7 +78,7 @@ const portName = computed(() => {
   const p = node.value.inside ? session.doc.value.parts[node.value.inside] : undefined;
   return [...(p?.inputs ?? []), ...(p?.outputs ?? [])].find(q => q.node === props.id)?.id ?? '?';
 });
-/** Inside a part, a knob that is one of its parameters shows (and sets) the value of the use we came through. */
+/** Inside a part, a knob that is one of its parameters shows (and sets) the value of a use: the one we came through, or one further out (valueHolder). */
 const useHere = computed(() => session.partPath.value.at(-1));
 const paramOf = (p: PortDef) => {
   const inside = node.value.inside;
@@ -124,11 +124,17 @@ const load = computed(() => {
   return cpu >= 0.01 ? formatCpu(cpu).replace(' CPU', '') : '';
 });
 
+/** Where a knob's value is kept, and the value there. */
+const holder = (p: PortDef) =>
+  paramOf(p)
+    ? valueHolder(session.doc.value, session.partPath.value, props.id, p.id)
+    : { node: props.id, port: p.id };
+const held = (p: PortDef) => {
+  const at = holder(p);
+  return session.doc.value.nodes[at.node]?.values[at.port] ?? node.value.values[p.id];
+};
 function commitValue(port: PortDef, value: number | boolean, gesture?: string) {
-  const param = paramOf(port);
-  const target = param
-    ? { node: useHere.value!, port: param.id }
-    : { node: props.id, port: port.id };
+  const target = holder(port);
   const r = session.commit(
     [{ op: 'setValue', node: target.node, port: target.port, value, clamp: true }],
     // The knob's gesture (a wheel names only a time) joins only this value's changes.
@@ -143,11 +149,7 @@ function setConfig(key: string, value: string) {
   const r = session.commit([{ op: 'setConfig', node: props.id, key, value }]);
   if (!r.ok) session.toast('warn', r.error.message);
 }
-const num = (p: PortDef) => {
-  const param = paramOf(p);
-  const own = param ? session.doc.value.nodes[useHere.value!]?.values[param.id] : undefined;
-  return Number(own ?? node.value.values[p.id] ?? p.default ?? 0);
-};
+const num = (p: PortDef) => Number(held(p) ?? p.default ?? 0);
 
 const knobRange = (p: PortDef) => ({ min: p.uiMin ?? p.min ?? 0, max: p.uiMax ?? p.max ?? 1 });
 const precord = (p: PortDef) =>
@@ -284,8 +286,8 @@ const voiceText = computed(() =>
           <button
             v-else-if="isToggle(p)"
             class="tgl nodrag"
-            :class="{ on: !!node.values[p.id] }"
-            @click.stop="commitValue(p, !node.values[p.id])"
+            :class="{ on: !!held(p) }"
+            @click.stop="commitValue(p, !held(p))"
           >
             {{ shortLabel(p) }}
           </button>

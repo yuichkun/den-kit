@@ -10,7 +10,7 @@ import { KIT_TOOLS, developerInstructions } from '../../../src/ai/llm-spec.ts';
 import { KitSession } from '../../../src/editor/session.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
-import { fromPartView, partView } from '../../../src/work/parts.ts';
+import { fromPartView, partView, valueHolder } from '../../../src/work/parts.ts';
 import { partStarter, starter } from '../../../src/work/starters.ts';
 import { validate } from '../../../src/work/validate.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
@@ -108,6 +108,38 @@ describe('part views', () => {
       intents[1],
     ]);
     expect(partView(doc, ['gone'])).toEqual(partView(doc, []));
+  });
+  it('two parts deep, a knob both parts show is kept on the outermost use: the view shows that value and edits go there', () => {
+    const doc = applyIntents(
+      starter('bass', catalog),
+      [
+        { op: 'makePart', ids: ['filter1'], name: 'Inner' },
+        { op: 'makePart', ids: ['cut1', 'inner1'], name: 'Tone' },
+        { op: 'addParam', part: 'tone', node: 'inner1', port: 'resonance', id: 'peak' },
+        { op: 'setValue', node: 'tone1', port: 'peak', value: 5 },
+      ],
+      catalog,
+    ).doc;
+    const deep = ['tone1', 'inner1'];
+    expect(valueHolder(doc, deep, 'filter1', 'resonance')).toEqual({ node: 'tone1', port: 'peak' });
+    expect(valueHolder(doc, ['tone1'], 'inner1', 'resonance')).toEqual({
+      node: 'tone1',
+      port: 'peak',
+    });
+    expect(valueHolder(doc, deep, 'filter1', 'cutoff')).toEqual({
+      node: 'filter1',
+      port: 'cutoff',
+    });
+    // What the view shows is what plays.
+    const plays = Object.values(validate(doc, catalog).flat.doc.nodes).find(
+      n => n.type === 'den.filter',
+    )!.values.resonance;
+    expect(plays).toBe(5);
+    expect(partView(doc, deep).nodes.filter1!.values.resonance).toBe(5);
+    expect(partView(doc, ['tone1']).nodes.inner1!.values.resonance).toBe(5);
+    expect(
+      fromPartView(doc, deep, [{ op: 'setValue', node: 'filter1', port: 'resonance', value: 1.5 }]),
+    ).toEqual([{ op: 'setValue', node: 'tone1', port: 'peak', value: 1.5 }]);
   });
 });
 

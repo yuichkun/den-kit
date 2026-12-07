@@ -16,6 +16,7 @@ import ValueField from './ValueField.vue';
 import InputSelect from './InputSelect.vue';
 import StackSection from './StackSection.vue';
 import { stackable } from '../work/stacks.ts';
+import { valueHolder } from '../work/parts.ts';
 import { typeOfPath } from '../work/files.ts';
 import { assetsOf } from '../work/ui.ts';
 
@@ -195,13 +196,14 @@ const paramOf = (p: PortDef) =>
         q => q.node === node.value!.id && q.port === p.id,
       )
     : undefined;
-const useHere = computed(() => session.partPath.value.at(-1));
-const useValue = (paramId: string) =>
-  useHere.value ? session.doc.value.nodes[useHere.value]?.values[paramId] : undefined;
-const useParamPort = (paramId: string) =>
-  useHere.value
-    ? session.catalog.input(session.doc.value.nodes[useHere.value]!, paramId)
-    : undefined;
+/** Inside a part: the use whose value a knob that is a parameter shows and sets (the one we came through, or one further out), its port there and the value. */
+function heldBy(p: PortDef) {
+  if (!node.value || !paramOf(p)) return undefined;
+  const at = valueHolder(session.doc.value, session.partPath.value, node.value.id, p.id);
+  const use = at.node !== node.value.id ? session.doc.value.nodes[at.node] : undefined;
+  const port = use ? session.catalog.input(use, at.port) : undefined;
+  return use && port ? { node: use.id, port, value: use.values[at.port] } : undefined;
+}
 function toggleParam(p: PortDef) {
   const part = node.value!.inside!;
   const param = paramOf(p);
@@ -595,11 +597,11 @@ function updateMine() {
             </button>
           </template>
           <template v-else-if="isParamInput(p, scope)">
-            <template v-if="paramOf(p) && useHere && useParamPort(paramOf(p)!.id)">
+            <template v-if="heldBy(p)">
               <ValueField
-                :node="useHere"
-                :port="useParamPort(paramOf(p)!.id)!"
-                :value="useValue(paramOf(p)!.id)"
+                :node="heldBy(p)!.node"
+                :port="heldBy(p)!.port"
+                :value="heldBy(p)!.value"
               />
             </template>
             <ValueField v-else :node="node.id" :port="p" :value="node.values[p.id]" />
