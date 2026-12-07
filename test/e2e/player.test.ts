@@ -1,15 +1,18 @@
 // The playable build without den-kit: the work file den-kit exports carries it; one
 // static server serves it, another one on a second origin serves the built code
 // parts (built with a picture of the work that a part imports). The player plays
-// when clicked, the computer keys play notes, a code part shows from its own
-// origin, the work's own font and a control's pictures are loaded, and moving a
-// control changes only the player's own state. The record and the build are of
-// the work as it was when the export started: the build's document is the
-// record's without the text files, which only the record keeps. The build plays
+// when clicked, the computer keys play notes in the octave den-kit plays them in
+// and ⌘. stops all sound as it does in den-kit, a code part shows from its own
+// origin and reads a text file of the work's assets/ with kit.asset, the work's own
+// font and a control's pictures are loaded, and moving a control changes only the
+// player's own state. The record and the build are of the work as it was when the
+// export started: the build's document is the record's without the text files
+// outside assets/, which only the record keeps. The build plays
 // the whole sound, whatever the editor has soloed, and names the work's assets the
 // server does not send while it plays the rest. The sound comes back after the
 // browser or device suspends it, and after the audio device closes; a build missing
-// one of its files says so instead of offering to play. Needs den-kit's player build
+// one of its files says so instead of offering to play. A Sampler whose gate was left
+// on plays its sound as the page starts. Needs den-kit's player build
 // (vp run build makes dist/player/).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +25,7 @@ import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { parseDocument } from '../../src/work/persistence.ts';
 import { PLAYER_FOLDER } from '../../src/work/playable.ts';
-import { assetFontFamily } from '../../src/work/ui.ts';
+import { assetFontFamilies } from '../../src/work/ui.ts';
 import { readZip } from '../../src/work/zip.ts';
 
 const TYPES: Record<string, string> = {
@@ -54,6 +57,15 @@ export default part({ mount(root) {
   img.src = logo;
 } });
 `;
+const NOTES = '{"title":"Dawn"}\n';
+// A code part that shows a text file of the work, read with kit.asset.
+const NOTES_PART = `import { part } from '../kit';
+export default part({ mount(root, kit) {
+  void kit.asset('assets/notes.json').then(async url => {
+    root.dataset.notes = url ? await (await fetch(url)).text() : 'none';
+  });
+} });
+`;
 /** A work file's entries by path. */
 const entriesOf = (bytes: number[]) =>
   new Map(
@@ -64,11 +76,43 @@ const entriesOf = (bytes: number[]) =>
     }).map(e => [e.path, e.data] as const),
   );
 const json = (data: Uint8Array | undefined) => JSON.parse(new TextDecoder().decode(data));
-/** A record's document without its text files, as the build's build.json has it. */
+/** A record's document without its text files outside assets/, as the build's build.json has it. */
 const withoutText = (doc: { files: Record<string, object> }) => ({
   ...doc,
-  files: Object.fromEntries(Object.entries(doc.files).filter(([, file]) => !('text' in file))),
+  files: Object.fromEntries(
+    Object.entries(doc.files).filter(
+      ([path, file]) => !('text' in file) || path.startsWith('assets/'),
+    ),
+  ),
 });
+/** A mono 16-bit WAV of a 220 Hz sine, half a second at 48 kHz. */
+function toneWav(amplitude: number): number[] {
+  const rate = 48000,
+    frames = 24000;
+  const view = new DataView(new ArrayBuffer(44 + frames * 2));
+  const text = (at: number, s: string) =>
+    [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + frames * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, frames * 2, true);
+  for (let i = 0; i < frames; i++)
+    view.setInt16(
+      44 + i * 2,
+      Math.round(32767 * amplitude * Math.sin((2 * Math.PI * 220 * i) / rate)),
+      true,
+    );
+  return Array.from(new Uint8Array(view.buffer));
+}
 const servers: Server[] = [];
 /** Serves the files; a path in `stalled` is never answered. */
 async function serve(
@@ -140,7 +184,7 @@ describe('the playable build', () => {
       );
       assert.deepEqual(added, ['assets/title.woff2', 'assets/logo.svg']);
       const placed = await page.evaluate(
-        async ([part, logoPart]) => {
+        async ([part, logoPart, notesPart, notes]) => {
           const k = (window as any).__kit;
           // den-kit's own files (the controls list, the kit's behaviors) are not kept in the work.
           const files = Object.fromEntries(
@@ -151,7 +195,13 @@ describe('the playable build', () => {
           const result = k.commit([
             {
               op: 'setProjectFiles',
-              files: { ...files, 'src/parts/meter.ts': part, 'src/parts/logo.ts': logoPart },
+              files: {
+                ...files,
+                'src/parts/meter.ts': part,
+                'src/parts/logo.ts': logoPart,
+                'src/parts/notes.ts': notesPart,
+                'assets/notes.json': notes,
+              },
             },
             // A knob on the plugin that sets the filter's cutoff.
             {
@@ -198,10 +248,20 @@ describe('the playable build', () => {
                 props: {},
               },
             },
+            {
+              op: 'addElement',
+              element: {
+                id: 'notes1',
+                kind: 'code',
+                part: 'notes',
+                rect: { x: 20, y: 120, w: 120, h: 40 },
+                props: {},
+              },
+            },
           ]);
           return { ok: result.ok, error: result.error?.message };
         },
-        [METER, LOGO_PART] as const,
+        [METER, LOGO_PART, NOTES_PART, NOTES] as const,
       );
       assert.equal(placed.ok, true, placed.error);
       // The work file carries the playable build: the player, the compiled sound and the built code parts.
@@ -244,14 +304,16 @@ describe('the playable build', () => {
         null,
         { timeout: 30000 },
       );
-      // The work's font, under the family its screen names it by.
+      // The work's font, under the families its screen and its CSS name it by.
       assert.ok(
         await player.evaluate(
-          family =>
-            [...document.fonts].some(
-              f => f.family.replace(/"/g, '') === family && f.status === 'loaded',
+          families =>
+            families.every(family =>
+              [...document.fonts].some(
+                f => f.family.replace(/"/g, '') === family && f.status === 'loaded',
+              ),
             ),
-          assetFontFamily('assets/title.woff2'),
+          assetFontFamilies('assets/title.woff2'),
         ),
         "the work's font is loaded",
       );
@@ -272,6 +334,16 @@ describe('the playable build', () => {
       await player.waitForFunction(
         origin => [...document.querySelectorAll('iframe')].some(f => f.src.startsWith(origin)),
         partsSite,
+      );
+      // A code part reads a text file of the work's assets/ from the build.
+      await player.waitForSelector('[data-element=notes1] [data-code-state=ready]', {
+        timeout: 30000,
+      });
+      const notesFrame = player.frames().find(f => f.url().includes('part=notes'))!;
+      await notesFrame.waitForFunction(() => !!document.getElementById('root')?.dataset.notes);
+      assert.equal(
+        await notesFrame.evaluate(() => document.getElementById('root')!.dataset.notes),
+        NOTES,
       );
       // The computer keys play a note: the output moves.
       const peak = () =>
@@ -385,7 +457,7 @@ describe('the playable build', () => {
   );
 
   it(
-    "is of the work as it was when the export started, edits made meanwhile in neither the record nor the build, has the record's document without its text files, and plays the whole sound while the editor solos a part",
+    "is of the work as it was when the export started, edits made meanwhile in neither the record nor the build, has the record's document without its text files outside assets/, and plays the whole sound while the editor solos a part",
     { timeout: 300000 },
     async () => {
       const { page, errors } = await openKit(h);
@@ -425,15 +497,15 @@ describe('the playable build', () => {
       const manifest = json(file.get('build/build.json'));
       assert.equal(record.name, exported.name);
       assert.doesNotMatch(JSON.stringify(record), /\/\/ changed/);
-      // The record keeps the work's text files; the build leaves them out.
+      // The record keeps the work's text files; the build leaves out those outside assets/.
       for (const path of ['src/parts/meter.ts', 'package.json'])
         assert.equal(typeof record.files[path]?.text, 'string', `${path} in the record`);
       assert.deepEqual(
         Object.keys(manifest.document.files).filter(
-          path => 'text' in manifest.document.files[path],
+          path => 'text' in manifest.document.files[path] && !path.startsWith('assets/'),
         ),
         [],
-        'no text file in the build',
+        'no text file outside assets/ in the build',
       );
       assert.deepEqual(manifest.document, withoutText(record));
       const read = parseDocument(record, catalog);
@@ -462,6 +534,76 @@ describe('the playable build', () => {
       await page.close();
     },
   );
+  it('plays a Sampler whose gate was left on as the page starts', { timeout: 300000 }, async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const placed = await page.evaluate(async wav => {
+      const k = (window as any).__kit;
+      await k.addAssetFile(new File([new Uint8Array(wav)], 'tone.wav', { type: 'audio/wav' }));
+      const result = k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'smp',
+            type: 'den.samplePlayer',
+            config: { sound: 'assets/tone.wav', loop: true },
+            values: { gate: true },
+          },
+        },
+        {
+          op: 'connect',
+          from: { node: 'smp', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]);
+      return { ok: result.ok, error: result.error?.message };
+    }, toneWav(0.5));
+    assert.equal(placed.ok, true, placed.error);
+    await waitCompiled(page);
+    const build = new Map(
+      [
+        ...entriesOf(
+          await page.evaluate(async () =>
+            Array.from((await (window as any).__kit.exportWork()) as Uint8Array),
+          ),
+        ),
+      ]
+        .filter(([p]) => p.startsWith('build/') && !p.startsWith('build/parts/'))
+        .map(([p, d]) => [p.slice('build/'.length), d] as const),
+    );
+    const site = await serve(build, {
+      'cross-origin-opener-policy': 'same-origin',
+      'cross-origin-embedder-policy': 'require-corp',
+    });
+    const player = await h.browser.newPage();
+    await player.goto(`${site}/index.html`);
+    await player.click('[data-testid=player-start]');
+    await player.waitForFunction(
+      () =>
+        document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'playing',
+      null,
+      { timeout: 30000 },
+    );
+    assert.equal(await player.evaluate(() => (window as any).__player.values().smp_gate), 1);
+    await player.evaluate(() => (window as any).__player.engine.settled());
+    const peak = await player.evaluate(async () => {
+      const analyser: AnalyserNode = (window as any).__player.engine.outAnalyser;
+      const data = new Float32Array(analyser.fftSize);
+      let peak = 0;
+      const end = performance.now() + 1000;
+      while (performance.now() < end) {
+        analyser.getFloatTimeDomainData(data);
+        for (const s of data) peak = Math.max(peak, Math.abs(s));
+        await new Promise(r => setTimeout(r, 20));
+      }
+      return peak;
+    });
+    assert.ok(peak > 0.1, `the Sampler plays (peak ${peak})`);
+    assert.deepEqual(errors, []);
+    await player.close();
+    await page.close();
+  });
 });
 
 describe('the player page', () => {
@@ -541,6 +683,27 @@ describe('the player page', () => {
     await resumed(player);
     assert.ok((await peak(player)) > 0.001, 'the note sounds');
     await player.keyboard.up('a');
+    await player.close();
+  });
+
+  it('plays the computer keys in the octave den-kit plays them in, and stops all sound on ⌘. as den-kit does', async () => {
+    const player = await playing();
+    const held = () => player.evaluate(() => (window as any).__player.engine.heldNotes);
+    // A is C3, as in den-kit; Z and X move an octave.
+    await player.keyboard.down('a');
+    assert.deepEqual(await held(), [48]);
+    await player.keyboard.up('a');
+    await player.keyboard.press('z');
+    await player.keyboard.down('a');
+    assert.deepEqual(await held(), [36]);
+    await player.keyboard.up('a');
+    await player.keyboard.press('x');
+    // A held note stops on ⌘. (Ctrl+. here).
+    await player.keyboard.down('s');
+    assert.deepEqual(await held(), [50]);
+    await player.keyboard.press('ControlOrMeta+Period');
+    assert.deepEqual(await held(), []);
+    await player.keyboard.up('s');
     await player.close();
   });
 

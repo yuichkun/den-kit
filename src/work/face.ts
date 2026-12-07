@@ -18,6 +18,7 @@ import {
   type UiElement,
   type WidgetStyle,
 } from './ui.ts';
+import { cutText } from './text.ts';
 
 export const FACE_LIMITS = { controls: 32, elements: 64, size: 2000 } as const;
 export const FACE_CONTROL_TYPES = ['ui.knob', 'ui.slider', 'ui.toggle', 'ui.button'] as const;
@@ -158,7 +159,7 @@ export function checkFace(
     };
     if (r.label !== undefined) {
       if (typeof r.label !== 'string') bad('a control label is text.');
-      control.label = String(r.label).slice(0, 80);
+      control.label = cutText(String(r.label), 80);
     }
     if (r.style !== undefined && r.style !== null)
       control.style = checkWidgetStyle(CONTROL_OF[type]!, r.style, {

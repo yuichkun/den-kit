@@ -711,6 +711,21 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    // An edit, a pause for the person to change the same value, then one more edit.
+    name: 'conflict-then-more',
+    match: /open the filter, then raise the level/i,
+    async run(t) {
+      await t.call('kit_apply_ops', {
+        ops: [{ op: 'setValue', node: 'cut1', port: 'hz', value: 1500 }],
+      });
+      await t.sleep(Number(process.env.FAKE_CODEX_CONFLICT_MS ?? 1500));
+      await t.call('kit_apply_ops', {
+        ops: [{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }],
+      });
+      await t.call('kit_finish', { summary: 'Opened the filter, then raised the level.' });
+    },
+  },
+  {
     name: 'usage',
     match: /usage limit/i,
     async run(t) {
@@ -896,6 +911,36 @@ const scenarios: Scenario[] = [
       await t.say(`pictures: ${t.images.length}`);
       const more = await t.waitForSteer(3000);
       await t.say(`after "${more ?? ''}": pictures ${t.images.length}`);
+    },
+  },
+  // A large plugin with a photo behind it (the wood of the setLook example), then a look at it.
+  {
+    name: 'photo-screen',
+    match: /photo screen/i,
+    async run(t) {
+      await t.call('kit_apply_ops', {
+        ops: [
+          { op: 'setPanelSize', width: 1200, height: 1200 },
+          {
+            op: 'setLook',
+            look: {
+              background: [{ kind: 'image', asset: 'assets/den-kit/wood.jpg', fit: 'cover' }],
+            },
+          },
+          {
+            op: 'addElement',
+            element: {
+              id: 'photoTitle',
+              kind: 'text',
+              text: 'WOOD',
+              rect: { x: 40, y: 40, w: 300, h: 60 },
+              textStyle: { size: 40, color: '#ffffff' },
+            },
+          },
+        ],
+      });
+      const seen = await t.call('kit_look', {});
+      await t.say(`pictures: ${seen.images}`);
     },
   },
   // Sub-agents: the request's AI lands the controls both sides share, starts a sound sub-agent and a screen
