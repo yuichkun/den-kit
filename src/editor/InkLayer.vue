@@ -53,12 +53,12 @@ function start(e: PointerEvent, kind: NonNullable<typeof session.inking.value>) 
   if (kind === 'note' || kind === 'text') {
     const w = (kind === 'note' ? 180 : 220) / zoom.value,
       h = (kind === 'note' ? 96 : 40) / zoom.value;
-    const added = session.addMark(props.view, {
-      kind,
-      color,
-      rect: { x: p[0], y: p[1], w, h },
-      text: '',
-    });
+    // No change to the sketch yet: a note left empty goes away without a trace (finishText).
+    const added = session.addMark(
+      props.view,
+      { kind, color, rect: { x: p[0], y: p[1], w, h }, text: '' },
+      false,
+    );
     editing.value = added.id;
     typed.value = '';
     void nextTick(() =>
@@ -169,8 +169,10 @@ function finishText() {
   let text = typed.value.trim().slice(0, NOTE_MAX);
   // Never half a character: an emoji cut at the limit goes as a whole.
   if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1);
-  if (text) session.updateMark(props.view, id, { text });
-  else session.removeMark(props.view, id);
+  if (text) {
+    session.updateMark(props.view, id, { text });
+    session.markDone(props.view, id);
+  } else session.removeMark(props.view, id);
 }
 function textKey(e: KeyboardEvent) {
   if (e.isComposing) return;

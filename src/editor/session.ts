@@ -769,8 +769,11 @@ export class KitSession {
     const at = this.markPlace(view);
     return this.sketch.value[view].filter(m => (m.where ?? '') === at);
   }
-  /** Add a mark to a view's sketch, where the person is; it gets the next number there. */
-  addMark(view: SketchView, mark: Omit<Mark, 'id' | 'n' | 'where'>): Mark {
+  /**
+   * Add a mark to a view's sketch, where the person is; it gets the next number there. `step`: false
+   * for a mark still being made (a note until it has its text), which `markDone` makes a change ⌘Z takes back.
+   */
+  addMark(view: SketchView, mark: Omit<Mark, 'id' | 'n' | 'where'>, step = true): Mark {
     const at = this.markPlace(view);
     const added: Mark = {
       ...mark,
@@ -779,8 +782,12 @@ export class KitSession {
       ...(at ? { where: at } : {}),
     };
     this.sketch.value = { ...this.sketch.value, [view]: [...this.sketch.value[view], added] };
-    this.recordMarks(view, { drew: added.id });
+    if (step) this.recordMarks(view, { drew: added.id });
     return added;
+  }
+  /** A mark added without a step is made: from now on it is a change to the sketch that ⌘Z takes back. */
+  markDone(view: SketchView, id: string) {
+    this.recordMarks(view, { drew: id });
   }
   updateMark(view: SketchView, id: string, patch: Partial<Mark>) {
     this.sketch.value = {

@@ -489,6 +489,17 @@ describe('sketching for the AI', () => {
       assert.deepEqual(await kinds(), []);
       await page.keyboard.press('Control+z');
       assert.deepEqual(await kinds(), ['note:bigger knobs', 'rect:']);
+      // A note put down and left empty is no change: ⌘Y still does the rubbing out again.
+      await page.click('[data-testid=ink-bar] [data-tool=note]');
+      await page.mouse.click(...at(0.8, 0.2));
+      await page.waitForSelector('[data-testid=ink-note-input]');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid=ink-note-input]', { state: 'detached' });
+      assert.deepEqual(await kinds(), ['note:bigger knobs', 'rect:']);
+      await page.keyboard.press('Control+y');
+      assert.deepEqual(await kinds(), []);
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await kinds(), ['note:bigger knobs', 'rect:']);
       // None of it touched the work.
       assert.equal(await kit(page, k => k.doc.value.revision), revision);
       assert.deepEqual(errors, []);
