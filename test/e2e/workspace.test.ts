@@ -1,9 +1,10 @@
-// The workspace in the browser: the AI panel sits next to the canvas (never over it), work
-// goes by keyboard (request, stop, undo, back to the canvas), playing and editing go on
-// while the AI works, nothing ever asks you to choose, the patch keys (⌘A, nudge,
-// duplicate, redo, fit, zoom), the plugin view that scales to its window (Patch ⇄
-// Plugin, Play ⇄ Edit, full screen), the computer keys (octaves, ⌘. stops every note)
-// and the start screen that appears only when asked for. Fake Codex only.
+// The workspace in the browser: the AI panel sits next to the canvas on a wide window
+// (never over it), work goes by keyboard (request, stop, undo, back to the canvas),
+// playing and editing go on while the AI works, nothing ever asks you to choose, the
+// patch keys (⌘A, nudge, duplicate, redo, fit, zoom), the plugin view that scales to
+// its window (Patch ⇄ Plugin, Play ⇄ Edit, full screen), the computer keys (octaves,
+// ⌘. stops every note) and the start screen that appears only when asked for. Fake
+// Codex only.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -58,7 +59,7 @@ after(async () => {
 });
 
 describe('the AI panel', () => {
-  it('sits next to the canvas and never over it, at any width; ⌘J hides it and the canvas takes the room', async () => {
+  it('sits next to the canvas and never over it on a wide window; ⌘J hides it and the canvas takes the room', async () => {
     for (const viewport of [
       { width: 1440, height: 900 },
       { width: 1100, height: 760 },

@@ -12,9 +12,10 @@ den-kit starts its sound on the first click or key press. What it shows, and wha
 - **Sound paused**: click anywhere to resume.
 - **No sound**, with the reason under it: click anywhere to try again.
 - **Nothing to play** in the toolbar: connect a module to **Out**.
-- **Error** in the toolbar: the patch does not compile, so den-kit keeps playing the last
-  version that did. The reason shows at the top of the view, or on the module marked **!**
-  when you hold the pointer over the mark. Fix the patch, or undo (`⌘Z`).
+- **Error** in the toolbar: the patch does not compile, or its sound could not start, so
+  den-kit keeps playing the last version that did. The reason shows at the top of the view,
+  or on the module marked **!** when you hold the pointer over the mark. Fix the patch, or
+  undo (`⌘Z`).
 - A **Sampler** or **codebox** marked **!** that says a file **is not in the work**: it
   names a path the work does not have, so it plays nothing. Paths match exactly, letter
   case included, and start with `assets/`; the mark names the asset it likely means.
