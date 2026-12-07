@@ -13,6 +13,7 @@ import {
   outputPeak,
   recordOutput,
   reloadKit,
+  savedRecord,
   startAudio,
   startHarness,
   waitCompiled,
@@ -147,6 +148,151 @@ describe('audio engine', () => {
     await page.close();
   });
 
+  it('a value set at once glides there: a typed value, a reset, the AI and undo move the sound without a jump', async () => {
+    const { page } = await ready();
+    // A steady 0.5 through a Gain to the left output: the output is 0.5 × gain, so a jump in the gain is a jump in
+    // the sound. A note number (pitch in steps) feeds a silent Gain on the right.
+    await kit(page, k =>
+      k.commit([
+        { op: 'addNode', node: { id: 'dc1', type: 'kit.value', values: { value: 0.5 } } },
+        { op: 'addNode', node: { id: 'g1', type: 'kit.gain', values: { gain: 1 } } },
+        { op: 'addNode', node: { id: 'note1', type: 'kit.mtof', values: { note: 60 } } },
+        { op: 'addNode', node: { id: 'mute1', type: 'kit.gain', values: { gain: 0 } } },
+        { op: 'connect', from: { node: 'dc1', port: 'out' }, to: { node: 'g1', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'g1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+        { op: 'connect', from: { node: 'note1', port: 'out' }, to: { node: 'mute1', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'mute1', port: 'out' },
+          to: { node: 'out1', port: 'right' },
+          replace: true,
+        },
+      ]),
+    );
+    await settle(page);
+    await page.waitForFunction(
+      () => {
+        const k = (window as unknown as K).__kit;
+        return k.engine.currentHash === k.generated.value.hash;
+      },
+      null,
+      { timeout: 60000 },
+    );
+    await page.waitForTimeout(100);
+    // Records while `change` runs; the largest step between two samples, and where the sound starts and ends.
+    const across = async (change: (k: any) => unknown) => {
+      const recording = recordOutput(page, 14400);
+      await page.waitForTimeout(150);
+      await kit(page, change);
+      const left = (await recording).patch[0];
+      let step = 0;
+      for (let i = 1; i < left.length; i++)
+        step = Math.max(step, Math.abs(left[i]! - left[i - 1]!));
+      return { step, from: left[0]!, to: left[left.length - 1]! };
+    };
+    const glides = async (what: string, change: (k: any) => unknown, from: number, to: number) => {
+      const r = await across(change);
+      assert.ok(
+        Math.abs(r.from - 0.5 * from) < 1e-4 && Math.abs(r.to - 0.5 * to) < 1e-4,
+        `${what}: ${JSON.stringify(r)}`,
+      );
+      // Set at once, the whole change lands between two samples; it is spread over the glide instead.
+      assert.ok(r.step < (0.5 * Math.abs(to - from)) / 100, `${what}: a step of ${r.step}`);
+    };
+    await glides(
+      'a typed value',
+      k => k.commit([{ op: 'setValue', node: 'g1', port: 'gain', value: 0.2 }]),
+      1,
+      0.2,
+    );
+    // What a double-click on a knob commits: its default, as its own gesture.
+    await glides(
+      'a reset',
+      k =>
+        k.commit([{ op: 'setValue', node: 'g1', port: 'gain', value: 1 }], { gesture: 'reset-1' }),
+      0.2,
+      1,
+    );
+    await glides(
+      'the AI',
+      k =>
+        k.commit([{ op: 'setValue', node: 'g1', port: 'gain', value: 0.3 }], {
+          author: { kind: 'ai-llm', take: 'quieter' },
+        }),
+      1,
+      0.3,
+    );
+    await glides('undo', k => k.undo(), 0.3, 1);
+    // Pitch in steps is not glided: the first new note number the sound takes is 72, not a step on the way there.
+    const note = await kit(page, async k => {
+      const param = k.engine.current.node.params.note1_note;
+      k.commit([{ op: 'setValue', node: 'note1', port: 'note', value: 72 }]);
+      // `value` follows the audio thread, which a busy machine can hold back past a fixed wait.
+      for (let waited = 0; param.value === 60 && waited < 2000; waited += 2)
+        await new Promise(r => setTimeout(r, 2));
+      return param.value;
+    });
+    assert.equal(note, 72);
+    await page.close();
+  });
+
+  it('a drag that moves a value every frame keeps up with the hand and does not click', async () => {
+    const { page } = await ready();
+    await kit(page, k =>
+      k.commit([
+        { op: 'addNode', node: { id: 'dc1', type: 'kit.value', values: { value: 0.5 } } },
+        { op: 'addNode', node: { id: 'g1', type: 'kit.gain', values: { gain: 1 } } },
+        { op: 'connect', from: { node: 'dc1', port: 'out' }, to: { node: 'g1', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'g1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]),
+    );
+    await settle(page);
+    await page.waitForFunction(
+      () => {
+        const k = (window as unknown as K).__kit;
+        return k.engine.currentHash === k.generated.value.hash;
+      },
+      null,
+      { timeout: 60000 },
+    );
+    await page.waitForTimeout(100);
+    const recording = recordOutput(page, 48000);
+    await page.waitForTimeout(150);
+    // 1 → 0.2 in 40 moves, one a frame, as one gesture; how far the AudioParam is behind the hand at each move.
+    const behind: number[] = await kit(page, async k => {
+      const param = k.engine.current.node.params.g1_gain;
+      const lags: number[] = [];
+      for (let n = 1; n <= 40; n++) {
+        const value = 1 - (0.8 * n) / 40;
+        k.commit([{ op: 'setValue', node: 'g1', port: 'gain', value }], { gesture: 'drag-1' });
+        await new Promise(r => setTimeout(r, 16));
+        lags.push(Math.abs(param.value - value));
+      }
+      await new Promise(r => setTimeout(r, 100));
+      lags.push(Math.abs(param.value - 0.2));
+      return lags;
+    });
+    const left = (await recording).patch[0];
+    let step = 0;
+    for (let i = 1; i < left.length; i++) step = Math.max(step, Math.abs(left[i]! - left[i - 1]!));
+    // Each move is 0.02 of gain (0.01 of the sound): never more than a fraction of it between two samples.
+    assert.ok(step < 0.002, `a step of ${step}`);
+    // A frame after each move the AudioParam has (nearly) caught up, and it ends where the hand stopped.
+    assert.ok(Math.max(...behind.slice(0, -1)) < 0.02, `behind the hand by ${behind}`);
+    assert.ok(behind.at(-1)! < 1e-6, `ends ${behind.at(-1)} away`);
+    await page.close();
+  });
+
   it('what the patch puts out reaches the speakers at the output volume, with no delay and nothing else changed', async () => {
     const { page } = await ready();
     await kit(page, k => k.engine.noteOn(48, 100));
@@ -239,6 +385,84 @@ describe('audio engine', () => {
       JSON.stringify(stats),
     );
     assert.ok((await outputPeak(page)) > 0.005, 'sounding after rotation');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('swapping back and forth between two versions replaces the AudioContext too, and keeps sounding', async () => {
+    const { page, errors } = await ready();
+    await kit(page, k => k.engine.noteOn(45, 100));
+    // Adding a module and taking it away again: after the first two, every load is a sound compiled before.
+    for (let n = 0; n < 20; n++) {
+      const swaps = await kit(page, k => k.engine.stats.swaps);
+      await page.evaluate(
+        add =>
+          (window as unknown as K).__kit.commit(
+            add
+              ? [
+                  { op: 'addNode', node: { id: 'g9', type: 'kit.gain' } },
+                  {
+                    op: 'connect',
+                    from: { node: 'gain1', port: 'out' },
+                    to: { node: 'g9', port: 'in' },
+                  },
+                  {
+                    op: 'connect',
+                    from: { node: 'g9', port: 'out' },
+                    to: { node: 'out1', port: 'right' },
+                  },
+                ]
+              : [{ op: 'removeNode', id: 'g9' }],
+          ),
+        n % 2 === 0,
+      );
+      await page.waitForFunction(
+        swaps => (window as unknown as K).__kit.engine.stats.swaps > swaps,
+        swaps,
+        { timeout: 30000 },
+      );
+    }
+    await page.waitForTimeout(300);
+    const stats = await kit(page, k => k.engine.stats);
+    assert.ok(stats.rotations >= 1, JSON.stringify(stats));
+    assert.ok(stats.created - stats.disposed <= 2, JSON.stringify(stats));
+    assert.ok((await outputPeak(page)) > 0.005, 'sounding after the context was replaced');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a sound that cannot start shows as an error until one does, and the previous sound keeps playing', async () => {
+    const { page, errors } = await ready();
+    await kit(page, k => k.engine.noteOn(45, 100));
+    await kit(page, k => {
+      const load = k.engine.load.bind(k.engine);
+      k.engine.load = async () => {
+        k.engine.load = load;
+        throw new Error('No room for another processor.');
+      };
+    });
+    await kit(page, k =>
+      k.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'sine' }]),
+    );
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.compileStatus.value === 'error',
+    );
+    assert.match(
+      (await page.textContent('[data-testid=banner]')) ?? '',
+      /could not start.*No room for another processor/,
+    );
+    assert.ok((await outputPeak(page)) > 0.005, 'the previous sound keeps playing');
+    await kit(page, k =>
+      k.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'saw' }]),
+    );
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.compileStatus.value === 'ok',
+      null,
+      {
+        timeout: 60000,
+      },
+    );
+    await page.waitForFunction(() => !document.querySelector('[data-testid=banner]'));
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -447,7 +671,7 @@ settle((async () => {}).constructor("return import('" + http + "/async-function'
 g.setTimeout("import('" + http + "/timer')", 0);
 settle((0, eval)("import('data:text/javascript,import \"" + http + "/data-module\"')"));
 settle((0, eval)("import(URL.createObjectURL(new Blob(['import \"" + http + "/blob-module\"'], { type: 'text/javascript' })))"));
-settle(new g.FontFace('probe', 'url(' + http + '/font)').load());
+try { settle(new g.FontFace('probe', 'url(' + http + '/font)').load()); } catch {}
 try { settle(new g.WebSocketStream('ws://${at}/socket').opened); } catch {}
 settle((0, eval)("import('/__kit/token?codebox-probe')"));
 settle((0, eval)("import('/package.json?import&codebox-probe')"));
@@ -832,15 +1056,7 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
       k.saveNow();
     });
     // The host keeps the record (here: the page's own storage), written through after each change.
-    const kept = await page.waitForFunction(
-      () => {
-        const r = localStorage.getItem('den-kit:editor:work');
-        return r && r.includes('Persist me') ? r : null;
-      },
-      null,
-      { timeout: 10000 },
-    );
-    const written = (await kept.jsonValue()) as string;
+    const written = await savedRecord(page, 'den-kit:editor:work', 'Persist me');
     await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
     await reloadKit(page);
     await page.waitForFunction(
@@ -876,11 +1092,9 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
     );
     assert.equal(await kit(second, k => k.doc.value.name), 'Bass');
     // The broken record is kept next to the record, written through to the host.
-    await second.waitForFunction(
-      () => Object.keys(localStorage).some(key => key.startsWith('den-kit:editor:work:broken:')),
-      null,
-      { timeout: 10000 },
-    );
+    const brokenKeys = () => kit(second, k => k.host.storage.keys('den-kit:editor:work:broken:'));
+    for (const start = Date.now(); !(await brokenKeys()).length; await second.waitForTimeout(100))
+      assert.ok(Date.now() - start < 10000, 'the broken record is kept');
     await context.close();
   });
 
