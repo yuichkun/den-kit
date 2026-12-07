@@ -697,6 +697,111 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
     await page.close();
   });
 
+  // Fake MIDI keyboards for the tests below: each can play, send a controller and be unplugged.
+  const fakeMidi = `
+    const access = { inputs: new Map(), outputs: new Map(), onstatechange: null };
+    const keyboard = id => {
+      const input = { id, type: 'input', name: id, state: 'connected', onmidimessage: null };
+      access.inputs.set(id, input);
+      return input;
+    };
+    const inputs = { kb1: keyboard('kb1'), kb2: keyboard('kb2') };
+    window.__midi = {
+      send: (id, bytes) => inputs[id].onmidimessage?.({ data: new Uint8Array(bytes) }),
+      unplug: id => {
+        inputs[id].state = 'disconnected';
+        access.inputs.delete(id);
+        access.onstatechange?.({ port: inputs[id] });
+      },
+    };
+    navigator.requestMIDIAccess = async () => access;`;
+  type Midi = { __midi: { send(id: string, bytes: number[]): void; unplug(id: string): void } };
+  const midi = (page: Page, id: string, bytes: number[]) =>
+    page.evaluate(([id, bytes]) => (window as unknown as Midi).__midi.send(id, bytes), [
+      id,
+      bytes,
+    ] as const);
+  const unplug = (page: Page, id: string) =>
+    page.evaluate(id => (window as unknown as Midi).__midi.unplug(id), id);
+  async function midiReady() {
+    const { page, errors } = await openKit(h, { initScript: fakeMidi });
+    await waitCompiled(page);
+    await page.waitForFunction(() => (window as unknown as K).__kit.midiState.value === 'on');
+    await kit(page, k => k.loadStarter('pad'));
+    await settle(page);
+    await page.waitForFunction(
+      () => {
+        const k = (window as unknown as K).__kit;
+        return k.engine.currentHash === k.generated.value.hash;
+      },
+      null,
+      { timeout: 60000 },
+    );
+    return { page, errors };
+  }
+  /** Wait until the output has been quiet, or give up after `ms`. */
+  async function quietWithin(page: Page, ms: number) {
+    const end = Date.now() + ms;
+    let peak = await outputPeak(page);
+    while (peak >= 0.002 && Date.now() < end) peak = await outputPeak(page);
+    return peak < 0.002;
+  }
+  const held = (page: Page): Promise<number[]> => kit(page, k => k.heldNotes.value);
+
+  it('a MIDI keyboard that goes away lets go of the notes it held, and only those', async () => {
+    const { page, errors } = await midiReady();
+    await midi(page, 'kb1', [0x90, 64, 100]);
+    await midi(page, 'kb2', [0x91, 67, 100]);
+    await kit(page, k => k.noteOn(60, 100)); // the on-screen keyboard
+    assert.deepEqual((await held(page)).sort(), [60, 64, 67]);
+    await unplug(page, 'kb1');
+    assert.deepEqual((await held(page)).sort(), [60, 67]);
+    await unplug(page, 'kb2');
+    assert.deepEqual(await held(page), [60]);
+    await kit(page, k => k.noteOff(60));
+    assert.ok(await quietWithin(page, 6000), 'quiet once every note is let go');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('All Notes Off lets go of every held note and leaves the release; All Sound Off stops everything like ⌘.', async () => {
+    const { page, errors } = await midiReady();
+    await midi(page, 'kb1', [0x90, 64, 100]);
+    await midi(page, 'kb2', [0x90, 67, 100]);
+    await page.waitForTimeout(300);
+    await midi(page, 'kb2', [0xb0, 123, 0]);
+    assert.deepEqual(await held(page), []);
+    assert.ok((await outputPeak(page, 100)) > 0.002, 'the release still sounds');
+    assert.ok(await quietWithin(page, 6000), 'quiet once the release ends');
+    // The first keyboard's note-off after All Notes Off changes nothing.
+    await midi(page, 'kb1', [0x80, 64, 0]);
+    await midi(page, 'kb1', [0x90, 64, 100]);
+    await page.waitForTimeout(300);
+    await midi(page, 'kb1', [0xb0, 120, 0]);
+    assert.deepEqual(await held(page), []);
+    assert.ok(await quietWithin(page, 400), 'All Sound Off cuts the release too');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a held sustain pedal does not keep notes sounding after the keyboard goes away or sends All Notes Off', async () => {
+    const { page, errors } = await midiReady();
+    await midi(page, 'kb1', [0xb0, 64, 127]);
+    await midi(page, 'kb1', [0x90, 64, 100]);
+    await midi(page, 'kb1', [0xb0, 123, 0]);
+    assert.deepEqual(await held(page), []);
+    assert.ok(await quietWithin(page, 6000), 'quiet after All Notes Off with the pedal down');
+    await midi(page, 'kb1', [0x90, 67, 100]);
+    await unplug(page, 'kb1');
+    assert.deepEqual(await held(page), []);
+    assert.ok(
+      await quietWithin(page, 6000),
+      'quiet after the keyboard went away with the pedal down',
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a closed audio device is named on the overlay, and a click there brings the sound back', async () => {
     const { page, errors } = await ready();
     // The device goes away under the engine: den-kit did not close it.

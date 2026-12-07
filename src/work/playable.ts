@@ -1,11 +1,15 @@
 // The playable build: static files that play a work without the editor or a
 // workspace, carried in the work file's build/ folder (work-file.ts). It holds the
-// player (its page at index.html, and its files), build.json (what the player
-// reads: the work's document without its text files, and the compiled sound's
+// player (its page at index.html, and its files under player/), build.json (what the
+// player reads: the work's document without its text files, and the compiled sound's
 // description), the compiled sound (processor.js and processor.wasm), the work's
-// assets at their paths, and the built code parts under parts/. The code parts are
-// served from a second origin (the player is told where with ?parts=).
+// assets at their paths (under assets/), and the built code parts under parts/. The
+// code parts are served from a second origin (the player is told where with ?parts=).
+// Each kind of file has its own place, so a file from the work never takes the place
+// of the player's or den-kit's own (putPlayableFile).
+import { ASSETS } from './files.ts';
 import type { PatchDocument } from './schema.ts';
+import type { PlayableBuild } from './work-file.ts';
 
 export const PLAYABLE_FORMAT = 'den-kit/playable';
 export const PLAYABLE_VERSION = 1;
@@ -15,6 +19,59 @@ export const PROCESSOR_MODULE = 'processor.js';
 export const PROCESSOR_WASM = 'processor.wasm';
 /** The built code parts, served from their own origin. */
 export const PARTS_FOLDER = 'parts/';
+/** The player's page, the build's own page. */
+export const PLAYER_PAGE = 'index.html';
+/** The player's own files (vite.player.config.ts puts them here), a folder no file of the work is put in. */
+export const PLAYER_FOLDER = 'player/';
+/**
+ * What a file in a playable build is: den-kit's own (the page, build.json, the compiled sound), the player's,
+ * one of the work's assets, or a built code part.
+ */
+export type PlayableFileKind = 'den-kit' | 'player' | 'asset' | 'part';
+const OWN_FILES: ReadonlySet<string> = new Set([
+  PLAYER_PAGE,
+  PLAYABLE_MANIFEST,
+  PROCESSOR_MODULE,
+  PROCESSOR_WASM,
+]);
+const KIND_NAMES: Record<PlayableFileKind, string> = {
+  'den-kit': "den-kit's own files",
+  player: "the player's files",
+  asset: "the work's assets",
+  part: 'the built code parts',
+};
+const IN_PLACE: Record<PlayableFileKind, (path: string) => boolean> = {
+  'den-kit': path => OWN_FILES.has(path),
+  player: path => path.startsWith(PLAYER_FOLDER),
+  asset: path => path.startsWith(ASSETS),
+  part: path => path.startsWith(PARTS_FOLDER),
+};
+// Names joined with "/", without a backslash or a control character, that no reader of the build resolves elsewhere.
+const isPlain = (path: string) =>
+  path
+    .split('/')
+    .every(
+      name =>
+        name !== '' &&
+        name !== '.' &&
+        name !== '..' &&
+        [...name].every(c => c >= ' ' && c !== '\u007f' && c !== '\\'),
+    );
+/**
+ * Put a file into a playable build at `path`, which must be a plain path in the place of its kind and not taken
+ * yet: otherwise nothing is put, and the error says why (the build is not made).
+ */
+export function putPlayableFile(
+  build: PlayableBuild,
+  kind: PlayableFileKind,
+  path: string,
+  bytes: Uint8Array,
+): void {
+  if (!isPlain(path) || !IN_PLACE[kind](path))
+    throw new Error(`${JSON.stringify(path)} is not a place for ${KIND_NAMES[kind]}.`);
+  if (Object.hasOwn(build, path)) throw new Error(`Two files would be at ${path}.`);
+  build[path] = bytes;
+}
 
 export interface PlayableManifest {
   format: typeof PLAYABLE_FORMAT;
