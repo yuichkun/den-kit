@@ -33,15 +33,21 @@ export interface Page {
 }
 
 /**
- * The page of `rows` that starts at entry `from` (1: the first page, which also has the
- * lines that are not entries): as many entries as fit, and a last line that says what is
- * left and how to read it. Null when there is no such entry.
+ * The first page of `rows` (no `from`), which also has the lines that are not entries, or
+ * the page of entries alone that starts at entry `from`: as many entries as fit, and a last
+ * line that says what is left and how to read it. Null when there is no such entry.
  */
-export function pageOf(rows: readonly Row[], from: number, options: Lists): Page | null {
+export function pageOf(
+  rows: readonly Row[],
+  start: number | undefined,
+  options: Lists,
+): Page | null {
   const limit = options.limit ?? MAX_TEXT;
   const entries = rows.filter(r => r.list !== undefined);
   const total = entries.length;
-  if (!Number.isInteger(from) || from < 1 || (from > total && from !== 1)) return null;
+  const first = start === undefined;
+  const from = start ?? 1;
+  if (!Number.isInteger(from) || from < 1 || (from > total && !first)) return null;
   const end = (count: number) => Math.min(total, from - 1 + count);
   const note = (count: number) => {
     const left = entries.slice(end(count));
@@ -56,8 +62,7 @@ export function pageOf(rows: readonly Row[], from: number, options: Lists): Page
   };
   /** The entries up to `count` (and on the first page the other lines), without the note: the text, and each row with where it ends in it. */
   const body = (count: number) => {
-    const out =
-      from === 1 ? [] : [`${options.continued} (entries ${from}–${end(count)} of ${total}):`];
+    const out = first ? [] : [`${options.continued} (entries ${from}–${end(count)} of ${total}):`];
     let length = out.length ? out[0]!.length : 0;
     const shown: Array<{ row: Row; end: number }> = [];
     const push = (text: string, row?: Row) => {
@@ -69,7 +74,7 @@ export function pageOf(rows: readonly Row[], from: number, options: Lists): Page
     let last: string | undefined;
     for (const row of rows) {
       if (row.list === undefined) {
-        if (from === 1) push(row.text, row);
+        if (first) push(row.text, row);
         continue;
       }
       n++;
@@ -113,7 +118,19 @@ export function pageOf(rows: readonly Row[], from: number, options: Lists): Page
     else hi = mid - 1;
   }
   if (lo > 0) return whole(lo);
-  // Not even one entry fits after the other lines: one entry, the text cut, so the pages still move on.
+  // Not even one entry fits after the other lines. When the first entry fits a page of its own, the first page shows the
+  // other lines alone and sends the reader to that page ("from" 1), so that no entry that fits a page is cut and passed.
+  if (first && total) {
+    const alone = pageOf(rows, 1, options)!;
+    const { text, shown } = body(0);
+    const more = note(0);
+    if (alone.lists[entries[0]!.list!]!.shown.includes(0) && text.length + 1 + more.length <= limit)
+      return made(
+        `${text}\n${more}`,
+        shown.map(s => s.row),
+      );
+  }
+  // Otherwise one entry, the text cut, so the pages still move on.
   const count = Math.min(1, all);
   const { text, shown } = body(count);
   const more = note(count);
@@ -125,7 +142,11 @@ export function pageOf(rows: readonly Row[], from: number, options: Lists): Page
 }
 
 /** The text of that page (pageOf). */
-export function page(rows: readonly Row[], from: number, options: Lists): string | null {
+export function page(
+  rows: readonly Row[],
+  from: number | undefined,
+  options: Lists,
+): string | null {
   return pageOf(rows, from, options)?.text ?? null;
 }
 

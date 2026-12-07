@@ -200,7 +200,7 @@ export class LlmWorkspace {
         case 'kit_get_patch':
           return typeof a.node === 'string' && a.node
             ? this.getModule(a.node)
-            : this.getPatch(typeof a.from === 'number' ? a.from : 1);
+            : this.getPatch(typeof a.from === 'number' ? a.from : undefined);
         case 'kit_list_blocks':
           return this.listBlocks(typeof a.category === 'string' ? a.category : undefined);
         case 'kit_describe_block':
@@ -237,7 +237,7 @@ export class LlmWorkspace {
             from: typeof a.from === 'number' ? a.from : undefined,
           });
           this.reads.push({ revision: doc.revision, covers: listed.covers });
-          const first = (typeof a.from === 'number' ? a.from : 1) === 1;
+          const first = typeof a.from !== 'number';
           for (const [name, covers] of Object.entries(listed.whole))
             if (this.listShown(`plugin ${name}`, doc.revision, listed.lists[name]!, first))
               this.reads.push({ revision: doc.revision, covers });
@@ -474,7 +474,7 @@ export class LlmWorkspace {
   }
 
   /** The patch (patchListing); a patch too long for one answer goes on in pages (`from`), and a page counts as read what it shows. */
-  private getPatch(from: number): ToolOutput {
+  private getPatch(from: number | undefined): ToolOutput {
     const doc = this.deps.read();
     const { rows, paging, shownWhole, entries } = this.patchListing(doc);
     const listed = pageOf(rows, from, paging);
@@ -485,7 +485,7 @@ export class LlmWorkspace {
       };
     this.reads.push({ revision: doc.revision, covers: listed.covers });
     for (const [name, covers] of Object.entries(shownWhole)) {
-      if (this.listShown(name, doc.revision, listed.lists[name]!, from === 1))
+      if (this.listShown(name, doc.revision, listed.lists[name]!, from === undefined))
         this.reads.push({ revision: doc.revision, covers });
     }
     return { success: true, text: listed.text };
@@ -1019,7 +1019,7 @@ export class LlmWorkspace {
   private firstPage() {
     const doc = this.deps.read();
     const { rows, paging } = this.patchListing(doc);
-    const lists = pageOf(rows, 1, paging)!.lists;
+    const lists = pageOf(rows, undefined, paging)!.lists;
     const whole = (name: string) => lists[name]!.shown.length === lists[name]!.total;
     const ids = (name: string, all: Record<string, unknown>) => {
       const keys = Object.keys(all);

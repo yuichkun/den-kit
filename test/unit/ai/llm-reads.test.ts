@@ -1026,6 +1026,49 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it('a group too long to share the first page with its other lines is read from a page of its own', async () => {
+    const { session, t, o, call, doc } = request();
+    // 32 characters each, the longest an id may be; with the request's title, as many decorations as a plugin holds,
+    // all in one group, and a long brief and long reasons for the origins on the first page.
+    const el = (i: number) => `decorationWithAVeryLongName${String(i).padStart(5, '0')}`;
+    const ids = Array.from({ length: 499 }, (_, i) => el(i));
+    const made = session.commit([
+      ...ids.map(id => ({
+        op: 'addElement',
+        element: { id, kind: 'text', text: 'x', rect: { x: 0, y: 0, w: 10, h: 10 } },
+      })),
+      { op: 'group', ids },
+      { op: 'setBrief', brief: 'b'.repeat(2000) },
+      {
+        op: 'setNetwork',
+        network: Array.from({ length: 20 }, (_, i) => ({
+          origin: `https://host${i}.example.com`,
+          reason: 'r'.repeat(200),
+        })),
+      },
+    ] as Intent[]);
+    expect(made.ok, made.ok ? '' : made.error.message).toBe(true);
+    await call('kit_get_plugin');
+    // The person takes two decorations out into a group of their own.
+    expect(session.commit([{ op: 'group', ids: [el(0), el(1)] }] as Intent[]).ok).toBe(true);
+    const small = Object.keys(doc().ui.groups).find(g => doc().ui.groups[g]!.length === 2)!;
+    const ungroup = () => call('kit_apply_ops', { ops: [{ op: 'ungroup', id: small }] });
+    const first = await call('kit_get_plugin');
+    expect(first.text).toMatch(/kit_get_plugin \{"from": 1\}\.$/);
+    expect((await ungroup()).success).toBe(false);
+    let from = 1;
+    for (let pages = 0; pages < 40; pages++) {
+      const page = await call('kit_get_plugin', { from });
+      const more = NOT_SHOWN('kit_get_plugin').exec(page.text);
+      if (!more) break;
+      from = Number(more[1]);
+    }
+    const r = await ungroup();
+    expect(r.success, r.text).toBe(true);
+    expect(doc().ui.groups[small]).toBeUndefined();
+    t.done(o.id);
+  });
+
   it('the order on a plugin with more on it than the first page has room for counts as read once "On the plugin" was read through', async () => {
     const { session, t, o, call, doc } = request();
     // Decorations the person added by hand, with ids of 32 characters (the longest an id may be): the order and the list

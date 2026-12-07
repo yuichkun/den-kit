@@ -7,7 +7,7 @@ import { starter } from '../../../src/work/starters.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import type { PatchDocument } from '../../../src/work/schema.ts';
 import { LlmWorkspace, type WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
-import { MAX_TEXT, page } from '../../../src/ai/pages.ts';
+import { MAX_TEXT, page, pageOf } from '../../../src/ai/pages.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
 
 function workspace(doc: PatchDocument) {
@@ -236,7 +236,7 @@ describe('page', () => {
   };
 
   it('shows the lines that are not entries on the first page only, and what is left with the call that reads it', () => {
-    const first = page(rows, 1, options)!;
+    const first = page(rows, undefined, options)!;
     expect(first.length).toBeLessThanOrEqual(160);
     expect(first).toMatch(/^Head\nThings:\n thing 1\n/);
     expect(first).toContain('Tail');
@@ -254,12 +254,31 @@ describe('page', () => {
     expect(page(rows, 1.5, options)).toBeNull();
   });
 
+  it('sends the reader to a page of its own for a first entry that fits there but not after the other lines', () => {
+    const rows = [
+      { text: 'H'.repeat(70) },
+      { text: 'e'.repeat(30), list: 'things' },
+      { text: 'f'.repeat(100), list: 'things' },
+    ];
+    const first = pageOf(rows, undefined, options)!;
+    expect(first.text.length).toBeLessThanOrEqual(160);
+    expect(first.lists.things!.shown).toEqual([]);
+    expect(first.text).toBe(
+      `${'H'.repeat(70)}\n… Not shown (no room): 2 of 2 things. Read them with read {"from": 1}.`,
+    );
+    const alone = pageOf(rows, 1, options)!;
+    expect(alone.text.length).toBeLessThanOrEqual(160);
+    expect(alone.lists.things!.shown).toContain(0);
+    expect(alone.text).toContain('e'.repeat(30));
+    expect(alone.text).not.toContain('H');
+  });
+
   it('moves on even when one entry does not fit', () => {
     const long = [
       { text: 'x'.repeat(500), list: 'things' },
       { text: 'y', list: 'things' },
     ];
-    const text = page(long, 1, options)!;
+    const text = page(long, undefined, options)!;
     expect(text.length).toBeLessThanOrEqual(160);
     expect(text).toMatch(
       /\(cut, 500 chars\)\n… Not shown \(no room\): 1 of 2 things\. Read them with read \{"from": 2\}\.$/,

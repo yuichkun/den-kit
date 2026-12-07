@@ -102,7 +102,7 @@ interface PluginOptions {
     string,
     { state: string; error?: string }
   >;
-  /** The entry the page starts at (1: the first page). */
+  /** The entry a page of entries alone starts at (none: the first page, which also has the lines that are not entries). */
   from?: number;
 }
 
@@ -327,7 +327,7 @@ export function pluginPage(
     for (const p of options.problems) entry('problems', ` - ${p}`);
   }
   const entries = lines.filter(l => l.list !== undefined).length;
-  const shown = pageOf(lines, options.from ?? 1, {
+  const shown = pageOf(lines, options.from, {
     lists: {
       groups: { noun: 'groups', title: 'Groups (move together; continued):' },
       assets: { noun: 'assets', title: 'Assets in this patch (continued):' },
