@@ -250,7 +250,9 @@ export function webAI(options: WebAIOptions): WebAI {
   const toBridge = (c: Connection, message: ClientMessage) => {
     const text = JSON.stringify(message);
     if (c.upstream?.readyState === WebSocket.OPEN) c.upstream.send(text);
-    else if (c.upstream && c.waiting.length < 100) c.waiting.push(text);
+    // The bridge's socket opens within moments: what a page sends before that is kept only up to one frame's size.
+    else if (c.upstream && c.waiting.reduce((n, m) => n + m.length, text.length) <= MAX_FRAME_BYTES)
+      c.waiting.push(text);
   };
   const failed = (c: Connection, id: string, why: Refusal) =>
     send(c.socket, {
