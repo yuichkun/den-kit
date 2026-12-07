@@ -89,7 +89,7 @@ describe('codegen', () => {
     expect(g.source).toContain('gate: gate, retrigger: trigger, reset: clear');
     expect(g.source).toMatch(/gat\.write\([^;]*, clear\.or\(trigger\)\);/);
     expect(g.source).toMatch(
-      /sig\.write\([^;]*, tuning\.read\(v\.note\.max\(0\)\)\);[\s\S]{0,200}const osc1 = p\.osc1\.tick\(sig\.read\([^)]*\), gat\.read\([^)]*\)\)/,
+      /sig\.write\([^;]*, tuning\.read\(voiceNote\.read\(n\)\.max\(0\)\)\);[\s\S]{0,200}const osc1 = p\.osc1\.tick\(sig\.read\([^)]*\), gat\.read\([^)]*\)\)/,
     );
     expect(g.source).toContain('select(clear, f32(0), osc1)');
   });
