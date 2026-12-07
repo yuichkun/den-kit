@@ -189,16 +189,24 @@ describe('the marks in words', () => {
     ).toBe(false);
     expect(onlyPointing([])).toBe(false);
   });
-  it("the plugin's controls and decorations are what marks can be about", () => {
+  it("the plugin's controls and decorations it draws are what marks can be about", () => {
     const list = pluginTargets(
       {
         nodes: {
           k1: { id: 'k1', type: 'ui.knob', label: 'Cutoff', panel: { x: 0, y: 0, w: 10, h: 10 } },
+          k2: { id: 'k2', type: 'ui.knob', label: 'Not on the plugin' },
           osc1: { id: 'osc1', type: 'den.oscillator' },
         },
         ui: {
           elements: {
             t1: { id: 't1', kind: 'text', rect: { x: 0, y: 0, w: 5, h: 5 }, text: 'Hi' },
+            t2: {
+              id: 't2',
+              kind: 'text',
+              rect: { x: 20, y: 0, w: 50, h: 20 },
+              text: 'Hidden',
+              hidden: true,
+            },
           },
         },
       },
