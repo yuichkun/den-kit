@@ -41,6 +41,8 @@ const emit = defineEmits<{
     by?: string,
   ): void;
   (e: 'note', note: number, on: boolean, velocity: number): void;
+  /** A canvas on the plugin (`element`) has an error, or none once it draws (null). */
+  (e: 'canvasStatus', element: string, error: string | null, line?: number): void;
 }>();
 
 const url: AssetUrl = id => props.assetUrls?.[id] ?? null;
@@ -265,6 +267,7 @@ onBeforeUnmount(() => {
             :play="!editing && !preview"
             :preview="preview"
             @set="(id, values, gesture) => emit('change', id, values, false, gesture, item.id)"
+            @canvas-status="(error, line) => emit('canvasStatus', item.id, error, line)"
           />
           <slot name="cell" :item="item" :scale="scale" />
         </div>

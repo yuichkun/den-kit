@@ -96,6 +96,10 @@ function key(e: KeyboardEvent) {
 }
 // The preview plays: a canvas that handles the mouse moves the real controls (one ⌘Z each press).
 const onChange = controlWriter(session);
+// The draft's error, full size under the preview (in the preview it shrinks with the canvas).
+function onStatus(_element: string, error: string | null, line?: number) {
+  status.value = error ? `${error}${line ? ` (line ${line})` : ''}` : null;
+}
 const analyser = (probe: number) =>
   probe >= 0 ? (session.engine.probeAnalysers[probe] ?? null) : session.engine.outAnalyser;
 // Opened from the keyboard (Enter on the canvas): the code takes the keys at once, and gives them back to the plugin view on close.
@@ -133,6 +137,7 @@ onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=plugin-v
               :analyser="analyser"
               :asset-urls="session.assetUrls.value"
               @change="onChange"
+              @canvas-status="onStatus"
             />
           </div>
           <div v-if="status" class="issue error" data-testid="canvas-status">{{ status }}</div>
