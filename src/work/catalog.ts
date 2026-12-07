@@ -262,15 +262,22 @@ export function checkPortValue(port: PortDef, value: unknown): string | undefine
       : `${port.id} is a gate: use true or false`;
   if (typeof value !== 'number' || !Number.isFinite(value))
     return `${port.id} must be a finite number`;
-  if (port.min !== undefined && value < port.min)
-    return `${port.id} must be >= ${port.min}${port.unit ? ` ${port.unit}` : ''}`;
-  if (port.max !== undefined && value > port.max)
-    return `${port.id} must be <= ${port.max}${port.unit ? ` ${port.unit}` : ''}`;
+  const { low, high } = boundsOf(port);
+  if (value < low) return `${port.id} must be >= ${low}${port.unit ? ` ${port.unit}` : ''}`;
+  if (value > high) return `${port.id} must be <= ${high}${port.unit ? ` ${port.unit}` : ''}`;
   return undefined;
 }
 
 export function clampPortValue(port: PortDef, value: number): number {
-  return Math.min(port.max ?? Infinity, Math.max(port.min ?? -Infinity, value));
+  const { low, high } = boundsOf(port);
+  return Math.min(high, Math.max(low, value));
+}
+
+/** The lowest and highest value a port takes. A control's min may be above its max: it then runs the other way. */
+function boundsOf(port: PortDef): { low: number; high: number } {
+  const min = port.min ?? -Infinity,
+    max = port.max ?? Infinity;
+  return { low: Math.min(min, max), high: Math.max(min, max) };
 }
 
 /** An unconnected input becomes an AudioParam unless it is audio, bound, or constant. */

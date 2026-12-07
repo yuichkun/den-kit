@@ -1579,6 +1579,18 @@ function pruneAfterPortChange(draft: Draft, id: NodeId) {
         from: undefined,
         to: defaultValue(port),
       });
+  // A new range (a control's min or max) takes a value outside it along to its nearest end.
+  for (const port of inputs) {
+    const value = draft.doc.nodes[id]!.values[port.id];
+    if (typeof value === 'number' && Number.isFinite(value) && checkPortValue(port, value))
+      draft.apply({
+        op: 'setValue',
+        node: id,
+        port: port.id,
+        from: value,
+        to: clampPortValue(port, value),
+      });
+  }
   dropStaleSpreads(draft, id);
 }
 
