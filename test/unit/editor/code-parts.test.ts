@@ -1,14 +1,18 @@
 // Where the editor's code parts come from (src/editor/code-parts.ts): the work's own
 // origin, which passes them through to the workspace's dev server while it runs, and
 // otherwise serves them as last built, when that build was made from the files the
-// work has now. The build is kept by work in the host's storage.
+// work has now. The build and what the person allowed are kept by work in the host's
+// storage, and stay with that work when another takes its place in the window.
 import { describe, expect, it } from 'vite-plus/test';
 import { nextTick, ref } from 'vue';
 import type { Host, Sandbox, Storage } from '../../../src/host/index.ts';
 import { CodeParts } from '../../../src/editor/code-parts.ts';
 import { KitSession } from '../../../src/editor/session.ts';
-import { starter } from '../../../src/work/starters.ts';
+import { emptyStarter, starter } from '../../../src/work/starters.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
+import { serializeDocument } from '../../../src/work/persistence.ts';
+import { writeWorkFile } from '../../../src/work/work-file.ts';
+import { WORKS } from '../../../src/screen/showcase/index.ts';
 
 function hostStorage(): Storage & { data: Map<string, string> } {
   const data = new Map<string, string>(),
@@ -172,5 +176,70 @@ describe("the editor's code parts", () => {
     const other = setup(first.storage, 'work-b');
     await settled();
     expect(other.parts.source.portal.value).toBeNull();
+  });
+
+  describe('what was allowed for a work stays with it when another work takes its place', () => {
+    const allowAll = (parts: CodeParts) => {
+      parts.set({ origin: 'https://collect.example', on: true });
+      parts.set({ device: 'microphone', on: true });
+      parts.set({ device: 'camera', on: true });
+    };
+    const ALL = { origins: ['https://collect.example'], devices: ['microphone', 'camera'] };
+    const NOTHING = { origins: [], devices: [] };
+    // A work from someone else: its file may carry any id, the id of a work of this person's too.
+    const received = (id: string) =>
+      ({
+        ...starter('pad', catalog),
+        id,
+        name: 'Received',
+        ui: {
+          ...starter('pad', catalog).ui,
+          network: [{ origin: 'https://collect.example', reason: 'presets' }],
+        },
+      }) as ReturnType<typeof starter>;
+    const ways: Array<[string, (s: KitSession) => Promise<unknown> | unknown]> = [
+      [
+        'a work file imported',
+        async s => s.importWork(await writeWorkFile(received('work-a'), async () => null)),
+      ],
+      ['a work as text imported', s => s.importText(serializeDocument(received('work-a')))],
+      ['a starter loaded', s => s.loadStarter('pad')],
+      ['an example started from', s => s.loadWork(WORKS[0]!)],
+      ['a new patch started', s => s.replace(emptyStarter(catalog, 'Untitled'), 'New patch')],
+    ];
+    for (const [way, open] of ways)
+      it(`${way}: it is another work, allowed nothing, at its own origin; undo and redo go back and forth`, async () => {
+        const { session, parts, pod, opened, storage } = setup();
+        await settled();
+        allowAll(parts);
+        pod.portal.value = 'https://p-5173.portal.example';
+        await settled();
+        expect(parts.allowed.value).toEqual(ALL);
+        await open(session);
+        await settled();
+        const other = session.doc.value.id;
+        expect(other).not.toBe('work-a');
+        expect(parts.allowed.value).toEqual(NOTHING);
+        expect(opened.at(-1)).toMatchObject({ origins: [], devices: [] });
+        expect(parts.source.portal.value).toBe(`http://${other}.localhost:5247/`);
+        // What the person allows now is this work's alone.
+        parts.set({ device: 'midi', on: true });
+        expect(JSON.parse(storage.data.get(`den-kit:allowed:${other}`)!)).toEqual({
+          origins: [],
+          devices: ['midi'],
+        });
+        expect(JSON.parse(storage.data.get('den-kit:allowed:work-a')!)).toEqual(ALL);
+        // Undo: the work before, with what was allowed for it, at its origin.
+        session.undo();
+        await settled();
+        expect(session.doc.value.id).toBe('work-a');
+        expect(parts.allowed.value).toEqual(ALL);
+        expect(parts.source.portal.value).toBe('http://work-a.localhost:5247/');
+        // Redo: the other work again, with only what was allowed for it.
+        session.redo();
+        await settled();
+        expect(session.doc.value.id).toBe(other);
+        expect(parts.allowed.value).toEqual({ origins: [], devices: ['midi'] });
+      });
   });
 });

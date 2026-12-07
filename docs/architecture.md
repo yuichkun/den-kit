@@ -177,7 +177,9 @@ the sound to `screen`.
   controls the way a hand would, each move an operation.
 - A work can list the origins its code parts need, each with a reason, and the AI can add to
   the list. The person allows them for that work, and the host keeps that permission, never
-  the work, so a work never arrives with network access already allowed.
+  the work, so a work never arrives with network access already allowed. The host keeps it,
+  like the work's origin, project disk and conversation, by the work's id: a work imported or
+  started anew in a window gets a new id, never one its file brings, so none of them pass to it.
   Outside den-kit, the host that plays the work decides whether to let them through. An
   allowed origin opens connections only: the frame loads scripts only from its own origin.
 

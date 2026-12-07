@@ -44,9 +44,10 @@ Every natural-language request goes through the LLM. You can keep playing and ed
 while AI works. `Esc` stops a request; applied changes remain available to undo. One AI
 request, including the work of any sub-agents it starts, normally forms one undo step;
 manual edits during that request keep their own undo steps. Each work has one
-conversation: when you open the work again, the next request goes on from it. Loading a
-starter or importing a work file over the work starts a new conversation; undoing that goes
-back to the earlier one.
+conversation: when you open the work again, the next request goes on from it. Starting
+anew (**New…**, a starter or an example) or importing a work file opens another work, with
+its own conversation and nothing allowed for its code parts; undoing that goes back to the
+work before.
 
 ## Common shortcuts
 
@@ -124,7 +125,8 @@ files have not changed since.
 - BrowserPod needs recent WebAssembly features.
 - A work opens in one den-kit window at a time. Each work has its own project
   disk, and a window's project tools are for the work they started with: to use
-  them with another work, reopen den-kit with that work open.
+  them with another work, including one you import or start anew, reopen den-kit
+  with that work open.
 - The project tools reach the internet only while den-kit installs the packages
   in `package.json`; commands in the project have no network. While den-kit
   installs, everything running in the project stops, and the code parts' preview

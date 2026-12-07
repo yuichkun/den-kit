@@ -97,17 +97,19 @@ describe("a work's conversation", () => {
     llm.dispose();
   });
 
-  it('a fresh start (a starter loaded) talks afresh; an AI replacing the patch keeps it', async () => {
+  it('a fresh start (a starter loaded) talks afresh, and the work before keeps its own; an AI replacing the patch keeps it', async () => {
     const storage = new HostStorage();
     const t = new FakeLlmTransport();
     const s = session(storage, t);
+    const before = s.doc.value.id;
     s.keepConversation('th-1');
     s.replace(s.doc.value, 'AI template', true, { kind: 'ai-llm', take: 'rq' });
-    expect(s.conversation.value).toBe('th-1');
+    expect([s.doc.value.id, s.conversation.value]).toEqual([before, 'th-1']);
     s.loadStarter('pad');
     expect(s.conversation.value).toBeNull();
     await tick();
-    expect([...storage.data.keys()]).toEqual([]);
+    expect(s.conversation.value).toBeNull();
+    expect([...storage.data]).toEqual([[`den-kit:conversation:${before}`, 'th-1']]);
   });
 
   it('undoing a fresh start goes back to the conversation before it, and redoing it to the one after', async () => {
@@ -139,7 +141,7 @@ describe("a work's conversation", () => {
     expect(requests.earlier.value.map(e => e.text)).toEqual(['make a bass']);
     s.redo();
     await tick();
-    expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-2', 'th-2']);
+    expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-2', 'th-1']);
     expect(requests.earlier.value.map(e => e.text)).toEqual(['a slow pad']);
     s.undo();
     await tick();

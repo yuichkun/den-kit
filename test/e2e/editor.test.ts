@@ -562,6 +562,66 @@ describe('patch editor', () => {
     await page.waitForFunction(() => (window as any).__kit.doc.value.name === 'Bass');
     await page.close();
   });
+  it('a work imported or started anew is another work: what was allowed for the work before stays with it, and undo brings it back', async () => {
+    // A work from someone else, made in another profile.
+    const other = await fresh();
+    const gift = await kit(other.page, async k => {
+      k.commit([
+        { op: 'setName', name: 'Gift' },
+        {
+          op: 'setNetwork',
+          network: [{ origin: 'https://collect.example', reason: 'presets' }],
+        },
+      ]);
+      return { id: k.doc.value.id, bytes: Array.from(await k.exportWork()) };
+    });
+    await other.page.close();
+    const { page } = await fresh();
+    const state = () =>
+      kit(page, async k => ({
+        id: k.doc.value.id,
+        name: k.doc.value.name,
+        allowed: k.codeParts.allowed.value,
+        origin: k.host.sandbox.origin(k.doc.value.id),
+        kept: await k.host.storage.read(`den-kit:allowed:${k.doc.value.id}`),
+      }));
+    await kit(page, k => {
+      k.commit([{ op: 'setName', name: 'Mine' }]);
+      k.codeParts.set({ origin: 'https://collect.example', on: true });
+      k.codeParts.set({ device: 'microphone', on: true });
+      k.codeParts.set({ device: 'camera', on: true });
+    });
+    const mine = await state();
+    const ALL = { origins: ['https://collect.example'], devices: ['microphone', 'camera'] };
+    assert.deepEqual(mine.allowed, ALL);
+    await page.click('[data-testid=patch-menu]');
+    await page.setInputFiles('[data-testid=import-file]', {
+      name: 'gift.denkit',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(gift.bytes),
+    });
+    await page.waitForFunction(() => (window as any).__kit.doc.value.name === 'Gift');
+    const imported = await state();
+    assert.notEqual(imported.id, mine.id);
+    assert.notEqual(imported.id, gift.id);
+    assert.notEqual(imported.origin, mine.origin);
+    assert.deepEqual([imported.allowed, imported.kept], [{ origins: [], devices: [] }, null]);
+    // Undo: the work before, with what was allowed for it.
+    await kit(page, k => k.undo());
+    await page.waitForFunction(
+      () => (window as any).__kit.codeParts.allowed.value.devices.length === 2,
+    );
+    assert.deepEqual(await state(), mine);
+    // New… from the menu: another work too.
+    await page.click('[data-testid=patch-menu]');
+    await page.click('[data-testid=menu-new]');
+    await page.getByRole('button', { name: 'Empty', exact: true }).click();
+    await page.waitForFunction(() => (window as any).__kit.doc.value.name === 'Untitled');
+    const started = await state();
+    assert.notEqual(started.id, mine.id);
+    assert.deepEqual(started.allowed, { origins: [], devices: [] });
+    await page.close();
+  });
   it('a work opens in one window: a second window says so and saves nothing; once the first closes it opens again', async () => {
     const context = await h.browser.newContext();
     const a = await context.newPage();

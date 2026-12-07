@@ -35,15 +35,16 @@ const session = (storage: StorageLike, assets?: AssetStore) =>
   });
 
 describe('importing a work file', () => {
-  it('the work keeps its identity and this window keeps its lock', async () => {
+  it('opens as another work, never with the id its file brings; undo goes back to the work before', async () => {
     const storage = memoryStorage();
     const from = session(storage);
     from.restore('bass');
     from.commit([{ op: 'setName', name: 'Elsewhere' }]);
-    const file = await writeWorkFile({ ...from.doc.value, id: 'another-work' }, async () => null);
     const here = session(memoryStorage());
     here.restore('bass');
     const id = here.doc.value.id;
+    // The file says it is the work open here.
+    const file = await writeWorkFile({ ...from.doc.value, id }, async () => null);
     const claims: string[] = [];
     here.lock.claim = async (work: string) => {
       claims.push(work);
@@ -51,8 +52,13 @@ describe('importing a work file', () => {
     };
     expect(await here.importWork(file)).toBe(true);
     expect(here.doc.value.name).toBe('Elsewhere');
-    expect(here.doc.value.id).toBe(id);
-    expect(claims.filter(c => c !== id)).toEqual([]);
+    const opened = here.doc.value.id;
+    expect([opened === id, opened === from.doc.value.id]).toEqual([false, false]);
+    // This window holds the opened work now, and the work before again when the import is undone.
+    expect(claims).toEqual([opened]);
+    here.undo();
+    expect([here.doc.value.id, here.doc.value.name]).toEqual([id, 'Bass']);
+    expect(claims).toEqual([opened, id]);
   });
   it('is refused with the reason when its files cannot be kept, and the work stays as it was', async () => {
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2]);
