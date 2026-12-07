@@ -144,7 +144,7 @@ describe('kit_get_plugin', () => {
       catalog,
     ).doc;
     expect(describePlugin(doc, catalog)).toMatch(
-      /not on the plugin.*"id":"kq".*"drives":\["→ filter1\.resonance"\]/,
+      /not on the plugin[^\n]*:\n \{"id":"kq".*"drives":\["→ filter1\.resonance"\]/,
     );
     expect(describePlugin(doc, catalog, { problems: ['text1 is hard to read'] })).toContain(
       ' - text1 is hard to read',
