@@ -99,20 +99,27 @@ const windowWidth = ref(window.innerWidth);
 const onResize = () => {
   windowWidth.value = window.innerWidth;
 };
-const dockWidth = computed(() =>
-  Math.min(aiWidth.value, Math.max(300, Math.round(windowWidth.value * 0.36))),
-);
 // The inspector's column (`--inspector-w` in style.css), and the least room the patch or
 // plugin keeps between the docked panels: enough for the palette's categories and two tiles.
 const INSPECTOR_WIDTH =
   parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--inspector-w')) || 0;
 const CENTER_MIN_WIDTH = 520;
-// When the panel would leave less than that, it folds away, and ⌘J or ✦ AI open it over
-// the right side instead. The person's choice for wide windows stays as it was. Full screen
-// shows only the plugin.
+const DOCK_MIN_WIDTH = 300;
+// When even the narrowest panel would leave less than that, it folds away, and ⌘J or ✦ AI
+// open it over the right side instead; the person's choice for wide windows stays as it
+// was. Docked, the panel never takes that room. Full screen shows only the plugin.
 const aiOver = computed(
-  () => windowWidth.value - INSPECTOR_WIDTH - dockWidth.value < CENTER_MIN_WIDTH,
+  () => windowWidth.value - INSPECTOR_WIDTH - DOCK_MIN_WIDTH < CENTER_MIN_WIDTH,
 );
+const dockWidth = computed(() => {
+  const width = Math.min(
+    aiWidth.value,
+    Math.max(DOCK_MIN_WIDTH, Math.round(windowWidth.value * 0.36)),
+  );
+  return aiOver.value
+    ? width
+    : Math.min(width, windowWidth.value - INSPECTOR_WIDTH - CENTER_MIN_WIDTH);
+});
 const aiOverOpen = ref(false);
 watch(aiOver, over => {
   if (over) aiOverOpen.value = false;

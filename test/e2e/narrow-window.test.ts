@@ -138,6 +138,23 @@ describe('a narrow window', () => {
 });
 
 describe('a wide window', () => {
+  it('1200×800: dragging the panel wider keeps it docked and leaves the workspace its room', async () => {
+    const { page, errors } = await openKit(h, { viewport: { width: 1200, height: 800 } });
+    await waitCompiled(page);
+    const edge = await box(page, '[data-testid=ai-dock] .resizer');
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(edge.x - 200, edge.y + 200, { steps: 10 });
+    await page.mouse.up();
+    assert.ok(await page.locator('[data-testid=ai-dock]').isVisible(), 'still shown');
+    const dock = await box(page, '[data-testid=ai-dock]'),
+      workspace = await box(page, '[data-testid=workspace]');
+    assert.ok(!overlaps(dock, workspace));
+    assert.ok(workspace.width >= 520 - 1, JSON.stringify(workspace));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   for (const viewport of [
     { width: 1440, height: 900 },
     { width: 1280, height: 720 },

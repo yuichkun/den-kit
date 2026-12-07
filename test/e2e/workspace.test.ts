@@ -53,7 +53,7 @@ describe('the AI panel', () => {
   it('sits next to the canvas and never over it on a wide window; ⌘J hides it and the canvas takes the room', async () => {
     for (const viewport of [
       { width: 1440, height: 900 },
-      { width: 1280, height: 720 },
+      { width: 1100, height: 760 },
     ]) {
       const { page, errors } = await openKit(h, { viewport });
       await waitCompiled(page);
