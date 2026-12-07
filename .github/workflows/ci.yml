@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]  
+    branches: [main]
   pull_request:
   # The Release workflow reruns every check on the exact merge commit it is about to publish.
   workflow_call:
@@ -11,7 +11,7 @@ on:
         type: string
         required: true
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
