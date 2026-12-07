@@ -49,7 +49,7 @@ async function setup(
   write();
   const logs: string[] = [];
   const access = accessFile(path, line => logs.push(line));
-  const fake = fakeCodex({ signedIn: options.signedIn, client: { maxTurns: 8 } });
+  const fake = fakeCodex({ signedIn: options.signedIn, client: { maxTurns: Infinity } });
   const bridge = await createBridge({ origins: [GATE_ORIGIN], codex: fake.client });
   const ai = webAI({
     origin: ORIGIN,

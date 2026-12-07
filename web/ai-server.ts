@@ -475,7 +475,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     kitRoot: root,
     model: process.env.KIT_CODEX_MODEL,
     effort: process.env.KIT_CODEX_EFFORT,
-    maxTurns: access.gate.limits.turns,
+    // The gate counts the requests running at once, by the access file as it is now.
+    maxTurns: Infinity,
     log,
   });
   const bridge = await createBridge({ origins: [GATE_ORIGIN], codex, log });

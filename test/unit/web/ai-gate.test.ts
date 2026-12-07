@@ -85,6 +85,17 @@ describe('the gate', () => {
     gate.end(b, 'r1');
     expect(gate.begin(b, 'r2')).toBe('limit');
   });
+  it('runs only so many requests at once for everyone, by the access file as it is now', () => {
+    const gate = new Gate(access({}, { turns: 1 }));
+    const a = gate.admit('AAAA-AAAA')!.id;
+    const b = gate.admit('BBBB-BBBB')!.id;
+    expect(gate.begin(a, 'r1')).toBeNull();
+    expect(gate.begin(b, 'r1')).toBe('busy');
+    gate.setAccess(access({}, { turns: 2 }));
+    expect(gate.begin(b, 'r1')).toBeNull();
+    // A refused request is not counted against the code.
+    expect(gate.state().people[b]!.requests).toBe(1);
+  });
   it('lets the last request a code may make run to its end', () => {
     const gate = new Gate(access({}, { requests: 1 }));
     const a = gate.admit('AAAA-AAAA')!.id;

@@ -142,7 +142,9 @@ export class Gate {
     if (!this.isOpen(now)) return 'closed';
     const p = this.person(id);
     if (this.spent(p)) return 'limit';
-    if (p.running.size) return 'busy';
+    let turns = 0;
+    for (const other of this.people.values()) turns += other.running.size;
+    if (p.running.size || turns >= this.limits.turns) return 'busy';
     p.running.add(key);
     p.requests++;
     this.onChange?.();
