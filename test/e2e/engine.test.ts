@@ -779,6 +779,23 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
     await context.close();
   });
 
+  it('a name typed but not entered yet is kept when the page goes away', async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    await page.click('[data-testid=patch-name]');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('My first synth');
+    assert.equal(await kit(page, k => k.doc.value.name), 'Bass', 'not entered yet');
+    await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
+    await reloadKit(page);
+    await page.waitForFunction(() => (window as unknown as K).__kit !== undefined, null, {
+      timeout: 60000,
+    });
+    assert.equal(await kit(page, k => k.doc.value.name), 'My first synth');
+    assert.equal(await page.inputValue('[data-testid=patch-name]'), 'My first synth');
+    await page.close();
+  });
+
   it('leaving the page closes the audio while the page is still whole; a page kept in the back/forward cache keeps playing', async () => {
     const { page, errors } = await ready();
     await page.evaluate(() =>
