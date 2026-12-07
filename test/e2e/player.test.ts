@@ -70,10 +70,16 @@ const withoutText = (doc: { files: Record<string, object> }) => ({
   files: Object.fromEntries(Object.entries(doc.files).filter(([, file]) => !('text' in file))),
 });
 const servers: Server[] = [];
-async function serve(files: Map<string, Uint8Array>, headers: Record<string, string>) {
+/** Serves the files; a path in `stalled` is never answered. */
+async function serve(
+  files: Map<string, Uint8Array>,
+  headers: Record<string, string>,
+  stalled: string[] = [],
+) {
   const server = createServer((req, res) => {
     const path =
       decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname.slice(1)) || 'index.html';
+    if (stalled.includes(path)) return;
     const data = files.get(path);
     if (!data) {
       res.writeHead(404).end();
@@ -96,7 +102,10 @@ before(async () => {
   h = await startHarness({ pod: true });
 });
 after(async () => {
-  for (const s of servers) s.close();
+  for (const s of servers) {
+    s.closeAllConnections();
+    s.close();
+  }
   await h?.close();
 });
 
@@ -596,12 +605,29 @@ describe('the player page', () => {
         null,
         { timeout: 30000 },
       );
-    // Served whole: nothing to say.
+    // Served whole: nothing to say, once the page has asked for both.
     const all = await h.browser.newPage();
+    const fetched = new Set<string>();
+    all.on('response', r => fetched.add(new URL(r.url()).pathname));
     await all.goto(`${await serve(whole, ISOLATED)}/index.html`);
     await ready(all);
+    for (
+      let i = 0;
+      i < 200 && !(fetched.has('/assets/tone.wav') && fetched.has('/assets/logo.svg'));
+      i++
+    )
+      await all.waitForTimeout(50);
+    assert.ok(fetched.has('/assets/tone.wav') && fetched.has('/assets/logo.svg'), 'both asked for');
+    await all.waitForTimeout(100);
     assert.equal(await all.locator('[data-testid=player-message]').count(), 0);
     await all.close();
+    // A server that never answers for an asset does not hold the rest back.
+    const stalled = await h.browser.newPage();
+    await stalled.goto(`${await serve(whole, ISOLATED, ['assets/logo.svg'])}/index.html`);
+    await ready(stalled);
+    await stalled.click('[data-testid=player-start]');
+    await waitPlaying(stalled);
+    await stalled.close();
     // Served without them: the page names them, and the rest plays.
     const site = await serve(
       new Map([...whole].filter(([p]) => p !== 'assets/tone.wav' && p !== 'assets/logo.svg')),

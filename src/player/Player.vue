@@ -120,10 +120,11 @@ onMounted(async () => {
     if ('error' in manifest) throw new Error(manifest.error);
     const read = parseDocument(manifest.document, catalog);
     if (!read.ok) throw new Error(read.error);
+    // Alongside, never in the way: a server slow to answer for an asset does not hold the rest back.
+    void checkAssets(read.doc);
     const [moduleSource, wasm] = await Promise.all([
       buildFile(PROCESSOR_MODULE).then(r => r.text()),
       buildFile(PROCESSOR_WASM).then(r => r.arrayBuffer()),
-      checkAssets(read.doc),
     ]);
     artifact = {
       hash: manifest.processor.hash,
