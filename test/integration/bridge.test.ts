@@ -202,13 +202,26 @@ describe('messages', () => {
 });
 
 describe('token endpoint', () => {
-  it('serves the token to same-origin pages only', async () => {
+  it('serves the token to same-origin fetches only', async () => {
     const b = await bridge();
     const url = `http://127.0.0.1:${b.port}/__kit/token`;
     const ok = await fetch(url, { headers: { 'sec-fetch-site': 'same-origin' } });
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ token: b.token, protocol: PROTOCOL_VERSION });
     expect((await fetch(url, { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
+    // A script, module or worker on the same origin, such as code in a work importing it, is refused.
+    for (const dest of ['script', 'json', 'worker', 'document'])
+      expect(
+        (await fetch(url, { headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': dest } }))
+          .status,
+      ).toBe(403);
+    expect(
+      (
+        await fetch(url, {
+          headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'empty' },
+        })
+      ).status,
+    ).toBe(200);
     expect((await fetch(url, { headers: { origin: 'https://evil.example' } })).status).toBe(403);
     expect((await fetch(`http://127.0.0.1:${b.port}/other`)).status).toBe(404);
   });

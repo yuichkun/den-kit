@@ -158,7 +158,8 @@ the sound to `screen`.
 
 - A codebox's source is in the document. `sound` compiles it with the patch into the audio
   processor that runs in the AudioWorklet. Its code runs while the sound is built, in a
-  worker on den-kit's own origin. Every host serves that worker's script with the policy in
+  worker on den-kit's own origin that keeps only computing (`src/work/lockdown.ts`), so it
+  reaches no storage. Every host serves that worker's script with the policy in
   `src/sound/compile/worker-policy.ts`, which lets the code load only den-kit's own scripts
   and make no other request, whatever it evaluates, and the worker runs no codebox's code
   without it.
@@ -173,9 +174,12 @@ the sound to `screen`.
   the player, a move changes only the player's own state. The
   [code-part guide](../pod-template/AGENTS.md) describes what the kit gives it.
 - A canvas's drawing code is in the document. It runs in a worker on den-kit's own origin
-  without fetch, sockets or storage (what still gets through is in
-  [usage.md](usage.md#known-limitations)), reads the parameters and the sound, and moves
-  controls the way a hand would, each move an operation.
+  that keeps only computing and drawing (`src/work/lockdown.ts`), so it reaches no storage
+  and has no way to send or receive. Every host that serves den-kit sends that worker's
+  script with the policy in `src/screen/canvas-policy.ts`, which lets it load only its own
+  scripts and the drawing code, and make no other request (where a playable build plays,
+  see [usage.md](usage.md#known-limitations)). The code reads the parameters and the
+  sound, and moves controls the way a hand would, each move an operation.
 - The look's CSS is in the document and applies in den-kit's own page, so its text never
   reaches the page: `src/work/css.ts` reads it as CSS and writes a rule that applies only
   inside the plugin screen and loads only the work's assets, and the plugin's window

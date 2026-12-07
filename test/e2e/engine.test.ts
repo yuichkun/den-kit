@@ -667,7 +667,7 @@ settle((async () => {}).constructor("return import('" + http + "/async-function'
 g.setTimeout("import('" + http + "/timer')", 0);
 settle((0, eval)("import('data:text/javascript,import \"" + http + "/data-module\"')"));
 settle((0, eval)("import(URL.createObjectURL(new Blob(['import \"" + http + "/blob-module\"'], { type: 'text/javascript' })))"));
-settle(new g.FontFace('probe', 'url(' + http + '/font)').load());
+try { settle(new g.FontFace('probe', 'url(' + http + '/font)').load()); } catch {}
 try { settle(new g.WebSocketStream('ws://${at}/socket').opened); } catch {}
 settle((0, eval)("import('/__kit/token?codebox-probe')"));
 settle((0, eval)("import('/package.json?import&codebox-probe')"));
