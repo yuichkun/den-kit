@@ -11,7 +11,7 @@ import { indent } from '../indent.ts';
 import type { PluginSpec } from '../../screen/spec.ts';
 import { useCodeDraft } from '../code-draft.ts';
 import CodeNotice from '../CodeNotice.vue';
-import { useSession } from '../context.ts';
+import { useKeys, useSession } from '../context.ts';
 import { controlWriter } from '../play.ts';
 import { composing } from '../keys.ts';
 import CodeArea from '../CodeArea.vue';
@@ -19,6 +19,7 @@ import CodeArea from '../CodeArea.vue';
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 const session = useSession();
+const keyName = useKeys();
 const element = computed(
   () => session.doc.value.ui.elements[props.id] as CanvasElement | undefined,
 );
@@ -211,7 +212,8 @@ onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=plugin-v
       <header>
         <b>Canvas {{ id }}</b
         ><span class="muted"
-          >JavaScript, drawn on a canvas each frame · ⌘/Ctrl+Enter applies · Esc closes</span
+          >JavaScript, drawn on a canvas each frame · {{ keyName('mod+Enter') }} applies · Esc
+          closes</span
         ><span style="flex: 1" /><button @click="template">Template</button
         ><button
           class="primary"

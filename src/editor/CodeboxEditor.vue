@@ -7,7 +7,7 @@ import { indent } from './indent.ts';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import type { PortSpec } from '../work/schema.ts';
 import { useCodeDraft } from './code-draft.ts';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
 import CodeNotice from './CodeNotice.vue';
 import { composing } from './keys.ts';
@@ -15,6 +15,7 @@ import { composing } from './keys.ts';
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 const session = useSession();
+const keyName = useKeys();
 const node = computed(() => session.doc.value.nodes[props.id]);
 type Draft = { code: string; inputs: PortSpec[]; outputs: PortSpec[] };
 const saved = (): Draft =>
@@ -173,7 +174,8 @@ const add = (list: PortSpec[], stem: string) => {
     <div class="modal" data-testid="codebox-editor">
       <header>
         <b>Codebox {{ id }}</b
-        ><span class="muted">unworklet core API · ⌘/Ctrl+Enter applies · Esc closes</span
+        ><span class="muted"
+          >unworklet core API · {{ keyName('mod+Enter') }} applies · Esc closes</span
         ><span style="flex: 1" /><button @click="template">Template</button
         ><button
           class="primary"

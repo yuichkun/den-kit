@@ -63,7 +63,7 @@ export default part({
       // … kit.audio.wave, kit.audio.spectrum, kit.value('kcut') …
     });
     // The canvas is a knob with den-kit's knob behavior: drag up and down, the
-    // wheel, the arrow keys, a double-click for the default; one drag is one ⌘Z step.
+    // wheel, the arrow keys, a double-click for the default; one drag is one undo step.
     const knob = behaviors.createKnob(CONTROLS.kcut);
     const unbind = kit.bind(knob, 'kcut');
     const unlisten = behaviors.listen(canvas, knob);
@@ -96,7 +96,7 @@ The same part can be placed several times with different props.
   `createKeyboard`, `createMeter`. `behaviors.listen(element, behavior)` feeds a
   behavior the element's pointer, wheel and keys, and `kit.bind(behavior, id)`
   lets it move a control. A control drawn this way behaves like den-kit's (same
-  drag, wheel and keys, one drag one ⌘Z step); prefer it to handling input by hand.
+  drag, wheel and keys, one drag one undo step); prefer it to handling input by hand.
 - `kit.audio` — the plugin's output now: `level`, `peak`, `wave` (256 samples),
   `spectrum` (64 bands, low to high, 0..1). Read it in `kit.frame(...)`.
 - `kit.props` / `kit.onProps(fn)` — this part's settings.

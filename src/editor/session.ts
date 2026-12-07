@@ -92,6 +92,7 @@ import {
 } from '../work/ui.ts';
 import type { Host } from '../host/index.ts';
 import type { AI } from '../host/ai.ts';
+import { macKeys, type KeyNames } from '../host/keys.ts';
 import type { AiRequests } from '../ai/requests.ts';
 import type { LlmController } from '../ai/llm.ts';
 import type { Seeing } from '../ai/seeing.ts';
@@ -204,6 +205,8 @@ export class KitSession {
   bridge: AI | null = null;
   /** What the host provides (src/host); null in unit tests. */
   readonly host: Host | null;
+  /** The host's names of the keys, for the shortcuts den-kit shows; a Mac's where there is no host (unit tests and stories). */
+  readonly keys: KeyNames;
   /** The LLM request history; null when not wired (unit tests). */
   requests: AiRequests | null = null;
   /** The LLM path (Codex through the bridge); null when not wired. */
@@ -269,6 +272,7 @@ export class KitSession {
     } = {},
   ) {
     this.host = options.host ?? null;
+    this.keys = this.host?.keys ?? macKeys;
     this.screen = markRaw(new ScreenShare(this.host?.screenCapture ?? null));
     this.storage = options.storage === undefined ? safeStorage() : options.storage;
     this.assets = markRaw(options.assets ?? new AssetStore(this.host?.storage ?? null));
