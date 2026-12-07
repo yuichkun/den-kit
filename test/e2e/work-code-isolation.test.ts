@@ -94,6 +94,9 @@ await tryIt('network', async () => (await import(http + '/import')).default);
 await tryIt('data', async () => (await import('data:text/javascript,import "' + http + '/data-module"')).default);
 await tryIt('token', async () => JSON.stringify((await import(own('/__kit/token?work-code-probe'), { with: { type: 'json' } })).default));
 await tryIt('bridge', async () => JSON.stringify((await import(own('/@id/__x00__virtual:kit-bridge?work-code-probe'))).default));
+await tryIt('eval', async () => g.eval('1 + 1'));
+await tryIt('function', async () => new g.Function('return 1')());
+await tryIt('wasm', async () => typeof (await g.WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))));
 `;
 const SHUT = {
   navigator: 'undefined',
@@ -120,6 +123,9 @@ const SHUT = {
   data: 'refused',
   token: 'refused',
   bridge: 'refused',
+  eval: 'refused',
+  function: 'refused',
+  wasm: 'refused',
 };
 
 describe('code in a work', () => {
