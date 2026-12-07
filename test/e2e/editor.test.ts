@@ -166,6 +166,40 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('a module added again lands beside the last, not on it: ⌘V twice, Tab search twice, the palette seven times; ⌘Z takes each back', async () => {
+    const { page } = await fresh();
+    const doc0 = await snapshot(page);
+    const pos = () => kit(page, k => k.doc.value.nodes[k.selection.value[0]].pos);
+    const undo = process.platform === 'darwin' ? 'Meta+z' : 'Control+z';
+    // ⌘V twice: the second paste lands beside the first.
+    await page.locator('.vue-flow__node[data-id="filter1"] header').click();
+    await page.keyboard.press('Control+c');
+    await page.keyboard.press('Control+v');
+    const first = await pos();
+    await page.keyboard.press('Control+v');
+    const second = await pos();
+    assert.deepEqual(second, { x: first.x + 40, y: first.y + 40 });
+    // Tab search twice without moving the view.
+    await page.locator('[data-testid=patch-view]').click({ position: { x: 400, y: 30 } });
+    for (const q of ['reverb', 'delay']) {
+      await page.keyboard.press('Tab');
+      await page.fill('[data-testid=palette-search]', q);
+      await page.keyboard.press('Enter');
+    }
+    // The docked palette seven times.
+    for (let i = 0; i < 7; i++) await page.click('.grid-palette .tile[data-type="den.oscillator"]');
+    const places = await kit(page, k =>
+      Object.values<any>(k.doc.value.nodes)
+        .filter((n: any) => !n.inside)
+        .map((n: any) => `${n.pos.x},${n.pos.y}`),
+    );
+    assert.equal(new Set(places).size, places.length, `two modules share a place: ${places}`);
+    // Each add is one operation: undoing them all gives the work back as it was.
+    for (let i = 0; i < 11; i++) await page.keyboard.press(undo);
+    assert.equal(await snapshot(page), doc0);
+    await page.close();
+  });
+
   it('draws each module where the work puts it, from the first frame; a dragged one lands on the grid', async () => {
     // Every place each module is drawn at, as the page shows it.
     const { page } = await openKit(h, {

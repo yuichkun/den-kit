@@ -28,6 +28,7 @@ import GridPalette from './GridPalette.vue';
 import { signalKind, typeGroup } from './grid-style.ts';
 import { theme } from './theme.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
+import { clearSpot } from './placement.ts';
 import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
@@ -402,10 +403,10 @@ function openPalette(event?: MouseEvent) {
   const p = gridAt({ x: (box?.left ?? 0) + x, y: (box?.top ?? 0) + y });
   palette.value = { x, y, flowX: p.x, flowY: p.y };
 }
-/** Add a module (or a use of a part: `part:<id>`) where the view is: in the main patch or inside the part shown. */
+/** Add a module (or a use of a part: `part:<id>`) where the view is: in the main patch or inside the part shown; beside any module already on that spot. */
 function addAt(type: string, x: number, y: number) {
-  const pos = onGrid({ x, y });
   const inside = session.scope.value;
+  const pos = clearSpot(session.doc.value, inside, onGrid({ x, y }));
   if (type.startsWith('mine:')) {
     // From My parts: its definition comes into this patch (or another use of it, when it is already here).
     const r = session.placeMyPart(type.slice(5), { pos, inside });
@@ -425,9 +426,7 @@ function addAtCenter(type: string) {
     x: (box?.left ?? 0) + (box?.width ?? 800) / 2 - 60,
     y: (box?.top ?? 0) + (box?.height ?? 600) / 2,
   });
-  // Nudge so repeated clicks do not stack exactly.
-  const n = Object.keys(session.doc.value.nodes).length % 6;
-  addAt(type, p.x + n * 24, p.y + n * 24);
+  addAt(type, p.x, p.y);
 }
 function onDrop(e: DragEvent) {
   const type = e.dataTransfer?.getData('application/x-den-kit');
