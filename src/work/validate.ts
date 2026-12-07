@@ -2,6 +2,7 @@
 // catches what can only be judged globally (scope, missing output, duplicates
 // after import) and produces messages that both people and AI can act on.
 import { checkConfigValue, checkPortValue, type Catalog } from './catalog.ts';
+import { assetReadLines } from './codebox-assets.ts';
 import { COST_LIMITS, estimateCost, formatCpu, type Cost } from './cost.ts';
 import type { Issue } from './issues.ts';
 import { flatten, mapAnalysis, mapIssue, type FlattenOptions, type Flattened } from './parts.ts';
@@ -82,6 +83,18 @@ function weightIssues(doc: PatchDocument, cost: Cost): Issue[] {
   return [];
 }
 
+/** For a path the work lacks, the asset it most likely means (case, a missing "assets/", another folder), as a sentence. */
+function nearAsset(path: string, doc: PatchDocument): string {
+  const assets = Object.keys(doc.files)
+    .filter(p => p.startsWith('assets/'))
+    .sort();
+  const full = (path.startsWith('assets/') ? path : `assets/${path}`).toLowerCase();
+  const name = (p: string) => p.slice(p.lastIndexOf('/') + 1).toLowerCase();
+  const near =
+    assets.find(p => p.toLowerCase() === full) ?? assets.find(p => name(p) === name(full));
+  return near ? ` Did you mean "${near}"?` : '';
+}
+
 function validateGraph(
   doc: PatchDocument,
   catalog: Catalog,
@@ -113,9 +126,19 @@ function validateGraph(
           severity: 'warning',
           code: 'missing-asset',
           node: node.id,
-          message: `${node.id}'s ${c.id} is "${value}", which is not in the work, so it plays nothing.`,
+          message: `${node.id}'s ${c.id} is "${value}", which is not in the work, so it plays nothing.${nearAsset(value, doc)}`,
         });
     }
+    if (def.kind === 'codebox')
+      for (const [path, line] of assetReadLines(node.code ?? ''))
+        if (!doc.files[path])
+          issues.push({
+            severity: 'warning',
+            code: 'missing-asset',
+            node: node.id,
+            line,
+            message: `${node.id} reads "${path}", which is not in the work, so it reads nothing.${nearAsset(path, doc)}`,
+          });
     for (const port of catalog.inputs(node)) {
       if (!Object.hasOwn(node.values, port.id)) continue;
       const reason = checkPortValue(port, node.values[port.id]);
