@@ -10,6 +10,7 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
 import { AudioEngine } from '../sound/audio-engine.ts';
+import { listenToMidi } from '../sound/midi-input.ts';
 import {
   currentAssets,
   currentValues,
@@ -165,7 +166,7 @@ function loads(): AssetLoad[] {
 async function start() {
   if (!artifact || !generated.value) return;
   state.value = 'starting';
-  listenToMidi();
+  connectMidi();
   if (!(await engine.start())) {
     state.value = 'ready';
     return;
@@ -214,9 +215,9 @@ function change(widget: string, values: Record<string, number | boolean>) {
   generated.value = { ...g, values: next };
 }
 
-function note(n: number, on: boolean, velocity = 100) {
-  if (on) engine.noteOn(n, velocity);
-  else engine.noteOff(n);
+function note(n: number, on: boolean, velocity = 100, source?: string) {
+  if (on) engine.noteOn(n, velocity, source);
+  else engine.noteOff(n, source);
   held.value = engine.heldNotes;
 }
 
@@ -224,25 +225,30 @@ const keys = computerKeys({
   octaveStart: 60,
   onNote: (n, velocity) => note(n, velocity > 0, velocity),
 });
-let midi: MIDIAccess | null = null;
+let midi: Promise<() => void> | null = null;
 /** MIDI controllers play notes too; asked for when the person starts the sound, like den-kit's start overlay. */
-function listenToMidi() {
-  if (midi) return;
-  void navigator.requestMIDIAccess?.().then(
-    access => {
-      midi = access;
-      const listen = (input: MIDIInput) => {
-        input.onmidimessage = e => {
-          const [status = 0, n = 0, velocity = 0] = e.data ?? [];
-          if ((status & 0xf0) === 0x90 && velocity > 0) note(n, true, velocity);
-          else if ((status & 0xf0) === 0x80 || (status & 0xf0) === 0x90) note(n, false);
-        };
-      };
-      access.inputs.forEach(listen);
-      access.onstatechange = () => access.inputs.forEach(listen);
-    },
-    () => undefined,
-  );
+function connectMidi() {
+  midi ??=
+    navigator.requestMIDIAccess?.().then(
+      access =>
+        listenToMidi(access, {
+          noteOn: (n, velocity, source) => note(n, true, velocity, source),
+          noteOff: (n, source) => note(n, false, 0, source),
+          release: source => {
+            engine.releaseSource(source);
+            held.value = engine.heldNotes;
+          },
+          allNotesOff: () => {
+            engine.allNotesOff();
+            held.value = engine.heldNotes;
+          },
+          allSoundOff: () => {
+            engine.panic();
+            held.value = engine.heldNotes;
+          },
+        }),
+      () => () => undefined,
+    ) ?? null;
 }
 // Tests read the sound and the player's own values (as they read den-kit's session).
 (window as unknown as { __player: unknown }).__player = {
@@ -253,7 +259,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', resume, true);
   window.removeEventListener('keydown', resume, true);
   keys.stop();
-  midi?.inputs.forEach(input => (input.onmidimessage = null));
+  void midi?.then(stop => stop());
   void engine.dispose();
 });
 </script>

@@ -67,6 +67,7 @@ import {
 } from '../sound/compile/compile-client.ts';
 import type { Artifact } from '../sound/compile/protocol.ts';
 import { AudioEngine, type EngineState, type TestSignal } from '../sound/audio-engine.ts';
+import { listenToMidi } from '../sound/midi-input.ts';
 import {
   makeSaveRecord,
   readSaveRecord,
@@ -123,6 +124,9 @@ const CONVERSATION_KEY = 'den-kit:conversation:';
 const SAMPLER_STEP = 144;
 /** My parts: saved parts every patch can place (kept apart from any one patch). */
 export const MY_PARTS_KEY = `${RECORD_PREFIX}my-parts`;
+/** What a save to My parts says when the host's storage has no room, in any host. */
+const MY_PARTS_FULL =
+  'My parts could not be saved: there is no space left to keep them. Remove parts you no longer need from My parts and try again.';
 /** Whether a stylus draws where it touches nothing ("off" when the person turned it off). */
 const STYLUS_KEY = `${RECORD_PREFIX}stylus-draws`;
 
@@ -385,7 +389,7 @@ export class KitSession {
     try {
       this.storage?.setItem(MY_PARTS_KEY, serializeLibrary(library));
     } catch {
-      this.toast('warn', 'My parts could not be saved: the browser storage is full.');
+      this.toast('warn', MY_PARTS_FULL);
       return false;
     }
     this.myParts.value = library;
@@ -437,8 +441,7 @@ export class KitSession {
         ok: true,
         message: `“${saved.entry.name}” is already in My parts (v${saved.version}).`,
       };
-    if (!this.storeMyParts(saved.library))
-      return { ok: false, message: 'My parts could not be saved: the browser storage is full.' };
+    if (!this.storeMyParts(saved.library)) return { ok: false, message: MY_PARTS_FULL };
     const r = this.commit([{ op: 'updatePart', part: defId, from: saved.from }], {
       label: `Save ${saved.entry.name} to My parts`,
     });
@@ -543,7 +546,7 @@ export class KitSession {
     if (!this.storeMyParts(merged.library))
       return {
         ok: false,
-        message: 'My parts could not be saved: the browser storage is full.',
+        message: MY_PARTS_FULL,
         report: read.report,
       };
     const carried = Object.values(read.assetData);
@@ -1210,12 +1213,13 @@ export class KitSession {
     this.input.value = kind;
     this.engine.setTestSignal(kind);
   }
-  noteOn(note: number, velocity = 100) {
-    this.engine.noteOn(note, velocity);
+  /** `source` names the MIDI input a note came from; see sound/midi-input.ts. */
+  noteOn(note: number, velocity = 100, source?: string) {
+    this.engine.noteOn(note, velocity, source);
     this.heldNotes.value = this.engine.heldNotes;
   }
-  noteOff(note: number) {
-    this.engine.noteOff(note);
+  noteOff(note: number, source?: string) {
+    this.engine.noteOff(note, source);
     this.heldNotes.value = this.engine.heldNotes;
   }
   /** Stop everything (⌘.): release notes and reset DSP state. */
@@ -1235,24 +1239,25 @@ export class KitSession {
       }
       try {
         const access = await nav.requestMIDIAccess();
-        const bind = () => {
-          for (const input of access.inputs.values())
-            input.onmidimessage = m => this.onMidi(m.data);
-        };
-        bind();
-        access.onstatechange = bind;
+        listenToMidi(access, {
+          noteOn: (note, velocity, source) => this.noteOn(note, velocity, source),
+          noteOff: (note, source) => this.noteOff(note, source),
+          release: source => {
+            this.engine.releaseSource(source);
+            this.heldNotes.value = this.engine.heldNotes;
+          },
+          allNotesOff: () => {
+            this.engine.allNotesOff();
+            this.heldNotes.value = this.engine.heldNotes;
+          },
+          allSoundOff: () => this.panic(),
+        });
         this.midiState.value = 'on';
       } catch {
         this.midiState.value = 'denied';
       }
     })();
     return this.midiAccess;
-  }
-  private onMidi(data: Uint8Array | null) {
-    const [status = 0, a = 0, b = 0] = data ?? [];
-    const type = status & 0xf0;
-    if (type === 0x90 && b > 0) this.noteOn(a, b);
-    else if (type === 0x80 || (type === 0x90 && b === 0)) this.noteOff(a);
   }
 
   // ---- Assets ---------------------------------------------------------------------
