@@ -343,6 +343,64 @@ describe('sketching for the AI', () => {
   );
 
   it(
+    'while drawing, ⌘Z takes back the last change to the sketch (a mark rubbed out comes back) and ⇧⌘Z puts it back',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      await page.click('[data-testid=view-plugin]');
+      const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
+      await panel.waitFor();
+      const b = (await panel.boundingBox())!;
+      const at = (x: number, y: number): [number, number] => [
+        b.x + b.width * x,
+        b.y + b.height * y,
+      ];
+      const kinds = () =>
+        kit(page, k => k.marksHere('plugin').map((m: any) => `${m.kind}:${m.text ?? ''}`));
+      const revision = await kit(page, k => k.doc.value.revision);
+      await page.keyboard.press('p');
+      await page.click('[data-testid=ink-bar] [data-tool=note]');
+      await page.mouse.click(...at(0.1, 0.1));
+      await page.waitForSelector('[data-testid=ink-note-input]');
+      await page.keyboard.type('bigger knobs');
+      await page.keyboard.press('Enter');
+      await page.click('[data-testid=ink-bar] [data-tool=rect]');
+      await drag(page, [at(0.5, 0.5), at(0.6, 0.6), at(0.7, 0.7)]);
+      await page.click('[data-testid=ink-bar] [data-tool=arrow]');
+      await drag(page, [at(0.4, 0.8), at(0.5, 0.85), at(0.6, 0.9)]);
+      assert.deepEqual(await kinds(), ['note:bigger knobs', 'rect:', 'arrow:']);
+      // Rub the note out by mistake: ⌘Z brings it back, and the arrow stays.
+      await page.click('[data-testid=ink-bar] [data-tool=eraser]');
+      const note = (await page.locator('[data-ink=plugin] [data-mark]').first().boundingBox())!;
+      await page.mouse.click(note.x + note.width / 2, note.y + note.height / 2);
+      assert.deepEqual(await kinds(), ['rect:', 'arrow:']);
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await kinds(), ['note:bigger knobs', 'rect:', 'arrow:']);
+      // ⇧⌘Z rubs it out again; ⌘Z brings it back again.
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await kinds(), ['rect:', 'arrow:']);
+      await page.keyboard.press('Control+z');
+      // ⌘Z after drawing still takes the last mark back, and the ↶ does the same.
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await kinds(), ['note:bigger knobs', 'rect:']);
+      await page.click('[data-testid=ink-undo]');
+      assert.deepEqual(await kinds(), ['note:bigger knobs']);
+      await page.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await kinds(), ['note:bigger knobs', 'rect:']);
+      // 🗑 rubs everything out; ⌘Z brings it all back.
+      await page.click('[data-testid=ink-clear]');
+      assert.deepEqual(await kinds(), []);
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await kinds(), ['note:bigger knobs', 'rect:']);
+      // None of it touched the work.
+      assert.equal(await kit(page, k => k.doc.value.revision), revision);
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it(
     'a sketch laid under the plugin becomes the reference picture to build on',
     { timeout: 120000 },
     async () => {

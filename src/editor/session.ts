@@ -116,6 +116,13 @@ const CONVERSATION_KEY = 'den-kit:conversation:';
 export const MY_PARTS_KEY = `${RECORD_PREFIX}my-parts`;
 /** Whether a stylus draws where it touches nothing ("off" when the person turned it off). */
 const STYLUS_KEY = `${RECORD_PREFIX}stylus-draws`;
+/** One change to a sketch: a mark drawn, or marks rubbed out (each with its place among the view's marks). */
+interface MarkStep {
+  drew?: string;
+  rubbed?: Array<{ mark: Mark; at: number }>;
+}
+/** How many changes to a sketch ⌘Z can take back. */
+const MARK_STEPS = 100;
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -209,6 +216,10 @@ export class KitSession {
   private stylusTold = false;
   /** Marks sent with a request (dimmed until it ends): mark id → request id. */
   readonly sentMarks = shallowRef<Record<string, string>>({});
+  /** The sketch's own undo history, per view and place (never the work's): what was drawn or rubbed out. */
+  private readonly markSteps = shallowRef<Record<string, { done: MarkStep[]; undone: MarkStep[] }>>(
+    {},
+  );
   /** Increments whenever the whole document is replaced (load, import, recall, and undoing or redoing one) so views can re-fit. */
   readonly loadEpoch = ref(0);
   /** Where the bytes of the work's assets are kept (the host's storage), and the URLs the page shows them with. */
@@ -352,6 +363,7 @@ export class KitSession {
     // Marks were about the patch that was there.
     this.sketch.value = { plugin: [], patch: [] };
     this.sentMarks.value = {};
+    this.markSteps.value = {};
     this.inking.value = null;
     this.loadEpoch.value++;
     this.afterChange(true);
@@ -738,6 +750,7 @@ export class KitSession {
       ...(at ? { where: at } : {}),
     };
     this.sketch.value = { ...this.sketch.value, [view]: [...this.sketch.value[view], added] };
+    this.recordMarks(view, { drew: added.id });
     return added;
   }
   updateMark(view: SketchView, id: string, patch: Partial<Mark>) {
@@ -752,14 +765,101 @@ export class KitSession {
       [view]: this.sketch.value[view].filter(m => m.id !== id),
     };
   }
-  /** Take back the last mark here not sent yet. */
+  /** The person rubs out marks here (the eraser, 🗑): ⌘Z while drawing brings them back. */
+  rubOut(view: SketchView, ids: readonly string[]) {
+    const gone = new Set(ids);
+    const rubbed = this.sketch.value[view].flatMap((mark, at) =>
+      gone.has(mark.id) ? [{ mark, at }] : [],
+    );
+    if (!rubbed.length) return;
+    this.sketch.value = {
+      ...this.sketch.value,
+      [view]: this.sketch.value[view].filter(m => !gone.has(m.id)),
+    };
+    this.recordMarks(view, { rubbed });
+  }
+  private recordMarks(view: SketchView, step: MarkStep) {
+    const key = `${view}:${this.markPlace(view)}`;
+    const steps = this.markSteps.value[key];
+    this.markSteps.value = {
+      ...this.markSteps.value,
+      [key]: { done: [...(steps?.done ?? []), step].slice(-MARK_STEPS), undone: [] },
+    };
+  }
+  /**
+   * Whether a step can be taken back (`back`) or done again now: a drawn mark the request did not take, marks rubbed
+   * out that are still gone. Steps that no longer can (the mark went with a request) are passed over.
+   */
+  private markStepFits(view: SketchView, step: MarkStep, back: boolean): boolean {
+    const there = new Set(this.sketch.value[view].map(m => m.id));
+    if (step.drew !== undefined)
+      return back
+        ? there.has(step.drew) && !this.sentMarks.value[step.drew]
+        : !there.has(step.drew);
+    return step.rubbed!.every(r => there.has(r.mark.id) !== back);
+  }
+  private markStep(view: SketchView, back: boolean): MarkStep | null {
+    const key = `${view}:${this.markPlace(view)}`;
+    const steps = this.markSteps.value[key];
+    if (!steps) return null;
+    const from = [...(back ? steps.done : steps.undone)];
+    let step: MarkStep | undefined;
+    while ((step = from.pop()) && !this.markStepFits(view, step, back));
+    if (!step) {
+      this.markSteps.value = {
+        ...this.markSteps.value,
+        [key]: back ? { ...steps, done: [] } : { ...steps, undone: [] },
+      };
+      return null;
+    }
+    const to = [...(back ? steps.undone : steps.done), step];
+    this.markSteps.value = {
+      ...this.markSteps.value,
+      [key]: back ? { done: from, undone: to } : { done: to, undone: from },
+    };
+    return step;
+  }
+  /** Take back the last change to the sketch here: a drawn mark goes, marks rubbed out come back. */
   undoMark(view: SketchView): boolean {
-    const last = [...this.marksHere(view)].reverse().find(m => !this.sentMarks.value[m.id]);
-    if (!last) return false;
-    this.removeMark(view, last.id);
+    const step = this.markStep(view, true);
+    if (!step) return false;
+    if (step.drew !== undefined) {
+      const at = this.sketch.value[view].findIndex(m => m.id === step.drew);
+      // Kept as it is now (a note's text), to draw it again.
+      step.rubbed = [{ mark: this.sketch.value[view][at]!, at }];
+      this.removeMark(view, step.drew);
+    } else {
+      const marks = [...this.sketch.value[view]];
+      for (const { mark, at } of step.rubbed!) marks.splice(Math.min(at, marks.length), 0, mark);
+      this.sketch.value = { ...this.sketch.value, [view]: marks };
+    }
     return true;
   }
-  /** Rub out the marks here (all, or only those not sent yet). */
+  /** Do again the change to the sketch here that ⌘Z took back. */
+  redoMark(view: SketchView): boolean {
+    const step = this.markStep(view, false);
+    if (!step) return false;
+    const gone = new Set(step.rubbed!.map(r => r.mark.id));
+    if (step.drew !== undefined) {
+      const marks = [...this.sketch.value[view]];
+      const { mark, at } = step.rubbed![0]!;
+      marks.splice(Math.min(at, marks.length), 0, mark);
+      this.sketch.value = { ...this.sketch.value, [view]: marks };
+    } else
+      this.sketch.value = {
+        ...this.sketch.value,
+        [view]: this.sketch.value[view].filter(m => !gone.has(m.id)),
+      };
+    return true;
+  }
+  /** Whether ⌘Z (`back`) or ⇧⌘Z has a change to the sketch here to take back or do again. */
+  hasMarkStep(view: SketchView, back = true): boolean {
+    const steps = this.markSteps.value[`${view}:${this.markPlace(view)}`];
+    return (
+      !!steps && (back ? steps.done : steps.undone).some(s => this.markStepFits(view, s, back))
+    );
+  }
+  /** Rub out the marks here (all, or only those not sent yet); not a change ⌘Z takes back (see `rubOut`). */
   clearSketch(view: SketchView, onlyUnsent = false) {
     const here = new Set(
       this.marksHere(view)
