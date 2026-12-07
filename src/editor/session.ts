@@ -1195,7 +1195,9 @@ export class KitSession {
         generated,
         compileInputs(doc, generated),
         phase => {
-          this.compileMessage.value = `${phase}…`;
+          // Only the latest compile, while it is what the toolbar shows, says how far it got.
+          if (serial === this.compileSerial && this.compileStatus.value === 'compiling')
+            this.compileMessage.value = `${phase}…`;
         },
       );
       if (this.generated.value.hash !== artifact.hash) return artifact; // a newer edit is on its way
