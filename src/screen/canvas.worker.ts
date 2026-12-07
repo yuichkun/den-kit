@@ -167,12 +167,22 @@ function write(m: CanvasFrame, id: string, values: Record<string, number | boole
   postMessage({ type: 'set', id, values, write: n });
 }
 
-function resize(w: number, h: number, ratio: number) {
-  size = { w: Math.max(1, w), h: Math.max(1, h), ratio: Math.max(0.1, ratio) };
-  if (!canvas || !ctx) return;
-  canvas.width = Math.max(1, Math.round(size.w * size.ratio));
-  canvas.height = Math.max(1, Math.round(size.h * size.ratio));
+/** Size the canvas; false when it already has this size (sizing it again would wipe its picture and its context). */
+function resize(w: number, h: number, ratio: number): boolean {
+  const next = { w: Math.max(1, w), h: Math.max(1, h), ratio: Math.max(0.1, ratio) };
+  const width = Math.max(1, Math.round(next.w * next.ratio)),
+    height = Math.max(1, Math.round(next.h * next.ratio));
+  if (!canvas || !ctx) {
+    size = next;
+    return true;
+  }
+  if (next.w === size.w && next.h === size.h && canvas.width === width && canvas.height === height)
+    return false;
+  size = next;
+  canvas.width = width;
+  canvas.height = height;
   ctx.setTransform(size.ratio, 0, 0, size.ratio, 0, 0);
+  return true;
 }
 
 async function load(code: string) {
@@ -219,9 +229,10 @@ onmessage = async (e: MessageEvent) => {
     needsSetup = true;
   } else if (m.type === 'props') {
     props = m.props ?? {};
-  } else if (m.type === 'resize') {
-    resize(m.w, m.h, m.ratio);
+    // setup may shape f.state by the props (how many of something to keep, say).
     needsSetup = true;
+  } else if (m.type === 'resize') {
+    if (resize(m.w, m.h, m.ratio)) needsSetup = true;
   } else if (m.type === 'snapshot') {
     // A picture of what the canvas shows now (the page cannot read a canvas it gave away).
     try {
