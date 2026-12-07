@@ -331,22 +331,39 @@ describe('patch editor', () => {
     const field = '[data-testid=inspector] .value-field[title^="attack:"]';
     const input = '[data-testid=inspector] .value-input';
     const attack = () => kit(page, k => k.doc.value.nodes.fenv1.values.attack);
+    // Each double-click opens the field focused, with its value selected, so typing
+    // replaces it and keys never reach the patch (Backspace there deletes the module).
+    const open = async () => {
+      await page.dblclick(field);
+      await page.waitForSelector(input);
+      return page.evaluate(() => {
+        const el = document.activeElement as HTMLInputElement;
+        return {
+          focused: el.classList.contains('value-input'),
+          all: el.selectionStart === 0 && el.selectionEnd === el.value.length,
+          value: el.value,
+        };
+      });
+    };
     const before = await attack();
-    await page.dblclick(field);
-    await page.fill(input, '0.123');
+    const first = await open();
+    assert.ok(first.focused && first.all);
+    assert.ok(first.value !== '');
+    await page.keyboard.type('0.123');
     await page.keyboard.press('Escape');
     await page.waitForSelector(input, { state: 'detached' });
     assert.equal(await attack(), before);
-    await page.dblclick(field);
-    await page.fill(input, '0.2');
+    assert.deepEqual(await open(), { focused: true, all: true, value: first.value });
+    await page.keyboard.type('0.2');
     await page.keyboard.press('Enter');
     await page.waitForSelector(input, { state: 'detached' });
     assert.equal(await attack(), 0.2);
-    await page.dblclick(field);
-    await page.fill(input, '');
+    assert.deepEqual(await open(), { focused: true, all: true, value: '0.2' });
+    await page.keyboard.press('Backspace');
     await page.keyboard.press('Enter');
     await page.waitForSelector(input, { state: 'detached' });
     assert.equal(await attack(), 0.2);
+    assert.ok(await kit(page, k => !!k.doc.value.nodes.fenv1));
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -494,6 +511,13 @@ describe('patch editor', () => {
 
   it('import refuses broken files with a reason; export → import round-trips; code view highlights the selection', async () => {
     const { page } = await fresh();
+    // den-kit keeps one work: the menu says an import replaces it.
+    await page.click('[data-testid=patch-menu]');
+    assert.equal(
+      (await page.textContent('[data-testid=menu-import] .menu-note'))?.trim(),
+      'Replaces the current patch',
+    );
+    await page.click('[data-testid=patch-menu]');
     const newer = writeZip([
       {
         path: 'work.json',

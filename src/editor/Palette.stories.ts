@@ -18,10 +18,7 @@ async function open(canvas: HTMLElement) {
 const meta = {
   title: 'Editor/Palette',
   tags: ['editor', '!autodocs'],
-  // The accessibility check reports, without failing: each module's title is a header, so the
-  // patch has as many banner landmarks as modules, and the list of matches scrolls but takes no
-  // keyboard focus.
-  parameters: { ...editorParameters, a11y: { test: 'todo' } },
+  parameters: editorParameters,
   render: () => mount(storySession(), () => h(PatchView)),
 } satisfies Meta;
 
@@ -41,5 +38,24 @@ export const Search: Story = {
     await open(canvasElement);
     await userEvent.keyboard('filter{ArrowDown}');
     await expect(canvasElement.querySelectorAll('.palette li.active')).toHaveLength(1);
+    // The field says which match is picked, for assistive technology.
+    const field = canvasElement.querySelector('[data-testid=palette-search]')!;
+    await expect(field.getAttribute('aria-activedescendant')).toBe(
+      canvasElement.querySelector('.palette li.active')!.id,
+    );
+  },
+};
+
+/** Picking far down the list with the arrow key: the list scrolls to keep the pick in view. */
+export const PickedFarDown: Story = {
+  play: async ({ canvasElement }) => {
+    await open(canvasElement);
+    await userEvent.keyboard('{ArrowDown}'.repeat(20));
+    const list = canvasElement.querySelector('.palette ul')!.getBoundingClientRect();
+    await waitFor(() => {
+      const picked = canvasElement.querySelector('.palette li.active')!.getBoundingClientRect();
+      expect(picked.top).toBeGreaterThanOrEqual(list.top);
+      expect(picked.bottom).toBeLessThanOrEqual(list.bottom);
+    });
   },
 };
