@@ -218,6 +218,11 @@ function deleteSelection() {
   selectedEdges.value = [];
   session.select([]);
 }
+/** What was just added becomes the whole selection: a cable selected before is let go, so Delete takes only it. */
+function selectAdded(ids: string[]) {
+  selectedEdges.value = [];
+  session.select(ids);
+}
 // Keys work wherever the focus is (except text fields, and while a code editor is open
 // over the view), so going back from the prompt (Esc) needs no click. Letters go by
 // physical key (e.code).
@@ -414,7 +419,7 @@ function addAt(type: string, x: number, y: number) {
   if (type.startsWith('mine:')) {
     // From My parts: its definition comes into this patch (or another use of it, when it is already here).
     const r = session.placeMyPart(type.slice(5), { pos, inside });
-    if (r.ok) session.select(r.created);
+    if (r.ok) selectAdded(r.created);
     else session.toast('warn', r.message);
     return;
   }
@@ -422,7 +427,7 @@ function addAt(type: string, x: number, y: number) {
     ? { type: 'kit.part', part: type.slice(5), pos, inside }
     : { type, pos, inside };
   const r = commit([{ op: 'addNode', node }], `Add ${type}`);
-  if (r.ok) session.select(r.created);
+  if (r.ok) selectAdded(r.created);
 }
 function addAtCenter(type: string) {
   const box = wrapper.value?.getBoundingClientRect();
@@ -449,7 +454,7 @@ function onDrop(e: DragEvent) {
 /** Sound files dropped on the patch: each becomes an asset and a Sampler that plays it. */
 async function addSounds(files: File[], at: Point) {
   const created = await session.addSamplers(files, at, session.scope.value);
-  if (created.length) session.select(created);
+  if (created.length) selectAdded(created);
 }
 function pick(type: string) {
   const at = palette.value;
