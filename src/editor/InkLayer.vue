@@ -159,11 +159,15 @@ function wheel(e: WheelEvent) {
   e.preventDefault();
   below.dispatchEvent(new WheelEvent('wheel', e));
 }
+/** The most a note or text holds, counted as its field counts (a character outside the BMP, such as an emoji, takes 2). */
+const NOTE_MAX = 300;
 function finishText() {
   const id = editing.value;
   editing.value = null;
   if (!id) return;
-  const text = typed.value.trim().slice(0, 300);
+  let text = typed.value.trim().slice(0, NOTE_MAX);
+  // Never half a character: an emoji cut at the limit goes as a whole.
+  if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1);
   if (text) session.updateMark(props.view, id, { text });
   else session.removeMark(props.view, id);
 }
@@ -270,19 +274,24 @@ defineExpose({ finishText });
           <div
             xmlns="http://www.w3.org/1999/xhtml"
             class="note"
-            :class="m.kind"
+            :class="[m.kind, { editing: editing === m.id }]"
             :style="{ fontSize: `${15 / zoom}px` }"
           >
-            <textarea
-              v-if="editing === m.id"
-              v-model="typed"
-              spellcheck="false"
-              placeholder="type…"
-              data-testid="ink-note-input"
-              @keydown="textKey"
-              @blur="finishText"
-              @pointerdown.stop
-            />
+            <template v-if="editing === m.id">
+              <textarea
+                v-model="typed"
+                :maxlength="NOTE_MAX"
+                spellcheck="false"
+                placeholder="type…"
+                data-testid="ink-note-input"
+                @keydown="textKey"
+                @blur="finishText"
+                @pointerdown.stop
+              />
+              <span v-if="typed.length >= NOTE_MAX" class="limit" data-testid="ink-note-limit"
+                >Up to {{ NOTE_MAX }} characters</span
+              >
+            </template>
             <span v-else>{{ m.text }}</span>
           </div>
         </foreignObject>
@@ -364,6 +373,21 @@ defineExpose({ finishText });
   color: inherit;
   font: inherit;
   padding: 0;
+}
+/* While typing, the limit shows under what is typed. */
+.note.editing {
+  display: flex;
+  flex-direction: column;
+}
+.note.editing textarea {
+  flex: 1;
+  min-height: 0;
+}
+.note .limit {
+  flex: none;
+  font-family: var(--font-ui);
+  font-size: 0.75em;
+  font-weight: 400;
 }
 .badge text {
   font-family: var(--font-ui);
