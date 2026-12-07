@@ -155,6 +155,22 @@ describe("the editor's code parts", () => {
     expect(opened.at(-1)!.build).toEqual({});
   });
 
+  it("give a part the work's files under assets/: stored contents by URL, text files by their text", async () => {
+    const { session, parts } = setup();
+    session.commit([
+      {
+        op: 'setProjectFiles',
+        files: { 'assets/notes.json': '{"a":1}\n', 'assets/shader.glsl': 'void main() {}\n' },
+      },
+    ]);
+    expect(parts.source.fileText?.('assets/notes.json')).toBe('{"a":1}\n');
+    expect(parts.source.fileText?.('assets/shader.glsl')).toBe('void main() {}\n');
+    expect(parts.source.fileUrl?.('assets/notes.json')).toBeNull();
+    // Only files under assets/: not the project's sources, nor a file the work does not have.
+    expect(parts.source.fileText?.('src/parts/meter.ts')).toBeNull();
+    expect(parts.source.fileText?.('assets/missing.txt')).toBeNull();
+  });
+
   it('do not run where the host cannot keep them apart (no sandbox), and say so', async () => {
     const { pod, parts } = setup(hostStorage(), 'work-a', false);
     pod.portal.value = 'https://p-5173.portal.example';

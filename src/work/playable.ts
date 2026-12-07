@@ -1,12 +1,13 @@
 // The playable build: static files that play a work without the editor or a
 // workspace, carried in the work file's build/ folder (work-file.ts). It holds the
 // player (its page at index.html, and its files under player/), build.json (what the
-// player reads: the work's document without its text files, and the compiled sound's
-// description), the compiled sound (processor.js and processor.wasm), the work's
-// assets at their paths (under assets/), and the built code parts under parts/. The
-// code parts are served from a second origin (the player is told where with ?parts=).
-// Each kind of file has its own place, so a file from the work never takes the place
-// of the player's or den-kit's own (putPlayableFile).
+// player reads: the work's document without its text files outside assets/, and the
+// compiled sound's description), the compiled sound (processor.js and
+// processor.wasm), the work's assets at their paths (under assets/), and the built
+// code parts under parts/. The code parts are served from a second origin (the
+// player is told where with ?parts=). Each kind of file has its own place, so a file
+// from the work never takes the place of the player's or den-kit's own
+// (putPlayableFile).
 import { ASSETS } from './files.ts';
 import type { PatchDocument } from './schema.ts';
 import type { PlayableBuild } from './work-file.ts';
@@ -77,8 +78,8 @@ export interface PlayableManifest {
   format: typeof PLAYABLE_FORMAT;
   version: number;
   /**
-   * The work's document, for its screen and the parameters' values, without the text files: the
-   * player reads none of them, and the code parts are in the build as built.
+   * The work's document, for its screen and the parameters' values, without the text files outside
+   * assets/: the code parts are in the build as built, and read only the files under assets/.
    */
   document: PatchDocument;
   /** The compiled sound: what the player loads into the audio worklet. */

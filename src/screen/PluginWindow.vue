@@ -3,12 +3,14 @@
 // gets and centred on its background, the way a plugin fits any window size. It
 // draws everything on the plugin back to front: the look's background, the
 // widgets in their skins, and the decorations (text, shapes, pictures, SVG,
-// lamps, canvases, code parts), then the look's CSS, scoped to this plugin. Playing
+// lamps, canvases, code parts), then the look's CSS, scoped to this plugin: its rules
+// reach only the panel and what is in it, and the window around the panel contains
+// what they paint, wherever they position it. Playing
 // happens here (widget changes and notes go out as events); editing does not: the
 // plugin view lays its edit layer over each item (`cell` slot) and the plugin (`overlay`).
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { skinParams } from '../work/skins.ts';
-import { sanitizeCss } from '../work/ui.ts';
+import { lookCss } from '../work/ui.ts';
 import { boxCss, fillCss, widgetVars, type AssetUrl } from './css.ts';
 import { LEVEL, TAP, analyserTap, type Meters } from './meters.ts';
 import { SCALE } from './canvas-runtime.ts';
@@ -66,7 +68,7 @@ const scopeId = `p${Math.random().toString(36).slice(2, 9)}`;
 const background = computed(() => props.spec.background.map(f => fillCss(f, url)).filter(Boolean));
 const css = computed(() =>
   props.spec.css
-    ? `@scope ([data-plugin-root="${scopeId}"]) {\n${sanitizeCss(props.spec.css, url)}\n}`
+    ? lookCss(props.spec.css, { root: `[data-plugin-root="${scopeId}"]`, prefix: scopeId }, url)
     : '',
 );
 const underlay = computed(() =>
@@ -300,6 +302,7 @@ watch(
   width: 100%;
   height: 100%;
   overflow: hidden;
+  contain: layout paint style;
 }
 .plugin-window.preview {
   pointer-events: none;

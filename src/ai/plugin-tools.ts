@@ -484,7 +484,7 @@ export function uiReference(
         '  any fill: "opacity":0..1, "blend":"multiply"|"screen"|"overlay"|"soft-light"|…',
         'colours: a token name, #rgb/#rrggbb/#rrggbbaa, rgb()/hsl() or a CSS colour name.',
         `skins: the default skin per control kind, {"knob":{"name":"ring","params":{"thickness":4}}} (kit_ui_reference "skins").`,
-        'css: plugin-wide CSS, scoped to the plugin; only url(asset:ID) can load anything. Use it rarely (the fields above cover most needs).',
+        'css: plugin-wide CSS, scoped to the plugin: style rules, @media, @supports, @container and @keyframes. Only url(asset:ID) loads anything; every other at-rule (@import, @font-face) and every function that loads a file (image-set()) is left out. Use it rarely (the fields above cover most needs).',
         `Base themes (setTheme): ${Object.keys(THEME_TOKENS).join(', ')} — the look's tokens sit on top of the theme.`,
       ].join('\n');
     case 'fonts':
