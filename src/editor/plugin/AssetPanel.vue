@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The patch's assets: pictures, fonts and sounds. Drop files here (or on the
 // plugin), or add pictures and fonts with the button; each keeps where it came
-// from and its licence. A picture can go on the plugin, become the background or
+// from and its licence, and is renamed without its extension (which says what
+// the file is). A picture can go on the plugin, become the background or
 // the reference picture under it.
 import { computed, ref } from 'vue';
 import {
@@ -13,6 +14,7 @@ import {
   type WidgetStyle,
   assetsOf,
 } from '../../work/ui.ts';
+import { splitFileName } from '../../work/files.ts';
 import { placePicture } from '../../screen/edit.ts';
 import { useSession } from '../context.ts';
 
@@ -22,6 +24,10 @@ const assets = computed(() => Object.values(assetsOf(doc.value.files)));
 const current = ref<string | null>(null);
 const asset = computed(() =>
   current.value ? assetsOf(doc.value.files)[current.value] : undefined,
+);
+// The extension says what the file is, so the name is edited without it.
+const name = computed(() =>
+  asset.value ? splitFileName(asset.value.name, asset.value.mime) : { stem: '', ext: '' },
 );
 const uses = computed(() =>
   assetUses(
@@ -93,6 +99,16 @@ function source(key: 'title' | 'author' | 'url' | 'license', value: string) {
     { label: 'Asset source' },
   );
 }
+function rename(a: AssetMeta, stem: string) {
+  const before = new Set(Object.keys(assetsOf(doc.value.files)));
+  const r = commit([{ op: 'updateAsset', id: a.id, set: { name: stem } }], {
+    label: 'Rename asset',
+  });
+  // The renamed asset stays the one shown.
+  if (r.ok)
+    current.value =
+      Object.keys(assetsOf(doc.value.files)).find(id => !before.has(id)) ?? current.value;
+}
 function remove(a: AssetMeta) {
   const r = commit([{ op: 'removeAsset', id: a.id }], { label: `Remove ${a.name}` });
   if (r.ok) current.value = null;
@@ -163,20 +179,10 @@ function remove(a: AssetMeta) {
         <label>Name</label
         ><input
           type="text"
-          :value="asset.name"
-          @change="
-            commit(
-              [
-                {
-                  op: 'updateAsset',
-                  id: asset.id,
-                  set: { name: ($event.target as HTMLInputElement).value },
-                },
-              ],
-              { label: 'Rename asset' },
-            )
-          "
-        />
+          :value="name.stem"
+          data-field="name"
+          @change="rename(asset, ($event.target as HTMLInputElement).value)"
+        /><span v-if="name.ext" class="ext muted">{{ name.ext }}</span>
       </div>
       <div class="muted small">
         {{ asset.mime }} · {{ size(asset) }}{{ asset.url ? ' · ships with den-kit' : '' }}
@@ -300,6 +306,9 @@ function remove(a: AssetMeta) {
 .row input {
   flex: 1;
   min-width: 0;
+}
+.ext {
+  font-size: 12px;
 }
 .small {
   font-size: 12px;

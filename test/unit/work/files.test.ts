@@ -7,9 +7,11 @@ import {
   isText,
   partNames,
   readFiles,
+  renamedFile,
   sha256,
   shippedPath,
   sniff,
+  splitFileName,
   totalBytes,
 } from '../../../src/work/files.ts';
 
@@ -174,5 +176,23 @@ describe("the work's files", () => {
     expect(shippedPath('showcase/wood.jpg')).toBe('/showcase/wood.jpg');
     for (const url of ['//attacker.example/probe.png', '/\\attacker.example/x', 'http://x/y'])
       expect(shippedPath(url), url).toBeNull();
+  });
+
+  it('a rename keeps what the extension says the file is, and mends a name that says another type', () => {
+    expect(splitFileName('tone.wav', 'audio/wav')).toEqual({ stem: 'tone', ext: '.wav' });
+    expect(splitFileName('README', 'application/octet-stream')).toEqual({
+      stem: 'README',
+      ext: '',
+    });
+    expect(renamedFile('tone.wav', 'kick', 'audio/wav')).toBe('kick.wav');
+    expect(renamedFile('tone.wav', 'kick.WAV', 'audio/wav')).toBe('kick.WAV');
+    expect(renamedFile('a.jpg', 'b.jpeg', 'image/jpeg')).toBe('b.jpeg');
+    expect(renamedFile('tone.wav', 'kick.png', 'audio/wav')).toBeNull();
+    expect(renamedFile('notes.md', 'todo', 'text/plain')).toBe('todo.md');
+    // A name whose extension does not say its type gets the type's own.
+    expect(splitFileName('kick', 'audio/wav')).toEqual({ stem: 'kick', ext: '.wav' });
+    expect(renamedFile('kick', 'kick', 'audio/wav')).toBe('kick.wav');
+    expect(splitFileName('pic.wav', 'image/png')).toEqual({ stem: 'pic.wav', ext: '.png' });
+    expect(renamedFile('pic.wav', 'pic', 'image/png')).toBe('pic.png');
   });
 });
