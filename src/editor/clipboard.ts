@@ -1,7 +1,8 @@
 // Copy, paste and duplicate for the selection: the same in the patch and in the
 // plugin view (a widget is a module there too; decorations are the plugin's
-// own). Cables between copied modules come along, so do groups copied whole and
-// lamps or readouts pointing at a copied control; pasted things shift a little
+// own). Cables between copied modules come along, so do groups copied whole; a
+// lamp or readout copied with the control it points at points at the copy; pasted
+// things shift a little
 // so they do not hide the originals.
 import type { Intent } from '../work/ops.ts';
 import { nextNodeId, type PatchDocument, type PatchNode } from '../work/schema.ts';

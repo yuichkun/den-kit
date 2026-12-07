@@ -2,8 +2,9 @@
 // it and what the editor has: that document without its text files (build.json),
 // its compiled sound (nothing soloed), its assets, the player den-kit was built with
 // (player/ next to den-kit's page), and, when the work has code parts, their build
-// from the workspace (npm run build) while it holds that document's files. A part
-// that cannot be made is left out and said so; the rest still plays.
+// from the workspace (npm run build) while it holds that document's files. A missing
+// asset or code parts that cannot be built are left out and said so, and the rest
+// still plays; a sound that does not compile, or no player, stops the build.
 import { serializeDocument } from '../work/persistence.ts';
 import {
   PARTS_FOLDER,

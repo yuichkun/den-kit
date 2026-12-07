@@ -1,5 +1,5 @@
-// What a host provides to den-kit (docs/architecture.md, "Interfaces"): types, and
-// the AI interface's size limits (ai.ts). den-kit's modules use a Host and never ask
+// What a host provides to den-kit (docs/architecture.md, "Interfaces"): types only;
+// the AI interface's size limits are imported from ai.ts. den-kit's modules use a Host and never ask
 // which host they run in (docs/principles.md, principle 4). A feature some hosts lack
 // is a null here (for the workspace, a null `kind`), never a check for a host. Each
 // host implements these outside src/.

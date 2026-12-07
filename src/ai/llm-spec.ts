@@ -36,7 +36,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_list_blocks',
     description:
-      'List the module types you can add (type, title, category, one-line summary). Optionally filter by category: voice, source, filter, envelope, modulation, fx, dynamics, math, io, ui, code.',
+      'List the module types you can add (type, title, category, one-line summary). Optionally filter by category: voice, source, filter, envelope, modulation, fx, dynamics, math, io, ui, code, part.',
     inputSchema: {
       type: 'object',
       properties: { category: { type: 'string' } },
@@ -466,7 +466,7 @@ How to work
 The patch model
 - Cables carry a signal (one f32 per sample) or a gate (on/off). An input takes at most one cable; an unconnected input is a knob (its value in "values") or follows its default/binding.
 - Units: Hz, seconds (s), dB, octaves, semitones, gain (linear), mix 0..1. Knob values must stay inside each input's range (kit_describe_block shows it).
-- Voices: everything between Voice In (kit.voiceIn: pitch in Hz, gate, velocity, retrigger) and Voice Mix (kit.voiceMix) runs once per voice. Envelope gate/retrigger inputs follow the note automatically when unconnected. Connect the amp envelope's done output to Voice Mix done.
+- Voices: everything between Voice In (kit.voiceIn: pitch in Hz, note, gate, trigger, velocity) and Voice Mix (kit.voiceMix) runs once per voice. Envelope gate/retrigger inputs follow the note automatically when unconnected. Connect the amp envelope's done output to Voice Mix done.
 - Out (kit.out) is the stereo output; right falls back to left. Effect patches start from Audio In (kit.audioIn).
 - Feedback loops must pass through History (kit.history, one-sample delay).
 - Modulation helpers: kit.cutoffMod (base Hz + octaves), kit.pitchMod (Hz + semitones), kit.mul, kit.add, kit.scale, kit.mix, kit.gain.

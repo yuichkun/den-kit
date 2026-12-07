@@ -118,7 +118,7 @@ the sound to `screen`.
 ## The work
 
 - The document holds the work's name, the patch (blocks, cables and codebox sources), the
-  parameters the patch exposes, and the plugin screen (its size, look, controls, decorations
+  parts the patch uses, the parameters the patch exposes, and the plugin screen (its size, look, controls, decorations
   and where code parts sit).
 - The work's files form one tree shaped as a web project: `package.json` and `src/` hold the
   code parts, and `assets/` holds the assets. The record keeps the contents of text files as they
@@ -174,7 +174,7 @@ the sound to `screen`.
 - A canvas's drawing code is in the document. It runs in a worker on den-kit's own origin
   without fetch, sockets or storage (what still gets through is in
   [usage.md](usage.md#known-limitations)), reads the parameters and the sound, and moves
-  controls the way a hand would, each move an operation.
+  controls the way a hand would, each move an operation while editing.
 - A work can list the origins its code parts need, each with a reason, and the AI can add to
   the list. The person allows them for that work, and the host keeps that permission, never
   the work, so a work never arrives with network access already allowed.

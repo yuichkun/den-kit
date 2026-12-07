@@ -1,6 +1,7 @@
 // Undo and redo over author-attributed transactions, and the one way to change a
 // work: commit(). A step of the history can hold many operations. A drag is one
-// step: consecutive transactions with the same gesture id merge, also when an AI
+// step: consecutive transactions with the same gesture id merge while each comes
+// within mergeWindowMs of the last and none changes the structure, also when an AI
 // request's step that changed none of what the drag changes landed in between
 // (the drag's step then moves to the top). An AI request is one step, its sub-agents included: its transactions share a group
 // and merge into one entry, which moves to the top as the request goes on, so an
