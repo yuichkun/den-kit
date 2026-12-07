@@ -258,21 +258,16 @@ function keydown(e: KeyboardEvent) {
     return;
   }
   // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z and ⇧⌘Z (or ⌘Y) take back and do again
-  // changes to the sketch, not edits; the editing keys are held back. A dialog over the views keeps all of them.
-  if (session.inking.value && !inOtherField(e) && !dialogOpen()) {
+  // changes to the sketch, not edits; the editing keys are held back. A dialog over the views keeps all of them, and
+  // on a view the pen does not draw on (the code, the project) they are that view's.
+  if (session.inking.value && inkView.value && !inOtherField(e) && !dialogOpen()) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
       session.inking.value = null;
       return;
     }
-    if (
-      mod &&
-      !e.altKey &&
-      (e.code === 'KeyZ' || e.code === 'KeyY') &&
-      !inPrompt(e) &&
-      inkView.value
-    ) {
+    if (mod && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY') && !inPrompt(e)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.code === 'KeyZ' && !e.shiftKey) session.undoMark(inkView.value);

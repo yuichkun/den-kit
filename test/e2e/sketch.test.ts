@@ -521,6 +521,17 @@ describe('sketching for the AI', () => {
       await page.keyboard.press('Escape');
       await page.keyboard.press('Backspace');
       assert.equal(await kit(page, (k, id) => k.doc.value.nodes[id].panel ?? null, knob), null);
+      // On a view the pen does not draw on (the code), the keys are that view's: Tab moves the focus.
+      await page.keyboard.press('p');
+      await page.waitForSelector('[data-testid=ink-bar]');
+      await page.click('[data-testid=view-code]');
+      assert.equal(await kit(page, k => k.inking.value), 'pen');
+      await page.evaluate(() => ((window as any).__focused = document.activeElement));
+      await page.keyboard.press('Tab');
+      assert.equal(
+        await page.evaluate(() => document.activeElement !== (window as any).__focused),
+        true,
+      );
       assert.deepEqual(errors, []);
       await page.close();
     },

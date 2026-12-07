@@ -4,12 +4,21 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { heldByPen } from '../../../src/editor/keys.ts';
 
+/** What a US keyboard's key at `code` types, as `KeyboardEvent.key` says it. */
+const typed = (code: string, shift: boolean) => {
+  if (/^Key[A-Z]$/.test(code)) return shift ? code.slice(3) : code.slice(3).toLowerCase();
+  if (/^Digit\d$/.test(code))
+    return shift ? '!@#$%^&*()'['1234567890'.indexOf(code[5]!)]! : code[5]!;
+  return { Space: ' ', BracketLeft: '[', BracketRight: ']', Equal: '=' }[code] ?? code;
+};
 const key = (
   code: string,
   mods: Partial<Record<'meta' | 'ctrl' | 'shift' | 'alt', boolean>> = {},
+  value = typed(code, !!mods.shift),
 ) =>
   ({
     code,
+    key: value,
     metaKey: !!mods.meta,
     ctrlKey: !!mods.ctrl,
     shiftKey: !!mods.shift,
@@ -38,6 +47,12 @@ describe('heldByPen', () => {
       key('KeyH', { meta: true, shift: true }),
       key('KeyH', { ctrl: true, alt: true }),
       key('KeyA', { alt: true }),
+      // The keypad with Num Lock off: Delete and the arrows at the keypad's codes.
+      key('NumpadDecimal', {}, 'Delete'),
+      key('Numpad6', {}, 'ArrowRight'),
+      key('Numpad8', { shift: true }, 'ArrowUp'),
+      // A layout that types [ at another key.
+      key('Digit8', { meta: true, alt: true }, '['),
     ])
       expect(heldByPen(e), JSON.stringify(e)).toBe(true);
   });
@@ -58,6 +73,9 @@ describe('heldByPen', () => {
       key('Digit1', { shift: true }),
       key('Backspace', { meta: true }),
       key('Enter'),
+      // The keypad with Num Lock on types digits.
+      key('Numpad6', {}, '6'),
+      key('NumpadDecimal', {}, '.'),
     ])
       expect(heldByPen(e), JSON.stringify(e)).toBe(false);
   });
