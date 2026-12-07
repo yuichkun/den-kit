@@ -56,8 +56,11 @@ export interface Generated {
   origin: Record<NodeId, NodeId[]>;
   /** Ids of the generated program's nodes (for attributing compile errors). */
   nodes: NodeId[];
-  /** Codebox sources by generated node id (a codebox inside a part appears once per use). */
-  boxes: Record<NodeId, { code: string; inputs: PortSpec[]; outputs: PortSpec[] }>;
+  /** Codebox sources by generated node id; `copies` are the generated nodes that share that source and its problems (itself included). */
+  boxes: Record<
+    NodeId,
+    { code: string; inputs: PortSpec[]; outputs: PortSpec[]; copies: NodeId[] }
+  >;
   /** Where the assets the sound reads are loaded: samplers' sounds and what codeboxes read. */
   assets: AssetSlot[];
 }
@@ -121,9 +124,12 @@ export function generate(
   ];
   // Copies of a codebox (a part used twice, a stacked codebox) share one module: it is inlined, and checked, once.
   const boxOf = new Map<string, NodeId>();
+  const copies = new Map<string, NodeId[]>();
   for (const n of Object.values(doc.nodes).sort((a, b) => a.id.localeCompare(b.id)))
-    if (n.code !== undefined && catalog.find(n.type)?.kind === 'codebox' && !boxOf.has(n.code))
-      boxOf.set(n.code, n.id);
+    if (n.code !== undefined && catalog.find(n.type)?.kind === 'codebox') {
+      if (!boxOf.has(n.code)) boxOf.set(n.code, n.id);
+      (copies.get(n.code) ?? copies.set(n.code, []).get(n.code)!).push(n.id);
+    }
   const mapping = {
     origin: flat.origin,
     nodes: Object.keys(doc.nodes),
@@ -132,7 +138,12 @@ export function generate(
         const n = doc.nodes[id]!;
         return [
           id,
-          { code: n.code ?? '', inputs: n.ports?.inputs ?? [], outputs: n.ports?.outputs ?? [] },
+          {
+            code: n.code ?? '',
+            inputs: n.ports?.inputs ?? [],
+            outputs: n.ports?.outputs ?? [],
+            copies: copies.get(n.code ?? '') ?? [id],
+          },
         ];
       }),
     ),

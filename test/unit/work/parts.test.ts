@@ -16,6 +16,7 @@ import {
   type ResolvedOp,
 } from '../../../src/work/ops.ts';
 import { flatten, MAX_EXPANDED, partIdFor, usesOf } from '../../../src/work/parts.ts';
+import { formatIssue } from '../../../src/work/issues.ts';
 import { documentHash, parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { PATCH_VERSION, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
@@ -701,6 +702,22 @@ describe('what the checks and the compiler say, in terms of the patch as drawn',
     )!;
     expect(live.message).toMatch(/box1 \(in tone\d\)/);
     expect(generate(doc, catalog).source).toBe('');
+  });
+  it('a codebox inside a part used twice is compiled once; its problems belong to every use, and the AI reads where', () => {
+    const doc = apply(
+      toned().doc,
+      { op: 'addNode', node: { id: 'box1', type: 'kit.codebox', inside: 'tone' } },
+      { op: 'connect', from: { node: 'filter1', port: 'out' }, to: { node: 'box1', port: 'in' } },
+      { op: 'addNode', node: { id: 'tone2', type: 'kit.part', part: 'tone' } },
+    ).doc;
+    const g = generate(doc, catalog);
+    const shared = Object.values(g.boxes).find(b => b.copies.length > 1)!;
+    expect(shared.copies.map(id => g.origin[id])).toEqual([
+      ['tone1', 'box1'],
+      ['tone2', 'box1'],
+    ]);
+    const where = validate(doc, catalog).issues.find(i => i.path?.at(-1) === 'box1')!;
+    expect(formatIssue(where)).toMatch(/ @tone\d › box1/);
   });
   it('the analysis on the main patch: a part runs per voice when anything in it does', () => {
     const v = validate(toned().doc, catalog);

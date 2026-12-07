@@ -19,7 +19,16 @@ const inputs = ref<PortSpec[]>(
 const outputs = ref<PortSpec[]>(
   JSON.parse(JSON.stringify(node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }])),
 );
-const issues = computed(() => session.issues.value.filter(i => i.node === props.id));
+// A problem inside a part names the use on the main patch and the codebox at the end of its path;
+// a part used more than once has the same problem in each use, and it is listed once.
+const issues = computed(() => {
+  const seen = new Set<string>();
+  return session.issues.value.filter(i => {
+    if ((i.path?.at(-1) ?? i.node) !== props.id) return false;
+    const key = JSON.stringify([i.severity, i.code, i.line, i.column, i.message]);
+    return !seen.has(key) && !!seen.add(key);
+  });
+});
 const source = ref<InstanceType<typeof CodeArea> | null>(null);
 const dirty = computed(
   () =>

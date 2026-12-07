@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   CompileClient,
   CompileFailure,
+  onDrawnPatch,
   type WorkerLike,
 } from '../../../src/sound/compile/compile-client.ts';
 import type { Generated } from '../../../src/sound/codegen.ts';
 import type { CompileRequest } from '../../../src/sound/compile/protocol.ts';
+import type { Issue } from '../../../src/work/issues.ts';
 
 class FakeWorker implements WorkerLike {
   onmessage: WorkerLike['onmessage'] = null;
@@ -36,11 +38,9 @@ class FakeWorker implements WorkerLike {
       },
     });
   }
-  fail(message: string) {
+  fail(message: string, issues: Issue[] = [{ severity: 'error', code: 'x', message }]) {
     const r = this.received.at(-1)!;
-    this.onmessage?.({
-      data: { id: r.id, error: { message, issues: [{ severity: 'error', code: 'x', message }] } },
-    });
+    this.onmessage?.({ data: { id: r.id, error: { message, issues } } });
   }
 }
 const gen = (hash: string): Generated => ({
@@ -163,5 +163,104 @@ describe('compile client', () => {
     expect(await client.compile(gen('c'), inputs).catch(e => (e as CompileFailure).kind)).toBe(
       'disposed',
     );
+  });
+});
+
+// Parts and copies are expanded before compiling: the compiler names `box1_0`, `boxy1_box1`.
+const box = (copies: string[]) => ({ code: 'c', inputs: [], outputs: [], copies });
+const typeError: Issue = {
+  severity: 'error',
+  code: 'ts2345',
+  node: '',
+  line: 4,
+  message: "Argument of type 'string' is not assignable to parameter of type 'number'.",
+};
+
+describe('compile problems on the patch as drawn', () => {
+  it('copies (×N) of a codebox get its problem once, on the module the patch shows', () => {
+    const g = {
+      origin: { gain1: ['gain1'], box1_0: ['box1'], box1_1: ['box1'], box1_2: ['box1'] },
+      boxes: { box1_0: box(['box1_0', 'box1_1', 'box1_2']) },
+    };
+    expect(onDrawnPatch([{ ...typeError, node: 'box1_0' }], g)).toEqual([
+      { ...typeError, node: 'box1' },
+    ]);
+  });
+  it('a codebox inside a part (and copies of it, and parts inside parts) names the use and the path inside', () => {
+    const g = {
+      origin: {
+        outer1_boxy1_box1_0: ['outer1', 'boxy1', 'box1'],
+        outer1_boxy1_box1_1: ['outer1', 'boxy1', 'box1'],
+      },
+      boxes: { outer1_boxy1_box1_0: box(['outer1_boxy1_box1_0', 'outer1_boxy1_box1_1']) },
+    };
+    expect(onDrawnPatch([{ ...typeError, node: 'outer1_boxy1_box1_0' }], g)).toEqual([
+      { ...typeError, node: 'outer1', path: ['outer1', 'boxy1', 'box1'] },
+    ]);
+  });
+  it('code that several codeboxes share (a part used twice) is checked once and its problem shown on each', () => {
+    const g = {
+      origin: { boxy1_box1: ['boxy1', 'box1'], boxy2_box1: ['boxy2', 'box1'] },
+      boxes: { boxy1_box1: box(['boxy1_box1', 'boxy2_box1']) },
+    };
+    expect(onDrawnPatch([{ ...typeError, node: 'boxy1_box1' }], g)).toEqual([
+      { ...typeError, node: 'boxy1', path: ['boxy1', 'box1'] },
+      { ...typeError, node: 'boxy2', path: ['boxy2', 'box1'] },
+    ]);
+  });
+  it('a failure of another module is mapped the same way, its message naming the module as drawn', () => {
+    const g = {
+      origin: { osc1_0: ['osc1'], osc1_1: ['osc1'], rain1_osc1: ['rain1', 'osc1'] },
+      boxes: {},
+    };
+    const failed = (node: string): Issue => ({
+      severity: 'error',
+      code: 'construct-failed',
+      node,
+      message: `${node} could not be built`,
+    });
+    expect(
+      onDrawnPatch(
+        [
+          failed('osc1_0'),
+          failed('osc1_1'),
+          failed('rain1_osc1'),
+          { ...typeError, node: undefined },
+        ],
+        g,
+      ),
+    ).toEqual([
+      { ...failed('osc1'), message: 'osc1 could not be built' },
+      {
+        ...failed('rain1'),
+        path: ['rain1', 'osc1'],
+        message: 'osc1 (in rain1) could not be built',
+      },
+      { ...typeError, node: undefined },
+    ]);
+  });
+  it('a patch without parts or copies is reported as it is', () => {
+    const issue = { ...typeError, node: 'box1' };
+    expect(onDrawnPatch([issue], { origin: {}, boxes: { box1: box(['box1']) } })).toEqual([issue]);
+  });
+  it('the client reports compile errors and timeouts on the patch as drawn', async () => {
+    const { client, workers, timers } = setup();
+    const g = {
+      ...gen('a'),
+      origin: { box1_0: ['box1'], box1_1: ['box1'] },
+      boxes: { box1_0: box(['box1_0', 'box1_1']) },
+      codeboxes: { box1_0: 10 },
+    };
+    const failure = (p: Promise<unknown>) =>
+      p.then(
+        () => null,
+        e => e as CompileFailure,
+      );
+    const p = failure(client.compile(g, inputs));
+    workers[0]!.fail('Fix the codebox errors.', [{ ...typeError, node: 'box1_0' }]);
+    expect((await p)!.issues).toEqual([{ ...typeError, node: 'box1' }]);
+    const q = failure(client.compile({ ...g, hash: 'b' }, inputs));
+    timers.at(-1)!.fn();
+    expect((await q)!.issues).toMatchObject([{ code: 'compile-timeout', node: 'box1' }]);
   });
 });
