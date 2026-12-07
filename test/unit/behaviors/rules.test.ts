@@ -94,8 +94,9 @@ describe('rule 3: a wheel notch is 1% of the range, 0.1% with Shift', () => {
   // deltaY = -delta / ratio and wheelDeltaY = trunc(ticks * 120 / ratio), where a macOS mouse
   // notch is delta = 40 × NSEvent.deltaY (0.1 a slow notch, more when accelerated) and
   // ticks = ±1 without acceleration; a macOS trackpad is delta = its points and
-  // ticks = points / 40; a Windows notch is delta = 100 px and ticks = 1; a Linux notch
-  // is delta = 120 and ticks = 1.
+  // ticks = points / 40; a Windows notch is delta = 100 px and ticks = 1; Chromium's own
+  // events (ui/events/blink/web_input_event.cc: a Linux notch, touchpads) have
+  // ticks = delta / 120.
   const chromium = (delta: number, ticks: number, ratio: number) => ({
     deltaX: 0,
     deltaY: -delta / ratio,
@@ -124,15 +125,25 @@ describe('rule 3: a wheel notch is 1% of the range, 0.1% with Shift', () => {
     turn(knob, chromium(-120, -1, 1), 1, true); // with Shift
     near(knob.value, 53.9);
   });
-  it('a trackpad moves by as much as it scrolls: on macOS 40 points a notch', () => {
-    for (const ratio of [1, 2]) {
-      const slider = new Slider(range, { orientation: 'vertical', length: 300 }, 50);
-      // Forty events of 2 points each, then the same back.
-      for (let i = 0; i < 40; i++) turn(slider, chromium(2, 2 / 40, ratio), ratio);
-      near(slider.value, 52);
-      for (let i = 0; i < 40; i++) turn(slider, chromium(-2, -2 / 40, ratio), ratio);
-      near(slider.value, 50);
-    }
+  it('a trackpad moves by as much as it scrolls, however it splits the scrolling into events', () => {
+    // macOS: 40 points a notch, in whole points. Touchpads that come through Chromium's own
+    // events (Linux, Windows precision touchpads): 120 px a notch, in any fraction.
+    const ways: Array<[perNotch: number, sizes: number[]]> = [
+      [40, [1, 2, 5]],
+      [120, [0.5, 1, 3]],
+    ];
+    for (const [perNotch, sizes] of ways)
+      for (const size of sizes)
+        for (const ratio of [1, 2]) {
+          const slider = new Slider(range, { orientation: 'vertical', length: 300 }, 50);
+          const count = perNotch / size;
+          for (let i = 0; i < count; i++)
+            turn(slider, chromium(size, size / perNotch, ratio), ratio);
+          near(slider.value, 51);
+          for (let i = 0; i < count; i++)
+            turn(slider, chromium(-size, -size / perNotch, ratio), ratio);
+          near(slider.value, 50);
+        }
   });
   it('an event without wheelDelta is read from deltaY: 100 px, 3 lines or a page a notch', () => {
     const at = (deltaY: number, deltaMode = 0) => notchesOf({ deltaX: 0, deltaY, deltaMode }).y;

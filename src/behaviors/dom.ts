@@ -44,18 +44,33 @@ export const NOTCH_PX = 100;
 export const NOTCH_LINES = 3;
 
 /**
+ * Chromium's events where `wheelDelta` is `deltaY` times a fixed amount, rounded toward zero:
+ * touchpads and wheels that come through Chromium's own events (-1: 120 px a notch) and a
+ * macOS trackpad (-3: 40 points a notch). For these, `deltaY` keeps what the rounding drops.
+ * A `wheelDelta` rounded to 0 fits both; a macOS trackpad moves whole points, so its
+ * `wheelDelta` is 0 only at a device pixel ratio above 3, and the first is taken.
+ */
+const EXACT: Array<[times: number, perNotch: number]> = [
+  [-1, 120],
+  [-3, 40],
+];
+
+/**
  * How many notches a wheel event is worth along each axis, signed as `deltaX` and `deltaY`
  * (down and right are positive). Chromium's `wheelDelta` counts each notch of a mouse wheel
  * as one, without the acceleration that macOS adds to `deltaY`, and a trackpad's small
- * events as fractions of one (on macOS, 40 px of scrolling a notch); an event without it is
- * read from `deltaY` by its `deltaMode`.
+ * events as fractions of one; an event without it is read from `deltaY` by its `deltaMode`.
  */
 export function notchesOf(e: WheelDeltas, pixelRatio = 1): { x: number; y: number } {
-  const axis = (delta: number, legacy = 0) => {
+  const axis = (delta: number, legacy?: number) => {
     if (delta === 0) return 0;
-    // The browser's own events point wheelDelta the other way from delta; an event made
-    // by script carries its delta there instead.
-    if (Math.sign(legacy) === -Math.sign(delta)) return (-legacy * pixelRatio) / WHEEL_DELTA;
+    if (legacy !== undefined) {
+      for (const [times, perNotch] of EXACT)
+        if (legacy === Math.trunc(times * delta)) return (delta * pixelRatio) / perNotch;
+      // The browser's own events point wheelDelta the other way from delta; an event made
+      // by script carries its delta there instead.
+      if (Math.sign(legacy) === -Math.sign(delta)) return (-legacy * pixelRatio) / WHEEL_DELTA;
+    }
     return e.deltaMode === 1 ? delta / NOTCH_LINES : e.deltaMode === 2 ? delta : delta / NOTCH_PX;
   };
   return { x: axis(e.deltaX, e.wheelDeltaX), y: axis(e.deltaY, e.wheelDeltaY) };
