@@ -3,7 +3,8 @@
 // its compiled sound (nothing soloed), its assets, the player den-kit was built with
 // (player/ next to den-kit's page), and, when the work has code parts, their build
 // from the workspace (npm run build) while it holds that document's files. A part
-// that cannot be made is left out and said so; the rest still plays.
+// that cannot be made is left out and said so, and an asset whose contents are
+// missing is left out and listed; the rest still plays.
 import { serializeDocument } from '../work/persistence.ts';
 import {
   PARTS_FOLDER,
@@ -61,8 +62,9 @@ async function playerFiles(): Promise<PlayableBuild | null> {
 export async function buildPlayable(
   session: KitSession,
   doc: PatchDocument,
-): Promise<{ build: PlayableBuild; notes: string[] }> {
+): Promise<{ build: PlayableBuild; notes: string[]; missing: string[] }> {
   const notes: string[] = [];
+  const missing: string[] = [];
   const generated = generate(doc, session.catalog);
   const artifact = generated.source
     ? await session.compileApart(doc, generated).catch(() => null)
@@ -78,7 +80,7 @@ export async function buildPlayable(
     if (!isContent(file) || !assets[path]) continue;
     const bytes = await session.assets.read(assets[path]);
     if (bytes) build[path] = bytes;
-    else notes.push(`${path} is missing and is not in the playable build.`);
+    else missing.push(path);
   }
   let parts = false;
   if (Object.keys(textFiles(doc.files)).some(p => p.startsWith('src/parts/'))) {
@@ -113,5 +115,5 @@ export async function buildPlayable(
     parts,
   };
   build[PLAYABLE_MANIFEST] = new TextEncoder().encode(JSON.stringify(manifest));
-  return { build, notes };
+  return { build, notes, missing };
 }

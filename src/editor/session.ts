@@ -69,6 +69,7 @@ import {
 } from '../work/persistence.ts';
 import CompilerWorker from '../sound/compile/compiler.worker.ts?worker';
 import { AssetStore } from '../work/asset-store.ts';
+import { isContent } from '../work/files.ts';
 import { readWorkFile, writeWorkFile, type PlayableBuild } from '../work/work-file.ts';
 import { buildPlayable } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
@@ -295,6 +296,7 @@ export class KitSession {
       if (read.ok) {
         this.replace(read.doc, 'Restored autosave', false);
         for (const i of read.report) this.toast('warn', i.message);
+        void this.sayMissing(read.doc);
         return true;
       }
       // Keep the broken record for recovery and tell the user.
@@ -1272,6 +1274,25 @@ export class KitSession {
     this.assetUrls.value = next;
     for (const asset of fonts) await this.registerFont(asset, next[asset.id]!);
   }
+  /** The work's files whose contents the storage does not hold (a read that fails counts as missing), sorted. */
+  private async missingContents(doc: PatchDocument): Promise<string[]> {
+    const missing: string[] = [];
+    for (const [path, file] of Object.entries(doc.files)) {
+      if (!isContent(file) || !file.hash || file.url) continue;
+      if (!(await this.assets.bytes(file.hash).catch(() => null))) missing.push(path);
+    }
+    return missing.sort();
+  }
+  /** Say which of a work's files have lost their contents, while that work is still open. */
+  private async sayMissing(doc: PatchDocument) {
+    const missing = await this.missingContents(doc);
+    if (!missing.length || this.doc.value.id !== doc.id) return;
+    const one = missing.length === 1;
+    this.toast(
+      'warn',
+      `${listPaths(missing)} ${one ? 'has' : 'have'} lost ${one ? 'its' : 'their'} contents, so ${one ? 'it does' : 'they do'} not show or play; exporting the work leaves ${one ? 'it' : 'them'} out.`,
+    );
+  }
   /** Register a font asset with the page under its path's family, in place of what the path held before. */
   private async registerFont(asset: AssetMeta, url: string) {
     if (typeof FontFace === 'undefined') return;
@@ -1375,22 +1396,36 @@ export class KitSession {
   }
   /**
    * The work as a work file: its record, the contents of its files (a file that opens anywhere) and its playable
-   * build when it can be made (what is left out of it is said), all as the work was when the export started.
+   * build when it can be made, all as the work was when the export started. What is left out is said: files whose
+   * contents are missing (named once, for the work file and its build), and what the build could not make.
    */
   async exportWork(): Promise<Uint8Array> {
     const doc = this.doc.value;
     let build: PlayableBuild | undefined;
+    const missing = new Set<string>();
     try {
       const made = await buildPlayable(this, doc);
       build = made.build;
       for (const note of made.notes) this.toast('warn', note);
+      for (const path of made.missing) missing.add(path);
     } catch (error) {
       this.toast(
         'warn',
         `The work file has no playable build: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    return writeWorkFile(doc, hash => this.assets.bytes(hash), build);
+    const written = await writeWorkFile(
+      doc,
+      hash => this.assets.bytes(hash).catch(() => null),
+      build,
+    );
+    for (const path of written.missing) missing.add(path);
+    if (missing.size)
+      this.toast(
+        'warn',
+        `The work file leaves out ${listPaths([...missing].sort())}, whose contents are missing.`,
+      );
+    return written.bytes;
   }
   /** Open a work file in place of this work (one undo step); false when it is refused. */
   async importWork(bytes: Uint8Array): Promise<boolean> {
@@ -1474,4 +1509,12 @@ function safeStorage(): StorageLike | null {
   } catch {
     return null;
   }
+}
+
+/** Paths for a message: "a", "a and b", "a, b and c", the rest counted after five. */
+export function listPaths(paths: readonly string[]): string {
+  const shown = paths.length > 5 ? [...paths.slice(0, 5), `${paths.length - 5} more`] : paths;
+  return shown.length > 1
+    ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
+    : (shown[0] ?? '');
 }
