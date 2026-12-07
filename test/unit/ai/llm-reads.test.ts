@@ -414,6 +414,35 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it('a part whose face holds a long SVG is read whole alone with "node"', async () => {
+    const { session, t, o, call, doc } = request();
+    const svg = `<svg viewBox="0 0 10 10">${'<rect width="1" height="1"/>'.repeat(2400)}</svg>`;
+    expect(svg.length).toBeGreaterThan(65000);
+    expect(
+      session.commit([
+        { op: 'makePart', ids: ['cut1', 'filter1'], name: 'Tone', id: 'tone' },
+        {
+          op: 'updatePart',
+          part: 'tone',
+          face: {
+            width: 200,
+            height: 60,
+            controls: [],
+            elements: [{ id: 'art1', kind: 'svg', svg, rect: { x: 0, y: 0, w: 60, h: 60 } }],
+          },
+        },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    const whole = await call('kit_get_patch', { node: 'tone' });
+    expect(whole.text).not.toContain('(cut,');
+    const r = await call('kit_apply_ops', {
+      ops: [{ op: 'updatePart', part: 'tone', name: 'AI' }],
+    });
+    expect(r.success, r.text).toBe(true);
+    expect(doc().parts.tone!.name).toBe('AI');
+    t.done(o.id);
+  });
+
   it("a part's definition counts as read after kit_get_patch even when the patch's summary cuts it off", async () => {
     const { session, t, o, call, doc } = request();
     // Thirty parts make the summary longer than it shows: the last of them are cut off it.

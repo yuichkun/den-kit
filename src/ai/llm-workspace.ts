@@ -135,8 +135,6 @@ export const dataUrl = (bytes: Uint8Array, mime: string) => {
 };
 /** How much of a codebox's code kit_get_patch shows (all of it with "node"). */
 const CODE_SHOWN = 4000;
-/** How much text a read of one part's definition shows (kit_get_patch "node"). */
-const MAX_SOURCE_SHOWN = 60000;
 /**
  * What a module's entry in kit_get_patch shows of it: all but its cables and its place and look on the
  * plugin. Its line in the listing (not `whole`) leaves out its place in the patch too, and code cut off.
@@ -357,7 +355,8 @@ export class LlmWorkspace {
     if (!n && part) {
       const full = `Part ${id}:\n${JSON.stringify(part, null, 1)}`;
       const marks: Mark[] = [{ end: full.length, covers: key => within(key, `part:${id}`) }];
-      return { success: true, text: this.read(doc, full, marks, MAX_SOURCE_SHOWN) };
+      // Never cut, like a module alone: the work limits what a part holds.
+      return { success: true, text: this.read(doc, full, marks, Infinity) };
     }
     if (!n) {
       // Told that there is none, the AI has read that much of it.
