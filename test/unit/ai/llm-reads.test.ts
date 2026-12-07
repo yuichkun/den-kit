@@ -189,7 +189,7 @@ describe('after the person changes something, what the AI reads decides whether 
 });
 
 describe('what a tool cuts or does not show is not read', () => {
-  it('a module kit_get_patch cuts off is not read; one shown before the cut is', async () => {
+  it('a module kit_get_patch cuts off is not read; one shown before the cut is, and the module alone shows the other', async () => {
     const { session, t, o, call, doc } = request();
     // Codeboxes with long code make the patch too long to show whole: the modules after the cut are not shown.
     const long = (i: number) => `${code('abs')}\n// ${String(i).repeat(3800)}`;
@@ -215,8 +215,30 @@ describe('what a tool cuts or does not show is not read', () => {
       call('kit_apply_ops', { ops: [{ op: 'setLabel', node, label: 'ai' }] });
     expect((await label(first)).success).toBe(true);
     expect(doc().nodes[first]!.label).toBe('ai');
-    expect((await label(cut)).success).toBe(false);
+    // The refusal names the read that shows the module, which the listing does not.
+    const refused = await label(cut);
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain(
+      `Read them again with kit_get_patch {"node":"${cut}"} (module ${cut}, module ${cut} (label))`,
+    );
     expect(doc().nodes[cut]!.label).toBe('mine too');
+    expect((await call('kit_get_patch', { node: cut })).text).toContain('"label": "mine too"');
+    expect((await label(cut)).success).toBe(true);
+    expect(doc().nodes[cut]!.label).toBe('ai');
+    // A module the person removed, which the cut listing cannot say is gone: asked for alone, the AI is told so.
+    expect(session.commit([{ op: 'removeNode', id: cut }]).ok).toBe(true);
+    const again = () =>
+      call('kit_apply_ops', { ops: [{ op: 'addNode', node: { id: cut, type: 'kit.gain' } }] });
+    await call('kit_get_patch');
+    const gone = await again();
+    expect(gone.success).toBe(false);
+    expect(gone.text).toContain(`again with kit_get_patch {"node":"${cut}"} (module ${cut}`);
+    const none = await call('kit_get_patch', { node: cut });
+    expect(none.success).toBe(false);
+    expect(none.text).toContain(`No module or part "${cut}"`);
+    const added = await again();
+    expect(added.success, added.text).toBe(true);
+    expect(doc().nodes[cut]!.type).toBe('kit.gain');
     t.done(o.id);
   });
 
