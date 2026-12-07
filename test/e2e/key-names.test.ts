@@ -9,9 +9,10 @@ import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts'
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
 
-/** Makes the browser say it runs on `system`, as Chrome does there. */
-const onSystem = (system: 'Windows' | 'macOS') => `
-  Object.defineProperty(Navigator.prototype, 'platform', { get: () => ${JSON.stringify(system === 'macOS' ? 'MacIntel' : 'Win32')} });
+/** Makes the browser say it runs on `system`, as Chrome does there, whatever this machine is. */
+const PLATFORM = { Windows: 'Win32', Linux: 'Linux x86_64', macOS: 'MacIntel' };
+const onSystem = (system: keyof typeof PLATFORM) => `
+  Object.defineProperty(Navigator.prototype, 'platform', { get: () => ${JSON.stringify(PLATFORM[system])} });
   Object.defineProperty(Navigator.prototype, 'userAgentData', {
     get: () => ({ platform: ${JSON.stringify(system)}, brands: [], mobile: false }),
   });
@@ -44,7 +45,7 @@ describe('key names', () => {
     it(`on ${system}, the screens name Ctrl, Alt and Shift, never a Mac's keys`, async () => {
       const { page, errors } = await openKit(h, {
         start: false,
-        initScript: system === 'Windows' ? onSystem('Windows') : undefined,
+        initScript: onSystem(system),
       });
       await page.waitForSelector('[data-testid=view-patch]');
       const start = await shown(page);
