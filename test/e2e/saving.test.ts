@@ -1,5 +1,6 @@
 // What the development host's storage keeps across a reload: works with more text than
-// localStorage holds, and records an earlier den-kit kept in localStorage.
+// localStorage holds, a change saved as the page goes away while a large save is on its way,
+// and records an earlier den-kit kept in localStorage.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -76,6 +77,32 @@ describe("the development host's storage", () => {
       () => (window as any).__kit?.doc.value.name === 'Just before reload',
       null,
       { timeout: 60000 },
+    );
+    await page.close();
+  });
+
+  it('keeps a change saved as the page goes away while a large save before it is still on its way', async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    // Forty text files of about 1 MB: saving the record takes a while.
+    await page.evaluate(() => {
+      const files: Record<string, string> = {};
+      for (let i = 0; i < 40; i++)
+        files[`src/large${i}.ts`] =
+          `export const large${i} = "${String(i % 10).repeat(1_000_000)}";\n`;
+      (window as any).__kit.commit([{ op: 'setProjectFiles', files }]);
+    });
+    await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
+    // The large record goes on its way; the change after it is saved as the page goes away.
+    await kit(page, k => {
+      k.saveNow();
+      k.commit([{ op: 'setName', name: 'After the large save' }]);
+    });
+    await reloadKit(page);
+    await page.waitForFunction(
+      () => (window as any).__kit?.doc.value.name === 'After the large save',
+      null,
+      { timeout: 120000 },
     );
     await page.close();
   });

@@ -176,6 +176,7 @@ export async function openKit(
           localStorage.clear();
           // The host's records (desktop/page/storage.ts): den-kit opens them once this is done.
           indexedDB.deleteDatabase('den-kit-records');
+          indexedDB.deleteDatabase('den-kit-records-leaving');
         }
       } catch {
         /* ignore */
@@ -412,8 +413,9 @@ export async function outputLoudest(page: Page): Promise<{ hz: number; db: numbe
 export async function waitCompiled(page: Page, timeout = 60000) {
   await page.waitForFunction(
     () => {
-      const k = (window as unknown as { __kit: { compileStatus: { value: string } } }).__kit;
-      return ['ok', 'error', 'empty'].includes(k.compileStatus.value);
+      // A page just loaded may not have its session yet (the host starts it after reading its records).
+      const k = (window as unknown as { __kit?: { compileStatus: { value: string } } }).__kit;
+      return !!k && ['ok', 'error', 'empty'].includes(k.compileStatus.value);
     },
     null,
     { timeout },
