@@ -1,7 +1,8 @@
 // My parts in the session: saved to the browser's storage, so another patch
-// (or another tab) can place them; a newer version is offered with what changes
-// and lands as one undo step; files carry them; a full storage says so and
-// loses nothing in the patch.
+// (or another tab) can place them; saved again after an undo, a part is still
+// the one My part; a newer version is offered with what changes and lands as
+// one undo step; files carry them; a full storage says so and loses nothing in
+// the patch.
 import { describe, expect, it } from 'vite-plus/test';
 import { KitSession, MY_PARTS_KEY, type StorageLike } from '../../../src/editor/session.ts';
 import { starter } from '../../../src/work/starters.ts';
@@ -121,6 +122,24 @@ describe('My parts in the session', () => {
     other.undo();
     expect({ ...other.doc.value, revision: 0 }).toEqual({ ...before, revision: 0 });
     expect(other.updateFromMyParts('nope').ok).toBe(false);
+  });
+  it('saved, undone and saved again: still one My part, which the part records again', () => {
+    const { session } = withTone();
+    session.saveToMyParts('tone');
+    session.undo();
+    expect(session.doc.value.parts.tone!.from).toBeUndefined();
+    expect(session.saveToMyParts('tone')).toEqual({
+      ok: true,
+      message: '“Tone” is already in My parts (v1).',
+    });
+    expect(Object.keys(session.myParts.value.parts)).toEqual(['tone']);
+    expect(session.doc.value.parts.tone!.from).toMatchObject({ id: 'tone', version: 1 });
+    expect(session.myPartStatus('tone')).toMatchObject({ version: 1, changedHere: false });
+    expect(session.myPartStatus('tone').entry?.id).toBe('tone');
+    // Recorded and unchanged: saving changes nothing.
+    const doc = session.doc.value;
+    expect(session.saveToMyParts('tone').message).toBe('“Tone” is already in My parts (v1).');
+    expect(session.doc.value).toBe(doc);
   });
   it('files carry My parts; a broken file is refused; removing takes one out', async () => {
     const { session } = withTone();
