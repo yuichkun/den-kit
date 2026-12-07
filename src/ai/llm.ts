@@ -13,8 +13,10 @@
 // does not run (what already landed stays, ⌘Z takes it back); loading another
 // work, or undoing the request's edit while it runs, stops it too. A request is
 // shown only in the panel of the work it is about. A request this page stopped
-// while the bridge could not hear it is stopped there once the page is back. The
-// runtime never gets to ask the person: questions are answered empty.
+// while the bridge could not hear it is stopped there once the page is back; one
+// the bridge lost (it restarted) fails, with what was being added to it, and none
+// of it runs on its own. The runtime never gets to ask the person: questions are
+// answered empty.
 //
 // Sub-agents are the runtime's: the request's AI starts them, and den-kit knows
 // them by the runtime's id on their tool calls. A sub-agent says what it will
@@ -782,16 +784,26 @@ export class LlmController {
       for (const id of m.running) if (id !== turn?.id) this.bridge.llmStop(id);
       // A request the host no longer knows was lost (it restarted).
       if (turn && !m.running.includes(turn.id)) {
-        // What was being added to it runs as new requests.
+        // What was being added to it is lost with it and does not run on its own: the person sends
+        // the request again with it.
         const steers = [...this.steering.values()];
         this.steering.clear();
-        this.queue.unshift(
-          ...steers.map(line => ({ ...line, message: 'waits for the running request…' })),
-        );
+        for (const line of steers)
+          this.requests.upsert({
+            ...line,
+            status: 'failed',
+            live: false,
+            message: 'Not added: the AI bridge restarted and lost the request.',
+            fix: 'Send it again together with the request.',
+          });
         this.finish(turn, {
           kind: 'done',
           status: 'failed',
-          error: { message: 'The AI bridge restarted and lost this request. Send it again.' },
+          error: {
+            message: steers.length
+              ? 'The AI bridge restarted and lost this request and what you added to it. Send it again with what you added.'
+              : 'The AI bridge restarted and lost this request. Send it again.',
+          },
           ms: 0,
         });
       }
