@@ -74,6 +74,9 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 | `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
 | `⌘J`                              | Show or hide the AI panel.                    |
 
+When the window is too narrow to keep the AI panel beside the patch, the panel starts
+hidden, and `⌘J` or **✦ AI** opens it over the right side of the workspace.
+
 ## Sounds from files
 
 Drop audio files (WAV, MP3, OGG, FLAC or M4A) on the patch: each becomes an asset of the
