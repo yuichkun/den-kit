@@ -15,6 +15,7 @@ import {
 } from '../work/schema.ts';
 import { copiesOf, spreadable, spreadReach, spreadUnit, spreadValue } from '../work/stacks.ts';
 import { useSession } from './context.ts';
+import { vLabelled } from './labelled.ts';
 
 const props = defineProps<{ node: PatchNode }>();
 const session = useSession();
@@ -171,7 +172,7 @@ const fmt = (v: number) => {
 <template>
   <div class="section" data-testid="stack-section">
     <h3>Copies <span class="muted">(×N)</span></h3>
-    <div class="row">
+    <div v-labelled class="row">
       <label>Count</label>
       <input
         type="number"
@@ -211,7 +212,7 @@ const fmt = (v: number) => {
         No knobs here can differ between copies.
       </div>
       <div v-for="p in knobs" :key="p.id" class="spread" :data-spread="p.id">
-        <div class="row">
+        <div v-labelled class="row">
           <label
             :title="
               connected.has(p.id)
@@ -271,6 +272,7 @@ const fmt = (v: number) => {
         </div>
         <div
           v-if="spreadOf(p)?.kind === 'range' || spreadOf(p)?.kind === 'random'"
+          v-labelled
           class="row amount"
         >
           <label>± {{ spreadUnit(p) }}</label>
@@ -308,8 +310,8 @@ const fmt = (v: number) => {
   font-size: 11px;
 }
 .small.on {
-  background: color-mix(in srgb, var(--accent-text) 16%, transparent);
-  color: var(--accent-text);
+  background: var(--accent);
+  color: var(--text-on-accent);
 }
 .quick {
   display: flex;

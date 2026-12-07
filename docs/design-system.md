@@ -29,14 +29,14 @@ Storybook shows the main parts of these screens in each theme
 A theme is one block of tokens.css, and every theme sets every token. Components read the
 tokens by name:
 
-| Tokens                                                                                                                                   | What they are for                                                      |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `app-*`, `line-*`, `text-*`, `ink`, `accent`, `accent-text`, `focus`, `selection*`                                                       | Surfaces, lines and text of the shell, panels, menus and dialogs       |
-| `module-*`, `port-*`, `cable`, `param-*`, `title-type`                                                                                   | Modules and cables on the patch                                        |
-| `cat-<type>`, `cat-<type>-ink`, `cat-<type>-cable`                                                                                       | A module type's color, the text and lines drawn on it, and its cables  |
-| `key-*`, `note-*`, `state-*`, `code-*`                                                                                                   | The keyboard bar, sticky notes, states (ok, warning, danger), code     |
-| `font-*`, `case-control`, `tracking-control`, `weight-title`, `heading-prefix`                                                           | Type, and the letter case of den-kit's own words                       |
-| `radius-*`, `clip-control`, `button-*`, `field-*`, `dock-*`, `shadow-*`, `module-fill-type`, `module-ring`, `module-edge`, `cable-width` | Corners, lines and depth, and whether a module is filled with its type |
+| Tokens                                                                                                                                   | What they are for                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `app-*`, `line-*`, `text-*`, `ink`, `accent`, `accent-text`, `focus`, `selection*`                                                       | Surfaces, lines and text of the shell, panels, menus and dialogs                     |
+| `module-*`, `port-*`, `cable`, `param-*`, `title-type`, `value-type`                                                                     | Modules and cables on the patch                                                      |
+| `cat-<type>`, `cat-<type>-ink`, `cat-<type>-cable`                                                                                       | A module type's color, the text and lines drawn on it, and its cables                |
+| `key-*`, `note-*`, `state-*`, `code-*`, `lane-*`, `text-on-lane`                                                                         | The keyboard bar, sticky notes, states (ok, warning, danger), code, the AI's helpers |
+| `font-*`, `case-control`, `tracking-control`, `weight-title`, `heading-prefix`                                                           | Type, and the letter case of den-kit's own words                                     |
+| `radius-*`, `clip-control`, `button-*`, `field-*`, `dock-*`, `shadow-*`, `module-fill-type`, `module-ring`, `module-edge`, `cable-width` | Corners, lines and depth, and whether a module is filled with its type               |
 
 What is drawn in script reads the theme in theme.ts instead: the cables' route (angled or
 curved) and what rules the canvas (lines, dots or nothing).
@@ -51,11 +51,14 @@ curved) and what rules the canvas (lines, dots or nothing).
 - Text is readable in every theme: the text, `accent-text` and state colors have a contrast
   of at least 4.5:1 on den-kit's surfaces (`app-canvas`, `app-chrome`, `app-card` and
   `app-field`), and so do `text-on-ink` on `ink` and `text-on-accent` on `accent`. Text in
-  the accent's color uses `accent-text`, not `accent`.
+  the accent's color uses `accent-text`, not `accent`. Text on a module has the same
+  contrast on every type's color, so a state on a module is told by more than the state's
+  color.
 - [look.test.ts](../test/unit/editor/look.test.ts) checks the styles in `src/editor`: no
-  hex or functional color and no fixed radius outside the tokens, the same tokens in every
-  theme with that contrast, no `none` for a token used in a list of shadows (it would void
-  the list), and no theme known outside tokens.css and theme.ts.
+  hex or functional color, no fixed radius and no fixed letter case outside the tokens, the
+  same tokens in every theme with that contrast, also on modules, no `none` for a token used
+  in a list of shadows (it would void the list), and no theme known outside tokens.css and
+  theme.ts.
 - A theme changes how things look, never the layout: modules, ports, rows and the snap grid
   keep their sizes, so a patch is laid out the same in every theme.
 - A module's type sets its color ([grid-style.ts](../src/editor/grid-style.ts)). What a
