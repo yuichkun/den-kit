@@ -1099,13 +1099,27 @@ describe('patch editor', () => {
       false,
       'nothing was disconnected',
     );
-    // Undone with the editor open, the rows still stand for the ports: Apply renames them again.
+    // Undone with the editor open, rows that nothing was typed into show the ports again.
     await kit(page, k => k.undo());
     assert.equal(await snapshot(page), before);
+    const names = () => ports.evaluateAll(els => els.map(e => (e as HTMLInputElement).value));
+    assert.deepEqual(await names(), ['in', 'amt', 'out']);
+    // Renamed and applied again, then renamed further and the Apply undone under the typing: the
+    // typed rows still stand for their ports, so applying them over the undo renames from the
+    // old names.
+    await ports.nth(0).fill('amt');
+    await ports.nth(1).fill('level');
+    await page.locator('[data-testid=codebox-source]').fill(box('amt level'));
     await page.click('[data-testid=codebox-editor] button.primary');
     assert.equal((await waitCompiled(page)).status, 'ok');
-    assert.deepEqual(await into(), ['kit.gain->amt', 'ui.knob->level']);
-    assert.deepEqual(await kit(page, k => k.doc.value.nodes.box1.values), { amt: 0, level: 0.3 });
+    await ports.nth(1).fill('depth');
+    await page.locator('[data-testid=codebox-source]').fill(box('amt depth'));
+    await kit(page, k => k.undo());
+    assert.equal(await snapshot(page), before);
+    await page.click('[data-testid=code-notice] button[data-action=overwrite]');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['kit.gain->amt', 'ui.knob->depth']);
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.box1.values), { amt: 0, depth: 0.3 });
     // The rename is one step: one undo brings the old names, cables and value back.
     await page.click('[data-testid=codebox-editor] button:text-is("Close")');
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
