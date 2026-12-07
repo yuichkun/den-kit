@@ -12,6 +12,7 @@ import { BridgeClient, fetchBridgeToken } from '../desktop/page/bridge-client.ts
 import { browserStorage } from '../desktop/page/storage.ts';
 import { developerWording } from './ai-wording.ts';
 import { tabCapture } from './tab-capture.ts';
+import { browserKeys } from '../desktop/page/keys.ts';
 import { devSandbox } from './sandbox.ts';
 
 // A service worker another app left on this address would keep the page from being cross-origin isolated (see browserpod.ts).
@@ -66,6 +67,7 @@ const host: Host = {
   audio,
   consent: null,
   lifecycle: null,
+  keys: browserKeys(),
 };
 const session = await startEditor(host, {
   mount: '#app',
