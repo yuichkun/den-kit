@@ -14,7 +14,7 @@ import { attachmentsOf, type Attachment } from '../ai/attachments.ts';
 import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
 import { useKeys, useSession } from './context.ts';
-import { offerEnter, startScreenOpen } from './keys.ts';
+import { codeEditorOpen, dialogOpen, heldByPen, offerEnter, startScreenOpen } from './keys.ts';
 import { sketchSummary, type SketchView } from '../ai/sketch.ts';
 import { takeSketch } from './sketch-send.ts';
 
@@ -259,25 +259,32 @@ function keydown(e: KeyboardEvent) {
     return;
   }
   // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z and ⇧⌘Z (or ⌘Y) take back and do again
-  // changes to the sketch, not edits.
-  if (session.inking.value && !inOtherField(e)) {
+  // changes to the sketch, not edits; the editing keys are held back. A dialog or a code editor over the views keeps
+  // all of them, and on a view the pen does not draw on (the code, the project) they are that view's.
+  if (
+    session.inking.value &&
+    inkView.value &&
+    !inOtherField(e) &&
+    !dialogOpen() &&
+    !codeEditorOpen()
+  ) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
       session.inking.value = null;
       return;
     }
-    if (
-      mod &&
-      !e.altKey &&
-      (e.code === 'KeyZ' || e.code === 'KeyY') &&
-      !inPrompt(e) &&
-      inkView.value
-    ) {
+    if (mod && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY') && !inPrompt(e)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.code === 'KeyZ' && !e.shiftKey) session.undoMark(inkView.value);
       else session.redoMark(inkView.value);
+      return;
+    }
+    // The keys that edit the patch or the plugin do nothing: the pen only draws.
+    if (!inPrompt(e) && heldByPen(e)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
       return;
     }
   }
