@@ -714,8 +714,8 @@ function updateMine() {
   gap: 4px;
 }
 .newer {
-  background: color-mix(in srgb, var(--note-body) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--note-body) 33%, transparent);
+  background: color-mix(in srgb, var(--state-warn) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--state-warn) 33%, transparent);
   border-radius: var(--radius-control);
   padding: 6px 8px;
   font-size: 12px;

@@ -430,7 +430,7 @@ h1 {
 .kind {
   font-size: 11.5px;
   letter-spacing: 0.08em;
-  text-transform: uppercase;
+  text-transform: var(--case-control);
   color: var(--text-muted);
 }
 .title {

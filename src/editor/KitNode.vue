@@ -25,7 +25,11 @@ const props = defineProps<{
     issues: Issue[];
     connected: string[];
     scope: 'global' | 'voice';
-    /** An AI just changed it (a request with members). */ touch?: { color: string; name: string };
+    /** An AI just changed it (a request with members). */ touch?: {
+      color: string;
+      ink: string;
+      name: string;
+    };
   };
 }>();
 const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
@@ -199,7 +203,7 @@ const voiceText = computed(() =>
     }"
     :style="{
       width: `${width}px`,
-      ...(data.touch ? { '--touch': data.touch.color } : {}),
+      ...(data.touch ? { '--touch': data.touch.color, '--touch-ink': data.touch.ink } : {}),
     }"
     :data-node="id"
     :data-part="part?.id"
@@ -377,7 +381,7 @@ const voiceText = computed(() =>
           <div v-else-if="typeof widgetValue === 'boolean'" class="readout">
             {{ widgetValue ? 'ON' : 'OFF' }}
           </div>
-          <div class="muted tiny">{{ node.panel ? 'on panel' : 'not on panel' }}</div>
+          <div class="soft tiny">{{ node.panel ? 'on panel' : 'not on panel' }}</div>
         </template>
         <button
           v-if="def.kind === 'codebox'"
@@ -411,12 +415,13 @@ const voiceText = computed(() =>
 
 <style scoped>
 /* The module's own colors, from its type (.cat-*) and the theme: what it is filled with,
-   what is drawn on it, softer labels, and the color of its values. */
+   what is drawn on it, softer labels, the color of its values, and its values as text. */
 .mod {
   --mod-fill: color-mix(in srgb, var(--c) var(--module-fill-type), var(--module-body));
   --mod-ink: color-mix(in srgb, var(--ink-c) var(--module-fill-type), var(--module-value));
-  --mod-soft: color-mix(in srgb, var(--mod-ink) 64%, var(--mod-fill));
+  --mod-soft: color-mix(in srgb, var(--mod-ink) var(--module-soft), var(--mod-fill));
   --knob-arc: color-mix(in srgb, var(--ink-c) var(--module-fill-type), var(--c));
+  --mod-value: color-mix(in srgb, var(--knob-arc) var(--value-type), var(--mod-ink));
   position: relative;
   background: var(--mod-fill);
   border-radius: var(--radius-module);
@@ -479,7 +484,7 @@ header {
   top: 5px;
   font-size: 11px;
   letter-spacing: -2px;
-  color: var(--knob-arc);
+  color: var(--mod-value);
 }
 .body {
   display: flex;
@@ -570,21 +575,24 @@ header {
   background: color-mix(in srgb, var(--mod-ink) 10%, transparent);
 }
 .seg button.on {
-  color: var(--knob-arc);
+  color: var(--mod-value);
   background: color-mix(in srgb, var(--mod-ink) 12%, transparent);
 }
 .voicetext {
-  color: var(--knob-arc);
+  color: var(--mod-value);
   font-size: 12px;
   letter-spacing: 0.04em;
 }
 .readout {
   font-size: 15px;
   font-variant-numeric: tabular-nums;
-  color: var(--knob-arc);
+  color: var(--mod-value);
 }
 .tiny {
   font-size: 10px;
+}
+.soft {
+  color: var(--mod-soft);
 }
 .tgl {
   background: color-mix(in srgb, var(--mod-ink) 12%, transparent);
@@ -597,7 +605,7 @@ header {
   cursor: pointer;
 }
 .tgl.on {
-  background: var(--knob-arc);
+  background: var(--mod-value);
   color: var(--mod-fill);
 }
 .more {
@@ -616,7 +624,7 @@ header {
   background: color-mix(in srgb, var(--mod-ink) 10%, transparent);
   border: 0;
   clip-path: none;
-  color: var(--knob-arc);
+  color: var(--mod-value);
   font: 12px var(--font-mono);
   text-transform: none;
   padding: 6px 8px;
@@ -662,7 +670,7 @@ header {
   left: 24px;
 }
 .contents {
-  color: var(--knob-arc);
+  color: var(--mod-value);
   font-size: 11.5px;
   text-align: center;
   max-width: 100%;
@@ -675,8 +683,11 @@ header {
   color: var(--mod-soft);
   font-size: 10px;
 }
+/* State words on a module: in its ink (the state's color is not readable on every type's
+   color); "alone" is underlined in the warning color, a missing block has the error ring. */
 .alone {
-  color: var(--state-warn);
+  text-decoration: underline 2px var(--state-warn);
+  text-underline-offset: 2px;
 }
 :deep(.param) {
   outline: 1px solid color-mix(in srgb, var(--selection) 53%, transparent);
@@ -684,7 +695,7 @@ header {
 }
 .missing {
   padding: 8px;
-  color: var(--state-danger);
+  color: var(--mod-ink);
   text-align: center;
 }
 /* ×N: copies stacked behind the box, the count in the corner, the load under it. */
@@ -713,7 +724,7 @@ header {
   position: absolute;
   right: 6px;
   top: 5px;
-  color: var(--knob-arc);
+  color: var(--mod-value);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -785,7 +796,7 @@ header {
   padding: 0 6px;
   border-radius: var(--radius-control) var(--radius-control) 0 0;
   background: var(--touch);
-  color: var(--text-on-lane);
+  color: var(--touch-ink);
   font: 600 11px/16px var(--font-ui);
   white-space: nowrap;
   pointer-events: none;
