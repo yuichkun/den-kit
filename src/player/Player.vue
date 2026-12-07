@@ -20,7 +20,7 @@ import { computerKeys } from '../screen/computer-keys.ts';
 import { applyIntents, type Intent } from '../work/ops.ts';
 import { parseDocument } from '../work/persistence.ts';
 import type { PatchDocument } from '../work/schema.ts';
-import { assetFontFamily, assetsOf, isFontAsset } from '../work/ui.ts';
+import { assetFontFamilies, assetsOf, isFontAsset } from '../work/ui.ts';
 import {
   PARTS_FOLDER,
   PLAYABLE_MANIFEST,
@@ -123,8 +123,10 @@ async function registerFonts(work: PatchDocument) {
       .filter(isFontAsset)
       .map(async asset => {
         try {
-          const face = new FontFace(assetFontFamily(asset.id), `url("${asset.id}")`);
-          document.fonts.add(await face.load());
+          const faces = await Promise.all(
+            assetFontFamilies(asset.id).map(f => new FontFace(f, `url("${asset.id}")`).load()),
+          );
+          for (const face of faces) document.fonts.add(face);
         } catch {
           // A font that cannot be read shows as the fallback font, as in the editor.
         }

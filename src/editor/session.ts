@@ -74,7 +74,7 @@ import { buildPlayable } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
 import { lookAt, type LookResult } from '../screen/look.ts';
 import {
-  assetFontFamily,
+  assetFontFamilies,
   assetSource,
   isFontAsset,
   MAX_ASSET_BYTES,
@@ -216,8 +216,8 @@ export class KitSession {
   readonly assetUrls = shallowRef<Record<string, string>>({});
   /** What each path's URL was made from: its contents' hash, or where den-kit ships the file. */
   private assetSources = new Map<string, string>();
-  /** The font face each path has registered with the page. */
-  private fontFaces = new Map<string, FontFace>();
+  /** The font faces each path has registered with the page. */
+  private fontFaces = new Map<string, FontFace[]>();
   private listeners = new Set<TransactionListener>();
   private historyListeners = new Set<HistoryListener>();
   /** By the step of a fresh start: the conversation undoing or redoing that step goes back to. */
@@ -1245,7 +1245,7 @@ export class KitSession {
   // ---- Assets ---------------------------------------------------------------------
   /**
    * Find a URL for every asset of the patch whose contents have none yet: a path that holds other contents gets
-   * theirs, and a font is registered with the page again under its path's family.
+   * theirs, and a font is registered with the page again under its path's families.
    */
   async syncAssets() {
     const stale = Object.values(assetsOf(this.doc.value.files)).filter(
@@ -1272,23 +1272,22 @@ export class KitSession {
     this.assetUrls.value = next;
     for (const asset of fonts) await this.registerFont(asset, next[asset.id]!);
   }
-  /** Register a font asset with the page under its path's family, in place of what the path held before. */
+  /** Register a font asset with the page under its path's families, in place of what the path held before. */
   private async registerFont(asset: AssetMeta, url: string) {
     if (typeof FontFace === 'undefined') return;
-    let face: FontFace | null = new FontFace(assetFontFamily(asset.id), `url("${url}")`);
+    let faces: FontFace[] = [];
     try {
-      await face.load();
+      faces = await Promise.all(
+        assetFontFamilies(asset.id).map(family => new FontFace(family, `url("${url}")`).load()),
+      );
     } catch {
-      face = null;
       this.toast('warn', `The font "${asset.name}" could not be read.`);
     }
     if (this.assetSources.get(asset.id) !== assetSource(asset)) return;
-    const old = this.fontFaces.get(asset.id);
-    if (old) document.fonts.delete(old);
-    if (face) {
-      document.fonts.add(face);
-      this.fontFaces.set(asset.id, face);
-    } else this.fontFaces.delete(asset.id);
+    for (const old of this.fontFaces.get(asset.id) ?? []) document.fonts.delete(old);
+    for (const face of faces) document.fonts.add(face);
+    if (faces.length) this.fontFaces.set(asset.id, faces);
+    else this.fontFaces.delete(asset.id);
   }
 
   /** Add a dropped file as an asset of the patch (one undo step); null when it is refused. */
