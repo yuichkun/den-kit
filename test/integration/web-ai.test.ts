@@ -274,6 +274,22 @@ describe('limits', () => {
     expect((await run(ben, 'r1')).done.status).toBe('completed');
   });
 
+  it('keeps a request running, and counted, when a steer names its id', async () => {
+    const { page } = await setup();
+    const s = await page(ANA);
+    await s.nextOf('welcome');
+    start(s, 'r1', 'slow');
+    await s.nextOf('tool.call');
+    s.send({ t: 'llm.steer', id: 'r1', target: 'nothing', text: 'x' });
+    expect(await s.nextOf('error')).toMatchObject({ message: 'That id names a running request.' });
+    start(s, 'r2', 'explain this');
+    expect(await s.nextOf('llm.event')).toMatchObject({
+      id: 'r2',
+      event: { status: 'failed', error: { code: 'busy' } },
+    });
+    s.send({ t: 'llm.stop', id: 'r1' });
+  });
+
   it('counts the tokens Codex reports, refuses the next request at the limit, and keeps the count', async () => {
     const { page, access, path } = await setup({ limits: { tokens: 1000 } });
     const s = await page(ANA);

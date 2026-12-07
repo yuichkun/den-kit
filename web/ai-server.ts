@@ -289,6 +289,12 @@ export function webAI(options: WebAIOptions): WebAI {
         } else toBridge(c, message);
         return;
       }
+      case 'llm.steer':
+        // Its answer comes under its own id: one that names a running request would end that request here.
+        if (c.running.has(message.id))
+          send(c.socket, { t: 'error', message: 'That id names a running request.' });
+        else toBridge(c, message);
+        return;
       case 'llm.conversation':
         if (gate.owns(c.person, message.thread)) toBridge(c, message);
         else send(c.socket, { t: 'conversation', id: message.id, lines: null });

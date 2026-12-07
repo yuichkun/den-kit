@@ -85,6 +85,14 @@ describe('the gate', () => {
     gate.end(b, 'r1');
     expect(gate.begin(b, 'r2')).toBe('limit');
   });
+  it('lets the last request a code may make run to its end', () => {
+    const gate = new Gate(access({}, { requests: 1 }));
+    const a = gate.admit('AAAA-AAAA')!.id;
+    expect(gate.begin(a, 'r1')).toBeNull();
+    expect(gate.usage(a, 'r1', '', 100, 100)).toBe(true);
+    gate.end(a, 'r1');
+    expect(gate.begin(a, 'r2')).toBe('limit');
+  });
   it('closes by the file and by the clock', () => {
     const gate = new Gate(access({ closes: '2026-01-01T00:00:00Z' }));
     const a = gate.admit('AAAA-AAAA')!.id;

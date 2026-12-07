@@ -172,7 +172,8 @@ export class Gate {
     p.tokens += added;
     this.tokens += added;
     if (added) this.onChange?.();
-    return !this.spent(p);
+    // The count of requests decides only whether one may begin.
+    return p.tokens < this.limits.tokens && this.tokens < this.limits.totalTokens;
   }
   own(id: string, thread: string) {
     const p = this.person(id);
