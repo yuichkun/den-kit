@@ -174,8 +174,131 @@ describe('looking the plugin over', () => {
           .querySelector('[data-testid=plugin-checks] header')
           ?.textContent?.includes('Looking'),
     );
+    const header = async () =>
+      (await page.locator('[data-testid=plugin-checks] header').textContent()) ?? '';
+    const looked = () =>
+      page.waitForFunction(
+        () =>
+          !document.querySelector('[data-look-host]') &&
+          !document
+            .querySelector('[data-testid=plugin-checks] header')
+            ?.textContent?.includes('Looking'),
+      );
+    // An edit that lands while it looks (by hand, or by an AI request): the list says the plugin changed.
+    await page.click('[data-testid=plugin-checks] header button:has-text("Again")');
+    await page.waitForSelector('[data-testid=plugin-checks] header:has-text("Looking")');
+    const editedWhileLooking = await page.evaluate(() => {
+      const looking = document
+        .querySelector('[data-testid=plugin-checks] header')
+        ?.textContent?.includes('Looking');
+      (window as any).__kit.commit([
+        { op: 'setRect', id: 'long', rect: { x: 200, y: 20, w: 90, h: 20 } },
+      ]);
+      return looking;
+    });
+    assert.equal(editedWhileLooking, true);
+    await looked();
+    assert.match(await header(), /the plugin changed/);
+    // ⌥⌘K again while it looks: the list is the latest look's, even when an earlier look ends after it
+    // (the earlier one waits for the canvas, which is gone for the latest).
+    await page.click('[data-testid=plugin-checks] header button:has-text("Again")');
+    await page.waitForSelector('[data-testid=plugin-checks] header:has-text("Looking")');
+    await kit(page, k => k.commit([{ op: 'removeElement', id: 'bad' }]));
+    await page.keyboard.press('Control+Alt+KeyK');
+    await looked();
+    assert.doesNotMatch(await header(), /the plugin changed/);
+    assert.equal(
+      await page.locator('[data-testid=plugin-checks] .issue[data-code=canvas-error]').count(),
+      0,
+    );
+    assert.equal(
+      await page.locator('[data-testid=plugin-checks] .issue[data-code=text-overflow]').count(),
+      1,
+    );
     await page.keyboard.press('Escape');
     await page.waitForSelector('[data-testid=plugin-checks]', { state: 'detached' });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('another base theme: the controls fit their readouts to its fonts at once', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        { op: 'setTheme', theme: 'graphite' },
+        {
+          op: 'addNode',
+          node: {
+            id: 'sHz',
+            type: 'ui.slider',
+            label: 'Cutoff',
+            pos: { x: -300, y: 0 },
+            panel: { x: 20, y: 20, w: 44, h: 160 },
+            config: { min: 20, max: 20000, scale: 'log', unit: 'Hz', initial: 20 },
+            values: { value: 20000 },
+          },
+        },
+      ]),
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-testid=plugin-view] [data-widget=sHz] dk-slider');
+    // Each readout against the room it has (a centred row is as wide as its text), after the page has drawn.
+    const overflowing = () =>
+      page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return [...document.querySelectorAll('dk-slider')].flatMap(el =>
+          [...el.shadowRoot!.querySelectorAll<HTMLElement>('.value')]
+            .filter(
+              row =>
+                row.scrollWidth >
+                Math.min(
+                  row.clientWidth,
+                  row.parentElement?.clientWidth ?? Infinity,
+                  el.clientWidth,
+                ) +
+                  1,
+            )
+            .map(row => `"${row.textContent}" ${row.scrollWidth}px in ${el.clientWidth}px`),
+        );
+      });
+    assert.deepEqual(await overflowing(), [], 'graphite');
+    // The control's own text style, as the inspector's Label text sets it: bigger, in another font.
+    await kit(page, k =>
+      k.commit([{ op: 'setStyle', node: 'sHz', style: { textStyle: { size: 16, font: 'mono' } } }]),
+    );
+    assert.deepEqual(await overflowing(), [], 'its own text style');
+    await kit(page, k => k.commit([{ op: 'setStyle', node: 'sHz', style: null }]));
+    await page.selectOption('[data-testid=plugin-theme]', 'neon');
+    assert.equal(await kit(page, k => k.doc.value.panel.theme), 'neon');
+    assert.deepEqual(await overflowing(), [], 'neon');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a canvas that never finishes a frame fails, as it does for the person; a quick one passes', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit(
+        [
+          ['stuck', 'export default function draw() { while (true) {} }', 20],
+          ['quick', 'export default function draw(ctx, f) { ctx.fillRect(0, 0, f.w, f.h); }', 200],
+        ].map(([id, code, x]) => ({
+          op: 'addElement',
+          element: { id, kind: 'canvas', code, rect: { x, y: 20, w: 120, h: 80 } },
+        })),
+      ),
+    );
+    const seen = await look(page);
+    const failing = seen.issues.filter(i => i.code === 'canvas-error');
+    assert.deepEqual(
+      failing.map(i => i.ids),
+      [['stuck']],
+      JSON.stringify(seen.issues),
+    );
+    assert.match(failing[0]!.message, /longer than 1\.5 s/);
     assert.deepEqual(errors, []);
     await page.close();
   });

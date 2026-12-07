@@ -258,6 +258,18 @@ describe('saving, placing and updating', () => {
     );
     expect(other.entry.id).toBe('tone2');
   });
+  it('a part that no longer records its My part (an undo took it away) is the My part whose newest version it is, under the same name', () => {
+    const r = save(emptyLibrary(), toned(), 'tone');
+    const unrecorded = toned();
+    const again = saveToLibrary(r.library, unrecorded, 'tone', 2);
+    expect(again.unchanged).toBe(true);
+    expect(again.library).toBe(r.library);
+    expect(again.entry.id).toBe('tone');
+    expect(again.from).toEqual(r.from);
+    // Under another name, it is another My part.
+    const renamed = apply(unrecorded, { op: 'updatePart', part: 'tone', name: 'Lead' }).doc;
+    expect(saveToLibrary(r.library, renamed, 'tone').entry.id).toBe('lead');
+  });
   it('placed in another patch, the part comes in whole (ids made free) and sounds; placing it again adds a use', () => {
     const lib = save(emptyLibrary(), nested(), 'tone').library;
     // The other patch already has a part "tone" and nodes "osc1" / "filter1".

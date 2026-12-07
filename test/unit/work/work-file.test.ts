@@ -127,7 +127,10 @@ describe('the work file', () => {
     const r1 = await readWorkFile(writeZip(damaged), catalog);
     if (!r1.ok) throw new Error(r1.error);
     expect(r1.doc.files['assets/dot.png']).toBeUndefined();
-    expect(r1.report.map(i => i.code)).toEqual(['damaged-content', 'dropped-file']);
+    // Said once, for the file, as damaged: its contents are in the work file, but not as they were written.
+    expect(r1.report.map(i => i.message)).toEqual([
+      'assets/dot.png: its contents are damaged in the work file; left out.',
+    ]);
     // Its picture element stays, pointing at a picture that is missing (it shows as a gap).
     expect(Object.values(r1.doc.ui.elements).some(e => e.kind === 'image')).toBe(true);
     // A "PNG" whose bytes are HTML: matching its hash, but not what it says.
@@ -159,8 +162,13 @@ describe('the work file', () => {
     ).toMatchObject({
       ok: false,
     });
+    // Cut short on the way (a download or a copy that did not finish): it may be a work file, only incomplete.
     const cut = bytes.slice(0, bytes.length - 30);
-    expect(await readWorkFile(cut, catalog)).toMatchObject({ ok: false });
+    expect(await readWorkFile(cut, catalog)).toEqual({
+      ok: false,
+      error:
+        'This is not a den-kit work file, or it is incomplete (no archive directory at its end).',
+    });
     const entries = readZip(bytes, limits);
     const record = JSON.parse(new TextDecoder().decode(entries[0]!.data));
     record.version = 99;

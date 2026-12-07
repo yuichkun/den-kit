@@ -7,6 +7,7 @@
 // to measure what is behind each text.
 import { canvasSnapshot } from './canvas-runtime.ts';
 import { CODE_FRAMES } from './code-frames.ts';
+import { wholeText } from '../work/text.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -462,7 +463,7 @@ export async function capture(root: HTMLElement, options: CaptureOptions): Promi
     const markup = new XMLSerializer().serializeToString(holder);
     const svg = `<svg xmlns="${SVG_NS}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><foreignObject x="0" y="0" width="${width}" height="${height}">${markup}</foreignObject></svg>`;
     const img = new Image();
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(wholeText(svg))}`;
     await img.decode();
     const scale = options.scale ?? 1;
     const canvas = document.createElement('canvas');

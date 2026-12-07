@@ -43,7 +43,8 @@ includes.
    neon interface.” Selection attachments and sketches provide context.
 
 Every natural-language request goes through the LLM. You can keep playing and editing
-while AI works. `Esc` stops a request; applied changes remain available to undo. One AI
+while AI works. `Esc` stops a request; applied changes remain available to undo. A
+request sent while one is stopping waits for it, and `Esc` cancels that one too. One AI
 request, including the work of any sub-agents it starts, normally forms one undo step;
 manual edits during that request keep their own undo steps. Each work has one
 conversation: when you open the work again, the next request goes on from it. Loading a
@@ -70,6 +71,7 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 | `⌘G` / `⇧⌘G` in Patch             | Create / unpack a part.                       |
 | `⇧Space` in Plugin Edit mode      | Add a control, decoration, or code part.      |
 | `P` in Patch or Plugin            | Sketch over the view for an AI request.       |
+| `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
 | `⌘J`                              | Show or hide the AI panel.                    |
 
 ## Sounds from files
@@ -78,10 +80,20 @@ Drop audio files (WAV, MP3, OGG, FLAC or M4A) on the patch: each becomes an asse
 work and a **Sampler** module that plays it, named after the file, where you dropped it.
 `⌘Z` takes back the whole drop. A Sampler from the palette plays the asset you choose
 under **Files** in the inspector. The Sampler plays the file each time its gate opens (in a
-voice, on each note), or loops it while the gate is open. **L** and **R** carry the file's
-two channels, and **Mono** their mean. Choosing another file does not recompile. A codebox
-reads assets with `import { audio, bytes } from '@den-kit/assets'`,
+voice, on each note), or loops it while the gate is open. A file that arrives while the
+gate is open, as when the work opens or you choose another file, plays from its start.
+**L** and **R** carry the file's two channels, and **Mono** their mean. Choosing another
+file does not recompile. A codebox reads assets with
+`import { audio, bytes } from '@den-kit/assets'`,
 naming each file by its path written out, such as `audio('assets/kick.wav')`.
+
+## Beats
+
+Add a **Step Sequencer** module and press its steps: each row is one sound, and each step
+is a sixteenth note. Connect a row's output to the **gate** of a Sampler, and the Sampler
+plays its file on every step that is on. **Bpm** sets the tempo, **Swing** starts every
+second step late, and **Run** stops the loop and takes it back to the first step. The
+inspector sets how many rows and steps the module has. Pressing a step does not recompile.
 
 ## Saving and backups
 
@@ -148,4 +160,6 @@ files have not changed since.
   1.4 seconds). `bytes()` reads the first 64 KB.
 - An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its
   extension: `キック.wav`, named only in Japanese, becomes `file.wav`.
+- An AI request takes up to 40,000 characters of notes, sticky notes and sketch text
+  together. The longest are cut to fit, and the request says so.
 - Works do not export as DAW plugins.
