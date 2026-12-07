@@ -171,6 +171,9 @@ export async function openKit(
   }, HEARTBEAT);
   if (options.clearStorage !== false)
     await page.addInitScript(() => {
+      // Only the page itself starts afresh: a frame it opens later (the plugin's picture draws in one) is of the
+      // same origin, and deleting the records there would close the page's own database under it.
+      if (window.top !== window) return;
       try {
         if (!sessionStorage.getItem('kit-e2e-keep')) {
           localStorage.clear();
