@@ -18,7 +18,7 @@ import {
   type CanvasPointerEvent,
   type CanvasPointerType,
 } from './canvas-api.ts';
-import { CANVAS_RUNNERS, CanvasRunner, type CanvasFrame } from './canvas-runtime.ts';
+import { CANVAS_RUNNERS, CanvasRunner, SCALE, type CanvasFrame } from './canvas-runtime.ts';
 import type { WidgetSpec } from './spec.ts';
 
 const props = defineProps<{
@@ -51,10 +51,13 @@ function size() {
   const rect = el.getBoundingClientRect();
   const w = props.element.rect.w,
     h = props.element.rect.h;
+  // Its scale on screen, with the turn undone (the box measured bounds the turned canvas).
+  const a = ((props.element.style?.rotate ?? 0) * Math.PI) / 180;
+  const shown = rect.width / Math.max(1, w * Math.abs(Math.cos(a)) + h * Math.abs(Math.sin(a)));
   return {
     w,
     h,
-    ratio: Math.min(4, Math.max(0.25, (rect.width / Math.max(1, w)) * devicePixelRatio)),
+    ratio: Math.min(4, Math.max(0.25, shown * devicePixelRatio)),
   };
 }
 function readColors() {
@@ -315,6 +318,27 @@ watch(
     }
   },
 );
+
+// The canvas draws at the pixels it is shown with. The plugin's scale and the screen's
+// pixel density change them without resizing the canvas element, so each sends the size again.
+const pluginScale = inject(SCALE, null);
+watch(
+  () => pluginScale?.value,
+  () => runner?.resize(size()),
+  { flush: 'post' },
+);
+let density: MediaQueryList | null = null;
+function watchDensity() {
+  density?.removeEventListener('change', densityChanged);
+  density = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+  density.addEventListener('change', densityChanged);
+}
+function densityChanged() {
+  runner?.resize(size());
+  watchDensity();
+}
+onMounted(watchDensity);
+onBeforeUnmount(() => density?.removeEventListener('change', densityChanged));
 </script>
 
 <template>

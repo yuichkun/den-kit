@@ -600,6 +600,89 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it('a canvas draws at the pixels it is shown with: turned, in a larger window, on a denser screen', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    // The code reports its canvas's pixels the way the worker reports an error, so the box shows them.
+    const CODE = `export default ctx =>
+  postMessage({ type: 'error', message: ctx.canvas.width + 'x' + ctx.canvas.height });`;
+    await page.evaluate(
+      code =>
+        (window as any).__kit.commit([
+          {
+            op: 'addElement',
+            element: { id: 'flat', kind: 'canvas', code, rect: { x: 40, y: 40, w: 300, h: 60 } },
+          },
+          {
+            op: 'addElement',
+            element: {
+              id: 'turned',
+              kind: 'canvas',
+              code,
+              rect: { x: 40, y: 200, w: 300, h: 60 },
+              style: { rotate: 90 },
+            },
+          },
+        ]),
+      CODE,
+    );
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-element=turned] .canvas-box[data-canvas-error]');
+    /** Each canvas's pixels, and the pixels a 300 × 60 canvas is shown with now (the plugin's scale, the screen's density). */
+    const pixels = () =>
+      page.evaluate(() => {
+        const panel = document.querySelector<HTMLElement>(
+          '[data-testid=plugin-view] [data-testid=panel]',
+        )!;
+        const k = (panel.getBoundingClientRect().width / panel.offsetWidth) * devicePixelRatio;
+        const of = (id: string) =>
+          (
+            document
+              .querySelector(`[data-element=${id}] .canvas-box`)
+              ?.getAttribute('data-canvas-error') ?? '0x0'
+          )
+            .split('x')
+            .map(Number);
+        return {
+          shown: [Math.round(300 * k), Math.round(60 * k)],
+          flat: of('flat'),
+          turned: of('turned'),
+        };
+      });
+    /** Waits until a canvas is shown wider than `wider` pixels and both canvases have as many. */
+    const sharp = async (when: string, wider = 0) => {
+      const ok = (p: { shown: number[]; flat: number[]; turned: number[] }) =>
+        p.shown[0]! > wider &&
+        [p.flat, p.turned].every(c => c.every((v, i) => Math.abs(v - p.shown[i]!) <= 1));
+      let p = await pixels();
+      for (let i = 0; i < 60 && !ok(p); i++) {
+        await page.waitForTimeout(50);
+        p = await pixels();
+      }
+      assert.ok(ok(p), `${when}: ${JSON.stringify(p)}`);
+      return p.shown;
+    };
+    const start = await sharp('at the start');
+    await page.setViewportSize({ width: 1900, height: 1200 });
+    const larger = await sharp('in a larger window', start[0]! * 1.2);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1900,
+      height: 1200,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    // An emulated screen does not make the page look at its media queries again; a real one does.
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'screen' });
+    const denser = await sharp('on a denser screen', larger[0]! * 1.5);
+    assert.ok(
+      Math.abs(denser[0]! - larger[0]! * 2) <= 1,
+      `twice the pixels (${larger} → ${denser})`,
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a work opens with every value showing (text bound to its controls)', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
