@@ -276,7 +276,7 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     expect(res.status).toBe(200);
     expect(res.headers['cross-origin-embedder-policy']).toBe('require-corp');
     expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
-    expect(res.headers['content-security-policy']).toContain("connect-src 'self';");
+    expect(res.headers['content-security-policy']).toContain("connect-src 'self' blob:;");
     expect(res.text).toContain('/src/main.ts');
     // The rules come from den-kit, not from the work's own files.
     const direct = await fetch(`${pod.portal.value}?part=meter`);

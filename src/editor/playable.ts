@@ -1,9 +1,9 @@
 // The open work's playable build (src/work/playable.ts), made from one document of
-// it and what the editor has: that document without its text files (build.json),
-// its compiled sound (nothing soloed), its assets, the player den-kit was built with
-// (player/ next to den-kit's page), and, when the work has code parts, their build
-// from the workspace (npm run build) while it holds that document's files. A part
-// that cannot be made is left out and said so; the rest still plays.
+// it and what the editor has: that document without its text files outside assets/
+// (build.json), its compiled sound (nothing soloed), its assets, the player den-kit
+// was built with (player/ next to den-kit's page), and, when the work has code parts,
+// their build from the workspace (npm run build) while it holds that document's
+// files. A part that cannot be made is left out and said so; the rest still plays.
 import { serializeDocument } from '../work/persistence.ts';
 import {
   PARTS_FOLDER,
@@ -15,7 +15,7 @@ import {
   type PlayableManifest,
 } from '../work/playable.ts';
 import type { PlayableBuild } from '../work/work-file.ts';
-import { isContent, textFiles } from '../work/files.ts';
+import { ASSETS, isContent, textFiles } from '../work/files.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import { assetsOf } from '../work/ui.ts';
 import { generate } from '../sound/codegen.ts';
@@ -101,7 +101,11 @@ export async function buildPlayable(
     document: JSON.parse(
       serializeDocument({
         ...doc,
-        files: Object.fromEntries(Object.entries(doc.files).filter(([, file]) => isContent(file))),
+        files: Object.fromEntries(
+          Object.entries(doc.files).filter(
+            ([path, file]) => isContent(file) || path.startsWith(ASSETS),
+          ),
+        ),
       }),
     ),
     processor: {

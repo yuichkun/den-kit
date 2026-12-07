@@ -158,7 +158,9 @@ describe('the sandbox server', () => {
       (await get(port, `work-a.localhost:${port}`, '/src/main.js', sandbox.secret)).body.toString(),
     ).toBe(`// ${BEACON}`);
     const csp = r.headers.get('content-security-policy')!;
-    expect(csp).toContain("connect-src 'self' https://api.example.com wss://api.example.com;");
+    expect(csp).toContain(
+      "connect-src 'self' blob: https://api.example.com wss://api.example.com;",
+    );
     expect(csp).toContain("frame-src 'none'");
     expect(csp).toContain("form-action 'none'");
     expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
