@@ -318,7 +318,7 @@ async function deflate(data: Uint8Array): Promise<Uint8Array> {
     .pipeThrough(new CompressionStream('deflate'));
   // Read with the stream's own reader: the compile worker that runs this keeps no Response (src/work/lockdown.ts).
   const chunks: Uint8Array[] = [];
-  for (const reader = stream.getReader(); ; ) {
+  for (const reader = stream.getReader(); ;) {
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value);
