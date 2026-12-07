@@ -329,6 +329,22 @@ body,
   position: relative;
   height: 100%;
 }
+.notice {
+  position: absolute;
+  z-index: 1;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.75);
+  color: #fff;
+  font:
+    14px system-ui,
+    sans-serif;
+  text-align: center;
+}
 .window {
   position: absolute;
   inset: 0;
@@ -345,21 +361,6 @@ body,
   border-radius: 8px;
   border: 0;
   cursor: pointer;
-}
-.notice {
-  position: absolute;
-  top: 16px;
-  left: 16px;
-  right: 16px;
-  margin: 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: rgb(0 0 0 / 0.75);
-  color: #fff;
-  font:
-    14px system-ui,
-    sans-serif;
-  text-align: center;
 }
 .message {
   position: absolute;
