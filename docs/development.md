@@ -222,7 +222,7 @@ the pod, the desktop app's server), and e2e tests drive the editor in Chromium. 
 file with `vp test run <file>`, or `node --test <file>` for an e2e file. `vp run test:stories` runs the controls' stories
 ([Storybook](#storybook)). `vp run test:desktop` checks the works' sandbox in Electron
 (what a code part can reach, its frame, WebRTC, DNS prefetching and devices); CI
-runs it on macOS and Windows. Browser tests need Chromium; `CHROMIUM_PATH` can select an
+runs it on macOS. Browser tests need Chromium; `CHROMIUM_PATH` can select an
 existing installation. Automated regression tests use model and pod substitutes
 rather than paid AI or BrowserPod services. Pod tests execute local commands
 and may download npm dependencies.

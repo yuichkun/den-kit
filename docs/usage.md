@@ -35,7 +35,7 @@ differences:
 - The installer (`den-kit-X.Y.Z-win-x64.exe`) is not signed yet, so Windows shows "Windows
   protected your PC" before the first start. Choose **More info**, then **Run anyway**. It
   installs den-kit for your Windows account only and needs no administrator.
-- It does not look for updates. To update, download the new installer and run it; your
+- It does not look for updates. To update, run the installer of the new version; your
   works and settings are kept.
 - It is built for x64 PCs. Windows on Arm runs it under emulation.
 
