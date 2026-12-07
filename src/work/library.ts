@@ -787,9 +787,10 @@ function aliasesOf(raw: unknown, id: string): { aliases?: string[] } {
  * Add what a file brought. An entry is the same My part as one here when they share a version's
  * contents and one leads to the other: the same id, or one came from a file under the other's id
  * (its origin, or an alias), or both came from the same id. Its other versions go after the ones
- * here (the same content is not added twice), and its id, when it is another, becomes an alias of
- * the one here. Any other entry is a new part; one whose id is another part's here gets a fresh id
- * and keeps the file's as its origin (and the origin the file gave it as an alias).
+ * here (the same content is not added twice), and the ids it goes by (its id, origin and aliases),
+ * when they are others, become aliases of the one here. Any other entry is a new part; one whose
+ * id is another part's here gets a fresh id and keeps the file's as its origin (and the origin the
+ * file gave it as an alias).
  */
 export function mergeLibrary(
   library: Library,
@@ -802,7 +803,7 @@ export function mergeLibrary(
     const theirs = new Set(entry.versions.map(v => bundleHash(v.bundle)));
     const shares = (e: MyPart) => e.versions.some(v => theirs.has(bundleHash(v.bundle)));
     const taken = Object.hasOwn(parts, entry.id) ? parts[entry.id]! : undefined;
-    const ids = entry.origin ? [entry.id, entry.origin] : [entry.id];
+    const ids = [entry.id, ...(entry.origin ? [entry.origin] : []), ...(entry.aliases ?? [])];
     const here =
       ids
         .map(id => (Object.hasOwn(parts, id) ? parts[id]! : undefined))
@@ -834,7 +835,7 @@ export function mergeLibrary(
       .map(v => ({ ...clone(v), version: ++next }));
     // Works placed from it under the file's id stay linked to it (sourceEntry).
     const before = here.aliases ?? [];
-    const aliases = [...new Set([...before, entry.id, ...(entry.aliases ?? [])])]
+    const aliases = [...new Set([...before, ...ids])]
       .filter(id => id !== here.id && id !== here.origin)
       .slice(-MAX_ALIASES);
     const named = aliases.length ? { aliases } : {};

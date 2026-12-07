@@ -746,6 +746,31 @@ describe('My parts files', () => {
       version: 1,
     });
   });
+  it('a part that comes back under a fresh id it took twice goes to the part it names as an alias', () => {
+    const a = save(emptyLibrary(), toned(), 'tone', 1);
+    const b = save(
+      a.library,
+      apply(a.doc, { op: 'setValue', node: 'filter1', port: 'resonance', value: 2 }).doc,
+      'tone',
+      2,
+    );
+    // Here, tone has version A. It went under fresh ids twice (x, then y), and comes back with A and B.
+    const here: Library = { parts: { tone: { ...a.library.parts[a.entry.id]!, id: 'tone' } } };
+    const travelled = b.library.parts[a.entry.id]!;
+    const file: Library = {
+      parts: { y: { ...travelled, id: 'y', origin: 'x', aliases: ['tone'] } },
+    };
+    const merged = mergeLibrary(here, file);
+    expect(merged).toMatchObject({ added: [], updated: ['tone'] });
+    const entry = merged.library.parts.tone!;
+    expect(entry.versions.map(v => bundleHash(v.bundle))).toEqual([a.from.hash, b.from.hash]);
+    expect(entry.aliases).toEqual(['y', 'x']);
+    // Works placed from it under either of those ids find B in it.
+    for (const id of ['x', 'y'])
+      expect(
+        sourceEntry(merged.library, { id, version: 2, hash: b.from.hash }, b.from.hash),
+      ).toEqual({ entry, version: 2 });
+  });
   it('a version a file brought under another number is found by its contents', () => {
     // Two copies of the same My part went apart: v2 is B here and C there.
     const a = save(emptyLibrary(), toned(), 'tone', 1);
