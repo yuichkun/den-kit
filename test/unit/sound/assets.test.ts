@@ -252,6 +252,30 @@ describe("a sampler's sound", () => {
     if (!removed.ok) expect(removed.error.message).toMatch(/sampler1's sound/);
   });
 
+  it('stays a sound when renamed: the extension is kept, and a name of another kind is refused', async () => {
+    const { doc } = await work([set('assets/kick.wav')]);
+    const rename = (id: string, name: string) =>
+      attempt(doc, [{ op: 'updateAsset', id, set: { name } }]);
+    const kept = rename('assets/kick.wav', 'boom');
+    expect(kept.ok && Object.keys(kept.doc.files).filter(p => p.startsWith('assets/'))).toEqual([
+      'assets/logo.png',
+      'assets/boom.wav',
+    ]);
+    expect(kept.ok && kept.doc.nodes.sampler1!.config.sound).toBe('assets/boom.wav');
+    // A name that is not an extension stays part of the name.
+    const dotted = rename('assets/kick.wav', 'kick v1.2');
+    expect(dotted.ok && dotted.doc.files['assets/kick v1.2.wav']).toBeTruthy();
+    for (const [id, name] of [
+      ['assets/kick.wav', 'kick.png'],
+      ['assets/logo.png', 'logo.wav'],
+    ] as const) {
+      const r = rename(id, name);
+      expect(r.ok, name).toBe(false);
+      if (!r.ok) expect(r.error.message).toMatch(new RegExp(`"${name}" names`));
+    }
+    expect(rename('assets/kick.wav', ' ').ok).toBe(false);
+  });
+
   it('pointing at a file that is gone is a warning: it plays nothing', async () => {
     const { doc } = await work([set('assets/kick.wav')]);
     const gone = { ...doc, files: { ...doc.files } };

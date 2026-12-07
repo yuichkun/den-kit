@@ -155,7 +155,7 @@ function removeMine(id: string) {
         </button>
       </div>
     </div>
-    <div class="tiles">
+    <div class="tiles" role="region" aria-label="Modules" tabindex="0">
       <div v-if="!query && category === 'mine'" class="minebar">
         <button
           class="small"
@@ -285,6 +285,10 @@ function removeMine(id: string) {
   padding: 10px 12px;
   overflow-x: auto;
   align-items: flex-start;
+}
+.tiles:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 .tile {
   flex: none;
