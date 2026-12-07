@@ -165,10 +165,10 @@ the sound to `screen`.
 - A code part's source is in the work's files. The host's sandbox serves it in a frame from
   the work's own origin: while the person edits, it passes requests through to the
   workspace's dev server, and otherwise it serves the playable build. The frame has no host
-  API, cannot navigate away, and has no network access except to the origins the person
-  allowed for that work, and it talks to `screen` only through the kit. The sandbox sets these
-  rules in its own responses, so nothing in the work's files, such as the dev server's
-  settings, can change them.
+  API, cannot navigate away or register a service worker, and has no network access except
+  to the origins the person allowed for that work, and it talks to `screen` only through the
+  kit. The sandbox sets these rules in its own responses, so nothing in the work's files,
+  such as the dev server's settings, can change them.
 - A code part moves parameters through the kit: while editing, each move is an operation; in
   the player, a move changes only the player's own state. The
   [code-part guide](../pod-template/AGENTS.md) describes what the kit gives it.
