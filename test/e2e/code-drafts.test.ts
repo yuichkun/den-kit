@@ -109,6 +109,30 @@ describe('code editors and changes to the work', () => {
     await page.close();
   });
 
+  it('codebox: emptied code is what the editor shows and keeps, applied or set from outside', async () => {
+    const { page, errors, source } = await openCodebox();
+    // Emptied and applied: the editor shows the empty code and has nothing left to apply.
+    await source.fill('');
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal(await docCode(page), '');
+    assert.equal(await source.inputValue(), '');
+    await source.press('Escape');
+    await page.waitForSelector('[data-testid=codebox-editor]', { state: 'detached' });
+    // Opened again over other code, untouched, it follows the work as it is emptied.
+    await setCode(page, mk('i.in.mul(2)'));
+    await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
+    await page.waitForSelector('[data-testid=codebox-editor]');
+    await setCode(page, '');
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-testid=codebox-source]') as HTMLTextAreaElement)?.value ===
+        '',
+    );
+    assert.equal(await page.locator(notice).count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('canvas: an untouched editor follows the work; an edited one says so', async () => {
     const { page, errors, source } = await openCanvas();
     await setCanvasCode(page, 'export default (ctx, f) => {};\n');

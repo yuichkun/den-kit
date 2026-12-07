@@ -20,7 +20,7 @@ type Draft = { code: string; inputs: PortSpec[]; outputs: PortSpec[] };
 const saved = (): Draft =>
   JSON.parse(
     JSON.stringify({
-      code: node.value?.code || CODEBOX_TEMPLATE,
+      code: node.value?.code ?? CODEBOX_TEMPLATE,
       inputs: node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }],
       outputs: node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }],
     }),
