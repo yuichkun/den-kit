@@ -6,7 +6,7 @@ import { computed, ref, watch } from 'vue';
 import { indent } from './indent.ts';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import { droppedCables, type PortRenames } from '../work/ops.ts';
-import type { PatchEdge, PatchNode, PortSpec } from '../work/schema.ts';
+import type { PatchEdge, PortSpec } from '../work/schema.ts';
 import { useCodeDraft } from './code-draft.ts';
 import { useKeys, useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
@@ -54,48 +54,65 @@ const draft = useCodeDraft<Draft>({
   key: d => JSON.stringify(d),
   close: () => emit('close'),
 });
-/** What this dialog applied: the ports before and after, old id → new id per side, and the ports it added. */
+/** Where a step of the work's history is: done, undone (redo brings it back), or out of the history. */
+type StepState = 'done' | 'undone' | 'gone';
+const stepState = (step: string): StepState =>
+  session.history.entries().some(tx => tx.id === step)
+    ? 'done'
+    : session.history.redoEntries().some(tx => tx.id === step)
+      ? 'undone'
+      : 'gone';
+/** What this dialog applied: its step and where that is, old id → new id per side, and the ports it added. */
 interface Applied {
-  before: string;
-  after: string;
+  step: string;
+  state: StepState;
   renames: Required<PortRenames>;
   added: { inputs: string[]; outputs: string[] };
 }
 const applied: Applied[] = [];
-const portsKey = (ports: PatchNode['ports']) => JSON.stringify(ports ?? null);
 /**
  * When undo or redo changes the codebox's ports under typed rows, each row follows the port it
- * stood for, through what this dialog applied: back when it is undone, forward when it is
- * redone. A port it added goes with the undo, whatever its name, and its row stands for it
- * again when the redo brings it back. Any other change keeps the rows whose port is still
- * there; a row whose port went is a new port. So applying the typed rows over an undone rename
- * renames again. (Rows that nothing was typed into show the work's ports again: code-draft.ts.)
+ * stood for, through what this dialog applied: back when its step is undone, forward when it is
+ * redone. The history tells which step that is, as two steps can leave the same ports. A port a
+ * step added goes with its undo, whatever its name, and its row stands for it again when the redo
+ * brings it back. Any other change keeps the rows whose port is still there; a row whose port went
+ * is a new port. So applying the typed rows over an undone rename renames again. (Rows that
+ * nothing was typed into show the work's ports again: code-draft.ts.)
  */
 watch(
   () => node.value?.ports,
-  (after, before) => {
-    const from = portsKey(before),
-      to = portsKey(after);
-    const undone = applied.findLast(a => a.after === from && a.before === to);
-    const redone = undone ? undefined : applied.findLast(a => a.before === from && a.after === to);
+  after => {
+    // The latest undone first, the earliest redone first.
+    const undone: Applied[] = [],
+      redone: Applied[] = [];
+    for (const a of applied) {
+      const state = stepState(a.step);
+      if (a.state === 'done' && state === 'undone') undone.unshift(a);
+      else if (a.state === 'undone' && state === 'done') redone.push(a);
+      a.state = state;
+    }
     for (const side of ['inputs', 'outputs'] as const) {
-      const map = undone
-        ? Object.fromEntries(Object.entries(undone.renames[side]).map(([a, b]) => [b, a]))
-        : (redone?.renames[side] ?? {});
       const now = (after?.[side] ?? []).map(p => p.id);
-      const gone = undone?.added[side] ?? [];
-      const back = redone?.added[side] ?? [];
       for (const row of side === 'inputs' ? inputs.value : outputs.value) {
-        if (row.was === undefined) {
-          if (row.lost !== undefined && back.includes(row.lost)) {
+        for (const a of undone) {
+          if (row.was === undefined) break;
+          if (a.added[side].includes(row.was)) {
+            row.lost = row.was;
+            row.was = undefined;
+          } else {
+            const from = Object.entries(a.renames[side]).find(([, to]) => to === row.was)?.[0];
+            if (from !== undefined) row.was = from;
+          }
+        }
+        for (const a of redone) {
+          if (row.was !== undefined) {
+            if (Object.hasOwn(a.renames[side], row.was)) row.was = a.renames[side][row.was]!;
+          } else if (row.lost !== undefined && a.added[side].includes(row.lost)) {
             row.was = row.lost;
             row.lost = undefined;
           }
-          continue;
         }
-        const next = Object.hasOwn(map, row.was) ? map[row.was]! : row.was;
-        if (!gone.includes(row.was) && now.includes(next)) row.was = next;
-        else {
+        if (row.was !== undefined && !now.includes(row.was)) {
           row.lost = row.was;
           row.was = undefined;
         }
@@ -159,12 +176,14 @@ function apply(over = false) {
       .map(p => p.id)
       .filter(id => !targets.has(id) && (!had.has(id) || Object.hasOwn(map, id)));
   };
-  applied.push({
-    before: portsKey(portsBefore),
-    after: portsKey(node.value?.ports),
-    renames: { inputs: renames.inputs ?? {}, outputs: renames.outputs ?? {} },
-    added: { inputs: added('inputs'), outputs: added('outputs') },
-  });
+  // An Apply that changed nothing is no step of the history.
+  if (r.step)
+    applied.push({
+      step: r.step,
+      state: stepState(r.step),
+      renames: { inputs: renames.inputs ?? {}, outputs: renames.outputs ?? {} },
+      added: { inputs: added('inputs'), outputs: added('outputs') },
+    });
   for (const p of [...inputs.value, ...outputs.value]) {
     p.was = p.id;
     p.lost = undefined;

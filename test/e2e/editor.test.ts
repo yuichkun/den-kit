@@ -1234,6 +1234,32 @@ describe('patch editor', () => {
       await kit(page, k => k.doc.value.nodes.box1.ports.inputs.map((p: any) => p.id)),
       ['src', 'level', 'mod'],
     );
+    // mod renamed to x, then x removed and an input named mod added: the second Apply leaves the
+    // ports the first started from. That new mod gets a cable and a value outside the editor, its
+    // row is typed c, and both steps are undone and redone: the row is still the new mod.
+    await ports.nth(2).fill('x');
+    await page.locator('[data-testid=codebox-source]').fill(box('src level x'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await page.locator('[data-testid=codebox-editor] .port button').nth(2).click();
+    await page.click('[data-testid=codebox-editor] button:text-is("+ input")');
+    await ports.nth(2).fill('mod');
+    await page.locator('[data-testid=codebox-source]').fill(box('src level mod'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await kit(page, k =>
+      k.commit([
+        { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box1', port: 'mod' } },
+        { op: 'setValue', node: 'box1', port: 'mod', value: 0.5 },
+      ]),
+    );
+    await ports.nth(2).fill('c');
+    await page.locator('[data-testid=codebox-source]').fill(box('src level c'));
+    await kit(page, k => (k.undo(), k.undo(), k.redo(), k.redo()));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['gain1->c', 'gain1->level', 'gain1->src']);
+    assert.equal(await kit(page, k => k.doc.value.nodes.box1.values.c), 0.5);
     assert.deepEqual(errors, []);
     await page.close();
   });
