@@ -54,6 +54,8 @@ watch(
   },
 );
 const starting = ref(!!props.firstRun);
+// The start screen says it replaces the patch, except on the first launch, before anything was made.
+const newAsked = ref(false);
 // What the host lets the person manage here: the AI's settings and account, and updates.
 const aiSettings = session.host?.ai?.settings ?? null;
 const account = session.host?.ai?.account ?? null;
@@ -325,6 +327,7 @@ function rename() {
 }
 function openNew() {
   menu.value = false;
+  newAsked.value = true;
   starting.value = true;
 }
 function started(asked: boolean) {
@@ -388,7 +391,14 @@ async function importPatch(e: Event) {
     <div v-show="!focusMode" class="toolbar">
       <div class="group">
         <span class="logo"><i v-for="k in 8" :key="k" /></span><b>den-kit</b
-        ><input v-model="name" class="name" type="text" data-testid="patch-name" @change="rename" />
+        ><input
+          v-model="name"
+          class="name"
+          type="text"
+          aria-label="Patch name"
+          data-testid="patch-name"
+          @change="rename"
+        />
       </div>
       <div class="patch-menu">
         <button data-testid="patch-menu" :class="{ open: menu }" @click="menu = !menu">
@@ -399,7 +409,9 @@ async function importPatch(e: Event) {
             New… <span class="kbd-hint">⌥⌘N</span>
           </button>
           <hr />
-          <button @click="fileInput?.click()">Import…</button>
+          <button data-testid="menu-import" @click="fileInput?.click()">
+            Import… <span class="menu-note">Replaces the current patch</span>
+          </button>
           <button @click="exportPatch">Export</button>
         </div>
         <input
@@ -575,6 +587,6 @@ async function importPatch(e: Event) {
       </div>
     </div>
     <StartOverlay v-if="!starting" />
-    <StartScreen v-if="starting" @close="started" @settings="openSettings" />
+    <StartScreen v-if="starting" :replaces="newAsked" @close="started" @settings="openSettings" />
   </div>
 </template>

@@ -430,11 +430,23 @@ function addAtCenter(type: string) {
   addAt(type, p.x + n * 24, p.y + n * 24);
 }
 function onDrop(e: DragEvent) {
+  const p = gridAt({ x: e.clientX, y: e.clientY });
+  // The dropped files, taken while the drop lasts (the list empties after it).
+  const files = Array.from(e.dataTransfer?.files ?? []);
+  if (files.length) {
+    e.preventDefault();
+    void addSounds(files, onGrid({ x: p.x - 40, y: p.y - 20 }));
+    return;
+  }
   const type = e.dataTransfer?.getData('application/x-den-kit');
   if (!type) return;
   e.preventDefault();
-  const p = gridAt({ x: e.clientX, y: e.clientY });
   addAt(type, p.x - 40, p.y - 20);
+}
+/** Sound files dropped on the patch: each becomes an asset and a Sampler that plays it. */
+async function addSounds(files: File[], at: Point) {
+  const created = await session.addSamplers(files, at, session.scope.value);
+  if (created.length) session.select(created);
 }
 function pick(type: string) {
   const at = palette.value;

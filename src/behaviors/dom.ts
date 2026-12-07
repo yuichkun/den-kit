@@ -1,6 +1,9 @@
 // Input from the page to a behavior: pointer, wheel, keys and double-click on an
 // element, turned into the values the behaviors take. The ready-made controls
 // and code parts both listen through this, so they respond the same way.
+// A press ends when its pointer is let go, also when the page never hears the
+// release: a move with the main button up, or the browser taking the pointer
+// capture away, ends it as the release would.
 import type { KeyInput, PointerInput, WheelInput } from './events.ts';
 
 /** What a behavior may take. */
@@ -55,9 +58,12 @@ export function listen(
     const r = target.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top, shift: e.shiftKey, pointer: e.pointerId };
   };
+  /** The pointers pressed on the target and not yet let go. */
+  const held = new Set<number>();
   const down = (e: PointerEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    held.add(e.pointerId);
     try {
       target.setPointerCapture?.(e.pointerId);
     } catch {
@@ -71,8 +77,19 @@ export function listen(
     // one holds let go.
     if (e.isPrimary) element.focus({ preventScroll: true });
   };
-  const move = (e: PointerEvent) => behavior.pointerMove?.(at(e));
-  const up = (e: PointerEvent) => behavior.pointerUp?.(at(e));
+  const up = (e: PointerEvent) => {
+    held.delete(e.pointerId);
+    behavior.pointerUp?.(at(e));
+  };
+  const move = (e: PointerEvent) => {
+    // The main button (a mouse's left, a pen's tip, a finger's touch) is up: the release was lost.
+    if (held.has(e.pointerId) && (e.buttons & 1) === 0) return up(e);
+    behavior.pointerMove?.(at(e));
+  };
+  // The capture goes after a release too, when the pointer is no longer held.
+  const lost = (e: PointerEvent) => {
+    if (held.has(e.pointerId)) up(e);
+  };
   const wheel = (e: WheelEvent) => {
     if (!behavior.wheel || e.deltaY === 0) return;
     e.preventDefault();
@@ -107,6 +124,7 @@ export function listen(
     [target, 'pointermove', move as EventListener],
     [target, 'pointerup', up as EventListener],
     [target, 'pointercancel', up as EventListener],
+    [target, 'lostpointercapture', lost as EventListener],
     [target, 'wheel', wheel as EventListener, { passive: false }],
     [target, 'dblclick', dblclick as EventListener],
     [element, 'keydown', keydown as EventListener],

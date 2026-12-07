@@ -331,22 +331,106 @@ describe('patch editor', () => {
     const field = '[data-testid=inspector] .value-field[title^="attack:"]';
     const input = '[data-testid=inspector] .value-input';
     const attack = () => kit(page, k => k.doc.value.nodes.fenv1.values.attack);
+    // Each double-click opens the field focused, with its value selected, so typing
+    // replaces it and keys never reach the patch (Backspace there deletes the module).
+    const open = async () => {
+      await page.dblclick(field);
+      await page.waitForSelector(input);
+      return page.evaluate(() => {
+        const el = document.activeElement as HTMLInputElement;
+        return {
+          focused: el.classList.contains('value-input'),
+          all: el.selectionStart === 0 && el.selectionEnd === el.value.length,
+          value: el.value,
+        };
+      });
+    };
     const before = await attack();
-    await page.dblclick(field);
-    await page.fill(input, '0.123');
+    const first = await open();
+    assert.ok(first.focused && first.all);
+    assert.ok(first.value !== '');
+    await page.keyboard.type('0.123');
     await page.keyboard.press('Escape');
     await page.waitForSelector(input, { state: 'detached' });
     assert.equal(await attack(), before);
-    await page.dblclick(field);
-    await page.fill(input, '0.2');
+    assert.deepEqual(await open(), { focused: true, all: true, value: first.value });
+    await page.keyboard.type('0.2');
     await page.keyboard.press('Enter');
     await page.waitForSelector(input, { state: 'detached' });
     assert.equal(await attack(), 0.2);
-    await page.dblclick(field);
-    await page.fill(input, '');
+    assert.deepEqual(await open(), { focused: true, all: true, value: '0.2' });
+    await page.keyboard.press('Backspace');
     await page.keyboard.press('Enter');
     await page.waitForSelector(input, { state: 'detached' });
     assert.equal(await attack(), 0.2);
+    assert.ok(await kit(page, k => !!k.doc.value.nodes.fenv1));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a label or part name typed in the inspector is kept for what it was typed for when a press on the patch empties the selection; Esc leaves it as it was', async () => {
+    const { page, errors } = await fresh();
+    const label = page.locator('[data-testid=inspector] .row:has(label:text-is("Label")) input');
+    const labelOf = (id: string) =>
+      page.evaluate(id => (window as any).__kit.doc.value.nodes[id].label ?? null, id);
+    const select = (id: string) => page.locator(`.vue-flow__node[data-id="${id}"] header`).click();
+    const typeIn = async (field: typeof label, text: string) => {
+      await field.click();
+      await page.keyboard.press('ControlOrMeta+KeyA');
+      await page.keyboard.type(text);
+    };
+    const pane = page.locator('[data-testid=patch-view]');
+    const empty = { x: 500, y: 600 };
+    await select('filter1');
+    await typeIn(label, 'Two');
+    await pane.click({ position: empty });
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    assert.equal(await labelOf('filter1'), 'Two');
+    // A drag on the empty patch (a box selection) empties the selection too.
+    await select('filter1');
+    await typeIn(label, 'Four');
+    const box = (await pane.boundingBox())!;
+    await dragBetween(
+      page,
+      { x: box.x + empty.x, y: box.y + empty.y },
+      { x: box.x + empty.x + 20, y: box.y + empty.y + 20 },
+    );
+    assert.equal(await labelOf('filter1'), 'Four');
+    // A press on another module keeps it for the first one.
+    const other = await labelOf('fenv1');
+    await select('filter1');
+    await typeIn(label, 'Three');
+    await select('fenv1');
+    assert.equal(await labelOf('filter1'), 'Three');
+    assert.equal(await labelOf('fenv1'), other);
+    await select('filter1');
+    await typeIn(label, 'Four');
+    await page.keyboard.press('Enter');
+    assert.equal(await labelOf('filter1'), 'Four');
+    await typeIn(label, 'Five');
+    await page.keyboard.press('Escape');
+    assert.equal(await labelOf('filter1'), 'Four');
+    assert.equal(await label.inputValue(), 'Four');
+    // A part's name and description, typed and left by a press on the empty patch.
+    await select('filter1');
+    await page.keyboard.press('ControlOrMeta+KeyG');
+    await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
+    const part: string = await kit(page, k => k.doc.value.nodes[k.selection.value[0]].part);
+    const partOf = (id: string) =>
+      page.evaluate(id => (window as any).__kit.doc.value.parts[id], id);
+    const name = page.locator('[data-testid=part-name]');
+    await typeIn(name, 'Tone');
+    await pane.click({ position: empty });
+    assert.equal((await partOf(part)).name, 'Tone');
+    await page.locator(`.vue-flow__node:has([data-testid=part-contents]) header`).click();
+    await typeIn(page.locator('[data-testid=part-doc]'), 'Darker');
+    await pane.click({ position: empty });
+    assert.equal((await partOf(part)).doc, 'Darker');
+    await page.locator(`.vue-flow__node:has([data-testid=part-contents]) header`).click();
+    await typeIn(name, 'Shade');
+    await page.keyboard.press('Escape');
+    assert.equal((await partOf(part)).name, 'Tone');
+    assert.equal(await name.inputValue(), 'Tone');
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -392,6 +476,14 @@ describe('patch editor', () => {
         Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').values.value,
     );
     assert.ok(after > before, `${before} → ${after}`);
+    // A double-click returns it to the input's default (1000 Hz), not the bottom of its range.
+    await dial.dblclick();
+    const reset = await kit(
+      page,
+      k =>
+        Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').values.value,
+    );
+    assert.ok(Math.abs(reset - 1000) < 1e-6, String(reset));
     await page.selectOption('[data-testid=plugin-theme]', 'neon');
     assert.equal(await kit(page, k => k.doc.value.panel.theme), 'neon');
     // Edit layout: drag the widget.
@@ -486,6 +578,13 @@ describe('patch editor', () => {
 
   it('import refuses broken files with a reason; export → import round-trips; code view highlights the selection', async () => {
     const { page } = await fresh();
+    // den-kit keeps one work: the menu says an import replaces it.
+    await page.click('[data-testid=patch-menu]');
+    assert.equal(
+      (await page.textContent('[data-testid=menu-import] .menu-note'))?.trim(),
+      'Replaces the current patch',
+    );
+    await page.click('[data-testid=patch-menu]');
     const newer = writeZip([
       {
         path: 'work.json',

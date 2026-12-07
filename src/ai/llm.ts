@@ -99,13 +99,23 @@ export interface LlmOptions {
 export interface Touch {
   ids: string[];
   color: string;
+  /** The colour of text drawn on `color`, such as the AI's name. */
+  ink: string;
   name: string;
   at: number;
 }
 export const TOUCH_MS = 2000;
 
-/** Lane colours of sub-agents (the request's own AI uses the accent). */
-export const AGENT_COLORS = ['#4fc3f7', '#c792ea', '#9ccc65', '#ffb74d'] as const;
+/** Lane colours of sub-agents, from the editor's tokens (the request's own AI uses the accent). */
+export const AGENT_COLORS = [
+  'var(--lane-1)',
+  'var(--lane-2)',
+  'var(--lane-3)',
+  'var(--lane-4)',
+] as const;
+/** Text on a sub-agent's lane colour, and on the accent. */
+const LANE_INK = 'var(--text-on-lane)';
+const LEAD_INK = 'var(--text-on-accent)';
 
 type AgentStatus = AgentLane['status'];
 interface Agent {
@@ -113,6 +123,7 @@ interface Agent {
   id: string;
   name: string;
   color: string;
+  ink: string;
   ws: LlmWorkspace;
   calls: Map<string, Promise<ToolOutput>>;
   started: number;
@@ -372,7 +383,12 @@ export class LlmController {
       stopTimer: null,
       firstChange: null,
     };
-    turn.lead = this.makeAgent(turn, { id: 'request', name: 'AI', color: 'var(--accent)' });
+    turn.lead = this.makeAgent(turn, {
+      id: 'request',
+      name: 'AI',
+      color: 'var(--accent)',
+      ink: LEAD_INK,
+    });
     this.turn = turn;
     this.busy.value = true;
     this.requests.upsert(turn.line);
@@ -402,7 +418,10 @@ export class LlmController {
       });
   }
 
-  private makeAgent(turn: Turn, spec: { id: string; name: string; color: string }): Agent {
+  private makeAgent(
+    turn: Turn,
+    spec: { id: string; name: string; color: string; ink: string },
+  ): Agent {
     const agent: Agent = {
       ...spec,
       ws: null as unknown as LlmWorkspace,
@@ -430,6 +449,7 @@ export class LlmController {
         id,
         name: name || `Agent ${n + 1}`,
         color: AGENT_COLORS[n % AGENT_COLORS.length]!,
+        ink: LANE_INK,
       });
       turn.agents.set(id, agent);
       this.step(turn, turn.lead, `started ${agent.name}`);
@@ -1139,7 +1159,7 @@ export class LlmController {
     const now = performance.now();
     this.touches.value = [
       ...this.touches.value.filter(t => now - t.at < TOUCH_MS),
-      { ids, color: agent.color, name: agent.name, at: now },
+      { ids, color: agent.color, ink: agent.ink, name: agent.name, at: now },
     ];
   }
 

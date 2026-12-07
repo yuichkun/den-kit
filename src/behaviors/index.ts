@@ -32,7 +32,7 @@
 //  9. A scope and a meter only show; they take no input. The meter behavior holds
 //     its peak for a moment.
 // 10. Every control that takes input sends begin, value and end; one drag is one
-//     gesture.
+//     gesture, with any wheel notch or key in the middle of it.
 export * from './range.ts';
 export * from './events.ts';
 export * from './knob.ts';
