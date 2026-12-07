@@ -42,7 +42,7 @@ import type { ToolOutput } from '../host/ai.ts';
 import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
 import { isText, isTextPath, textFiles } from '../work/files.ts';
 import { describeKey, fileOf, type ChangeKey } from '../work/changes.ts';
-import { MAX_TEXT, fieldOf, joinLines, shown, within, type Mark } from './shown.ts';
+import { MAX_TEXT, fieldOf, joinLines, shown, within, type Line, type Mark } from './shown.ts';
 import { oneLine, pageOf, type Lists, type Row } from './pages.ts';
 
 export type { PodAccess };
@@ -341,18 +341,15 @@ export class LlmWorkspace {
     };
   }
 
-  /** kit_get_patch with "node": one module whole (its code not cut, its place) with its cables, or one part's definition. */
+  /**
+   * kit_get_patch with "node": one module whole (its code not cut, its place) with its cables, and one part's
+   * definition; both when a part has the id of a module (a part named after a module it holds).
+   */
   private getModule(id: string): ToolOutput {
     const doc = this.deps.read();
     const n = doc.nodes[id];
     const part = doc.parts[id];
-    if (!n && part) {
-      const full = `Part ${id}:\n${JSON.stringify(part, null, 1)}`;
-      const marks: Mark[] = [{ end: full.length, covers: key => within(key, `part:${id}`) }];
-      // Never cut, like a module alone: the work limits what a part holds.
-      return { success: true, text: this.read(doc, full, marks, Infinity) };
-    }
-    if (!n) {
+    if (!n && !part) {
       // Told that there is none, the AI has read that much of it.
       this.reads.push({
         revision: doc.revision,
@@ -363,21 +360,27 @@ export class LlmWorkspace {
         text: `No module or part "${id}". Modules: ${Object.keys(doc.nodes).join(', ') || 'none'}.`,
       };
     }
-    const edges = Object.values(doc.edges).filter(e => e.from.node === id || e.to.node === id);
-    const cables = edges.map(e => `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`);
-    const full = `Module ${id}:\n${JSON.stringify(this.moduleEntry(n, true), null, 1)}\nIts cables: ${cables.join(', ') || 'none'}.`;
-    // Its cables too: each of them, and every input and output of it, connected or not.
-    const marks: Mark[] = [
-      {
-        end: full.length,
+    const lines: Line[] = [];
+    if (n) {
+      const edges = Object.values(doc.edges).filter(e => e.from.node === id || e.to.node === id);
+      const cables = edges.map(e => `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`);
+      lines.push({
+        text: `Module ${id}:\n${JSON.stringify(this.moduleEntry(n, true), null, 1)}\nIts cables: ${cables.join(', ') || 'none'}.`,
+        // Its cables too: each of them, and every input and output of it, connected or not.
         covers: key =>
           moduleShown(id, true)(key) ||
           key.startsWith(`node:${id}/in:`) ||
           key.startsWith(`node:${id}/out:`) ||
           edges.some(e => key === `edge:${e.id}`),
-      },
-    ];
-    // Never cut: the work limits a codebox's code, and a module cut here could not be read whole anywhere.
+      });
+    }
+    if (part)
+      lines.push({
+        text: `Part ${id}:\n${JSON.stringify(part, null, 1)}`,
+        covers: key => within(key, `part:${id}`),
+      });
+    const { full, marks } = joinLines(lines);
+    // Never cut: the work limits what a module and a part hold, and one cut here could not be read whole anywhere.
     return { success: true, text: this.read(doc, full, marks, Infinity) };
   }
 

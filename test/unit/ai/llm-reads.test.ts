@@ -444,6 +444,42 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it('a part with the id of a module it holds is read alone with that module', async () => {
+    const { session, t, o, call, doc } = request();
+    // A part named after a module it holds, with a face longer than one answer: no page of the listing shows it whole.
+    const svg = `<svg viewBox="0 0 10 10">${'<rect width="1" height="1"/>'.repeat(2400)}</svg>`;
+    expect(
+      session.commit([
+        { op: 'makePart', ids: ['cut1', 'filter1'], name: 'Tone', id: 'filter1' },
+        {
+          op: 'updatePart',
+          part: 'filter1',
+          face: {
+            width: 200,
+            height: 60,
+            controls: [],
+            elements: [{ id: 'art1', kind: 'svg', svg, rect: { x: 0, y: 0, w: 60, h: 60 } }],
+          },
+        },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    expect(doc().nodes.filter1).toBeDefined();
+    expect(doc().parts.filter1).toBeDefined();
+    const rename = () =>
+      call('kit_apply_ops', { ops: [{ op: 'updatePart', part: 'filter1', name: 'AI' }] });
+    const refused = await rename();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('Read it again with kit_get_patch {"node":"filter1"}');
+    const both = await call('kit_get_patch', { node: 'filter1' });
+    expect(both.text).toContain('Module filter1:');
+    expect(both.text).toContain('Part filter1:');
+    expect(both.text).not.toContain('(cut,');
+    const r = await rename();
+    expect(r.success, r.text).toBe(true);
+    expect(doc().parts.filter1!.name).toBe('AI');
+    t.done(o.id);
+  });
+
   it("a part's definition counts as read after kit_get_patch even when the patch's summary cuts it off", async () => {
     const { session, t, o, call, doc } = request();
     // Thirty parts make the summary longer than it shows: the last of them are cut off it.
