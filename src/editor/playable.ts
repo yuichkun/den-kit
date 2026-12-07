@@ -3,9 +3,10 @@
 // (build.json), its compiled sound (nothing soloed), its assets, the player den-kit
 // was built with (player/ next to den-kit's page), and, when the work has code parts,
 // their build from the workspace (npm run build) while it holds that document's
-// files. A part that cannot be made is left out and said so; the rest still plays.
-// Every file goes in through putPlayableFile, so a file from the work that is not in
-// its own place, or would take another file's place, stops the build instead.
+// files. A part that cannot be made is left out and said so, and an asset whose
+// contents are missing or cannot be read is left out and listed; the rest still
+// plays. Every file goes in through putPlayableFile, so a file from the work that is
+// not in its own place, or would take another file's place, stops the build instead.
 import { serializeDocument } from '../work/persistence.ts';
 import {
   PARTS_FOLDER,
@@ -67,8 +68,9 @@ async function playerFiles(): Promise<PlayableBuild | null> {
 export async function buildPlayable(
   session: KitSession,
   doc: PatchDocument,
-): Promise<{ build: PlayableBuild; notes: string[] }> {
+): Promise<{ build: PlayableBuild; notes: string[]; missing: string[] }> {
   const notes: string[] = [];
+  const missing: string[] = [];
   const generated = generate(doc, session.catalog);
   const artifact = generated.source
     ? await session.compileApart(doc, generated).catch(() => null)
@@ -86,10 +88,12 @@ export async function buildPlayable(
   putPlayableFile(build, 'den-kit', PROCESSOR_WASM, new Uint8Array(artifact.wasm));
   const assets = assetsOf(doc.files);
   for (const [path, file] of Object.entries(doc.files)) {
-    if (!isContent(file) || !assets[path]) continue;
-    const bytes = await session.assets.read(assets[path]);
+    const asset = assets[path];
+    if (!isContent(file) || !asset) continue;
+    // A read that fails counts as missing, as contents that are gone do.
+    const bytes = await session.assets.read(asset).catch(() => null);
     if (bytes) putPlayableFile(build, 'asset', path, bytes);
-    else notes.push(`${path} is missing and is not in the playable build.`);
+    else missing.push(path);
   }
   let parts = false;
   if (Object.keys(textFiles(doc.files)).some(p => p.startsWith('src/parts/'))) {
@@ -134,5 +138,5 @@ export async function buildPlayable(
     PLAYABLE_MANIFEST,
     new TextEncoder().encode(JSON.stringify(manifest)),
   );
-  return { build, notes };
+  return { build, notes, missing };
 }
