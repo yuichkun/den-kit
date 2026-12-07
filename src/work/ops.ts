@@ -1257,6 +1257,12 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         else {
           if (!isTextPath(path))
             fail('bad-file', `${path} is not a text file; add it as an asset instead.`);
+          // A work keeps text without NUL characters (asText): one with them would be left out when the work is read.
+          if (text.includes('\u0000'))
+            fail(
+              'bad-file',
+              `${path} holds a NUL character (U+0000), which a text file cannot keep; remove it to save the file.`,
+            );
           if (byteLength(text) > WORK_LIMITS.textBytes)
             fail('too-large', `${path} is larger than ${WORK_LIMITS.textBytes / 1024 / 1024} MB.`);
           next[path] = { text };
