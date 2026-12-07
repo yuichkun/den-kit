@@ -45,7 +45,7 @@ describe('importing a work file', () => {
     here.restore('bass');
     const id = here.doc.value.id;
     // The file says it is the work open here.
-    const file = await writeWorkFile({ ...from.doc.value, id }, async () => null);
+    const file = (await writeWorkFile({ ...from.doc.value, id }, async () => null)).bytes;
     const claims: string[] = [];
     here.lock.claim = async (work: string) => {
       claims.push(work);
@@ -67,7 +67,8 @@ describe('importing a work file', () => {
     here.replace(emptyDocument('Untitled'), 'New patch');
     const id = here.doc.value.id;
     // The empty work's own file: alike in all but the work, so the replacement has no operations.
-    expect(await here.importWork(await writeWorkFile(here.doc.value, async () => null))).toBe(true);
+    const file = (await writeWorkFile(here.doc.value, async () => null)).bytes;
+    expect(await here.importWork(file)).toBe(true);
     expect(here.doc.value.id).not.toBe(id);
     here.undo();
     expect(here.doc.value.id).toBe(id);
@@ -78,7 +79,8 @@ describe('importing a work file', () => {
     const storage = memoryStorage();
     const here = session(storage);
     here.restore('bass');
-    const file = await writeWorkFile({ ...here.doc.value, name: 'Elsewhere' }, async () => null);
+    const file = (await writeWorkFile({ ...here.doc.value, name: 'Elsewhere' }, async () => null))
+      .bytes;
     here.saveNow();
     const saved = storage.getItem(`${RECORD_PREFIX}work`);
     expect(await here.importWork(file)).toBe(true);
@@ -95,7 +97,7 @@ describe('importing a work file', () => {
     const hash = await sha256(png);
     const asset = { id: 'assets/dot.png', name: 'dot.png', mime: 'image/png', bytes: 14, hash };
     const doc = applyIntents(starter('bass', catalog), [{ op: 'addAsset', asset }], catalog).doc;
-    const file = await writeWorkFile(doc, async () => png);
+    const file = (await writeWorkFile(doc, async () => png)).bytes;
     const full = new AssetStore({
       readContent: async () => null,
       writeContent: async () => {

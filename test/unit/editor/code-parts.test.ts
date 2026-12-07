@@ -251,7 +251,7 @@ describe("the editor's code parts", () => {
     const ways: Array<[string, (s: KitSession) => Promise<unknown> | unknown]> = [
       [
         'a work file imported',
-        async s => s.importWork(await writeWorkFile(received('work-a'), async () => null)),
+        async s => s.importWork((await writeWorkFile(received('work-a'), async () => null)).bytes),
       ],
       ['a work as text imported', s => s.importText(serializeDocument(received('work-a')))],
       ['a starter loaded', s => s.loadStarter('pad')],

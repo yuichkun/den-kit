@@ -188,7 +188,7 @@ describe('patch editor', () => {
     await page.close();
   });
 
-  it('a cable lands only between an output and an input: output on output or input on input does nothing', async () => {
+  it('a cable lands only between an output and an input: output on output or input on input connects nothing', async () => {
     const { page } = await fresh();
     await kit(page, k =>
       k.commit([
@@ -232,14 +232,20 @@ describe('patch editor', () => {
         ),
       ),
     );
-    // An input with a cable, dragged to another input: its cable stays where it was.
+    // An input with a cable, dragged to another input: the cable is lifted by its end there and plugged into the
+    // other input, and nothing else changes.
     const plugged = await snapshot(page);
+    const moved = plugged.replace(
+      '"to":{"node":"gain9","port":"in"}',
+      '"to":{"node":"gain8","port":"in"}',
+    );
+    assert.notEqual(moved, plugged);
     await dragBetween(
       page,
       await handle(page, 'gain9', 'in', 'target'),
       await handle(page, 'gain8', 'in', 'target'),
     );
-    assert.equal(await snapshot(page), plugged);
+    assert.equal(await snapshot(page), moved);
     assert.deepEqual(await toasts(), said);
     await page.close();
   });
@@ -463,7 +469,14 @@ describe('patch editor', () => {
     await first.waitForSelector('[data-testid=toast]:has-text("Made a part")');
     const use: string = await kit(first, k => k.selection.value[0]);
     await kit(first, k => k.saveNow());
-    const work = await first.evaluate(() => localStorage.getItem('den-kit:editor:work'));
+    // The record once the host keeps the part: what a reload opens.
+    const work: string = await kit(first, async k => {
+      for (;;) {
+        const kept: string | null = await k.host.storage.read('den-kit:editor:work');
+        if (kept?.includes(k.selection.value[0])) return kept;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    });
     await first.close();
     // The work opened with every font file held back, in a theme whose font changes the width
     // of a short title.
