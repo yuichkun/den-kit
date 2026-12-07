@@ -962,7 +962,8 @@ export function checkElement(v: unknown, ctx: CheckContext): UiElement {
       };
     case 'canvas': {
       const code = str(e.code, LIMITS.code, 'code');
-      if (!/export\s+default/.test(code))
+      // `export default …`, or `export { draw as default }`.
+      if (!/\bexport\s+default\b|\bexport\s*\{[^}]*\bas\s+default\b/.test(code))
         bad(
           'bad-code',
           'A canvas must `export default` its draw function (or {setup, draw, pointer}).',
