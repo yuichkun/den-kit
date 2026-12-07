@@ -126,12 +126,19 @@ const onChange = controlWriter(session);
 
 // ---- checking (the same look-over the AI gets: overlaps, edges, fit, contrast, labels, wiring) ----
 const checks = ref<{ running: boolean; issues: PluginIssue[]; stale: boolean } | null>(null);
+/** The latest check: a look that ends after a newer one started is not shown. */
+let checkRun = 0;
 async function runCheck() {
+  const run = ++checkRun;
+  // An edit that lands while it looks (the person's, or an AI request's) leaves the list stale.
+  const looked = session.doc.value;
   checks.value = { running: true, issues: checks.value?.issues ?? [], stale: false };
   try {
-    const seen = await session.look();
-    if (checks.value) checks.value = { running: false, issues: seen.issues, stale: false };
+    const seen = await session.look({ doc: looked });
+    if (checks.value && run === checkRun)
+      checks.value = { running: false, issues: seen.issues, stale: session.doc.value !== looked };
   } catch (error) {
+    if (run !== checkRun) return;
     session.toast(
       'warn',
       `Could not check the plugin: ${error instanceof Error ? error.message : String(error)}`,

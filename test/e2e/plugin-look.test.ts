@@ -174,6 +174,47 @@ describe('looking the plugin over', () => {
           .querySelector('[data-testid=plugin-checks] header')
           ?.textContent?.includes('Looking'),
     );
+    const header = async () =>
+      (await page.locator('[data-testid=plugin-checks] header').textContent()) ?? '';
+    const looked = () =>
+      page.waitForFunction(
+        () =>
+          !document.querySelector('[data-look-host]') &&
+          !document
+            .querySelector('[data-testid=plugin-checks] header')
+            ?.textContent?.includes('Looking'),
+      );
+    // An edit that lands while it looks (by hand, or by an AI request): the list says the plugin changed.
+    await page.click('[data-testid=plugin-checks] header button:has-text("Again")');
+    await page.waitForSelector('[data-testid=plugin-checks] header:has-text("Looking")');
+    const editedWhileLooking = await page.evaluate(() => {
+      const looking = document
+        .querySelector('[data-testid=plugin-checks] header')
+        ?.textContent?.includes('Looking');
+      (window as any).__kit.commit([
+        { op: 'setRect', id: 'long', rect: { x: 200, y: 20, w: 90, h: 20 } },
+      ]);
+      return looking;
+    });
+    assert.equal(editedWhileLooking, true);
+    await looked();
+    assert.match(await header(), /the plugin changed/);
+    // ⌥⌘K again while it looks: the list is the latest look's, even when an earlier look ends after it
+    // (the earlier one waits for the canvas, which is gone for the latest).
+    await page.click('[data-testid=plugin-checks] header button:has-text("Again")');
+    await page.waitForSelector('[data-testid=plugin-checks] header:has-text("Looking")');
+    await kit(page, k => k.commit([{ op: 'removeElement', id: 'bad' }]));
+    await page.keyboard.press('Control+Alt+KeyK');
+    await looked();
+    assert.doesNotMatch(await header(), /the plugin changed/);
+    assert.equal(
+      await page.locator('[data-testid=plugin-checks] .issue[data-code=canvas-error]').count(),
+      0,
+    );
+    assert.equal(
+      await page.locator('[data-testid=plugin-checks] .issue[data-code=text-overflow]').count(),
+      1,
+    );
     await page.keyboard.press('Escape');
     await page.waitForSelector('[data-testid=plugin-checks]', { state: 'detached' });
     assert.deepEqual(errors, []);
