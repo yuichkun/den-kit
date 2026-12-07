@@ -40,14 +40,16 @@ export default part({
       const dpr = devicePixelRatio,
         w = kit.size.width,
         h = kit.size.height;
-      if (canvas.width !== Math.round(w * dpr)) {
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
       }
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
       angle += dt * kit.props.speed * (0.5 + kit.audio.level * 4);
-      g.strokeStyle = getComputedStyle(root).getPropertyValue('--dk-accent');
+      // The Colour setting: a look token (its --dk- variable) or any CSS colour.
+      g.strokeStyle =
+        getComputedStyle(root).getPropertyValue(`--dk-${kit.props.color}`) || kit.props.color;
       g.lineWidth = 6;
       g.beginPath();
       g.arc(
