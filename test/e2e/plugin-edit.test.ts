@@ -1,5 +1,5 @@
 // Building a plugin screen by hand, in the browser. Adding things from the
-// keyboard, editing text in place, aligning, grouping, stacking, undo; pictures
+// keyboard, editing text in place, aligning, grouping, stacking, copying, undo; pictures
 // dropped onto the plugin become assets and travel inside an export; canvases
 // draw, and a broken or endless one is stopped without taking the page down; a
 // canvas that handles the mouse moves controls in one undo step per
@@ -47,7 +47,7 @@ async function pluginEdit(page: Page) {
 }
 
 describe('building the plugin screen by hand', () => {
-  it('adds, edits, aligns, groups and stacks from the keyboard; every step undoes', async () => {
+  it('adds, edits, aligns, groups, stacks and copies from the keyboard; every step undoes', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await pluginEdit(page);
@@ -111,6 +111,20 @@ describe('building the plugin screen by hand', () => {
     assert.equal(await kit(page, k => k.doc.value.ui.order.at(-1)), 'shape2');
     await page.keyboard.press('Control+Shift+KeyG');
     assert.deepEqual(await kit(page, k => k.doc.value.ui.groups), {});
+    // ⌘C then ⌘V, and ⌘D, copy what is selected, each as one undo step; the copy becomes the selection.
+    await page.click('[data-shield=shape2]');
+    await page.keyboard.press('Control+KeyC');
+    await page.keyboard.press('Control+KeyV');
+    assert.equal((await els(page)).length, 4);
+    await page.keyboard.press('Control+KeyD');
+    list = await els(page);
+    assert.equal(list.length, 5);
+    const [copy, ...more] = await kit(page, k => k.selection.value);
+    assert.deepEqual([more, list.find(e => e.id === copy)?.kind], [[], 'shape']);
+    assert.ok(!['text1', 'shape1', 'shape2'].includes(copy), copy);
+    await page.keyboard.press('Control+KeyZ');
+    await page.keyboard.press('Control+KeyZ');
+    assert.equal((await els(page)).length, 3);
     // Delete removes decorations; undo brings them back with their text.
     await page.keyboard.press('Control+KeyA');
     await page.keyboard.press('Delete');
