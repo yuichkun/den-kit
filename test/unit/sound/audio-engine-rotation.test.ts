@@ -1,6 +1,7 @@
 // When the audio engine replaces its AudioContext: every node made counts (a disposed node's processor keeps
 // running until its context closes), a quiet moment is taken when there is one, the sound plays on in the old
-// context until the swap, and a node that cannot be made is tried once more in a new context.
+// context until the swap, with its volume and health mute, and a node that cannot be made is tried once more in a
+// new context while its load is still the newest.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createNode } from '@unworklet/core';
 import { AudioEngine, type EngineOptions, type LoadInfo } from '../../../src/sound/audio-engine.ts';
@@ -74,7 +75,12 @@ class FakeAnalyser extends FakeNode {
 
 /** A processor that cannot be made in a context that already made this many nodes, as when its memory runs out. */
 let roomFor = Infinity;
-const made: Array<{ ctx: FakeContext; dispose: ReturnType<typeof vi.fn> }> = [];
+const made: Array<{
+  ctx: FakeContext;
+  dispose: ReturnType<typeof vi.fn>;
+  /** Reports runaway audio from the node's processor. */
+  runaway: () => void;
+}> = [];
 
 beforeEach(() => {
   FakeContext.made = [];
@@ -90,16 +96,17 @@ beforeEach(() => {
         'unworklet: AudioWorkletProcessor initialize() failed: WebAssembly.Instance(): Out of memory',
       );
     ctx.nodes++;
+    const health: Array<() => void> = [];
     const node = {
       outputs: { main: new FakeNode(ctx) },
       inputs: {},
       params: {},
       midi: { midi: { send: vi.fn() } },
-      events: {},
+      events: { kitHealth: { on: (listener: () => void) => health.push(listener) } },
       onError: vi.fn(),
       dispose: vi.fn(),
     };
-    made.push({ ctx, dispose: node.dispose });
+    made.push({ ctx, dispose: node.dispose, runaway: () => health.forEach(h => h()) });
     return node;
   }) as never);
 });
@@ -129,6 +136,24 @@ async function swaps(engine: AudioEngine, count: number) {
   for (let n = 0; n < count; n++) await engine.load(artifact(n % 2 ? 'b' : 'a'), info());
 }
 const retired = () => new Promise(resolve => setTimeout(resolve, 60));
+const OUT_OF_MEMORY = 'WebAssembly.Instance(): Out of memory';
+
+/**
+ * A key is down and the context has made its last node, so the next load replaces it; the new context cannot make
+ * that load's node, so the sound plays on in the old one. Returns the old context's master gain.
+ */
+async function handedOverInVain(engine: AudioEngine) {
+  engine.noteOn(48);
+  await swaps(engine, 2);
+  const master = engine.master as unknown as FakeNode;
+  roomFor = 0;
+  await expect(engine.load(artifact('c'), info())).rejects.toThrow(/Out of memory/);
+  expect(FakeContext.made).toHaveLength(2);
+  expect(FakeContext.made[0]!.state).toBe('running');
+  expect(engine.currentHash).toBe('b');
+  expect(engine.master).not.toBe(master);
+  return master;
+}
 
 describe('replacing the audio context', () => {
   it('counts every node made, loads of a sound it compiled before included, up to the limit while a key is down', async () => {
@@ -199,5 +224,81 @@ describe('replacing the audio context', () => {
     await expect(engine.load(artifact('c'), info())).rejects.toThrow(/Out of memory/);
     expect(FakeContext.made).toHaveLength(2);
     expect(engine.stats.swaps).toBe(2);
+  });
+
+  it('keeps the volume and the health mute on the sound that plays on in the old context', async () => {
+    const engine = await running({ rotateAfterNodes: 2 });
+    const master = await handedOverInVain(engine);
+    engine.setVolume(0);
+    expect(master.gain.value).toBe(0);
+    engine.setVolume(0.5);
+    expect(master.gain.value).toBe(0.5);
+    // Runaway audio from the sound that plays mutes it; three times keep it muted, whatever the volume.
+    const sounding = made.at(-1)!;
+    expect(sounding.ctx).toBe(FakeContext.made[0]);
+    sounding.runaway();
+    expect(master.gain.value).toBe(0);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(master.gain.value).toBe(0.5);
+    sounding.runaway();
+    sounding.runaway();
+    sounding.runaway();
+    engine.setVolume(0.8);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(master.gain.value).toBe(0);
+  });
+
+  it('closes the old context on dispose while its sound still plays', async () => {
+    const engine = await running({ rotateAfterNodes: 2 });
+    await handedOverInVain(engine);
+    await engine.dispose();
+    expect(FakeContext.made.map(ctx => ctx.state)).toEqual(['closed', 'closed']);
+  });
+
+  it('closes the old context too when a load is tried again in a new one', async () => {
+    const engine = await running({ rotateAfterNodes: 2 });
+    await handedOverInVain(engine);
+    // A second node the second context cannot make, after one it could not make either: tried in a third.
+    roomFor = Infinity;
+    const second = FakeContext.made[1]!;
+    vi.mocked(createNode).mockImplementationOnce((async (ctx: FakeContext) => {
+      expect(ctx).toBe(second);
+      throw new Error(OUT_OF_MEMORY);
+    }) as never);
+    await engine.load(artifact('c'), info());
+    expect(FakeContext.made.map(ctx => ctx.state)).toEqual(['closed', 'closed', 'running']);
+    expect(engine.currentHash).toBe('c');
+  });
+
+  it('does not try again a load that failed after a newer one began, nor one an unload dropped', async () => {
+    const engine = await running({ rotateAfterNodes: 100 });
+    await swaps(engine, 2);
+    const failing = () => {
+      let fail!: (error: Error) => void;
+      vi.mocked(createNode).mockImplementationOnce(
+        (() =>
+          new Promise((_, reject) => {
+            fail = reject;
+          })) as never,
+      );
+      return (message: string) => fail(new Error(message));
+    };
+    const failOlder = failing();
+    const older = engine.load(artifact('x'), info());
+    await engine.load(artifact('y'), info());
+    expect(engine.currentHash).toBe('y');
+    failOlder(OUT_OF_MEMORY);
+    await older;
+    expect(engine.currentHash).toBe('y');
+    expect(engine.stats.rotations).toBe(0);
+    expect(FakeContext.made.map(ctx => ctx.state)).toEqual(['running']);
+
+    const failDropped = failing();
+    const dropped = engine.load(artifact('z'), info());
+    engine.unload();
+    failDropped(OUT_OF_MEMORY);
+    await dropped;
+    expect(engine.currentHash).toBe(null);
+    expect(engine.stats.rotations).toBe(0);
   });
 });

@@ -7,7 +7,8 @@
 // has a time limit.
 // The context is replaced now and then (shouldRotate): it cannot unload a module, and a
 // disposed node's processor keeps running, and keeps its memory, until its context closes.
-// The sound plays on in the old context until the next swap crossfades into the new one.
+// The sound plays on in the old context, with its volume and health mute, until the next
+// swap crossfades into the new one.
 import { createNode, type CompiledProcessor, type UnworkletNode } from '@unworklet/core';
 import { makeWorkletNamespaceFromMeta } from '@unworklet/core/worklet';
 import type { Artifact } from './compile/protocol.ts';
@@ -37,6 +38,8 @@ interface Live {
   artifact: Artifact;
   info: LoadInfo;
   ctx: AudioContext;
+  /** Its context's master gain: the volume and the health mute. */
+  master: GainNode;
   /** The key of what was sent to each asset slot. */
   sent: Map<string, string>;
 }
@@ -269,11 +272,14 @@ export class AudioEngine {
    * context that made others is tried once more in a new context: the disposed ones may hold what it needs.
    */
   async load(artifact: Artifact, info: LoadInfo): Promise<void> {
+    const serial = ++this.loadSerial;
     try {
-      await this.swapIn(artifact, info, false);
+      await this.swapIn(artifact, info, serial, false);
     } catch (error) {
-      if (!(error instanceof NodeFailure) || this.made < 2) throw error;
-      await this.swapIn(artifact, info, true);
+      // Only while it is still the newest load: a newer load or an unload has the last word.
+      if (!(error instanceof NodeFailure) || this.made < 2 || serial !== this.loadSerial)
+        throw error;
+      await this.swapIn(artifact, info, serial, true);
     }
   }
 
@@ -297,18 +303,23 @@ export class AudioEngine {
     return data.every(sample => Math.abs(sample) < 1e-3);
   }
 
-  private async swapIn(artifact: Artifact, info: LoadInfo, fresh: boolean): Promise<void> {
+  private async swapIn(
+    artifact: Artifact,
+    info: LoadInfo,
+    serial: number,
+    fresh: boolean,
+  ): Promise<void> {
     if (!this.ctx || !this.master) throw new Error('Audio is not running.');
-    const serial = ++this.loadSerial;
     this.loadingValues = info.values;
     if (!this.rotating && (fresh || this.shouldRotate(artifact.hash)))
       this.rotating = this.rotate(!fresh).finally(() => {
         this.rotating = null;
       });
     if (this.rotating) await this.rotating;
-    if (serial !== this.loadSerial || !this.ctx) return; // a newer load won, or the engine was let go of
+    if (serial !== this.loadSerial || !this.ctx || !this.master) return; // a newer load won, or the engine was let go of
     const hosted = !!this.options.host;
     const ctx = this.ctx;
+    const master = this.master;
     let urls = this.urls.get(artifact.hash);
     if (!urls) {
       urls = {
@@ -344,8 +355,11 @@ export class AudioEngine {
     const node = (await (
       hosted ? pending : timeout(pending, 15000, 'The audio worklet did not become ready in 15 s.')
     ).catch(error => {
+      // A newer load won, or the engine was let go of: what failed is no longer wanted.
+      if (serial !== this.loadSerial || this.ctx !== ctx) return null;
       throw new NodeFailure(error instanceof Error ? error.message : String(error));
-    })) as Node;
+    })) as Node | null;
+    if (!node) return;
     this.stats.created++;
     if (serial !== this.loadSerial || this.ctx !== ctx) return; // a newer load won; the late node was disposed above
     const gain = new GainNode(ctx, { gain: 0 });
@@ -374,7 +388,7 @@ export class AudioEngine {
         if (this.current?.node === node || this.incoming === node) this.onHealth();
       });
     this.attachProbes(node, info.probes);
-    const live: Live = { node, gain, artifact, info, ctx, sent };
+    const live: Live = { node, gain, artifact, info, ctx, master, sent };
     // Wall time is not audio time: a newly resumed device may take longer to start rendering, and a host may hold
     // its audio still for any length of time.
     const rendered = ctx.currentTime + 256 / ctx.sampleRate;
@@ -454,8 +468,11 @@ export class AudioEngine {
     }
     live.node.dispose();
     this.stats.disposed++;
-    // A replaced context closes with the last of its sound.
-    if (live.ctx !== this.ctx && ![this.current, ...this.fading].some(l => l?.ctx === live.ctx))
+    // A replaced context closes with the last of its sound (this one may still be `current`, as on dispose).
+    if (
+      live.ctx !== this.ctx &&
+      ![this.current, ...this.fading].some(l => l && l !== live && l.ctx === live.ctx)
+    )
       void live.ctx.close().catch(() => {});
   }
 
@@ -586,8 +603,17 @@ export class AudioEngine {
 
   setVolume(volume: number) {
     this.volume = Math.max(0, Math.min(1, volume));
-    if (this.master && this.ctx && !this.healthMuted)
-      this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.01);
+    if (this.healthMuted) return;
+    for (const { master, ctx } of this.masters())
+      master.gain.setTargetAtTime(this.volume, ctx.currentTime, 0.01);
+  }
+
+  /** The master gain of each context that sounds: this one's, and a replaced one's while its sound plays on. */
+  private masters(): Array<{ master: GainNode; ctx: AudioContext }> {
+    const masters = new Map<GainNode, AudioContext>();
+    if (this.master && this.ctx) masters.set(this.master, this.ctx);
+    for (const live of [this.current, ...this.fading]) if (live) masters.set(live.master, live.ctx);
+    return Array.from(masters, ([master, ctx]) => ({ master, ctx }));
   }
 
   // A note held from two places at once (a computer key and a click, two MIDI devices) is two presses, each with
@@ -658,8 +684,10 @@ export class AudioEngine {
     this.stats.healthEvents++;
     const now = performance.now();
     this.healthTimes = [...this.healthTimes.filter(t => now - t < 5000), now];
-    this.master.gain.cancelScheduledValues(this.ctx.currentTime);
-    this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.002);
+    for (const { master, ctx } of this.masters()) {
+      master.gain.cancelScheduledValues(ctx.currentTime);
+      master.gain.setTargetAtTime(0, ctx.currentTime, 0.002);
+    }
     for (const live of [this.current, ...this.fading])
       live?.node.events.reset?.emit({ value: 1 } as never);
     this.incoming?.events.reset?.emit({ value: 1 } as never);
@@ -676,8 +704,9 @@ export class AudioEngine {
       false,
     );
     setTimeout(() => {
-      if (!this.healthMuted && this.master && this.ctx)
-        this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.05);
+      if (this.healthMuted) return;
+      for (const { master, ctx } of this.masters())
+        master.gain.setTargetAtTime(this.volume, ctx.currentTime, 0.05);
     }, 250);
   }
 
