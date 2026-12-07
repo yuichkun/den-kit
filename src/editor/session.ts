@@ -851,11 +851,13 @@ export class KitSession {
     });
   }
 
-  /** Apply intents as one transaction (work's commit()). Returns the resolved ops, or the error. */
+  /** Apply intents as one transaction (work's commit()). Returns the resolved ops and the step's id, or the error. */
   commit(
     intents: Intent[],
     options: CommitOptions = {},
-  ): { ok: true; ops: ResolvedOp[]; created: string[] } | { ok: false; error: OpError } {
+  ):
+    | { ok: true; ops: ResolvedOp[]; created: string[]; step?: string }
+    | { ok: false; error: OpError } {
     const r = commitWork(this.history, this.doc.value, intents, catalog, options);
     if (!r.ok) return r;
     if (!r.tx) return { ok: true, ops: [], created: r.created };
@@ -863,7 +865,7 @@ export class KitSession {
     this.doc.value = r.doc;
     this.afterChange(r.ops.some(isStructural), r.ops);
     for (const listener of this.listeners) listener(r.tx, r.doc);
-    return { ok: true, ops: r.ops, created: r.created };
+    return { ok: true, ops: r.ops, created: r.created, step: r.tx.id };
   }
 
   /** Undo the last step; what someone else changed after it stays (and is said in a toast). */
@@ -916,7 +918,7 @@ export class KitSession {
   }
   /** Undoing (`back`) the step that laid the sketch under the plugin brings its marks back; redoing rubs them out again. */
   private marksAgain(tx: Transaction, back: boolean) {
-    const marks = this.marksBack.get(tx.id);
+    const marks = (tx.merged ?? [tx.id]).map(id => this.marksBack.get(id)).find(Boolean);
     if (!marks) return;
     const gone = new Set(marks.map(m => m.id));
     const others = this.sketch.value.plugin.filter(m => !gone.has(m.id));
@@ -1309,11 +1311,15 @@ export class KitSession {
 
   /**
    * Add a dropped file as an asset of the patch, in one undo step with what `then` does with it (its intents, under
-   * its label); null when it is refused.
+   * its label; `committed` is told that step's id as it is taken); null when it is refused.
    */
   async addAssetFile(
     file: Blob & { name?: string },
-    then?: { label: string; intents: (asset: AssetMeta) => Intent[] },
+    then?: {
+      label: string;
+      intents: (asset: AssetMeta) => Intent[];
+      committed?: (step: string) => void;
+    },
   ): Promise<AssetMeta | null> {
     let meta: AssetMeta;
     try {
@@ -1334,28 +1340,39 @@ export class KitSession {
         this.toast('warn', r.error.message);
         return null;
       }
+      if (r.step) then?.committed?.(r.step);
     }
     await this.syncAssets();
     return assetsOf(this.doc.value.files)[meta.id] ?? meta;
   }
   /**
    * Lay the sketch on the plugin under it as a picture to build on (one undo step with adding the picture's file),
-   * and rub out the marks not sent yet: undoing the step brings them back. False when it is refused.
+   * and rub out the marks it was drawn from that were not sent: undoing the step brings them back. False when it is
+   * refused.
    */
   async laySketchUnder(png: Blob): Promise<boolean> {
-    const rubbed = this.unsentMarks('plugin');
-    const before = this.history.peek();
-    const meta = await this.addAssetFile(new File([png], 'sketch.png', { type: 'image/png' }), {
+    const drawn = this.unsentMarks('plugin');
+    let laid = false;
+    await this.addAssetFile(new File([png], 'sketch.png', { type: 'image/png' }), {
       label: 'Sketch under the plugin',
       intents: asset => [
         { op: 'setUnderlay', underlay: { asset: asset.id, opacity: 0.6, visible: true } },
       ],
+      // With the step itself, so that nothing else done meanwhile (a request's edit) takes the marks.
+      committed: step => {
+        laid = true;
+        const ids = new Set(drawn.map(m => m.id));
+        const rubbed = this.sketch.value.plugin.filter(
+          m => ids.has(m.id) && !this.sentMarks.value[m.id],
+        );
+        this.sketch.value = {
+          ...this.sketch.value,
+          plugin: this.sketch.value.plugin.filter(m => !rubbed.includes(m)),
+        };
+        this.marksBack.set(step, rubbed);
+      },
     });
-    const step = this.history.peek();
-    if (!meta || !step || step === before) return false;
-    this.clearSketch('plugin', true);
-    this.marksBack.set(step.id, rubbed);
-    return true;
+    return laid;
   }
 
   /**

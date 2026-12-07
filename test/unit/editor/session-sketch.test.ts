@@ -20,6 +20,18 @@ const session = () =>
     engine: { setParam() {}, setAssets() {}, unload() {}, running: false } as never,
   });
 
+/** A 1×1 PNG. */
+const png = () =>
+  new Blob(
+    [
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+    ],
+    { type: 'image/png' },
+  );
+
 describe('the sketch laid under the plugin', () => {
   it('is one undo step with its file; undoing it brings the marks back, redoing rubs them out again', async () => {
     const k = session();
@@ -29,19 +41,9 @@ describe('the sketch laid under the plugin', () => {
       color: '#ff4d6d',
       rect: { x: 0, y: 0, w: 50, h: 50 },
     });
-    // A 1×1 PNG.
-    const png = new Blob(
-      [
-        Buffer.from(
-          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-          'base64',
-        ),
-      ],
-      { type: 'image/png' },
-    );
     // Node reads no pictures: the page's reading, stubbed.
     vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
-    expect(await k.laySketchUnder(png)).toBe(true);
+    expect(await k.laySketchUnder(png())).toBe(true);
     const asset = k.doc.value.ui.underlay!.asset;
     expect([k.history.size, k.doc.value.files[asset] !== undefined, k.sketch.value.plugin]).toEqual(
       [before.steps + 1, true, []],
@@ -54,5 +56,19 @@ describe('the sketch laid under the plugin', () => {
     expect(k.sketch.value.plugin).toEqual([mark]);
     k.redo();
     expect([k.doc.value.ui.underlay?.asset, k.sketch.value.plugin]).toEqual([asset, []]);
+  });
+  it('keeps the marks with its own step when another edit lands while the file is still being kept', async () => {
+    const k = session();
+    k.addMark('plugin', { kind: 'rect', color: '#ff4d6d', rect: { x: 0, y: 0, w: 50, h: 50 } });
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
+    // A request's edit, the moment the sketch is laid under.
+    k.onTransaction(tx => {
+      if (tx.label === 'Sketch under the plugin') k.commit([{ op: 'setName', name: 'Later' }]);
+    });
+    expect(await k.laySketchUnder(png())).toBe(true);
+    k.undo(); // the other edit: the marks stay rubbed out
+    expect([k.doc.value.name, k.sketch.value.plugin.length]).toEqual(['Untitled', 0]);
+    k.undo();
+    expect([k.doc.value.ui.underlay, k.sketch.value.plugin.length]).toEqual([undefined, 1]);
   });
 });
