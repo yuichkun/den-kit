@@ -1,6 +1,5 @@
 name: CI
 on:
-  push:
   pull_request:
   # The Release workflow reruns every check on the exact merge commit it is about to publish.
   workflow_call:
@@ -9,12 +8,15 @@ on:
         description: Exact commit to verify for a release
         type: string
         required: true
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

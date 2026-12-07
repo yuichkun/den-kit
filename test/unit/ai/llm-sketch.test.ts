@@ -100,6 +100,84 @@ describe('marks belong where they were drawn', () => {
   });
 });
 
+describe('the sketch keeps its own undo history', () => {
+  const box = (x: number) => ({
+    kind: 'rect' as const,
+    color: RED,
+    rect: { x, y: 0, w: 50, h: 50 },
+  });
+  const here = () => session.marksHere('plugin').map(m => m.rect!.x);
+  it('⌘Z takes back a mark drawn or brings back marks rubbed out, in their places; ⇧⌘Z does it again', () => {
+    const revision = session.doc.value.revision;
+    const [a, b] = [session.addMark('plugin', box(0)), session.addMark('plugin', box(1))];
+    session.addMark('plugin', box(2));
+    session.rubOut('plugin', [a.id, b.id]);
+    expect(here()).toEqual([2]);
+    expect(session.undoMark('plugin')).toBe(true);
+    expect(here()).toEqual([0, 1, 2]);
+    expect(session.redoMark('plugin')).toBe(true);
+    expect(here()).toEqual([2]);
+    expect(session.undoMark('plugin') && session.undoMark('plugin')).toBe(true);
+    expect(here()).toEqual([0, 1]);
+    expect(session.redoMark('plugin')).toBe(true);
+    expect(here()).toEqual([0, 1, 2]);
+    // Something new: nothing left to do again.
+    session.undoMark('plugin');
+    session.addMark('plugin', box(3));
+    expect([session.hasMarkStep('plugin', false), session.redoMark('plugin')]).toEqual([
+      false,
+      false,
+    ]);
+    expect(here()).toEqual([0, 1, 3]);
+    // Rubbing out without the person (a request done, Lay under) is not a step.
+    session.clearSketch('plugin');
+    expect(session.undoMark('plugin')).toBe(false);
+    expect(session.doc.value.revision).toBe(revision);
+  });
+  it('a mark sent with a request is passed over; each place has its own steps', () => {
+    const a = session.addMark('plugin', box(0));
+    session.addMark('plugin', box(1));
+    session.undoMark('plugin');
+    session.markSent([a.id], 'rq1');
+    expect(session.hasMarkStep('plugin')).toBe(false);
+    expect(session.undoMark('plugin')).toBe(false);
+    expect(session.redoMark('plugin')).toBe(true);
+    expect(here()).toEqual([0, 1]);
+    // A request that did nothing with the mark gives it back: ⌘Z can take it back again.
+    session.releaseSent('rq1', true);
+    expect(session.undoMark('plugin') && session.undoMark('plugin')).toBe(true);
+    expect(here()).toEqual([]);
+    session.addMark('patch', box(5));
+    session.partPath.value = ['use1'];
+    expect(session.undoMark('patch')).toBe(false);
+    session.partPath.value = [];
+    expect(session.undoMark('patch')).toBe(true);
+    expect(session.marksHere('patch')).toEqual([]);
+  });
+  it('never rubs out again a mark sent with a request; a mark brought back keeps its number unless another took it', () => {
+    const a = session.addMark('plugin', box(0));
+    session.rubOut('plugin', [a.id]);
+    session.undoMark('plugin');
+    session.markSent([a.id], 'rq1');
+    expect([session.hasMarkStep('plugin', false), session.redoMark('plugin')]).toEqual([
+      false,
+      false,
+    ]);
+    expect(here()).toEqual([0]);
+    session.releaseSent('rq1');
+    // ① rubbed out, another mark drawn (it is ① now) and sent: ⌘Z brings the first back as ②.
+    const b = session.addMark('plugin', box(1));
+    session.rubOut('plugin', [b.id]);
+    const c = session.addMark('plugin', box(2));
+    session.markSent([c.id], 'rq2');
+    expect(session.undoMark('plugin')).toBe(true);
+    expect(session.marksHere('plugin').map(m => [m.rect!.x, m.n])).toEqual([
+      [1, 2],
+      [2, 1],
+    ]);
+  });
+});
+
 describe('sending reads the marks', () => {
   it('a box around a control on the plugin points at it, like selecting it; a note does not', async () => {
     expect(

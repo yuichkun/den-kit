@@ -154,12 +154,14 @@ export class ChangeLog {
 
   /**
    * Edits by someone other than `author` after `revision` that still stand
-   * (not undone): what undoing `author`'s earlier change must leave as it is.
+   * (not undone), apart from those of the transactions `own`: what undoing
+   * `author`'s earlier change must leave as it is.
    */
   standing(
     ops: readonly ResolvedOp[],
     revision: number,
     author: string,
+    own: readonly string[] = [],
   ): Array<{ key: ChangeKey; change: Change }> {
     const found = new Map<ChangeKey, Change>();
     for (const op of ops)
@@ -170,7 +172,8 @@ export class ChangeLog {
               e.kind !== 'undo' &&
               !e.undone &&
               e.change.revision > revision &&
-              e.change.author !== author
+              e.change.author !== author &&
+              !own.includes(e.change.tx)
             )
               found.set(k, e.change);
     return [...found].map(([key, change]) => ({ key, change }));
