@@ -214,7 +214,7 @@ const banner = computed(() => {
   if (session.healthMessage.value) lines.push(session.healthMessage.value);
   if (session.soundStopped.value)
     lines.push(
-      'Sound is stopped (⌘.). Play a note, or change the patch or the Input, and it plays again.',
+      `Sound is stopped (${keyName('mod+.')}). Play a note, or change the patch or the Input, and it plays again.`,
     );
   for (const i of session.issues.value)
     if (!i.node && i.severity === 'error') lines.push(i.message);

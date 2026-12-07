@@ -45,7 +45,10 @@ describe('⌘. stops all sound', () => {
     assert.ok((await peakOnceSounding(page)) > 0.01, 'the echo plays the chords');
     await page.keyboard.press('Control+Period');
     assert.ok((await peakAfterStop(page, 3000)) < 0.001, 'quiet, and it stays quiet');
+    // The banner names the key as the host does: Ctrl+. on Windows and Linux, ⌘. on a Mac.
+    const stopKey = await kit(page, k => k.keys.name('mod+.'));
     assert.match(await banner(page).innerText(), /Sound is stopped/);
+    assert.ok((await banner(page).innerText()).includes(`Sound is stopped (${stopKey}).`));
     assert.equal(await kit(page, k => k.input.value), 'chords', 'the Input is as it was');
     await page.keyboard.press('KeyA');
     assert.ok((await peakOnceSounding(page)) > 0.01, 'the chords again');
