@@ -269,7 +269,11 @@ async function start() {
     status: s => {
       error.value = s.error ? `${s.error}${s.line ? ` (line ${s.line})` : ''}` : null;
       emit('status', s.error, s.line);
-      if (s.error) endGesture();
+      if (!s.error) return;
+      endGesture();
+      // A stopped canvas takes no more mouse: the controls under it play, with the usual cursor.
+      interactive.value = false;
+      cursor.value = 'default';
     },
     loaded: on => {
       interactive.value = on;
