@@ -44,8 +44,17 @@ const engine = new AudioEngine({
 });
 const partsAt = ref<string | null>(null);
 const partsMessage = ref('');
+const partsWanted = ref(false);
+/** Why the code parts did not load from the address the page was given. */
+const partsWrong = ref('');
 /** What the page says about the code parts' address, for the whole page: a part's own box may be too small to read it. */
-const partsNotice = ref('');
+const partsNotice = computed(
+  () =>
+    partsWrong.value ||
+    (partsWanted.value && !partsAt.value
+      ? `To show the code parts, serve the build's ${PARTS_FOLDER} folder from another origin and open this page with ?parts= and its address.`
+      : ''),
+);
 /** How long a part's page may take to say hello before its address counts as wrong. */
 const PART_LOAD_MS = 10000;
 const partTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -65,7 +74,7 @@ function partReport(element: string, patch: Partial<CodePartReport>) {
     setTimeout(() => {
       // Some part's page loaded from this address: it is right, whatever holds this one back.
       if (partsHeard || partsAt.value !== from || !from) return;
-      partsNotice.value = `The code parts did not load from ${from}. Check that the build's ${PARTS_FOLDER} folder is served there, then reload this page.`;
+      partsWrong.value = `The code parts did not load from ${from}. Check that the build's ${PARTS_FOLDER} folder is served there, then reload this page.`;
       partsMessage.value = `did not load from ${from}. Check that the build's ${PARTS_FOLDER} folder is served there.`;
       partsAt.value = null;
     }, PART_LOAD_MS),
@@ -130,14 +139,12 @@ onMounted(async () => {
     await registerFonts(read.doc);
     doc.value = read.doc;
     generated.value = generate(read.doc, catalog);
+    partsWanted.value = manifest.parts;
     partsAt.value = partsAddress(new URLSearchParams(location.search).get('parts'));
-    if (!partsAt.value) {
+    if (!partsAt.value)
       partsMessage.value = manifest.parts
         ? `serve the build's ${PARTS_FOLDER} folder from another origin and open this page with ?parts= and its address.`
         : 'this build has no code parts.';
-      if (manifest.parts)
-        partsNotice.value = `To show the code parts, serve the build's ${PARTS_FOLDER} folder from another origin and open this page with ?parts= and its address.`;
-    }
     state.value = 'ready';
   } catch (error) {
     state.value = 'failed';
