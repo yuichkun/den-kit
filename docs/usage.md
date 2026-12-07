@@ -72,11 +72,15 @@ These shortcuts apply outside text inputs. The table uses macOS key names.
 
 ## Sounds from files
 
-Add an audio file as an asset, then add a **Sampler** module and choose the file under
-**Files** in the inspector. The Sampler plays the file each time its gate opens (in a
+Drop audio files (WAV, MP3, OGG, FLAC or M4A) on the patch: each becomes an asset of the
+work and a **Sampler** module that plays it, named after the file, where you dropped it.
+`⌘Z` takes back the whole drop. A Sampler from the palette plays the asset you choose
+under **Files** in the inspector. The Sampler plays the file each time its gate opens (in a
 voice, on each note), or loops it while the gate is open. A file that arrives while the
-gate is open, as when the work opens or you choose another file, plays from its start. **L** and **R** carry the file's
-two channels, and **Mono** their mean. Choosing another file does not recompile. A codebox reads assets with `import { audio, bytes } from '@den-kit/assets'`,
+gate is open, as when the work opens or you choose another file, plays from its start.
+**L** and **R** carry the file's two channels, and **Mono** their mean. Choosing another
+file does not recompile. A codebox reads assets with
+`import { audio, bytes } from '@den-kit/assets'`,
 naming each file by its path written out, such as `audio('assets/kick.wav')`.
 
 ## Saving and backups

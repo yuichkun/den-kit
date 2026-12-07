@@ -671,6 +671,13 @@ const widgetRange = [
     options: ['', 'Hz', 's', 'dB', 'oct', 'st', 'mix', 'gain', 'ratio', 'note'],
     default: '',
   },
+  {
+    id: 'initial',
+    kind: 'number',
+    min: -BIG,
+    max: BIG,
+    doc: 'The value a double-click returns the control to, kept within min … max. Unset: min.',
+  },
 ] as const;
 
 export const kitWidgets: NodeDef[] = [
