@@ -2,12 +2,13 @@
 // plugin view (a widget is a module there too; decorations are the plugin's
 // own). Cables between copied modules come along, so do groups copied whole; a
 // lamp or readout copied with the control it points at points at the copy; pasted
-// things shift a little
-// so they do not hide the originals.
+// things shift a little so they do not hide the originals, and in the patch further
+// on while a pasted module would land on another (placement.ts).
 import type { Intent } from '../work/ops.ts';
 import { nextNodeId, type PatchDocument, type PatchNode } from '../work/schema.ts';
 import type { UiElement } from '../work/ui.ts';
 import type { KitSession } from './session.ts';
+import { clearOffset, PASTE_STEP } from './placement.ts';
 
 let clipboard: {
   nodes: PatchNode[];
@@ -49,8 +50,15 @@ export function paste(session: KitSession): boolean {
     rename.set(old, id);
     return id;
   };
-  for (const n of clipboard.nodes) {
-    if (session.catalog.find(n.type)?.singleton) continue;
+  const nodes = clipboard.nodes.filter(n => !session.catalog.find(n.type)?.singleton);
+  const shift = clearOffset(
+    doc,
+    inside,
+    nodes.map(n => n.pos),
+    PASTE_STEP,
+    1,
+  );
+  for (const n of nodes) {
     const id = fresh(n.id);
     const { iface: _, ...rest } = n;
     intents.push({
@@ -59,7 +67,7 @@ export function paste(session: KitSession): boolean {
         ...rest,
         id,
         inside,
-        pos: { x: n.pos.x + 40, y: n.pos.y + 40 },
+        pos: { x: n.pos.x + shift.x, y: n.pos.y + shift.y },
         panel: n.panel ? { ...n.panel, x: n.panel.x + 20, y: n.panel.y + 20 } : undefined,
       },
     });

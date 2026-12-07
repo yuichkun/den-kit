@@ -131,7 +131,11 @@ function commitValue(port: PortDef, value: number | boolean, gesture?: string) {
     : { node: props.id, port: port.id };
   const r = session.commit(
     [{ op: 'setValue', node: target.node, port: target.port, value, clamp: true }],
-    { gesture, label: `Set ${target.node}.${target.port}` },
+    // The knob's gesture (a wheel names only a time) joins only this value's changes.
+    {
+      gesture: gesture && `${gesture}-${target.node}.${target.port}`,
+      label: `Set ${target.node}.${target.port}`,
+    },
   );
   if (!r.ok) session.toast('warn', r.error.message);
 }
