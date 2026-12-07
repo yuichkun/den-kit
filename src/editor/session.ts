@@ -3,7 +3,13 @@
 // through commit() with an author, so humans and AI edit the same way.
 import { shallowRef, ref, computed, markRaw, triggerRef, watch } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
-import { currentAssets, currentValues, generate, type Generated } from '../sound/codegen.ts';
+import {
+  currentAssets,
+  currentValues,
+  generate,
+  steppedParams,
+  type Generated,
+} from '../sound/codegen.ts';
 import type { AssetLoad } from '../sound/assets.ts';
 import {
   History,
@@ -1105,9 +1111,10 @@ export class KitSession {
         this.solo.value ? { solo: this.solo.value } : {},
       );
       let changed = false;
+      const stepped = steppedParams(g);
       for (const [name, value] of Object.entries(next))
         if (g.values[name] !== value) {
-          this.engine.setParam(name, value);
+          this.engine.setParam(name, value, stepped.includes(name));
           changed = true;
         }
       if (changed) this.generated.value = { ...g, values: next };
@@ -1121,8 +1128,10 @@ export class KitSession {
     const same = generated.hash && generated.hash === this.generated.value.hash;
     this.generated.value = generated;
     if (same) {
+      // The same code can mark other params stepped (a knob's unit set to note).
+      const stepped = steppedParams(generated);
       for (const [name, value] of Object.entries(generated.values))
-        this.engine.setParam(name, value);
+        this.engine.setParam(name, value, stepped.includes(name));
       // A sampler pointed at another sound, or an asset replaced: new samples, no recompile.
       this.engine.setAssets(this.assetLoads());
       return;
@@ -1268,6 +1277,7 @@ export class KitSession {
     try {
       await this.engine.load(artifact, {
         values: { ...g.values },
+        stepped: steppedParams(g),
         voices: !!g.voices,
         audioIn: g.audioIn,
         probes: g.probes.length,

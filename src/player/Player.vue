@@ -11,7 +11,13 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from '
 import { catalog } from '../sound/blocks/index.ts';
 import { AudioEngine } from '../sound/audio-engine.ts';
 import { listenToMidi } from '../sound/midi-input.ts';
-import { currentAssets, currentValues, generate, type Generated } from '../sound/codegen.ts';
+import {
+  currentAssets,
+  currentValues,
+  generate,
+  steppedParams,
+  type Generated,
+} from '../sound/codegen.ts';
 import type { Artifact } from '../sound/compile/protocol.ts';
 import type { AssetLoad } from '../sound/assets.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
@@ -173,6 +179,7 @@ async function start() {
   try {
     await engine.load(artifact, {
       values: { ...g.values },
+      stepped: steppedParams(g),
       voices: !!g.voices,
       audioIn: g.audioIn,
       probes: g.probes.length,
@@ -210,8 +217,9 @@ function change(widget: string, values: Record<string, number | boolean>) {
   doc.value = applyIntents(doc.value, intents, catalog).doc;
   const g = generated.value;
   const next = currentValues(doc.value, catalog, g);
+  const stepped = steppedParams(g);
   for (const [name, value] of Object.entries(next))
-    if (g.values[name] !== value) engine.setParam(name, value);
+    if (g.values[name] !== value) engine.setParam(name, value, stepped.includes(name));
   generated.value = { ...g, values: next };
 }
 

@@ -1,7 +1,8 @@
 // Live audio: one 48 kHz AudioContext, compiled artifacts swapped in with a short
 // crossfade, held notes re-sent and the audio input kept open across swaps, knob
-// values applied as AudioParams, assets decoded and sent to the processor that
-// reads them, and a safety stage (clipper + health mute) in front of the speakers.
+// values applied as AudioParams that glide to a new value (PARAM_GLIDE_SECONDS) unless
+// stepped, assets decoded and sent to the processor that reads them, and a safety
+// stage (clipper + health mute) in front of the speakers.
 // Where a host runs the audio (EngineHost), the output leaves as the patch puts it
 // out, with the health mute alone, and nothing that needs the host's audio to run
 // has a time limit.
@@ -22,8 +23,16 @@ export type EngineState = 'off' | 'starting' | 'running' | 'suspended' | 'error'
  */
 export type TestSignal = 'off' | 'chords' | 'drums' | 'noise' | 'guitar' | 'input';
 
+/**
+ * How long an AudioParam takes to move (95% of the way) to a new value. den-kit's own modules (Gain, Mul, Mix) use a value as it is,
+ * so a value set at once would jump the sound in one sample and click.
+ */
+export const PARAM_GLIDE_SECONDS = 0.015;
+
 export interface LoadInfo {
   values: Record<string, number>;
+  /** AudioParams the load sets at once, where a value in between means nothing: gates, and pitch in steps. */
+  stepped?: readonly string[];
   voices: boolean;
   audioIn: boolean;
   probes: number;
@@ -428,7 +437,8 @@ export class AudioEngine {
     this.incomingSent = null;
     this.loadingValues = null;
     // The node was made with the values the load began with; knobs may have moved since.
-    for (const [name, value] of Object.entries(info.values)) this.applyParam(live, name, value);
+    for (const [name, value] of Object.entries(info.values))
+      this.applyParam(live, name, value, !!info.stepped?.includes(name));
     // Send held notes once the new node has started, including keys pressed while it was loading.
     if (info.voices)
       for (const [note, presses] of this.held)
@@ -531,17 +541,27 @@ export class AudioEngine {
     if (this.current?.ctx !== old) await old?.close().catch(() => {});
   }
 
-  setParam(name: string, value: number) {
+  /** A new value for an AudioParam: `stepped` (see LoadInfo) sets it at once, anything else glides to it. */
+  setParam(name: string, value: number, stepped = false) {
     this.retryAfterChange();
-    for (const live of [this.current, ...this.fading]) if (live) this.applyParam(live, name, value);
+    for (const live of [this.current, ...this.fading])
+      if (live) this.applyParam(live, name, value, stepped);
     if (this.current) this.current.info.values[name] = value;
     if (this.loadingValues) this.loadingValues[name] = value;
   }
-  private applyParam(live: Live, name: string, value: number) {
+  private applyParam(live: Live, name: string, value: number, stepped: boolean) {
     const param = live.node.params[name];
     if (!param) return;
     const v = Math.fround(Math.max(param.minValue, Math.min(param.maxValue, value)));
-    param.setValueAtTime(v, live.ctx.currentTime);
+    const now = live.ctx.currentTime;
+    if (stepped) {
+      param.cancelScheduledValues(now);
+      param.setValueAtTime(v, now);
+      return;
+    }
+    // setTargetAtTime starts from wherever the param is, even partway through an earlier glide (a drag sends a value
+    // every frame). Anchoring a ramp at `param.value` instead jumps for a sample: `value` lags the audio thread.
+    param.setTargetAtTime(v, now, PARAM_GLIDE_SECONDS / 3);
   }
 
   /** What the asset slots should hold now: anything that changed is decoded and sent, without recompiling. */
