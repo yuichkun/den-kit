@@ -119,7 +119,9 @@ export function readZip(bytes: Uint8Array, limits: ZipLimits): ZipEntry[] {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const end = bytes.length - 22;
   if (view.getUint32(end, true) !== END)
-    throw new ZipError('This is not a den-kit work file (no archive directory at its end).');
+    throw new ZipError(
+      'This is not a den-kit work file, or it is incomplete (no archive directory at its end).',
+    );
   const count = view.getUint16(end + 10, true);
   const centralSize = view.getUint32(end + 12, true);
   const centralAt = view.getUint32(end + 16, true);

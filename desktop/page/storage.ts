@@ -90,8 +90,15 @@ export function browserStorage(
 /** Change the contents in one transaction: settles once it completes (a full disk aborts it). */
 function change(d: IDBDatabase, request: (s: IDBObjectStore) => void): Promise<void> {
   return new Promise<void>((resolve, reject) => {
+    // The browser's errors may have no message (a full storage's QuotaExceededError): each says what happened.
     const failed = (error: unknown) =>
-      reject(error instanceof Error ? error : new Error('The file could not be kept.'));
+      reject(
+        (error as { name?: unknown } | null)?.name === 'QuotaExceededError'
+          ? new Error('There is no space left to keep this file; free some space and try again.')
+          : error instanceof Error && error.message
+            ? error
+            : new Error('This file could not be kept.'),
+      );
     try {
       const tx = d.transaction(STORE, 'readwrite');
       request(tx.objectStore(STORE));

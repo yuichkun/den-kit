@@ -129,6 +129,67 @@ describe('attachments and the conversation', () => {
     await page.close();
   });
 
+  it('a request sent after scrolling up to read earlier lines shows in the panel', async () => {
+    const { page, errors } = await openKit(h, { viewport: { width: 1280, height: 720 } });
+    await waitCompiled(page);
+    await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
+      timeout: 30000,
+    });
+    const ask = async (text: string) => {
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type(text);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(
+        t => {
+          const o = (window as any).__kit.requests.history.value.at(-1);
+          return o?.text === t && !o.live;
+        },
+        text,
+        { timeout: 30000 },
+      );
+    };
+    for (let i = 1; i <= 8; i++) await ask(`what does module ${i} do?`);
+    const history = page.locator('[data-testid=ai-history]');
+    assert.ok(await history.evaluate(el => el.scrollHeight > el.clientHeight));
+    await history.evaluate(el => {
+      el.scrollTop = 0;
+      el.dispatchEvent(new Event('scroll'));
+    });
+    await ask('and the last one?');
+    await page.waitForFunction(() => {
+      const line = document.querySelector('[data-testid=ai-result]')!.getBoundingClientRect();
+      const list = document.querySelector('[data-testid=ai-history]')!.getBoundingClientRect();
+      return line.top < list.bottom && line.bottom > list.top;
+    });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a request of several lines shows them as it went to the AI', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
+      timeout: 30000,
+    });
+    await page.fill('[data-testid=ai-input]', 'line A\nline B\n\nline C');
+    await page.press('[data-testid=ai-input]', 'Enter');
+    await page.waitForFunction(
+      () => (window as any).__kit.requests.history.value.at(-1)?.live === false,
+      null,
+      { timeout: 30000 },
+    );
+    const start = h.codex!.sent('turn/start').at(-1) as {
+      params: { input: Array<{ type: string; text?: string }> };
+    };
+    assert.equal(start.params.input.at(-1)!.text, 'line A\nline B\n\nline C');
+    assert.equal(
+      await page.locator('[data-testid=ai-result] .ask').innerText(),
+      'line A\nline B\n\nline C',
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it("the work's conversation goes on after a reload and shows what was said; another work has its own", async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);

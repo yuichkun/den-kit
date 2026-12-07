@@ -6,6 +6,7 @@
 // work").
 import { computed, ref } from 'vue';
 import { useSession } from './context.ts';
+import { composing } from './keys.ts';
 import { DEVICES } from './code-parts.ts';
 import { networkOrigin } from '../work/ui.ts';
 import type { Device } from '../host/index.ts';
@@ -97,7 +98,7 @@ function add() {
           spellcheck="false"
           data-testid="network-origin"
           @keydown.stop
-          @keydown.enter="add"
+          @keydown.enter="!composing($event) && add()"
         /><button class="small" data-testid="network-allow" @click="add">Allow</button>
         <span v-if="problem" class="small problem">{{ problem }}</span>
       </div>

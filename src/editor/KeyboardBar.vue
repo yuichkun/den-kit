@@ -3,29 +3,22 @@
 // keys printed on it (A W S E D F T G Y H U J K, Z/X shift the octave), or play a
 // MIDI keyboard (connected automatically). ⌘. stops everything.
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { computerKeys, type ComputerKeys } from '../screen/computer-keys.ts';
+import { COMPUTER_KEYS_START, computerKeys, type ComputerKeys } from '../screen/computer-keys.ts';
 import { useSession } from './context.ts';
 
 const session = useSession();
 /** The note the A key plays. */
-const pc = ref(48);
+const pc = ref(COMPUTER_KEYS_START);
 let keys: ComputerKeys | null = null;
-function panic(e: KeyboardEvent) {
-  if ((e.metaKey || e.ctrlKey) && e.key === '.') {
-    e.preventDefault();
-    session.panic();
-  }
-}
 onMounted(() => {
-  window.addEventListener('keydown', panic);
   keys = computerKeys({
     octaveStart: pc.value,
     onNote: (note, velocity) => (velocity ? session.noteOn(note, velocity) : session.noteOff(note)),
     onOctave: start => (pc.value = start),
+    onStopAll: () => session.panic(),
   });
 });
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', panic);
   keys?.stop();
 });
 function onNote(e: Event) {

@@ -104,7 +104,9 @@ export function partIdFor(
     .map((w, i) => (i ? w[0]!.toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase()))
     .join('');
   const base = camel.replace(/^[^a-z]+/, '').slice(0, 24) || 'part';
-  if (!Object.hasOwn(doc.parts, base) && !taken.has(base)) return base;
+  // Every object already has a "constructor" or a "toString": a part never takes those ids.
+  if (!(base in Object.prototype) && !Object.hasOwn(doc.parts, base) && !taken.has(base))
+    return base;
   for (let n = 2; ; n++) {
     const id = `${base}${n}`;
     if (!Object.hasOwn(doc.parts, id) && !taken.has(id)) return id;
@@ -226,7 +228,7 @@ export interface Flattened {
 }
 
 export interface FlattenOptions {
-  /** Hear only this part: the chain of uses from the main patch down; its first outputs go to Out instead of what normally does. */
+  /** Hear only this part: the chain of uses from the main patch down; its first outputs that carry sound go to Out instead of what normally does. */
   solo?: readonly NodeId[];
 }
 
@@ -513,8 +515,17 @@ export function flatten(
       });
     return refs[k % w]!;
   };
-  /** The expanded outputs that carry what (ctx, ref) puts out: one per copy of its source (a thick cable has several), none when nothing does. */
-  const sourceOf = (ctx: Ctx, ref: PortRef, seen: ReadonlySet<string> = new Set()): PortRef[] => {
+  /**
+   * The expanded outputs that carry what (ctx, ref) puts out: one per copy of its source (a thick
+   * cable has several), none when nothing does. `all`: the input the cable ends at takes gates from
+   * copies when all of them are on, also where a part's input or output combines them on the way.
+   */
+  const sourceOf = (
+    ctx: Ctx,
+    ref: PortRef,
+    seen: ReadonlySet<string> = new Set(),
+    all = false,
+  ): PortRef[] => {
     const key = `${ctx.prefix}${ref.node}.${ref.port}`;
     if (seen.has(key)) {
       report({
@@ -536,10 +547,10 @@ export function flatten(
       const e = p && ctx.parent.into.get(`${ctx.instance.id}.${p.id}`);
       if (!e) return [];
       const parent = ctx.parent,
-        refs = sourceOf(parent, e.from, next);
+        refs = sourceOf(parent, e.from, next, all);
       return refs.length
         ? [
-            pick(refs, ctx.k, ctx.n, () => mixdown(parent, e.from, refs, e.id), {
+            pick(refs, ctx.k, ctx.n, () => mixdown(parent, e.from, refs, e.id, all), {
               ctx: parent,
               node: ctx.instance.id,
               port: p!.id,
@@ -554,10 +565,10 @@ export function flatten(
         const child = childOf(ctx, n, k);
         const o = child?.part!.outputs.find(q => q.id === ref.port);
         const e = o && child!.into.get(`${o.node}.in`);
-        const inner = e ? sourceOf(child!, e.from, next) : [];
+        const inner = e ? sourceOf(child!, e.from, next, all) : [];
         if (!inner.length) return [];
         // A thick cable into a part's output is summed there: a part's outputs are thin (the use's copies make them thick).
-        refs.push(inner.length === 1 ? inner[0]! : mixdown(child!, e!.from, inner, e!.id));
+        refs.push(inner.length === 1 ? inner[0]! : mixdown(child!, e!.from, inner, e!.id, all));
       }
       return refs;
     }
@@ -717,7 +728,8 @@ export function flatten(
       }
       return;
     }
-    const refs = sourceOf(ctx, e.from);
+    const all = catalog.input(target, e.to.port)?.merge === 'all';
+    const refs = sourceOf(ctx, e.from, new Set(), all);
     if (!refs.length) return;
     if (target.type === 'kit.splay' && e.to.port === 'in' && refs.length > 1) {
       // Splay takes every copy of a thick cable.
@@ -728,7 +740,6 @@ export function flatten(
       );
       return;
     }
-    const all = catalog.input(target, e.to.port)?.merge === 'all';
     for (let k = 0; k < m; k++)
       addEdge(
         tag(k),
@@ -790,7 +801,7 @@ export function flatten(
   return { doc: flat, origin, edges: edgeOrigin, shared, issues, expanded: true };
 }
 
-/** Hear one part alone: its first output (and second, as the right channel) go to Out instead of what normally does; copies are summed. */
+/** Hear one part alone: its first output that carries sound (and the second, as the right channel) go to Out instead of what normally does, never a gate such as an envelope's done; copies are summed. */
 function solo(
   flat: PatchDocument,
   catalog: Catalog,
@@ -832,6 +843,7 @@ function solo(
     use = path.at(-1)!;
   const out = Object.values(flat.nodes).find(n => n.type === 'kit.out');
   const sources = part.outputs
+    .filter(o => env.doc.nodes[o.node]?.config.type !== 'gate')
     .slice(0, 2)
     .map(o => parents.flatMap(p => env.sourceOf(p, { node: use, port: o.id })));
   if (!out || !sources[0]?.length) {
@@ -840,7 +852,7 @@ function solo(
       code: 'solo-silent',
       node: path[0],
       message: out
-        ? `${part.name} has no output connected inside, so there is nothing to hear alone.`
+        ? `${part.name} has no sound output connected inside, so there is nothing to hear alone.`
         : 'Hearing a part alone needs an Out node.',
     });
     return;
@@ -899,7 +911,7 @@ function solo(
 // ---- mapping back ------------------------------------------------------------------------
 
 /** "use_inner_node" → "node (in use › inner)"; a copy "osc1_3" → "osc1". */
-export function readableIds(message: string, flat: Flattened): string {
+export function readableIds(message: string, flat: Pick<Flattened, 'expanded' | 'origin'>): string {
   if (!flat.expanded) return message;
   const name = (path: NodeId[], port?: string) =>
     `${path.at(-1)}${port ? `.${port}` : ''}${path.length > 1 ? ` (in ${path.slice(0, -1).join(' › ')})` : ''}`;
@@ -913,7 +925,10 @@ export function readableIds(message: string, flat: Flattened): string {
 }
 
 /** A problem found on the expanded patch, in terms of the patch as it is drawn (`node` is what the main patch shows; `path` goes inside). */
-export function mapIssue(issue: Issue, flat: Flattened): Issue {
+export function mapIssue(
+  issue: Issue,
+  flat: Pick<Flattened, 'expanded' | 'origin'> & Partial<Pick<Flattened, 'edges'>>,
+): Issue {
   if (!flat.expanded) return issue;
   const mapped: Issue = { ...issue, message: readableIds(issue.message, flat) };
   const path = issue.node ? flat.origin[issue.node] : undefined;
@@ -922,7 +937,7 @@ export function mapIssue(issue: Issue, flat: Flattened): Issue {
     if (path.length > 1) mapped.path = path;
     else delete mapped.path;
   }
-  if (issue.edge) mapped.edge = flat.edges[issue.edge] ?? issue.edge;
+  if (issue.edge) mapped.edge = flat.edges?.[issue.edge] ?? issue.edge;
   return mapped;
 }
 
@@ -958,6 +973,21 @@ export function expandedId(
   const seg = (id: NodeId) =>
     (catalog ? copiesOf(catalog, doc.nodes[id]) : (doc.nodes[id]?.count ?? 1)) > 1 ? `${id}_0` : id;
   return [...path.map(seg), seg(node)].join('_');
+}
+
+/** Whether `node` runs per voice, seen from the part entered through `path`: inside parts, as its expanded first copy does. */
+export function scopeHere(
+  doc: PatchDocument,
+  catalog: Catalog,
+  path: readonly NodeId[],
+  node: NodeId,
+  checked: { analysis: Analysis; flatAnalysis: Analysis },
+): Scope {
+  return (
+    (path.length
+      ? checked.flatAnalysis.scope.get(expandedId(doc, path, node, catalog))
+      : checked.analysis.scope.get(node)) ?? 'global'
+  );
 }
 
 // ---- what one place in the patch looks like ------------------------------

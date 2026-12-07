@@ -6,7 +6,7 @@
 // bring back, are read from the storage again when they are wanted. Without
 // storage (tests) the bytes stay in memory for the session. At a start,
 // `sweepContents` removes from the storage the contents no record names.
-import { checkFile, sha256, shippedPath, typeOfPath } from './files.ts';
+import { checkFile, plainFileName, sha256, shippedPath, typeOfPath } from './files.ts';
 import { MAX_ASSET_BYTES, type AssetMeta } from './ui.ts';
 
 /** Where contents are kept: the host's storage. */
@@ -47,18 +47,20 @@ async function imageSize(blob: Blob, mime: string): Promise<{ width?: number; he
   }
 }
 
+/** Whether the browser reads the bytes as sound; true where there is no decoder to ask (Node). */
+async function soundReads(bytes: Uint8Array): Promise<boolean> {
+  if (typeof OfflineAudioContext === 'undefined') return true;
+  try {
+    await new OfflineAudioContext(1, 1, 48000).decodeAudioData(bytes.slice().buffer as ArrayBuffer);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** A file name the work can keep: plain characters, its extension kept ("file" when no other character is plain). */
 export function assetName(name: string): string {
-  const trimmed = name.trim();
-  const dot = trimmed.lastIndexOf('.');
-  // The extension says what the file is (typeOfPath), so it is kept apart from the rest of the name.
-  const ext = dot > 0 && /^\.[A-Za-z0-9]{1,10}$/.test(trimmed.slice(dot)) ? trimmed.slice(dot) : '';
-  const stem = (ext ? trimmed.slice(0, dot) : trimmed)
-    .replace(/[^A-Za-z0-9_.@+ -]/g, '-')
-    .slice(-(80 - ext.length))
-    // Where a name may start and end (checkPath).
-    .replace(/^[^A-Za-z0-9_@]+/, '')
-    .replace(/[\s.+-]+$/, '');
+  const { stem, ext } = plainFileName(name);
   return `${stem || 'file'}${ext}`;
 }
 
@@ -119,8 +121,9 @@ export class AssetStore {
   }
 
   /**
-   * Keep a file's contents and describe it as an asset at a free path under
-   * `assets/` (refused: too large, or not what its name says).
+   * Keep a file's contents and describe it as an asset at a path under `assets/` that is free when
+   * the file arrives; `place` gives it one that is free when it goes into the work (refused: too
+   * large, or not what its name says).
    */
   async add(file: Blob & { name?: string }, taken: (path: string) => boolean): Promise<AssetMeta> {
     if (file.size > MAX_ASSET_BYTES)
@@ -132,8 +135,20 @@ export class AssetStore {
   }
 
   /**
+   * `meta` at a path that is free now, numbered from `name` as `add` numbers it: another file may
+   * have taken the path `add` gave it while its contents were read and kept. The contents are kept
+   * by hash, so only the path moves; the extension, and with it the type, stays.
+   */
+  place(meta: AssetMeta, name: string, taken: (path: string) => boolean): AssetMeta {
+    if (!taken(meta.id)) return meta;
+    const id = freeAssetPath(name, taken);
+    return { ...meta, id, name: id.split('/').at(-1)! };
+  }
+
+  /**
    * Check contents for an asset at `path` as a file added by hand is checked, keep them, and describe the asset they
-   * make (refused: too large, or not what the path's name says). `name` is what a refusal calls the file.
+   * make (refused: too large, not what the path's name says, or a picture or sound the browser cannot read). `name`
+   * is what a refusal calls the file.
    */
   async keep(path: string, bytes: Uint8Array, name = path.split('/').at(-1)!): Promise<AssetMeta> {
     const checked = await checkFile(path, bytes, sha256, { content: true });
@@ -144,6 +159,9 @@ export class AssetStore {
     // A picture the browser cannot decode would only ever show as a gap: say so instead of keeping it.
     if (as === 'image' && type !== 'image/svg+xml' && !size.width)
       throw new AssetError(`"${name}" could not be read as a picture (the file may be damaged).`);
+    // A sound the browser cannot decode would only ever play as silence: the same.
+    if (as === 'audio' && !(await soundReads(bytes)))
+      throw new AssetError(`"${name}" could not be read as sound (the file may be damaged).`);
     const hash = await this.put(bytes);
     return {
       id: path,
