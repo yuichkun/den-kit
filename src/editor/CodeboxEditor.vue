@@ -176,7 +176,7 @@ function apply(over = false) {
   if (dropped.length)
     session.toast(
       'warn',
-      `Disconnected ${dropped.length === 1 ? 'a cable' : `${dropped.length} cables`} from ports that are gone: ${dropped.map(cable).join(', ')}. ⌘Z brings ${dropped.length === 1 ? 'it' : 'them'} back.`,
+      `Disconnected ${dropped.length === 1 ? 'a cable' : `${dropped.length} cables`} from ports that are gone: ${dropped.map(cable).join(', ')}. ${keyName('mod+Z')} brings ${dropped.length === 1 ? 'it' : 'them'} back.`,
     );
   // Apply turns itself off: the code keeps the keys.
   source.value?.focus();

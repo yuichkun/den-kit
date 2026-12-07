@@ -1132,13 +1132,17 @@ describe('patch editor', () => {
     await page.click('[data-testid=codebox-editor] button.primary');
     assert.equal((await waitCompiled(page)).status, 'ok');
     assert.deepEqual(await into(), ['kit.gain->in']);
-    await page.waitForFunction(() =>
-      (window as any).__kit.toasts.value.some((t: { text: string }) =>
-        /Disconnected a cable from ports that are gone: knob\d+\.out → box1\.amt\. ⌘Z brings it back\./.test(
-          t.text,
-        ),
-      ),
-    );
+    // It names the undo key as the host does: Ctrl+Z on Windows and Linux, ⌘Z on a Mac.
+    await page.waitForFunction(() => {
+      const kit = (window as any).__kit;
+      const undo = kit.keys.name('mod+Z');
+      return kit.toasts.value.some(
+        (t: { text: string }) =>
+          /^Disconnected a cable from ports that are gone: knob\d+\.out → box1\.amt\. /.test(
+            t.text,
+          ) && t.text.endsWith(`. ${undo} brings it back.`),
+      );
+    });
     assert.deepEqual(errors, []);
     await page.close();
   });
