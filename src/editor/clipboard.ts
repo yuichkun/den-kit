@@ -4,16 +4,18 @@
 // lamps or readouts pointing at a copied control; pasted things shift a little
 // so they do not hide the originals.
 import type { Intent } from '../work/ops.ts';
+import { checkPlacement } from '../work/part-ops.ts';
 import { nextNodeId, type PatchDocument, type PatchNode } from '../work/schema.ts';
 import type { UiElement } from '../work/ui.ts';
 import type { KitSession } from './session.ts';
 
-let clipboard: {
+interface Copied {
   nodes: PatchNode[];
   edges: PatchDocument['edges'][string][];
   elements: UiElement[];
   groups: string[][];
-} | null = null;
+}
+let copied: Copied | null = null;
 
 export function copySelection(session: KitSession): boolean {
   const doc = session.doc.value,
@@ -21,7 +23,7 @@ export function copySelection(session: KitSession): boolean {
   const ids = new Set([...picked].filter(id => doc.nodes[id]));
   const elements = [...picked].map(id => doc.ui.elements[id]).filter((e): e is UiElement => !!e);
   if (!ids.size && !elements.length) return false;
-  clipboard = {
+  copied = {
     nodes: [...ids].map(id => doc.nodes[id]!),
     edges: Object.values(doc.edges).filter(e => ids.has(e.from.node) && ids.has(e.to.node)),
     elements,
@@ -30,11 +32,16 @@ export function copySelection(session: KitSession): boolean {
   return true;
 }
 
-/** Paste what was copied (into the part the patch view shows, or the main patch); the new things become the selection. */
+/**
+ * Paste what was copied (into the part the patch view shows, or the main patch); the new things become the selection.
+ * Modules that cannot go there stay behind and the rest is pasted: the toast says why. A module the patch has one of,
+ * such as Out, stays behind without a word.
+ */
 export function paste(session: KitSession): boolean {
-  if (!clipboard) return false;
+  if (!copied) return false;
   const doc = session.doc.value;
   const inside = session.scope.value;
+  const { clipboard, left, why } = fitting(session, copied, inside);
   const rename = new Map<string, string>();
   const intents: Intent[] = [];
   const taken = new Set([
@@ -88,14 +95,52 @@ export function paste(session: KitSession): boolean {
     const ids = members.map(m => rename.get(m)).filter((m): m is string => !!m);
     if (ids.length >= 2) intents.push({ op: 'group', ids });
   }
-  if (!intents.length) return false;
+  if (!intents.length) {
+    if (left) session.toast('info', `Nothing to paste here: ${why}.`);
+    return false;
+  }
   const r = session.commit(intents, { label: 'Paste' });
   if (!r.ok) {
     session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
     return false;
   }
   session.select([...rename.values()]);
+  if (left)
+    session.toast(
+      'info',
+      `Pasted all but ${left === 1 ? 'one module' : `${left} modules`}: ${why}.`,
+    );
   return true;
+}
+
+/** What was copied without the modules that cannot go into `inside`, how many those are and why they cannot. */
+function fitting(session: KitSession, copied: Copied, inside: string | undefined) {
+  const doc = session.doc.value;
+  const why = new Set<string>();
+  const nodes = copied.nodes.filter(n => {
+    const def = session.catalog.find(n.type);
+    if (def?.singleton) return true;
+    try {
+      checkPlacement(doc, session.catalog, n.type, inside, n.part);
+      return true;
+    } catch {
+      why.add(
+        def?.kind === 'partIn' || def?.kind === 'partOut'
+          ? 'a part’s inputs and outputs work only inside a part'
+          : def?.kind === 'widget'
+            ? 'controls stay in the main patch'
+            : n.part && doc.parts[n.part]
+              ? `${doc.parts[n.part]!.name} cannot go inside itself`
+              : 'the part it uses is no longer in this work',
+      );
+      return false;
+    }
+  });
+  return {
+    clipboard: { ...copied, nodes },
+    left: copied.nodes.length - nodes.length,
+    why: [...why].join('; '),
+  };
 }
 
 export function duplicate(session: KitSession): boolean {
