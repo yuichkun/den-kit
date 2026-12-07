@@ -14,6 +14,7 @@ import {
   KIT_TOOL_NAMES,
   developerInstructions,
 } from '../../../src/ai/llm-spec.ts';
+import { TOOL_ACTIVITY } from '../../../src/ai/llm.ts';
 import type { RenderRequest } from '../../../src/sound/compile/protocol.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
@@ -87,6 +88,16 @@ describe('tool specs', () => {
       expect(KIT_TOOL_NAMES.has(gone)).toBe(false);
     expect(text).toMatch(/kit_claim_scope/);
     expect(KIT_TOOL_NAMES.has('kit_ask')).toBe(false);
+  });
+
+  it('an unknown tool is answered with every tool den-kit runs', async () => {
+    const r = await workspace().ws.call('kit_nope', {});
+    expect(r.success).toBe(false);
+    for (const name of KIT_TOOL_NAMES) expect(r.text).toContain(name);
+  });
+
+  it('the panel has a working label for every tool', () => {
+    for (const name of KIT_TOOL_NAMES) expect(TOOL_ACTIVITY[name], name).toBeTruthy();
   });
 });
 
@@ -167,6 +178,22 @@ describe('LlmWorkspace', () => {
     expect(JSON.stringify(state.live)).toBe(before);
     expect(landed).toEqual([]);
     expect(ws.landed).toBe(0);
+  });
+
+  it('an op that does not exist is refused with the ops kit_apply_ops takes, shorthands included', async () => {
+    const { ws, landed } = workspace();
+    const r = await ws.call('kit_apply_ops', { ops: [{ op: 'noSuchOp' }] });
+    expect(r.success).toBe(false);
+    const schema = KIT_TOOLS.find(t => t.name === 'kit_apply_ops')!.inputSchema as {
+      properties: { ops: { items: { properties: { op: { enum: string[] } } } } };
+    };
+    const ops = schema.properties.ops.items.properties.op.enum;
+    expect(r.text).toContain(`Unknown op "noSuchOp". Valid ops: ${ops.join(', ')}.\n`);
+    for (const op of ['addControl', 'putFace', 'makeScreenPart', 'placeMyPart', 'wearLook'])
+      expect(ops).toContain(op);
+    // Edits people's operations use that this tool does not take are not offered.
+    expect(r.text).not.toMatch(/setCode|setUnderlay|removeAsset|setProjectFiles|importPart/);
+    expect(landed).toEqual([]);
   });
 
   it('an edit that does not compile lands nothing; the problems (with codebox lines) go back', async () => {
@@ -524,6 +551,8 @@ describe('LlmWorkspace', () => {
       (await workspace().ws.call('kit_import_asset', { url: 'https://sounds.example/rain.wav' }))
         .text,
     ).toMatch(/cannot fetch files here/);
+    // A file that was not imported still shows on the panel.
+    expect(ws.steps.at(-1)).toBe('could not import http://private.example/x.wav');
   });
 
   it('one edit that adds decorations, controls and a group lands with the same ids it was tried with', async () => {

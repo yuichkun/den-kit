@@ -134,6 +134,42 @@ describe('the sketch keeps its own undo history', () => {
     expect(session.undoMark('plugin')).toBe(false);
     expect(session.doc.value.revision).toBe(revision);
   });
+  it('a note is a change to the sketch once it has its text: one left empty is none, and leaves what ⇧⌘Z does again', () => {
+    const note = () =>
+      session.addMark(
+        'plugin',
+        { kind: 'note', color: RED, rect: { x: 9, y: 0, w: 180, h: 96 }, text: '' },
+        false,
+      );
+    session.addMark('plugin', box(0));
+    session.addMark('plugin', box(1));
+    session.undoMark('plugin');
+    // Put down and left empty: it goes away, and what was taken back can still be done again.
+    session.removeMark('plugin', note().id);
+    expect(session.hasMarkStep('plugin', false)).toBe(true);
+    expect(session.redoMark('plugin')).toBe(true);
+    expect(here()).toEqual([0, 1]);
+    // With its text it is a step like any mark.
+    const written = note();
+    session.updateMark('plugin', written.id, { text: 'louder' });
+    session.markDone('plugin', written.id);
+    expect(session.undoMark('plugin')).toBe(true);
+    expect(here()).toEqual([0, 1]);
+    expect(session.redoMark('plugin')).toBe(true);
+    expect(session.marksHere('plugin').map(m => m.text)).toEqual([undefined, undefined, 'louder']);
+  });
+  it('⌘Z takes back the last 100 changes to a sketch and no more', () => {
+    for (let x = 0; x < 105; x++) session.addMark('plugin', box(x));
+    let taken = 0;
+    while (session.undoMark('plugin')) taken++;
+    expect(taken).toBe(100);
+    expect(here()).toEqual([0, 1, 2, 3, 4]);
+    expect(session.hasMarkStep('plugin')).toBe(false);
+    let again = 0;
+    while (session.redoMark('plugin')) again++;
+    expect(again).toBe(100);
+    expect(here()).toEqual(Array.from({ length: 105 }, (_, x) => x));
+  });
   it('a mark sent with a request is passed over; each place has its own steps', () => {
     const a = session.addMark('plugin', box(0));
     session.addMark('plugin', box(1));

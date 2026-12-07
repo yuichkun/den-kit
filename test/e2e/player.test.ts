@@ -1,7 +1,8 @@
 // The playable build without den-kit: the work file den-kit exports carries it; one
 // static server serves it, another one on a second origin serves the built code
 // parts (built with a picture of the work that a part imports). The player plays
-// when clicked, the computer keys play notes, a code part shows from its own
+// when clicked, the computer keys play notes in the octave den-kit plays them in
+// and ⌘. stops all sound as it does in den-kit, a code part shows from its own
 // origin and reads a text file of the work's assets/ with kit.asset, the work's own
 // font and a control's pictures are loaded, and moving a control changes only the
 // player's own state. The record and the build are of the work as it was when the
@@ -23,7 +24,7 @@ import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { parseDocument } from '../../src/work/persistence.ts';
 import { PLAYER_FOLDER } from '../../src/work/playable.ts';
-import { assetFontFamily } from '../../src/work/ui.ts';
+import { assetFontFamilies } from '../../src/work/ui.ts';
 import { readZip } from '../../src/work/zip.ts';
 
 const TYPES: Record<string, string> = {
@@ -293,14 +294,16 @@ describe('the playable build', () => {
         null,
         { timeout: 30000 },
       );
-      // The work's font, under the family its screen names it by.
+      // The work's font, under the families its screen and its CSS name it by.
       assert.ok(
         await player.evaluate(
-          family =>
-            [...document.fonts].some(
-              f => f.family.replace(/"/g, '') === family && f.status === 'loaded',
+          families =>
+            families.every(family =>
+              [...document.fonts].some(
+                f => f.family.replace(/"/g, '') === family && f.status === 'loaded',
+              ),
             ),
-          assetFontFamily('assets/title.woff2'),
+          assetFontFamilies('assets/title.woff2'),
         ),
         "the work's font is loaded",
       );
@@ -670,6 +673,27 @@ describe('the player page', () => {
     await resumed(player);
     assert.ok((await peak(player)) > 0.001, 'the note sounds');
     await player.keyboard.up('a');
+    await player.close();
+  });
+
+  it('plays the computer keys in the octave den-kit plays them in, and stops all sound on ⌘. as den-kit does', async () => {
+    const player = await playing();
+    const held = () => player.evaluate(() => (window as any).__player.engine.heldNotes);
+    // A is C3, as in den-kit; Z and X move an octave.
+    await player.keyboard.down('a');
+    assert.deepEqual(await held(), [48]);
+    await player.keyboard.up('a');
+    await player.keyboard.press('z');
+    await player.keyboard.down('a');
+    assert.deepEqual(await held(), [36]);
+    await player.keyboard.up('a');
+    await player.keyboard.press('x');
+    // A held note stops on ⌘. (Ctrl+. here).
+    await player.keyboard.down('s');
+    assert.deepEqual(await held(), [50]);
+    await player.keyboard.press('ControlOrMeta+Period');
+    assert.deepEqual(await held(), []);
+    await player.keyboard.up('s');
     await player.close();
   });
 

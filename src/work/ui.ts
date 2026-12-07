@@ -176,7 +176,23 @@ export function fontStack(font: string | undefined): string {
   if (FONTS[font]) return FONTS[font]!.stack;
   return `"${assetFontFamily(font)}", system-ui, sans-serif`;
 }
-export const assetFontFamily = (path: string) => `dk-asset-${path.replace(/[^A-Za-z0-9-]/g, '_')}`;
+/**
+ * The family a font asset is shown by: its path with every character but lower-case letters, digits and `-`
+ * written as `_`, the character's code in hex, and `_`, so two paths never share a family (the page matches
+ * families without regard to case, so capitals are written by their code too). Its prefix keeps it apart from
+ * the second family of assetFontFamilies.
+ */
+export const assetFontFamily = (path: string) =>
+  `dk-font-${path.replace(/[^a-z0-9-]/g, c => `_${c.charCodeAt(0).toString(16)}_`)}`;
+/**
+ * Every family a font asset is registered under: assetFontFamily, and the path with every character but letters,
+ * digits and `-` as `_`, which plugin CSS may name. Paths that differ only in those characters or in case share
+ * the second, so den-kit's own screens name a font by the first.
+ */
+export const assetFontFamilies = (path: string) => [
+  assetFontFamily(path),
+  `dk-asset-${path.replace(/[^A-Za-z0-9-]/g, '_')}`,
+];
 
 // ---- assets -----------------------------------------------------------------------------
 export const IMAGE_MIMES = [
@@ -948,7 +964,8 @@ export function checkElement(v: unknown, ctx: CheckContext): UiElement {
       };
     case 'canvas': {
       const code = str(e.code, LIMITS.code, 'code');
-      if (!/export\s+default/.test(code))
+      // `export default …`, or `export { draw as default }`.
+      if (!/\bexport\s+default\b|\bexport\s*\{[^}]*\bas\s+default\b/.test(code))
         bad(
           'bad-code',
           'A canvas must `export default` its draw function (or {setup, draw, pointer}).',
