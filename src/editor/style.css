@@ -3,6 +3,8 @@
 :root {
   font-family: var(--font-ui);
   font-size: 14px;
+  /* The inspector's column; App.vue reads it to know when the AI panel no longer fits. */
+  --inspector-w: 270px;
 }
 * {
   box-sizing: border-box;

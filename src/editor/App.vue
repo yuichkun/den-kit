@@ -75,7 +75,7 @@ async function refreshUpdate() {
     /* the next update event or Settings shows the state */
   }
 }
-// ---- the AI panel: a column on the right, never over the canvas ---------------------
+// ---- the AI panel: a column on the right, over the canvas only in a narrow window ----
 const stored = (key: string) => {
   try {
     return localStorage.getItem(key);
@@ -102,12 +102,14 @@ const onResize = () => {
 const dockWidth = computed(() =>
   Math.min(aiWidth.value, Math.max(300, Math.round(windowWidth.value * 0.36))),
 );
-// The inspector's column, and the least room the patch or plugin keeps between the docked
-// panels: enough for the palette's categories and two module tiles.
-const INSPECTOR_WIDTH = 270;
+// The inspector's column (`--inspector-w` in style.css), and the least room the patch or
+// plugin keeps between the docked panels: enough for the palette's categories and two tiles.
+const INSPECTOR_WIDTH =
+  parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--inspector-w')) || 0;
 const CENTER_MIN_WIDTH = 520;
 // When the panel would leave less than that, it folds away, and ⌘J or ✦ AI open it over
-// the right side instead. The person's choice for wide windows stays as it was.
+// the right side instead. The person's choice for wide windows stays as it was. Full screen
+// shows only the plugin.
 const aiOver = computed(
   () => windowWidth.value - INSPECTOR_WIDTH - dockWidth.value < CENTER_MIN_WIDTH,
 );
@@ -116,7 +118,7 @@ watch(aiOver, over => {
   if (over) aiOverOpen.value = false;
 });
 const aiShown = computed({
-  get: () => (aiOver.value ? aiOverOpen.value : aiOpen.value),
+  get: () => !focusMode.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
   set: (open: boolean) => {
     if (aiOver.value) aiOverOpen.value = open;
     else aiOpen.value = open;
@@ -406,10 +408,7 @@ async function importPatch(e: Event) {
     v-else
     class="kit-shell"
     :class="{ focus: focusMode }"
-    :style="{
-      '--ai-w': aiShown ? `${dockWidth}px` : '0px',
-      '--inspector-w': `${INSPECTOR_WIDTH}px`,
-    }"
+    :style="{ '--ai-w': aiShown ? `${dockWidth}px` : '0px' }"
   >
     <div v-show="!focusMode" class="toolbar">
       <div class="group">

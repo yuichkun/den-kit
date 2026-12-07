@@ -103,6 +103,24 @@ describe('a narrow window', () => {
       await page.close();
     });
 
+  it('full screen hides the open panel and shows only the plugin; Esc brings the panel back', async () => {
+    const { page, errors } = await openKit(h, { viewport: { width: 1024, height: 576 } });
+    await waitCompiled(page);
+    await page.click('[data-testid=ai-open]');
+    await page.waitForSelector('[data-testid=ai-dock]', { state: 'visible' });
+    await page.keyboard.press('Escape'); // leave the prompt
+    await page.click('[data-testid=view-plugin]');
+    await page.keyboard.press('Control+Shift+KeyF');
+    await page.waitForSelector('[data-testid=leave-focus]');
+    assert.equal(await page.locator('[data-testid=ai-dock]').isVisible(), false);
+    assert.ok(await reachable(page.locator('[data-testid=leave-focus]')));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-testid=leave-focus]', { state: 'detached' });
+    await page.waitForSelector('[data-testid=ai-dock]', { state: 'visible' });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('narrower still: the categories become a row of tabs above the tiles', async () => {
     const { page, errors } = await openKit(h, { viewport: { width: 800, height: 600 } });
     await waitCompiled(page);
