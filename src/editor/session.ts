@@ -790,8 +790,8 @@ export class KitSession {
     };
   }
   /**
-   * Whether a step can be taken back (`back`) or done again now: a drawn mark the request did not take, marks rubbed
-   * out that are still gone. Steps that no longer can (the mark went with a request) are passed over.
+   * Whether a step can be taken back (`back`) or done again now: a drawn mark still there and not sent, marks rubbed
+   * out that are still gone (or, to do it again, all there and none sent). Steps that cannot are passed over.
    */
   private markStepFits(view: SketchView, step: MarkStep, back: boolean): boolean {
     const there = new Set(this.sketch.value[view].map(m => m.id));
@@ -820,16 +820,11 @@ export class KitSession {
     const key = `${view}:${this.markPlace(view)}`;
     const steps = this.markSteps.value[key];
     if (!steps) return null;
+    // Steps passed over stay: a mark a request has may come back to the sketch when the request ends.
     const from = [...(back ? steps.done : steps.undone)];
-    let step: MarkStep | undefined;
-    while ((step = from.pop()) && !this.markStepFits(view, step, back));
-    if (!step) {
-      this.markSteps.value = {
-        ...this.markSteps.value,
-        [key]: back ? { ...steps, done: [] } : { ...steps, undone: [] },
-      };
-      return null;
-    }
+    const at = from.findLastIndex(step => this.markStepFits(view, step, back));
+    if (at < 0) return null;
+    const [step] = from.splice(at, 1) as [MarkStep];
     const to = [...(back ? steps.undone : steps.done), step];
     this.markSteps.value = {
       ...this.markSteps.value,

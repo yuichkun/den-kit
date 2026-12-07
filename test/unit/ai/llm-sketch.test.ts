@@ -143,6 +143,10 @@ describe('the sketch keeps its own undo history', () => {
     expect(session.undoMark('plugin')).toBe(false);
     expect(session.redoMark('plugin')).toBe(true);
     expect(here()).toEqual([0, 1]);
+    // A request that did nothing with the mark gives it back: ⌘Z can take it back again.
+    session.releaseSent('rq1', true);
+    expect(session.undoMark('plugin') && session.undoMark('plugin')).toBe(true);
+    expect(here()).toEqual([]);
     session.addMark('patch', box(5));
     session.partPath.value = ['use1'];
     expect(session.undoMark('patch')).toBe(false);
