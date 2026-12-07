@@ -672,6 +672,8 @@ describe('My parts files', () => {
       parts: { ...taken.parts, x1: { ...a.entry, id: 'x1', origin: a.entry.id } },
     };
     expect(sourceEntry(aside, from, hash)?.entry.id).toBe('x1');
+    // Changed into what the one with its id holds, it is still the one that holds its record's contents.
+    expect(sourceEntry(aside, from, bundleHash(extractBundle(sine, 'tone')))?.entry.id).toBe('x1');
     // A record without a hash, or of a version no longer kept, cannot be checked: it stays linked.
     expect(sourceEntry(taken, { id: from.id, version: 1 }, hash)?.entry.id).toBe(a.entry.id);
     const trimmed: Library = {

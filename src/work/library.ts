@@ -101,30 +101,31 @@ export function sourceEntry(
   hash: string,
 ): { entry: MyPart; version: number } | undefined {
   if (!from) return undefined;
-  const placedFrom = (entry: MyPart, strict: boolean): number | undefined => {
-    const placed = versionOf(entry, from.version);
-    if (placed && from.hash === undefined && !strict) return from.version;
-    // What the part was when placed decides before what it is now: the recorded version first, then
-    // the version that holds those contents.
-    for (const contents of [from.hash, hash]) {
-      if (contents === undefined) continue;
-      if (placed && bundleHash(placed.bundle) === contents) return from.version;
-      const renumbered = entry.versions.find(v => bundleHash(v.bundle) === contents);
-      if (renumbered) return renumbered.version;
-    }
-    return !placed && !strict && from.version < entry.versions[0]!.version
-      ? from.version
-      : undefined;
-  };
   const own = Object.hasOwn(library.parts, from.id) ? library.parts[from.id]! : undefined;
-  const version = own && placedFrom(own, false);
-  if (own && version !== undefined) return { entry: own, version };
-  for (const entry of Object.values(library.parts)) {
-    const elsewhere = entry.origin === from.id || !!entry.aliases?.includes(from.id);
-    const version = elsewhere ? placedFrom(entry, true) : undefined;
-    if (version !== undefined) return { entry, version };
+  const placed = own && versionOf(own, from.version);
+  if (placed && from.hash === undefined) return { entry: own!, version: from.version };
+  // Every entry it may have come from: the one with its id, then those brought in under that id.
+  const entries = [
+    ...(own ? [own] : []),
+    ...Object.values(library.parts).filter(
+      e => e !== own && (e.origin === from.id || !!e.aliases?.includes(from.id)),
+    ),
+  ];
+  // What the part was when placed decides before what it is now, in every entry: the recorded
+  // version first, then the version that holds those contents.
+  for (const contents of [from.hash, hash]) {
+    if (contents === undefined) continue;
+    for (const entry of entries) {
+      const recorded = versionOf(entry, from.version);
+      if (recorded && bundleHash(recorded.bundle) === contents)
+        return { entry, version: from.version };
+      const renumbered = entry.versions.find(v => bundleHash(v.bundle) === contents);
+      if (renumbered) return { entry, version: renumbered.version };
+    }
   }
-  return undefined;
+  return own && !placed && from.version < own.versions[0]!.version
+    ? { entry: own, version: from.version }
+    : undefined;
 }
 
 const byId = <T extends { id: string }>(a: T, b: T) => a.id.localeCompare(b.id);
