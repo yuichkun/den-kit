@@ -180,7 +180,10 @@ export function pluginPage(
   doc: PatchDocument,
   catalog: Catalog,
   options: PluginOptions = {},
-): Page {
+): Page & {
+  /** What each list shows once every entry of it was shown at one revision of the work, on one page or over several. */
+  whole: Record<string, (key: string) => boolean>;
+} {
   const base = THEME_TOKENS[doc.panel.theme] ?? THEME_TOKENS.graphite;
   const look = doc.ui.look;
   const lines: Row[] = [];
@@ -207,10 +210,19 @@ export function pluginPage(
       `Origins the code parts need (the person allows each one; until then it is unreachable): ${doc.ui.network.map(n => `${n.origin} (${n.reason})`).join('; ')}.`,
       key => key === 'ui/network',
     );
-  if (options.handEdits?.length)
+  if (options.handEdits?.length) {
+    // The newest that fit in HAND_SHOWN, so that a long session by hand leaves the first page room for the lists.
+    const all = options.handEdits;
+    let kept = 0;
+    for (let length = 0; kept < all.length; kept++) {
+      length += all[all.length - 1 - kept]!.length + 2;
+      if (length > HAND_SHOWN) break;
+    }
+    kept = Math.max(1, kept);
     add(
-      `Changed by the person's own hand (keep these unless the request is about them): ${options.handEdits.join('; ')}.`,
+      `Changed by the person's own hand (keep these unless the request is about them${kept < all.length ? `; the ${kept} newest of ${all.length}` : ''}): ${all.slice(-kept).join('; ')}.`,
     );
+  }
   if (doc.ui.underlay)
     add(
       `Reference picture laid under the editor: ${doc.ui.underlay.asset} (the person's guide for the layout; look at it with kit_view_picture).`,
@@ -241,29 +253,29 @@ export function pluginPage(
       .filter(n => !n.panel && isWidget(doc, catalog, n.id))
       .map(n => `node:${n.id}/panel`),
   );
+  // The order, that a decoration not in it is gone, and that a control not in it is not placed: the order line says
+  // it, and so does "On the plugin" read through, on one page or over several. A longer order than ORDER_SHOWN is
+  // only that list, so that the first page keeps room for it.
+  const orderShown = (key: string) =>
+    key === 'ui/order' ||
+    unplaced.has(key) ||
+    (key.startsWith('element:') && !doc.ui.elements[key.slice(8).split('/')[0]!]);
+  const orderText = order.join(', ') || 'nothing yet';
+  const orderFits = orderText.length <= ORDER_SHOWN;
   add('');
   add(
-    `The order on the plugin, back to front: ${order.join(', ') || 'nothing yet'}. One of them alone, whole: kit_get_plugin {"element":"<id>"}.`,
-    // The order, that a decoration not in it is gone, and that a control not in it is not placed.
-    key =>
-      key === 'ui/order' ||
-      unplaced.has(key) ||
-      (key.startsWith('element:') && !doc.ui.elements[key.slice(8).split('/')[0]!]),
+    `The order on the plugin, back to front: ${orderFits ? orderText : `as "On the plugin" lists it below (${order.length} things)`}. One of them alone, whole: kit_get_plugin {"element":"<id>"}.`,
+    orderFits ? orderShown : undefined,
   );
   const groups = Object.entries(doc.ui.groups);
-  if (groups.length)
-    add(
-      `Groups (move together): ${groups.map(([g, m]) => `${g} = [${m.join(', ')}]`).join('; ')}`,
-      key => key === 'ui/groups',
-    );
+  // An entry each, like the assets below: a list read through says what is in it and that nothing else is (`whole`).
+  if (groups.length) add(`Groups (move together; ${groups.length}):`);
+  for (const [g, m] of groups) entry('groups', ` ${g} = [${m.join(', ')}]`);
   const assets = Object.values(assetsOf(doc.files));
-  // An entry each, so a work with many assets goes on in pages; the list read whole says that one not listed is not there (ASSETS_LISTED).
   add(
     assets.length
       ? `Assets in this patch (${assets.length}; bundled pictures can be used by id, kit_ui_reference "pictures"):`
       : 'Assets in this patch: none. Bundled pictures can be used by id (kit_ui_reference "pictures").',
-    // Groups that are not there.
-    key => key === 'ui/groups' && !groups.length,
   );
   for (const a of assets)
     entry(
@@ -312,6 +324,7 @@ export function pluginPage(
   const entries = lines.filter(l => l.list !== undefined).length;
   const shown = pageOf(lines, options.from ?? 1, {
     lists: {
+      groups: { noun: 'groups', title: 'Groups (move together; continued):' },
       assets: { noun: 'assets', title: 'Assets in this patch (continued):' },
       plugin: {
         noun: 'things on the plugin',
@@ -325,12 +338,18 @@ export function pluginPage(
   });
   if (shown === null)
     throw new Error(
-      `There is no entry ${options.from}: the plugin lists ${entries} (the assets, what is on it, the controls not on it, then the problems). kit_get_plugin without "from" starts at the first.`,
+      `There is no entry ${options.from}: the plugin lists ${entries} (the groups, the assets, what is on it, the controls not on it, then the problems). kit_get_plugin without "from" starts at the first.`,
     );
-  return shown;
+  return {
+    ...shown,
+    whole: {
+      groups: key => key === 'ui/groups',
+      // Each file of the work, and that one not listed is not there.
+      assets: key => key.startsWith('file:'),
+      plugin: orderShown,
+    },
+  };
 }
-/** What kit_get_plugin's list of assets shows once every entry of it was shown: each file of the work, and that one not listed is not there. */
-export const ASSETS_LISTED = (key: string) => key.startsWith('file:');
 const OFF_PLUGIN = 'Controls in the patch but not on the plugin';
 const PROBLEMS = 'Problems found by the checks';
 
@@ -348,6 +367,9 @@ function wornSkins(doc: PatchDocument, catalog: Catalog): string {
   return worn.length ? ` (a control with no "skin" of its own wears: ${worn.join('; ')})` : '';
 }
 
+/** How long the order on the plugin, and the person's own changes, may be on kit_get_plugin's first page. */
+const ORDER_SHOWN = 3000;
+const HAND_SHOWN = 3000;
 /** How much of the look's CSS kit_get_plugin shows ("look" shows all of it). */
 export const CSS_SHOWN = 400;
 /** How much of a canvas's code or an SVG the list on the plugin shows. */

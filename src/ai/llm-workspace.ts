@@ -28,7 +28,6 @@ import {
   describeUiOp,
   expandOps,
   CSS_SHOWN,
-  ASSETS_LISTED,
   pluginPage,
   pluginSource,
   screenChanged,
@@ -180,7 +179,7 @@ export class LlmWorkspace {
 
   /** What each read of the work showed this AI in this request (kit_get_patch, kit_get_plugin; newest last): the revision, and the parts it showed whole. All are kept: an older read still counts for what no later one showed. kit_look shows a picture and checks, not the work's data. */
   private readonly reads: Array<{ revision: number; covers(key: ChangeKey): boolean }> = [];
-  /** The entries of each list of kit_get_patch, and of kit_get_plugin's assets, its pages have shown at one revision of the work: a list shown through, on one page or over several, counts as read whole. */
+  /** The entries of each list of kit_get_patch, and of kit_get_plugin's groups and assets, its pages have shown at one revision of the work: a list shown through, on one page or over several, counts as read whole. */
   private readonly listsShown = new Map<string, { revision: number; entries: Set<number> }>();
   /** The revision its request started at: what changed before it counts as read, as the request is about the work as it was then. */
   private readonly started: number;
@@ -238,15 +237,10 @@ export class LlmWorkspace {
             from: typeof a.from === 'number' ? a.from : undefined,
           });
           this.reads.push({ revision: doc.revision, covers: listed.covers });
-          if (
-            this.listShown(
-              'plugin assets',
-              doc.revision,
-              listed.lists.assets!,
-              (typeof a.from === 'number' ? a.from : 1) === 1,
-            )
-          )
-            this.reads.push({ revision: doc.revision, covers: ASSETS_LISTED });
+          const first = (typeof a.from === 'number' ? a.from : 1) === 1;
+          for (const [name, covers] of Object.entries(listed.whole))
+            if (this.listShown(`plugin ${name}`, doc.revision, listed.lists[name]!, first))
+              this.reads.push({ revision: doc.revision, covers });
           return { success: true, text: listed.text };
         }
         case 'kit_look':

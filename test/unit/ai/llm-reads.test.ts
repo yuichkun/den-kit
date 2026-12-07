@@ -836,6 +836,86 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
+  it('groups too many for one answer count as read once every page of them was read', async () => {
+    const { session, t, o, call, doc } = request();
+    // 32 characters each, the longest an id may be; with the request's title, as many decorations as a plugin holds.
+    const el = (i: number) => `decorationWithAVeryLongName${String(i).padStart(5, '0')}`;
+    const ops: unknown[] = [];
+    for (let i = 0; i < 498; i++)
+      ops.push({
+        op: 'addElement',
+        element: { id: el(i), kind: 'text', text: 'x', rect: { x: 0, y: 0, w: 10, h: 10 } },
+      });
+    for (let i = 0; i < 498; i += 2) ops.push({ op: 'group', ids: [el(i), el(i + 1)] });
+    const made = session.commit(ops as Intent[]);
+    expect(made.ok, made.ok ? '' : made.error.message).toBe(true);
+    const groups = () => Object.keys(doc().ui.groups);
+    expect(groups()).toHaveLength(249);
+    await call('kit_get_plugin');
+    // The person takes one group apart.
+    expect(session.commit([{ op: 'ungroup', id: groups()[248]! }] as Intent[]).ok).toBe(true);
+    const regroup = () =>
+      call('kit_apply_ops', { ops: [{ op: 'group', ids: [el(496), el(497)] }] });
+    await call('kit_get_plugin');
+    const refused = await regroup();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('Read it again with kit_get_plugin');
+    let from: number | undefined;
+    for (let pages = 0; pages < 40; pages++) {
+      const page = await call('kit_get_plugin', from ? { from } : {});
+      const more = /Not shown \(no room\)[^\n]*kit_get_plugin \{"from": (\d+)\}/.exec(page.text);
+      if (!more) break;
+      from = Number(more[1]);
+    }
+    const r = await regroup();
+    expect(r.success, r.text).toBe(true);
+    expect(groups()).toHaveLength(249);
+    t.done(o.id);
+  });
+
+  it('the order on a plugin with more on it than the first page has room for counts as read once "On the plugin" was read through', async () => {
+    const { session, t, o, call, doc } = request();
+    // Decorations the person added by hand, with ids of 32 characters (the longest an id may be): the order and the list
+    // of what the person changed are longer together than one answer.
+    const id = (kind: string, i: number) =>
+      `${kind}WithAnUncommonlyLongName${String(i).padStart(4, '0')}`.slice(0, 32);
+    const ops: unknown[] = [];
+    for (let i = 0; i < 350; i++)
+      ops.push({
+        op: 'addElement',
+        element: { id: id('deco', i), kind: 'text', text: 'x', rect: { x: 0, y: 0, w: 10, h: 10 } },
+      });
+    const made = session.commit(ops as Intent[]);
+    expect(made.ok, made.ok ? '' : made.error.message).toBe(true);
+    await call('kit_get_plugin');
+    // The person brings a decoration to the front.
+    expect(
+      session.commit([{ op: 'arrange', ids: [id('deco', 0)], to: 'front' }] as Intent[]).ok,
+    ).toBe(true);
+    const arrange = () =>
+      call('kit_apply_ops', { ops: [{ op: 'arrange', ids: [id('deco', 1)], to: 'front' }] });
+    const first = await call('kit_get_plugin');
+    expect(first.text).toContain(
+      'The order on the plugin, back to front: as "On the plugin" lists it below (',
+    );
+    // What the person added by hand, the newest of it, leaves the first page room for the lists.
+    expect(first.text).toMatch(
+      /keep these unless the request is about them; the \d+ newest of \d+\)/,
+    );
+    expect((await arrange()).success).toBe(false);
+    let from = Number(NOT_SHOWN('kit_get_plugin').exec(first.text)![1]);
+    for (let pages = 0; pages < 40; pages++) {
+      const page = await call('kit_get_plugin', { from });
+      const more = NOT_SHOWN('kit_get_plugin').exec(page.text);
+      if (!more) break;
+      from = Number(more[1]);
+    }
+    const r = await arrange();
+    expect(r.success, r.text).toBe(true);
+    expect(doc().ui.order.at(-1)).toBe(id('deco', 1));
+    t.done(o.id);
+  });
+
   it('a refusal over things two tools show names both', async () => {
     const { session, t, o, call } = request();
     expect(
