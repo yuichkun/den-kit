@@ -220,4 +220,30 @@ describe('looking the plugin over', () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
+
+  it('a canvas that never finishes a frame fails, as it does for the person; a quick one passes', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit(
+        [
+          ['stuck', 'export default function draw() { while (true) {} }', 20],
+          ['quick', 'export default function draw(ctx, f) { ctx.fillRect(0, 0, f.w, f.h); }', 200],
+        ].map(([id, code, x]) => ({
+          op: 'addElement',
+          element: { id, kind: 'canvas', code, rect: { x, y: 20, w: 120, h: 80 } },
+        })),
+      ),
+    );
+    const seen = await look(page);
+    const failing = seen.issues.filter(i => i.code === 'canvas-error');
+    assert.deepEqual(
+      failing.map(i => i.ids),
+      [['stuck']],
+      JSON.stringify(seen.issues),
+    );
+    assert.match(failing[0]!.message, /longer than 1\.5 s/);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 });

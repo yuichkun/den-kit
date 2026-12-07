@@ -36,6 +36,8 @@ const tap = inject(TAP, null);
 const box = ref<HTMLElement | null>(null);
 const canvas = ref<HTMLCanvasElement | null>(null);
 const error = ref<string | null>(null);
+/** The canvas has drawn a frame since it (re)started; its box says so in data-canvas-state (drawn, error or loading), which the look waits for. */
+const drawn = ref(false);
 const interactive = ref(false);
 const cursor = ref('default');
 let runner: CanvasRunner | null = null;
@@ -262,6 +264,7 @@ async function start() {
   runner = null;
   acked = 0;
   error.value = null;
+  drawn.value = false;
   interactive.value = false;
   cursor.value = 'default';
   generation.value++;
@@ -290,6 +293,9 @@ async function start() {
       if ((CANVAS_CURSORS as readonly string[]).includes(c)) cursor.value = c;
     },
     handled: onHandled,
+    drawn: () => {
+      drawn.value = true;
+    },
   });
   CANVAS_RUNNERS.set(el, runner);
 }
@@ -337,6 +343,7 @@ watch(
     :class="{ live: play && interactive }"
     :style="play && interactive ? { cursor } : undefined"
     :data-canvas-error="error ?? undefined"
+    :data-canvas-state="error ? 'error' : drawn ? 'drawn' : 'loading'"
     :data-interactive="interactive ? '' : undefined"
     @pointerdown="down"
     @pointermove="move"
