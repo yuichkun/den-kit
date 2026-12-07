@@ -250,16 +250,81 @@ describe('what a tool cuts or does not show is not read', () => {
     t.done(o.id);
   });
 
-  it("a codebox's code longer than kit_get_patch shows is not read", async () => {
+  it('a codebox\'s code longer than kit_get_patch shows is read only with "node"', async () => {
     const { session, t, o, call, doc } = request();
     const long = `${code('abs')}\n// ${'y'.repeat(5000)}`;
     expect(
       session.commit([{ op: 'setCode', node: 'box1', code: long, ports: PORTS }] as Intent[]).ok,
     ).toBe(true);
     await call('kit_get_patch');
-    const r = await call('kit_write_codebox', { node: 'box1', code: code('sin'), ...PORTS });
-    expect(r.success).toBe(false);
+    const write = () => call('kit_write_codebox', { node: 'box1', code: code('sin'), ...PORTS });
+    const refused = await write();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain(
+      'Read it again with kit_get_patch {"node":"box1"} (module box1 (code))',
+    );
     expect(doc().nodes.box1!.code).toBe(long);
+    const whole = await call('kit_get_patch', { node: 'box1' });
+    expect(whole.text).toContain('y'.repeat(5000));
+    const r = await write();
+    expect(r.success, r.text).toBe(true);
+    expect(doc().nodes.box1!.code).toBe(code('sin'));
+    t.done(o.id);
+  });
+
+  it('an SVG longer than the plugin list shows is read only with "element"', async () => {
+    const { session, t, o, call, doc } = request();
+    const svg = (fill: string) =>
+      `<svg viewBox="0 0 10 10">${'<rect width="1" height="1"/>'.repeat(20)}<circle r="4" fill="${fill}"/></svg>`;
+    expect(
+      session.commit([
+        {
+          op: 'addElement',
+          element: {
+            id: 'art1',
+            kind: 'svg',
+            svg: svg('red'),
+            rect: { x: 0, y: 0, w: 100, h: 100 },
+          },
+        },
+      ] as Intent[]).ok,
+    ).toBe(true);
+    expect(
+      session.commit([{ op: 'updateElement', id: 'art1', set: { svg: svg('blue') } }]).ok,
+    ).toBe(true);
+    const edit = () =>
+      call('kit_apply_ops', {
+        ops: [{ op: 'updateElement', id: 'art1', set: { svg: svg('green') } }],
+      });
+    await call('kit_get_plugin');
+    const refused = await edit();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain(
+      'Read it again with kit_get_plugin {"element":"art1"} (art1 on the plugin (svg))',
+    );
+    await call('kit_get_plugin', { element: 'art1' });
+    const r = await edit();
+    expect(r.success, r.text).toBe(true);
+    const el = doc().ui.elements.art1!;
+    expect(el.kind === 'svg' ? el.svg : null).toBe(svg('green'));
+    t.done(o.id);
+  });
+
+  it('a look whose CSS is longer than the plugin list shows is read only with "look"', async () => {
+    const { session, t, o, call, doc } = request();
+    const css = (color: string) => `.x { color: ${color}; }\n${'/* pad */\n'.repeat(60)}`;
+    expect(session.commit([{ op: 'setLook', look: { css: css('red') } }]).ok).toBe(true);
+    const edit = () =>
+      call('kit_apply_ops', { ops: [{ op: 'setLook', look: { tokens: { accent: '#00ff00' } } }] });
+    await call('kit_get_plugin');
+    const refused = await edit();
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('Read it again with kit_get_plugin {"look":true}');
+    await call('kit_get_plugin', { look: true });
+    const r = await edit();
+    expect(r.success, r.text).toBe(true);
+    expect(doc().ui.look.tokens.accent).toBe('#00ff00');
+    expect(doc().ui.look.css).toBe(css('red'));
     t.done(o.id);
   });
 
@@ -291,7 +356,7 @@ describe('what a tool cuts or does not show is not read', () => {
     const refused = await edit();
     expect(refused.success).toBe(false);
     expect(refused.text).toContain(
-      'Read it again with kit_get_plugin (canvas1 on the plugin (code))',
+      'Read it again with kit_get_plugin {"element":"canvas1"} (canvas1 on the plugin (code))',
     );
     const codeOf = () => {
       const el = doc().ui.elements.canvas1!;

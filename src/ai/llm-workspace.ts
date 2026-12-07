@@ -26,6 +26,7 @@ import type { Rendered } from '../sound/compile/render-client.ts';
 import {
   describeUiOp,
   expandOps,
+  CSS_SHOWN,
   pluginLines,
   screenChanged,
   uiReference,
@@ -127,8 +128,21 @@ export const dataUrl = (bytes: Uint8Array, mime: string) => {
     s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return `data:${mime};base64,${btoa(s)}`;
 };
-/** How much of a codebox's code kit_get_patch shows. */
+/** How much of a codebox's code kit_get_patch shows (all of it with "node"). */
 const CODE_SHOWN = 4000;
+/** How much text a read of one source shows (kit_get_patch "node"; kit_get_plugin "canvas", "element", "look"). */
+const MAX_SOURCE_SHOWN = 60000;
+/** What a module's entry in kit_get_patch shows of it: all but its cables, its place and look on the plugin, and code cut off. */
+const moduleShown = (id: string, codeCut: boolean) => (key: ChangeKey) => {
+  if (!within(key, `node:${id}`)) return false;
+  const field = fieldOf(key);
+  return (
+    !/^(in|out):/.test(field) &&
+    field !== 'panel' &&
+    field !== 'style' &&
+    !(codeCut && field === 'code')
+  );
+};
 const issueKey = (i: Issue) => `${i.code}|${i.node ?? ''}|${i.port ?? ''}|${i.edge ?? ''}`;
 const TOOLS =
   'kit_get_patch, kit_list_blocks, kit_describe_block, kit_apply_ops, kit_write_codebox, kit_listen, kit_get_plugin, kit_ui_reference, kit_view_picture, kit_look, kit_bash, kit_read_file, kit_write_file, kit_claim_scope, kit_finish';
@@ -173,7 +187,7 @@ export class LlmWorkspace {
     try {
       switch (tool) {
         case 'kit_get_patch':
-          return this.getPatch();
+          return typeof a.node === 'string' && a.node ? this.getModule(a.node) : this.getPatch();
         case 'kit_list_blocks':
           return this.listBlocks(typeof a.category === 'string' ? a.category : undefined);
         case 'kit_describe_block':
@@ -189,18 +203,26 @@ export class LlmWorkspace {
           );
         case 'kit_get_plugin': {
           const doc = this.deps.read();
-          const canvas = typeof a.canvas === 'string' && a.canvas ? a.canvas : undefined;
+          const text = (key: string) =>
+            typeof a[key] === 'string' && a[key] ? (a[key] as string) : undefined;
+          // One canvas, one decoration or the look alone: shown whole, sources not cut.
+          const one = text('canvas') ?? text('element') ?? (a.look === true ? 'look' : undefined);
           const { full, marks } = joinLines(
             pluginLines(doc, this.deps.catalog, {
-              canvas,
-              problems: canvas
+              canvas: text('canvas'),
+              element: text('element'),
+              look: a.look === true,
+              problems: one
                 ? undefined
                 : checkPlugin(doc, this.deps.catalog).map(formatPluginIssue),
               handEdits: this.deps.handEdits?.(),
               parts: this.deps.pod?.parts(),
             }),
           );
-          return { success: true, text: this.read(doc, full, marks) };
+          return {
+            success: true,
+            text: this.read(doc, full, marks, one ? MAX_SOURCE_SHOWN : MAX_TEXT),
+          };
         }
         case 'kit_look':
           return a.as === 'seen'
@@ -272,33 +294,48 @@ export class LlmWorkspace {
   }
 
   // ---- reading -----------------------------------------------------------------
+  /** A module as kit_get_patch lists it (its code cut to `code` characters). */
+  private moduleEntry(n: PatchDocument['nodes'][string], code: number) {
+    const def = this.deps.catalog.find(n.type);
+    const config = Object.fromEntries(
+      Object.entries(n.config).filter(([k, v]) => def?.config.find(c => c.id === k)?.default !== v),
+    );
+    return {
+      id: n.id,
+      type: n.type,
+      title: def?.title,
+      label: n.label,
+      inside: n.inside,
+      part: n.part,
+      count: n.count,
+      spread: n.spread,
+      pos: n.pos,
+      config: Object.keys(config).length ? config : undefined,
+      values: Object.keys(n.values).length ? n.values : undefined,
+      ports: n.ports,
+      code: n.code ? clip(n.code, code) : undefined,
+      text: n.text,
+    };
+  }
+
+  /** kit_get_patch with "node": one module whole, its code not cut. */
+  private getModule(id: string): ToolOutput {
+    const doc = this.deps.read();
+    const n = doc.nodes[id];
+    if (!n)
+      return {
+        success: false,
+        text: `No module "${id}". Modules: ${Object.keys(doc.nodes).join(', ') || 'none'}.`,
+      };
+    const full = `Module ${id}:\n${JSON.stringify(this.moduleEntry(n, Infinity), null, 1)}`;
+    const marks: Mark[] = [{ end: full.length, covers: moduleShown(id, false) }];
+    return { success: true, text: this.read(doc, full, marks, MAX_SOURCE_SHOWN) };
+  }
+
   private getPatch(): ToolOutput {
     const { catalog } = this.deps;
     const doc = this.deps.read();
-    const nodes = Object.values(doc.nodes).map(n => {
-      const def = catalog.find(n.type);
-      const config = Object.fromEntries(
-        Object.entries(n.config).filter(
-          ([k, v]) => def?.config.find(c => c.id === k)?.default !== v,
-        ),
-      );
-      return {
-        id: n.id,
-        type: n.type,
-        title: def?.title,
-        label: n.label,
-        inside: n.inside,
-        part: n.part,
-        count: n.count,
-        spread: n.spread,
-        pos: n.pos,
-        config: Object.keys(config).length ? config : undefined,
-        values: Object.keys(n.values).length ? n.values : undefined,
-        ports: n.ports,
-        code: n.code ? clip(n.code, CODE_SHOWN) : undefined,
-        text: n.text,
-      };
-    });
+    const nodes = Object.values(doc.nodes).map(n => this.moduleEntry(n, CODE_SHOWN));
     const cables = Object.values(doc.edges).map(
       e => `${e.from.node}.${e.from.port} -> ${e.to.node}.${e.to.port}`,
     );
@@ -340,19 +377,7 @@ export class LlmWorkspace {
       const end = entryEnd(node);
       if (end < 0) continue;
       const codeCut = (doc.nodes[node.id]?.code?.length ?? 0) > CODE_SHOWN;
-      marks.push({
-        end,
-        covers: key => {
-          if (!within(key, `node:${node.id}`)) return false;
-          const field = fieldOf(key);
-          return (
-            !/^(in|out):/.test(field) &&
-            field !== 'panel' &&
-            field !== 'style' &&
-            !(codeCut && field === 'code')
-          );
-        },
-      });
+      marks.push({ end, covers: moduleShown(node.id, codeCut) });
     }
     marks.push(
       {
@@ -368,8 +393,8 @@ export class LlmWorkspace {
   }
 
   /** A read of the work (kit_get_patch, kit_get_plugin): the text the model gets, and what it shows whole counts as read at `doc`'s revision. */
-  private read(doc: PatchDocument, full: string, marks: Mark[]): string {
-    const s = shown(full, marks);
+  private read(doc: PatchDocument, full: string, marks: Mark[], limit = MAX_TEXT): string {
+    const s = shown(full, marks, limit);
     this.reads.push({ revision: doc.revision, covers: s.covers });
     return s.text;
   }
@@ -866,14 +891,28 @@ export class LlmWorkspace {
     return now ? isText(now) : isTextPath(file);
   }
 
-  /** The tool that shows the part of the work a key names. */
+  /** The tool that shows the part of the work a key names (and how, when a source is too long for the whole listing). */
   private toolFor(key: ChangeKey): string {
     if (this.isTextFile(key)) return 'kit_read_file';
-    if (key.startsWith('file:') || key.startsWith('element:') || key.startsWith('ui/'))
+    const doc = this.deps.read();
+    const head = key.split('/')[0]!;
+    if (head.startsWith('element:')) {
+      const id = head.slice('element:'.length);
+      const el = doc.ui.elements[id];
+      return el?.kind === 'canvas' || el?.kind === 'svg'
+        ? `kit_get_plugin {"element":"${id}"}`
+        : 'kit_get_plugin';
+    }
+    if (key === 'ui/look' && (doc.ui.look.css ?? '').length > CSS_SHOWN)
+      return 'kit_get_plugin {"look":true}';
+    if (key.startsWith('file:') || key.startsWith('ui/') || key === 'doc/theme')
       return 'kit_get_plugin';
-    if (key === 'doc/theme') return 'kit_get_plugin';
     if (key.startsWith('node:') && ['panel', 'style'].includes(fieldOf(key)))
       return 'kit_get_plugin';
+    if (head.startsWith('node:') && fieldOf(key) === 'code') {
+      const id = head.slice('node:'.length);
+      if ((doc.nodes[id]?.code?.length ?? 0) > CODE_SHOWN) return `kit_get_patch {"node":"${id}"}`;
+    }
     return 'kit_get_patch';
   }
 

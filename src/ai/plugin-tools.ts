@@ -89,7 +89,12 @@ export function describePlugin(
     .join('\n');
 }
 interface PluginOptions {
+  /** One canvas's code. */
   canvas?: string;
+  /** One decoration whole, its sources not cut. */
+  element?: string;
+  /** The look whole, its CSS not cut. */
+  look?: boolean;
   problems?: string[];
   handEdits?: string[];
   /** How the code parts on the plugin are doing (element id → report). */ parts?: Record<
@@ -126,6 +131,26 @@ export function pluginLines(
       },
     ];
   }
+  if (options.element) {
+    const el = doc.ui.elements[options.element];
+    if (!el)
+      throw new Error(
+        `No decoration "${options.element}". Decorations: ${Object.keys(doc.ui.elements).join(', ') || 'none'}.`,
+      );
+    return [
+      {
+        text: `Decoration ${el.id}:\n${JSON.stringify(el, null, 1)}`,
+        covers: key => within(key, `element:${el.id}`),
+      },
+    ];
+  }
+  if (options.look)
+    return [
+      {
+        text: `Look (base theme ${doc.panel.theme}):\n${JSON.stringify(doc.ui.look, null, 1)}`,
+        covers: key => key === 'ui/look',
+      },
+    ];
   const base = THEME_TOKENS[doc.panel.theme] ?? THEME_TOKENS.graphite;
   const look = doc.ui.look;
   const lines: Line[] = [];
@@ -244,8 +269,8 @@ export function pluginLines(
   return lines;
 }
 
-/** How much of the look's CSS kit_get_plugin shows. */
-const CSS_SHOWN = 400;
+/** How much of the look's CSS kit_get_plugin shows ("look" shows all of it). */
+export const CSS_SHOWN = 400;
 /** How much of a canvas's code or an SVG the list on the plugin shows. */
 const SOURCE_SHOWN = 160;
 
