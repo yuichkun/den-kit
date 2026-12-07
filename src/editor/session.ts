@@ -68,7 +68,8 @@ import {
   serializeDocument,
 } from '../work/persistence.ts';
 import CompilerWorker from '../sound/compile/compiler.worker.ts?worker';
-import { AssetStore } from '../work/asset-store.ts';
+import { AssetStore, assetName } from '../work/asset-store.ts';
+import { typeOfPath } from '../work/files.ts';
 import { readWorkFile, writeWorkFile, type PlayableBuild } from '../work/work-file.ts';
 import { buildPlayable } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
@@ -113,6 +114,8 @@ export const RECORD_PREFIX = 'den-kit:editor:';
 const AUTOSAVE_KEY = `${RECORD_PREFIX}work`;
 /** Which conversation (the runtime's id) is a work's: the host keeps that, never what was said. */
 const CONVERSATION_KEY = 'den-kit:conversation:';
+/** How far below the one before each next Sampler of one drop lands: clear of it, on the patch's grid. */
+const SAMPLER_STEP = 144;
 /** My parts: saved parts every patch can place (kept apart from any one patch). */
 export const MY_PARTS_KEY = `${RECORD_PREFIX}my-parts`;
 /** Whether a stylus draws where it touches nothing ("off" when the person turned it off). */
@@ -1313,6 +1316,61 @@ export class KitSession {
     }
     await this.syncAssets();
     return assetsOf(this.doc.value.files)[meta.id] ?? meta;
+  }
+
+  /**
+   * Add dropped sound files as assets of the patch, each with a Sampler that plays it and takes the file's name as
+   * its label: one undo step for the whole drop. The first Sampler lands at `at` and each next one below the one
+   * before; a file that is refused is said in a toast and left out. Returns the Samplers' ids.
+   */
+  async addSamplers(
+    files: ReadonlyArray<Blob & { name?: string }>,
+    at: XY,
+    inside?: string,
+  ): Promise<string[]> {
+    const kept: Array<{ meta: AssetMeta; label: string }> = [];
+    for (const file of files) {
+      const name = file.name ?? 'file';
+      if (typeOfPath(assetName(name)).as !== 'audio') {
+        this.toast(
+          'warn',
+          `"${name}" is not a sound file den-kit reads (WAV, MP3, OGG, FLAC, M4A).`,
+        );
+        continue;
+      }
+      try {
+        const meta = await this.assets.add(
+          file,
+          path => !!this.doc.value.files[path] || kept.some(k => k.meta.id === path),
+        );
+        kept.push({ meta, label: name.trim().replace(/\.[^.]+$/, '') || meta.name });
+      } catch (error) {
+        this.toast('warn', error instanceof Error ? error.message : String(error));
+      }
+    }
+    if (!kept.length) return [];
+    const r = this.commit(
+      kept.flatMap(({ meta, label }, i): Intent[] => [
+        { op: 'addAsset', asset: meta },
+        {
+          op: 'addNode',
+          node: {
+            type: 'den.samplePlayer',
+            config: { sound: meta.id, loop: false },
+            label,
+            pos: { x: at.x, y: at.y + i * SAMPLER_STEP },
+            inside,
+          },
+        },
+      ]),
+      { label: kept.length === 1 ? `Add ${kept[0]!.meta.name}` : `Add ${kept.length} sounds` },
+    );
+    if (!r.ok) {
+      this.toast('warn', r.error.message);
+      return [];
+    }
+    await this.syncAssets();
+    return r.created;
   }
 
   /**

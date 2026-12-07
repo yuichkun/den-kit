@@ -169,16 +169,19 @@ watch(
   { deep: false },
 );
 
-// A live clock for requests that are still running.
+// A live clock for requests that are still running. It stands still while none
+// is, so it is set to the time again before a new request reads it.
 const now = ref(performance.now());
 let clock: ReturnType<typeof setInterval> | null = null;
 watch(
   () => turns.value.some(o => o.live || o.status === 'working'),
   live => {
-    if (live && !clock)
+    if (live && !clock) {
+      now.value = performance.now();
       clock = setInterval(() => {
         now.value = performance.now();
       }, 250);
+    }
     if (!live && clock) {
       clearInterval(clock);
       clock = null;
@@ -287,14 +290,15 @@ function keydown(e: KeyboardEvent) {
     llm.stop();
     return;
   }
-  // Enter anywhere outside a text field jumps to the prompt, unless a view claims it (Enter on a selected text or canvas opens it).
+  // Enter anywhere outside a text field jumps to the prompt, unless a view claims it (Enter on a selected text or canvas opens it)
+  // or it presses what has the focus: a button, or a ready-made button or switch (rule 6 in src/behaviors/index.ts).
   if (
     e.key === 'Enter' &&
     !mod &&
     !e.defaultPrevented &&
     !inPrompt(e) &&
     !inOtherField(e) &&
-    !(e.target as HTMLElement | null)?.closest?.('button')
+    !(e.target as HTMLElement | null)?.closest?.('button, [role=button], [role=switch]')
   ) {
     if (offerEnter(e)) return;
     e.preventDefault();

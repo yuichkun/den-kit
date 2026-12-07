@@ -8,14 +8,14 @@
 // the shape), arrows nudge (Shift: 10), ⌥+arrows resize, Tab steps through,
 // Shift+Space adds, Enter edits text, ⌘G / ⇧⌘G group, ⌘] ⌘[ ⌥⌘] ⌥⌘[ stack,
 // ⌥A ⌥D ⌥W ⌥S ⌥H ⌥V align, ⌃⌥H ⌃⌥V spread, ⇧⌘L lock, ⇧⌘H hide, Delete removes,
-// ⌘C ⌘V ⌘D copy. Files dropped on it become pictures. Every change is a commit
-// like in the patch, so ⌘Z undoes it.
+// ⌘C ⌘V ⌘D copy. Files dropped on it become assets, and a picture also lands on
+// the plugin. Every change is a commit like in the patch, so ⌘Z undoes it.
 import { useTouches } from './touches.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Intent } from '../work/ops.ts';
 import { THEMES } from '../work/schema.ts';
 import { CONTROL_OF } from '../work/skins.ts';
-import { groupOf, stackOrder, withGroups, assetsOf } from '../work/ui.ts';
+import { groupOf, isFontAsset, stackOrder, withGroups, assetsOf } from '../work/ui.ts';
 import { pluginSpec } from '../screen/build.ts';
 import {
   align,
@@ -33,7 +33,7 @@ import type { PluginItem, PluginSpec, Rect } from '../screen/spec.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import InsertMenu from './plugin/InsertMenu.vue';
 import { starterPart, withTemplate } from '../workspace/template.ts';
-import { partPath } from '../work/files.ts';
+import { partPath, typeOfPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
 import { useKeys, useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
@@ -376,7 +376,14 @@ async function dropFiles(e: DragEvent) {
     const meta = await session.addAssetFile(file);
     if (!meta) continue;
     if (!meta.mime.startsWith('image/')) {
-      session.toast('info', `Font "${meta.name}" added: pick it in a text's Font.`);
+      session.toast(
+        'info',
+        isFontAsset(meta)
+          ? `Font "${meta.name}" added: pick it in a text's Font.`
+          : typeOfPath(meta.id).as === 'audio'
+            ? `Sound "${meta.name}" added: pick it in a Sampler's Files, in the patch.`
+            : `"${meta.name}" added to the work's files.`,
+      );
       continue;
     }
     const r = commit(
