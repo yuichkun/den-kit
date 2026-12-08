@@ -239,5 +239,5 @@ the sound to `screen`.
 | Keys           | The names of the keys on the person's keyboard, for the shortcuts den-kit shows ([keys.ts](../src/host/keys.ts))                                                                                                                                   | The names of the system the window runs on                                                                                                                                                                                 |
 
 The desktop app in `desktop/` is the host this repository ships; the [README](../README.md)
-says which systems it is released for. A host elsewhere, such as inside Suara Portal,
-implements the same interfaces.
+says which systems it is released for. A host outside this repository implements the same
+interfaces.

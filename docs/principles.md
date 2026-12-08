@@ -55,7 +55,10 @@ not part of it and can be made again, even when a work file carries a copy of it
 **den-kit runs in more than one host and on more than one OS. Whatever changes between them
 sits behind an interface, and den-kit's code, apart from each host's own implementation of
 those interfaces, does not know which host or OS it runs on.** A feature that only some hosts
-have is offered through its interface, not by checking which host is running.
+have is offered through its interface, not by checking which host is running. Interfaces are
+defined in den-kit's own terms, from what the feature means in den-kit; a host's internals
+never decide their shape, even when only one host implements them today. A host outside this
+repository is not named in it.
 
 ## 5. Build what makes music, not chat infrastructure
 

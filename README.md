@@ -11,10 +11,9 @@ ready-made UI components that are easy to use and look right together. When thos
 not enough, write your own DSP in a codebox inside the patch, or write your own screen in
 code with libraries such as three.js in a BrowserPod workspace.
 
-den-kit runs on its own as a desktop app. It is also meant to work inside Suara Portal,
-the DAW plugin of [Suara](https://suara.audio) where people find and play instruments
-and effects, so that you can make an instrument while you hear it in your DAW and share
-it there.
+den-kit runs on its own as a desktop app. Other hosts, such as a DAW plugin, can run it
+through the same interfaces, so that you can make an instrument while you hear it in your
+DAW.
 
 ## Get den-kit
 
