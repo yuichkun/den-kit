@@ -5,9 +5,10 @@
 // and ⌘. stops all sound as it does in den-kit, a code part shows from its own
 // origin and reads a text file of the work's assets/ with kit.asset, the work's own
 // font and a control's pictures are loaded, and moving a control changes only the
-// player's own state. The record and the build are of the work as it was when the
-// export started: the build's document is the record's without the text files
-// outside assets/, which only the record keeps. The build plays
+// player's own state; the page says when the code parts' address is wrong or
+// missing. The record and the build are of the work as it was when the export
+// started: the build's document is the record's without the text files outside
+// assets/, which only the record keeps. The build plays
 // the whole sound, whatever the editor has soloed, and names the work's assets the
 // server does not send while it plays the rest. The sound comes back after the
 // browser or device suspends it, and after the audio device closes; a build missing
@@ -391,6 +392,38 @@ describe('the playable build', () => {
         0,
       );
       await same.close();
+      // An address nothing serves the parts from: the page says so, in its box and over the whole page.
+      const wrong = await h.browser.newPage();
+      await wrong.goto(`${site}/index.html?parts=${encodeURIComponent('http://127.0.0.1:1/')}`);
+      await wrong.waitForSelector('[data-testid=player-parts-message]', { timeout: 20000 });
+      assert.equal(
+        await wrong.textContent('[data-testid=player-parts-message]'),
+        "The code parts did not load from http://127.0.0.1:1/. Check that the build's parts/ folder is served there, then reload this page.",
+      );
+      assert.match(
+        (await wrong.textContent('[data-element=meter1] [data-testid=code-status]')) ?? '',
+        /did not load from http:\/\/127\.0\.0\.1:1\//,
+      );
+      await wrong.close();
+      // No address: the whole page says what to do, not only the part's box, over the plugin window.
+      const none = await h.browser.newPage();
+      await none.goto(`${site}/index.html`);
+      assert.equal(
+        await none.textContent('[data-testid=player-parts-message]'),
+        "To show the code parts, serve the build's parts/ folder from another origin and open this page with ?parts= and its address.",
+      );
+      await none.waitForSelector('[data-testid=player] .window');
+      assert.equal(
+        await none.evaluate(() => {
+          const notice = document.querySelector('[data-testid=player-parts-message]')!;
+          const box = notice.getBoundingClientRect();
+          const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return !!top && notice.contains(top);
+        }),
+        true,
+        'the notice shows above the plugin window',
+      );
+      await none.close();
       await page.close();
     },
   );
