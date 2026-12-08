@@ -125,7 +125,9 @@ if another process occupies that port, close it before opening den-kit.
 
 A work file is a ZIP archive. Its `build/` folder is the playable build: a web page that
 plays the work without den-kit, with its plugin screen, sound and assets. Put the folder on
-a static web server and open its `index.html`. Click the page to start the sound, then play
+a static web server that uses https, or one on your own computer opened from localhost, and
+open its `index.html`: browsers play the page's sound only there, and not when `index.html`
+is opened as a file. Click the page to start the sound, then play
 with the computer keys, a MIDI controller or the controls. Moving a control changes only
 that page, never the work. The page's own files are in `build/player/`, apart from the
 work's assets in `build/assets/`, so no file of a work takes the place of one of the page's.
