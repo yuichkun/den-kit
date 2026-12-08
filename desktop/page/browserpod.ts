@@ -314,8 +314,44 @@ export async function bootBrowserPod(
   try {
     return await boot(options);
   } catch (error) {
-    throw options.audience === 'desktop' ? desktopProjectError(error, [options.apiKey]) : error;
+    if (options.audience !== 'desktop') throw error;
+    // BrowserPod says the same when it refuses the key and when it cannot be reached.
+    const message = error instanceof Error ? error.message : String(error);
+    const reached = /websocket connection failed/i.test(message)
+      ? await (options.testing?.reaches ?? reachesBrowserPod)()
+      : undefined;
+    throw desktopProjectError(error, [options.apiKey], { reached });
   }
+}
+
+/** A server of BrowserPod's that accepts a WebSocket without a key: its disk images. */
+export const PROBE_URL = 'wss://disks.browserpod.io/';
+/**
+ * Whether this page reaches BrowserPod's servers over a WebSocket, as its start does. When
+ * its start failed and this succeeds, the network works, so BrowserPod refused the key.
+ */
+export function reachesBrowserPod(
+  scope: { WebSocket: typeof WebSocket } = globalThis,
+  limitMs = 5000,
+): Promise<boolean> {
+  return new Promise(resolve => {
+    let socket: WebSocket;
+    try {
+      socket = new scope.WebSocket(PROBE_URL);
+    } catch {
+      resolve(false);
+      return;
+    }
+    const done = (reached: boolean) => {
+      clearTimeout(timer);
+      socket.onopen = socket.onerror = socket.onclose = null;
+      socket.close();
+      resolve(reached);
+    };
+    const timer = setTimeout(() => done(false), limitMs);
+    socket.onopen = () => done(true);
+    socket.onerror = socket.onclose = () => done(false);
+  });
 }
 
 async function boot(options: BrowserPodOptions & { testing?: BootTesting }): Promise<PodHost> {
@@ -359,10 +395,12 @@ async function boot(options: BrowserPodOptions & { testing?: BootTesting }): Pro
   await host.init();
   return host;
 }
-/** For the tests: BrowserPod's module stand-in and a shorter limit. */
+/** For the tests: BrowserPod's module stand-in, a shorter limit and whether its servers answer. */
 export interface BootTesting {
   load: () => Promise<typeof import('@leaningtech/browserpod')>;
   limitMs?: number;
+  /** Stands in for reachesBrowserPod. */
+  reaches?: () => Promise<boolean>;
 }
 /** For the tests: as a fresh page. */
 export function resetBrowserPodForTest() {

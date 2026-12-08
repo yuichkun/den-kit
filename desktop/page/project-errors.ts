@@ -5,10 +5,21 @@ import { PodUnavailable } from '../../src/workspace/pod-io.ts';
 /** An installed-app failure with an action the person can actually take. */
 class ProjectToolsUnavailable extends PodUnavailable {}
 
-/** Keep setup diagnostics in the console, without sending operator secrets to the UI. */
+/** What a build whose key BrowserPod refuses says: only a newer den-kit can start them. */
+const refused = () =>
+  new ProjectToolsUnavailable(
+    'This version of den-kit can no longer start project tools.',
+    'Update den-kit: open Settings and choose Check for updates.',
+  );
+
+/**
+ * Keep setup diagnostics in the console, without sending operator secrets to the UI.
+ * `reached`: whether BrowserPod's servers answered after its connection failed.
+ */
 export function desktopProjectError(
   error: unknown,
   secrets: readonly string[] = [],
+  { reached }: { reached?: boolean } = {},
 ): PodUnavailable {
   if (error instanceof ProjectToolsUnavailable) return error;
   const detail = error instanceof Error ? error.message : String(error);
@@ -37,12 +48,8 @@ export function desktopProjectError(
   }
   const credentialFailure =
     /\b(?:401|403)\b|api[ _]?key.*(?:invalid|expired|missing|refused|rejected|unauthori[sz]ed|denied|problem)|(?:invalid|expired|missing|refused|rejected|unauthori[sz]ed)\s+(?:(?:api|access|auth(?:entication)?)\s+)?(?:key|token|credentials?)\b|\b(?:access|auth(?:entication)?)\s+token\b|\bauthentication\s+(?:failed|failure|error|required)\b|unavailable in this app build/i;
-  if (credentialFailure.test(detail)) {
-    return new ProjectToolsUnavailable(
-      'Project tools are unavailable in this app build.',
-      'Contact the app maintainer for an updated build.',
-    );
-  }
+  if (credentialFailure.test(detail)) return refused();
+  if (reached && /websocket connection failed/i.test(detail)) return refused();
   if (
     /websocket connection failed|could not connect|unable to connect|failed to fetch|fetch failed|network.*(?:failed|error)|connection.*(?:refused|reset)/i.test(
       detail,

@@ -4,14 +4,15 @@ import { desktopProjectError } from '../../../desktop/page/project-errors.ts';
 afterEach(() => vi.restoreAllMocks());
 
 describe('installed-app project recovery', () => {
-  it('routes missing bundled credentials to the maintainer and redacts the operator key in diagnostics', () => {
+  it('routes a refused bundled key to an update and redacts the operator key in diagnostics', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const key = 'operator-secret-for-this-test';
     const error = desktopProjectError(
       new Error(`BrowserPod API key ${key} was refused; set BROWSERPOD_API_KEY in .env.`),
       [key],
     );
-    expect(`${error.message} ${error.fix}`).toMatch(/app build.*app maintainer/s);
+    expect(error.message).toBe('This version of den-kit can no longer start project tools.');
+    expect(error.fix).toMatch(/Update den-kit/);
     expect(`${error.message} ${error.fix}`).not.toMatch(
       /BrowserPod|API key|BROWSERPOD_API_KEY|\.env|operator-secret/,
     );
@@ -55,7 +56,7 @@ describe('installed-app project recovery', () => {
     );
   });
 
-  it('routes explicit service authorization failures to an updated app build', () => {
+  it('routes explicit service authorization failures to an update', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     for (const detail of [
       'BrowserPod connection rejected: HTTP 401',
@@ -63,21 +64,49 @@ describe('installed-app project recovery', () => {
       'Expired access token',
     ]) {
       const error = desktopProjectError(new Error(detail));
-      expect(error.message, detail).toMatch(/unavailable in this app build/);
-      expect(error.fix, detail).toMatch(/app maintainer.*updated build/s);
+      expect(error.message, detail).toMatch(/version of den-kit can no longer start project tools/);
+      expect(error.fix, detail).toMatch(/Update den-kit.*Settings.*Check for updates/s);
     }
   });
 
-  it('offers network recovery for an ambiguous SDK transport failure instead of assuming its key is invalid', () => {
+  it('offers network recovery for an SDK transport failure while BrowserPod cannot be reached', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (const reached of [false, undefined]) {
+      const error = desktopProjectError(
+        new Error('BrowserPod could not connect: WebSocket connection failed, check your API key.'),
+        [],
+        { reached },
+      );
+      expect(error.message).toBe('Project tools could not connect.');
+      expect(error.fix).toMatch(/internet connection.*reopen den-kit/s);
+      expect(`${error.message} ${error.fix}`).not.toMatch(
+        /version|Update den-kit|API key|BrowserPod/,
+      );
+    }
+  });
+
+  it('offers an update when the SDK transport fails while BrowserPod can be reached (the key is refused)', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const error = desktopProjectError(
-      new Error('BrowserPod could not connect: WebSocket connection failed; check your API key'),
+      new Error('BrowserPod could not connect: WebSocket connection failed, check your API key.'),
+      [],
+      { reached: true },
     );
-    expect(error.message).toMatch(/could not connect/);
-    expect(error.fix).toMatch(/internet connection.*reopen den-kit/s);
-    expect(`${error.message} ${error.fix}`).not.toMatch(
-      /app build|updated build|API key|BrowserPod/,
+    expect(error.message).toBe('This version of den-kit can no longer start project tools.');
+    expect(error.fix).toBe('Update den-kit: open Settings and choose Check for updates.');
+    expect(`${error.message} ${error.fix}`).not.toMatch(/internet|API key|BrowserPod|maintainer/);
+  });
+
+  it('keeps other failures as they are when BrowserPod can be reached', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = desktopProjectError(
+      new Error('BrowserPod has not started after 5 minutes.'),
+      [],
+      {
+        reached: true,
+      },
     );
+    expect(error.message).toMatch(/taking longer than expected/);
   });
 
   it('does not remap an already translated failure or duplicate its diagnostic', () => {

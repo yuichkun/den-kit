@@ -10,7 +10,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { shallowRef } from 'vue';
 import type { BrowserPod } from '@leaningtech/browserpod';
 import { catalog } from '../../src/sound/blocks/index.ts';
@@ -388,6 +388,46 @@ describe('BrowserPod starts once per page', () => {
       expect(state.boots).toBe(0);
     } finally {
       memory.toResizableBuffer = had;
+    }
+  });
+  it('in the app, a refused key and a dead connection are told apart by whether BrowserPod answers', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      for (const reached of [true, false]) {
+        resetBrowserPodForTest();
+        const { load } = module(async () => {
+          throw new Error('WebSocket connection failed, check your API key.');
+        });
+        let probes = 0;
+        const reaches = async () => (probes++, reached);
+        const e = await bootBrowserPod({
+          apiKey: 'k',
+          audience: 'desktop',
+          work: 's',
+          testing: { load, reaches },
+        }).catch(x => x);
+        expect(probes).toBe(1);
+        expect(e.message).toBe(
+          reached
+            ? 'This version of den-kit can no longer start project tools.'
+            : 'Project tools could not connect.',
+        );
+      }
+      // Other failures are not probed for.
+      resetBrowserPodForTest();
+      const { load } = module(async () => {
+        throw new Error('the machine image could not be read');
+      });
+      let probes = 0;
+      await bootBrowserPod({
+        apiKey: 'k',
+        audience: 'desktop',
+        work: 's',
+        testing: { load, reaches: async () => (probes++, true) },
+      }).catch(() => undefined);
+      expect(probes).toBe(0);
+    } finally {
+      warn.mockRestore();
     }
   });
   it('BrowserPod\'s "Device already opened in another tab" is said plainly', async () => {
