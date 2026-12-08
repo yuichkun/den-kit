@@ -50,6 +50,7 @@ import {
   removeFromLibrary,
   saveToLibrary,
   serializeLibrary,
+  sourceEntry,
   versionOf,
   type BundleDiff,
   type Library,
@@ -447,25 +448,26 @@ export class KitSession {
     diff: BundleDiff | null;
   } {
     const def = this.doc.value.parts[defId];
-    const entry = def?.from ? (this.myParts.value.parts[def.from.id] ?? null) : null;
-    if (!def || !def.from || !entry)
+    const now = def?.from ? extractBundle(this.doc.value, defId) : null;
+    const source = now ? sourceEntry(this.myParts.value, def!.from, bundleHash(now)) : undefined;
+    if (!def || !def.from || !source || !now)
       return {
-        entry,
+        entry: null,
         version: def?.from?.version ?? null,
         newer: null,
         changedHere: false,
         diff: null,
       };
-    const now = extractBundle(this.doc.value, defId);
-    const placed = versionOf(entry, def.from.version);
+    const { entry, version } = source;
+    const placed = versionOf(entry, version);
     const changedHere = placed
       ? bundleHash(placed.bundle) !== bundleHash(now)
       : def.from.hash !== undefined && def.from.hash !== bundleHash(now);
     const last = latest(entry);
-    const newer = last.version > def.from.version ? last : null;
+    const newer = last.version > version ? last : null;
     return {
       entry,
-      version: def.from.version,
+      version,
       newer,
       changedHere,
       diff: newer ? diffBundles(now, newer.bundle) : null,
@@ -507,7 +509,7 @@ export class KitSession {
     const entry = this.myParts.value.parts[id];
     if (!entry) return { ok: false, message: `There is no “${id}” in My parts.` };
     const last = latest(entry);
-    const here = placedUnchanged(this.doc.value, entry);
+    const here = placedUnchanged(this.doc.value, entry, this.myParts.value);
     const intents: Intent[] = here
       ? [
           {
