@@ -5,7 +5,8 @@
 import { computed, ref, watch } from 'vue';
 import { indent } from './indent.ts';
 import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
-import type { PortSpec } from '../work/schema.ts';
+import { droppedCables, type PortRenames } from '../work/ops.ts';
+import type { PatchEdge, PortSpec } from '../work/schema.ts';
 import { useCodeDraft } from './code-draft.ts';
 import { useKeys, useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
@@ -26,26 +27,104 @@ const saved = (): Draft =>
       outputs: node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }],
     }),
   );
+/**
+ * A port row: `was` is the id the codebox has for it, so typing a new name renames that port (rows added here have
+ * none). `lost` is the id of the port it stood for while an undo has taken that port away.
+ */
+type PortRow = PortSpec & { was?: string; lost?: string };
+const rows = (list: PortSpec[]): PortRow[] => list.map(p => ({ ...p, was: p.id }));
+const specs = (list: PortRow[]): PortSpec[] => list.map(({ id, type }) => ({ id, type }));
 const code = ref('');
-const inputs = ref<PortSpec[]>([]);
-const outputs = ref<PortSpec[]>([]);
+const inputs = ref<PortRow[]>([]);
+const outputs = ref<PortRow[]>([]);
 function load(d: Draft) {
   code.value = d.code;
-  inputs.value = d.inputs;
-  outputs.value = d.outputs;
+  inputs.value = rows(d.inputs);
+  outputs.value = rows(d.outputs);
 }
 load(saved());
 const draft = useCodeDraft<Draft>({
   saved,
   draft: () => ({
     code: code.value,
-    inputs: inputs.value,
-    outputs: outputs.value,
+    inputs: specs(inputs.value),
+    outputs: specs(outputs.value),
   }),
   load,
   key: d => JSON.stringify(d),
   close: () => emit('close'),
 });
+/** Where a step of the work's history is: done, undone (redo brings it back), or out of the history. */
+type StepState = 'done' | 'undone' | 'gone';
+const stepState = (step: string): StepState =>
+  session.history.entries().some(tx => tx.id === step)
+    ? 'done'
+    : session.history.redoEntries().some(tx => tx.id === step)
+      ? 'undone'
+      : 'gone';
+/** What this dialog applied: its step and where that is, old id → new id per side, and the ports it added. */
+interface Applied {
+  step: string;
+  state: StepState;
+  renames: Required<PortRenames>;
+  added: { inputs: string[]; outputs: string[] };
+}
+const applied: Applied[] = [];
+/**
+ * When undo or redo changes the codebox's ports under typed rows, each row follows the port it
+ * stood for, through what this dialog applied: back when its step is undone, forward when it is
+ * redone. The history tells which step that is, as two steps can leave the same ports. A port a
+ * step added goes with its undo, whatever its name, and its row stands for it again when the redo
+ * brings it back. Any other change keeps the rows whose port is still there; a row whose port went
+ * is a new port. So applying the typed rows over an undone rename renames again. (Rows that
+ * nothing was typed into show the work's ports again: code-draft.ts.)
+ */
+watch(
+  () => node.value?.ports,
+  after => {
+    // The latest undone first, the earliest redone first.
+    const undone: Applied[] = [],
+      redone: Applied[] = [];
+    for (const a of applied) {
+      const state = stepState(a.step);
+      if (a.state === 'done' && state === 'undone') undone.unshift(a);
+      else if (a.state === 'undone' && state === 'done') redone.push(a);
+      a.state = state;
+    }
+    for (const side of ['inputs', 'outputs'] as const) {
+      const now = (after?.[side] ?? []).map(p => p.id);
+      for (const row of side === 'inputs' ? inputs.value : outputs.value) {
+        for (const a of undone) {
+          if (row.was === undefined) break;
+          if (a.added[side].includes(row.was)) {
+            row.lost = row.was;
+            row.was = undefined;
+          } else {
+            const from = Object.entries(a.renames[side]).find(([, to]) => to === row.was)?.[0];
+            if (from !== undefined) row.was = from;
+          }
+        }
+        for (const a of redone) {
+          if (row.was !== undefined) {
+            if (Object.hasOwn(a.renames[side], row.was)) row.was = a.renames[side][row.was]!;
+          } else if (row.lost !== undefined && a.added[side].includes(row.lost)) {
+            row.was = row.lost;
+            row.lost = undefined;
+          }
+        }
+        if (row.was !== undefined && !now.includes(row.was)) {
+          row.lost = row.was;
+          row.was = undefined;
+        }
+      }
+    }
+  },
+  // Before apply() reads the rows again after its own commit.
+  { flush: 'sync' },
+);
+const renamed = (list: PortRow[]) =>
+  Object.fromEntries(list.filter(p => p.was && p.was !== p.id).map(p => [p.was!, p.id]));
+const cable = (e: PatchEdge) => `${e.from.node}.${e.from.port} → ${e.to.node}.${e.to.port}`;
 // A problem inside a part names the use on the main patch and the codebox at the end of its path;
 // a part used more than once has the same problem in each use, and it is listed once.
 const issues = computed(() => {
@@ -60,7 +139,7 @@ const source = ref<InstanceType<typeof CodeArea> | null>(null);
 const dirty = computed(
   () =>
     code.value !== (node.value?.code ?? '') ||
-    JSON.stringify({ i: inputs.value, o: outputs.value }) !==
+    JSON.stringify({ i: specs(inputs.value), o: specs(outputs.value) }) !==
       JSON.stringify({
         i: node.value?.ports?.inputs,
         o: node.value?.ports?.outputs,
@@ -69,13 +148,16 @@ const dirty = computed(
 /** Apply; over a change to the work only when asked (`over`). */
 function apply(over = false) {
   if (draft.changed.value && !over) return false;
+  const before = session.doc.value;
+  const renames: PortRenames = { inputs: renamed(inputs.value), outputs: renamed(outputs.value) };
   const r = session.commit(
     [
       {
         op: 'setCode',
         node: props.id,
         code: code.value,
-        ports: { inputs: inputs.value, outputs: outputs.value },
+        ports: { inputs: specs(inputs.value), outputs: specs(outputs.value) },
+        renames,
       },
     ],
     { label: `Edit ${props.id} code` },
@@ -84,8 +166,37 @@ function apply(over = false) {
     session.toast('warn', r.error.message);
     return false;
   }
+  const portsBefore = before.nodes[props.id]?.ports;
+  const added = (side: 'inputs' | 'outputs') => {
+    const map = renames[side] ?? {};
+    const targets = new Set(Object.values(map));
+    const had = new Set((portsBefore?.[side] ?? []).map(p => p.id));
+    // A port with a name it did not have before, or with the name of a port renamed away, is new.
+    return (node.value?.ports?.[side] ?? [])
+      .map(p => p.id)
+      .filter(id => !targets.has(id) && (!had.has(id) || Object.hasOwn(map, id)));
+  };
+  // An Apply that changed nothing is no step of the history.
+  if (r.step)
+    applied.push({
+      step: r.step,
+      state: stepState(r.step),
+      renames: { inputs: renames.inputs ?? {}, outputs: renames.outputs ?? {} },
+      added: { inputs: added('inputs'), outputs: added('outputs') },
+    });
+  for (const p of [...inputs.value, ...outputs.value]) {
+    p.was = p.id;
+    p.lost = undefined;
+  }
   draft.applied();
   draft.ask.value = null;
+  // A port that is gone takes its cables with it: say so, or the sound just stops.
+  const dropped = droppedCables(before, session.doc.value, props.id);
+  if (dropped.length)
+    session.toast(
+      'warn',
+      `Disconnected ${dropped.length === 1 ? 'a cable' : `${dropped.length} cables`} from ports that are gone: ${dropped.map(cable).join(', ')}. ${keyName('mod+Z')} brings ${dropped.length === 1 ? 'it' : 'them'} back.`,
+    );
   // Apply turns itself off: the code keeps the keys.
   source.value?.focus();
   return true;
@@ -162,7 +273,7 @@ function tab(e: KeyboardEvent) {
   }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') apply();
 }
-const add = (list: PortSpec[], stem: string) => {
+const add = (list: PortRow[], stem: string) => {
   let k = list.length + 1;
   while (list.some(p => p.id === `${stem}${k}`)) k++;
   list.push({ id: `${stem}${k}`, type: 'signal' });

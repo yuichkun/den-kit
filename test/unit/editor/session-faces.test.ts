@@ -187,7 +187,8 @@ describe('screen parts', () => {
     decorate(session);
     expect(session.makeScreenPart(ALL, 'Rain Logo').ok).toBe(true);
     expect(session.saveToMyParts('rainLogo')).toMatchObject({ ok: true });
-    const saved = session.myParts.value.parts.rainLogo!;
+    const saved = Object.values(session.myParts.value.parts)[0]!;
+    expect(saved.name).toBe('Rain Logo');
     expect(Object.keys(saved.versions[0]!.bundle.assets ?? {}).sort()).toEqual(
       [LOGO, 'assets/den-kit/screw.svg'].sort(),
     );
@@ -196,7 +197,7 @@ describe('screen parts', () => {
     const other = makeSession(storage);
     other.replace(starter('pad', catalog), 'Pad', false);
     const before = other.doc.value;
-    const placed = other.placeMyPart('rainLogo');
+    const placed = other.placeMyPart(saved.id);
     if (!placed.ok) throw new Error(placed.message);
     const use = placed.created[0]!;
     const doc = other.doc.value;
@@ -219,7 +220,7 @@ describe('screen parts', () => {
     // Inside a part there is no plugin to put it on.
     const made = other.commit([{ op: 'makePart', ids: ['filter1'], name: 'Holder' }]);
     if (!made.ok) throw made.error;
-    const inside = other.placeMyPart('rainLogo', { inside: 'holder' });
+    const inside = other.placeMyPart(saved.id, { inside: 'holder' });
     expect(inside.ok).toBe(true);
     expect(Object.keys(other.doc.value.ui.elements)).toEqual([]);
   });
@@ -247,9 +248,9 @@ describe('screen parts', () => {
     const read = parseLibrary(text, catalog);
     if (!read.ok) throw new Error(read.error);
     expect(read.assetData).toEqual({ [LOGO_HASH]: PNG });
-    expect(read.library.parts.rainLogo!.versions[0]!.bundle.assets?.[LOGO]).not.toHaveProperty(
-      'data',
-    );
+    expect(
+      Object.values(read.library.parts)[0]!.versions[0]!.bundle.assets?.[LOGO],
+    ).not.toHaveProperty('data');
     // Another machine: imported, the bytes land in its store and the picture shows.
     const store = new AssetStore(null);
     const elsewhere = makeSession(memoryStorage(), store);
@@ -260,13 +261,14 @@ describe('screen parts', () => {
     await expect.poll(async () => (await store.bytes(LOGO_HASH))?.length ?? 0).toBeGreaterThan(0);
     // Bytes that are not what they say are dropped with a reason (once), the part still comes in.
     const raw = JSON.parse(text);
-    raw.parts.rainLogo.versions[0].bundle.assets[LOGO].data = 'data:image/jpeg;base64,AAAA';
-    raw.parts.rainLogo.versions.push({ ...raw.parts.rainLogo.versions[0], version: 2 });
+    const kept = Object.values<any>(raw.parts)[0];
+    kept.versions[0].bundle.assets[LOGO].data = 'data:image/jpeg;base64,AAAA';
+    kept.versions.push({ ...kept.versions[0], version: 2 });
     const spoiled = parseLibrary(JSON.stringify(raw), catalog);
     if (!spoiled.ok) throw new Error(spoiled.error);
     expect(spoiled.assetData).toEqual({});
     expect(spoiled.report.filter(i => i.code === 'dropped-asset-data')).toHaveLength(1);
-    expect(spoiled.library.parts.rainLogo!.versions).toHaveLength(2);
+    expect(Object.values(spoiled.library.parts)[0]!.versions).toHaveLength(2);
   });
 });
 

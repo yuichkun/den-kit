@@ -1,8 +1,11 @@
 // The contents of the work's files that are not text, by their SHA-256. The
 // record names a file's hash; the bytes live here, kept by the host's storage,
 // so a saved work stays small and the same file added twice is kept once.
-// Files shipped with den-kit are plain URLs. Without storage (tests) the bytes
-// stay in memory for the session.
+// Files shipped with den-kit are plain URLs. Memory holds the contents the open
+// work names (`use`); others, such as those of a removed asset that undo may
+// bring back, are read from the storage again when they are wanted. Without
+// storage (tests) the bytes stay in memory for the session. At a start,
+// `sweepContents` removes from the storage the contents no record names.
 import { checkFile, plainFileName, sha256, shippedPath, typeOfPath } from './files.ts';
 import { MAX_ASSET_BYTES, type AssetMeta } from './ui.ts';
 
@@ -10,6 +13,16 @@ import { MAX_ASSET_BYTES, type AssetMeta } from './ui.ts';
 export interface ContentStorage {
   readContent(hash: string): Promise<Uint8Array | null>;
   writeContent(hash: string, bytes: Uint8Array): Promise<void>;
+}
+
+/** What a start's sweep uses of the host's storage (src/host): its records, and the contents it keeps. */
+export interface SweptStorage {
+  keys(prefix: string): Promise<string[]>;
+  read(key: string): Promise<string | null>;
+  write(key: string, value: string): Promise<void>;
+  remove(key: string): Promise<void>;
+  listContents(): Promise<string[]>;
+  removeContent(hash: string): Promise<void>;
 }
 
 async function imageSize(blob: Blob, mime: string): Promise<{ width?: number; height?: number }> {
@@ -69,9 +82,48 @@ export class AssetStore {
   private readonly storage: ContentStorage | null;
   private memory = new Map<string, Uint8Array>();
   private urls = new Map<string, Promise<string | null>>();
+  /** The object URLs made here that are not let go of: one let go of shows nothing. */
+  private readonly live = new Set<string>();
+  /** The hashes the open work names (`use`); null until told, when memory keeps every content. */
+  private inUse: Set<string> | null = null;
+  /** Every hash kept, read or named by the open work this session: a start's sweep leaves them, as a record may not name them yet. */
+  private readonly keptHere = new Set<string>();
+  private pruning: ReturnType<typeof setTimeout> | null = null;
 
   constructor(storage: ContentStorage | null = null) {
     this.storage = storage;
+  }
+
+  /**
+   * The contents the open work names: memory keeps only these (and lets go of the URLs of the others), and the rest
+   * is read from the storage when it is wanted again. Without storage, memory keeps everything.
+   */
+  use(hashes: Iterable<string>) {
+    this.inUse = new Set(hashes);
+    for (const hash of this.inUse) this.keptHere.add(hash);
+    this.prune();
+  }
+
+  /** Whether this session kept or read contents with this hash, or the open work named them (a start's sweep leaves them). */
+  keptThisSession(hash: string): boolean {
+    return this.keptHere.has(hash);
+  }
+
+  private prune() {
+    if (this.pruning) clearTimeout(this.pruning);
+    this.pruning = null;
+    const inUse = this.inUse;
+    if (!this.storage || !inUse) return;
+    for (const hash of this.memory.keys()) if (!inUse.has(hash)) this.memory.delete(hash);
+    for (const [hash, url] of this.urls)
+      if (!inUse.has(hash)) {
+        this.urls.delete(hash);
+        void url.then(made => {
+          if (!made) return;
+          this.live.delete(made);
+          URL.revokeObjectURL(made);
+        });
+      }
   }
 
   /**
@@ -130,10 +182,16 @@ export class AssetStore {
   /** Keep contents; returns their hash. */
   async put(bytes: Uint8Array): Promise<string> {
     const hash = await sha256(bytes);
+    // Before the write starts: a sweep running meanwhile leaves the contents on their way to the storage.
+    this.keptHere.add(hash);
     if (!this.memory.has(hash)) {
       // Kept by the host first: contents the host refused are not offered as kept.
       await this.storage?.writeContent(hash, bytes);
       this.memory.set(hash, bytes);
+      // Contents the work does not take up, such as a file refused for the work's limits, leave memory once the
+      // change that adds them has had its turn.
+      if (this.storage && this.inUse && !this.inUse.has(hash) && !this.pruning)
+        this.pruning = setTimeout(() => this.prune(), 0);
     }
     return hash;
   }
@@ -145,10 +203,11 @@ export class AssetStore {
 
   /** The contents with this hash, or null when they are not here. */
   async bytes(hash: string): Promise<Uint8Array | null> {
+    this.keptHere.add(hash);
     const known = this.memory.get(hash);
     if (known) return known;
     const read = await this.storage?.readContent(hash);
-    if (read) this.memory.set(hash, read);
+    if (read && (!this.inUse || this.inUse.has(hash))) this.memory.set(hash, read);
     return read ?? null;
   }
 
@@ -172,15 +231,26 @@ export class AssetStore {
     if (!hash) return null;
     let url = this.urls.get(hash);
     if (!url) {
-      url = this.bytes(hash).then(bytes =>
-        bytes ? URL.createObjectURL(new Blob([bytes as BlobPart], { type: meta.mime })) : null,
-      );
+      url = this.bytes(hash).then(bytes => {
+        // Let go of while the contents were read (the work stopped naming them): no URL for them.
+        if (!bytes || this.urls.get(hash) !== url) return null;
+        const made = URL.createObjectURL(new Blob([bytes as BlobPart], { type: meta.mime }));
+        this.live.add(made);
+        return made;
+      });
       this.urls.set(hash, url);
       // Contents that are not here yet may come later: they are looked for again then.
-      const forget = () => void this.urls.delete(hash);
+      const forget = () => {
+        if (this.urls.get(hash) === url) this.urls.delete(hash);
+      };
       url.then(made => made || forget(), forget);
     }
     return url;
+  }
+
+  /** Whether a URL `url` gave still shows its contents: one let go of, as the work stopped naming them, does not. */
+  shows(url: string): boolean {
+    return !url.startsWith('blob:') || this.live.has(url);
   }
 
   /** The asset as a data: URL (to carry it inside a My parts file). */
@@ -195,4 +265,57 @@ export class AssetStore {
       reader.readAsDataURL(blob);
     });
   }
+}
+
+/** The record naming the contents no record named at the last sweep. */
+export const UNNAMED_CONTENTS_KEY = 'den-kit:contents:unnamed';
+const HASHES = /sha256-[0-9a-f]{64}/g,
+  HASH = /^sha256-[0-9a-f]{64}$/;
+
+/**
+ * At a start, remove from the storage the contents no record names (the record of a work, the code parts as last
+ * built, saved parts): those no record named at the sweep before either, so contents another window kept a moment
+ * before saving the record that names them stay. Contents `kept` says were kept this session stay too. A storage
+ * that cannot list its contents or read every record removes nothing. Returns the hashes removed.
+ */
+export async function sweepContents(
+  storage: SweptStorage,
+  kept: (hash: string) => boolean = () => false,
+): Promise<string[]> {
+  const named = new Set<string>();
+  let before = new Set<string>();
+  let held: string[];
+  try {
+    // Contents first: what is kept after this list is left alone, and a record saved meanwhile is read as it is now.
+    held = await storage.listContents();
+    if (!Array.isArray(held)) return [];
+    for (const key of await storage.keys('')) {
+      const text = (await storage.read(key)) ?? '';
+      if (key === UNNAMED_CONTENTS_KEY) before = new Set(text.match(HASHES) ?? []);
+      else for (const hash of text.match(HASHES) ?? []) named.add(hash);
+    }
+  } catch {
+    return [];
+  }
+  const unnamed = held.filter(hash => HASH.test(hash) && !named.has(hash) && !kept(hash));
+  const removed: string[] = [];
+  for (const hash of unnamed) {
+    // Asked again before each removal: the session may have kept the contents again while an earlier one ran. Nothing
+    // comes between this check and the removal starting, and a write the session starts later reaches the storage after it.
+    if (!before.has(hash) || kept(hash)) continue;
+    try {
+      await storage.removeContent(hash);
+      removed.push(hash);
+    } catch {
+      /* tried again at the next start */
+    }
+  }
+  const left = unnamed.filter(hash => !removed.includes(hash) && !kept(hash));
+  try {
+    if (left.length) await storage.write(UNNAMED_CONTENTS_KEY, JSON.stringify(left));
+    else if (before.size) await storage.remove(UNNAMED_CONTENTS_KEY);
+  } catch {
+    /* the next start finds them unnamed again */
+  }
+  return removed;
 }

@@ -1,7 +1,7 @@
 // When the audio engine replaces its AudioContext: every node made counts (a disposed node's processor keeps
 // running until its context closes), a quiet moment is taken when there is one, the sound plays on in the old
-// context until the swap, with its volume, health mute and input, and a node that cannot be made is tried once
-// more in a new context while its load is still the newest.
+// context until the swap, with its volume, health mute, stop (⌘.) and input, and a node that cannot be made is
+// tried once more in a new context while its load is still the newest.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createNode } from '@unworklet/core';
 import { AudioEngine, type EngineOptions, type LoadInfo } from '../../../src/sound/audio-engine.ts';
@@ -263,6 +263,19 @@ describe('replacing the audio context', () => {
     engine.setVolume(0.8);
     await new Promise(resolve => setTimeout(resolve, 300));
     expect(master.gain.value).toBe(0);
+  });
+
+  it('stops the sound that plays on in the old context with the rest, and brings it back with the rest', async () => {
+    const engine = await running({ rotateAfterNodes: 2 });
+    const master = await handedOverInVain(engine);
+    const fresh = engine.master as unknown as FakeNode;
+    engine.setVolume(0.5);
+    engine.panic();
+    expect([master.gain.value, fresh.gain.value]).toEqual([0, 0]);
+    engine.setVolume(0.8);
+    expect([master.gain.value, fresh.gain.value]).toEqual([0, 0]);
+    engine.resume();
+    expect([master.gain.value, fresh.gain.value]).toEqual([0.8, 0.8]);
   });
 
   it('closes the old context on dispose while its sound still plays', async () => {

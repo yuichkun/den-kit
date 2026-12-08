@@ -118,12 +118,13 @@ the sound to `screen`.
 ## The work
 
 - The document holds the work's name, the patch (blocks, cables and codebox sources), the
-  parameters the patch exposes, and the plugin screen (its size, look, controls, decorations
+  parts the patch uses, the parameters the patch exposes, and the plugin screen (its size, look, controls, decorations
   and where code parts sit).
 - The work's files form one tree shaped as a web project: `package.json` and `src/` hold the
   code parts, and `assets/` holds the assets. The record keeps the contents of text files as they
   are and refers to other contents by a hash of the content. Contents never change; replacing
-  a file points it at new content.
+  a file points it at new content. Contents no record names leave the host's storage at a later
+  start, and memory holds only those of the open work.
 - `work` defines the versioned work file. It carries the record, the contents of its non-text
   files, and the playable build: the
   static files that play the work without the editor or a workspace. Those are `player`,
@@ -179,7 +180,7 @@ the sound to `screen`.
   script with the policy in `src/screen/canvas-policy.ts`, which lets it load only its own
   scripts and the drawing code, and make no other request (where a playable build plays,
   see [usage.md](usage.md#known-limitations)). The code reads the parameters and the
-  sound, and moves controls the way a hand would, each move an operation.
+  sound, and moves controls the way a hand would, each move an operation while editing.
 - The look's CSS is in the document and applies in den-kit's own page, so its text never
   reaches the page: `src/work/css.ts` reads it as CSS and writes a rule that applies only
   inside the plugin screen and loads only the work's assets, and the plugin's window

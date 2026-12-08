@@ -1,5 +1,6 @@
-// What a host provides to den-kit (docs/architecture.md, "Interfaces"): types, the
-// AI interface's size limits (ai.ts) and the ways of naming keys a host picks from (keys.ts). den-kit's modules use a Host and never ask
+// What a host provides to den-kit (docs/architecture.md, "Interfaces"): types only; the
+// AI interface's size limits (ai.ts) and the ways of naming keys a host picks from
+// (keys.ts) are imported from their own files. den-kit's modules use a Host and never ask
 // which host they run in (docs/principles.md, principle 4). A feature some hosts lack
 // is a null here (for the workspace, a null `kind`), never a check for a host. Each
 // host implements these outside src/.
@@ -46,6 +47,10 @@ export interface Storage {
   /** Contents of a work's files, by their SHA-256 (sha256-…); null when not kept here. */
   readContent(hash: string): Promise<Uint8Array | null>;
   writeContent(hash: string, bytes: Uint8Array): Promise<void>;
+  /** The hashes of every content kept here. */
+  listContents(): Promise<string[]>;
+  /** Stop keeping a content (nothing happens when it is not kept). */
+  removeContent(hash: string): Promise<void>;
 }
 
 export interface Account {

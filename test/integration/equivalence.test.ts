@@ -1,5 +1,7 @@
 // References, not audio goldens: the starters built from modules must reproduce
-// den's own engines sample for sample, and Empty its audio input.
+// den's own engines sample for sample, and Empty its audio input. One difference is
+// den-kit's own: a note that takes a voice still sounding waits while the voice fades
+// out (retrigger.test.ts), so a phrase is compared up to the first such note.
 import { describe, expect, it, beforeAll } from 'vite-plus/test';
 import { renderOffline } from '@unworklet/offline';
 import {
@@ -64,12 +66,14 @@ const cases = [
     parameters: percussionParameters,
     phrase: PHRASES.percussion,
     quanta: 1400,
+    // At quantum 668 a hit retriggers the voice while the previous one still rings.
+    until: 668,
   },
   { id: 'pad', config: padConfig, parameters: padParameters, phrase: PHRASES.pad, quanta: 1200 },
 ] as const;
 
 describe('starter instruments reproduce den createInstrument', () => {
-  for (const c of cases) {
+  for (const c of cases as ReadonlyArray<(typeof cases)[number] & { until?: number }>) {
     it(`${c.id}: sample-identical to createInstrument`, async () => {
       const generated = generate(starter(c.id, catalog), catalog);
       expect(generated.issues.filter(i => i.severity === 'error')).toEqual([]);
@@ -88,8 +92,9 @@ describe('starter instruments reproduce den createInstrument', () => {
         events,
         params: params(c.parameters),
       });
-      const k = kit.outputs.main!,
-        d = den.outputs.main!;
+      const end = (c.until ?? c.quanta) * 128;
+      const k = kit.outputs.main!.map(ch => ch.subarray(0, end)),
+        d = den.outputs.main!.map(ch => ch.subarray(0, end));
       let peak = 0;
       for (const s of d[0]!) peak = Math.max(peak, Math.abs(s));
       expect(peak).toBeGreaterThan(0.001);

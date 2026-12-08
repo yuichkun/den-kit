@@ -1030,6 +1030,240 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('codebox: renaming a port in the editor keeps its cable, plugin control and value; removing one says what it disconnected', async () => {
+    const { page, errors } = await fresh();
+    const box = (inputs: string) =>
+      `import { defineSubgraph, type Node } from '@unworklet/core';\nexport default defineSubgraph(() => ({\n  tick(i: { ${inputs
+        .split(' ')
+        .map(id => `${id}: Node<'f32'>`)
+        .join('; ')} }) {\n    return { out: ${inputs
+        .split(' ')
+        .map(id => `i.${id}`)
+        .reduce((a, b) => `${a}.mul(${b})`)} };\n  },\n}));\n`;
+    await page.evaluate(
+      ([code]) =>
+        (window as any).__kit.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'box1',
+              type: 'kit.codebox',
+              pos: { x: 0, y: 600 },
+              code,
+              ports: {
+                inputs: [
+                  { id: 'in', type: 'signal' },
+                  { id: 'amt', type: 'signal' },
+                ],
+                outputs: [{ id: 'out', type: 'signal' }],
+              },
+            },
+          },
+          { op: 'setValue', node: 'box1', port: 'amt', value: 0.3 },
+          { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box1', port: 'in' } },
+          {
+            op: 'connect',
+            from: { node: 'box1', port: 'out' },
+            to: { node: 'out1', port: 'left' },
+            replace: true,
+          },
+        ]),
+      [box('in amt')],
+    );
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    // amt goes on the plugin as a knob, as a person does it.
+    await kit(page, k => k.select(['box1']));
+    await page.click('[data-testid=inspector] [data-expose=amt]');
+    const into = () =>
+      kit(page, k =>
+        Object.values(k.doc.value.edges)
+          .filter((e: any) => e.to.node === 'box1')
+          .map((e: any) => `${k.doc.value.nodes[e.from.node].type}->${e.to.port}`)
+          .sort(),
+      );
+    assert.deepEqual(await into(), ['kit.gain->in', 'ui.knob->amt']);
+    const before = await snapshot(page);
+
+    await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
+    const ports = page.locator('[data-testid=codebox-editor] .port input');
+    // Overlapping renames: in takes amt's name, and amt becomes level.
+    await ports.nth(0).fill('amt');
+    await ports.nth(1).fill('level');
+    await page.locator('[data-testid=codebox-source]').fill(box('amt level'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['kit.gain->amt', 'ui.knob->level']);
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.box1.values), { amt: 0, level: 0.3 });
+    assert.equal(
+      await kit(page, k => k.toasts.value.some((t: any) => /Disconnected/.test(t.text))),
+      false,
+      'nothing was disconnected',
+    );
+    // Undone with the editor open, rows that nothing was typed into show the ports again.
+    await kit(page, k => k.undo());
+    assert.equal(await snapshot(page), before);
+    const names = () => ports.evaluateAll(els => els.map(e => (e as HTMLInputElement).value));
+    assert.deepEqual(await names(), ['in', 'amt', 'out']);
+    // Renamed and applied again, then renamed further and the Apply undone under the typing: the
+    // typed rows still stand for their ports, so applying them over the undo renames from the
+    // old names.
+    await ports.nth(0).fill('amt');
+    await ports.nth(1).fill('level');
+    await page.locator('[data-testid=codebox-source]').fill(box('amt level'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await ports.nth(1).fill('depth');
+    await page.locator('[data-testid=codebox-source]').fill(box('amt depth'));
+    await kit(page, k => k.undo());
+    assert.equal(await snapshot(page), before);
+    await page.click('[data-testid=code-notice] button[data-action=overwrite]');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['kit.gain->amt', 'ui.knob->depth']);
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.box1.values), { amt: 0, depth: 0.3 });
+    // The rename is one step: one undo brings the old names, cables and value back.
+    await page.click('[data-testid=codebox-editor] button:text-is("Close")');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+    assert.equal(await snapshot(page), before);
+
+    // Removing a port still disconnects its cable, and says so.
+    await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
+    await page.locator('[data-testid=codebox-editor] .port button').nth(1).click();
+    await page.locator('[data-testid=codebox-source]').fill(box('in'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['kit.gain->in']);
+    // It names the undo key as the host does: Ctrl+Z on Windows and Linux, ⌘Z on a Mac.
+    await page.waitForFunction(() => {
+      const kit = (window as any).__kit;
+      const undo = kit.keys.name('mod+Z');
+      return kit.toasts.value.some(
+        (t: { text: string }) =>
+          /^Disconnected a cable from ports that are gone: knob\d+\.out → box1\.amt\. /.test(
+            t.text,
+          ) && t.text.endsWith(`. ${undo} brings it back.`),
+      );
+    });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('codebox: a port added in the editor, undone and redone while it is open, is still the port its row renames', async () => {
+    const { page, errors } = await fresh();
+    const box = (inputs: string) =>
+      `import { defineSubgraph, type Node } from '@unworklet/core';\nexport default defineSubgraph(() => ({\n  tick(i: { ${inputs
+        .split(' ')
+        .map(id => `${id}: Node<'f32'>`)
+        .join('; ')} }) {\n    return { out: ${inputs
+        .split(' ')
+        .map(id => `i.${id}`)
+        .reduce((a, b) => `${a}.mul(${b})`)} };\n  },\n}));\n`;
+    await page.evaluate(
+      ([code]) =>
+        (window as any).__kit.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'box1',
+              type: 'kit.codebox',
+              pos: { x: 0, y: 600 },
+              code,
+              ports: {
+                inputs: [{ id: 'in', type: 'signal' }],
+                outputs: [{ id: 'out', type: 'signal' }],
+              },
+            },
+          },
+          { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box1', port: 'in' } },
+          {
+            op: 'connect',
+            from: { node: 'box1', port: 'out' },
+            to: { node: 'out1', port: 'left' },
+            replace: true,
+          },
+        ]),
+      [box('in')],
+    );
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    const into = () =>
+      kit(page, k =>
+        Object.values(k.doc.value.edges)
+          .filter((e: any) => e.to.node === 'box1')
+          .map((e: any) => `${e.from.node}->${e.to.port}`)
+          .sort(),
+      );
+    // An input added in the editor, then a cable and a value for it made outside it.
+    await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
+    await page.click('[data-testid=codebox-editor] button:text-is("+ input")');
+    const ports = page.locator('[data-testid=codebox-editor] .port input');
+    await ports.nth(1).fill('amt');
+    await page.locator('[data-testid=codebox-source]').fill(box('in amt'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await kit(page, k =>
+      k.commit([
+        { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box1', port: 'amt' } },
+        { op: 'setValue', node: 'box1', port: 'amt', value: 0.3 },
+      ]),
+    );
+    // Both undone, then both redone, with the editor still open.
+    await kit(page, k => (k.undo(), k.undo(), k.redo(), k.redo()));
+    assert.deepEqual(await into(), ['gain1->amt', 'gain1->in']);
+    // Renamed in the editor, the input keeps its cable and value.
+    await ports.nth(1).fill('level');
+    await page.locator('[data-testid=codebox-source]').fill(box('in level'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['gain1->in', 'gain1->level']);
+    assert.equal(await kit(page, k => k.doc.value.nodes.box1.values.level), 0.3);
+    // One Apply renames in to src and adds another input named in; undone and redone, the new
+    // row is still the new input, not the one renamed away from its name.
+    await ports.nth(0).fill('src');
+    await page.click('[data-testid=codebox-editor] button:text-is("+ input")');
+    await ports.nth(2).fill('in');
+    await page.locator('[data-testid=codebox-source]').fill(box('src level in'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['gain1->level', 'gain1->src']);
+    await kit(page, k => (k.undo(), k.redo()));
+    await ports.nth(2).fill('mod');
+    await page.locator('[data-testid=codebox-source]').fill(box('src level mod'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['gain1->level', 'gain1->src']);
+    assert.deepEqual(
+      await kit(page, k => k.doc.value.nodes.box1.ports.inputs.map((p: any) => p.id)),
+      ['src', 'level', 'mod'],
+    );
+    // mod renamed to x, then x removed and an input named mod added: the second Apply leaves the
+    // ports the first started from. That new mod gets a cable and a value outside the editor, its
+    // row is typed c, and both steps are undone and redone: the row is still the new mod.
+    await ports.nth(2).fill('x');
+    await page.locator('[data-testid=codebox-source]').fill(box('src level x'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await page.locator('[data-testid=codebox-editor] .port button').nth(2).click();
+    await page.click('[data-testid=codebox-editor] button:text-is("+ input")');
+    await ports.nth(2).fill('mod');
+    await page.locator('[data-testid=codebox-source]').fill(box('src level mod'));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await kit(page, k =>
+      k.commit([
+        { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box1', port: 'mod' } },
+        { op: 'setValue', node: 'box1', port: 'mod', value: 0.5 },
+      ]),
+    );
+    await ports.nth(2).fill('c');
+    await page.locator('[data-testid=codebox-source]').fill(box('src level c'));
+    await kit(page, k => (k.undo(), k.undo(), k.redo(), k.redo()));
+    await page.click('[data-testid=codebox-editor] button.primary');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await into(), ['gain1->c', 'gain1->level', 'gain1->src']);
+    assert.equal(await kit(page, k => k.doc.value.nodes.box1.values.c), 0.5);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('import refuses broken files with a reason; export → import round-trips; code view highlights the selection', async () => {
     const { page } = await fresh();
     // den-kit keeps one work: the menu says an import replaces it.

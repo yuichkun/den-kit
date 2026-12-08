@@ -14,7 +14,7 @@ import { validate } from '../../../src/work/validate.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
 
-/** My parts holding "Tone" (the bass's oscillator and filter, with a description). */
+/** My parts holding "Tone" under the id "tone" (the bass's oscillator and filter, with a description). */
 function shelf(): Library {
   const doc = applyIntents(
     starter('bass', catalog),
@@ -24,7 +24,7 @@ function shelf(): Library {
     ],
     catalog,
   ).doc;
-  return saveToLibrary(emptyLibrary(), doc, 'tone').library;
+  return { parts: { tone: { ...saveToLibrary(emptyLibrary(), doc, 'tone').entry, id: 'tone' } } };
 }
 function workspace(library: Library) {
   const state = { live: starter('pad', catalog), landed: [] as Intent[][] };
