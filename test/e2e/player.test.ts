@@ -8,7 +8,8 @@
 // player's own state. The record and the build are of the work as it was when the
 // export started: the build's document is the record's without the text files
 // outside assets/, which only the record keeps. The build plays
-// the whole sound, whatever the editor has soloed. The sound comes back after the
+// the whole sound, whatever the editor has soloed, and names the work's assets the
+// server does not send while it plays the rest. The sound comes back after the
 // browser or device suspends it, and after the audio device closes; a build missing
 // one of its files, and a page on an origin the browser does not let play, say so
 // instead of offering to play, and a page opened as a file says how to open it. A
@@ -116,10 +117,16 @@ function toneWav(amplitude: number): number[] {
   return Array.from(new Uint8Array(view.buffer));
 }
 const servers: Server[] = [];
-async function serve(files: Map<string, Uint8Array>, headers: Record<string, string>) {
+/** Serves the files; a path in `stalled` is never answered. */
+async function serve(
+  files: Map<string, Uint8Array>,
+  headers: Record<string, string>,
+  stalled: string[] = [],
+) {
   const server = createServer((req, res) => {
     const path =
       decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname.slice(1)) || 'index.html';
+    if (stalled.includes(path)) return;
     const data = files.get(path);
     if (!data) {
       res.writeHead(404).end();
@@ -142,7 +149,10 @@ before(async () => {
   h = await startHarness({ pod: true });
 });
 after(async () => {
-  for (const s of servers) s.close();
+  for (const s of servers) {
+    s.closeAllConnections();
+    s.close();
+  }
   await h?.close();
 });
 
@@ -733,6 +743,142 @@ describe('the player page', () => {
     await player.keyboard.down('a');
     assert.ok((await peak(player)) > 0.001, 'a note sounds');
     await player.keyboard.up('a');
+    await player.close();
+  });
+
+  it("names the work's assets the server did not send, and plays the rest", async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    // A short sound and a picture, in the work's files.
+    const wav = new Uint8Array(44 + 800);
+    const view = new DataView(wav.buffer);
+    const text = (at: number, s: string) =>
+      [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    text(0, 'RIFF');
+    view.setUint32(4, 36 + 800, true);
+    text(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, 8000, true);
+    view.setUint32(28, 16000, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    text(36, 'data');
+    view.setUint32(40, 800, true);
+    const exported = await page.evaluate(
+      async ([wav, logo]) => {
+        const k = (window as any).__kit;
+        const add = async (data: BlobPart, name: string, type: string) =>
+          (await k.addAssetFile(new File([data], name, { type })))?.id;
+        const ids = [
+          await add(new Uint8Array(wav as number[]), 'tone.wav', 'audio/wav'),
+          await add(logo as string, 'logo.svg', 'image/svg+xml'),
+        ];
+        return { ids, bytes: Array.from((await k.exportWork()) as Uint8Array) };
+      },
+      [Array.from(wav), LOGO] as const,
+    );
+    await page.close();
+    assert.deepEqual(exported.ids, ['assets/tone.wav', 'assets/logo.svg']);
+    const whole = new Map(
+      [...entriesOf(exported.bytes)]
+        .filter(([p]) => p.startsWith('build/'))
+        .map(([p, d]) => [p.slice('build/'.length), d] as const),
+    );
+    const ready = (player: Page) =>
+      player.waitForFunction(
+        () =>
+          document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'ready',
+        null,
+        { timeout: 30000 },
+      );
+    // Served whole: nothing to say, once the page has asked for both.
+    const all = await h.browser.newPage();
+    const fetched = new Set<string>();
+    all.on('response', r => fetched.add(new URL(r.url()).pathname));
+    await all.goto(`${await serve(whole, ISOLATED)}/index.html`);
+    await ready(all);
+    for (
+      let i = 0;
+      i < 200 && !(fetched.has('/assets/tone.wav') && fetched.has('/assets/logo.svg'));
+      i++
+    )
+      await all.waitForTimeout(50);
+    assert.ok(fetched.has('/assets/tone.wav') && fetched.has('/assets/logo.svg'), 'both asked for');
+    await all.waitForTimeout(100);
+    assert.equal(await all.locator('[data-testid=player-message]').count(), 0);
+    await all.close();
+    // A server that never answers for an asset holds back neither the rest nor the naming of one it did not send.
+    const stalled = await h.browser.newPage();
+    await stalled.goto(
+      `${await serve(new Map([...whole].filter(([p]) => p !== 'assets/tone.wav')), ISOLATED, [
+        'assets/logo.svg',
+      ])}/index.html`,
+    );
+    await ready(stalled);
+    await stalled.waitForSelector('[data-testid=player-message]');
+    assert.equal(
+      await stalled.textContent('[data-testid=player-message]'),
+      'The server did not send assets/tone.wav, so the work plays without it. Put the whole build folder on the server, then reload this page.',
+    );
+    await stalled.click('[data-testid=player-start]');
+    await waitPlaying(stalled);
+    await stalled.close();
+    // Served without them: the page names them, and the rest plays.
+    const site = await serve(
+      new Map([...whole].filter(([p]) => p !== 'assets/tone.wav' && p !== 'assets/logo.svg')),
+      ISOLATED,
+    );
+    const player = await h.browser.newPage();
+    await player.goto(`${site}/index.html`);
+    await ready(player);
+    const said =
+      'The server did not send assets/logo.svg and assets/tone.wav, so the work plays without them. Put the whole build folder on the server, then reload this page.';
+    // Each asset is checked on its own, and the message names each as its answer comes: wait for both.
+    const message = player.locator('[data-testid=player-message]');
+    for (let i = 0; i < 100 && (await message.textContent()) !== said; i++)
+      await player.waitForTimeout(50);
+    assert.equal(await message.textContent(), said);
+    await player.click('[data-testid=player-start]');
+    await waitPlaying(player);
+    assert.equal(await player.textContent('[data-testid=player-message]'), said);
+    await player.keyboard.down('a');
+    await player.waitForTimeout(200);
+    assert.ok((await peak(player)) > 0.001, 'a note sounds');
+    await player.keyboard.up('a');
+    await player.close();
+  });
+
+  it("plays with many of the work's assets left unanswered: their checks leave the connections to the sound", async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    // More pictures than the browser opens connections to one server for.
+    const exported = await page.evaluate(async logo => {
+      const k = (window as any).__kit;
+      const ids: string[] = [];
+      for (let i = 0; i < 8; i++)
+        ids.push(
+          (await k.addAssetFile(new File([logo], `pic${i}.svg`, { type: 'image/svg+xml' })))?.id,
+        );
+      return { ids, bytes: Array.from((await k.exportWork()) as Uint8Array) };
+    }, LOGO);
+    await page.close();
+    assert.equal(exported.ids.length, 8);
+    const whole = new Map(
+      [...entriesOf(exported.bytes)]
+        .filter(([p]) => p.startsWith('build/'))
+        .map(([p, d]) => [p.slice('build/'.length), d] as const),
+    );
+    const player = await h.browser.newPage();
+    await player.goto(`${await serve(whole, ISOLATED, exported.ids)}/index.html`);
+    await player.waitForFunction(
+      () => document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'ready',
+      null,
+      { timeout: 30000 },
+    );
+    await player.click('[data-testid=player-start]');
+    await waitPlaying(player);
     await player.close();
   });
 
