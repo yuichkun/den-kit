@@ -88,6 +88,8 @@ export interface PlayableManifest {
     meta: unknown;
     processorName: string;
     sampleRate: number;
+    /** The length in frames of each audio asset it was compiled for, by path: the player sizes the same slots. */
+    assetFrames?: Record<string, number>;
   };
   /** The build carries the code parts' pages (under parts/). */
   parts: boolean;

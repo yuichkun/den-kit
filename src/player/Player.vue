@@ -201,7 +201,14 @@ onMounted(async () => {
     };
     await registerFonts(read.doc);
     doc.value = read.doc;
-    generated.value = generate(read.doc, catalog);
+    // The slots hold what the build's sound was compiled for.
+    const frames = manifest.processor.assetFrames ?? {};
+    generated.value = generate(read.doc, catalog, {
+      assetFrames: (_, path) => {
+        const n = frames[path];
+        return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+      },
+    });
     partsWanted.value = manifest.parts;
     partsAt.value = partsAddress(new URLSearchParams(location.search).get('parts'));
     if (!partsAt.value)
@@ -262,6 +269,7 @@ function loads(): AssetLoad[] {
       path
         ? fetch(path).then(async r => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null))
         : Promise.resolve(null),
+    capacity: slot.capacity,
   }));
 }
 

@@ -72,7 +72,9 @@ export async function buildPlayable(
 ): Promise<{ build: PlayableBuild; notes: string[]; missing: string[] }> {
   const notes: string[] = [];
   const missing: string[] = [];
-  const generated = generate(doc, session.catalog);
+  // Each slot's resident holds its sound, as in the editor; the player sizes them the same from the manifest.
+  const assetFrames = await session.soundFramesOf(doc);
+  const generated = generate(doc, session.catalog, { assetFrames: (_, path) => assetFrames[path] });
   const artifact = generated.source
     ? await session.compileApart(doc, generated).catch(() => null)
     : null;
@@ -130,6 +132,7 @@ export async function buildPlayable(
       meta: artifact.meta,
       processorName: artifact.processorName,
       sampleRate: artifact.sampleRate,
+      assetFrames,
     },
     parts,
   };

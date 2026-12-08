@@ -188,7 +188,7 @@ describe('a beat: kick, snare and hat Samplers on three rows', () => {
     const g = generate(doc, catalog);
     const messages = g.assets.map(slot => ({
       name: slot.event,
-      payload: { data: sound(SOUNDS[slot.node as keyof typeof SOUNDS]) },
+      payload: { data: sound(SOUNDS[slot.node as keyof typeof SOUNDS]), offset: 0 },
       atQuantum: 0,
     }));
     // A slot for each channel of each Sampler; a mono sound is the same in both, and out is their mean.

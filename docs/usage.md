@@ -91,8 +91,9 @@ work and a **Sampler** module that plays it, named after the file, where you dro
 under **Files** in the inspector. The Sampler plays the file each time its gate opens (in a
 voice, on each note), or loops it while the gate is open. A file that arrives while the
 gate is open, as when the work opens or you choose another file, plays from its start.
-**L** and **R** carry the file's two channels, and **Mono** their mean. Choosing another
-file does not recompile. A codebox reads assets with
+**L** and **R** carry the file's two channels, and **Mono** their mean. A Sampler holds as
+much of a file as the file has: choosing another file recompiles only when it is longer
+than what the Sampler holds now (at least about 1.4 seconds). A codebox reads assets with
 `import { audio, bytes } from '@den-kit/assets'`,
 naming each file by its path written out, such as `audio('assets/kick.wav')`.
 
@@ -170,8 +171,8 @@ files have not changed since.
   dynamic `import()` unless the server sends the canvas worker's script with its
   policy (`src/screen/canvas-policy.ts`).
 - MIDI plays notes only: the sustain pedal, other controllers and pitch bend do nothing.
-- The Sampler and a codebox's `audio()` use the first 65,536 samples of a file (about
-  1.4 seconds). `bytes()` reads the first 64 KB.
+- The Sampler and a codebox's `audio()` use the first 4,194,304 samples of a file (about
+  87 seconds). `bytes()` reads the first 64 KB.
 - An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its
   extension: `キック.wav`, named only in Japanese, becomes `file.wav`.
 - An AI request takes up to 40,000 characters of notes, sticky notes and sketch text

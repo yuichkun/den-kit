@@ -6,6 +6,7 @@
 import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { renderOffline } from '@unworklet/offline';
 import { catalog } from '../../src/sound/blocks/index.ts';
+import { MIN_ASSET_FRAMES, assetCapacity, audioChunks } from '../../src/sound/assets.ts';
 import { currentAssets, generate } from '../../src/sound/codegen.ts';
 import { evaluate } from '../../src/sound/compile/evaluate.ts';
 import { sha256 } from '../../src/work/files.ts';
@@ -80,11 +81,23 @@ describe('a sampler plays an audio asset', () => {
     expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
     expect(currentAssets(doc, catalog, g)).toEqual([
       {
-        slot: { event: 'kitAsset0', kind: 'left', node: 'sampler1', config: 'sound' },
+        slot: {
+          event: 'kitAsset0',
+          kind: 'left',
+          node: 'sampler1',
+          config: 'sound',
+          capacity: MIN_ASSET_FRAMES,
+        },
         path: 'assets/tone.wav',
       },
       {
-        slot: { event: 'kitAsset1', kind: 'right', node: 'sampler1', config: 'sound' },
+        slot: {
+          event: 'kitAsset1',
+          kind: 'right',
+          node: 'sampler1',
+          config: 'sound',
+          capacity: MIN_ASSET_FRAMES,
+        },
         path: 'assets/tone.wav',
       },
     ]);
@@ -95,8 +108,8 @@ describe('a sampler plays an audio asset', () => {
       duration: 0.12,
       params: params(g.values),
       messages: [
-        { name: 'kitAsset0', payload: { data: sound }, atQuantum: 0 },
-        { name: 'kitAsset1', payload: { data: sound }, atQuantum: 0 },
+        { name: 'kitAsset0', payload: { data: sound, offset: 0 }, atQuantum: 0 },
+        { name: 'kitAsset1', payload: { data: sound, offset: 0 }, atQuantum: 0 },
       ],
       events: [
         {
@@ -127,8 +140,8 @@ describe('a sampler plays an audio asset', () => {
         duration: 0.1,
         params: params(g.values),
         messages: [
-          { name: 'kitAsset0', payload: { data: left }, atQuantum: 0 },
-          { name: 'kitAsset1', payload: { data: right }, atQuantum: 0 },
+          { name: 'kitAsset0', payload: { data: left, offset: 0 }, atQuantum: 0 },
+          { name: 'kitAsset1', payload: { data: right, offset: 0 }, atQuantum: 0 },
         ],
         events: [
           {
@@ -203,10 +216,10 @@ describe('a sampler plays an audio asset', () => {
       duration: 0.15,
       params: params(g.values),
       messages: [
-        { name: 'kitAsset0', payload: { data: first }, atQuantum: 4 },
-        { name: 'kitAsset1', payload: { data: first }, atQuantum: 4 },
-        { name: 'kitAsset0', payload: { data: second }, atQuantum: 30 },
-        { name: 'kitAsset1', payload: { data: second }, atQuantum: 30 },
+        { name: 'kitAsset0', payload: { data: first, offset: 0 }, atQuantum: 4 },
+        { name: 'kitAsset1', payload: { data: first, offset: 0 }, atQuantum: 4 },
+        { name: 'kitAsset0', payload: { data: second, offset: 0 }, atQuantum: 30 },
+        { name: 'kitAsset1', payload: { data: second, offset: 0 }, atQuantum: 30 },
       ],
     });
     const out = result.outputs.main![0]!;
@@ -217,6 +230,56 @@ describe('a sampler plays an audio asset', () => {
     const again = out.findIndex((s, i) => i >= 30 * 128 && s < -1e-6);
     expect(again).toBeLessThan(30 * 128 + 4);
     for (let k = 0; k < 2000; k++) expect(out[again + k]).toBeCloseTo(second[k]!, 5);
+  });
+});
+
+describe('a sound longer than the least a resident holds', () => {
+  it('goes in chunks, plays to its end, and the processor says how many chunks arrived', async () => {
+    const doc = await work([
+      {
+        op: 'addNode',
+        node: {
+          id: 'sampler1',
+          type: 'den.samplePlayer',
+          config: { sound: 'assets/tone.wav' },
+          values: { gate: true },
+        },
+      },
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      wire('sampler1.out', 'out1.left'),
+    ]);
+    const frames = 100_000;
+    const g = generate(doc, catalog, { assetFrames: () => frames });
+    const capacity = g.assets[0]!.capacity!;
+    expect(capacity).toBe(assetCapacity(frames));
+    expect(capacity).toBeGreaterThan(MIN_ASSET_FRAMES);
+    const sound = ramp(frames, 0.1, 0.9);
+    const chunks = audioChunks(
+      { numberOfChannels: 1, length: frames, getChannelData: () => sound },
+      'left',
+      capacity,
+    );
+    // Both channels' chunks, as many to a quantum as the page has on their way at once.
+    const messages = chunks.flatMap((payload, k) =>
+      ['kitAsset0', 'kitAsset1'].map(name => ({ name, payload, atQuantum: Math.floor(k / 4) })),
+    );
+    const { processor } = evaluate(g.source, registry);
+    const result = await renderOffline(processor, {
+      sampleRate: 48000,
+      duration: 2.2,
+      params: params(g.values),
+      messages,
+    });
+    const out = result.outputs.main![0]!;
+    const start = out.findIndex(s => Math.abs(s) > 1e-6);
+    expect(start).toBeLessThan(4);
+    for (const k of [0, MIN_ASSET_FRAMES - 1, MIN_ASSET_FRAMES, 90_000, frames - 1])
+      expect(out[start + k]).toBeCloseTo(sound[k]!, 5);
+    expect(out[start + frames + 10]).toBe(0);
+    const acked = result.events
+      .filter(e => e.name === 'kitAssetAck')
+      .reduce((n, e) => n + (e.payload as { chunks: number }).chunks, 0);
+    expect(acked).toBe(messages.length);
   });
 });
 
@@ -247,8 +310,8 @@ export default defineSubgraph((config: { sampleRate: number }) => {
     const g = generate(doc, catalog);
     expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
     expect(g.assets).toEqual([
-      { event: 'kitAsset0', kind: 'left', path: 'assets/tone.wav' },
-      { event: 'kitAsset1', kind: 'right', path: 'assets/tone.wav' },
+      { event: 'kitAsset0', kind: 'left', path: 'assets/tone.wav', capacity: MIN_ASSET_FRAMES },
+      { event: 'kitAsset1', kind: 'right', path: 'assets/tone.wav', capacity: MIN_ASSET_FRAMES },
       { event: 'kitAsset2', kind: 'bytes', path: 'assets/table.bin' },
     ]);
     const left = ramp(2000, -0.5, -0.25);
@@ -260,8 +323,8 @@ export default defineSubgraph((config: { sampleRate: number }) => {
       duration: 0.05,
       params: params(g.values),
       messages: [
-        { name: 'kitAsset0', payload: { data: left }, atQuantum: 0 },
-        { name: 'kitAsset1', payload: { data: right }, atQuantum: 0 },
+        { name: 'kitAsset0', payload: { data: left, offset: 0 }, atQuantum: 0 },
+        { name: 'kitAsset1', payload: { data: right, offset: 0 }, atQuantum: 0 },
         { name: 'kitAsset2', payload: { data: table, length: table.length }, atQuantum: 0 },
       ],
     });

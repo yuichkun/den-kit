@@ -10,7 +10,7 @@ import {
   steppedParams,
   type Generated,
 } from '../sound/codegen.ts';
-import type { AssetLoad } from '../sound/assets.ts';
+import { SOUND_RATE, decodedAsset, type AssetLoad } from '../sound/assets.ts';
 import {
   History,
   commit as commitWork,
@@ -1130,6 +1130,9 @@ export class KitSession {
     // A knob may stand for several AudioParams (each use of a part, each copy of a spread knob) or none (a use's parameter
     // sets it): the patch is expanded again and every AudioParam whose value moved is sent.
     if (!structural && ops.length) {
+      // Other contents in a sound's place may be longer than its slot's resident holds.
+      if (ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/')))
+        void this.growToFit();
       if (!ops.some(op => op.op === 'setValue' || (op.op === 'setField' && op.field === 'spread')))
         return;
       const g = this.generated.value;
@@ -1149,22 +1152,97 @@ export class KitSession {
       if (changed) this.generated.value = { ...g, values: next };
       return;
     }
-    const generated = generate(
-      this.doc.value,
-      catalog,
-      this.solo.value ? { solo: this.solo.value } : {},
-    );
-    const same = generated.hash && generated.hash === this.generated.value.hash;
+    // While each slot's sound fits its resident, the resident stays as it is; a new compile holds what each sound needs.
+    const fitted = this.generateLive(true);
+    const same = fitted.hash && fitted.hash === this.generated.value.hash;
+    const generated = same ? fitted : this.generateLive(false);
     this.generated.value = generated;
     if (same) {
       // The same code can mark other params stepped (a knob's unit set to note).
       const stepped = steppedParams(generated);
       for (const [name, value] of Object.entries(generated.values))
         this.engine.setParam(name, value, stepped.includes(name));
-      // A sampler pointed at another sound, or an asset replaced: new samples, no recompile.
+      // A sampler pointed at another sound, or an asset replaced: new samples, and a recompile only for a longer sound.
       this.engine.setAssets(this.assetLoads());
+      void this.growToFit();
       return;
     }
+    this.scheduleCompile();
+  }
+
+  /** The length in frames of each sound the slots have read, by its contents key (0: not audio, or not here). */
+  private soundFrames = new Map<string, number>();
+  /**
+   * The sound of the work as it stands, each slot's resident sized to its sound (unknown length: the least);
+   * `fit`: no smaller than in the sound generated last, so that a sound that fits needs no recompile.
+   */
+  private generateLive(fit: boolean): Generated {
+    const files = assetsOf(this.doc.value.files);
+    const held = new Map(
+      fit ? this.generated.value.assets.map(slot => [slot.event, slot.capacity ?? 0]) : [],
+    );
+    return generate(this.doc.value, catalog, {
+      ...(this.solo.value ? { solo: this.solo.value } : {}),
+      assetFrames: (event, path) => {
+        const meta = path ? files[path] : undefined;
+        const key = meta ? (meta.hash ?? meta.url ?? '') : '';
+        const frames = key ? this.soundFrames.get(key) : undefined;
+        return Math.max(frames ?? 0, held.get(event) ?? 0) || undefined;
+      },
+    });
+  }
+  /** The sounds the slots read whose length is not known yet, by contents key. */
+  private unknownSounds(): Map<string, AssetMeta> {
+    const files = assetsOf(this.doc.value.files);
+    const unknown = new Map<string, AssetMeta>();
+    for (const { slot, path } of currentAssets(
+      this.doc.value,
+      catalog,
+      this.generated.value,
+      this.solo.value ? { solo: this.solo.value } : {},
+    )) {
+      const meta = path ? files[path] : undefined;
+      const key = meta ? (meta.hash ?? meta.url ?? '') : '';
+      if (meta && key && slot.kind !== 'bytes' && !this.soundFrames.has(key))
+        unknown.set(key, meta);
+    }
+    return unknown;
+  }
+  /** Learns the length of each of these sounds by decoding it. */
+  private async learnFrames(unknown: Map<string, AssetMeta>) {
+    await Promise.all([...unknown].map(([key, meta]) => this.framesOfSound(key, meta)));
+  }
+  /** A sound's length, decoded if need be: undefined while its contents are not here (asked again next time). */
+  private async framesOfSound(key: string, meta: AssetMeta): Promise<number | undefined> {
+    const known = this.soundFrames.get(key);
+    if (known !== undefined) return known;
+    const audio = await decodedAsset(key, () => this.assets.read(meta), SOUND_RATE);
+    if (audio === undefined) return undefined;
+    this.soundFrames.set(key, audio?.length ?? 0);
+    return audio?.length ?? 0;
+  }
+  /** The length in frames of each audio asset a work's sound reads, by path, for compiling it apart (a playable build). */
+  async soundFramesOf(doc: PatchDocument): Promise<Record<string, number>> {
+    const files = assetsOf(doc.files);
+    const frames: Record<string, number> = {};
+    for (const { slot, path } of currentAssets(doc, catalog, generate(doc, catalog))) {
+      const meta = path ? files[path] : undefined;
+      const key = meta ? (meta.hash ?? meta.url ?? '') : '';
+      if (!meta || !key || slot.kind === 'bytes' || path in frames) continue;
+      const n = await this.framesOfSound(key, meta);
+      if (n) frames[path] = n;
+    }
+    return frames;
+  }
+  /**
+   * After the slots' sounds changed and the patch did not: once each sound's length is known (decoded if need be), a
+   * sound longer than its slot's resident holds is compiled for.
+   */
+  private async growToFit() {
+    const unknown = this.unknownSounds();
+    if (unknown.size) await this.learnFrames(unknown);
+    if (this.generateLive(true).hash === this.generated.value.hash) return;
+    this.generated.value = this.generateLive(false);
     this.scheduleCompile();
   }
 
@@ -1197,6 +1275,7 @@ export class KitSession {
         kind: slot.kind,
         key: meta ? (meta.hash ?? meta.url ?? '') : '',
         read: () => (meta ? this.assets.read(meta) : Promise.resolve(null)),
+        capacity: slot.capacity,
       };
     });
   }
@@ -1240,6 +1319,12 @@ export class KitSession {
   }
 
   private async compileAndLoad(): Promise<Artifact | null> {
+    // Each slot's resident holds what its sound needs: a sound's length is known once it is decoded.
+    const unknown = this.unknownSounds();
+    if (unknown.size) {
+      await this.learnFrames(unknown);
+      this.generated.value = this.generateLive(false);
+    }
     const doc = this.doc.value,
       generated = this.generated.value;
     if (!generated.source) {

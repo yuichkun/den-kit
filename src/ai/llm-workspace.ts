@@ -10,7 +10,14 @@
 import { assetsOf, type AssetMeta } from '../work/ui.ts';
 import type { Catalog, PortDef } from '../work/catalog.ts';
 import { currentAssets, generate, type Generated } from '../sound/codegen.ts';
-import { decodeAudio, slotPayload, type Decoded } from '../sound/assets.ts';
+import {
+  ASSET_CHUNKS_IN_FLIGHT,
+  MIN_ASSET_FRAMES,
+  audioChunks,
+  bytesPayload,
+  decodeAudio,
+  type Decoded,
+} from '../sound/assets.ts';
 import { describePatch } from './describe.ts';
 import { formatIssue, type Issue } from '../work/issues.ts';
 import { applyIntents, droppedCables, OpError, type Intent } from '../work/ops.ts';
@@ -1234,44 +1241,92 @@ export class LlmWorkspace {
   }
 
   // ---- listening ---------------------------------------------------------------------
-  /** What loads the sound's assets as it starts, as the editor's sound gets them, and the assets that cannot be. */
+  /** The audio the sound's samplers and codeboxes read, by path, decoded at the listening rate (null: its contents are not here, or it is not audio). */
+  private async soundAudio(
+    doc: PatchDocument,
+    generated: Generated,
+  ): Promise<Map<string, Decoded | null>> {
+    const files = assetsOf(doc.files);
+    const decode = this.deps.decodeAudio ?? decodeAudio;
+    const audio = new Map<string, Decoded | null>();
+    for (const { slot, path } of currentAssets(doc, this.deps.catalog, generated)) {
+      if (!path || slot.kind === 'bytes' || audio.has(path)) continue;
+      const asset = files[path];
+      const bytes = asset && this.deps.readAsset ? await this.deps.readAsset(asset) : null;
+      audio.set(path, bytes ? await decode(bytes, LISTEN_RATE) : null);
+    }
+    return audio;
+  }
+  /**
+   * What loads the sound's assets as it starts, as the editor's sound gets them: a sound in chunks, its two channels
+   * chunk for chunk with each pair in one quantum (their first chunks start the sound together), as many to a quantum
+   * as the editor has on their way at once; and the assets that cannot be loaded.
+   */
   private async assetMessages(
     doc: PatchDocument,
     generated: Generated,
+    audio: Map<string, Decoded | null>,
   ): Promise<{ messages: RenderRequest['messages']; missing: string[] }> {
     const files = assetsOf(doc.files);
-    const decode = this.deps.decodeAudio ?? decodeAudio;
-    const decoded = new Map<string, Promise<Decoded | null>>();
     const messages: RenderRequest['messages'] = [];
     const missing = new Set<string>();
+    const sounds: Array<
+      Array<{ event: string; path: string; chunks: ReturnType<typeof audioChunks> }>
+    > = [];
     for (const { slot, path } of currentAssets(doc, this.deps.catalog, generated)) {
       if (!path) continue;
-      const asset = files[path];
-      const bytes = asset && this.deps.readAsset ? await this.deps.readAsset(asset) : null;
-      let contents: Uint8Array | Decoded | null = bytes;
-      if (bytes && slot.kind !== 'bytes') {
-        if (!decoded.has(path)) decoded.set(path, decode(bytes, LISTEN_RATE));
-        contents = await decoded.get(path)!;
+      if (slot.kind === 'bytes') {
+        const asset = files[path];
+        const bytes = asset && this.deps.readAsset ? await this.deps.readAsset(asset) : null;
+        if (!bytes) missing.add(path);
+        else messages.push({ name: slot.event, atQuantum: 0, payload: bytesPayload(bytes) });
+        continue;
       }
-      if (!contents) missing.add(path);
-      else
-        messages.push({
-          name: slot.event,
-          atQuantum: 0,
-          payload: slotPayload(slot.kind, contents),
-        });
+      const decoded = audio.get(path) ?? null;
+      if (!decoded) {
+        missing.add(path);
+        continue;
+      }
+      const stream = {
+        event: slot.event,
+        path,
+        chunks: audioChunks(decoded, slot.kind, slot.capacity ?? MIN_ASSET_FRAMES),
+      };
+      // A right channel goes with the left one just before it, of the same sound.
+      const last = sounds.at(-1);
+      if (slot.kind === 'right' && last?.length === 1 && last[0]!.path === path) last.push(stream);
+      else sounds.push([stream]);
     }
+    let quantum = 0,
+      inQuantum = 0;
+    for (let k = 0; sounds.some(sound => sound.some(s => k < s.chunks.length)); k++)
+      for (const sound of sounds) {
+        const now = sound.filter(s => k < s.chunks.length);
+        if (!now.length) continue;
+        if (inQuantum + now.length > ASSET_CHUNKS_IN_FLIGHT) {
+          quantum++;
+          inQuantum = 0;
+        }
+        inQuantum += now.length;
+        for (const s of now)
+          messages.push({ name: s.event, atQuantum: quantum, payload: s.chunks[k]! });
+      }
     return { messages, missing: [...missing] };
   }
   private async listen(phrase?: string, seconds?: number): Promise<ToolOutput> {
     const { catalog } = this.deps;
     const doc = this.deps.read();
-    const generated = generate(doc, catalog);
-    if (!generated.source)
+    const first = generate(doc, catalog);
+    if (!first.source)
       return {
         success: false,
         text: 'There is nothing to play: the patch does not compile or nothing reaches Out. Fix that first (kit_get_patch shows the problems).',
       };
+    // Each slot holds as much of its sound as the editor's sound would: how much is known once the sound is decoded.
+    const audio = await this.soundAudio(doc, first);
+    const generated = generate(doc, catalog, {
+      assetFrames: (_, path) => audio.get(path)?.length,
+    });
     const effect = generated.audioIn;
     let request: Omit<RenderRequest, 'id' | 'kind' | 'messages'>;
     const base = {
@@ -1320,7 +1375,7 @@ export class LlmWorkspace {
         },
       };
     }
-    const assets = await this.assetMessages(doc, generated);
+    const assets = await this.assetMessages(doc, generated, audio);
     const rendered = await this.deps.render({ ...request, messages: assets.messages });
     this.steps.push(
       `listened (${rendered.report.silent ? 'silent' : `${rendered.report.peakDb} dB peak`})`,
