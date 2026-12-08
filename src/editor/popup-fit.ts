@@ -1,9 +1,10 @@
 // Where a popup list (the patch's search, the plugin's add list) goes inside the area it
 // opens over: it starts at the point asked for, moves left to stay inside, opens upward when
 // there is more room above, and grows no taller or wider than the room it has, so every row
-// it shows is in the area and can scroll into sight. The popup's own CSS keeps its size and
-// caps it with the room it is given: `min(<size>, var(--room-width, <size>))`, and the same
-// with `--room-height`.
+// it shows is in the area and can scroll into sight. One opened at no point of its own (Tab on
+// the patch) also moves up, as far as the area's top, to keep its height. The popup's own CSS
+// keeps its size and caps it with the room it is given: `min(<size>, var(--room-width, <size>))`,
+// and the same with `--room-height`.
 
 /** Room kept between a popup and the edges of its area, in px. */
 export const POPUP_MARGIN = 8;
@@ -21,18 +22,21 @@ export interface PopupPlace {
 
 /**
  * `at` is the popup's top left corner as asked, in the area's coordinates; `area` is the
- * area's size and `size` the popup's own size before it is fitted.
+ * area's size and `size` the popup's own size before it is fitted. With `rise`, `at` is not a
+ * point the popup was opened at, and the popup moves up from it when that keeps more of its height.
  */
 export function fitPopup(
   at: { x: number; y: number },
   area: { width: number; height: number },
   size: { width: number; height: number },
+  rise = false,
 ): PopupPlace {
   const m = POPUP_MARGIN;
   const roomWidth = Math.max(0, area.width - 2 * m);
   const width = Math.min(size.width, roomWidth);
   const left = Math.max(m, Math.min(at.x, area.width - m - width));
-  const y = Math.max(m, Math.min(at.y, area.height - m));
+  const top = rise ? Math.min(at.y, area.height - m - size.height) : at.y;
+  const y = Math.max(m, Math.min(top, area.height - m));
   const below = area.height - m - y,
     above = y - m;
   if (size.height <= below || below >= above) return { left, top: y, roomWidth, roomHeight: below };
@@ -43,6 +47,7 @@ export function fitPopup(
 export function fitPopupStyle(
   el: HTMLElement,
   at: { x: number; y: number },
+  rise = false,
 ): Record<string, string> {
   const area = el.offsetParent as HTMLElement | null;
   if (!area) return {};
@@ -50,6 +55,7 @@ export function fitPopupStyle(
     at,
     { width: area.clientWidth, height: area.clientHeight },
     { width: el.offsetWidth, height: el.offsetHeight },
+    rise,
   );
   return {
     left: `${p.left}px`,
