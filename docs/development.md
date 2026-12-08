@@ -103,7 +103,9 @@ The bundle is written to `release/mac-arm64/den-kit.app` on Apple silicon or
 Codex CLI, so running the bundle does not require Node.js or a development server.
 
 `vp run desktop:run` opens it with your own den-kit data, in
-`~/Library/Application Support/den-kit/`, and waits until you quit the app. To try a
+`~/Library/Application Support/den-kit/`, and waits until you quit the app. It opens
+the bundle that is already built, so it can open an old one after you change code;
+`vp run desktop:try` builds the bundle first and then opens it. To try a
 build as a fresh installation instead, give the app a data folder and a free port of
 its own, as `vp run desktop:check` does:
 
