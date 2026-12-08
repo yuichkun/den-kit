@@ -22,6 +22,8 @@ den-kit starts its sound on the first click or key press. What it shows, and wha
 - **Sound is muted** at the top of the view: the patch kept making runaway or invalid audio,
   often from a feedback loop. Change the patch or undo, and the sound comes back. `⌘.` also
   turns it back on, and den-kit mutes it again if the patch still runs away.
+- **Sound is stopped** at the top of the view: `⌘.` stopped it. Play a note, change the
+  patch, choose an **Input** or open another work, and the sound comes back.
 
 An instrument sounds while you play it ([Basic workflow](usage.md#basic-workflow) says how).
 An effect plays only what it hears. Choose that in **Input**, on the Plugin view or in the

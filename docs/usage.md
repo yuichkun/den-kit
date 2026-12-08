@@ -35,7 +35,7 @@ includes.
    another input to move it, or onto the empty patch to unplug it. Turn unconnected input knobs to change
    the sound without recompiling.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
-   keys. `Z` and `X` change octaves; `⌘.` stops all notes. A MIDI controller that goes
+   keys. `Z` and `X` change octaves; `⌘.` stops all sound. A MIDI controller that goes
    away lets go of the notes it held. Its All Notes Off lets go of every held note, and
    its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
