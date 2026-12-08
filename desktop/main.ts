@@ -25,6 +25,7 @@ import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo, DesktopSettings } from './page/api.ts';
 import type { PageRect } from '../src/host/index.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
+import { checkPodKey } from './pod-key.ts';
 import { readSettings, writeSettings } from './settings.ts';
 import { aiModels, checkedSettings } from '../bridge/codex/settings.ts';
 import { allowedPermission, workPermission } from './permissions.ts';
@@ -307,6 +308,12 @@ async function start() {
       );
     }
   });
+  handle(
+    'den-kit:pod-key-refused',
+    async () =>
+      !!operator.browserPodKey &&
+      (await checkPodKey(operator.browserPodKey, APP_ORIGIN)) === 'refused',
+  );
   handle('den-kit:sandbox', value => {
     const r = value as { op: string; work?: string; settings?: SandboxWork };
     if (r?.op === 'open' && typeof r.work === 'string' && r.settings)
