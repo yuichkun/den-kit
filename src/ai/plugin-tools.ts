@@ -1,7 +1,8 @@
 // The plugin's screen for the LLM: a readable account of what is on it, the
 // reference for what it can ask for (look, fonts, skins, elements, custom
 // canvases, the bundled pictures), and the shorthands it may use in kit_apply_ops
-// (addControl; bundled pictures by id). Pure functions over the patch;
+// (addControl, putFace, makeScreenPart, placeMyPart, wearLook; bundled pictures by
+// id). Pure functions over the patch;
 // llm-workspace.ts calls them.
 import type { Catalog } from '../work/catalog.ts';
 import type { Transaction } from '../work/history.ts';
@@ -554,7 +555,7 @@ export function uiReference(
             a =>
               `  ${a.id}: ${PICTURE_DOC[a.id] ?? a.source?.title ?? a.name}${a.width ? ` ${a.width}×${a.height}` : ''}`,
           ),
-        'Pictures the user added are in kit_get_plugin under Assets. You cannot fetch pictures from the web.',
+        'Pictures the user added are in kit_get_plugin under Assets. kit_import_asset adds one from a public URL.',
       ].join('\n');
     case 'looks':
       return [
@@ -600,8 +601,9 @@ function strings(v: unknown, out: Set<string>) {
 
 /**
  * Turn the LLM's shorthands into ordinary intents: addControl (a control for a
- * module input, ranged and placed like the inspector does) and bundled pictures
- * (by id, added to the patch when an edit uses one). `origin[i]` is the index
+ * module input, ranged and placed like the inspector does), putFace,
+ * makeScreenPart, placeMyPart, wearLook, and bundled pictures (by id, added to
+ * the patch when an edit uses one). `origin[i]` is the index
  * of the LLM's op that intent i came from (for error messages).
  */
 export function expandOps(

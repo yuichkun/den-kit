@@ -1,5 +1,5 @@
 // The work's pod: boots it when the work first needs it (the AI's first command,
-// a code part to show, the Project drawer), keeps its copy of the screen project,
+// a code part to show, the Project view), keeps its copy of the screen project,
 // the work's assets included so code can import them, in step with the document
 // (an undo, an edit in den-kit or another work loaded is written into the pod),
 // installs packages when package.json changes, keeps
@@ -125,7 +125,7 @@ export interface PartReport {
   /** When it last (re)loaded (ms since epoch). */
   at?: number;
 }
-/** How long the steps took (the Project drawer and the pod check show them). */
+/** How long the steps took (the Project view and the pod check show them). */
 export interface PodTimings {
   bootMs?: number;
   syncMs?: number;

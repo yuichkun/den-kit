@@ -1,6 +1,6 @@
 // The plugin's own screen beyond the widget nodes: its look (colours, fonts,
 // background, control skins, CSS), the decorations that live only on the plugin
-// (text, shapes, images, SVG, LEDs, canvases), their stacking order and
+// (text, shapes, images, SVG, LEDs, canvases, code parts), their stacking order and
 // groups, the reference picture laid under the editor, and the assets (pictures,
 // fonts) all of these use. Pure data and checks: ops.ts edits it, persistence.ts
 // loads it, the plugin renderer draws it. Every value that reaches CSS passes a

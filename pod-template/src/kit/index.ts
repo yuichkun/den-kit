@@ -52,7 +52,7 @@ export interface Audio {
   /** Loudness of the plugin's output now (0..1, RMS-like) and its recent peak. */
   level: number;
   peak: number;
-  /** The last 256 samples of the output (−1..1). */
+  /** 256 samples spread over the output's latest 2,048 (−1..1). */
   wave: Float32Array;
   /** 64 bands of the output's spectrum, low to high, 0..1. */
   spectrum: Float32Array;

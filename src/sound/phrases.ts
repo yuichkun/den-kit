@@ -1,6 +1,6 @@
 // Audition phrases (den's sound-candidate fixtures),
-// in render quanta (128 samples at 48 kHz). Used by the engine's play buttons,
-// the listening tool and the equivalence tests.
+// in render quanta (128 samples at 48 kHz). Used by the listening tool and the
+// sound tests.
 export interface PhraseEvent {
   q: number;
   type: 'noteOn' | 'noteOff';
