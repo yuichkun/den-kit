@@ -631,7 +631,11 @@ export class AudioEngine {
         const streams = due.map(l => ({
           load: l,
           emit: events[l.event]!.emit!,
-          chunks: audioChunks(audio, l.kind as 'left' | 'right', l.capacity ?? MIN_ASSET_FRAMES),
+          chunks: audioChunks(
+            audio ?? null,
+            l.kind as 'left' | 'right',
+            l.capacity ?? MIN_ASSET_FRAMES,
+          ),
         }));
         const flow = this.flowOf(node);
         for (let k = 0; ; k++) {

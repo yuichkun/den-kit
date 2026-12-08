@@ -11,6 +11,7 @@ import {
   MIN_ASSET_FRAMES,
   assetCapacity,
   audioChunks,
+  decodedAsset,
   slotSamples,
   type AssetLoad,
 } from '../../../src/sound/assets.ts';
@@ -475,6 +476,39 @@ describe('the samples a slot gets', () => {
     expect(audioChunks(null, 'left', MIN_ASSET_FRAMES).map(c => [c.offset, c.data.length])).toEqual(
       [[0, 0]],
     );
+  });
+});
+
+describe('decoding an asset', () => {
+  it('does not keep a read that found no contents: contents that arrive later are decoded', async () => {
+    const decoder = globalThis as { OfflineAudioContext?: unknown };
+    const before = decoder.OfflineAudioContext;
+    decoder.OfflineAudioContext = class {
+      decodeAudioData() {
+        return Promise.resolve({
+          numberOfChannels: 1,
+          length: 10,
+          getChannelData: () => new Float32Array(10),
+        });
+      }
+    };
+    try {
+      let reads = 0;
+      let here: Uint8Array | null = null;
+      const read = async () => {
+        reads++;
+        return here;
+      };
+      expect(await decodedAsset('restored', read, 48000)).toBeUndefined();
+      here = new Uint8Array([1]);
+      expect((await decodedAsset('restored', read, 48000))?.length).toBe(10);
+      expect(reads).toBe(2);
+      // Decoded once, it is kept.
+      await decodedAsset('restored', read, 48000);
+      expect(reads).toBe(2);
+    } finally {
+      decoder.OfflineAudioContext = before;
+    }
   });
 });
 

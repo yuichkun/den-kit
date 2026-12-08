@@ -1212,10 +1212,12 @@ export class KitSession {
   private async learnFrames(unknown: Map<string, AssetMeta>) {
     await Promise.all([...unknown].map(([key, meta]) => this.framesOfSound(key, meta)));
   }
-  private async framesOfSound(key: string, meta: AssetMeta): Promise<number> {
+  /** A sound's length, decoded if need be: undefined while its contents are not here (asked again next time). */
+  private async framesOfSound(key: string, meta: AssetMeta): Promise<number | undefined> {
     const known = this.soundFrames.get(key);
     if (known !== undefined) return known;
     const audio = await decodedAsset(key, () => this.assets.read(meta), SOUND_RATE);
+    if (audio === undefined) return undefined;
     this.soundFrames.set(key, audio?.length ?? 0);
     return audio?.length ?? 0;
   }

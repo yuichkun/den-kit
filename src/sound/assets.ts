@@ -70,19 +70,24 @@ export async function decodeAudio(bytes: Uint8Array, sampleRate: number): Promis
 }
 
 /** Decodings of the sounds in use, by sample rate and contents key, and how many samples each holds once decoded. */
-const decodings = new Map<string, { decoding: Promise<Decoded | null>; samples: number }>();
+const decodings = new Map<
+  string,
+  { decoding: Promise<Decoded | null | undefined>; samples: number }
+>();
 /** Decoded samples kept for sounds no slot may need again soon: about 96 MB. */
 const DECODED_SAMPLES = 24 * 1024 * 1024;
 
 /**
- * An asset decoded at a sample rate, shared by everything that needs it (its length, its samples). The few sounds in
- * use are kept, up to DECODED_SAMPLES samples together, not every one ever heard.
+ * An asset decoded at a sample rate, shared by everything that needs it (its length, its samples): null when its
+ * contents are not audio, undefined when they are not here (a read that finds nothing is not kept, so contents that
+ * arrive later are read when asked next). The few sounds in use are kept, up to DECODED_SAMPLES samples together, not
+ * every one ever heard.
  */
 export function decodedAsset(
   key: string,
   read: () => Promise<Uint8Array | null>,
   sampleRate: number,
-): Promise<Decoded | null> {
+): Promise<Decoded | null | undefined> {
   const id = `${sampleRate} ${key}`;
   const kept = decodings.get(id);
   if (kept) {
@@ -90,11 +95,18 @@ export function decodedAsset(
     decodings.set(id, kept);
     return kept.decoding;
   }
-  const entry = { decoding: Promise.resolve<Decoded | null>(null), samples: 0 };
+  const entry = {
+    decoding: Promise.resolve<Decoded | null | undefined>(undefined),
+    samples: 0,
+  };
   entry.decoding = read()
-    .then(bytes => (bytes ? decodeAudio(bytes, sampleRate) : null))
     .catch(() => null)
-    .then(audio => {
+    .then(async bytes => {
+      if (!bytes) {
+        if (decodings.get(id) === entry) decodings.delete(id);
+        return undefined;
+      }
+      const audio = await decodeAudio(bytes, sampleRate);
       entry.samples = audio ? audio.length * audio.numberOfChannels : 0;
       let total = 0;
       for (const e of decodings.values()) total += e.samples;
