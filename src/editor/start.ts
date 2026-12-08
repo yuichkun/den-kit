@@ -12,6 +12,7 @@ import { KitSession, RECORD_PREFIX } from './session.ts';
 import { kitFiles } from '../screen/kit-files.ts';
 import { CodeParts } from './code-parts.ts';
 import { hostRecords } from './records.ts';
+import { sweepContents } from '../work/asset-store.ts';
 import { savedTheme, useTheme } from './theme.ts';
 import './styles.ts';
 
@@ -48,6 +49,8 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   const opened = session.doc.value;
   void session.lock.claim(opened.id).then(ours => {
     if (!ours) session.refused.value = opened.name;
+    // Only a window that holds its work sweeps: another one may be keeping contents it has not saved a record of yet.
+    else void sweepContents(host.storage, hash => session.assets.keptThisSession(hash));
   });
   if (host.ai) {
     session.bridge = host.ai;

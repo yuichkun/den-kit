@@ -1096,10 +1096,28 @@ export class KitSession {
   }
 
   // ---- Change propagation ------------------------------------------------------
+  /**
+   * Memory keeps the contents the work names, and a path that is gone or holds other contents than its URL was made
+   * from lets go of that URL (the store lets go of the URLs of contents the work no longer names): syncAssets finds
+   * it one anew, so undo brings an asset back with a URL found anew, its contents read from the storage.
+   */
+  private forgetUnusedAssets() {
+    const assets = assetsOf(this.doc.value.files);
+    this.assets.use(Object.values(assets).flatMap(a => (a.hash ? [a.hash] : [])));
+    const gone = [...this.assetSources]
+      .filter(([id, source]) => !assets[id] || assetSource(assets[id]!) !== source)
+      .map(([id]) => id);
+    if (!gone.length) return;
+    for (const id of gone) this.assetSources.delete(id);
+    const urls = { ...this.assetUrls.value };
+    for (const id of gone) delete urls[id];
+    this.assetUrls.value = urls;
+  }
   private afterChange(structural: boolean, ops: readonly ResolvedOp[] = []) {
     this.scheduleSave();
     this.keepPathsValid();
     if (!ops.length || ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/'))) {
+      this.forgetUnusedAssets();
       void this.syncAssets();
       if (ops.length) this.engine.setAssets(this.assetLoads());
     }
@@ -1461,6 +1479,10 @@ export class KitSession {
     stale.forEach((asset, i) => {
       if (!now[asset.id] || assetSource(now[asset.id]!) !== assetSource(asset)) return;
       const url = urls[i];
+      // A URL let go of meanwhile (the contents left the work and came back) is left to the call their return made,
+      // as is a path that call shows already.
+      if (url ? !this.assets.shows(url) : this.assetSources.get(asset.id) === assetSource(asset))
+        return;
       // Contents not here (yet) show nothing rather than what the path held before.
       if (!url) {
         delete next[asset.id];

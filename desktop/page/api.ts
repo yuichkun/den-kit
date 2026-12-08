@@ -50,8 +50,9 @@ export type StorageRequest =
   | { op: 'read' | 'remove'; key: string }
   | { op: 'write'; key: string; value: string }
   | { op: 'keys'; prefix: string }
-  | { op: 'readContent'; hash: string }
-  | { op: 'writeContent'; hash: string; bytes: Uint8Array };
+  | { op: 'readContent' | 'removeContent'; hash: string }
+  | { op: 'writeContent'; hash: string; bytes: Uint8Array }
+  | { op: 'listContents' };
 export type SandboxRequest =
   | {
       op: 'open';

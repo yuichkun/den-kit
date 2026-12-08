@@ -70,6 +70,8 @@ function nativeAPI(token: string, initial: DesktopInfo): string {
             case 'keys': return [...records.keys()].filter(k => k.startsWith(r.prefix));
             case 'readContent': return contents.get(r.hash) ?? null;
             case 'writeContent': contents.set(r.hash, r.bytes); return;
+            case 'listContents': return [...contents.keys()];
+            case 'removeContent': contents.delete(r.hash); return;
           }
         };
       })(),

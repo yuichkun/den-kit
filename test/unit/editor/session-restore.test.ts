@@ -110,6 +110,8 @@ describe('opening the saved work', () => {
       keys: async prefix => [...data.keys()].filter(k => k.startsWith(prefix)),
       readContent: async () => null,
       writeContent: async () => undefined,
+      listContents: async () => [],
+      removeContent: async () => undefined,
     };
     const records = await hostRecords(host, RECORD_PREFIX);
     const first = session(records);

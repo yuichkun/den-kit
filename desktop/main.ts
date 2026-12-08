@@ -284,6 +284,10 @@ async function start() {
       case 'writeContent':
         if (!(r.bytes instanceof Uint8Array)) throw new Error('Contents are bytes.');
         return storage.writeContent(String(r.hash), r.bytes);
+      case 'listContents':
+        return storage.listContents();
+      case 'removeContent':
+        return storage.removeContent(String(r.hash));
       default:
         throw new Error('Unknown storage operation.');
     }
