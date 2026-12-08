@@ -1124,7 +1124,11 @@ export class KitSession {
     if (!ops.length || ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/'))) {
       this.forgetUnusedAssets();
       void this.syncAssets();
-      if (ops.length) this.engine.setAssets(this.assetLoads());
+      if (ops.length) {
+        this.engine.setAssets(this.assetLoads());
+        // Other contents in a sound's place may be longer than its slot's resident holds.
+        void this.growToFit();
+      }
     }
     // Value-only edits go straight to AudioParams, and the plugin's screen never touches the sound: no codegen, no recompile.
     // A knob may stand for several AudioParams (each use of a part, each copy of a spread knob) or none (a use's parameter

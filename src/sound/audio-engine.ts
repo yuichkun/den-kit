@@ -598,34 +598,51 @@ export class AudioEngine {
   /**
    * Send each asset slot of `node` what it should hold, if it does not already. A sound goes in chunks, at most
    * ASSET_CHUNKS_IN_FLIGHT on their way at once (the processor says what arrived, kitAssetAck), so that no event's ring
-   * overflows, and no further than the slot's resident holds.
+   * overflows, and no further than the slot's resident holds. A sound's two channels go side by side, chunk for chunk:
+   * their first chunks, which start the sound anew, arrive together.
    */
   private async sendAssets(node: Node, sent: Map<string, string>) {
     const events = node.events as unknown as Record<string, { emit?: (p: unknown) => void }>;
-    for (const load of this.assetLoads) {
+    const loads = this.assetLoads;
+    for (let i = 0; i < loads.length; i++) {
+      const load = loads[i]!;
       // Superseded by newer loads: they are on their way, and the rest of these would send old contents.
       if (!this.assetLoads.includes(load)) return;
-      const emit = events[load.event]?.emit;
-      if (sent.get(load.event) === load.key || !emit) continue;
-      sent.set(load.event, load.key);
-      // Pointed elsewhere, or superseded, while this was read or sent: the newer one is on its way.
-      const current = () => sent.get(load.event) === load.key && this.assetLoads.includes(load);
+      const next = loads[i + 1];
+      const pair =
+        load.kind === 'left' && next?.kind === 'right' && next.key === load.key
+          ? [load, loads[++i]!]
+          : [load];
+      const due = pair.filter(l => sent.get(l.event) !== l.key && events[l.event]?.emit);
+      if (!due.length) continue;
+      for (const l of due) sent.set(l.event, l.key);
+      // Pointed elsewhere while this was read or sent: the newer contents are on their way. Newer loads that keep these
+      // contents leave this send to finish them.
+      const current = (l: AssetLoad) => sent.get(l.event) === l.key;
       try {
         if (load.kind === 'bytes') {
           const bytes = load.key ? await load.read() : null;
-          if (current()) emit(bytesPayload(bytes));
+          if (current(load)) events[load.event]!.emit!(bytesPayload(bytes));
           continue;
         }
         const ctx = this.ctx;
         const audio =
           load.key && ctx ? await decodedAsset(load.key, load.read, ctx.sampleRate) : null;
-        if (!current()) continue;
+        const streams = due.map(l => ({
+          load: l,
+          emit: events[l.event]!.emit!,
+          chunks: audioChunks(audio, l.kind as 'left' | 'right', l.capacity ?? MIN_ASSET_FRAMES),
+        }));
         const flow = this.flowOf(node);
-        for (const chunk of audioChunks(audio, load.kind, load.capacity ?? MIN_ASSET_FRAMES)) {
-          if (!(await this.room(node, flow))) return;
-          if (!current()) break;
-          flow.inFlight++;
-          emit(chunk);
+        for (let k = 0; ; k++) {
+          const now = streams.filter(s => k < s.chunks.length && current(s.load));
+          if (!now.length) break;
+          if (!(await this.room(node, flow, now.length))) return;
+          for (const s of now) {
+            if (!current(s.load)) continue;
+            flow.inFlight++;
+            s.emit(s.chunks[k]);
+          }
         }
       } catch (error) {
         this.events.error?.(`Could not read an asset: ${(error as Error).message}`);
@@ -652,11 +669,15 @@ export class AudioEngine {
     }
     return flow;
   }
-  /** Waits until the processor has room for another chunk: false once it no longer plays or is about to. */
-  private async room(node: Node, flow: { inFlight: number; waiting: Array<() => void> }) {
+  /** Waits until the processor has room for `chunks` more: false once it no longer plays or is about to. */
+  private async room(
+    node: Node,
+    flow: { inFlight: number; waiting: Array<() => void> },
+    chunks: number,
+  ) {
     const used = () => this.current?.node === node || this.incoming === node;
     // A processor that does not run (its context is suspended, or a host holds its audio) says nothing until it does.
-    while (flow.inFlight >= ASSET_CHUNKS_IN_FLIGHT && used())
+    while (flow.inFlight + chunks > ASSET_CHUNKS_IN_FLIGHT && used())
       await new Promise<void>(resolve => {
         flow.waiting.push(resolve);
         setTimeout(resolve, 250);

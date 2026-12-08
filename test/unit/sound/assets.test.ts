@@ -354,6 +354,89 @@ describe('the assets the running sound gets', () => {
     for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
     expect(emitted).toEqual({ a: [3], b: [4] });
   });
+  it("newer loads that keep a slot's contents let the send already under way finish it", async () => {
+    const engine = new AudioEngine();
+    const emitted: number[] = [];
+    Object.assign(engine as unknown as Record<string, unknown>, {
+      incoming: {
+        events: { a: { emit: (p: unknown) => emitted.push((p as { data: Uint8Array }).data[0]!) } },
+      },
+      incomingSent: new Map(),
+    });
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>(r => (release = r));
+    const load = (wait?: Promise<void>): AssetLoad => ({
+      event: 'a',
+      kind: 'bytes',
+      key: 'same',
+      read: async () => {
+        await wait;
+        return new Uint8Array([7]);
+      },
+    });
+    engine.setAssets([load(slow)]);
+    // The same contents again, as a new list of loads (any edit sends one).
+    engine.setAssets([load()]);
+    for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+    release();
+    for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+    expect(emitted).toEqual([7]);
+  });
+  it("a sound's two channels go chunk for chunk, no more on their way than the processor's rings hold", async () => {
+    const frames = ASSET_CHUNK_FRAMES * 6;
+    const decoder = globalThis as { OfflineAudioContext?: unknown };
+    const before = decoder.OfflineAudioContext;
+    decoder.OfflineAudioContext = class {
+      decodeAudioData() {
+        return Promise.resolve({
+          numberOfChannels: 2,
+          length: frames,
+          getChannelData: (c: number) => new Float32Array(frames).fill(c ? -0.5 : 0.5),
+        });
+      }
+    };
+    try {
+      const engine = new AudioEngine();
+      const sent: Array<[string, number]> = [];
+      let ack: (p: { chunks: number }) => void = () => undefined;
+      const emit = (slot: string) => (p: unknown) =>
+        sent.push([slot, (p as { offset: number }).offset]);
+      Object.assign(engine as unknown as Record<string, unknown>, {
+        ctx: { sampleRate: 48000 },
+        incoming: {
+          events: {
+            l: { emit: emit('l') },
+            r: { emit: emit('r') },
+            kitAssetAck: { on: (handler: typeof ack) => ((ack = handler), () => undefined) },
+          },
+        },
+        incomingSent: new Map(),
+      });
+      const load = (event: string, kind: 'left' | 'right'): AssetLoad => ({
+        event,
+        kind,
+        key: 'long',
+        read: async () => new Uint8Array([1]),
+        capacity: assetCapacity(frames),
+      });
+      engine.setAssets([load('l', 'left'), load('r', 'right')]);
+      for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+      // Both first chunks first, side by side, and no more than eight before the processor says any arrived.
+      expect(sent.slice(0, 2)).toEqual([
+        ['l', 0],
+        ['r', 0],
+      ]);
+      expect(sent.length).toBe(8);
+      ack({ chunks: 8 });
+      for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
+      expect(sent.length).toBe(12);
+      expect(sent.map(([, offset]) => offset)).toEqual(
+        [0, 1, 2, 3, 4, 5].flatMap(k => [k * ASSET_CHUNK_FRAMES, k * ASSET_CHUNK_FRAMES]),
+      );
+    } finally {
+      decoder.OfflineAudioContext = before;
+    }
+  });
 });
 
 describe('the samples a slot gets', () => {

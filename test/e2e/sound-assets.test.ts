@@ -265,6 +265,53 @@ describe('audio assets in the sound', () => {
     await page.close();
   });
 
+  it("other contents in a sound's place, longer than its Sampler holds, recompile once", async () => {
+    const page = await ready();
+    await addWav(page, 'short.wav', 0.5);
+    const long = await page.evaluate(
+      async wav => {
+        const k = (window as unknown as K).__kit;
+        const bytes = Uint8Array.from(atob(wav), c => c.charCodeAt(0));
+        const meta = await k.addAssetFile(new File([bytes], 'long.wav', { type: 'audio/wav' }));
+        return { hash: meta.hash as string, bytes: meta.bytes as number };
+      },
+      wav(0.5, 144000),
+    );
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'sampler1', type: 'den.samplePlayer', config: { sound: 'assets/short.wav' } },
+        },
+        {
+          op: 'connect',
+          from: { node: 'sampler1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]),
+    );
+    await settle(page);
+    assert.equal(await kit(page, k => k.generated.value.assets[0].capacity), 65536);
+    const created = await kit(page, k => k.engine.stats.created);
+    const replaced = await page.evaluate(
+      contents =>
+        (window as unknown as K).__kit.commit([
+          { op: 'replaceAsset', id: 'assets/short.wav', contents },
+        ]).ok,
+      long,
+    );
+    assert.equal(replaced, true);
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.generated.value.assets[0].capacity >= 144000,
+      null,
+      { timeout: 30000 },
+    );
+    await settle(page);
+    assert.ok((await kit(page, k => k.engine.stats.created)) > created, 'it recompiles');
+    await page.close();
+  });
+
   it('a sampler whose gate is on, and a codebox, play their sounds when the work opens again', async () => {
     const page = await ready();
     await addWav(page, 'tone.wav', 0.5);
