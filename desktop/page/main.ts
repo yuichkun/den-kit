@@ -87,6 +87,7 @@ const workspace: PodFactory = apiKey
         (await import('./browserpod.ts')).bootBrowserPod({
           apiKey,
           audience: 'desktop',
+          keyRefused: () => shell.podKeyRefused(),
           work,
           log: progress,
         }),

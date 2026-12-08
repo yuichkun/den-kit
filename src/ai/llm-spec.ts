@@ -40,7 +40,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_list_blocks',
     description:
-      'List the module types you can add (type, title, category, one-line summary). Optionally filter by category: voice, source, filter, envelope, modulation, fx, dynamics, math, io, ui, code.',
+      'List the module types you can add (type, title, category, one-line summary). Optionally filter by category: voice, source, filter, envelope, modulation, fx, dynamics, math, io, ui, code, part.',
     inputSchema: {
       type: 'object',
       properties: { category: { type: 'string' } },
@@ -200,7 +200,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_write_codebox',
     description:
-      'Write the code of a codebox module (add one first with kit_apply_ops, type "kit.codebox") and declare its ports. The code must default-export defineSubgraph from "@unworklet/core" (it may also import audio and bytes from "@den-kit/assets"); inputs and outputs are Node<"f32"> (signal) or Node<"bool"> (gate). Code that compiles lands at once; type errors and compile errors come back with line numbers in your code and nothing lands.',
+      'Write the code of a codebox module (add one first with kit_apply_ops, type "kit.codebox") and declare its ports. The code must default-export defineSubgraph from "@unworklet/core" (it may also import audio and bytes from "@den-kit/assets"); inputs and outputs are Node<"f32"> (signal) or Node<"bool"> (gate). To rename a port, give it was: its current id, so its cables, value and plugin control follow it; a port that is only gone loses its cables, and the result lists them. Code that compiles lands at once; type errors and compile errors come back with line numbers in your code and nothing lands.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -213,6 +213,7 @@ export const KIT_TOOLS: ToolSpec[] = [
             properties: {
               id: { type: 'string' },
               type: { type: 'string', enum: ['signal', 'gate'] },
+              was: { type: 'string', description: 'Its current id, when this renames a port.' },
             },
             required: ['id', 'type'],
             additionalProperties: false,
@@ -225,6 +226,7 @@ export const KIT_TOOLS: ToolSpec[] = [
             properties: {
               id: { type: 'string' },
               type: { type: 'string', enum: ['signal', 'gate'] },
+              was: { type: 'string', description: 'Its current id, when this renames a port.' },
             },
             required: ['id', 'type'],
             additionalProperties: false,
@@ -475,7 +477,7 @@ How to work
 The patch model
 - Cables carry a signal (one f32 per sample) or a gate (on/off). An input takes at most one cable; an unconnected input is a knob (its value in "values") or follows its default/binding.
 - Units: Hz, seconds (s), dB, octaves, semitones, gain (linear), mix 0..1. Knob values must stay inside each input's range (kit_describe_block shows it).
-- Voices: everything between Voice In (kit.voiceIn: pitch in Hz, gate, velocity, retrigger) and Voice Mix (kit.voiceMix) runs once per voice. Envelope gate/retrigger inputs follow the note automatically when unconnected. Connect the amp envelope's done output to Voice Mix done.
+- Voices: everything between Voice In (kit.voiceIn: pitch in Hz, note, gate, trigger, velocity) and Voice Mix (kit.voiceMix) runs once per voice. Envelope gate/retrigger inputs follow the note automatically when unconnected. Connect the amp envelope's done output to Voice Mix done.
 - Out (kit.out) is the stereo output; right falls back to left. Effect patches start from Audio In (kit.audioIn).
 - Feedback loops must pass through History (kit.history, one-sample delay).
 - Modulation helpers: kit.cutoffMod (base Hz + octaves), kit.pitchMod (Hz + semitones), kit.mul, kit.add, kit.scale, kit.mix, kit.gain.

@@ -3,6 +3,7 @@ import { catalog } from '../../../src/sound/blocks/index.ts';
 import {
   applyIntents,
   applyResolvedOps,
+  droppedCables,
   invertAll,
   OpError,
   type Intent,
@@ -291,6 +292,200 @@ describe('ops: rejection keeps the document untouched', () => {
     expect(failure(() => apply(doc, { op: 'setCode', node: 'osc1', code: 'y' })).code).toBe(
       'not-codebox',
     );
+  });
+  describe('codebox ports: renamed, reordered, removed, added', () => {
+    const sig = (...ids: string[]) => ids.map(id => ({ id, type: 'signal' as const }));
+    /** osc1 → box1.in, knob1 (a plugin control) → box1.amt, box1.out → out1.left; amt is 0.3. */
+    const patched = () =>
+      apply(
+        base(),
+        {
+          op: 'addNode',
+          node: {
+            id: 'box1',
+            type: 'kit.codebox',
+            code: 'x',
+            ports: { inputs: sig('in', 'amt'), outputs: sig('out') },
+          },
+        },
+        { op: 'addNode', node: { id: 'knob1', type: 'ui.knob' } },
+        { op: 'setValue', node: 'box1', port: 'amt', value: 0.3 },
+        { op: 'connect', from: { node: 'osc1', port: 'out' }, to: { node: 'box1', port: 'in' } },
+        { op: 'connect', from: { node: 'knob1', port: 'out' }, to: { node: 'box1', port: 'amt' } },
+        { op: 'connect', from: { node: 'box1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+      ).doc;
+    const cables = (doc: PatchDocument) =>
+      Object.values(doc.edges)
+        .map(e => `${e.from.node}.${e.from.port}->${e.to.node}.${e.to.port}`)
+        .sort();
+    const all = ['box1.out->out1.left', 'knob1.out->box1.amt', 'osc1.out->box1.in'];
+    /** Undo returns the work as it was (revision counts on). */
+    const undone = (
+      doc: PatchDocument,
+      r: { doc: PatchDocument; ops: Parameters<typeof invertAll>[0] },
+    ) =>
+      expect({ ...applyResolvedOps(r.doc, invertAll(r.ops)), revision: 0 }).toEqual({
+        ...doc,
+        revision: 0,
+      });
+
+    it('a rename moves the cables, the control and the value to the new name, and undoes in one step', () => {
+      const doc = patched();
+      const r = apply(doc, {
+        op: 'setCode',
+        node: 'box1',
+        code: 'y',
+        ports: { inputs: sig('src', 'level'), outputs: sig('wet') },
+        renames: { inputs: { in: 'src', amt: 'level' }, outputs: { out: 'wet' } },
+      });
+      expect(cables(r.doc)).toEqual([
+        'box1.wet->out1.left',
+        'knob1.out->box1.level',
+        'osc1.out->box1.src',
+      ]);
+      expect(r.doc.nodes.box1!.values).toEqual({ src: 0, level: 0.3 });
+      expect(validate(r.doc, catalog).issues.filter(i => i.severity === 'error')).toEqual([]);
+      undone(doc, r);
+    });
+    it('names can be swapped', () => {
+      const doc = patched();
+      const r = apply(doc, {
+        op: 'setCode',
+        node: 'box1',
+        code: 'x',
+        ports: { inputs: sig('amt', 'in'), outputs: sig('out') },
+        renames: { inputs: { in: 'amt', amt: 'in' } },
+      });
+      expect(cables(r.doc)).toEqual([
+        'box1.out->out1.left',
+        'knob1.out->box1.in',
+        'osc1.out->box1.amt',
+      ]);
+      expect(r.doc.nodes.box1!.values.in).toBe(0.3);
+      undone(doc, r);
+      // Swapped in place, the declarations stay the same; the cables and values still move.
+      const same = apply(doc, {
+        op: 'setCode',
+        node: 'box1',
+        code: 'x',
+        ports: { inputs: sig('in', 'amt'), outputs: sig('out') },
+        renames: { inputs: { in: 'amt', amt: 'in' } },
+      });
+      expect(cables(same.doc)).toEqual(cables(r.doc));
+      expect(same.doc.nodes.box1!.values.in).toBe(0.3);
+      undone(doc, same);
+    });
+    it('reordering and adding keep every cable and value; a new input gets its default', () => {
+      const doc = patched();
+      const r = apply(doc, {
+        op: 'setCode',
+        node: 'box1',
+        code: 'x',
+        ports: { inputs: sig('amt', 'in', 'tone'), outputs: sig('out', 'side') },
+      });
+      expect(cables(r.doc)).toEqual(all);
+      expect(r.doc.nodes.box1!.values).toEqual({ in: 0, amt: 0.3, tone: 0 });
+      undone(doc, r);
+    });
+    it('removing a port drops its cables (and droppedCables names them); undo brings them back', () => {
+      const doc = patched();
+      const r = apply(doc, {
+        op: 'setCode',
+        node: 'box1',
+        code: 'x',
+        ports: { inputs: sig('in'), outputs: sig('out') },
+      });
+      expect(cables(r.doc)).toEqual(['box1.out->out1.left', 'osc1.out->box1.in']);
+      expect(droppedCables(doc, r.doc, 'box1').map(e => e.from.node)).toEqual(['knob1']);
+      undone(doc, r);
+    });
+    it('without renames, a new name is a port removed and another added', () => {
+      const doc = patched();
+      const r = apply(doc, {
+        op: 'setCode',
+        node: 'box1',
+        code: 'x',
+        ports: { inputs: sig('in', 'level'), outputs: sig('out') },
+      });
+      expect(cables(r.doc)).toEqual(['box1.out->out1.left', 'osc1.out->box1.in']);
+      expect(r.doc.nodes.box1!.values.level).toBe(0);
+    });
+    it('a renamed input keeps its spread and the part parameter that shows it', () => {
+      let doc = apply(
+        base(),
+        {
+          op: 'addNode',
+          node: {
+            id: 'box1',
+            type: 'kit.codebox',
+            code: 'x',
+            ports: { inputs: sig('in', 'amt'), outputs: sig('out') },
+          },
+        },
+        { op: 'setValue', node: 'box1', port: 'amt', value: 0.3 },
+        { op: 'setCount', node: 'box1', count: 2 },
+        { op: 'setSpread', node: 'box1', port: 'amt', spread: { kind: 'range', amount: 0.1 } },
+      ).doc;
+      const r = apply(doc, {
+        op: 'setCode',
+        node: 'box1',
+        code: 'x',
+        ports: { inputs: sig('in', 'level'), outputs: sig('out') },
+        renames: { inputs: { amt: 'level' } },
+      });
+      expect(r.doc.nodes.box1!.spread).toEqual({ level: { kind: 'range', amount: 0.1 } });
+      undone(doc, r);
+
+      doc = apply(
+        doc,
+        { op: 'setCount', node: 'box1', count: 1 },
+        { op: 'makePart', ids: ['box1'], id: 'fx', node: 'fx1' },
+        { op: 'addParam', part: 'fx', node: 'box1', port: 'amt' },
+      ).doc;
+      const before = doc.parts.fx!.params;
+      expect(before).toHaveLength(1);
+      const p = apply(doc, {
+        op: 'setCode',
+        node: 'box1',
+        code: 'x',
+        ports: { inputs: sig('in', 'level'), outputs: sig('out') },
+        renames: { inputs: { amt: 'level' } },
+      });
+      expect(p.doc.parts.fx!.params).toEqual([{ ...before[0]!, port: 'level' }]);
+      undone(doc, p);
+    });
+    it('renames that do not fit are refused whole', () => {
+      const doc = patched();
+      const ports = { inputs: sig('src', 'amt'), outputs: sig('out') };
+      for (const renames of [
+        { inputs: { nope: 'src' } },
+        { inputs: { in: 'missing' } },
+        { inputs: { in: 'amt' } },
+        { inputs: { in: 'src', amt: 'src' } },
+        { inputs: 'in' },
+      ])
+        expect(
+          failure(() =>
+            apply(doc, {
+              op: 'setCode',
+              node: 'box1',
+              code: 'x',
+              ports,
+              renames: renames as never,
+            }),
+          ).code,
+        ).toBe('bad-ports');
+      expect(
+        failure(() =>
+          apply(doc, {
+            op: 'setCode',
+            node: 'box1',
+            code: 'x',
+            renames: { inputs: { in: 'src' } },
+          }),
+        ).code,
+      ).toBe('bad-ports');
+    });
   });
   it('only widgets can be placed on the panel', () => {
     expect(

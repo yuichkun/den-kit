@@ -39,6 +39,8 @@ export interface DesktopAPI {
   storage(request: StorageRequest): Promise<unknown>;
   /** A file from a public URL (desktop/fetch.ts). */
   fetch(url: string, maxBytes: number): Promise<{ bytes: Uint8Array; type: string; url: string }>;
+  /** Whether BrowserPod's start endpoint refuses the app's key (desktop/pod-key.ts). */
+  podKeyRefused(): Promise<boolean>;
   /** Open or close a work's sandbox origin (desktop/sandbox.ts). */
   sandbox(request: SandboxRequest): Promise<void>;
   /** A work's code part tried to reach something it may not. */
@@ -50,8 +52,9 @@ export type StorageRequest =
   | { op: 'read' | 'remove'; key: string }
   | { op: 'write'; key: string; value: string }
   | { op: 'keys'; prefix: string }
-  | { op: 'readContent'; hash: string }
-  | { op: 'writeContent'; hash: string; bytes: Uint8Array };
+  | { op: 'readContent' | 'removeContent'; hash: string }
+  | { op: 'writeContent'; hash: string; bytes: Uint8Array }
+  | { op: 'listContents' };
 export type SandboxRequest =
   | {
       op: 'open';

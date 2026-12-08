@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { openKit, savedRecord, startHarness, waitCompiled, type Harness } from './harness.ts';
 
-const kit = (page: Page, fn: (k: any) => unknown, arg?: unknown): Promise<any> =>
+const kit = (page: Page, fn: (k: any, arg: any) => unknown, arg?: unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit, ${JSON.stringify(arg ?? null)})`);
 /** Send what is in the prompt and wait for the LLM request to end. */
 async function send(page: Page, text: string, llm = false) {
@@ -435,6 +435,138 @@ describe('sketching for the AI', () => {
       await page.close();
     },
   );
+
+  it(
+    'with the pen in hand the keys that edit the patch or the plugin do nothing; with it down they edit again',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      await page.waitForSelector('[data-testid=patch-view] .vue-flow__node[data-id=filter1]');
+      const held = [
+        'ArrowRight',
+        'Backspace',
+        'Delete',
+        'Tab',
+        'Control+a',
+        'Control+d',
+        'Control+g',
+      ];
+      const look = () =>
+        kit(page, k => ({ revision: k.doc.value.revision, selection: k.selection.value }));
+      // The patch: filter1 stays selected under the pen.
+      await kit(page, k => k.select(['filter1']));
+      await page.keyboard.press('p');
+      await page.waitForSelector('[data-testid=ink-bar]');
+      const f = (await page.locator('.vue-flow__node[data-id=filter1]').boundingBox())!;
+      await drag(page, [
+        [f.x + f.width + 40, f.y + f.height + 40],
+        [f.x + f.width + 120, f.y + f.height + 90],
+      ]);
+      assert.equal(await marks(page, 'patch').count(), 1);
+      const patch = await look();
+      assert.deepEqual(patch.selection, ['filter1']);
+      for (const key of held) await page.keyboard.press(key);
+      assert.deepEqual(await look(), patch);
+      assert.equal(await page.locator('[data-testid=palette-search]').count(), 0);
+      assert.equal(await marks(page, 'patch').count(), 1);
+      // ⌘Z still takes back the mark, not an edit.
+      await page.keyboard.press('Control+z');
+      assert.equal(await marks(page, 'patch').count(), 0);
+      assert.deepEqual(await look(), patch);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Backspace');
+      assert.equal(await kit(page, k => k.doc.value.nodes.filter1), undefined);
+      // The plugin, in Edit mode: the cutoff's knob stays selected under the pen.
+      await page.keyboard.press('Control+z');
+      await kit(page, k => k.select(['cut1']));
+      await page.click('[data-expose=hz]');
+      await page.click('[data-testid=view-plugin]');
+      await page.keyboard.press('Control+KeyE');
+      await page.waitForSelector('[data-testid=plugin-edit].active');
+      const knob: string = await kit(
+        page,
+        k => Object.values<any>(k.doc.value.nodes).find(n => n.panel)!.id,
+      );
+      await kit(page, (k, id) => k.select([id]), knob);
+      await page.keyboard.press('p');
+      await page.waitForSelector('[data-testid=ink-bar]');
+      const plugin = await look();
+      assert.deepEqual(plugin.selection, [knob]);
+      for (const key of [...held, 'Alt+ArrowRight', 'Shift+Space', 'Control+]', 'Alt+a'])
+        await page.keyboard.press(key);
+      assert.deepEqual(await look(), plugin);
+      assert.equal(await page.locator('[data-testid=insert-menu]').count(), 0);
+      // Settings over the views keeps its keys: Tab moves through it, Esc closes it, the pen stays.
+      await page.evaluate(() => window.dispatchEvent(new Event('den-kit:open-settings')));
+      await page.waitForFunction(
+        () => document.activeElement?.getAttribute('data-testid') === 'desktop-settings',
+      );
+      await page.keyboard.press('Tab');
+      assert.equal(
+        await page.evaluate(() => {
+          const a = document.activeElement!;
+          return (
+            a.closest('[data-testid=desktop-settings]') !== null &&
+            a.getAttribute('role') !== 'dialog'
+          );
+        }),
+        true,
+      );
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid=desktop-settings]', { state: 'detached' });
+      assert.equal(await page.locator('[data-testid=ink-bar]').count(), 1);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Backspace');
+      assert.equal(await kit(page, (k, id) => k.doc.value.nodes[id].panel ?? null, knob), null);
+      // On a view the pen does not draw on (the code), the keys are that view's: Tab moves the focus.
+      await page.keyboard.press('p');
+      await page.waitForSelector('[data-testid=ink-bar]');
+      await page.click('[data-testid=view-code]');
+      assert.equal(await kit(page, k => k.inking.value), 'pen');
+      await page.evaluate(() => ((window as any).__focused = document.activeElement));
+      await page.keyboard.press('Tab');
+      assert.equal(
+        await page.evaluate(() => document.activeElement !== (window as any).__focused),
+        true,
+      );
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it('with the pen in hand, a canvas opened with Enter keeps its keys: Tab moves through its buttons, Esc closes it', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.keyboard.press('Control+KeyE');
+    await page.waitForSelector('[data-testid=plugin-edit].active');
+    await page.keyboard.press('Shift+Space');
+    await page.keyboard.type('canvas');
+    await page.waitForSelector('[data-testid=insert-menu] .item.current[data-insert=canvas]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-element=canvas1] canvas');
+    await page.keyboard.press('p');
+    await page.waitForSelector('[data-testid=ink-bar]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=canvas-editor]');
+    // Tab goes from Template to Close (Apply is off: there is nothing to apply).
+    await page.focus('[data-testid=canvas-editor] header button:text-is("Template")');
+    await page.keyboard.press('Tab');
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const a = document.activeElement!;
+        return [a.textContent?.trim(), !!a.closest('[data-testid=canvas-editor]')];
+      }),
+      ['Close', true],
+    );
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-testid=canvas-editor]', { state: 'detached' });
+    assert.equal(await kit(page, k => k.inking.value), 'pen');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 
   it(
     'while drawing, ⌘Z takes back the last change to the sketch (a mark rubbed out comes back) and ⇧⌘Z puts it back',

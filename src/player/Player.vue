@@ -4,9 +4,10 @@
 // Nothing compiles here and nothing is saved: a value moved on the screen is the
 // player's own state (the sound follows it), never the work's record. The sound
 // starts when the person clicks, and comes back on any click or key after the
-// browser or device suspends it; the computer keys and MIDI play notes. The code
-// parts come from their own origin, named by ?parts=: never from the player's
-// origin, where they could reach the player.
+// browser or device suspends it; the computer keys and MIDI play notes. On an origin
+// the browser does not let play (neither https nor localhost), it says so instead of
+// offering to play. The code parts come from their own origin, named by ?parts=:
+// never from the player's origin, where they could reach the player.
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
 import { AudioEngine } from '../sound/audio-engine.ts';
@@ -39,6 +40,22 @@ import {
 
 const state = ref<'loading' | 'ready' | 'starting' | 'playing' | 'failed'>('loading');
 const message = ref('');
+/** The work's assets the server did not send: the rest of the work plays and shows without them. */
+const missing = ref<string[]>([]);
+const shown = computed(() => {
+  if (!missing.value.length || state.value === 'failed') return message.value;
+  const names =
+    missing.value.length === 1
+      ? missing.value[0]
+      : `${missing.value.slice(0, -1).join(', ')} and ${missing.value.at(-1)}`;
+  const it = missing.value.length === 1 ? 'it' : 'them';
+  return [
+    message.value,
+    `The server did not send ${names}, so the work plays without ${it}. Put the whole build folder on the server, then reload this page.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+});
 const doc = shallowRef<PatchDocument | null>(null);
 const generated = shallowRef<Generated | null>(null);
 const held = ref<number[]>([]);
@@ -90,6 +107,40 @@ async function buildFile(path: string): Promise<Response> {
   return r;
 }
 
+/** How many of the work's assets are asked for at once, and how long one may keep its request open. */
+const CHECKS_AT_ONCE = 2;
+const CHECK_MS = 10_000;
+
+/**
+ * Ask the server for each of the work's assets, as its sound and screen will; each one it does not send is named at
+ * once. A few at a time, and none for long: the checks leave the server's connections to what plays.
+ */
+function checkAssets(work: PatchDocument) {
+  const paths = Object.keys(assetsOf(work.files));
+  const queue = [...paths];
+  const failed = new Set<string>();
+  const check = async (path: string) => {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), CHECK_MS);
+    // Not sent: an answer that is not OK, or a failed request; a server that has not answered yet is neither.
+    const unsent = await fetch(path, { signal: stop.signal }).then(
+      r => {
+        void r.body?.cancel();
+        return !r.ok;
+      },
+      () => !stop.signal.aborted,
+    );
+    clearTimeout(timer);
+    if (!unsent) return;
+    failed.add(path);
+    missing.value = paths.filter(p => failed.has(p));
+  };
+  const next = async (): Promise<void> => {
+    for (let path = queue.shift(); path !== undefined; path = queue.shift()) await check(path);
+  };
+  for (let i = 0; i < CHECKS_AT_ONCE; i++) void next();
+}
+
 onMounted(async () => {
   try {
     const manifest = readPlayableManifest(await (await buildFile(PLAYABLE_MANIFEST)).json());
@@ -100,6 +151,9 @@ onMounted(async () => {
       buildFile(PROCESSOR_MODULE).then(r => r.text()),
       buildFile(PROCESSOR_WASM).then(r => r.arrayBuffer()),
     ]);
+    // Once the sound's files are here, alongside, never in the way: a server slow to answer for an asset holds the
+    // rest back neither by its time nor by the connections it keeps.
+    checkAssets(read.doc);
     artifact = {
       hash: manifest.processor.hash,
       meta: manifest.processor.meta as Artifact['meta'],
@@ -117,6 +171,13 @@ onMounted(async () => {
       partsMessage.value = manifest.parts
         ? `serve the build's ${PARTS_FOLDER} folder from another origin and open this page with ?parts= and its address.`
         : 'this build has no code parts.';
+    // The browser gives the sound its AudioWorklet only on a secure origin: https or localhost.
+    if (!window.isSecureContext) {
+      state.value = 'failed';
+      message.value =
+        'This page plays sound only over https or from localhost. Put the build folder on an https server, or open it from localhost, then reload this page.';
+      return;
+    }
     state.value = 'ready';
   } catch (error) {
     state.value = 'failed';
@@ -300,7 +361,7 @@ onBeforeUnmount(() => {
       <span class="call">{{ state === 'starting' ? 'Starting…' : 'Click anywhere to play' }}</span>
       <span class="hint">Then play with the keys A–K; Z and X change the octave.</span>
     </button>
-    <p v-if="message" class="message" data-testid="player-message">{{ message }}</p>
+    <p v-if="shown" class="message" data-testid="player-message">{{ shown }}</p>
   </div>
 </template>
 

@@ -1,8 +1,8 @@
 // The Storage of the development host's page: records and the contents of work files in
 // IndexedDB, records an earlier den-kit kept in localStorage moved there when they are read,
 // and records in localStorage where IndexedDB cannot be opened. What the database refuses is
-// not reported as kept. What is saved as the page goes away is kept even while a write before
-// it is still on its way.
+// not reported as kept, and the contents kept can be listed and removed. What is saved as the
+// page goes away is kept even while a write before it is still on its way.
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { browserStorage } from '../../../desktop/page/storage.ts';
 import { hostRecords } from '../../../src/editor/records.ts';
@@ -222,6 +222,21 @@ describe("the development host's storage", () => {
     full = false;
     await storage.writeContent('sha256-a', bytes);
     expect(await browserStorage(records(), factory).readContent('sha256-a')).toEqual(bytes);
+  });
+
+  it('lists the contents it keeps and removes one, with IndexedDB and in memory without it; records are not among them', async () => {
+    for (const factory of [database().factory, null]) {
+      const storage = browserStorage(records(), factory);
+      await storage.write(WORK, 'a work');
+      await storage.writeContent('sha256-a', new Uint8Array([1]));
+      await storage.writeContent('sha256-b', new Uint8Array([2]));
+      expect((await storage.listContents()).sort()).toEqual(['sha256-a', 'sha256-b']);
+      await storage.removeContent('sha256-a');
+      expect(await storage.listContents()).toEqual(['sha256-b']);
+      expect(await storage.readContent('sha256-a')).toBeNull();
+      expect(await storage.readContent('sha256-b')).toEqual(new Uint8Array([2]));
+      expect(await storage.read(WORK)).toBe('a work');
+    }
   });
 
   it('keeps records in IndexedDB: one larger than localStorage holds is kept, and another page reads it', async () => {

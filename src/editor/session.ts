@@ -50,6 +50,7 @@ import {
   removeFromLibrary,
   saveToLibrary,
   serializeLibrary,
+  sourceEntry,
   versionOf,
   type BundleDiff,
   type Library,
@@ -187,6 +188,8 @@ export class KitSession {
   readonly healthMuted = ref(false);
   /** Shown as a banner while the safety stage keeps the output muted. */
   readonly healthMessage = ref('');
+  /** ⌘. stopped the sound, and nothing has brought it back yet. */
+  readonly soundStopped = ref(false);
   /** Notes held from the on-screen keyboard, the computer keyboard or MIDI (for the keyboard display). */
   readonly heldNotes = ref<number[]>([]);
   readonly midiState = ref<'off' | 'on' | 'denied' | 'unsupported'>('off');
@@ -290,6 +293,7 @@ export class KitSession {
               if (message && !muted) this.toast('warn', message);
               this.healthMessage.value = muted ? message : '';
             },
+            stopped: stopped => (this.soundStopped.value = stopped),
             error: message => this.toast('error', `Audio: ${message}`),
             startable: () => this.startHostedSound(),
           },
@@ -411,6 +415,8 @@ export class KitSession {
     this.inking.value = null;
     this.loadEpoch.value++;
     this.afterChange(true);
+    // A work opened brings back the sound ⌘. stopped, also when its sound compiles to the same patch.
+    if (this.soundStopped.value) this.engine.resume();
   }
 
   // ---- My parts: saved parts every patch can place -----------------------------------------
@@ -447,25 +453,26 @@ export class KitSession {
     diff: BundleDiff | null;
   } {
     const def = this.doc.value.parts[defId];
-    const entry = def?.from ? (this.myParts.value.parts[def.from.id] ?? null) : null;
-    if (!def || !def.from || !entry)
+    const now = def?.from ? extractBundle(this.doc.value, defId) : null;
+    const source = now ? sourceEntry(this.myParts.value, def!.from, bundleHash(now)) : undefined;
+    if (!def || !def.from || !source || !now)
       return {
-        entry,
+        entry: null,
         version: def?.from?.version ?? null,
         newer: null,
         changedHere: false,
         diff: null,
       };
-    const now = extractBundle(this.doc.value, defId);
-    const placed = versionOf(entry, def.from.version);
+    const { entry, version } = source;
+    const placed = versionOf(entry, version);
     const changedHere = placed
       ? bundleHash(placed.bundle) !== bundleHash(now)
       : def.from.hash !== undefined && def.from.hash !== bundleHash(now);
     const last = latest(entry);
-    const newer = last.version > def.from.version ? last : null;
+    const newer = last.version > version ? last : null;
     return {
       entry,
-      version: def.from.version,
+      version,
       newer,
       changedHere,
       diff: newer ? diffBundles(now, newer.bundle) : null,
@@ -507,7 +514,7 @@ export class KitSession {
     const entry = this.myParts.value.parts[id];
     if (!entry) return { ok: false, message: `There is no “${id}” in My parts.` };
     const last = latest(entry);
-    const here = placedUnchanged(this.doc.value, entry);
+    const here = placedUnchanged(this.doc.value, entry, this.myParts.value);
     const intents: Intent[] = here
       ? [
           {
@@ -1094,10 +1101,28 @@ export class KitSession {
   }
 
   // ---- Change propagation ------------------------------------------------------
+  /**
+   * Memory keeps the contents the work names, and a path that is gone or holds other contents than its URL was made
+   * from lets go of that URL (the store lets go of the URLs of contents the work no longer names): syncAssets finds
+   * it one anew, so undo brings an asset back with a URL found anew, its contents read from the storage.
+   */
+  private forgetUnusedAssets() {
+    const assets = assetsOf(this.doc.value.files);
+    this.assets.use(Object.values(assets).flatMap(a => (a.hash ? [a.hash] : [])));
+    const gone = [...this.assetSources]
+      .filter(([id, source]) => !assets[id] || assetSource(assets[id]!) !== source)
+      .map(([id]) => id);
+    if (!gone.length) return;
+    for (const id of gone) this.assetSources.delete(id);
+    const urls = { ...this.assetUrls.value };
+    for (const id of gone) delete urls[id];
+    this.assetUrls.value = urls;
+  }
   private afterChange(structural: boolean, ops: readonly ResolvedOp[] = []) {
     this.scheduleSave();
     this.keepPathsValid();
     if (!ops.length || ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/'))) {
+      this.forgetUnusedAssets();
       void this.syncAssets();
       if (ops.length) this.engine.setAssets(this.assetLoads());
     }
@@ -1403,7 +1428,7 @@ export class KitSession {
     this.engine.noteOff(note, source);
     this.heldNotes.value = this.engine.heldNotes;
   }
-  /** Stop everything (⌘.): release notes and reset DSP state. */
+  /** Stop everything (⌘.): release notes, reset DSP state and stop the output until something is played again. */
   panic() {
     this.engine.panic();
     this.heldNotes.value = this.engine.heldNotes;
@@ -1459,6 +1484,10 @@ export class KitSession {
     stale.forEach((asset, i) => {
       if (!now[asset.id] || assetSource(now[asset.id]!) !== assetSource(asset)) return;
       const url = urls[i];
+      // A URL let go of meanwhile (the contents left the work and came back) is left to the call their return made,
+      // as is a path that call shows already.
+      if (url ? !this.assets.shows(url) : this.assetSources.get(asset.id) === assetSource(asset))
+        return;
       // Contents not here (yet) show nothing rather than what the path held before.
       if (!url) {
         delete next[asset.id];

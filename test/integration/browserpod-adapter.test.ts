@@ -10,7 +10,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { shallowRef } from 'vue';
 import type { BrowserPod } from '@leaningtech/browserpod';
 import { catalog } from '../../src/sound/blocks/index.ts';
@@ -388,6 +388,60 @@ describe('BrowserPod starts once per page', () => {
       expect(state.boots).toBe(0);
     } finally {
       memory.toResizableBuffer = had;
+    }
+  });
+  it('in the app, a refused key and a dead connection are told apart by asking BrowserPod about the key', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      for (const refused of [true, false]) {
+        resetBrowserPodForTest();
+        const { load } = module(async () => {
+          throw new Error('WebSocket connection failed, check your API key.');
+        });
+        let asked = 0;
+        const e = await bootBrowserPod({
+          apiKey: 'k',
+          audience: 'desktop',
+          keyRefused: async () => (asked++, refused),
+          work: 's',
+          testing: { load },
+        }).catch(x => x);
+        expect(asked).toBe(1);
+        expect(e.message).toBe(
+          refused
+            ? 'This version of den-kit can no longer start project tools.'
+            : 'Project tools could not connect.',
+        );
+      }
+      // When BrowserPod cannot be asked, the connection is what failed.
+      resetBrowserPodForTest();
+      const unasked = module(async () => {
+        throw new Error('WebSocket connection failed, check your API key.');
+      });
+      const e = await bootBrowserPod({
+        apiKey: 'k',
+        audience: 'desktop',
+        keyRefused: () => Promise.reject(new Error('no answer')),
+        work: 's',
+        testing: { load: unasked.load },
+      }).catch(x => x);
+      expect(e.message).toBe('Project tools could not connect.');
+      // Other failures are not asked about.
+      resetBrowserPodForTest();
+      const { load } = module(async () => {
+        throw new Error('the machine image could not be read');
+      });
+      let asked = 0;
+      await bootBrowserPod({
+        apiKey: 'k',
+        audience: 'desktop',
+        keyRefused: async () => (asked++, true),
+        work: 's',
+        testing: { load },
+      }).catch(() => undefined);
+      expect(asked).toBe(0);
+    } finally {
+      warn.mockRestore();
     }
   });
   it('BrowserPod\'s "Device already opened in another tab" is said plainly', async () => {

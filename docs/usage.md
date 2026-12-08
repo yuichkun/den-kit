@@ -35,7 +35,7 @@ includes.
    another input to move it, or onto the empty patch to unplug it. Turn unconnected input knobs to change
    the sound without recompiling.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
-   keys. `Z` and `X` change octaves; `⌘.` stops all notes. A MIDI controller that goes
+   keys. `Z` and `X` change octaves; `⌘.` stops all sound. A MIDI controller that goes
    away lets go of the notes it held. Its All Notes Off lets go of every held note, and
    its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
@@ -76,6 +76,9 @@ show there.
 | `P` in Patch or Plugin            | Sketch over the view for an AI request.       |
 | `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
 | `⌘J`                              | Show or hide the AI panel.                    |
+
+While sketching, `⌘Z` takes back the last mark, `Esc` puts the pen down, and the keys that
+edit the patch or the plugin do nothing.
 
 When the window is too narrow to keep the AI panel beside the patch, the panel starts
 hidden, and `⌘J` or **✦ AI** opens it over the right side of the workspace.
@@ -122,7 +125,9 @@ if another process occupies that port, close it before opening den-kit.
 
 A work file is a ZIP archive. Its `build/` folder is the playable build: a web page that
 plays the work without den-kit, with its plugin screen, sound and assets. Put the folder on
-a static web server and open its `index.html`. Click the page to start the sound, then play
+a static web server that uses https, or one on your own computer opened from localhost, and
+open its `index.html`: browsers play the page's sound only there, and not when `index.html`
+is opened as a file. Click the page to start the sound, then play
 with the computer keys, a MIDI controller or the controls. Moving a control changes only
 that page, never the work. The page's own files are in `build/player/`, apart from the
 work's assets in `build/assets/`, so no file of a work takes the place of one of the page's.

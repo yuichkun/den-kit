@@ -2,8 +2,9 @@
 // opens this page in a frame on the plugin with ?part=<name>&el=<element id>
 // &host=<its origin>, and they talk with postMessage only:
 //   page → den-kit: hello (the part's settings), ready, set / end (moves), error,
-//                   log, picture (a PNG of the part), asset? (a picture by id), key
-//                   (keys the part does not use), missing (no such part)
+//                   log, picture (a PNG of the part), asset? (a file by path), key
+//                   (keys the part does not use), missing (no such part), hmr (the
+//                   dev server's connection; den-kit ignores it)
 //   den-kit → page: init, props, controls, frame (sound + values), look, size,
 //                   mode, picture? (asks for one), asset (a URL on the page's own origin, or bytes)
 import type { Audio, ControlValue, Kit, Part, PropSpecs, PropValues } from './index';

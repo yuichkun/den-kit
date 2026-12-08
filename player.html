@@ -12,6 +12,12 @@
   </head>
   <body>
     <div id="app"></div>
+    <script>
+      // Opened as a file, the browser loads none of the page's own files: say how to open it.
+      if (location.protocol === 'file:')
+        document.getElementById('app').innerHTML =
+          '<p data-testid="player-file" style="margin: 16px; font: 14px system-ui, sans-serif">This page plays only from a web server. Put the build folder on an https server, or serve it from localhost, then open its index.html there.</p>';
+    </script>
     <script type="module" src="/src/player/main.ts"></script>
   </body>
 </html>

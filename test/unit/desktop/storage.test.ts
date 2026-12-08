@@ -59,4 +59,22 @@ describe('desktop storage', () => {
     expect(storage.readContent('../records/x')).toBeNull();
     expect(storage.readContent(hashOf(new Uint8Array([9])))).toBeNull();
   });
+
+  it('lists the contents it keeps and removes one when asked, only by a hash', () => {
+    const { dir, storage } = store();
+    const kick = new TextEncoder().encode('kick'),
+      snare = new TextEncoder().encode('snare');
+    storage.writeContent(hashOf(kick), kick);
+    storage.writeContent(hashOf(snare), snare);
+    // Left over from a write a quit cut short: not a content.
+    writeFileSync(join(dir, 'contents', `${hashOf(kick)}.tmp`), 'x');
+    expect(storage.listContents().sort()).toEqual([hashOf(kick), hashOf(snare)].sort());
+    storage.removeContent(hashOf(snare));
+    storage.removeContent(hashOf(snare));
+    expect(storage.listContents()).toEqual([hashOf(kick)]);
+    expect(storage.readContent(hashOf(snare))).toBeNull();
+    expect(() => storage.removeContent('../records/den-kit%3Aeditor%3Awork.txt')).toThrow(
+      /Invalid content hash/,
+    );
+  });
 });
