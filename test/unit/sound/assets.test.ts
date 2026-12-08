@@ -5,8 +5,17 @@
 // older ones still being read.
 import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
-import { ASSET_FRAMES, slotSamples, type AssetLoad } from '../../../src/sound/assets.ts';
+import {
+  ASSET_CHUNK_FRAMES,
+  MAX_ASSET_FRAMES,
+  MIN_ASSET_FRAMES,
+  assetCapacity,
+  audioChunks,
+  slotSamples,
+  type AssetLoad,
+} from '../../../src/sound/assets.ts';
 import { AudioEngine } from '../../../src/sound/audio-engine.ts';
+import { generate } from '../../../src/sound/codegen.ts';
 import { inlineCodebox } from '../../../src/sound/codebox.ts';
 import { sha256 } from '../../../src/work/files.ts';
 import { OpError } from '../../../src/work/op-error.ts';
@@ -221,6 +230,36 @@ describe("a sampler's sound", () => {
   const set = (value: unknown): Intent =>
     ({ op: 'setConfig', node: 'sampler1', key: 'sound', value }) as Intent;
 
+  it('has a resident that holds its sound: only a sound longer than it holds changes the code', async () => {
+    const { doc } = await work([
+      set('assets/kick.wav'),
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      {
+        op: 'connect',
+        from: { node: 'sampler1', port: 'out' },
+        to: { node: 'out1', port: 'left' },
+      },
+    ] as Intent[]);
+    const sized = (frames?: number) =>
+      generate(doc, catalog, { assetFrames: (_, path) => (path ? frames : undefined) });
+    const short = sized(1000);
+    expect(short.assets.map(a => [a.kind, a.capacity])).toEqual([
+      ['left', MIN_ASSET_FRAMES],
+      ['right', MIN_ASSET_FRAMES],
+    ]);
+    expect(short.source).toContain(`capacity: ${MIN_ASSET_FRAMES},`);
+    // Unknown, or no longer than the least a resident holds: the same code.
+    expect(sized(undefined).hash).toBe(short.hash);
+    expect(sized(MIN_ASSET_FRAMES).hash).toBe(short.hash);
+    const long = sized(8 * 48000);
+    expect(long.hash).not.toBe(short.hash);
+    expect(long.assets[0]!.capacity).toBe(assetCapacity(8 * 48000));
+    expect(long.source).toContain(`capacity: ${assetCapacity(8 * 48000)},`);
+    // A sound goes in chunks, and the processor says how many arrived.
+    expect(long.source).toContain('.write(data, i32(offset))');
+    expect(long.source).toContain("name: 'kitAssetAck'");
+  });
+
   it('is an audio asset of the work, or nothing', async () => {
     const { doc } = await work();
     expect(
@@ -330,13 +369,38 @@ describe('the samples a slot gets', () => {
     const mono = decoded([0.25, 0.75]);
     expect([...slotSamples(mono, 'right')]).toEqual([...slotSamples(mono, 'left')]);
   });
-  it('cuts to what a resident holds and turns broken samples into silence', () => {
+  it('cuts to what the resident holds and turns broken samples into silence', () => {
     const long = decoded(
-      Array.from({ length: ASSET_FRAMES + 10 }, (_, i) => (i === 3 ? NaN : 0.1)),
+      Array.from({ length: MIN_ASSET_FRAMES + 10 }, (_, i) => (i === 3 ? NaN : 0.1)),
     );
-    const out = slotSamples(long, 'left');
-    expect(out.length).toBe(ASSET_FRAMES);
+    const out = slotSamples(long, 'left', MIN_ASSET_FRAMES);
+    expect(out.length).toBe(MIN_ASSET_FRAMES);
     expect(out[3]).toBe(0);
     expect(out[4]).toBeCloseTo(0.1, 6);
+  });
+  it('go in chunks, in order, the first at 0; no sound is one empty chunk at 0', () => {
+    const sound = decoded(Array.from({ length: ASSET_CHUNK_FRAMES * 2 + 5 }, (_, i) => i));
+    const chunks = audioChunks(sound, 'left', assetCapacity(sound.length));
+    expect(chunks.map(c => [c.offset, c.data.length])).toEqual([
+      [0, ASSET_CHUNK_FRAMES],
+      [ASSET_CHUNK_FRAMES, ASSET_CHUNK_FRAMES],
+      [ASSET_CHUNK_FRAMES * 2, 5],
+    ]);
+    expect(chunks[1]!.data[0]).toBe(ASSET_CHUNK_FRAMES);
+    // No further than the resident holds.
+    expect(audioChunks(sound, 'left', ASSET_CHUNK_FRAMES).map(c => c.offset)).toEqual([0]);
+    expect(audioChunks(null, 'left', MIN_ASSET_FRAMES).map(c => [c.offset, c.data.length])).toEqual(
+      [[0, 0]],
+    );
+  });
+});
+
+describe("a slot's resident", () => {
+  it('holds whole chunks of its sound, at least about 1.4 s and at most about 87 s', () => {
+    expect(assetCapacity(undefined)).toBe(MIN_ASSET_FRAMES);
+    expect(assetCapacity(1000)).toBe(MIN_ASSET_FRAMES);
+    expect(assetCapacity(MIN_ASSET_FRAMES + 1)).toBe(MIN_ASSET_FRAMES + ASSET_CHUNK_FRAMES);
+    expect(assetCapacity(8 * 48000)).toBe(24 * ASSET_CHUNK_FRAMES);
+    expect(assetCapacity(MAX_ASSET_FRAMES * 2)).toBe(MAX_ASSET_FRAMES);
   });
 });

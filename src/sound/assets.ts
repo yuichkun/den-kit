@@ -1,12 +1,21 @@
 // Audio assets in the sound: a sampler's sound, and what a codebox reads through
 // `@den-kit/assets`. The page decodes a file at the AudioContext's rate and sends
-// the samples to the running processor, which keeps them in den resident
-// samples (bytes in a buffer). Pointing at another asset sends new samples and
-// never recompiles.
+// the samples to the running processor in chunks, which keeps them in den resident
+// samples (bytes in a buffer). A resident holds as many frames as its slot's
+// sound needs (assetCapacity); pointing at another asset sends new samples, and
+// recompiles only when the new sound is longer than the resident holds.
 import type { NodeId } from '../work/schema.ts';
 
-/** Frames one resident holds: den's largest resident sample, about 1.4 s at 48 kHz. */
-export const ASSET_FRAMES = 65536;
+/** The sample rate the sound runs at (den-kit's AudioContext): audio assets are decoded at it. */
+export const SOUND_RATE = 48000;
+/** Frames a resident holds at least: about 1.4 s at 48 kHz. A sound this long or shorter never needs a larger one. */
+export const MIN_ASSET_FRAMES = 65536;
+/** Frames a resident holds at most: den's largest resident sample, about 87 s at 48 kHz. A longer sound plays this much. */
+export const MAX_ASSET_FRAMES = 4194304;
+/** Frames in one chunk of a sound on its way to the processor. */
+export const ASSET_CHUNK_FRAMES = 16384;
+/** Chunks on their way to a processor at once: each slot's ring holds 16, and den reports nothing back. */
+export const ASSET_CHUNKS_IN_FLIGHT = 8;
 /** Bytes a codebox's `bytes()` holds. */
 export const ASSET_BYTES = 65536;
 
@@ -20,6 +29,8 @@ export interface AssetSlot {
   /** A sampler's sound: the node and the config whose value is the path. */
   node?: NodeId;
   config?: string;
+  /** left and right: the frames the slot's resident holds (assetCapacity). */
+  capacity?: number;
 }
 
 /** What a slot of the running processor should hold. */
@@ -29,6 +40,14 @@ export interface AssetLoad {
   /** Changes when the contents do (the content's hash, or the URL of a file den-kit ships); '' for nothing. */
   key: string;
   read: () => Promise<Uint8Array | null>;
+  /** left and right: the frames the slot's resident holds; more are not sent. */
+  capacity?: number;
+}
+
+/** The frames a slot's resident holds for a sound of `frames` frames: whole chunks, at least MIN_ASSET_FRAMES, at most MAX_ASSET_FRAMES. */
+export function assetCapacity(frames: number | undefined): number {
+  if (!frames || frames <= MIN_ASSET_FRAMES) return MIN_ASSET_FRAMES;
+  return Math.min(MAX_ASSET_FRAMES, Math.ceil(frames / ASSET_CHUNK_FRAMES) * ASSET_CHUNK_FRAMES);
 }
 
 /** Decoded audio (an AudioBuffer). */
@@ -50,23 +69,77 @@ export async function decodeAudio(bytes: Uint8Array, sampleRate: number): Promis
   }
 }
 
-/** What the event that loads a slot carries: the bytes, or the samples of the decoded audio (none: empty). */
-export function slotPayload(kind: AssetSlot['kind'], contents: Uint8Array | Decoded | null) {
-  if (kind === 'bytes') {
-    const data = contents instanceof Uint8Array ? contents.slice(0, ASSET_BYTES) : new Uint8Array();
-    return { data, length: data.length };
+/** Decodings of the sounds in use, by sample rate and contents key, and how many samples each holds once decoded. */
+const decodings = new Map<string, { decoding: Promise<Decoded | null>; samples: number }>();
+/** Decoded samples kept for sounds no slot may need again soon: about 96 MB. */
+const DECODED_SAMPLES = 24 * 1024 * 1024;
+
+/**
+ * An asset decoded at a sample rate, shared by everything that needs it (its length, its samples). The few sounds in
+ * use are kept, up to DECODED_SAMPLES samples together, not every one ever heard.
+ */
+export function decodedAsset(
+  key: string,
+  read: () => Promise<Uint8Array | null>,
+  sampleRate: number,
+): Promise<Decoded | null> {
+  const id = `${sampleRate} ${key}`;
+  const kept = decodings.get(id);
+  if (kept) {
+    decodings.delete(id);
+    decodings.set(id, kept);
+    return kept.decoding;
   }
-  return {
-    data:
-      contents && !(contents instanceof Uint8Array)
-        ? slotSamples(contents, kind)
-        : new Float32Array(),
-  };
+  const entry = { decoding: Promise.resolve<Decoded | null>(null), samples: 0 };
+  entry.decoding = read()
+    .then(bytes => (bytes ? decodeAudio(bytes, sampleRate) : null))
+    .catch(() => null)
+    .then(audio => {
+      entry.samples = audio ? audio.length * audio.numberOfChannels : 0;
+      let total = 0;
+      for (const e of decodings.values()) total += e.samples;
+      // The oldest go first; the one just decoded stays, however long.
+      for (const [other, e] of decodings) {
+        if (total <= DECODED_SAMPLES || e === entry) break;
+        decodings.delete(other);
+        total -= e.samples;
+      }
+      return audio;
+    });
+  decodings.set(id, entry);
+  return entry.decoding;
 }
 
-/** The samples a slot gets from decoded audio: one channel (a mono sound's only channel for both), cut to what a resident holds, non-finite samples as 0. */
-export function slotSamples(audio: Decoded, kind: 'left' | 'right'): Float32Array {
-  const frames = Math.min(audio.length, ASSET_FRAMES);
+/** What the event that loads a bytes slot carries: the bytes, up to ASSET_BYTES. */
+export function bytesPayload(contents: Uint8Array | null) {
+  const data = contents ? contents.slice(0, ASSET_BYTES) : new Uint8Array();
+  return { data, length: data.length };
+}
+
+/**
+ * The chunks that load a channel of decoded audio into a resident of `capacity` frames, in order: the first, at 0,
+ * starts the sound anew, and no audio is one empty chunk at 0, which unloads.
+ */
+export function audioChunks(
+  audio: Decoded | null,
+  kind: 'left' | 'right',
+  capacity: number,
+): Array<{ data: Float32Array; offset: number }> {
+  const samples = audio ? slotSamples(audio, kind, capacity) : new Float32Array();
+  if (!samples.length) return [{ data: samples, offset: 0 }];
+  const chunks: Array<{ data: Float32Array; offset: number }> = [];
+  for (let offset = 0; offset < samples.length; offset += ASSET_CHUNK_FRAMES)
+    chunks.push({ data: samples.slice(offset, offset + ASSET_CHUNK_FRAMES), offset });
+  return chunks;
+}
+
+/** The samples a slot gets from decoded audio: one channel (a mono sound's only channel for both), cut to the resident's capacity, non-finite samples as 0. */
+export function slotSamples(
+  audio: Decoded,
+  kind: 'left' | 'right',
+  capacity = MAX_ASSET_FRAMES,
+): Float32Array {
+  const frames = Math.min(audio.length, capacity, MAX_ASSET_FRAMES);
   const out = audio
     .getChannelData(kind === 'right' && audio.numberOfChannels > 1 ? 1 : 0)
     .slice(0, frames);
@@ -77,7 +150,7 @@ export function slotSamples(audio: Decoded, kind: 'left' | 'right'): Float32Arra
 /** The declarations a codebox type-checks `@den-kit/assets` against. */
 export const ASSET_API_TYPES = `import type { Node } from '@unworklet/core';
 
-/** An audio asset of the work at the processor's sample rate: two channels (a mono file has the same samples in both), up to ${ASSET_FRAMES} frames each. */
+/** An audio asset of the work at the processor's sample rate: two channels (a mono file has the same samples in both), up to ${MAX_ASSET_FRAMES} frames each. */
 export interface AssetAudio {
   /** Frames loaded: 0 until the samples arrive, and when the work has no such file. */
   length(): Node<'i32'>;

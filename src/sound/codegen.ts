@@ -18,7 +18,7 @@
 //   den's own final audio paths, so tiny values are never flushed needlessly.
 import { isParamInput, defaultValue, type Catalog, type PortDef } from '../work/catalog.ts';
 import { inlineCodebox } from './codebox.ts';
-import { ASSET_BYTES, ASSET_FRAMES, type AssetSlot } from './assets.ts';
+import { ASSET_BYTES, ASSET_CHUNK_FRAMES, assetCapacity, type AssetSlot } from './assets.ts';
 import { hasErrors, type Issue } from '../work/issues.ts';
 import { flatten, mapIssue, type FlattenOptions } from '../work/parts.ts';
 import type { Scope } from '../work/scope.ts';
@@ -76,7 +76,7 @@ export interface Generated {
 const RESERVED = new Set(
   (
     'break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await async of ' +
-    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger voiceFade voiceNote voiceGate voiceTake fadeOut fadeIn fadeDecay fadeAudible completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo residentSample CAPACITY_16 kitStepSequencer musicalClock defineSubgraph'
+    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger voiceFade voiceNote voiceGate voiceTake fadeOut fadeIn fadeDecay fadeAudible completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo kitAssetChunks kitAssetAck residentSample CAPACITY_16 kitStepSequencer musicalClock defineSubgraph'
   ).split(' '),
 );
 const jsName = (id: string) => (RESERVED.has(id) ? `${id}$` : id);
@@ -120,10 +120,18 @@ interface OutRef {
   expr: string;
 }
 
+export interface GenerateOptions extends FlattenOptions {
+  /**
+   * The frames an audio asset slot's sound has (its event, the asset's path; '' for none), when known: the slot's
+   * resident holds that many (assetCapacity). Unknown: the least a resident holds.
+   */
+  assetFrames?: (event: string, path: string) => number | undefined;
+}
+
 export function generate(
   input: PatchDocument,
   catalog: Catalog,
-  options: FlattenOptions = {},
+  options: GenerateOptions = {},
 ): Generated {
   const validation = validate(input, catalog, options);
   const { flat } = validation;
@@ -417,16 +425,21 @@ export function generate(
   if (hasErrors(issues)) return empty();
 
   // Assets: a den resident sample (bytes: a buffer) for each channel of each sampler's sound and of each audio asset a codebox reads,
-  // loaded from the page through an event. A sampler's sound is not in the source: pointing it elsewhere never recompiles.
+  // loaded from the page in chunks through an event. A sampler's sound is not in the source, only how many frames its
+  // resident holds: pointing it at a sound that fits never recompiles. Each chunk received is counted, and the count
+  // goes back to the page once a block (kitAssetAck), so that it sends no more chunks than the event's ring holds.
   const assets: AssetSlot[] = [];
   const assetLines: string[] = [];
   const residents = new Map<string, { left: string; right: string }>();
-  const resident = (event: string, fresh?: string) => {
+  const capacityOf = (event: string, path: string) =>
+    assetCapacity(options.assetFrames?.(event, path));
+  const resident = (event: string, capacity: number, fresh?: string) => {
     need('@denaudio/den/sample', 'residentSample');
-    need('@unworklet/core', 'CAPACITY_16');
+    need('@unworklet/core', 'CAPACITY_16', 'i32');
     assetLines.push(
-      `const ${event} = instantiate(residentSample, { capacity: ${ASSET_FRAMES}, sourceSampleRate: sampleRate }, { name: '${event}' });`,
-      `event<{ data: Float32Array }>({ from: 'main', name: '${event}', capacity: CAPACITY_16, payloadCapacity: ${ASSET_FRAMES * 4} }).onReceive(({ data }) => { ${event}.load(data);${fresh ? ` ${fresh}.write(true);` : ''} });`,
+      `const ${event} = instantiate(residentSample, { capacity: ${capacity}, sourceSampleRate: sampleRate, chunkCapacity: ${ASSET_CHUNK_FRAMES} }, { name: '${event}' });`,
+      // A chunk at offset 0 starts a sound anew.
+      `event<{ data: Float32Array; offset: number }>({ from: 'main', name: '${event}', capacity: CAPACITY_16, payloadCapacity: ${ASSET_CHUNK_FRAMES * 4} }).onReceive(({ data, offset }) => { ${event}.write(data, i32(offset)); kitAssetChunks.write(kitAssetChunks.read().add(1));${fresh ? ` ${fresh}.write(${fresh}.read().or(offset.lte(0)));` : ''} });`,
     );
   };
   // A den block's sound that arrives while its gate is on plays from its start: den does not restart a held gate on a new
@@ -437,16 +450,18 @@ export function generate(
     for (const key of Object.keys(den?.assets ?? {})) {
       const left = `kitAsset${assets.length}`;
       const fresh = `${left}_fresh`;
+      const value = node(id).config[key];
+      const capacity = capacityOf(left, typeof value === 'string' ? value : '');
       assetLines.push(`const ${fresh} = state.bool(false).named('${fresh}');`);
       freshFlags.set(
         id,
         freshFlags.has(id) ? `${freshFlags.get(id)}.or(${fresh}.read())` : `${fresh}.read()`,
       );
-      assets.push({ event: left, kind: 'left', node: id, config: key });
-      resident(left, fresh);
+      assets.push({ event: left, kind: 'left', node: id, config: key, capacity });
+      resident(left, capacity, fresh);
       const right = `kitAsset${assets.length}`;
-      assets.push({ event: right, kind: 'right', node: id, config: key });
-      resident(right, fresh);
+      assets.push({ event: right, kind: 'right', node: id, config: key, capacity });
+      resident(right, capacity, fresh);
       residents.set(`${id}.${key}`, { left, right });
     }
   }
@@ -458,13 +473,20 @@ export function generate(
   if (boxAudio.size || boxBytes.size) need('@unworklet/core', 'f64', 'i32', 'f32', 'select');
   for (const path of [...boxAudio].sort()) {
     const left = `kitAsset${assets.length}`;
-    assets.push({ event: left, kind: 'left', path });
-    resident(left);
+    const capacity = capacityOf(left, path);
+    assets.push({ event: left, kind: 'left', path, capacity });
+    resident(left, capacity);
     const right = `kitAsset${assets.length}`;
-    assets.push({ event: right, kind: 'right', path });
-    resident(right);
+    assets.push({ event: right, kind: 'right', path, capacity });
+    resident(right, capacity);
     assetLines.push(`kitAudio.set(${lit(path)}, [${left}, ${right}]);`);
   }
+  // The chunk count comes first: the residents' events add to it.
+  if (assets.length)
+    assetLines.unshift(
+      "const kitAssetChunks = state.i32(0).named('kitAssetChunks');",
+      "const kitAssetAck = event<{ chunks: number }>({ to: 'main', name: 'kitAssetAck', capacity: CAPACITY_16 });",
+    );
   for (const path of [...boxBytes].sort()) {
     const event = `kitAsset${assets.length}`;
     assets.push({ event, kind: 'bytes', path });
@@ -1058,6 +1080,13 @@ export function generate(
     }
     out.push('return { process() {');
     out.indent(() => {
+      // The chunks that arrived for this block went into the residents before it: say how many.
+      if (assets.some(a => a.kind !== 'bytes')) {
+        out.push(
+          'kitAssetAck.emitIf(kitAssetChunks.read().gt(0), { chunks: kitAssetChunks.read() });',
+        );
+        out.push('kitAssetChunks.write(0);');
+      }
       if (voiceInNode) {
         out.push('policy.reset(panic.read());');
         out.push(

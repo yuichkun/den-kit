@@ -1,10 +1,10 @@
 // Audio assets and the safety stage in a real browser, measured from the output
 // (nothing has to be heard): a sampler plays an audio asset of the work, sound
 // files dropped on the patch become Samplers that play them, a codebox plays an
-// asset through @den-kit/assets, pointing a sampler at another sound does not
-// recompile, a sound that arrives while a sampler's gate is on plays from its
-// start (when the work opens again, too), and broken audio (NaN) is muted before
-// the speakers.
+// asset through @den-kit/assets, pointing a sampler at another sound that fits
+// does not recompile, a longer sound plays to its end after one recompile, a
+// sound that arrives while a sampler's gate is on plays from its start (when the
+// work opens again, too), and broken audio (NaN) is muted before the speakers.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -47,10 +47,9 @@ async function settle(page: Page) {
   );
   await page.waitForTimeout(300);
 }
-/** A mono 16-bit WAV of a sine (or silence), in base64 (to hand to the page). */
-function wav(amplitude: number): string {
-  const rate = 48000,
-    frames = 24000;
+/** A mono 16-bit WAV of a sine (or silence), in base64 (to hand to the page): `frames` long, silent before `from`. */
+function wav(amplitude: number, frames = 24000, from = 0): string {
+  const rate = 48000;
   const view = new DataView(new ArrayBuffer(44 + frames * 2));
   const text = (at: number, s: string) =>
     [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
@@ -67,7 +66,7 @@ function wav(amplitude: number): string {
   view.setUint16(34, 16, true);
   text(36, 'data');
   view.setUint32(40, frames * 2, true);
-  for (let i = 0; i < frames; i++)
+  for (let i = from; i < frames; i++)
     view.setInt16(
       44 + i * 2,
       Math.round(32767 * amplitude * Math.sin((2 * Math.PI * 220 * i) / rate)),
@@ -76,7 +75,13 @@ function wav(amplitude: number): string {
   return Buffer.from(view.buffer).toString('base64');
 }
 /** Adds a mono 16-bit WAV of a sine (or silence) as an asset; returns its path. */
-async function addWav(page: Page, name: string, amplitude: number): Promise<string> {
+async function addWav(
+  page: Page,
+  name: string,
+  amplitude: number,
+  frames?: number,
+  from?: number,
+): Promise<string> {
   return page.evaluate(
     async ({ wav, name }) => {
       const k = (window as unknown as K).__kit;
@@ -84,7 +89,7 @@ async function addWav(page: Page, name: string, amplitude: number): Promise<stri
       const meta = await k.addAssetFile(new File([bytes], name, { type: 'audio/wav' }));
       return meta.id as string;
     },
-    { wav: wav(amplitude), name },
+    { wav: wav(amplitude, frames, from), name },
   );
 }
 /** Drops files on the patch at a point of the page, as a drag from the desktop ends. */
@@ -193,6 +198,70 @@ describe('audio assets in the sound', () => {
     await settle(page);
     assert.ok((await outputPeak(page, 300)) > 0.1, 'the tone again');
     assert.equal(await kit(page, k => k.engine.stats.created), before.created);
+    await page.close();
+  });
+
+  it('a sound longer than 1.4 s plays to its end after one recompile; a shorter one after it needs none', async () => {
+    const page = await ready();
+    await addWav(page, 'short.wav', 0.5);
+    // Three seconds: silent for two, then a tone, so that only frames past 1.4 s are heard.
+    await addWav(page, 'long.wav', 0.5, 144000, 96000);
+    assert.equal(
+      await kit(
+        page,
+        k =>
+          k.commit([
+            {
+              op: 'addNode',
+              node: {
+                id: 'sampler1',
+                type: 'den.samplePlayer',
+                config: { sound: 'assets/short.wav', loop: false },
+              },
+            },
+            {
+              op: 'connect',
+              from: { node: 'sampler1', port: 'out' },
+              to: { node: 'out1', port: 'left' },
+              replace: true,
+            },
+          ]).ok,
+      ),
+      true,
+    );
+    await settle(page);
+    const holds = () => kit(page, k => k.generated.value.assets[0].capacity);
+    assert.equal(await holds(), 65536);
+    const created = await kit(page, k => k.engine.stats.created);
+    await kit(page, k =>
+      k.commit([{ op: 'setConfig', node: 'sampler1', key: 'sound', value: 'assets/long.wav' }]),
+    );
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.generated.value.assets[0].capacity >= 144000,
+      null,
+      { timeout: 30000 },
+    );
+    await settle(page);
+    assert.equal(await holds(), 147456);
+    assert.ok(
+      (await kit(page, k => k.engine.stats.created)) > created,
+      'the longer sound recompiles',
+    );
+    await kit(page, k =>
+      k.commit([{ op: 'setValue', node: 'sampler1', port: 'gate', value: true }]),
+    );
+    assert.ok((await outputPeak(page, 1500)) < 0.001, 'silent for its first two seconds');
+    await page.waitForTimeout(600);
+    const tail = await outputPeak(page, 400);
+    assert.ok(tail > 0.1, `the tone past 1.4 s plays (peak ${tail})`);
+    // Back to the short sound: it fits, so no recompile and the resident stays as it is.
+    const after = await kit(page, k => k.engine.stats.created);
+    await kit(page, k =>
+      k.commit([{ op: 'setConfig', node: 'sampler1', key: 'sound', value: 'assets/short.wav' }]),
+    );
+    await settle(page);
+    assert.equal(await kit(page, k => k.engine.stats.created), after);
+    assert.equal(await holds(), 147456);
     await page.close();
   });
 

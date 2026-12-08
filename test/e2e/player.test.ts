@@ -89,10 +89,9 @@ const withoutText = (doc: { files: Record<string, object> }) => ({
     ),
   ),
 });
-/** A mono 16-bit WAV of a 220 Hz sine, half a second at 48 kHz. */
-function toneWav(amplitude: number): number[] {
-  const rate = 48000,
-    frames = 24000;
+/** A mono 16-bit WAV of a 220 Hz sine at 48 kHz, half a second unless `frames` says otherwise, silent before `from`. */
+function toneWav(amplitude: number, frames = 24000, from = 0): number[] {
+  const rate = 48000;
   const view = new DataView(new ArrayBuffer(44 + frames * 2));
   const text = (at: number, s: string) =>
     [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
@@ -109,7 +108,7 @@ function toneWav(amplitude: number): number[] {
   view.setUint16(34, 16, true);
   text(36, 'data');
   view.setUint32(40, frames * 2, true);
-  for (let i = 0; i < frames; i++)
+  for (let i = from; i < frames; i++)
     view.setInt16(
       44 + i * 2,
       Math.round(32767 * amplitude * Math.sin((2 * Math.PI * 220 * i) / rate)),
@@ -640,6 +639,92 @@ describe('the playable build', () => {
     await player.close();
     await page.close();
   });
+
+  it(
+    'plays a sound longer than 1.4 s to its end, its Sampler sized as in the editor',
+    { timeout: 300000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      // Three seconds: silent for two, then a tone, so that only frames past 1.4 s are heard.
+      const placed = await page.evaluate(
+        async wav => {
+          const k = (window as any).__kit;
+          await k.addAssetFile(new File([new Uint8Array(wav)], 'long.wav', { type: 'audio/wav' }));
+          const result = k.commit([
+            {
+              op: 'addNode',
+              node: {
+                id: 'smp',
+                type: 'den.samplePlayer',
+                config: { sound: 'assets/long.wav', loop: false },
+                values: { gate: true },
+              },
+            },
+            {
+              op: 'connect',
+              from: { node: 'smp', port: 'out' },
+              to: { node: 'out1', port: 'left' },
+              replace: true,
+            },
+          ]);
+          return { ok: result.ok, error: result.error?.message };
+        },
+        toneWav(0.5, 144000, 96000),
+      );
+      assert.equal(placed.ok, true, placed.error);
+      await waitCompiled(page);
+      const build = new Map(
+        [
+          ...entriesOf(
+            await page.evaluate(async () =>
+              Array.from((await (window as any).__kit.exportWork()) as Uint8Array),
+            ),
+          ),
+        ]
+          .filter(([p]) => p.startsWith('build/') && !p.startsWith('build/parts/'))
+          .map(([p, d]) => [p.slice('build/'.length), d] as const),
+      );
+      assert.deepEqual(json(build.get('build.json')).processor.assetFrames, {
+        'assets/long.wav': 144000,
+      });
+      const site = await serve(build, {
+        'cross-origin-opener-policy': 'same-origin',
+        'cross-origin-embedder-policy': 'require-corp',
+      });
+      const player = await h.browser.newPage();
+      await player.goto(`${site}/index.html`);
+      await player.click('[data-testid=player-start]');
+      await player.waitForFunction(
+        () =>
+          document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'playing',
+        null,
+        { timeout: 30000 },
+      );
+      const peakAfter = (from: number, ms: number) =>
+        player.evaluate(
+          async ({ from, ms }) => {
+            await new Promise(r => setTimeout(r, from));
+            const analyser: AnalyserNode = (window as any).__player.engine.outAnalyser;
+            const data = new Float32Array(analyser.fftSize);
+            let peak = 0;
+            const end = performance.now() + ms;
+            while (performance.now() < end) {
+              analyser.getFloatTimeDomainData(data);
+              for (const s of data) peak = Math.max(peak, Math.abs(s));
+              await new Promise(r => setTimeout(r, 20));
+            }
+            return peak;
+          },
+          { from, ms },
+        );
+      const tail = await peakAfter(2200, 400);
+      assert.ok(tail > 0.1, `the tone past 1.4 s plays (peak ${tail})`);
+      assert.deepEqual(errors, []);
+      await player.close();
+      await page.close();
+    },
+  );
 });
 
 describe('the player page', () => {
