@@ -1258,8 +1258,9 @@ export class LlmWorkspace {
     return audio;
   }
   /**
-   * What loads the sound's assets as it starts, as the editor's sound gets them (a sound in chunks, as many to a
-   * quantum as the editor has on their way at once), and the assets that cannot be.
+   * What loads the sound's assets as it starts, as the editor's sound gets them: a sound in chunks, its two channels
+   * chunk for chunk with each pair in one quantum (their first chunks start the sound together), as many to a quantum
+   * as the editor has on their way at once; and the assets that cannot be loaded.
    */
   private async assetMessages(
     doc: PatchDocument,
@@ -1269,7 +1270,9 @@ export class LlmWorkspace {
     const files = assetsOf(doc.files);
     const messages: RenderRequest['messages'] = [];
     const missing = new Set<string>();
-    let chunks = 0;
+    const sounds: Array<
+      Array<{ event: string; path: string; chunks: ReturnType<typeof audioChunks> }>
+    > = [];
     for (const { slot, path } of currentAssets(doc, this.deps.catalog, generated)) {
       if (!path) continue;
       if (slot.kind === 'bytes') {
@@ -1284,13 +1287,30 @@ export class LlmWorkspace {
         missing.add(path);
         continue;
       }
-      for (const chunk of audioChunks(decoded, slot.kind, slot.capacity ?? MIN_ASSET_FRAMES))
-        messages.push({
-          name: slot.event,
-          atQuantum: Math.floor(chunks++ / ASSET_CHUNKS_IN_FLIGHT),
-          payload: chunk,
-        });
+      const stream = {
+        event: slot.event,
+        path,
+        chunks: audioChunks(decoded, slot.kind, slot.capacity ?? MIN_ASSET_FRAMES),
+      };
+      // A right channel goes with the left one just before it, of the same sound.
+      const last = sounds.at(-1);
+      if (slot.kind === 'right' && last?.length === 1 && last[0]!.path === path) last.push(stream);
+      else sounds.push([stream]);
     }
+    let quantum = 0,
+      inQuantum = 0;
+    for (let k = 0; sounds.some(sound => sound.some(s => k < s.chunks.length)); k++)
+      for (const sound of sounds) {
+        const now = sound.filter(s => k < s.chunks.length);
+        if (!now.length) continue;
+        if (inQuantum + now.length > ASSET_CHUNKS_IN_FLIGHT) {
+          quantum++;
+          inQuantum = 0;
+        }
+        inQuantum += now.length;
+        for (const s of now)
+          messages.push({ name: s.event, atQuantum: quantum, payload: s.chunks[k]! });
+      }
     return { messages, missing: [...missing] };
   }
   private async listen(phrase?: string, seconds?: number): Promise<ToolOutput> {

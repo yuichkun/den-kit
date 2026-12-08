@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
-import { clone, type PatchDocument } from '../../../src/work/schema.ts';
+import { clone, emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
+import { ASSET_CHUNKS_IN_FLIGHT } from '../../../src/sound/assets.ts';
 import { LlmWorkspace, type WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import {
   CLAIM_TOOL,
@@ -360,6 +361,68 @@ describe('LlmWorkspace', () => {
     await fx.ws.call('kit_listen', { phrase: 'drums' });
     expect(fx.renders[0]!.input).toBe('drums');
     expect(fx.renders[0]!.events).toEqual([]);
+  });
+
+  it('kit_listen loads a long sound as the editor does: its channels chunk for chunk, each pair in one quantum', async () => {
+    const rate = 48000;
+    const doc = applyIntents(
+      emptyDocument('t', 't'),
+      [
+        {
+          op: 'addAsset',
+          asset: {
+            id: 'assets/long.wav',
+            name: 'long.wav',
+            mime: 'audio/wav',
+            bytes: 4,
+            hash: `sha256-${'a'.repeat(64)}`,
+          },
+        },
+        {
+          op: 'addNode',
+          node: {
+            id: 'sampler1',
+            type: 'den.samplePlayer',
+            config: { sound: 'assets/long.wav' },
+            values: { gate: true },
+          },
+        },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        {
+          op: 'connect',
+          from: { node: 'sampler1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+        },
+      ],
+      catalog,
+    ).doc;
+    const { ws, renders } = workspace(
+      {
+        readAsset: async () => new Uint8Array([1, 2, 3, 4]),
+        decodeAudio: async () => ({
+          numberOfChannels: 2,
+          length: 3 * rate,
+          getChannelData: (c: number) => new Float32Array(3 * rate).fill(c ? -0.5 : 0.5),
+        }),
+      },
+      doc,
+    );
+    expect((await ws.call('kit_listen', { seconds: 1 })).success).toBe(true);
+    const messages = renders[0]!.messages as Array<{
+      name: string;
+      atQuantum: number;
+      payload: { offset: number };
+    }>;
+    expect(messages.slice(0, 2).map(m => [m.name, m.payload.offset, m.atQuantum])).toEqual([
+      ['kitAsset0', 0, 0],
+      ['kitAsset1', 0, 0],
+    ]);
+    const quantumOf = (name: string) =>
+      new Map(messages.filter(m => m.name === name).map(m => [m.payload.offset, m.atQuantum]));
+    expect(quantumOf('kitAsset1')).toEqual(quantumOf('kitAsset0'));
+    const perQuantum = new Map<number, number>();
+    for (const m of messages) perQuantum.set(m.atQuantum, (perQuantum.get(m.atQuantum) ?? 0) + 1);
+    expect(Math.max(...perQuantum.values())).toBeLessThanOrEqual(ASSET_CHUNKS_IN_FLIGHT);
   });
 
   it('an image is attached only when the model accepts images', async () => {

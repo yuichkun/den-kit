@@ -1124,16 +1124,15 @@ export class KitSession {
     if (!ops.length || ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/'))) {
       this.forgetUnusedAssets();
       void this.syncAssets();
-      if (ops.length) {
-        this.engine.setAssets(this.assetLoads());
-        // Other contents in a sound's place may be longer than its slot's resident holds.
-        void this.growToFit();
-      }
+      if (ops.length) this.engine.setAssets(this.assetLoads());
     }
     // Value-only edits go straight to AudioParams, and the plugin's screen never touches the sound: no codegen, no recompile.
     // A knob may stand for several AudioParams (each use of a part, each copy of a spread knob) or none (a use's parameter
     // sets it): the patch is expanded again and every AudioParam whose value moved is sent.
     if (!structural && ops.length) {
+      // Other contents in a sound's place may be longer than its slot's resident holds.
+      if (ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/')))
+        void this.growToFit();
       if (!ops.some(op => op.op === 'setValue' || (op.op === 'setField' && op.field === 'spread')))
         return;
       const g = this.generated.value;
@@ -1233,11 +1232,13 @@ export class KitSession {
     }
     return frames;
   }
-  /** Once the slots' new sounds are decoded, one longer than its slot's resident holds is compiled for. */
+  /**
+   * After the slots' sounds changed and the patch did not: once each sound's length is known (decoded if need be), a
+   * sound longer than its slot's resident holds is compiled for.
+   */
   private async growToFit() {
     const unknown = this.unknownSounds();
-    if (!unknown.size) return;
-    await this.learnFrames(unknown);
+    if (unknown.size) await this.learnFrames(unknown);
     if (this.generateLive(true).hash === this.generated.value.hash) return;
     this.generated.value = this.generateLive(false);
     this.scheduleCompile();

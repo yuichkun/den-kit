@@ -277,6 +277,7 @@ describe('audio assets in the sound', () => {
       },
       wav(0.5, 144000),
     );
+    // Another Sampler plays the long sound, so its length is already known when it takes the short one's place.
     await kit(page, k =>
       k.commit([
         {
@@ -284,15 +285,42 @@ describe('audio assets in the sound', () => {
           node: { id: 'sampler1', type: 'den.samplePlayer', config: { sound: 'assets/short.wav' } },
         },
         {
+          op: 'addNode',
+          node: { id: 'sampler2', type: 'den.samplePlayer', config: { sound: 'assets/long.wav' } },
+        },
+        {
           op: 'connect',
           from: { node: 'sampler1', port: 'out' },
           to: { node: 'out1', port: 'left' },
           replace: true,
         },
+        {
+          op: 'connect',
+          from: { node: 'sampler2', port: 'out' },
+          to: { node: 'out1', port: 'right' },
+          replace: true,
+        },
       ]),
     );
+    const holds = (node: string) =>
+      page.evaluate(
+        node =>
+          (window as unknown as K).__kit.generated.value.assets.find(
+            (a: { node?: string }) => a.node === node,
+          ).capacity as number,
+        node,
+      );
+    await page.waitForFunction(
+      () =>
+        (window as unknown as K).__kit.generated.value.assets.some(
+          (a: { capacity: number }) => a.capacity >= 144000,
+        ),
+      null,
+      { timeout: 30000 },
+    );
     await settle(page);
-    assert.equal(await kit(page, k => k.generated.value.assets[0].capacity), 65536);
+    assert.equal(await holds('sampler1'), 65536);
+    assert.equal(await holds('sampler2'), 147456);
     const created = await kit(page, k => k.engine.stats.created);
     const replaced = await page.evaluate(
       contents =>
@@ -303,11 +331,15 @@ describe('audio assets in the sound', () => {
     );
     assert.equal(replaced, true);
     await page.waitForFunction(
-      () => (window as unknown as K).__kit.generated.value.assets[0].capacity >= 144000,
+      () =>
+        (window as unknown as K).__kit.generated.value.assets.every(
+          (a: { capacity: number }) => a.capacity >= 144000,
+        ),
       null,
       { timeout: 30000 },
     );
     await settle(page);
+    assert.equal(await holds('sampler1'), 147456);
     assert.ok((await kit(page, k => k.engine.stats.created)) > created, 'it recompiles');
     await page.close();
   });
