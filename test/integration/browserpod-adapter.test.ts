@@ -390,42 +390,56 @@ describe('BrowserPod starts once per page', () => {
       memory.toResizableBuffer = had;
     }
   });
-  it('in the app, a refused key and a dead connection are told apart by whether BrowserPod answers', async () => {
+  it('in the app, a refused key and a dead connection are told apart by asking BrowserPod about the key', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
-      for (const reached of [true, false]) {
+      for (const refused of [true, false]) {
         resetBrowserPodForTest();
         const { load } = module(async () => {
           throw new Error('WebSocket connection failed, check your API key.');
         });
-        let probes = 0;
-        const reaches = async () => (probes++, reached);
+        let asked = 0;
         const e = await bootBrowserPod({
           apiKey: 'k',
           audience: 'desktop',
+          keyRefused: async () => (asked++, refused),
           work: 's',
-          testing: { load, reaches },
+          testing: { load },
         }).catch(x => x);
-        expect(probes).toBe(1);
+        expect(asked).toBe(1);
         expect(e.message).toBe(
-          reached
+          refused
             ? 'This version of den-kit can no longer start project tools.'
             : 'Project tools could not connect.',
         );
       }
-      // Other failures are not probed for.
+      // When BrowserPod cannot be asked, the connection is what failed.
+      resetBrowserPodForTest();
+      const unasked = module(async () => {
+        throw new Error('WebSocket connection failed, check your API key.');
+      });
+      const e = await bootBrowserPod({
+        apiKey: 'k',
+        audience: 'desktop',
+        keyRefused: () => Promise.reject(new Error('no answer')),
+        work: 's',
+        testing: { load: unasked.load },
+      }).catch(x => x);
+      expect(e.message).toBe('Project tools could not connect.');
+      // Other failures are not asked about.
       resetBrowserPodForTest();
       const { load } = module(async () => {
         throw new Error('the machine image could not be read');
       });
-      let probes = 0;
+      let asked = 0;
       await bootBrowserPod({
         apiKey: 'k',
         audience: 'desktop',
+        keyRefused: async () => (asked++, true),
         work: 's',
-        testing: { load, reaches: async () => (probes++, true) },
+        testing: { load },
       }).catch(() => undefined);
-      expect(probes).toBe(0);
+      expect(asked).toBe(0);
     } finally {
       warn.mockRestore();
     }

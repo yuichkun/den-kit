@@ -69,13 +69,13 @@ describe('installed-app project recovery', () => {
     }
   });
 
-  it('offers network recovery for an SDK transport failure while BrowserPod cannot be reached', () => {
+  it('offers network recovery for an SDK transport failure when BrowserPod did not refuse the key', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    for (const reached of [false, undefined]) {
+    for (const keyRefused of [false, undefined]) {
       const error = desktopProjectError(
         new Error('BrowserPod could not connect: WebSocket connection failed, check your API key.'),
         [],
-        { reached },
+        { keyRefused },
       );
       expect(error.message).toBe('Project tools could not connect.');
       expect(error.fix).toMatch(/internet connection.*reopen den-kit/s);
@@ -85,28 +85,16 @@ describe('installed-app project recovery', () => {
     }
   });
 
-  it('offers an update when the SDK transport fails while BrowserPod can be reached (the key is refused)', () => {
+  it('offers an update when the SDK transport fails because BrowserPod refused the key', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const error = desktopProjectError(
       new Error('BrowserPod could not connect: WebSocket connection failed, check your API key.'),
       [],
-      { reached: true },
+      { keyRefused: true },
     );
     expect(error.message).toBe('This version of den-kit can no longer start project tools.');
     expect(error.fix).toBe('Update den-kit: open Settings and choose Check for updates.');
     expect(`${error.message} ${error.fix}`).not.toMatch(/internet|API key|BrowserPod|maintainer/);
-  });
-
-  it('keeps other failures as they are when BrowserPod can be reached', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const error = desktopProjectError(
-      new Error('BrowserPod has not started after 5 minutes.'),
-      [],
-      {
-        reached: true,
-      },
-    );
-    expect(error.message).toMatch(/taking longer than expected/);
   });
 
   it('does not remap an already translated failure or duplicate its diagnostic', () => {

@@ -14,12 +14,12 @@ const refused = () =>
 
 /**
  * Keep setup diagnostics in the console, without sending operator secrets to the UI.
- * `reached`: whether BrowserPod's servers answered after its connection failed.
+ * `keyRefused`: BrowserPod's start endpoint refused the key when its connection failed.
  */
 export function desktopProjectError(
   error: unknown,
   secrets: readonly string[] = [],
-  { reached }: { reached?: boolean } = {},
+  { keyRefused }: { keyRefused?: boolean } = {},
 ): PodUnavailable {
   if (error instanceof ProjectToolsUnavailable) return error;
   const detail = error instanceof Error ? error.message : String(error);
@@ -49,7 +49,7 @@ export function desktopProjectError(
   const credentialFailure =
     /\b(?:401|403)\b|api[ _]?key.*(?:invalid|expired|missing|refused|rejected|unauthori[sz]ed|denied|problem)|(?:invalid|expired|missing|refused|rejected|unauthori[sz]ed)\s+(?:(?:api|access|auth(?:entication)?)\s+)?(?:key|token|credentials?)\b|\b(?:access|auth(?:entication)?)\s+token\b|\bauthentication\s+(?:failed|failure|error|required)\b|unavailable in this app build/i;
   if (credentialFailure.test(detail)) return refused();
-  if (reached && /websocket connection failed/i.test(detail)) return refused();
+  if (keyRefused) return refused();
   if (
     /websocket connection failed|could not connect|unable to connect|failed to fetch|fetch failed|network.*(?:failed|error)|connection.*(?:refused|reset)/i.test(
       detail,
