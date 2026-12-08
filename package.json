@@ -22,6 +22,7 @@
     "build": "vp run typecheck && vp build && vp build --config vite.player.config.ts",
     "desktop:build": "vp run build && node scripts/build-desktop.ts",
     "desktop:run": "node scripts/run-desktop.ts",
+    "desktop:try": "vp run desktop:package && vp run desktop:run",
     "desktop:clean": "node scripts/clean-desktop.ts",
     "desktop:icons": "node scripts/generate-icons.ts",
     "desktop:check": "node scripts/check-desktop.ts --packaged",
