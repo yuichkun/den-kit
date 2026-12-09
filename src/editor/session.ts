@@ -1903,7 +1903,7 @@ export class KitSession {
     return true;
   }
   importText(text: string): boolean {
-    const parsed = parseDocument(text, catalog);
+    const parsed = parseDocument(text, catalog, 'import');
     if (!parsed.ok) {
       this.toast('error', `Import refused: ${parsed.error}`);
       return false;
