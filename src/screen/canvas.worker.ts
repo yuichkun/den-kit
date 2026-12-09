@@ -73,7 +73,8 @@ let size = { w: 1, h: 1, ratio: 1 };
 let props: Record<string, unknown> = {};
 let state: Record<string, unknown> = {};
 let ready = false;
-let generation = 0;
+let needsSetup = true;
+let currentLoad = 0;
 /** The latest frame's data, with the controls as the latest message (a frame or a mouse event) had them. */
 let last: CanvasFrame | null = null;
 /** Writes the page has not taken in yet (see overlayPending), and how many the canvas has made. */
@@ -112,10 +113,11 @@ function lineOf(error: unknown): number | undefined {
   const m = /blob:[^\s)]*:(\d+):\d+/.exec(error instanceof Error ? (error.stack ?? '') : '');
   return m ? Number(m[1]) : undefined;
 }
-const fail = (error: unknown, where: string) => {
+const fail = (error: unknown, where: string, loadId?: number) => {
   ready = false;
   postMessage({
     type: 'error',
+    loadId,
     message: `${where}: ${error instanceof Error ? error.message : String(error)}`,
     line: lineOf(error),
   });
@@ -186,8 +188,8 @@ function resize(w: number, h: number, ratio: number): boolean {
   return true;
 }
 
-async function load(code: string) {
-  const mine = ++generation;
+async function load(code: string, loadId: number) {
+  currentLoad = loadId;
   ready = false;
   draw = null;
   setup = null;
@@ -197,7 +199,7 @@ async function load(code: string) {
   const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
   try {
     const mod = await import(/* @vite-ignore */ url);
-    if (mine !== generation) return;
+    if (loadId !== currentLoad) return;
     const exported = mod.default;
     if (typeof exported === 'function') draw = exported;
     else if (exported && typeof exported.draw === 'function') {
@@ -205,19 +207,17 @@ async function load(code: string) {
       setup = typeof exported.setup === 'function' ? exported.setup.bind(exported) : null;
       pointer = typeof exported.pointer === 'function' ? exported.pointer.bind(exported) : null;
     } else throw new Error('export default must be draw(ctx, f) or { setup, draw, pointer }');
+    needsSetup = true;
     ready = true;
-    postMessage({ type: 'loaded', interactive: !!pointer });
+    postMessage({ type: 'loaded', loadId, interactive: !!pointer });
   } catch (error) {
-    if (mine !== generation) return;
-    fail(error, 'Loading');
-    // The load is over all the same; the page would otherwise take the wait for a stuck frame.
-    postMessage({ type: 'drawn' });
+    if (loadId !== currentLoad) return;
+    fail(error, 'Loading', loadId);
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-let needsSetup = true;
 onmessage = async (e: MessageEvent) => {
   const m = e.data;
   if (m.type === 'init') {
@@ -225,12 +225,10 @@ onmessage = async (e: MessageEvent) => {
     ctx = canvas!.getContext('2d');
     resize(m.w, m.h, m.ratio);
     props = m.props ?? {};
-    await load(m.code);
-    needsSetup = true;
+    await load(m.code, m.loadId);
   } else if (m.type === 'code') {
     props = m.props ?? {};
-    await load(m.code);
-    needsSetup = true;
+    await load(m.code, m.loadId);
   } else if (m.type === 'props') {
     props = m.props ?? {};
     // setup may shape f.state by the props (how many of something to keep, say).

@@ -8,11 +8,12 @@
 // patch (den-kit keeps one work), and the screen says so whenever there is a patch to lose.
 import { assetsOf } from '../work/ui.ts';
 import { shippedPath } from '../work/files.ts';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { STARTERS, emptyStarter, partStarter, type StarterId } from '../work/starters.ts';
 import { emptyDocument, type PatchDocument } from '../work/schema.ts';
 import { generate } from '../sound/codegen.ts';
 import { pluginSpec } from '../screen/build.ts';
+import { SHOW_CANVAS_ERRORS } from '../screen/canvas-runtime.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import { WORKS, type Work } from '../screen/showcase/index.ts';
 import { useSession } from './context.ts';
@@ -22,6 +23,7 @@ import { cutText } from '../work/text.ts';
 defineProps<{ replaces?: boolean }>();
 const emit = defineEmits<{ (e: 'close', asked: boolean): void; (e: 'settings'): void }>();
 const session = useSession();
+provide(SHOW_CANVAS_ERRORS, false);
 // Settings open from here when the host lets the person manage the AI account in den-kit.
 const hasSettings = !!session.host?.ai?.account;
 const SOUNDS: Record<StarterId, string> = {
