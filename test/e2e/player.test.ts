@@ -2,7 +2,7 @@
 // static server serves it, another one on a second origin serves the built code
 // parts (built with a picture of the work that a part imports). The player plays
 // when clicked, the computer keys play notes in the octave den-kit plays them in
-// and ⌘. stops all sound as it does in den-kit, a code part shows from its own
+// and ⌘. stops all sound and shows how to resume it, a code part shows from its own
 // origin and reads a text file of the work's assets/ with kit.asset, the work's own
 // font and a control's pictures are loaded, and moving a control changes only the
 // player's own state; the page says when the code parts' address is wrong or
@@ -829,9 +829,13 @@ describe('the player page', () => {
     await player.close();
   });
 
-  it('plays the computer keys in the octave den-kit plays them in, and stops all sound on ⌘. as den-kit does', async () => {
+  it("plays the computer keys in den-kit's octave and, after ⌘., shows how to resume until a note sounds", async () => {
     const player = await playing();
     const held = () => player.evaluate(() => (window as any).__player.engine.heldNotes);
+    const stopped = player.getByText('Sound is stopped. Play a note, and it plays again.', {
+      exact: true,
+    });
+    assert.equal(await stopped.isVisible(), false);
     // A is C3, as in den-kit; Z and X move an octave.
     await player.keyboard.down('a');
     assert.deepEqual(await held(), [48]);
@@ -847,6 +851,13 @@ describe('the player page', () => {
     await player.keyboard.press('ControlOrMeta+Period');
     assert.deepEqual(await held(), []);
     await player.keyboard.up('s');
+    assert.ok(await stopped.isVisible(), 'the page says how to bring the sound back');
+    await player.mouse.click(10, 10);
+    assert.ok(await stopped.isVisible(), 'a click leaves the sound stopped');
+    await player.keyboard.down('a');
+    assert.ok((await peak(player)) > 0.001, 'the next note sounds');
+    assert.equal(await stopped.isVisible(), false);
+    await player.keyboard.up('a');
     await player.close();
   });
 
