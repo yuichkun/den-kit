@@ -2,7 +2,7 @@
 import { writeZip } from '../../src/work/zip.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -662,6 +662,88 @@ describe('patch editor', () => {
     await page.keyboard.press('Control+z');
     assert.deepEqual(await values(), [resTurned, values0[1]]);
     await page.close();
+  });
+
+  describe('patch knob travel', () => {
+    const knob = (page: Page, node: string) =>
+      page.locator(`.vue-flow__node[data-id="${node}"] .grid-knob.big svg`).first();
+
+    async function dragBy(page: Page, control: Locator, dx: number, dy: number) {
+      await control.hover();
+      const box = (await control.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y + dy);
+      await page.mouse.up();
+    }
+
+    for (const gesture of ['wheel up', 'drag up', 'drag right in the inspector']) {
+      it(`continues from gain 3 when you ${gesture}`, async () => {
+        const { page } = await fresh();
+        await kit(page, k => k.select(['gain1']));
+        await typeValue(page, 'gain', '3');
+        const dial = knob(page, 'gain1');
+        if (gesture === 'wheel up') await dial.dispatchEvent('wheel', { deltaY: -100 });
+        else if (gesture === 'drag up') await dragBy(page, dial, 0, -2);
+        else await dragBy(page, page.locator('.value-field[title^="gain:"]'), 2, 0);
+        const gain = await kit(page, k => k.doc.value.nodes.gain1.values.gain);
+        assert.ok(gain > 3 && gain < 3.05, `gain after ${gesture}: ${gain}`);
+        await page.close();
+      });
+    }
+
+    it("increases the Bass starter's Filter Depth from 3 and turns back by the same step", async () => {
+      const { page } = await fresh();
+      const dial = knob(page, 'fdepth1');
+      const amount = () => kit(page, k => k.doc.value.nodes.fdepth1.values.b);
+      assert.equal(await amount(), 3);
+      await dial.dispatchEvent('wheel', { deltaY: -100 });
+      assert.equal(await amount(), 3.08);
+      await dial.dispatchEvent('wheel', { deltaY: 100 });
+      assert.equal(await amount(), 3);
+
+      // A small step still moves a value many turns below the dial.
+      await kit(page, k => k.select(['fdepth1']));
+      await typeValue(page, 'b', '-900000.25');
+      await dial.dispatchEvent('wheel', { deltaY: 100 });
+      assert.equal(await amount(), -900000.33);
+      await page.close();
+    });
+
+    it('stops at zero on the LFO rate and can turn back up below the log range', async () => {
+      const { page } = await fresh();
+      await kit(page, k => k.loadStarter('pad'));
+      await kit(page, k => k.select(['lfo1']));
+      await typeValue(page, 'rate', '0');
+      const dial = knob(page, 'lfo1');
+      const rate = () => kit(page, k => k.doc.value.nodes.lfo1.values.rate);
+      await dial.dispatchEvent('wheel', { deltaY: 100 });
+      assert.equal(await rate(), 0);
+      await dial.dispatchEvent('wheel', { deltaY: -100 });
+      const first = await rate();
+      assert.ok(first > 0 && first < 0.01, `first step above zero: ${first}`);
+      await page.close();
+    });
+
+    it('keeps the gain step inside the knob range, pins its pointer, and stops at the port maximum', async () => {
+      const { page } = await fresh();
+      await kit(page, k => k.select(['gain1']));
+      const dial = knob(page, 'gain1');
+      const gain = () => kit(page, k => k.doc.value.nodes.gain1.values.gain);
+      await typeValue(page, 'gain', '1');
+      await dial.dispatchEvent('wheel', { deltaY: -100 });
+      assert.equal(await gain(), 1.04);
+      await typeValue(page, 'gain', '2');
+      const pointer = dial.locator('line');
+      const end = await pointer.getAttribute('x2');
+      await typeValue(page, 'gain', '3.99');
+      assert.equal(await pointer.getAttribute('x2'), end);
+      await dial.dispatchEvent('wheel', { deltaY: -100 });
+      assert.equal(await gain(), 4);
+      await page.close();
+    });
   });
 
   it('a time knob and its inspector field turn on a log scale from 1 ms, like the plugin knobs', async () => {

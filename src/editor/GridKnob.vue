@@ -5,41 +5,27 @@
 // when it is let go, also when the release is lost: on a move with the main button up,
 // or when the browser takes the pointer capture away.
 import { computed, ref } from 'vue';
+import type { PortDef } from '../work/catalog.ts';
+import { patchKnobRange } from './patch-knob.ts';
 import { formatValue } from './grid-style.ts';
 
 const props = withDefaults(
   defineProps<{
     value: number;
-    min: number;
-    max: number;
-    default?: number;
-    scale?: 'linear' | 'log';
+    port: PortDef;
     size?: 'big' | 'small';
     color?: string;
     label?: string;
-    unit?: string;
     bipolar?: boolean;
     disabled?: boolean;
   }>(),
-  { size: 'big', color: 'var(--knob-arc, var(--accent))', scale: 'linear' },
+  { size: 'big', color: 'var(--knob-arc, var(--accent))' },
 );
 const emit = defineEmits<{ (e: 'change', value: number, gesture: string): void }>();
 const active = ref(false);
 const hover = ref(false);
-const log = computed(() => props.scale === 'log' && props.min > 0);
-const toU = (v: number) => {
-  const x = Math.min(props.max, Math.max(props.min, v));
-  return log.value
-    ? Math.log(x / props.min) / Math.log(props.max / props.min)
-    : (x - props.min) / (props.max - props.min || 1);
-};
-const fromU = (u: number) => {
-  const t = Math.min(1, Math.max(0, u));
-  return log.value
-    ? props.min * (props.max / props.min) ** t
-    : props.min + (props.max - props.min) * t;
-};
-const u = computed(() => toU(props.value));
+const range = computed(() => patchKnobRange(props.port));
+const u = computed(() => range.value.position(props.value));
 const D = computed(() => (props.size === 'big' ? 46 : 26));
 const R = computed(() => D.value / 2 - (props.size === 'big' ? 3 : 2.5));
 const polar = (deg: number, r: number) => {
@@ -52,9 +38,12 @@ const arc = (a0: number, a1: number, r = R.value) => {
     [x1, y1] = polar(Math.max(a0, a1), r);
   return `M${x0} ${y0} A${r} ${r} 0 ${Math.abs(a1 - a0) > 180 ? 1 : 0} 1 ${x1} ${y1}`;
 };
-const angle = computed(() => -135 + 270 * u.value);
+const dialAngle = (position: number) => -135 + 270 * Math.min(1, Math.max(0, position));
+const angle = computed(() => dialAngle(u.value));
 const zeroAngle = computed(() =>
-  props.bipolar || (props.min < 0 && props.max > 0) ? -135 + 270 * toU(0) : -135,
+  props.bipolar || (range.value.min < 0 && range.value.max > 0)
+    ? dialAngle(range.value.position(0))
+    : -135,
 );
 const pointer = computed(() => {
   const inner = props.size === 'big' ? R.value * 0.12 : R.value * 0.2;
@@ -62,7 +51,7 @@ const pointer = computed(() => {
   const [x1, y1] = polar(angle.value, R.value * (props.size === 'big' ? 0.62 : 0.62));
   return { x0, y0, x1, y1 };
 });
-const shown = computed(() => formatValue(props.value, props.unit));
+const shown = computed(() => formatValue(props.value, props.port.unit));
 
 function down(e: PointerEvent) {
   if (props.disabled || e.button !== 0) return;
@@ -79,7 +68,7 @@ function down(e: PointerEvent) {
     if ((m.buttons & 1) === 0) return up();
     emit(
       'change',
-      Number(fromU(u0 + (y0 - m.clientY) / (m.shiftKey ? 900 : 180)).toPrecision(6)),
+      range.value.valueAt(u0 + (y0 - m.clientY) / (m.shiftKey ? 900 : 180), 6),
       gesture,
     );
   };
@@ -101,13 +90,12 @@ function wheel(e: WheelEvent) {
   e.stopPropagation();
   emit(
     'change',
-    Number(fromU(u.value - Math.sign(e.deltaY) * (e.shiftKey ? 0.005 : 0.02)).toPrecision(6)),
+    range.value.valueAt(u.value - Math.sign(e.deltaY) * (e.shiftKey ? 0.005 : 0.02), 6),
     `wheel-${Math.floor(Date.now() / 600)}`,
   );
 }
 function reset() {
-  if (!props.disabled && props.default !== undefined)
-    emit('change', props.default, `reset-${Date.now()}`);
+  if (!props.disabled) emit('change', Number(props.port.default ?? 0), `reset-${Date.now()}`);
 }
 </script>
 

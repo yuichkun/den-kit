@@ -8,7 +8,6 @@ import { computed, ref } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
 import type { PortDef } from '../work/catalog.ts';
 import { portLabel } from '../work/port-label.ts';
-import { knobConfig } from '../screen/controls.ts';
 import type { PatchNode } from '../work/schema.ts';
 import { membersOf, usesOf } from '../work/parts.ts';
 import { formatCpu } from '../work/cost.ts';
@@ -161,11 +160,6 @@ const num = (p: PortDef) => {
   return Number(own ?? node.value.values[p.id] ?? p.default ?? 0);
 };
 
-// The plugin's knobs' range: a log knob that would start at 0 starts at a small step (1 ms for a time).
-const knobRange = (p: PortDef) => {
-  const { min, max } = knobConfig(p);
-  return { min, max };
-};
 const precord = (p: PortDef) =>
   p.binding === 'gate'
     ? '⎍'
@@ -289,10 +283,7 @@ const voiceText = computed(() =>
             v-if="isSmallKnob(p)"
             size="small"
             :value="num(p)"
-            v-bind="knobRange(p)"
-            :default="Number(p.default ?? 0)"
-            :scale="p.scale"
-            :unit="p.unit"
+            :port="p"
             :label="paramOf(p) ? `◆ ${p.id} (this use's own value)` : p.id"
             :class="{ param: !!paramOf(p) }"
             @change="(v, g) => commitValue(p, v, g)"
@@ -408,10 +399,7 @@ const voiceText = computed(() =>
             v-for="p in faceKnobs"
             :key="p.id"
             :value="num(p)"
-            v-bind="knobRange(p)"
-            :default="Number(p.default ?? 0)"
-            :scale="p.scale"
-            :unit="p.unit"
+            :port="p"
             :label="`${paramOf(p) ? '◆ ' : ''}${portLabel(p, 'patch')}`"
             :data-param="paramOf(p)?.id"
             @change="(v, g) => commitValue(p, v, g)"

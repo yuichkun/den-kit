@@ -6,7 +6,7 @@
 // that miss the field reach the patch, where Backspace deletes the selected module.
 import { computed, nextTick, ref } from 'vue';
 import { clampPortValue, type PortDef } from '../work/catalog.ts';
-import { knobConfig } from '../screen/controls.ts';
+import { patchKnobRange } from './patch-knob.ts';
 import { useSession } from './context.ts';
 import { formatValue, parseValue } from './grid-style.ts';
 import { composing } from './keys.ts';
@@ -16,10 +16,6 @@ const session = useSession();
 const editing = ref(false);
 const text = ref('');
 const input = ref<HTMLInputElement>();
-// The plugin's knobs' range: a log input that would start at 0 drags from a small step (1 ms for a time).
-const min = computed(() => knobConfig(props.port).min);
-const max = computed(() => knobConfig(props.port).max);
-const log = computed(() => props.port.scale === 'log' && min.value > 0);
 const shown = computed(() => {
   if (props.port.type === 'gate') return props.value ? 'on' : 'off';
   return formatValue(Number(props.value ?? props.port.default ?? 0), props.port.unit);
@@ -44,15 +40,11 @@ function down(e: PointerEvent) {
   const gesture = `drag-${props.node}-${props.port.id}-${Date.now()}`;
   const startX = e.clientX,
     v0 = Number(props.value ?? props.port.default ?? 0);
-  const u0 = log.value
-    ? Math.log(Math.max(v0, min.value) / min.value) / Math.log(max.value / min.value)
-    : (v0 - min.value) / (max.value - min.value || 1);
+  const range = patchKnobRange(props.port);
+  const u0 = range.position(v0);
   const move = (m: PointerEvent) => {
-    const u = Math.min(1, Math.max(0, u0 + (m.clientX - startX) / (m.shiftKey ? 1200 : 240)));
-    const v = log.value
-      ? min.value * (max.value / min.value) ** u
-      : min.value + (max.value - min.value) * u;
-    set(Number(v.toPrecision(5)), gesture);
+    const u = u0 + (m.clientX - startX) / (m.shiftKey ? 1200 : 240);
+    set(range.valueAt(u, 5), gesture);
   };
   const up = () => {
     el.removeEventListener('pointermove', move);
