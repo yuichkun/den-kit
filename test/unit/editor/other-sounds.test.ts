@@ -1,8 +1,7 @@
 // A sound file den-kit does not play (AIFF, CAF, WMA and the like) added to the work's
 // files: it is kept, and the person is told that a Sampler cannot play it.
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { KitSession } from '../../../src/editor/session.ts';
-import { isOtherSound } from '../../../src/work/files.ts';
 
 const session = () =>
   new KitSession({
@@ -23,31 +22,27 @@ const aiff = (name: string, type = 'audio/aiff') =>
 const said = (k: KitSession) => k.toasts.value.map(t => [t.kind, t.text]);
 
 describe('a sound file den-kit does not play', () => {
-  it('is told apart by its name, or by the type it arrives with when the name says nothing', () => {
-    for (const name of ['kick.aif', 'Kick.AIFF', 'assets/loop.caf', 'voice.wma', 'pad.opus'])
-      expect(isOtherSound(name), name).toBe(true);
-    expect(isOtherSound('take.xyz', 'audio/x-something')).toBe(true);
-    expect(isOtherSound('take', 'audio/x-something')).toBe(true);
-    for (const name of ['kick.wav', 'kick.mp3', 'kick.ogg', 'kick.flac', 'kick.m4a'])
-      expect(isOtherSound(name, 'audio/aiff'), name).toBe(false);
-    // Files that are not sound to play, whatever type they arrive with.
-    for (const name of ['song.mid', 'notes.txt', 'data.json', 'photo.png', 'table.bin'])
-      expect(isOtherSound(name, 'audio/midi'), name).toBe(false);
-    expect(isOtherSound('table.dat', 'application/octet-stream')).toBe(false);
-    expect(isOtherSound('table.dat')).toBe(false);
-  });
-
-  it('added to the files, is kept, and the person is told a Sampler cannot play it', async () => {
+  it.each([
+    ['kick.aif', 'audio/aiff'],
+    ['kick.aif', ''],
+    ['kick.AIFF', ''],
+    ['kick.aifc', ''],
+    ['kick.caf', ''],
+    ['kick.wma', ''],
+    ['kick.opus', ''],
+    ['take.bin', 'audio/x-something'],
+    ['take', 'audio/x-something'],
+  ])('keeps %s (%j) and explains once why it cannot play', async (name, type) => {
     const k = session();
     const steps = k.history.size;
-    const meta = await k.addAssetFile(aiff('kick.aif'));
-    expect(meta).toMatchObject({ id: 'assets/kick.aif', mime: 'application/octet-stream' });
-    expect(Object.keys(k.doc.value.files)).toContain('assets/kick.aif');
+    const meta = await k.addAssetFile(aiff(name, type));
+    expect(meta?.id).toBe(`assets/${name}`);
+    expect(k.doc.value.files).toHaveProperty(['assets/' + name]);
     expect(k.history.size).toBe(steps + 1);
     expect(said(k)).toEqual([
       [
         'warn',
-        '"kick.aif" was added to the work\'s files, but it is not a sound file den-kit reads (WAV, MP3, OGG, FLAC, M4A): a Sampler cannot play it.',
+        `"${name}" was added to the work's files. A Sampler can't play it (WAV, MP3, OGG, FLAC, M4A only).`,
       ],
     ]);
   });
@@ -55,6 +50,7 @@ describe('a sound file den-kit does not play', () => {
   it('is said on the patch too, where it is left out', async () => {
     const k = session();
     expect(await k.addSamplers([aiff('snare.aiff')], { x: 0, y: 0 })).toEqual([]);
+    expect(k.doc.value.files).not.toHaveProperty(['assets/snare.aiff']);
     expect(said(k)).toEqual([
       ['warn', '"snare.aiff" is not a sound file den-kit reads (WAV, MP3, OGG, FLAC, M4A).'],
     ]);
@@ -62,13 +58,30 @@ describe('a sound file den-kit does not play', () => {
 
   it('a file den-kit plays, or one that is not sound, is added without the notice', async () => {
     const k = session();
-    await k.addAssetFile(
-      new File([new TextEncoder().encode('RIFF\0\0\0\0WAVE')], 'kick.wav', { type: 'audio/wav' }),
-    );
-    await k.addAssetFile(new File([new Uint8Array([1, 2, 3])], 'table.bin'));
-    expect(Object.keys(k.doc.value.files)).toEqual(
-      expect.arrayContaining(['assets/kick.wav', 'assets/table.bin']),
-    );
-    expect(said(k)).toEqual([]);
+    const files = [
+      new File(['RIFF\0\0\0\0WAVE'], 'kick.wav', { type: 'audio/wav' }),
+      new File(
+        [
+          Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+            'base64',
+          ),
+        ],
+        'photo.png',
+        { type: 'image/png' },
+      ),
+      new File(['MThd'], 'song.mid', { type: 'audio/midi' }),
+      new File(['MThd'], 'sequence', { type: 'audio/midi' }),
+      new File([new Uint8Array([1, 2, 3])], 'table.bin'),
+    ];
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
+    try {
+      for (const file of files) {
+        expect((await k.addAssetFile(file))?.id).toBe(`assets/${file.name}`);
+      }
+      expect(said(k)).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

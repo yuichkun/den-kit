@@ -10,7 +10,7 @@ const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
 const toasts = (page: Page) => page.locator('[data-testid=toast]').allInnerTexts();
 const notice = (name: string) =>
-  `"${name}" was added to the work's files, but it is not a sound file den-kit reads (WAV, MP3, OGG, FLAC, M4A): a Sampler cannot play it.`;
+  `"${name}" was added to the work's files. A Sampler can't play it (WAV, MP3, OGG, FLAC, M4A only).`;
 
 let h: Harness;
 before(async () => {
@@ -28,30 +28,26 @@ describe('a sound file den-kit does not play', () => {
     await page.waitForSelector('[data-testid=plugin-view]');
     await page.keyboard.press('Control+KeyE');
     await page.waitForSelector('[data-testid=plugin-edit].active');
-    await page.evaluate(() => {
-      const dt = new DataTransfer();
-      dt.items.add(
-        new File([new TextEncoder().encode('FORM\0\0\0\0AIFF')], 'kick.aif', {
-          type: 'audio/aiff',
-        }),
+    for (const [selector, name, type] of [
+      ['[data-testid=plugin-view] .stage', 'kick.aif', 'audio/aiff'],
+      ['[data-testid=asset-panel]', 'snare.aiff', ''],
+    ] as const) {
+      await page.locator(selector).evaluate(
+        (target, { name, type }) => {
+          const transfer = new DataTransfer();
+          transfer.items.add(new File(['FORM\0\0\0\0AIFF'], name, { type }));
+          target.dispatchEvent(
+            new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }),
+          );
+        },
+        { name, type },
       );
-      document
-        .querySelector('.stage')!
-        .dispatchEvent(
-          new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }),
-        );
-    });
-    await page.waitForSelector('[data-testid=toast]:has-text("kick.aif")');
-    assert.deepEqual(await toasts(page), [notice('kick.aif')]);
-
-    // What the asset panel does with a file.
-    await page.evaluate(async () => {
-      await (window as any).__kit.addAssetFile(
-        new File([new TextEncoder().encode('FORM\0\0\0\0AIFC')], 'snare.aiff', { type: '' }),
+      await page.getByTestId('toast').filter({ hasText: name }).waitFor();
+      assert.deepEqual(
+        (await toasts(page)).filter(text => text.includes(name)),
+        [notice(name)],
       );
-    });
-    await page.waitForSelector('[data-testid=toast]:has-text("snare.aiff")');
-    assert.deepEqual(await toasts(page), [notice('kick.aif'), notice('snare.aiff')]);
+    }
     assert.deepEqual(
       await kit(page, k =>
         Object.keys(k.doc.value.files).filter((p: string) => p.startsWith('assets/')),

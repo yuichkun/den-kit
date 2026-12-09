@@ -78,11 +78,10 @@ import {
 } from '../work/persistence.ts';
 import CompilerWorker from '../sound/compile/compiler.worker.ts?worker';
 import { AssetStore, assetName } from '../work/asset-store.ts';
-import { isContent, typeOfPath } from '../work/files.ts';
+import { SOUND_FORMATS, isContent, isOtherSound, typeOfPath } from '../work/files.ts';
 import { readWorkFile, writeWorkFile, type PlayableBuild } from '../work/work-file.ts';
 import { buildPlayable } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
-import { SOUND_FORMATS, isOtherSound, otherSoundNotice } from '../work/files.ts';
 import { lookAt, type LookResult } from '../screen/look.ts';
 import {
   assetFontFamilies,
@@ -1673,8 +1672,11 @@ export class KitSession {
       if (r.step) then?.committed?.(r.step);
     }
     await this.syncAssets();
-    if (isOtherSound(file.name ?? meta.name, file.type))
-      this.toast('warn', otherSoundNotice(meta.name));
+    if (isOtherSound(meta.id, file.type))
+      this.toast(
+        'warn',
+        `"${meta.name}" was added to the work's files. A Sampler can't play it (${SOUND_FORMATS} only).`,
+      );
     return assetsOf(this.doc.value.files)[meta.id] ?? meta;
   }
   /**

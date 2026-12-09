@@ -378,9 +378,8 @@ async function dropFiles(e: DragEvent) {
   for (const file of Array.from(e.dataTransfer.files)) {
     const meta = await session.addAssetFile(file);
     if (!meta) continue;
-    // A sound den-kit does not play: adding it said so.
-    if (isOtherSound(file.name, file.type)) continue;
     if (!meta.mime.startsWith('image/')) {
+      if (isOtherSound(meta.id, file.type)) continue; // addAssetFile showed the warning.
       session.toast(
         'info',
         isFontAsset(meta)

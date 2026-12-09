@@ -151,7 +151,10 @@ export function typeOfPath(path: string): { type: string; as?: ReadAs } {
 }
 
 /** The sound formats den-kit plays, as a notice names them. */
-export const SOUND_FORMATS = 'WAV, MP3, OGG, FLAC, M4A';
+export const SOUND_FORMATS = Object.keys(TYPES)
+  .filter(ext => TYPES[ext]!.as === 'audio')
+  .map(ext => ext.toUpperCase())
+  .join(', ');
 /** Extensions of sound files den-kit does not play. */
 const OTHER_SOUNDS: ReadonlySet<string> = new Set([
   'aif',
@@ -172,17 +175,16 @@ const OTHER_SOUNDS: ReadonlySet<string> = new Set([
   'm4b',
   'ra',
 ]);
-/**
- * Whether a file is sound that den-kit does not play: its name ends as such a sound's does, or the name
- * says no type den-kit knows and `type` (the media type the file arrived with) says sound.
- */
-export function isOtherSound(name: string, type = ''): boolean {
-  const ext = name.split('/').at(-1)!.split('.').at(-1)!.toLowerCase();
-  return OTHER_SOUNDS.has(ext) || (!TYPES[ext] && !isTextPath(name) && type.startsWith('audio/'));
+/** Whether the saved path or the browser's media type identifies sound a Sampler cannot play. */
+export function isOtherSound(path: string, fileType: string): boolean {
+  const saved = typeOfPath(path);
+  if (saved.as === 'audio' || saved.type === 'audio/midi') return false;
+  const mime = fileType.split(';')[0]!.trim().toLowerCase();
+  return (
+    OTHER_SOUNDS.has(extensionOf(path).slice(1).toLowerCase()) ||
+    (mime.startsWith('audio/') && mime !== 'audio/midi')
+  );
 }
-/** What a person is told when a file isOtherSound names has gone into the work. */
-export const otherSoundNotice = (name: string) =>
-  `"${name}" was added to the work's files, but it is not a sound file den-kit reads (${SOUND_FORMATS}): a Sampler cannot play it.`;
 
 /**
  * A file's name as a person edits it, and the extension that says what the file is: the
