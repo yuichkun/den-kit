@@ -1,6 +1,6 @@
 // Who hears a key. A dialog open over the views (Settings) holds every key:
 // it hears each one first, and nothing behind it does.
-// Who gets Enter. Enter from anywhere outside a text field jumps to the AI
+// Who gets Enter. Enter outside an editing field jumps to the AI
 // prompt, but a view can claim it first: Enter on a selected text opens it for
 // typing, on a canvas opens its code. The AI panel hears keys before
 // everything else, so it offers Enter to the claims before jumping.

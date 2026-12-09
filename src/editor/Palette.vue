@@ -2,7 +2,7 @@
 // The search popup (Tab on the patch) for adding a block, a control or a part by name.
 // Only a moving mouse chooses a row, so rows that slide under a resting mouse
 // while typing never take the choice.
-import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import type { NodeDef } from '../work/catalog.ts';
 import { partUses } from '../work/parts.ts';
 import { useSession } from './context.ts';
@@ -108,8 +108,17 @@ const matches = computed<Entry[]>(() => {
 });
 const list = useId();
 const optionId = (i: number) => `${list}-${i}`;
-onMounted(() => nextTick(() => input.value?.focus()));
-/** The arrow keys move through the matches from the field; the list scrolls to keep the one picked in view. */
+const activeOption = computed(() => (matches.value.length ? optionId(active.value) : undefined));
+function closeOutside(target: EventTarget | null) {
+  if (!(target instanceof Node && box.value?.contains(target))) emit('close');
+}
+const onPointerDown = (e: PointerEvent) => closeOutside(e.target);
+onMounted(() => {
+  document.addEventListener('pointerdown', onPointerDown, true);
+  void nextTick(() => input.value?.focus());
+});
+onUnmounted(() => document.removeEventListener('pointerdown', onPointerDown, true));
+/** The arrow keys move through the matches; the list scrolls to keep the one picked in view. */
 const show = () =>
   nextTick(() =>
     document.getElementById(optionId(active.value))?.scrollIntoView({ block: 'nearest' }),
@@ -124,14 +133,26 @@ function key(e: KeyboardEvent) {
     active.value = Math.max(0, active.value - 1);
     void show();
     e.preventDefault();
-  } else if (e.key === 'Enter' && matches.value[active.value])
+  } else if (e.key === 'Enter' && matches.value[active.value]) {
+    e.preventDefault();
     emit('pick', matches.value[active.value]!.type);
-  else if (e.key === 'Escape') emit('close');
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    emit('close');
+  }
 }
 </script>
 
 <template>
-  <div ref="box" class="palette" :style="place" @pointerdown.stop>
+  <div
+    ref="box"
+    class="palette"
+    :style="place"
+    @pointerdown.stop
+    @focusout="closeOutside($event.relatedTarget)"
+    @keydown="key"
+  >
     <input
       ref="input"
       v-model="query"
@@ -142,12 +163,17 @@ function key(e: KeyboardEvent) {
       aria-autocomplete="list"
       aria-expanded="true"
       :aria-controls="list"
-      :aria-activedescendant="matches.length ? optionId(active) : undefined"
+      :aria-activedescendant="activeOption"
       data-testid="palette-search"
       @input="active = 0"
-      @keydown="key"
     />
-    <ul :id="list" role="listbox" aria-label="Matches">
+    <ul
+      :id="list"
+      role="listbox"
+      aria-label="Matches"
+      :aria-activedescendant="activeOption"
+      tabindex="0"
+    >
       <!-- prettier-ignore -->
       <li v-for="(d, i) in matches" :id="optionId(i)" :key="d.type" role="option" :aria-selected="i === active" :class="{ active: i === active }" :data-type="d.type" @mousemove="active = i" @click="emit('pick', d.type)">
         <b>{{ d.title }}</b> <span class="cat">{{ d.category === 'mine' ? 'my part' : d.category }}</span>

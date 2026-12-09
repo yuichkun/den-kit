@@ -248,7 +248,9 @@ const routeTitle = (o: Outcome) =>
 const inPrompt = (e: Event) => e.target === input.value;
 const inOtherField = (e: Event) =>
   !inPrompt(e) &&
-  !!(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]');
+  !!(e.target as HTMLElement | null)?.closest?.(
+    'input, textarea, select, [role=listbox], [contenteditable]',
+  );
 
 function keydown(e: KeyboardEvent) {
   if (startScreenOpen()) return;
@@ -309,7 +311,7 @@ function keydown(e: KeyboardEvent) {
     llm.stop();
     return;
   }
-  // Enter anywhere outside a text field jumps to the prompt, unless a view claims it (Enter on a selected text or canvas opens it)
+  // Enter outside a field jumps to the prompt, unless a view claims it (Enter on a selected text or canvas opens it)
   // or it presses what has the focus: a button, or a ready-made button or switch (rule 6 in src/behaviors/index.ts).
   if (
     e.key === 'Enter' &&
