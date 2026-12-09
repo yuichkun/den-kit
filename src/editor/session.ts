@@ -132,11 +132,13 @@ const MY_PARTS_FULL =
   'My parts could not be saved: there is no space left to keep them. Remove parts you no longer need from My parts and try again.';
 /** Whether a stylus draws where it touches nothing ("off" when the person turned it off). */
 const STYLUS_KEY = `${RECORD_PREFIX}stylus-draws`;
-/** One change to a sketch: a mark drawn, or marks rubbed out (each with its place among the view's marks). */
-interface MarkStep {
-  drew?: string;
-  rubbed?: Array<{ mark: Mark; at: number }>;
-}
+type PlacedMarks = Array<{ mark: Mark; at: number }>;
+type NoteEdit = Pick<Mark, 'text' | 'rect'>;
+/** One change in the sketch's undo history, scoped to its view and place. */
+type MarkStep =
+  | { drew: string; rubbed?: PlacedMarks }
+  | { rubbed: PlacedMarks }
+  | { edited: string; before: NoteEdit; after: NoteEdit };
 /** How many changes to a sketch ⌘Z can take back. */
 const MARK_STEPS = 100;
 
@@ -238,7 +240,7 @@ export class KitSession {
   private stylusTold = false;
   /** Marks sent with a request (dimmed until it ends): mark id → request id. */
   readonly sentMarks = shallowRef<Record<string, string>>({});
-  /** The sketch's own undo history, per view and place (never the work's): what was drawn or rubbed out. */
+  /** The sketch's own undo history, per view and place (never the work's). */
   private readonly markSteps = shallowRef<Record<string, { done: MarkStep[]; undone: MarkStep[] }>>(
     {},
   );
@@ -789,7 +791,7 @@ export class KitSession {
   }
   /**
    * Add a mark to a view's sketch, where the person is; it gets the next number there. `step`: false
-   * for a mark still being made (a note until it has its text), which `markDone` makes a change ⌘Z takes back.
+   * for a note still being written, until its text is committed as a draw step.
    */
   addMark(view: SketchView, mark: Omit<Mark, 'id' | 'n' | 'where'>, step = true): Mark {
     const at = this.markPlace(view);
@@ -803,15 +805,23 @@ export class KitSession {
     if (step) this.recordMarks(view, { drew: added.id });
     return added;
   }
-  /** A mark added without a step is made: from now on it is a change to the sketch that ⌘Z takes back. */
-  markDone(view: SketchView, id: string) {
-    this.recordMarks(view, { drew: id });
-  }
-  updateMark(view: SketchView, id: string, patch: Partial<Mark>) {
+  private applyMarkEdit(view: SketchView, id: string, patch: NoteEdit) {
     this.sketch.value = {
       ...this.sketch.value,
       [view]: this.sketch.value[view].map(m => (m.id === id ? { ...m, ...patch } : m)),
     };
+  }
+  /** Commit a note's text or position. Finishing a new note records its creation as one step. */
+  updateMark(view: SketchView, id: string, patch: NoteEdit, step: 'draw' | 'edit' = 'edit') {
+    const mark = this.marksHere(view).find(m => m.id === id);
+    if (!mark || this.sentMarks.value[id]) return;
+    this.applyMarkEdit(view, id, patch);
+    this.recordMarks(
+      view,
+      step === 'draw'
+        ? { drew: id }
+        : { edited: id, before: { text: mark.text, rect: mark.rect }, after: patch },
+    );
   }
   removeMark(view: SketchView, id: string) {
     this.sketch.value = {
@@ -841,17 +851,18 @@ export class KitSession {
     };
   }
   /**
-   * Whether a step can be taken back (`back`) or done again now: a drawn mark still there and not sent, marks rubbed
-   * out that are still gone (or, to do it again, all there and none sent). Steps that cannot are passed over.
+   * History passes over marks in use by a request. A mark must still be there to edit or remove it,
+   * and still be gone to put it back.
    */
   private markStepFits(view: SketchView, step: MarkStep, back: boolean): boolean {
     const there = new Set(this.sketch.value[view].map(m => m.id));
-    if (step.drew !== undefined)
+    if ('edited' in step) return there.has(step.edited) && !this.sentMarks.value[step.edited];
+    if ('drew' in step)
       return back
         ? there.has(step.drew) && !this.sentMarks.value[step.drew]
         : !there.has(step.drew);
     // Doing a rubbing out again never takes a mark a request is working with.
-    return step.rubbed!.every(r =>
+    return step.rubbed.every(r =>
       back ? !there.has(r.mark.id) : there.has(r.mark.id) && !this.sentMarks.value[r.mark.id],
     );
   }
@@ -883,29 +894,32 @@ export class KitSession {
     };
     return step;
   }
-  /** Take back the last change to the sketch here: a drawn mark goes, marks rubbed out come back. */
+  /** Take back the last change to the sketch here. */
   undoMark(view: SketchView): boolean {
     const step = this.markStep(view, true);
     if (!step) return false;
-    if (step.drew !== undefined) {
+    if ('edited' in step) this.applyMarkEdit(view, step.edited, step.before);
+    else if ('drew' in step) {
       const at = this.sketch.value[view].findIndex(m => m.id === step.drew);
       // Kept as it is now (a note's text), to draw it again.
       step.rubbed = [{ mark: this.sketch.value[view][at]!, at }];
       this.removeMark(view, step.drew);
-    } else this.putBack(view, step.rubbed!);
+    } else this.putBack(view, step.rubbed);
     return true;
   }
   /** Do again the change to the sketch here that ⌘Z took back. */
   redoMark(view: SketchView): boolean {
     const step = this.markStep(view, false);
     if (!step) return false;
-    const gone = new Set(step.rubbed!.map(r => r.mark.id));
-    if (step.drew !== undefined) this.putBack(view, step.rubbed!);
-    else
+    if ('edited' in step) this.applyMarkEdit(view, step.edited, step.after);
+    else if ('drew' in step) this.putBack(view, step.rubbed!);
+    else {
+      const gone = new Set(step.rubbed.map(r => r.mark.id));
       this.sketch.value = {
         ...this.sketch.value,
         [view]: this.sketch.value[view].filter(m => !gone.has(m.id)),
       };
+    }
     return true;
   }
   /** Whether ⌘Z (`back`) or ⇧⌘Z has a change to the sketch here to take back or do again. */

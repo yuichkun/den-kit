@@ -25,8 +25,8 @@ const TOOLS: Array<{ tool: InkTool; icon: string; title: string }> = [
     icon: '→',
     title: 'Arrow: from one thing to another ("connect", "move this there")',
   },
-  { tool: 'note', icon: '🗒', title: 'Sticky note: click, type, Enter' },
-  { tool: 'text', icon: 'T', title: 'Text: click, type, Enter' },
+  { tool: 'note', icon: '🗒', title: 'Sticky note: click to write or edit, drag to move' },
+  { tool: 'text', icon: 'T', title: 'Text: click to write or edit, drag to move' },
   { tool: 'eraser', icon: '⌫', title: 'Eraser: click a mark to rub it out' },
 ];
 const unsent = computed(() => session.unsentMarks(props.view).length);
