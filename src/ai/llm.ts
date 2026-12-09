@@ -10,8 +10,8 @@
 // keeps only which conversation is the work's (src/ai/session.ts), and a request
 // goes on with it. What the person attached, sketched and looks at comes along as
 // den-kit's notes; text in them too long to send is cut, and the request says so.
-// Esc stops the request, and neither what was still being added to it nor what
-// was sent while it stopped runs (what already landed stays, ⌘Z takes it back);
+// Stopping the request also drops what was still being added to it and what
+// is waiting for it to stop (what already landed stays, ⌘Z takes it back);
 // loading another work, or undoing the request's edit while it runs, stops it
 // too. A request the bridge refuses fails at once with the reason. A request is
 // shown only in the panel of the work it is about. A request this page stopped
@@ -256,7 +256,7 @@ const sketchLines = (parts: readonly SketchPart[] | undefined) =>
     .join('\n');
 
 export class LlmController {
-  /** A request is running (Esc stops it). */
+  /** A request is running. */
   readonly busy = ref(false);
   /** What the AIs of the running request just changed (newest last). */
   readonly touches = shallowRef<Touch[]>([]);
@@ -380,7 +380,7 @@ export class LlmController {
   }
 
   /**
-   * Esc (no `note`): stop the running request, sub-agents included, and the requests waiting for it;
+   * A user stop (no `note`): stop the running request, sub-agents included, and the requests waiting for it;
    * what already landed stays (⌘Z takes it back). `note`: why something else stopped it.
    */
   stop(note?: string): boolean {

@@ -97,6 +97,7 @@ const aiOpen = ref(stored('den-kit:ai-open') !== '0');
 const aiWidth = ref(Math.min(720, Math.max(320, Number(stored('den-kit:ai-width')) || 400)));
 watch(aiOpen, open => store('den-kit:ai-open', open ? '1' : '0'));
 const ai = ref<InstanceType<typeof AiPanel> | null>(null);
+const aiBusy = computed(() => session.llm?.busy.value ?? false);
 // On a narrow window the panel gives way: at most about a third of the width.
 const windowWidth = ref(window.innerWidth);
 const onResize = () => {
@@ -558,9 +559,10 @@ async function importPatch(e: Event) {
         v-if="!aiShown && session.requests"
         class="ai-toggle"
         data-testid="ai-open"
-        :title="`Show the AI panel (${keyName('mod+J')})`"
+        :title="`${aiBusy ? 'AI is working. ' : ''}Show the AI panel (${keyName('mod+J')})`"
         @click="aiShown = true"
       >
+        <span v-if="aiBusy" class="ai-spinner" aria-hidden="true" />
         ✦ AI <span class="kbd-hint">{{ keyName('mod+J') }}</span>
       </button>
     </div>
@@ -621,6 +623,7 @@ async function importPatch(e: Event) {
         <AiPanel
           ref="ai"
           class="docked"
+          :shown="aiShown"
           :requests="session.requests"
           :llm="session.llm"
           :view="view"
