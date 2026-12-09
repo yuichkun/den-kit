@@ -275,8 +275,11 @@ describe('parts', () => {
     await page.close();
   });
 
-  it('the start screen starts from an empty part, opened from the inside; what was typed is asked there', async () => {
-    const { page, errors } = await openKit(h, { startScreen: true, start: false });
+  it('the start screen starts from an empty part, opened from the inside; what was typed is asked there', async t => {
+    const withAI = await startHarness({ codex: true });
+    t.after(() => withAI.close());
+    const { page, errors } = await openKit(withAI, { startScreen: true, start: false });
+    await page.waitForFunction(() => (window as any).__kit.llm.ready);
     await page.waitForSelector('[data-testid=start-screen]');
     await page.fill('[data-testid=start-describe]', 'Rain');
     await page.click('[data-card=part]');
@@ -284,7 +287,7 @@ describe('parts', () => {
     assert.equal(await page.locator('[data-testid=part-crumbs] .crumb.here').textContent(), 'Rain');
     assert.deepEqual(await kit(page, k => k.partPath.value), ['part1']);
     assert.deepEqual(await shown(page), ['partOut1']);
-    // The request typed on the start screen was asked inside the part (no AI here: it says why, and nothing changes).
+    // The request typed on the start screen was asked inside the part.
     await page.waitForFunction(() => (window as any).__kit.requests.history.value.length > 0);
     assert.deepEqual(await kit(page, k => k.requests.history.value[0].where), {
       path: ['part1'],
