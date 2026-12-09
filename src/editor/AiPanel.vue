@@ -305,7 +305,7 @@ function keydown(e: KeyboardEvent) {
     togglePen();
     return;
   }
-  // Esc stops a running LLM request outside other fields.
+  // Esc stops a running LLM request (outside other text fields).
   if (e.key === 'Escape' && !inOtherField(e) && llm?.busy.value) {
     e.preventDefault();
     llm.stop();
