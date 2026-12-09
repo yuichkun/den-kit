@@ -39,6 +39,7 @@ import {
 } from '../work/playable.ts';
 
 const state = ref<'loading' | 'ready' | 'starting' | 'playing' | 'failed'>('loading');
+const stopped = ref(false);
 const message = ref('');
 /** The work's assets the server did not send: the rest of the work plays and shows without them. */
 const missing = ref<string[]>([]);
@@ -61,6 +62,9 @@ const generated = shallowRef<Generated | null>(null);
 const held = ref<number[]>([]);
 let artifact: Artifact | null = null;
 const engine = new AudioEngine({
+  stopped: value => {
+    stopped.value = value;
+  },
   state: (s, text) => {
     message.value = s === 'error' || s === 'suspended' ? text : '';
     // The audio device closed under the sound: the start button starts it on a new one.
@@ -386,6 +390,9 @@ onBeforeUnmount(() => {
 <template>
   <div class="player" data-testid="player" :data-state="state">
     <p v-if="partsNotice" class="notice" data-testid="player-parts-message">{{ partsNotice }}</p>
+    <p v-if="stopped && state === 'playing'" class="notice stopped" role="status">
+      Sound is stopped. Play a note, and it plays again.
+    </p>
     <PluginWindow
       v-if="spec"
       class="window"
@@ -427,12 +434,10 @@ body,
   height: 100%;
 }
 .notice {
-  position: absolute;
+  position: relative;
   z-index: 1;
   top: 16px;
-  left: 16px;
-  right: 16px;
-  margin: 0;
+  margin: 0 16px;
   padding: 8px 12px;
   border-radius: 8px;
   background: rgb(0 0 0 / 0.75);
@@ -441,6 +446,9 @@ body,
     14px system-ui,
     sans-serif;
   text-align: center;
+}
+.stopped {
+  pointer-events: none;
 }
 .window {
   position: absolute;
