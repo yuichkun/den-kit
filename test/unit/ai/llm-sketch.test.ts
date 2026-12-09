@@ -151,12 +151,25 @@ describe('the sketch keeps its own undo history', () => {
     expect(here()).toEqual([0, 1]);
     // With its text it is a step like any mark.
     const written = note();
-    session.updateMark('plugin', written.id, { text: 'louder' });
-    session.markDone('plugin', written.id);
+    session.updateMark('plugin', written.id, { text: 'louder' }, 'draw');
     expect(session.undoMark('plugin')).toBe(true);
     expect(here()).toEqual([0, 1]);
     expect(session.redoMark('plugin')).toBe(true);
     expect(session.marksHere('plugin').map(m => m.text)).toEqual([undefined, undefined, 'louder']);
+  });
+  it('keeps edits and moves separate in history and skips both while the note is sent', () => {
+    const note = session.addMark('plugin', { ...box(0), kind: 'note', text: 'louder' });
+    session.updateMark('plugin', note.id, { text: 'quieter' });
+    session.updateMark('plugin', note.id, { rect: box(10).rect });
+    session.markSent([note.id], 'request');
+    session.updateMark('plugin', note.id, { text: 'too late' });
+    expect(session.undoMark('plugin')).toBe(false);
+    expect(session.marksHere('plugin')).toEqual([{ ...note, text: 'quieter', rect: box(10).rect }]);
+    session.releaseSent('request', true);
+    expect(session.undoMark('plugin')).toBe(true);
+    expect(session.marksHere('plugin')).toEqual([{ ...note, text: 'quieter' }]);
+    expect(session.undoMark('plugin')).toBe(true);
+    expect(session.marksHere('plugin')).toEqual([note]);
   });
   it('⌘Z takes back the last 100 changes to a sketch and no more', () => {
     for (let x = 0; x < 105; x++) session.addMark('plugin', box(x));

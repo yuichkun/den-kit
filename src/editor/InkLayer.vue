@@ -26,8 +26,16 @@ const tool = computed(() => (here.value ? session.inking.value : null));
 const zoom = computed(() => props.viewport?.zoom ?? 1);
 type Draft = Mark & { start?: Point };
 const draft = ref<Draft | null>(null);
-const editing = ref<string | null>(null);
+const editing = ref<{ id: string; added: boolean } | null>(null);
 const typed = ref('');
+const press = ref<{
+  id: string;
+  pointer: number;
+  screen: Point;
+  start: Point;
+  offset: Point | null;
+} | null>(null);
+const writing = computed(() => tool.value === 'note' || tool.value === 'text');
 
 /** A pointer's place in the view's coordinates. */
 function toView(e: { clientX: number; clientY: number }): Point {
@@ -38,19 +46,68 @@ function toView(e: { clientX: number; clientY: number }): Point {
 }
 const strokeWidth = (kind: Mark['kind']) => (kind === 'marker' ? 14 : 3) / zoom.value;
 
+function editText(mark: Mark, added = false) {
+  editing.value = { id: mark.id, added };
+  typed.value = mark.text ?? '';
+  void nextTick(() =>
+    svg.value?.querySelector<HTMLTextAreaElement>(`[data-mark="${mark.id}"] textarea`)?.focus(),
+  );
+}
+
+/** Preview the drag in view coordinates, allowing a few screen pixels of travel for a click. */
+function moveNote(e: PointerEvent) {
+  const held = press.value;
+  if (!held || held.pointer !== e.pointerId) return;
+  if (!held.offset && Math.hypot(e.clientX - held.screen[0], e.clientY - held.screen[1]) < 4)
+    return;
+  const [x, y] = toView(e);
+  held.offset = [x - held.start[0], y - held.start[1]];
+}
+function releaseNote(e: PointerEvent) {
+  const held = press.value;
+  if (!held || held.pointer !== e.pointerId) return;
+  if (e.type === 'pointerup') moveNote(e);
+  press.value = null;
+  if (e.type !== 'pointerup' || !writing.value || sent.value[held.id]) return;
+  const mark = marks.value.find(m => m.id === held.id);
+  if (!mark?.rect) return;
+  if (!held.offset) editText(mark);
+  else {
+    const [dx, dy] = held.offset;
+    if (dx || dy)
+      session.updateMark(props.view, mark.id, {
+        rect: { ...mark.rect, x: mark.rect.x + dx, y: mark.rect.y + dy },
+      });
+  }
+}
+
 function start(e: PointerEvent, kind: NonNullable<typeof session.inking.value>) {
+  if (press.value) return;
+  const id = (e.target as Element | null)?.closest?.('[data-mark]')?.getAttribute('data-mark');
   if (editing.value) {
     finishText();
-    return;
+    if (!id) return;
   }
   if (kind === 'eraser') {
-    const id = (e.target as Element | null)?.closest?.('[data-mark]')?.getAttribute('data-mark');
     if (id && !sent.value[id]) session.rubOut(props.view, [id]);
     return;
   }
   const p = toView(e);
   const color = session.inkColor.value;
   if (kind === 'note' || kind === 'text') {
+    const mark = marks.value.find(m => m.id === id);
+    if (mark?.kind === 'note' || mark?.kind === 'text') {
+      if (sent.value[mark.id]) return;
+      svg.value!.setPointerCapture(e.pointerId);
+      press.value = {
+        id: mark.id,
+        pointer: e.pointerId,
+        screen: [e.clientX, e.clientY],
+        start: p,
+        offset: null,
+      };
+      return;
+    }
     const w = (kind === 'note' ? 180 : 220) / zoom.value,
       h = (kind === 'note' ? 96 : 40) / zoom.value;
     // No change to the sketch yet: a note left empty goes away without a trace (finishText).
@@ -59,11 +116,7 @@ function start(e: PointerEvent, kind: NonNullable<typeof session.inking.value>) 
       { kind, color, rect: { x: p[0], y: p[1], w, h }, text: '' },
       false,
     );
-    editing.value = added.id;
-    typed.value = '';
-    void nextTick(() =>
-      svg.value?.querySelector<HTMLTextAreaElement>(`[data-mark="${added.id}"] textarea`)?.focus(),
-    );
+    editText(added, true);
     return;
   }
   draft.value =
@@ -163,23 +216,26 @@ function wheel(e: WheelEvent) {
 /** The most a note or text holds, counted as its field counts (a character outside the BMP, such as an emoji, takes 2). */
 const NOTE_MAX = 300;
 function finishText() {
-  const id = editing.value;
+  const edit = editing.value;
   editing.value = null;
-  if (!id) return;
+  if (!edit || sent.value[edit.id]) return;
+  const mark = marks.value.find(m => m.id === edit.id);
+  if (!mark) return;
   let text = typed.value.trim().slice(0, NOTE_MAX);
   // Never half a character: an emoji cut at the limit goes as a whole.
   if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1);
-  if (text) {
-    session.updateMark(props.view, id, { text });
-    session.markDone(props.view, id);
-  } else session.removeMark(props.view, id);
+  if (!text && edit.added) session.removeMark(props.view, edit.id);
+  else if (!text) session.rubOut(props.view, [edit.id]);
+  else if (text !== mark.text)
+    session.updateMark(props.view, edit.id, { text }, edit.added ? 'draw' : 'edit');
 }
 function textKey(e: KeyboardEvent) {
   if (e.isComposing) return;
   if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
-    finishText();
+    if (e.key === 'Escape' && !editing.value?.added) editing.value = null;
+    else finishText();
   }
 }
 onMounted(() => window.addEventListener('pointerdown', stylus, true));
@@ -215,12 +271,16 @@ defineExpose({ finishText });
   <svg
     ref="svg"
     class="ink"
-    :class="{ active: !!tool, eraser: tool === 'eraser' }"
+    :class="{ active: !!tool, eraser: tool === 'eraser', writing }"
     :data-ink="view"
     :viewBox="width && height ? `0 0 ${width} ${height}` : undefined"
     :width="width"
     :height="height"
     @pointerdown="down"
+    @pointermove="moveNote"
+    @pointerup="releaseNote"
+    @pointercancel="releaseNote"
+    @lostpointercapture="releaseNote"
     @wheel="wheel"
   >
     <g
@@ -234,6 +294,9 @@ defineExpose({ finishText });
         :key="m.id"
         :data-mark="m.id === 'draft' ? undefined : m.id"
         :data-kind="m.kind"
+        :transform="
+          press?.id === m.id && press.offset ? `translate(${press.offset.join(' ')})` : undefined
+        "
         class="mark"
         :class="{ sent: !!sent[m.id], draft: m.id === 'draft' }"
         :style="{ color: m.color, '--pen': m.color }"
@@ -281,10 +344,10 @@ defineExpose({ finishText });
           <div
             xmlns="http://www.w3.org/1999/xhtml"
             class="note"
-            :class="[m.kind, { editing: editing === m.id }]"
+            :class="[m.kind, { editing: editing?.id === m.id }]"
             :style="{ fontSize: letters(m.kind, m.rect.w) }"
           >
-            <template v-if="editing === m.id">
+            <template v-if="editing?.id === m.id && !sent[m.id]">
               <textarea
                 v-model="typed"
                 :maxlength="NOTE_MAX"
@@ -336,6 +399,12 @@ defineExpose({ finishText });
   cursor: cell;
 }
 .ink.eraser .mark {
+  pointer-events: visiblePainted;
+}
+.ink.writing {
+  touch-action: none;
+}
+.ink.writing .mark:is([data-kind='note'], [data-kind='text']) {
   pointer-events: visiblePainted;
 }
 .ink .mark {

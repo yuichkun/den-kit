@@ -395,7 +395,7 @@ describe('sketching for the AI', () => {
   );
 
   it(
-    'from a blank plugin: a box and a note, sent with nothing typed',
+    'from a blank plugin: a box and the corrected note reach the AI with nothing typed in the prompt',
     { timeout: 120000 },
     async () => {
       const { page, errors } = await openKit(h);
@@ -422,7 +422,10 @@ describe('sketching for the AI', () => {
       await page.click('[data-testid=ink-bar] [data-tool=note]');
       await page.mouse.click(b.x + b.width * 0.1, b.y + b.height * 0.2);
       await page.waitForSelector('[data-testid=ink-note-input]');
-      await page.keyboard.type('big waveform here');
+      await page.keyboard.type('small waveform here');
+      await page.keyboard.press('Enter');
+      await page.locator('[data-ink=plugin] [data-kind=note] .note').click();
+      await page.getByTestId('ink-note-input').fill('big waveform here');
       await page.keyboard.press('Enter');
       await page.keyboard.press('Escape');
       const o = await send(page, '');

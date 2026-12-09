@@ -77,8 +77,10 @@ show there.
 | `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
 | `⌘J`                              | Show or hide the AI panel.                    |
 
-While sketching, `⌘Z` takes back the last mark, `Esc` puts the pen down, and the keys that
-edit the patch or the plugin do nothing.
+With the sticky note or text tool, click an unsent note or text to edit it, or drag it to move it.
+`Enter` saves the words and `Esc` cancels a correction. While sketching, `⌘Z` takes back the
+last change to the sketch, `Esc` puts the pen down, and the keys that edit the patch or the
+plugin do nothing.
 
 When the window is too narrow to keep the AI panel beside the patch, the panel starts
 hidden, and `⌘J` or **✦ AI** opens it over the right side of the workspace.
