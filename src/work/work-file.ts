@@ -119,7 +119,7 @@ export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise
       ok: false,
       error: `This work was saved by a newer den-kit (work file version ${String(head.version)}); update den-kit to open it.`,
     };
-  const parsed = parseDocument(head.document, catalog);
+  const parsed = parseDocument(head.document, catalog, 'import');
   if (!parsed.ok) return parsed;
   const report = [...parsed.report];
   const doc = parsed.doc;

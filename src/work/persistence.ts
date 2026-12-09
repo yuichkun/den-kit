@@ -1,6 +1,6 @@
 // The document as JSON (in a work file, see work-file.ts, and in saved records).
-// Loading never trusts the data: unknown versions are refused, broken pieces are
-// repaired or dropped and every repair is reported, so nothing disappears silently.
+// Imports require the patch's main sections. Recovery reads what it can.
+// Unknown versions are refused, and individual repairs are reported.
 import type { Catalog } from './catalog.ts';
 import { hashString, canonicalJson } from './hash.ts';
 import type { Issue } from './issues.ts';
@@ -64,7 +64,11 @@ export function serializeDocument(doc: PatchDocument): string {
   );
 }
 
-export function parseDocument(input: string | unknown, catalog: Catalog): ParseResult {
+export function parseDocument(
+  input: unknown,
+  catalog: Catalog,
+  mode: 'recover' | 'import' = 'recover',
+): ParseResult {
   let data: unknown = input;
   if (typeof input === 'string') {
     try {
@@ -93,6 +97,11 @@ export function parseDocument(input: string | unknown, catalog: Catalog): ParseR
       ok: false,
       error: `This work was made by an earlier preview of den-kit (version ${data.version}); this version cannot open it.`,
     };
+  if (
+    mode === 'import' &&
+    (!isObject(data.nodes) || !isObject(data.edges) || !isObject(data.ui) || !isObject(data.files))
+  )
+    return { ok: false, error: 'The work file is damaged (its patch could not be read).' };
   const report: Issue[] = [];
   const doc: PatchDocument = {
     schema: PATCH_SCHEMA,
