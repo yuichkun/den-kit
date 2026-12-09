@@ -215,6 +215,42 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
     },
   );
 
+  it('the hidden AI panel shows a running request until it finishes', async () => {
+    const { page, errors } = await openKit(h);
+    await ready(page);
+    await prompt(page, 'slow please');
+    await page.getByTestId('ai-activity').waitFor();
+    await page.keyboard.press('Control+j');
+    const open = page.getByTestId('ai-open');
+    await open.waitFor();
+    const spinner = open.locator('.ai-spinner');
+    assert.ok(await spinner.isVisible(), 'the button shows the running request');
+    assert.match((await open.getAttribute('title')) ?? '', /AI is working/);
+    assert.equal((await settled(page, 'slow please', 30000)).status, 'applied');
+    assert.ok(await open.isVisible());
+    assert.equal(await spinner.count(), 0);
+    assert.doesNotMatch((await open.getAttribute('title')) ?? '', /working/i);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('Esc clears the patch selection while the AI panel is hidden and the request finishes', async () => {
+    const { page, errors } = await openKit(h);
+    await ready(page);
+    await prompt(page, 'slow please');
+    await page.getByTestId('ai-activity').waitFor();
+    await page.keyboard.press('Control+j');
+    await page.getByTestId('ai-open').waitFor();
+    await page.locator('.vue-flow__node[data-id="osc1"] header').click();
+    assert.deepEqual(await kit(page, k => k.selection.value), ['osc1']);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    assert.equal(await kit(page, k => k.llm.busy.value), true);
+    assert.equal((await settled(page, 'slow please', 30000)).status, 'applied');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it(
     'a short edit typed with Enter while the LLM works is added to it',
     { timeout: 120000 },

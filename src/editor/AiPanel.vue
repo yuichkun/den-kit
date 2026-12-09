@@ -2,7 +2,7 @@
 // The AI panel: a full-height column on the right, next to the patch or the
 // plugin (over them only in a window too narrow for both). Press Enter to send a request to the LLM, which edits
 // the patch step by step while the line below shows what it does. Nothing here
-// asks you to choose; ⌘Z takes a request back, Esc stops the LLM. What is
+// asks you to choose; ⌘Z takes a request back, Esc stops it while the panel is open. What is
 // selected rides along with the request (the chips above the prompt; × or
 // Backspace in an empty prompt leaves one out). ✎ (or P) picks up the pen to
 // sketch over the patch or the plugin; the marks go with the next request, in
@@ -20,6 +20,7 @@ import { takeSketch } from './sketch-send.ts';
 
 const props = defineProps<{
   requests: AiRequests;
+  shown: boolean;
   llm?: LlmController | null;
   /** The view next to the panel (a request that changed the screen offers to show the plugin). */ view?: string;
 }>();
@@ -303,8 +304,7 @@ function keydown(e: KeyboardEvent) {
     togglePen();
     return;
   }
-  // Esc stops a running LLM request (outside other text fields).
-  if (e.key === 'Escape' && !inOtherField(e) && llm?.busy.value) {
+  if (e.key === 'Escape' && props.shown && !inOtherField(e) && llm?.busy.value) {
     e.preventDefault();
     llm.stop();
     return;
@@ -498,10 +498,12 @@ defineExpose({ focus });
           >
         </div>
         <div class="answer">
-          <div v-if="o.status === 'working'" class="activity"><span class="spin" /> thinking…</div>
+          <div v-if="o.status === 'working'" class="activity">
+            <span class="ai-spinner" /> thinking…
+          </div>
           <template v-else>
             <div v-if="o.live" class="activity" data-testid="ai-activity">
-              <span class="spin" /> {{ o.activity ?? 'thinking…' }}
+              <span class="ai-spinner" /> {{ o.activity ?? 'thinking…' }}
             </div>
             <div
               v-if="o.label && (o.status === 'applied' || o.route === 'llm')"
@@ -661,7 +663,7 @@ defineExpose({ focus });
         @keydown="promptKey"
       />
       <div class="prompt-foot">
-        <span v-if="preparing" class="spin" />
+        <span v-if="preparing" class="ai-spinner" />
         <span class="hint">Enter send</span>
         <span v-if="text.length >= MAX_REQUEST" class="hint" data-testid="ai-limit"
           >Up to {{ MAX_REQUEST }} characters</span
@@ -1005,21 +1007,6 @@ kbd {
 @keyframes pulse {
   50% {
     opacity: 0.45;
-  }
-}
-.spin {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 2px solid var(--accent);
-  border-right-color: transparent;
-  animation: spin 0.7s linear infinite;
-  display: inline-block;
-  flex: none;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
   }
 }
 .drawer {

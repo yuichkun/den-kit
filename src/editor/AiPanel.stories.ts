@@ -19,6 +19,7 @@ const panel = (history: Outcome[] = [], selected: string[] = []): StoryObj => ({
         h('div', { class: 'ai-dock', style: 'width:400px;height:100vh' }, [
           h(AiPanel, {
             class: 'docked',
+            shown: true,
             requests: session.requests!,
             llm: session.llm,
             view: 'patch',

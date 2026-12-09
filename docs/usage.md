@@ -44,10 +44,11 @@ includes.
    neon interface.” Selection attachments and sketches provide context.
 
 Every natural-language request goes through the LLM. You can keep playing and editing
-while AI works. `Esc` stops a request; applied changes remain available to undo. A
-request sent while one is stopping waits for it, and `Esc` cancels that one too. One AI
-request, including the work of any sub-agents it starts, normally forms one undo step;
-manual edits during that request keep their own undo steps. Each work has one
+while AI works. With the AI panel hidden, **✦ AI** shows a spinner until the request
+finishes. With the panel open, `Esc` stops the request and cancels any request waiting
+for it to stop. You can still undo applied changes. One AI request, including the work of
+any sub-agents it starts, normally forms one undo step. Manual edits during that
+request keep their own undo steps. Each work has one
 conversation: when you open the work again, the next request goes on from it. Loading a
 starter or importing a work file over the work starts a new conversation; undoing that goes
 back to the earlier one.
