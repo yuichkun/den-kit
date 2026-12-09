@@ -98,6 +98,84 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('closes the block search when a module is clicked and lets Delete remove it', async () => {
+    const { page } = await fresh();
+    const gain = page.locator('.vue-flow__node[data-id="gain1"]');
+    await page.getByTestId('patch-view').focus();
+    await page.keyboard.press('Tab');
+    const search = page.getByRole('combobox', { name: 'Add a block' });
+    await search.waitFor();
+    await gain.locator('.title').click();
+    assert.equal(await search.count(), 0);
+    assert.deepEqual(await kit(page, k => k.selection.value), ['gain1']);
+    await page.keyboard.press('Delete');
+    assert.equal(await gain.count(), 0);
+    await page.keyboard.press('Meta+KeyA');
+    assert.equal(await kit(page, k => k.selection.value.length), await nodeCount(page));
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    await page.close();
+  });
+
+  it('dismisses the block search with Escape in the matches or field, and when focus leaves', async () => {
+    const { page } = await fresh();
+    const patch = page.getByTestId('patch-view');
+    const search = page.getByRole('combobox', { name: 'Add a block' });
+    await patch.focus();
+    await page.keyboard.press('Tab');
+    await search.press('Tab');
+    assert.ok(
+      await page.getByRole('listbox', { name: 'Matches' }).evaluate(el => el.matches(':focus')),
+    );
+    await page.keyboard.press('Escape');
+    assert.equal(await search.count(), 0);
+
+    await page.keyboard.press('Tab');
+    await search.press('Escape');
+    assert.equal(await search.count(), 0);
+
+    await page.keyboard.press('Tab');
+    await search.waitFor();
+    await page.getByTestId('palette-filter').focus();
+    assert.equal(await search.count(), 0);
+    await page.close();
+  });
+
+  it('closes the block search on a category or the canvas and adds a clicked match', async () => {
+    const { page } = await fresh();
+    const patch = page.getByTestId('patch-view');
+    const search = page.getByRole('combobox', { name: 'Add a block' });
+    await patch.focus();
+    await page.keyboard.press('Tab');
+    await search.waitFor();
+    await page
+      .getByTestId('grid-palette')
+      .getByRole('button', { name: 'Filter', exact: true })
+      .click();
+    assert.equal(await search.count(), 0);
+    assert.ok(
+      await page.locator('.grid-palette .tile[data-type="den.characterFilter"]').isVisible(),
+    );
+
+    await patch.focus();
+    await page.keyboard.press('Tab');
+    await search.waitFor();
+    await patch.click({ position: { x: 20, y: 20 } });
+    assert.equal(await search.count(), 0);
+
+    const before = await nodeCount(page);
+    await page.keyboard.press('Tab');
+    await search.fill('reverb');
+    await page.getByRole('option', { name: /^Reverb / }).click();
+    assert.equal(await search.count(), 0);
+    assert.equal(await nodeCount(page), before + 1);
+    assert.equal(
+      await kit(page, k => k.doc.value.nodes[k.selection.value[0]].type),
+      'den.algorithmicReverb',
+    );
+    await page.close();
+  });
+
   it('the search popup adds the top match after typing, even with the mouse resting over the list; moving the mouse still picks a row', async () => {
     const { page, errors } = await fresh();
     await page.locator('[data-testid=patch-view]').click({ position: { x: 20, y: 20 } });
