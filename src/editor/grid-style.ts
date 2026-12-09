@@ -78,3 +78,28 @@ export function formatValue(value: number, unit?: string): string {
   const text = a >= 1000 ? fixed(value, 0) : a >= 100 ? fixed(value, 1) : fixed(value, 2);
   return unit && unit !== 'ratio' && unit !== 'q' ? `${text} ${unit}` : text;
 }
+
+/** Read a typed value in the input's native unit, or with its displayed unit. */
+export function parseValue(text: string, unit?: PortDef['unit']): number | undefined {
+  const normalized = text
+    .normalize('NFKC')
+    .trim()
+    .replace(/(\d),(?=\d)/, '$1.');
+  if (!normalized) return undefined;
+  const bare = Number(normalized);
+  if (Number.isFinite(bare)) return bare;
+
+  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*([a-z%]+|k\s+hz)$/i.exec(
+    normalized,
+  );
+  if (!match) return undefined;
+  let value = Number(match[1]);
+  const suffix = match[2].toLowerCase();
+  if (unit === 'Hz' && /^(?:k|k\s*hz)$/.test(suffix)) value *= 1000;
+  else if (unit === 's' && suffix === 'ms') value /= 1000;
+  else if (unit === 'mix' || unit === 'level') {
+    if (suffix !== '%') return undefined;
+    value /= 100;
+  } else if (suffix !== unit?.toLowerCase()) return undefined;
+  return Number.isFinite(value) ? value : undefined;
+}
