@@ -277,7 +277,7 @@ describe('looking the plugin over', () => {
     await page.close();
   });
 
-  it('a canvas that never finishes a frame fails, as it does for the person; a quick one passes', async () => {
+  it('a stuck frame fails the check and a canvas that takes time to load passes', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await kit(page, k =>
@@ -285,6 +285,7 @@ describe('looking the plugin over', () => {
         [
           ['stuck', 'export default function draw() { while (true) {} }', 20],
           ['quick', 'export default function draw(ctx, f) { ctx.fillRect(0, 0, f.w, f.h); }', 200],
+          ['slow', 'await new Promise(r => setTimeout(r, 4200)); export default () => {};', 380],
         ].map(([id, code, x]) => ({
           op: 'addElement',
           element: { id, kind: 'canvas', code, rect: { x, y: 20, w: 120, h: 80 } },

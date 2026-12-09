@@ -21,7 +21,7 @@ import type { ProbeList, Rect } from './spec.ts';
 import PluginWindow from './PluginWindow.vue';
 import { POD } from './code-frames.ts';
 import type { CodePartSource } from './code-frames.ts';
-import { CANVAS_TIMEOUT_MS } from './canvas-runtime.ts';
+import { CANVAS_LOAD_TIMEOUT_MS, CANVAS_TIMEOUT_MS } from './canvas-runtime.ts';
 
 export interface LookOptions {
   generated: ProbeList;
@@ -89,15 +89,13 @@ async function mount(
     ),
   );
   await frames(3);
-  // Canvases load their code and draw: wait until each has drawn a frame (or failed). A canvas is
-  // stopped once loading its code, or one frame, takes longer than CANVAS_TIMEOUT_MS: this waits
-  // out one of each.
+  // Wait for the code to load and the first frame to finish, or for the runner to report a failure.
   if (host.querySelector('[data-canvas-state]')) {
     const settled = () =>
       [...host.querySelectorAll<HTMLElement>('[data-canvas-state]')].every(
         el => el.dataset.canvasState !== 'loading',
       );
-    const deadline = performance.now() + 2 * CANVAS_TIMEOUT_MS + 500;
+    const deadline = performance.now() + CANVAS_LOAD_TIMEOUT_MS + CANVAS_TIMEOUT_MS + 500;
     while (!settled() && performance.now() < deadline) await wait(50);
   }
   // Code parts load their page from the pod and draw: wait until each is drawing (or failed), a few seconds at most.
@@ -230,7 +228,7 @@ function measure(doc: PatchDocument, panel: HTMLElement): Measured {
       out.issues.push({
         code: 'canvas-error',
         ids: [id],
-        message: `The canvas ${label(doc, id)} has not drawn a frame: loading its code or drawing one takes longer than ${CANVAS_TIMEOUT_MS / 1000} s (an endless loop?).`,
+        message: `The canvas ${label(doc, id)} has not drawn its first frame within the time allowed for loading and drawing.`,
         severity: 'error',
       });
     const code = cell.querySelector<HTMLElement>('[data-code-part]');

@@ -5,7 +5,7 @@
 // takes the mouse while the plugin plays and can move controls (f.set): what it
 // writes during one press, or one burst of wheel turns, is one gesture, so one
 // ⌘Z takes it back, as with a knob. A broken or slow canvas shows its error in its
-// box and never stops the rest of the plugin.
+// box in the editor and leaves its space blank on the start screen.
 import { inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { COLOR_TOKENS, tokenVar, type CanvasElement } from '../work/ui.ts';
 import { NOTCH_PX, notchesOf } from '../behaviors/index.ts';
@@ -19,7 +19,13 @@ import {
   type CanvasPointerEvent,
   type CanvasPointerType,
 } from './canvas-api.ts';
-import { CANVAS_RUNNERS, CanvasRunner, SCALE, type CanvasFrame } from './canvas-runtime.ts';
+import {
+  CANVAS_RUNNERS,
+  CanvasRunner,
+  SCALE,
+  SHOW_CANVAS_ERRORS,
+  type CanvasFrame,
+} from './canvas-runtime.ts';
 import type { WidgetSpec } from './spec.ts';
 
 const props = defineProps<{
@@ -33,6 +39,7 @@ const emit = defineEmits<{
   (e: 'set', id: string, values: Record<string, number | boolean>, gesture: string): void;
 }>();
 const tap = inject(TAP, null);
+const showErrors = inject(SHOW_CANVAS_ERRORS, true);
 const box = ref<HTMLElement | null>(null);
 const canvas = ref<HTMLCanvasElement | null>(null);
 const error = ref<string | null>(null);
@@ -380,8 +387,8 @@ onBeforeUnmount(() => density?.removeEventListener('change', densityChanged));
     @pointerleave="leave"
     @dblclick="dbl"
   >
-    <canvas :key="generation" ref="canvas" class="surface" />
-    <div v-if="error" class="error" data-testid="canvas-error">{{ error }}</div>
+    <canvas v-show="showErrors || !error" :key="generation" ref="canvas" class="surface" />
+    <div v-if="showErrors && error" class="error" data-testid="canvas-error">{{ error }}</div>
   </div>
 </template>
 
