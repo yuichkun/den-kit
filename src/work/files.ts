@@ -150,6 +150,42 @@ export function typeOfPath(path: string): { type: string; as?: ReadAs } {
   return TYPES[ext] ?? { type: isTextPath(path) ? 'text/plain' : 'application/octet-stream' };
 }
 
+/** The sound formats den-kit plays, as a notice names them. */
+export const SOUND_FORMATS = Object.keys(TYPES)
+  .filter(ext => TYPES[ext]!.as === 'audio')
+  .map(ext => ext.toUpperCase())
+  .join(', ');
+/** Extensions of sound files den-kit does not play. */
+const OTHER_SOUNDS: ReadonlySet<string> = new Set([
+  'aif',
+  'aiff',
+  'aifc',
+  'caf',
+  'wma',
+  'aac',
+  'opus',
+  'oga',
+  'weba',
+  'au',
+  'snd',
+  'amr',
+  'ape',
+  'wv',
+  'alac',
+  'm4b',
+  'ra',
+]);
+/** Whether the saved path or the browser's media type identifies sound a Sampler cannot play. */
+export function isOtherSound(path: string, fileType: string): boolean {
+  const saved = typeOfPath(path);
+  if (saved.as === 'audio' || saved.type === 'audio/midi') return false;
+  const mime = fileType.split(';')[0]!.trim().toLowerCase();
+  return (
+    OTHER_SOUNDS.has(extensionOf(path).slice(1).toLowerCase()) ||
+    (mime.startsWith('audio/') && mime !== 'audio/midi')
+  );
+}
+
 /**
  * A file's name as a person edits it, and the extension that says what the file is: the
  * name's own when it says the file's type, otherwise the usual one for the type.

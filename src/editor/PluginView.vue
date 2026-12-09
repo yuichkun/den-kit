@@ -33,7 +33,7 @@ import type { PluginItem, PluginSpec, Rect } from '../screen/spec.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import InsertMenu from './plugin/InsertMenu.vue';
 import { starterPart, withTemplate } from '../workspace/template.ts';
-import { partPath, typeOfPath } from '../work/files.ts';
+import { isOtherSound, partPath, typeOfPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
 import { useKeys, useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
@@ -379,6 +379,7 @@ async function dropFiles(e: DragEvent) {
     const meta = await session.addAssetFile(file);
     if (!meta) continue;
     if (!meta.mime.startsWith('image/')) {
+      if (isOtherSound(meta.id, file.type)) continue; // addAssetFile showed the warning.
       session.toast(
         'info',
         isFontAsset(meta)

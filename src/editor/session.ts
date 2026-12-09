@@ -78,7 +78,7 @@ import {
 } from '../work/persistence.ts';
 import CompilerWorker from '../sound/compile/compiler.worker.ts?worker';
 import { AssetStore, assetName } from '../work/asset-store.ts';
-import { isContent, typeOfPath } from '../work/files.ts';
+import { SOUND_FORMATS, isContent, isOtherSound, typeOfPath } from '../work/files.ts';
 import { readWorkFile, writeWorkFile, type PlayableBuild } from '../work/work-file.ts';
 import { buildPlayable } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
@@ -1672,6 +1672,11 @@ export class KitSession {
       if (r.step) then?.committed?.(r.step);
     }
     await this.syncAssets();
+    if (isOtherSound(meta.id, file.type))
+      this.toast(
+        'warn',
+        `"${meta.name}" was added to the work's files. A Sampler can't play it (${SOUND_FORMATS} only).`,
+      );
     return assetsOf(this.doc.value.files)[meta.id] ?? meta;
   }
   /**
@@ -1718,10 +1723,7 @@ export class KitSession {
     for (const file of files) {
       const name = file.name ?? 'file';
       if (typeOfPath(assetName(name)).as !== 'audio') {
-        this.toast(
-          'warn',
-          `"${name}" is not a sound file den-kit reads (WAV, MP3, OGG, FLAC, M4A).`,
-        );
+        this.toast('warn', `"${name}" is not a sound file den-kit reads (${SOUND_FORMATS}).`);
         continue;
       }
       try {

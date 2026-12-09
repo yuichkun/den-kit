@@ -100,6 +100,10 @@ than what the Sampler holds now (at least about 1.4 seconds). A codebox reads as
 `import { audio, bytes } from '@den-kit/assets'`,
 naming each file by its path written out, such as `audio('assets/kick.wav')`.
 
+Drop an AIFF or another unsupported sound file on the plugin or its Assets panel to keep
+it in the work. A warning explains which formats a Sampler can play. Dropping the same
+file on the patch shows a warning and leaves the file out of the work.
+
 ## Beats
 
 Add a **Step Sequencer** module and press its steps: each row is one sound, and each step
