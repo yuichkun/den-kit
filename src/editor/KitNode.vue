@@ -7,6 +7,7 @@
 import { computed, ref } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
 import type { PortDef } from '../work/catalog.ts';
+import { portLabel } from '../work/port-label.ts';
 import { knobConfig } from '../screen/controls.ts';
 import type { PatchNode } from '../work/schema.ts';
 import { membersOf, usesOf } from '../work/parts.ts';
@@ -14,7 +15,7 @@ import { formatCpu } from '../work/cost.ts';
 import { copiesOf } from '../work/stacks.ts';
 import type { Issue } from '../work/issues.ts';
 import { useSession } from './context.ts';
-import { formatValue, shortLabel, typeGroup, visibleInputs } from './grid-style.ts';
+import { formatValue, typeGroup, visibleInputs } from './grid-style.ts';
 import { hasViz as vizFor, moduleBox, STEP } from '../work/layout.ts';
 import GridKnob from './GridKnob.vue';
 import ModuleViz from './ModuleViz.vue';
@@ -302,7 +303,7 @@ const voiceText = computed(() =>
             :class="{ on: !!node.values[p.id] }"
             @click.stop="commitValue(p, !node.values[p.id])"
           >
-            {{ shortLabel(p) }}
+            {{ portLabel(p, 'patch') }}
           </button>
           <span
             v-else-if="p.binding && !connected.has(p.id)"
@@ -321,7 +322,7 @@ const voiceText = computed(() =>
               )
             "
             class="plabel"
-            >{{ shortLabel(p) }}</span
+            >{{ portLabel(p, 'patch') }}</span
           >
         </div>
         <button
@@ -411,7 +412,7 @@ const voiceText = computed(() =>
             :default="Number(p.default ?? 0)"
             :scale="p.scale"
             :unit="p.unit"
-            :label="`${paramOf(p) ? '◆ ' : ''}${shortLabel(p)}`"
+            :label="`${paramOf(p) ? '◆ ' : ''}${portLabel(p, 'patch')}`"
             :data-param="paramOf(p)?.id"
             @change="(v, g) => commitValue(p, v, g)"
           />

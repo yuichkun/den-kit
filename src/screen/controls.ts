@@ -3,6 +3,7 @@
 // returns it to come from the input, put in free space on the plugin. The inspector's "→ Plugin" and the LLM's
 // addControl both make controls this way, as ordinary intents.
 import type { Catalog, PortDef } from '../work/catalog.ts';
+import { portLabel } from '../work/port-label.ts';
 import type { Intent, NewNode } from '../work/ops.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import { CONTROL_SIZE } from '../work/face.ts';
@@ -166,10 +167,14 @@ export function controlFor(
   const config = knobConfig(port),
     { min, max } = config;
   const current = node.values[req.port];
+  const moduleName =
+    node.label ??
+    (node.part ? doc.parts[node.part]?.name : undefined) ??
+    catalog.get(node.type).title;
   const widget: NewNode = {
     id,
     type,
-    label: req.label ?? `${node.label ?? node.id} ${port.label ?? port.id}`,
+    label: req.label ?? `${moduleName} ${portLabel(port, 'plugin')}`,
     panel,
     pos: { x: node.pos.x - 220, y: node.pos.y + 40 },
   };

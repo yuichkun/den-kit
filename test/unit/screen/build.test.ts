@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { generate } from '../../../src/sound/codegen.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
-import { starter } from '../../../src/work/starters.ts';
+import { partStarter, starter } from '../../../src/work/starters.ts';
 import { pluginSpec } from '../../../src/screen/build.ts';
 import { controlFor } from '../../../src/screen/controls.ts';
 
@@ -90,6 +90,41 @@ describe('plugin window from a patch', () => {
 });
 
 describe('a control made for an input', () => {
+  it.each([
+    ['cut1', 'hz', 'Cutoff Mod Base'],
+    ['sample1', 'gate', 'UPPER gate'],
+    ['env1', 'attack', 'ADSR Attack'],
+  ])('names the control for %s.%s "%s"', (node, port, label) => {
+    const { doc } = applyIntents(
+      starter('bass', catalog),
+      [
+        { op: 'addNode', node: { id: 'sample1', type: 'den.samplePlayer', label: 'UPPER' } },
+        { op: 'addNode', node: { id: 'env1', type: 'den.envelope' } },
+      ],
+      catalog,
+    );
+    const { intents } = controlFor(doc, catalog, { node, port });
+    expect(intents[0]).toMatchObject({ op: 'addNode', node: { label } });
+  });
+
+  it("keeps a part's name and its parameter label, including a single letter", () => {
+    const { doc } = applyIntents(
+      partStarter(catalog, 'Tone'),
+      [
+        { op: 'addNode', node: { id: 'env1', type: 'den.envelope', inside: 'part' } },
+        { op: 'addParam', part: 'part', node: 'env1', port: 'attack', id: 'attack', label: 'X' },
+      ],
+      catalog,
+    );
+    const request = { node: 'part1', port: 'attack' };
+    expect(controlFor(doc, catalog, request).intents[0]).toMatchObject({
+      node: { label: 'Tone X' },
+    });
+    expect(controlFor(doc, catalog, { ...request, label: 'Rise' }).intents[0]).toMatchObject({
+      node: { label: 'Rise' },
+    });
+  });
+
   it("resets to the input's default, not the bottom of its range; a knob placed by hand resets to its min", () => {
     const doc = starter('bass', catalog);
     const cutoff = catalog.input(doc.nodes.cut1!, 'hz')!;
