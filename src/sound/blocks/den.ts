@@ -64,6 +64,12 @@ const stereoOut = [out('left', 'L'), out('right', 'R')];
 const delayBytes = (seconds: number, sampleRate: number, heads = 2) =>
   heads * 4 * (Math.ceil(seconds * sampleRate) + 2);
 
+/** How the Musical LFO's rate knob reads and how far it turns in each mode: den takes rate as Hz in free mode and as BPM in tempo mode. */
+const MUSICAL_LFO_RATE: Record<'free' | 'tempo', Partial<PortDef>> = {
+  free: { unit: 'Hz', uiMax: 20 },
+  tempo: { unit: 'bpm', uiMin: 30, uiMax: 300 },
+};
+
 export const denBlocks: NodeDef[] = [
   {
     type: 'den.oscillator',
@@ -136,7 +142,7 @@ export const denBlocks: NodeDef[] = [
     title: 'Sampler',
     category: 'source',
     summary: 'Plays an audio asset of the work, once per gate or looped.',
-    doc: "sound is the path of an audio asset (assets/…); pointing at another one does not recompile. It plays the first 65,536 frames (about 1.4 s at 48 kHz): left and right are the sound's two channels (a mono sound is the same in both), out is their mean. gate starts it (in a voice: each note), trigger restarts it while the gate is on, rate is the speed (1 as recorded, 2 an octave up, negative backwards).",
+    doc: "sound is the path of an audio asset (assets/…); pointing at another one recompiles only when it is longer than the Sampler holds now. It plays the first 4,194,304 frames (about 87 s at 48 kHz): left and right are the sound's two channels (a mono sound is the same in both), out is their mean. gate starts it (in a voice: each note), and a sound that arrives while it is on plays from its start; trigger restarts it while the gate is on, rate is the speed (1 as recorded, 2 an octave up, negative backwards).",
     keywords: ['sample', 'sampler', 'player', 'one-shot', 'drum', 'audio file', 'wav', 'asset'],
     config: [
       {
@@ -334,10 +340,9 @@ export const denBlocks: NodeDef[] = [
         doc: 'Tempo mode: beats per cycle.',
       },
     ],
-    inputs: [
+    inputs: node => [
       ctl('rate', 2, 0, 1000, {
-        unit: 'Hz',
-        uiMax: 20,
+        ...MUSICAL_LFO_RATE[node.config.mode === 'tempo' ? 'tempo' : 'free'],
         doc: 'Free: Hz [0,20]. Tempo: BPM.',
         roles: ['rate'],
       }),
@@ -354,7 +359,8 @@ export const denBlocks: NodeDef[] = [
       mapConfig: c => ({
         mode: c.mode,
         waveform: c.waveform,
-        beatsPerCycle: Number(c.beatsPerCycle),
+        // den takes beatsPerCycle only in tempo mode; free mode ignores the setting.
+        beatsPerCycle: c.mode === 'tempo' ? Number(c.beatsPerCycle) : 1,
       }),
       call: {
         args: [{ object: ['rate', 'reset', 'seek', 'position', 'phaseOffset', 'hold'] }],

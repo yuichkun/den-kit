@@ -1,9 +1,10 @@
-// The workspace in the browser: the AI panel sits next to the canvas (never over it), work
-// goes by keyboard (request, stop, undo, back to the canvas), playing and editing go on
-// while the AI works, nothing ever asks you to choose, the patch keys (⌘A, nudge,
-// duplicate, redo, fit, zoom), the plugin view that scales to its window (Patch ⇄
-// Plugin, Play ⇄ Edit, full screen), the computer keys (octaves, ⌘. stops every note)
-// and the start screen that appears only when asked for. Fake Codex only.
+// The workspace in the browser: the AI panel sits next to the canvas on a wide window
+// (never over it), work goes by keyboard (request, stop, undo, back to the canvas),
+// playing and editing go on while the AI works, nothing ever asks you to choose, the
+// patch keys (⌘A, nudge, duplicate, redo, fit, zoom), the plugin view that scales to
+// its window (Patch ⇄ Plugin, Play ⇄ Edit, full screen), the computer keys (octaves,
+// ⌘. stops every note) and the start screen that appears only when asked for. Fake
+// Codex only.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -58,7 +59,7 @@ after(async () => {
 });
 
 describe('the AI panel', () => {
-  it('sits next to the canvas and never over it, at any width; ⌘J hides it and the canvas takes the room', async () => {
+  it('sits next to the canvas and never over it on a wide window; ⌘J hides it and the canvas takes the room', async () => {
     for (const viewport of [
       { width: 1440, height: 900 },
       { width: 1100, height: 760 },
@@ -399,6 +400,36 @@ describe('widgets under the fingers', () => {
 });
 
 describe('the start screen', () => {
+  it('on a low window, scrolls to the row the keys move to: the work, the look, the sound', async () => {
+    const { page, errors } = await openKit(h, {
+      startScreen: true,
+      start: false,
+      viewport: { width: 1280, height: 720 },
+    });
+    await page.waitForSelector('[data-testid=start-screen]');
+    const inView = (sel: string) =>
+      page.evaluate(s => {
+        const r = document.querySelector(s)!.getBoundingClientRect();
+        // Within a pixel: scrolling into view can leave a fraction of one past the edge.
+        return (
+          r.top >= -1 && r.bottom <= innerHeight + 1 && r.left >= -1 && r.right <= innerWidth + 1
+        );
+      }, sel);
+    await page.keyboard.press('Tab'); // the works
+    await page.keyboard.press('ArrowDown');
+    assert.ok(await inView('.work.current'), 'the work chosen shows');
+    await page.keyboard.press('Tab'); // the looks
+    for (let i = 0; i < 2; i++) {
+      await page.keyboard.press('ArrowRight');
+      assert.ok(await inView('[data-testid=start-looks] .chip.on'), `look ${i + 2} shows`);
+    }
+    await page.keyboard.press('Tab'); // sound only
+    assert.ok(await inView('.row.sounds .chip.on'), 'the sound chosen shows');
+    await page.keyboard.press('Shift+Tab'); // back to the looks
+    assert.ok(await inView('[data-testid=start-looks] .chip.on'), 'the look shows again');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
   it('opens on the first launch only; arrows and Enter start a work (and the sound); ⌥⌘N brings it back; Esc keeps the patch', async () => {
     const { page, errors } = await openKit(h, { startScreen: true, start: false });
     await page.waitForSelector('[data-testid=start-screen]');

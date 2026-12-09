@@ -1,7 +1,8 @@
 // My parts and the LLM: kit_list_blocks lists the person's saved parts with
 // their inputs, parameters and outputs; placeMyPart brings one in (named, and
-// wired in the same call), landing with the ids it tried; an unknown one is
-// refused with the list; kit_get_patch says where a part came from.
+// wired in the same call), landing with the ids it tried; placed again, it is
+// one more use of the same part, as when the person places it; an unknown one
+// is refused with the list; kit_get_patch says where a part came from.
 import { describe, expect, it } from 'vite-plus/test';
 import { LlmWorkspace, type WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { KIT_TOOLS, developerInstructions } from '../../../src/ai/llm-spec.ts';
@@ -13,7 +14,7 @@ import { validate } from '../../../src/work/validate.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
 
-/** My parts holding "Tone" (the bass's oscillator and filter, with a description). */
+/** My parts holding "Tone" under the id "tone" (the bass's oscillator and filter, with a description). */
 function shelf(): Library {
   const doc = applyIntents(
     starter('bass', catalog),
@@ -23,7 +24,7 @@ function shelf(): Library {
     ],
     catalog,
   ).doc;
-  return saveToLibrary(emptyLibrary(), doc, 'tone').library;
+  return { parts: { tone: { ...saveToLibrary(emptyLibrary(), doc, 'tone').entry, id: 'tone' } } };
 }
 function workspace(library: Library) {
   const state = { live: starter('pad', catalog), landed: [] as Intent[][] };
@@ -106,6 +107,40 @@ describe('My parts and the LLM', () => {
     expect(landed.node).toBe('lead1');
     const patch = await ws.call('kit_get_patch', {});
     expect(patch.text).toMatch(/\(from My parts: tone v1\)/);
+  });
+  it('placed again, a My part is one more use of the part already here (in the same call too); changed here, it comes in anew', async () => {
+    const { ws, state } = workspace(shelf());
+    const first = await ws.call('kit_apply_ops', { ops: [{ op: 'placeMyPart', id: 'tone' }] });
+    expect(first.success).toBe(true);
+    // Its own id names the My part only: the part takes it, as when the person places it.
+    expect(Object.keys(state.live.parts)).toEqual(['tone']);
+    const again = await ws.call('kit_apply_ops', {
+      ops: [
+        { op: 'placeMyPart', id: 'tone', node: 'lead1' },
+        { op: 'placeMyPart', id: 'tone', node: 'lead2' },
+      ],
+    });
+    expect(again.success).toBe(true);
+    expect(Object.keys(state.live.parts)).toEqual(['tone']);
+    const uses = Object.values(state.live.nodes).filter(n => n.type === 'kit.part');
+    expect(uses.map(n => n.part)).toEqual(['tone', 'tone', 'tone']);
+    expect(state.live.nodes.lead1!.part).toBe('tone');
+    expect(state.live.nodes.lead2!.part).toBe('tone');
+    expect(validate(state.live, catalog).issues.filter(i => i.severity === 'error')).toEqual([]);
+    // Changed here since, it is no longer that version: placing brings the saved one in beside it.
+    const inner = Object.values(state.live.nodes).find(
+      n => n.inside === 'tone' && n.type === 'den.oscillator',
+    )!;
+    const changed = await ws.call('kit_apply_ops', {
+      ops: [
+        { op: 'setConfig', node: inner.id, key: 'waveform', value: 'sine' },
+        { op: 'placeMyPart', id: 'tone', node: 'lead3' },
+      ],
+    });
+    expect(changed.success).toBe(true);
+    expect(Object.keys(state.live.parts).sort()).toEqual(['tone', 'tone2']);
+    expect(state.live.nodes.lead3!.part).toBe('tone2');
+    expect(state.live.parts.tone2!.from).toMatchObject({ id: 'tone', version: 1 });
   });
   it('an unknown My part is refused with the ones there are; nothing lands', async () => {
     const { ws, state } = workspace(shelf());

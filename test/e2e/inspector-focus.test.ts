@@ -1,0 +1,197 @@
+// Choosing an inspector value hands the keys back to the view; typing in text
+// and number fields keeps them in the field.
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Page } from 'playwright';
+import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+
+const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
+  page.evaluate(`(${fn.toString()})(window.__kit)`);
+const waveform = '[data-testid=inspector] select[data-config=waveform]';
+const focused = (page: Page, selector: string) =>
+  page.locator(selector).evaluate(el => document.activeElement === el);
+
+let h: Harness;
+before(async () => {
+  h = await startHarness({ bridge: false });
+});
+after(async () => {
+  await h?.close();
+});
+
+async function patch() {
+  const result = await openKit(h);
+  assert.equal((await waitCompiled(result.page)).status, 'ok');
+  await result.page.locator('.vue-flow__node[data-id=osc1] header').click();
+  return result;
+}
+
+async function choose(page: Page, selector: string, value: string) {
+  // selectOption fires input/change but does not focus: model the focus a mouse
+  // selection leaves on a native select before committing the choice.
+  await page.locator(selector).focus();
+  await page.selectOption(selector, value);
+}
+
+async function plugin(page: Page) {
+  await page.keyboard.press('ControlOrMeta+KeyE');
+  await page.waitForSelector('[data-testid=plugin-edit].active');
+  await kit(page, k =>
+    k.commit([
+      {
+        op: 'addElement',
+        element: { kind: 'shape', shape: 'rect', rect: { x: 100, y: 100, w: 100, h: 80 } },
+      },
+    ]),
+  );
+  await page.click('[data-shield=shape1]');
+}
+
+describe('keys after choosing an inspector value', () => {
+  it('plays S without changing the chosen waveform', async () => {
+    const { page, errors } = await patch();
+    await choose(page, waveform, 'sine');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    const inView = await focused(page, '[data-testid=patch-view]');
+    await page.keyboard.down('s');
+    const state = await kit(page, k => ({
+      waveform: k.doc.value.nodes.osc1.config.waveform,
+      notes: k.heldNotes.value.length,
+    }));
+    await page.keyboard.up('s');
+    assert.deepEqual({ inView, ...state }, { inView: true, waveform: 'sine', notes: 1 });
+    assert.deepEqual(await kit(page, k => k.heldNotes.value), []);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('moves the patch selection with ArrowRight after choosing a waveform', async () => {
+    const { page, errors } = await patch();
+    const before = await kit(page, k => k.doc.value.nodes.osc1.pos);
+    await choose(page, waveform, 'sine');
+    await page.keyboard.press('ArrowRight');
+    const after = await kit(page, k => k.doc.value.nodes.osc1.pos);
+    assert.ok(after.x > before.x, 'the selected oscillator moved right');
+    assert.equal(after.y, before.y);
+    assert.equal(await page.inputValue(waveform), 'sine');
+    assert.ok(await focused(page, '[data-testid=patch-view]'));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('moves the plugin selection with ArrowRight after choosing the toolbar theme', async () => {
+    const { page, errors } = await patch();
+    await plugin(page);
+    await choose(page, '[data-testid=plugin-theme]', 'paper');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.rect.x), 101);
+    assert.equal(await kit(page, k => k.doc.value.panel.theme), 'paper');
+    assert.ok(await focused(page, '[data-testid=plugin-view]'));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('keeps text and number entry in the inspector fields', async () => {
+    const { page, errors } = await patch();
+    const label = '[data-testid=inspector] .row:has(label:text-is("Label")) input';
+    const before = await kit(page, k => k.doc.value.nodes.osc1.pos);
+    await page.fill(label, 'Bas');
+    await page.keyboard.press('s');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Delete');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.inputValue(label), 'Bas');
+    assert.equal(await kit(page, k => k.doc.value.nodes.osc1.label), 'Bas');
+    assert.ok(await focused(page, label));
+    assert.deepEqual(await kit(page, k => k.heldNotes.value), []);
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.osc1.pos), before);
+    await page.keyboard.press('Escape');
+    await plugin(page);
+    const x = '[data-testid=plugin-inspector] input[aria-label=X]';
+    await page.fill(x, '123');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await page.inputValue(x), '124');
+    assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.rect.x), 124);
+    assert.ok(await focused(page, x));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('returns the patch keys after a checkbox change, and leaves numeric configuration focused', async () => {
+    const { page, errors } = await patch();
+    await page.locator('.vue-flow__node[data-id=voice1] header').click();
+    const legato = '[data-testid=inspector] input[data-config=legato]';
+    const checked = await page.isChecked(legato);
+    await page.setChecked(legato, !checked);
+    assert.equal(await kit(page, k => k.doc.value.nodes.voice1.config.legato), !checked);
+    assert.ok(await focused(page, '[data-testid=patch-view]'));
+    const capacity = '[data-testid=inspector] input[data-config=heldCapacity]';
+    await page.fill(capacity, '24');
+    await page.keyboard.press('Enter');
+    assert.equal(await kit(page, k => k.doc.value.nodes.voice1.config.heldCapacity), 24);
+    assert.ok(await focused(page, capacity));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('returns the plugin keys after select, checkbox and completed range changes', async () => {
+    const { page, errors } = await patch();
+    await plugin(page);
+    const inspector = page.getByTestId('plugin-inspector');
+    await choose(
+      page,
+      '[data-testid=plugin-inspector] .row:has(label:text-is("Shape")) select',
+      'ellipse',
+    );
+    assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.shape), 'ellipse');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.rect.x), 101);
+    await inspector.getByLabel('hidden', { exact: true }).check();
+    assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.hidden), true);
+    assert.ok(await focused(page, '[data-testid=plugin-view]'));
+    await page.keyboard.press('ControlOrMeta+KeyZ');
+    assert.ok(!(await kit(page, k => k.doc.value.ui.elements.shape1.hidden)));
+    const opacity = inspector.getByLabel('Opacity', { exact: true });
+    const box = (await opacity.boundingBox())!;
+    await page.mouse.move(box.x + box.width - 8, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+    assert.ok(
+      await opacity.evaluate(el => document.activeElement === el),
+      'input keeps the drag focused',
+    );
+    await page.mouse.up();
+    const value = await kit(page, k => k.doc.value.ui.elements.shape1.style.opacity);
+    assert.ok(value > 0 && value < 1, 'the range saved its value');
+    assert.ok(await focused(page, '[data-testid=plugin-view]'));
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.rect.x), 102);
+    assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.style.opacity), value);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('duplicates and deletes the patch selection after choosing a waveform', async () => {
+    const { page, errors } = await patch();
+    await choose(page, waveform, 'sine');
+    const count = await kit(page, k => Object.keys(k.doc.value.nodes).length);
+    await page.keyboard.press('ControlOrMeta+KeyD');
+    assert.equal(await kit(page, k => Object.keys(k.doc.value.nodes).length), count + 1);
+    await page.keyboard.press('Delete');
+    assert.equal(await kit(page, k => Object.keys(k.doc.value.nodes).length), count);
+    assert.equal(await kit(page, k => k.doc.value.nodes.osc1.config.waveform), 'sine');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('leaves a toolbar select focused in Plugin Play mode', async () => {
+    const { page, errors } = await patch();
+    await page.keyboard.press('ControlOrMeta+Alt+KeyE');
+    await choose(page, '[data-testid=plugin-theme]', 'paper');
+    assert.ok(await focused(page, '[data-testid=plugin-theme]'));
+    assert.equal(await kit(page, k => k.doc.value.panel.theme), 'paper');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+});

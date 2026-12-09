@@ -103,7 +103,9 @@ The bundle is written to `release/mac-arm64/den-kit.app` on Apple silicon or
 Codex CLI, so running the bundle does not require Node.js or a development server.
 
 `vp run desktop:run` opens it with your own den-kit data, in
-`~/Library/Application Support/den-kit/`, and waits until you quit the app. To try a
+`~/Library/Application Support/den-kit/`, and waits until you quit the app. It opens
+the bundle that is already built, so it can open an old one after you change code;
+`vp run desktop:try` builds the bundle first and then opens it. To try a
 build as a fresh installation instead, give the app a data folder and a free port of
 its own, as `vp run desktop:check` does:
 
@@ -207,7 +209,7 @@ Run suites separately with `vp run test:unit`, `vp run test:integration`, and
 `vp run test:e2e`. Unit tests (`test/unit`, a folder per module) cover a module's own
 logic, integration tests run modules together in Node (compiling blocks, the AI bridge,
 the pod, the desktop app's server), and e2e tests drive the editor in Chromium. Run one
-file with `vp test run <file>`, or `node --test <file>` for an e2e file. `vp run test:stories` runs the controls' stories
+file with `vp test run <file>`, or `node --test <file>` for an e2e file. `vp run test:stories` runs the stories
 ([Storybook](#storybook)). `vp run test:desktop` checks the works' sandbox in Electron
 (what a code part can reach, its frame, WebRTC, DNS prefetching and devices); CI
 runs it on macOS. Browser tests need Chromium; `CHROMIUM_PATH` can select an

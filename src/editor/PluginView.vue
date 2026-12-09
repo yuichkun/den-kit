@@ -35,9 +35,9 @@ import InsertMenu from './plugin/InsertMenu.vue';
 import { starterPart, withTemplate } from '../workspace/template.ts';
 import { isOtherSound, partPath, typeOfPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
-import { claimEnter, codeEditorOpen, startScreenOpen } from './keys.ts';
+import { claimEnter, codeEditorOpen, composing, startScreenOpen } from './keys.ts';
 import { controlWriter } from './play.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
@@ -51,6 +51,7 @@ const emit = defineEmits<{
 }>();
 defineExpose({ action });
 const session = useSession();
+const keyName = useKeys();
 /** What the AIs of a request with members just changed (outlined in their colour). */
 const touches = useTouches(session);
 const touchBoxes = computed(() =>
@@ -126,12 +127,19 @@ const onChange = controlWriter(session);
 
 // ---- checking (the same look-over the AI gets: overlaps, edges, fit, contrast, labels, wiring) ----
 const checks = ref<{ running: boolean; issues: PluginIssue[]; stale: boolean } | null>(null);
+/** The latest check: a look that ends after a newer one started is not shown. */
+let checkRun = 0;
 async function runCheck() {
+  const run = ++checkRun;
+  // An edit that lands while it looks (the person's, or an AI request's) leaves the list stale.
+  const looked = session.doc.value;
   checks.value = { running: true, issues: checks.value?.issues ?? [], stale: false };
   try {
-    const seen = await session.look();
-    if (checks.value) checks.value = { running: false, issues: seen.issues, stale: false };
+    const seen = await session.look({ doc: looked });
+    if (checks.value && run === checkRun)
+      checks.value = { running: false, issues: seen.issues, stale: session.doc.value !== looked };
   } catch (error) {
+    if (run !== checkRun) return;
     session.toast(
       'warn',
       `Could not check the plugin: ${error instanceof Error ? error.message : String(error)}`,
@@ -299,6 +307,7 @@ function endText(save: boolean) {
   void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus());
 }
 function textKey(e: KeyboardEvent) {
+  if (composing(e)) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
@@ -313,14 +322,9 @@ function textKey(e: KeyboardEvent) {
 function openMenu(at: { x: number; y: number }, clientX?: number, clientY?: number) {
   const stage = stageEl.value?.getBoundingClientRect();
   if (!stage) return;
-  const left = Math.min(
-    stage.width - 370,
-    Math.max(8, (clientX ?? stage.left + stage.width / 2 - 180) - stage.left),
-  );
-  const top = Math.min(
-    stage.height - 300,
-    Math.max(8, (clientY ?? stage.top + stage.height / 3) - stage.top),
-  );
+  // The menu moves itself to fit the stage.
+  const left = (clientX ?? stage.left + stage.width / 2 - 180) - stage.left;
+  const top = (clientY ?? stage.top + stage.height / 3) - stage.top;
   menu.value = { left, top, at };
 }
 function insert(key: string, asset?: string) {
@@ -549,7 +553,8 @@ function onKey(e: KeyboardEvent) {
     setRects(
       e.altKey ? grow(rects, x * s, y * s) : nudge(rects, x * s, y * s, frame.value),
       e.altKey ? 'Resize' : 'Nudge',
-      repeatGesture(e.altKey ? 'grow' : 'nudge'),
+      // Arrows on the same things are one step; on other things they start another.
+      repeatGesture(`${e.altKey ? 'grow' : 'nudge'} ${Object.keys(rects).sort().join(' ')}`),
     );
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && !mod) {
     e.preventDefault();
@@ -557,6 +562,10 @@ function onKey(e: KeyboardEvent) {
   } else if (e.key === 'Escape') {
     if (checks.value) checks.value = null;
     else session.select([]);
+  } else if (e.altKey && e.ctrlKey && !e.metaKey && (e.code === 'KeyH' || e.code === 'KeyV')) {
+    // Before the mod keys: where Ctrl is the mod key, ⌃⌥V would paste.
+    e.preventDefault();
+    action(e.code === 'KeyH' ? 'distribute-h' : 'distribute-v');
   } else if (mod && e.code === 'KeyC') copySelection(session);
   else if (mod && e.code === 'KeyV') {
     e.preventDefault();
@@ -576,9 +585,6 @@ function onKey(e: KeyboardEvent) {
   } else if (mod && bracket) {
     e.preventDefault();
     action(bracket === ']' ? (e.altKey ? 'front' : 'forward') : e.altKey ? 'back' : 'backward');
-  } else if (e.altKey && e.ctrlKey && !e.metaKey && (e.code === 'KeyH' || e.code === 'KeyV')) {
-    e.preventDefault();
-    action(e.code === 'KeyH' ? 'distribute-h' : 'distribute-v');
   } else if (e.altKey && !mod && ALIGN_KEYS[e.code]) {
     e.preventDefault();
     action(`align-${ALIGN_KEYS[e.code]}`);
@@ -626,21 +632,12 @@ async function layUnder() {
   const marks = session.marksHere('plugin');
   if (!marks.length) return;
   const png = await underlayPicture({ width: W.value, height: H.value }, marks);
-  const meta = await session.addAssetFile(new File([png], 'sketch.png', { type: 'image/png' }));
-  if (
-    !meta ||
-    !commit(
-      [{ op: 'setUnderlay', underlay: { asset: meta.id, opacity: 0.6, visible: true } }],
-      'Sketch under the plugin',
-    )
-  )
-    return;
-  session.clearSketch('plugin', true);
+  if (!(await session.laySketchUnder(png))) return;
   session.inking.value = null;
   emit('update:edit', true);
   session.toast(
     'info',
-    'The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ⌘Z takes it back).',
+    `The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ${keyName('mod+Z')} takes it back, marks and all).`,
   );
 }
 /** What the person sees of the plugin: its scale on screen. */
@@ -683,7 +680,7 @@ const selectionBox = computed(() => {
         <button
           :class="{ active: !edit }"
           data-testid="plugin-play"
-          title="Play (⌘E switches)"
+          :title="`Play (${keyName('mod+E')} switches)`"
           @click="emit('update:edit', false)"
         >
           Play
@@ -691,7 +688,7 @@ const selectionBox = computed(() => {
         <button
           :class="{ active: edit }"
           data-testid="plugin-edit"
-          title="Edit the plugin (⌘E switches)"
+          :title="`Edit the plugin (${keyName('mod+E')} switches)`"
           @click="emit('update:edit', true)"
         >
           Edit
@@ -716,23 +713,23 @@ const selectionBox = computed(() => {
         v-if="edit"
         class="small"
         data-testid="plugin-add"
-        title="Add text, shapes, pictures, lamps, canvases or controls (Shift+Space)"
+        :title="`Add text, shapes, pictures, lamps, canvases or controls (${keyName('shift+Space')})`"
         @click="openMenu({ x: W / 2, y: H / 2 })"
       >
-        + Add <kbd>⇧Space</kbd>
+        + Add <kbd>{{ keyName('shift+Space') }}</kbd>
       </button>
       <button
         v-if="edit"
         class="small"
         data-testid="plugin-check"
-        title="Look the plugin over: overlaps, things cut by the edge, text that does not fit or is hard to read, unlabelled or unwired controls (⌥⌘K)"
+        :title="`Look the plugin over: overlaps, things cut by the edge, text that does not fit or is hard to read, unlabelled or unwired controls (${keyName('mod+alt+K')})`"
         @click="runCheck"
       >
-        ✓ Check <kbd>⌥⌘K</kbd>
+        ✓ Check <kbd>{{ keyName('mod+alt+K') }}</kbd>
       </button>
       <span class="muted hint">{{
         edit
-          ? 'drag · handles resize · ⌥A/D/W/S align · ⌘G group · ⌘]/[ stack · Tab next · Enter text'
+          ? `drag · handles resize · ${keyName('alt+A')}/D/W/S align · ${keyName('mod+G')} group · ${keyName('mod+]')}/[ stack · Tab next · Enter text`
           : `${W} × ${H} · scales to the window`
       }}</span>
       <span style="flex: 1" />
@@ -750,10 +747,10 @@ const selectionBox = computed(() => {
       <button
         class="small"
         data-testid="plugin-fullscreen"
-        title="Full screen (⇧⌘F); Esc leaves"
+        :title="`Full screen (${keyName('mod+shift+F')}); Esc leaves`"
         @click="emit('fullscreen')"
       >
-        ⛶ Full screen <kbd>⇧⌘F</kbd>
+        ⛶ Full screen <kbd>{{ keyName('mod+shift+F') }}</kbd>
       </button>
     </div>
     <div
@@ -811,8 +808,9 @@ const selectionBox = computed(() => {
         <template #empty>
           <div class="empty" data-testid="plugin-empty">
             <p>
-              Nothing on the plugin yet. Press <kbd>⌘E</kbd> to edit, then <kbd>⇧Space</kbd> to add
-              text, shapes, pictures or controls — or in the patch, press “→ Plugin” next to a knob.
+              Nothing on the plugin yet. Press <kbd>{{ keyName('mod+E') }}</kbd> to edit, then
+              <kbd>{{ keyName('shift+Space') }}</kbd> to add text, shapes, pictures or controls — or
+              in the patch, press “→ Plugin” next to a knob.
             </p>
           </div>
         </template>
@@ -860,7 +858,7 @@ const selectionBox = computed(() => {
       <InkToolbar v-if="inking" view="plugin" @underlay="layUnder" />
       <InsertMenu
         v-if="menu"
-        :style="{ left: `${menu.left}px`, top: `${menu.top}px` }"
+        :at="{ x: menu.left, y: menu.top }"
         @pick="insert"
         @close="menu = null"
       />

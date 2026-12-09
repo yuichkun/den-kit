@@ -1,12 +1,21 @@
 // Audio assets and the safety stage in a real browser, measured from the output
 // (nothing has to be heard): a sampler plays an audio asset of the work, sound
 // files dropped on the patch become Samplers that play them, a codebox plays an
-// asset through @den-kit/assets, pointing a sampler at another sound does not
-// recompile, and broken audio (NaN) is muted before the speakers.
+// asset through @den-kit/assets, pointing a sampler at another sound that fits
+// does not recompile, a longer sound plays to its end after one recompile, a
+// sound that arrives while a sampler's gate is on plays from its start (when the
+// work opens again, too), and broken audio (NaN) is muted before the speakers.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  openKit,
+  outputPeak,
+  reloadKit,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 
 type K = { __kit: any };
 let h: Harness;
@@ -38,10 +47,9 @@ async function settle(page: Page) {
   );
   await page.waitForTimeout(300);
 }
-/** A mono 16-bit WAV of a sine (or silence), in base64 (to hand to the page). */
-function wav(amplitude: number): string {
-  const rate = 48000,
-    frames = 24000;
+/** A mono 16-bit WAV of a sine (or silence), in base64 (to hand to the page): `frames` long, silent before `from`. */
+function wav(amplitude: number, frames = 24000, from = 0): string {
+  const rate = 48000;
   const view = new DataView(new ArrayBuffer(44 + frames * 2));
   const text = (at: number, s: string) =>
     [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
@@ -58,7 +66,7 @@ function wav(amplitude: number): string {
   view.setUint16(34, 16, true);
   text(36, 'data');
   view.setUint32(40, frames * 2, true);
-  for (let i = 0; i < frames; i++)
+  for (let i = from; i < frames; i++)
     view.setInt16(
       44 + i * 2,
       Math.round(32767 * amplitude * Math.sin((2 * Math.PI * 220 * i) / rate)),
@@ -67,7 +75,13 @@ function wav(amplitude: number): string {
   return Buffer.from(view.buffer).toString('base64');
 }
 /** Adds a mono 16-bit WAV of a sine (or silence) as an asset; returns its path. */
-async function addWav(page: Page, name: string, amplitude: number): Promise<string> {
+async function addWav(
+  page: Page,
+  name: string,
+  amplitude: number,
+  frames?: number,
+  from?: number,
+): Promise<string> {
   return page.evaluate(
     async ({ wav, name }) => {
       const k = (window as unknown as K).__kit;
@@ -75,7 +89,7 @@ async function addWav(page: Page, name: string, amplitude: number): Promise<stri
       const meta = await k.addAssetFile(new File([bytes], name, { type: 'audio/wav' }));
       return meta.id as string;
     },
-    { wav: wav(amplitude), name },
+    { wav: wav(amplitude, frames, from), name },
   );
 }
 /** Drops files on the patch at a point of the page, as a drag from the desktop ends. */
@@ -108,6 +122,23 @@ async function dropOnPatch(
     { files: files.map(f => ({ name: f.name, wav: wav(f.amplitude) })), at },
   );
 }
+
+/** A codebox that loops assets/tone.wav. */
+const TONE_BOX = `import { defineSubgraph, f64, state, type Node } from '@unworklet/core';
+import { audio } from '@den-kit/assets';
+
+export default defineSubgraph((config: { sampleRate: number }) => {
+  const tone = audio('assets/tone.wav');
+  const position = state.f64(0).named('position');
+  return {
+    tick(i: { in: Node<'f32'> }) {
+      const p = position.read();
+      position.write(p.add(1).mod(f64(tone.length()).max(1)));
+      return { out: tone.read(0, p) };
+    },
+  };
+});
+`;
 
 describe('audio assets in the sound', () => {
   it('a sampler plays its sound; pointing it at another sound sends new samples without recompiling', async () => {
@@ -146,7 +177,7 @@ describe('audio assets in the sound', () => {
     await page.waitForTimeout(200);
     const playing = await outputPeak(page, 300);
     assert.ok(playing > 0.1, `the sampler plays its sound (peak ${playing})`);
-    // Another sound: no new program, new samples (a held gate does not restart it, so it falls silent).
+    // Another sound: no new program, new samples, and the held gate plays them from their start.
     const before = await kit(page, k => ({
       hash: k.engine.currentHash,
       created: k.engine.stats.created,
@@ -160,20 +191,223 @@ describe('audio assets in the sound', () => {
       before,
     );
     assert.ok((await outputPeak(page, 300)) < 0.001, `now ${quiet} plays`);
-    // Back to the tone, and the gate pressed again: it plays again, still without recompiling.
+    // Back to the tone with the gate still on: it plays again, still without recompiling.
     await kit(page, k =>
-      k.commit([
-        { op: 'setConfig', node: 'sampler1', key: 'sound', value: 'assets/tone.wav' },
-        { op: 'setValue', node: 'sampler1', port: 'gate', value: false },
-      ]),
+      k.commit([{ op: 'setConfig', node: 'sampler1', key: 'sound', value: 'assets/tone.wav' }]),
     );
     await settle(page);
+    assert.ok((await outputPeak(page, 300)) > 0.1, 'the tone again');
+    assert.equal(await kit(page, k => k.engine.stats.created), before.created);
+    await page.close();
+  });
+
+  it('a sound longer than 1.4 s plays to its end after one recompile; a shorter one after it needs none', async () => {
+    const page = await ready();
+    await addWav(page, 'short.wav', 0.5);
+    // Three seconds: silent for two, then a tone, so that only frames past 1.4 s are heard.
+    await addWav(page, 'long.wav', 0.5, 144000, 96000);
+    assert.equal(
+      await kit(
+        page,
+        k =>
+          k.commit([
+            {
+              op: 'addNode',
+              node: {
+                id: 'sampler1',
+                type: 'den.samplePlayer',
+                config: { sound: 'assets/short.wav', loop: false },
+              },
+            },
+            {
+              op: 'connect',
+              from: { node: 'sampler1', port: 'out' },
+              to: { node: 'out1', port: 'left' },
+              replace: true,
+            },
+          ]).ok,
+      ),
+      true,
+    );
+    await settle(page);
+    const holds = () => kit(page, k => k.generated.value.assets[0].capacity);
+    assert.equal(await holds(), 65536);
+    const created = await kit(page, k => k.engine.stats.created);
+    await kit(page, k =>
+      k.commit([{ op: 'setConfig', node: 'sampler1', key: 'sound', value: 'assets/long.wav' }]),
+    );
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.generated.value.assets[0].capacity >= 144000,
+      null,
+      { timeout: 30000 },
+    );
+    await settle(page);
+    assert.equal(await holds(), 147456);
+    assert.ok(
+      (await kit(page, k => k.engine.stats.created)) > created,
+      'the longer sound recompiles',
+    );
     await kit(page, k =>
       k.commit([{ op: 'setValue', node: 'sampler1', port: 'gate', value: true }]),
     );
-    await page.waitForTimeout(200);
-    assert.ok((await outputPeak(page, 300)) > 0.1, 'the tone again');
-    assert.equal(await kit(page, k => k.engine.stats.created), before.created);
+    assert.ok((await outputPeak(page, 1500)) < 0.001, 'silent for its first two seconds');
+    await page.waitForTimeout(600);
+    const tail = await outputPeak(page, 400);
+    assert.ok(tail > 0.1, `the tone past 1.4 s plays (peak ${tail})`);
+    // Back to the short sound: it fits, so no recompile and the resident stays as it is.
+    const after = await kit(page, k => k.engine.stats.created);
+    await kit(page, k =>
+      k.commit([{ op: 'setConfig', node: 'sampler1', key: 'sound', value: 'assets/short.wav' }]),
+    );
+    await settle(page);
+    assert.equal(await kit(page, k => k.engine.stats.created), after);
+    assert.equal(await holds(), 147456);
+    await page.close();
+  });
+
+  it("other contents in a sound's place, longer than its Sampler holds, recompile once", async () => {
+    const page = await ready();
+    await addWav(page, 'short.wav', 0.5);
+    const long = await page.evaluate(
+      async wav => {
+        const k = (window as unknown as K).__kit;
+        const bytes = Uint8Array.from(atob(wav), c => c.charCodeAt(0));
+        const meta = await k.addAssetFile(new File([bytes], 'long.wav', { type: 'audio/wav' }));
+        return { hash: meta.hash as string, bytes: meta.bytes as number };
+      },
+      wav(0.5, 144000),
+    );
+    // Another Sampler plays the long sound, so its length is already known when it takes the short one's place.
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'sampler1', type: 'den.samplePlayer', config: { sound: 'assets/short.wav' } },
+        },
+        {
+          op: 'addNode',
+          node: { id: 'sampler2', type: 'den.samplePlayer', config: { sound: 'assets/long.wav' } },
+        },
+        {
+          op: 'connect',
+          from: { node: 'sampler1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+        {
+          op: 'connect',
+          from: { node: 'sampler2', port: 'out' },
+          to: { node: 'out1', port: 'right' },
+          replace: true,
+        },
+      ]),
+    );
+    const holds = (node: string) =>
+      page.evaluate(
+        node =>
+          (window as unknown as K).__kit.generated.value.assets.find(
+            (a: { node?: string }) => a.node === node,
+          ).capacity as number,
+        node,
+      );
+    await page.waitForFunction(
+      () =>
+        (window as unknown as K).__kit.generated.value.assets.some(
+          (a: { capacity: number }) => a.capacity >= 144000,
+        ),
+      null,
+      { timeout: 30000 },
+    );
+    await settle(page);
+    assert.equal(await holds('sampler1'), 65536);
+    assert.equal(await holds('sampler2'), 147456);
+    const created = await kit(page, k => k.engine.stats.created);
+    const replaced = await page.evaluate(
+      contents =>
+        (window as unknown as K).__kit.commit([
+          { op: 'replaceAsset', id: 'assets/short.wav', contents },
+        ]).ok,
+      long,
+    );
+    assert.equal(replaced, true);
+    await page.waitForFunction(
+      () =>
+        (window as unknown as K).__kit.generated.value.assets.every(
+          (a: { capacity: number }) => a.capacity >= 144000,
+        ),
+      null,
+      { timeout: 30000 },
+    );
+    await settle(page);
+    assert.equal(await holds('sampler1'), 147456);
+    assert.ok((await kit(page, k => k.engine.stats.created)) > created, 'it recompiles');
+    await page.close();
+  });
+
+  it('a sampler whose gate is on, and a codebox, play their sounds when the work opens again', async () => {
+    const page = await ready();
+    await addWav(page, 'tone.wav', 0.5);
+    const placed = await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'sampler1',
+            type: 'den.samplePlayer',
+            config: { sound: 'assets/tone.wav', loop: true },
+            values: { gate: true },
+          },
+        },
+        {
+          op: 'connect',
+          from: { node: 'sampler1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]),
+    );
+    assert.equal(placed.ok, true, JSON.stringify(placed.error));
+    await settle(page);
+    assert.ok((await outputPeak(page, 300)) > 0.1, 'the sampler plays before the work is closed');
+    const reopen = async () => {
+      await kit(page, k => k.saveNow());
+      await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
+      await reloadKit(page);
+      await page.waitForFunction(() => (window as unknown as K).__kit !== undefined, null, {
+        timeout: 60000,
+      });
+      await page.click('[data-testid=start-overlay]');
+      await waitCompiled(page);
+      await page.waitForFunction(() => (window as unknown as K).__kit.engine.hasNode, null, {
+        timeout: 60000,
+      });
+      await page.evaluate(() => (window as unknown as K).__kit.engine.settled());
+      await page.waitForTimeout(300);
+    };
+    await reopen();
+    assert.equal(await kit(page, k => k.doc.value.nodes.sampler1.values.gate), true);
+    const sampler = await outputPeak(page, 500);
+    assert.ok(sampler > 0.1, `the sampler plays when the work opens again (peak ${sampler})`);
+    // A codebox reads the asset when the work opens again, too.
+    const boxed = await page.evaluate(
+      code =>
+        (window as unknown as K).__kit.commit([
+          { op: 'removeNode', id: 'sampler1' },
+          { op: 'addNode', node: { id: 'box1', type: 'kit.codebox', code } },
+          {
+            op: 'connect',
+            from: { node: 'box1', port: 'out' },
+            to: { node: 'out1', port: 'left' },
+            replace: true,
+          },
+        ]),
+      TONE_BOX,
+    );
+    assert.equal(boxed.ok, true, JSON.stringify(boxed.error));
+    await settle(page);
+    await reopen();
+    const box = await outputPeak(page, 500);
+    assert.ok(box > 0.1, `the codebox plays when the work opens again (peak ${box})`);
     await page.close();
   });
 
@@ -285,21 +519,7 @@ describe('audio assets in the sound', () => {
   it('a codebox plays an audio asset through @den-kit/assets', async () => {
     const page = await ready();
     await addWav(page, 'tone.wav', 0.5);
-    const code = `import { defineSubgraph, f64, state, type Node } from '@unworklet/core';
-import { audio } from '@den-kit/assets';
-
-export default defineSubgraph((config: { sampleRate: number }) => {
-  const tone = audio('assets/tone.wav');
-  const position = state.f64(0).named('position');
-  return {
-    tick(i: { in: Node<'f32'> }) {
-      const p = position.read();
-      position.write(p.add(1).mod(f64(tone.length()).max(1)));
-      return { out: tone.read(0, p) };
-    },
-  };
-});
-`;
+    const code = TONE_BOX;
     const r = await page.evaluate(
       code =>
         (window as unknown as K).__kit.commit([
@@ -322,6 +542,71 @@ export default defineSubgraph((config: { sampleRate: number }) => {
     assert.equal(status.status, 'ok', JSON.stringify(status));
     const peak = await outputPeak(page, 400);
     assert.ok(peak > 0.1, `the codebox plays the asset (peak ${peak})`);
+    await page.close();
+  });
+
+  it('a codebox reading a path that is not in the work is marked on the patch and in its Problems', async () => {
+    const page = await ready();
+    await addWav(page, 'Kick.wav', 0.5);
+    const code = (
+      path: string,
+    ) => `import { defineSubgraph, f64, state, type Node } from '@unworklet/core';
+import { audio } from '@den-kit/assets';
+
+export default defineSubgraph((config: { sampleRate: number }) => {
+  const tone = audio('${path}');
+  const position = state.f64(0).named('position');
+  return {
+    tick(i: { in: Node<'f32'> }) {
+      const p = position.read();
+      position.write(p.add(1).mod(f64(tone.length()).max(1)));
+      return { out: tone.read(0, p) };
+    },
+  };
+});
+`;
+    let added = false;
+    for (const [path, near] of [
+      ['assets/kick.wav', 'assets/Kick.wav'],
+      ['Kick.wav', 'assets/Kick.wav'],
+    ] as const) {
+      const ops: unknown[] = added
+        ? [{ op: 'setCode', node: 'box1', code: code(path) }]
+        : [
+            {
+              op: 'addNode',
+              node: { id: 'box1', type: 'kit.codebox', code: code(path), pos: { x: 0, y: 600 } },
+            },
+            {
+              op: 'connect',
+              from: { node: 'box1', port: 'out' },
+              to: { node: 'out1', port: 'left' },
+              replace: true,
+            },
+          ];
+      added = true;
+      const r: { ok: boolean; error?: unknown } = await page.evaluate(
+        ops => (window as unknown as K).__kit.commit(ops),
+        ops,
+      );
+      assert.equal(r.ok, true, JSON.stringify(r.error));
+      await settle(page);
+      const issues = await kit(page, k =>
+        k.issues.value.filter((i: { node?: string }) => i.node === 'box1'),
+      );
+      assert.equal(issues.length, 1, JSON.stringify(issues));
+      assert.equal(issues[0].code, 'missing-asset');
+      assert.equal(issues[0].line, 5);
+      assert.ok(issues[0].message.includes(`"${path}"`), issues[0].message);
+      assert.ok(issues[0].message.includes(`"${near}"`), issues[0].message);
+      await page.locator('.vue-flow__node[data-id="box1"] .badge').waitFor();
+      await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
+      const problem = page.locator('[data-testid=codebox-issue]').first();
+      await problem.waitFor();
+      assert.match(await problem.innerText(), /L5[\s\S]*not in the work/);
+      await page.keyboard.press('Escape');
+      await page.locator('[data-testid=codebox-editor]').waitFor({ state: 'detached' });
+    }
     await page.close();
   });
 

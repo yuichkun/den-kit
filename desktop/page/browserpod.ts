@@ -68,6 +68,8 @@ export interface BrowserPodOptions {
   apiKey: string;
   /** Who reads what goes wrong: app users or contributors (docs/design-system.md#what-the-screens-say). */
   audience?: 'desktop' | 'developer';
+  /** Whether BrowserPod's start endpoint refuses the key, asked when its connection fails (a page cannot see why). */
+  keyRefused?(): Promise<boolean>;
   /** The work the pod is for: its disk is kept in this browser (IndexedDB) under a key of its own, so installed packages survive a reload. */
   work: string;
   log?(line: string): void;
@@ -241,7 +243,7 @@ export function isolationProblem(f: PageFacts): { reason: string; fix: string } 
     };
   return {
     reason: 'the server sends the isolation headers, but this tab was not isolated',
-    fix: `Open ${origin}/ in an incognito window (⇧⌘N). If it works there, a browser extension changes den-kit's headers: turn it off for 127.0.0.1.`,
+    fix: `Open ${origin}/ in an incognito window. If it works there, a browser extension changes den-kit's headers: turn it off for 127.0.0.1.`,
   };
 }
 async function pageFacts(): Promise<PageFacts> {
@@ -314,7 +316,13 @@ export async function bootBrowserPod(
   try {
     return await boot(options);
   } catch (error) {
-    throw options.audience === 'desktop' ? desktopProjectError(error, [options.apiKey]) : error;
+    if (options.audience !== 'desktop') throw error;
+    // BrowserPod says the same when it refuses the key and when it cannot be reached.
+    const message = error instanceof Error ? error.message : String(error);
+    const keyRefused =
+      /websocket connection failed/i.test(message) &&
+      (await (options.keyRefused?.() ?? Promise.resolve(false)).catch(() => false));
+    throw desktopProjectError(error, [options.apiKey], { keyRefused });
   }
 }
 

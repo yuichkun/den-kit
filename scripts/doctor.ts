@@ -75,6 +75,7 @@ else
   );
 
 // 2. Dependencies
+const pinned = json(join(kit, 'package.json')).dependencies as Record<string, string>;
 const core = join(kit, 'node_modules/@unworklet/core/package.json');
 if (!existsSync(core))
   report(
@@ -86,19 +87,19 @@ if (!existsSync(core))
 else {
   const v = json(core).version;
   report(
-    v === '0.4.1' ? 'PASS' : 'FAIL',
+    v === pinned['@unworklet/core'] ? 'PASS' : 'FAIL',
     '@unworklet/core',
     v,
-    v === '0.4.1'
+    v === pinned['@unworklet/core']
       ? undefined
-      : 'den-kit is pinned to unworklet 0.4.1: run `vp install --frozen-lockfile` at the repo root.',
+      : `den-kit is pinned to unworklet ${pinned['@unworklet/core']}: run \`vp install --frozen-lockfile\` at the repo root.`,
   );
 }
 try {
   const denEntry = fileURLToPath(import.meta.resolve('@denaudio/den'));
   const denPackage = json(join(dirname(denEntry), '..', 'package.json'));
   report(
-    denPackage.version === '0.1.0' ? 'PASS' : 'FAIL',
+    denPackage.version === pinned['@denaudio/den'] ? 'PASS' : 'FAIL',
     '@denaudio/den',
     denPackage.version,
     'Run `vp install --frozen-lockfile` in the den-kit repo root.',

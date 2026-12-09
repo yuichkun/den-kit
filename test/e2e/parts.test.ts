@@ -275,8 +275,11 @@ describe('parts', () => {
     await page.close();
   });
 
-  it('the start screen starts from an empty part, opened from the inside; what was typed is asked there', async () => {
-    const { page, errors } = await openKit(h, { startScreen: true, start: false });
+  it('the start screen starts from an empty part, opened from the inside; what was typed is asked there', async t => {
+    const withAI = await startHarness({ codex: true });
+    t.after(() => withAI.close());
+    const { page, errors } = await openKit(withAI, { startScreen: true, start: false });
+    await page.waitForFunction(() => (window as any).__kit.llm.ready);
     await page.waitForSelector('[data-testid=start-screen]');
     await page.fill('[data-testid=start-describe]', 'Rain');
     await page.click('[data-card=part]');
@@ -284,7 +287,7 @@ describe('parts', () => {
     assert.equal(await page.locator('[data-testid=part-crumbs] .crumb.here').textContent(), 'Rain');
     assert.deepEqual(await kit(page, k => k.partPath.value), ['part1']);
     assert.deepEqual(await shown(page), ['partOut1']);
-    // The request typed on the start screen was asked inside the part (no AI here: it says why, and nothing changes).
+    // The request typed on the start screen was asked inside the part.
     await page.waitForFunction(() => (window as any).__kit.requests.history.value.length > 0);
     assert.deepEqual(await kit(page, k => k.requests.history.value[0].where), {
       path: ['part1'],
@@ -332,6 +335,26 @@ describe('parts', () => {
     assert.ok(
       (await page.locator('.code-view .line.hl').first().textContent())!.includes('level1_gain1'),
     );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it("inside a part the inspector says what runs per voice, and an envelope's gate follows the note", async () => {
+    const { page, errors } = await fresh();
+    await pick(page, ['osc1', 'filter1', 'vca1', 'aenv1']);
+    await page.keyboard.press('Control+KeyG');
+    await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=part-crumbs]');
+    await page.click('.vue-flow__node[data-id="filter1"] header');
+    assert.match(
+      (await page.locator('[data-testid=inspector] .msub').textContent()) ?? '',
+      /filter1 · runs per voice · inside /,
+    );
+    await page.click('.vue-flow__node[data-id="aenv1"] header');
+    const gate = page.locator('[data-testid=inspector] .row', { hasText: /^\s*gate/ }).first();
+    assert.match((await gate.textContent()) ?? '', /follows gate/);
+    assert.equal(await page.locator('[data-param-toggle="gate"]').count(), 0, 'not a knob to show');
     assert.deepEqual(errors, []);
     await page.close();
   });

@@ -3,8 +3,14 @@
 // through commit() with an author, so humans and AI edit the same way.
 import { shallowRef, ref, computed, markRaw, triggerRef, watch } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
-import { currentAssets, currentValues, generate, type Generated } from '../sound/codegen.ts';
-import type { AssetLoad } from '../sound/assets.ts';
+import {
+  currentAssets,
+  currentValues,
+  generate,
+  steppedParams,
+  type Generated,
+} from '../sound/codegen.ts';
+import { SOUND_RATE, decodedAsset, type AssetLoad } from '../sound/assets.ts';
 import {
   History,
   commit as commitWork,
@@ -40,9 +46,11 @@ import {
   libraryAssets,
   mergeLibrary,
   parseLibrary,
+  placedUnchanged,
   removeFromLibrary,
   saveToLibrary,
   serializeLibrary,
+  sourceEntry,
   versionOf,
   type BundleDiff,
   type Library,
@@ -70,14 +78,14 @@ import {
 } from '../work/persistence.ts';
 import CompilerWorker from '../sound/compile/compiler.worker.ts?worker';
 import { AssetStore, assetName } from '../work/asset-store.ts';
-import { typeOfPath } from '../work/files.ts';
+import { isContent, typeOfPath } from '../work/files.ts';
 import { readWorkFile, writeWorkFile, type PlayableBuild } from '../work/work-file.ts';
 import { buildPlayable } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
 import { SOUND_FORMATS, isOtherSound, otherSoundNotice } from '../work/files.ts';
 import { lookAt, type LookResult } from '../screen/look.ts';
 import {
-  assetFontFamily,
+  assetFontFamilies,
   assetSource,
   isFontAsset,
   MAX_ASSET_BYTES,
@@ -86,6 +94,7 @@ import {
 } from '../work/ui.ts';
 import type { Host } from '../host/index.ts';
 import type { AI } from '../host/ai.ts';
+import { macKeys, type KeyNames } from '../host/keys.ts';
 import type { AiRequests } from '../ai/requests.ts';
 import type { LlmController } from '../ai/llm.ts';
 import type { Seeing } from '../ai/seeing.ts';
@@ -124,6 +133,15 @@ const MY_PARTS_FULL =
   'My parts could not be saved: there is no space left to keep them. Remove parts you no longer need from My parts and try again.';
 /** Whether a stylus draws where it touches nothing ("off" when the person turned it off). */
 const STYLUS_KEY = `${RECORD_PREFIX}stylus-draws`;
+type PlacedMarks = Array<{ mark: Mark; at: number }>;
+type NoteEdit = Pick<Mark, 'text' | 'rect'>;
+/** One change in the sketch's undo history, scoped to its view and place. */
+type MarkStep =
+  | { drew: string; rubbed?: PlacedMarks }
+  | { rubbed: PlacedMarks }
+  | { edited: string; before: NoteEdit; after: NoteEdit };
+/** How many changes to a sketch ⌘Z can take back. */
+const MARK_STEPS = 100;
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -131,6 +149,8 @@ export interface StorageLike {
   removeItem(key: string): void;
   /** Read a key again, when another window may have changed it. */
   refresh?(key: string): Promise<void>;
+  /** Whether the last change to a key reached the storage, for a storage that writes later (a setItem that does not throw). */
+  kept?(key: string): Promise<boolean>;
 }
 
 export class KitSession {
@@ -171,6 +191,8 @@ export class KitSession {
   readonly healthMuted = ref(false);
   /** Shown as a banner while the safety stage keeps the output muted. */
   readonly healthMessage = ref('');
+  /** ⌘. stopped the sound, and nothing has brought it back yet. */
+  readonly soundStopped = ref(false);
   /** Notes held from the on-screen keyboard, the computer keyboard or MIDI (for the keyboard display). */
   readonly heldNotes = ref<number[]>([]);
   readonly midiState = ref<'off' | 'on' | 'denied' | 'unsupported'>('off');
@@ -189,6 +211,8 @@ export class KitSession {
   bridge: AI | null = null;
   /** What the host provides (src/host); null in unit tests. */
   readonly host: Host | null;
+  /** The host's names of the keys, for the shortcuts den-kit shows; a Mac's where there is no host (unit tests and stories). */
+  readonly keys: KeyNames;
   /** The LLM request history; null when not wired (unit tests). */
   requests: AiRequests | null = null;
   /** The LLM path (Codex through the bridge); null when not wired. */
@@ -201,7 +225,7 @@ export class KitSession {
   readonly seeing = shallowRef<Seeing>({ view: 'patch', edit: false, full: false });
   /** The view on screen adds what only it knows (the patch view's zoom and the modules in sight; the plugin's scale). */
   viewDetails: (() => Partial<Seeing>) | null = null;
-  /** The patch view adds where its modules are drawn (boxes in the patch's positions), for reading sketches. */
+  /** The patch view adds where its modules are drawn (boxes in the patch's positions), for reading sketches; out of sight, where they are now at the sizes it last drew. */
   patchBoxes: (() => Record<string, Box>) | null = null;
   /** Pictures of den-kit as the person sees it, once they let the AI see the screen. */
   readonly screen: ScreenShare;
@@ -217,6 +241,10 @@ export class KitSession {
   private stylusTold = false;
   /** Marks sent with a request (dimmed until it ends): mark id → request id. */
   readonly sentMarks = shallowRef<Record<string, string>>({});
+  /** The sketch's own undo history, per view and place (never the work's). */
+  private readonly markSteps = shallowRef<Record<string, { done: MarkStep[]; undone: MarkStep[] }>>(
+    {},
+  );
   /** Increments whenever the whole document is replaced (load, import, recall, and undoing or redoing one) so views can re-fit. */
   readonly loadEpoch = ref(0);
   /** Where the bytes of the work's assets are kept (the host's storage), and the URLs the page shows them with. */
@@ -224,12 +252,14 @@ export class KitSession {
   readonly assetUrls = shallowRef<Record<string, string>>({});
   /** What each path's URL was made from: its contents' hash, or where den-kit ships the file. */
   private assetSources = new Map<string, string>();
-  /** The font face each path has registered with the page. */
-  private fontFaces = new Map<string, FontFace>();
+  /** The font faces each path has registered with the page. */
+  private fontFaces = new Map<string, FontFace[]>();
   private listeners = new Set<TransactionListener>();
   private historyListeners = new Set<HistoryListener>();
   /** By the step of a fresh start: the conversation undoing or redoing that step goes back to. */
   private conversationBack = new Map<string, string | null>();
+  /** By the step that laid the sketch under the plugin: the marks undoing it brings back (redoing rubs them out again). */
+  private marksBack = new Map<string, Mark[]>();
   private compileSerial = 0;
   private compileTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -248,6 +278,7 @@ export class KitSession {
     } = {},
   ) {
     this.host = options.host ?? null;
+    this.keys = this.host?.keys ?? macKeys;
     this.screen = markRaw(new ScreenShare(this.host?.screenCapture ?? null));
     this.storage = options.storage === undefined ? safeStorage() : options.storage;
     this.assets = markRaw(options.assets ?? new AssetStore(this.host?.storage ?? null));
@@ -265,6 +296,7 @@ export class KitSession {
               if (message && !muted) this.toast('warn', message);
               this.healthMessage.value = muted ? message : '';
             },
+            stopped: stopped => (this.soundStopped.value = stopped),
             error: message => this.toast('error', `Audio: ${message}`),
             startable: () => this.startHostedSound(),
           },
@@ -303,14 +335,35 @@ export class KitSession {
       if (read.ok) {
         this.replace(read.doc, 'Restored autosave', false);
         for (const i of read.report) this.toast('warn', i.message);
+        void this.sayMissing(read.doc);
         return true;
       }
-      // Keep the broken record for recovery and tell the user.
-      this.storage?.setItem(`${AUTOSAVE_KEY}:broken:${Date.now()}`, raw);
-      this.toast(
-        'warn',
-        `Autosave could not be read (${read.error}); a copy was kept and a starter patch was loaded.`,
-      );
+      // Keep the broken record for recovery and tell the user. Nothing is saved over it until its copy is kept, and
+      // nothing ever is when the copy cannot be kept.
+      this.unreadHeld = true;
+      const copy = `${AUTOSAVE_KEY}:broken:${Date.now()}`;
+      let kept: Promise<boolean>;
+      try {
+        this.storage?.setItem(copy, raw);
+        kept = this.storage?.kept?.(copy) ?? Promise.resolve(true);
+      } catch {
+        kept = Promise.resolve(false);
+      }
+      void kept.then(ok => {
+        if (!ok) {
+          this.toast(
+            'error',
+            `Autosave could not be read (${read.error}), and den-kit could not keep a copy of it, so it saves nothing over it. Export this work to keep it.`,
+          );
+          return;
+        }
+        this.unreadHeld = false;
+        this.toast(
+          'warn',
+          `Autosave could not be read (${read.error}); a copy was kept and a starter patch was loaded.`,
+        );
+        this.scheduleSave();
+      });
     }
     this.replace({ ...starter(fallback, catalog), id: randomId('patch') }, 'Starter', false);
     return false;
@@ -344,6 +397,7 @@ export class KitSession {
     else {
       this.history.clear();
       this.conversationBack.clear();
+      this.marksBack.clear();
     }
     this.historyVersion.value++;
     this.doc.value = {
@@ -360,9 +414,12 @@ export class KitSession {
     // Marks were about the patch that was there.
     this.sketch.value = { plugin: [], patch: [] };
     this.sentMarks.value = {};
+    this.markSteps.value = {};
     this.inking.value = null;
     this.loadEpoch.value++;
     this.afterChange(true);
+    // A work opened brings back the sound ⌘. stopped, also when its sound compiles to the same patch.
+    if (this.soundStopped.value) this.engine.resume();
   }
 
   // ---- My parts: saved parts every patch can place -----------------------------------------
@@ -399,25 +456,26 @@ export class KitSession {
     diff: BundleDiff | null;
   } {
     const def = this.doc.value.parts[defId];
-    const entry = def?.from ? (this.myParts.value.parts[def.from.id] ?? null) : null;
-    if (!def || !def.from || !entry)
+    const now = def?.from ? extractBundle(this.doc.value, defId) : null;
+    const source = now ? sourceEntry(this.myParts.value, def!.from, bundleHash(now)) : undefined;
+    if (!def || !def.from || !source || !now)
       return {
-        entry,
+        entry: null,
         version: def?.from?.version ?? null,
         newer: null,
         changedHere: false,
         diff: null,
       };
-    const now = extractBundle(this.doc.value, defId);
-    const placed = versionOf(entry, def.from.version);
+    const { entry, version } = source;
+    const placed = versionOf(entry, version);
     const changedHere = placed
       ? bundleHash(placed.bundle) !== bundleHash(now)
       : def.from.hash !== undefined && def.from.hash !== bundleHash(now);
     const last = latest(entry);
-    const newer = last.version > def.from.version ? last : null;
+    const newer = last.version > version ? last : null;
     return {
       entry,
-      version: def.from.version,
+      version,
       newer,
       changedHere,
       diff: newer ? diffBundles(now, newer.bundle) : null,
@@ -431,20 +489,22 @@ export class KitSession {
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) };
     }
-    if (saved.unchanged)
-      return {
-        ok: true,
-        message: `“${saved.entry.name}” is already in My parts (v${saved.version}).`,
-      };
-    if (!this.storeMyParts(saved.library)) return { ok: false, message: MY_PARTS_FULL };
+    const already = `“${saved.entry.name}” is already in My parts (v${saved.version}).`;
+    // Already there: the part records where it is, when it does not yet (an undo can take that away).
+    const from = this.doc.value.parts[defId]?.from;
+    if (saved.unchanged && from?.id === saved.from.id && from.version === saved.from.version)
+      return { ok: true, message: already };
+    if (!saved.unchanged && !this.storeMyParts(saved.library))
+      return { ok: false, message: MY_PARTS_FULL };
     const r = this.commit([{ op: 'updatePart', part: defId, from: saved.from }], {
       label: `Save ${saved.entry.name} to My parts`,
     });
     if (!r.ok) return { ok: false, message: r.error.message };
     return {
       ok: true,
-      message:
-        saved.version > 1
+      message: saved.unchanged
+        ? already
+        : saved.version > 1
           ? `Saved “${saved.entry.name}” to My parts as v${saved.version}.`
           : `Saved “${saved.entry.name}” to My parts.`,
     };
@@ -457,12 +517,7 @@ export class KitSession {
     const entry = this.myParts.value.parts[id];
     if (!entry) return { ok: false, message: `There is no “${id}” in My parts.` };
     const last = latest(entry);
-    const here = Object.values(this.doc.value.parts).find(
-      p =>
-        p.from?.id === id &&
-        p.from.version === last.version &&
-        bundleHash(extractBundle(this.doc.value, p.id)) === bundleHash(last.bundle),
-    );
+    const here = placedUnchanged(this.doc.value, entry, this.myParts.value);
     const intents: Intent[] = here
       ? [
           {
@@ -735,8 +790,11 @@ export class KitSession {
     const at = this.markPlace(view);
     return this.sketch.value[view].filter(m => (m.where ?? '') === at);
   }
-  /** Add a mark to a view's sketch, where the person is; it gets the next number there. */
-  addMark(view: SketchView, mark: Omit<Mark, 'id' | 'n' | 'where'>): Mark {
+  /**
+   * Add a mark to a view's sketch, where the person is; it gets the next number there. `step`: false
+   * for a note still being written, until its text is committed as a draw step.
+   */
+  addMark(view: SketchView, mark: Omit<Mark, 'id' | 'n' | 'where'>, step = true): Mark {
     const at = this.markPlace(view);
     const added: Mark = {
       ...mark,
@@ -745,13 +803,26 @@ export class KitSession {
       ...(at ? { where: at } : {}),
     };
     this.sketch.value = { ...this.sketch.value, [view]: [...this.sketch.value[view], added] };
+    if (step) this.recordMarks(view, { drew: added.id });
     return added;
   }
-  updateMark(view: SketchView, id: string, patch: Partial<Mark>) {
+  private applyMarkEdit(view: SketchView, id: string, patch: NoteEdit) {
     this.sketch.value = {
       ...this.sketch.value,
       [view]: this.sketch.value[view].map(m => (m.id === id ? { ...m, ...patch } : m)),
     };
+  }
+  /** Commit a note's text or position. Finishing a new note records its creation as one step. */
+  updateMark(view: SketchView, id: string, patch: NoteEdit, step: 'draw' | 'edit' = 'edit') {
+    const mark = this.marksHere(view).find(m => m.id === id);
+    if (!mark || this.sentMarks.value[id]) return;
+    this.applyMarkEdit(view, id, patch);
+    this.recordMarks(
+      view,
+      step === 'draw'
+        ? { drew: id }
+        : { edited: id, before: { text: mark.text, rect: mark.rect }, after: patch },
+    );
   }
   removeMark(view: SketchView, id: string) {
     this.sketch.value = {
@@ -759,14 +830,107 @@ export class KitSession {
       [view]: this.sketch.value[view].filter(m => m.id !== id),
     };
   }
-  /** Take back the last mark here not sent yet. */
+  /** The person rubs out marks here (the eraser, 🗑): ⌘Z while drawing brings them back. */
+  rubOut(view: SketchView, ids: readonly string[]) {
+    const gone = new Set(ids);
+    const rubbed = this.sketch.value[view].flatMap((mark, at) =>
+      gone.has(mark.id) ? [{ mark, at }] : [],
+    );
+    if (!rubbed.length) return;
+    this.sketch.value = {
+      ...this.sketch.value,
+      [view]: this.sketch.value[view].filter(m => !gone.has(m.id)),
+    };
+    this.recordMarks(view, { rubbed });
+  }
+  private recordMarks(view: SketchView, step: MarkStep) {
+    const key = `${view}:${this.markPlace(view)}`;
+    const steps = this.markSteps.value[key];
+    this.markSteps.value = {
+      ...this.markSteps.value,
+      [key]: { done: [...(steps?.done ?? []), step].slice(-MARK_STEPS), undone: [] },
+    };
+  }
+  /**
+   * History passes over marks in use by a request. A mark must still be there to edit or remove it,
+   * and still be gone to put it back.
+   */
+  private markStepFits(view: SketchView, step: MarkStep, back: boolean): boolean {
+    const there = new Set(this.sketch.value[view].map(m => m.id));
+    if ('edited' in step) return there.has(step.edited) && !this.sentMarks.value[step.edited];
+    if ('drew' in step)
+      return back
+        ? there.has(step.drew) && !this.sentMarks.value[step.drew]
+        : !there.has(step.drew);
+    // Doing a rubbing out again never takes a mark a request is working with.
+    return step.rubbed.every(r =>
+      back ? !there.has(r.mark.id) : there.has(r.mark.id) && !this.sentMarks.value[r.mark.id],
+    );
+  }
+  /** Put marks back in their places; one whose number another mark there took since gets the next number. */
+  private putBack(view: SketchView, back: ReadonlyArray<{ mark: Mark; at: number }>) {
+    const marks = [...this.sketch.value[view]];
+    for (const { mark, at } of back) {
+      const there = marks.filter(m => (m.where ?? '') === (mark.where ?? ''));
+      const n = there.some(m => m.n === mark.n)
+        ? there.reduce((max, m) => Math.max(max, m.n), 0) + 1
+        : mark.n;
+      marks.splice(Math.min(at, marks.length), 0, n === mark.n ? mark : { ...mark, n });
+    }
+    this.sketch.value = { ...this.sketch.value, [view]: marks };
+  }
+  private markStep(view: SketchView, back: boolean): MarkStep | null {
+    const key = `${view}:${this.markPlace(view)}`;
+    const steps = this.markSteps.value[key];
+    if (!steps) return null;
+    // Steps passed over stay: a mark a request has may come back to the sketch when the request ends.
+    const from = [...(back ? steps.done : steps.undone)];
+    const at = from.findLastIndex(step => this.markStepFits(view, step, back));
+    if (at < 0) return null;
+    const [step] = from.splice(at, 1) as [MarkStep];
+    const to = [...(back ? steps.undone : steps.done), step];
+    this.markSteps.value = {
+      ...this.markSteps.value,
+      [key]: back ? { done: from, undone: to } : { done: to, undone: from },
+    };
+    return step;
+  }
+  /** Take back the last change to the sketch here. */
   undoMark(view: SketchView): boolean {
-    const last = [...this.marksHere(view)].reverse().find(m => !this.sentMarks.value[m.id]);
-    if (!last) return false;
-    this.removeMark(view, last.id);
+    const step = this.markStep(view, true);
+    if (!step) return false;
+    if ('edited' in step) this.applyMarkEdit(view, step.edited, step.before);
+    else if ('drew' in step) {
+      const at = this.sketch.value[view].findIndex(m => m.id === step.drew);
+      // Kept as it is now (a note's text), to draw it again.
+      step.rubbed = [{ mark: this.sketch.value[view][at]!, at }];
+      this.removeMark(view, step.drew);
+    } else this.putBack(view, step.rubbed);
     return true;
   }
-  /** Rub out the marks here (all, or only those not sent yet). */
+  /** Do again the change to the sketch here that ⌘Z took back. */
+  redoMark(view: SketchView): boolean {
+    const step = this.markStep(view, false);
+    if (!step) return false;
+    if ('edited' in step) this.applyMarkEdit(view, step.edited, step.after);
+    else if ('drew' in step) this.putBack(view, step.rubbed!);
+    else {
+      const gone = new Set(step.rubbed.map(r => r.mark.id));
+      this.sketch.value = {
+        ...this.sketch.value,
+        [view]: this.sketch.value[view].filter(m => !gone.has(m.id)),
+      };
+    }
+    return true;
+  }
+  /** Whether ⌘Z (`back`) or ⇧⌘Z has a change to the sketch here to take back or do again. */
+  hasMarkStep(view: SketchView, back = true): boolean {
+    const steps = this.markSteps.value[`${view}:${this.markPlace(view)}`];
+    return (
+      !!steps && (back ? steps.done : steps.undone).some(s => this.markStepFits(view, s, back))
+    );
+  }
+  /** Rub out the marks here (all, or only those not sent yet); not a change ⌘Z takes back (see `rubOut`). */
   clearSketch(view: SketchView, onlyUnsent = false) {
     const here = new Set(
       this.marksHere(view)
@@ -841,22 +1005,27 @@ export class KitSession {
   }
 
   /** Look the plugin over (the screen checks) as it is drawn now; with `picture`, a PNG of it too. */
-  look(options: { picture?: boolean; doc?: PatchDocument } = {}): Promise<LookResult> {
+  look(
+    options: { picture?: boolean; maxBytes?: number; doc?: PatchDocument } = {},
+  ): Promise<LookResult> {
     return lookAt(options.doc ?? this.doc.value, catalog, {
       generated: this.generated.value,
       assetUrls: this.assetUrls.value,
       analyser: probe =>
         probe >= 0 ? (this.engine.probeAnalysers[probe] ?? null) : this.engine.outAnalyser,
       picture: options.picture,
+      maxBytes: options.maxBytes,
       pod: this.codeParts?.source ?? this.pod,
     });
   }
 
-  /** Apply intents as one transaction (work's commit()). Returns the resolved ops, or the error. */
+  /** Apply intents as one transaction (work's commit()). Returns the resolved ops and the step's id, or the error. */
   commit(
     intents: Intent[],
     options: CommitOptions = {},
-  ): { ok: true; ops: ResolvedOp[]; created: string[] } | { ok: false; error: OpError } {
+  ):
+    | { ok: true; ops: ResolvedOp[]; created: string[]; step?: string }
+    | { ok: false; error: OpError } {
     const r = commitWork(this.history, this.doc.value, intents, catalog, options);
     if (!r.ok) return r;
     if (!r.tx) return { ok: true, ops: [], created: r.created };
@@ -864,7 +1033,7 @@ export class KitSession {
     this.doc.value = r.doc;
     this.afterChange(r.ops.some(isStructural), r.ops);
     for (const listener of this.listeners) listener(r.tx, r.doc);
-    return { ok: true, ops: r.ops, created: r.created };
+    return { ok: true, ops: r.ops, created: r.created, step: r.tx.id };
   }
 
   /** Undo the last step; what someone else changed after it stays (and is said in a toast). */
@@ -882,6 +1051,7 @@ export class KitSession {
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
     this.replacedAgain(r.tx);
+    this.marksAgain(r.tx, true);
     if (r.kept.length)
       this.toast(
         'info',
@@ -897,6 +1067,7 @@ export class KitSession {
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
       this.replacedAgain(r.tx);
+      this.marksAgain(r.tx, false);
       for (const l of this.historyListeners) l('redo', r.tx);
     }
     return r?.tx ?? null;
@@ -913,6 +1084,28 @@ export class KitSession {
     this.conversationBack.set(tx.id, this.conversation.value);
     this.keepConversation(back);
   }
+  /** Undoing (`back`) the step that laid the sketch under the plugin brings its marks back; redoing rubs them out again. */
+  private marksAgain(tx: Transaction, back: boolean) {
+    const marks = (tx.merged ?? [tx.id]).map(id => this.marksBack.get(id)).find(Boolean);
+    if (!marks) return;
+    const gone = new Set(marks.map(m => m.id));
+    const others = this.sketch.value.plugin.filter(m => !gone.has(m.id));
+    if (!back) {
+      this.sketch.value = { ...this.sketch.value, plugin: others };
+      return;
+    }
+    // A mark whose number one drawn since took gets the next number.
+    const returned: Mark[] = [];
+    for (const mark of marks) {
+      const there = [...others, ...returned];
+      returned.push(
+        there.some(m => m.n === mark.n)
+          ? { ...mark, n: there.reduce((max, m) => Math.max(max, m.n), 0) + 1 }
+          : mark,
+      );
+    }
+    this.sketch.value = { ...this.sketch.value, plugin: [...others, ...returned] };
+  }
   onTransaction(listener: TransactionListener) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -923,10 +1116,28 @@ export class KitSession {
   }
 
   // ---- Change propagation ------------------------------------------------------
+  /**
+   * Memory keeps the contents the work names, and a path that is gone or holds other contents than its URL was made
+   * from lets go of that URL (the store lets go of the URLs of contents the work no longer names): syncAssets finds
+   * it one anew, so undo brings an asset back with a URL found anew, its contents read from the storage.
+   */
+  private forgetUnusedAssets() {
+    const assets = assetsOf(this.doc.value.files);
+    this.assets.use(Object.values(assets).flatMap(a => (a.hash ? [a.hash] : [])));
+    const gone = [...this.assetSources]
+      .filter(([id, source]) => !assets[id] || assetSource(assets[id]!) !== source)
+      .map(([id]) => id);
+    if (!gone.length) return;
+    for (const id of gone) this.assetSources.delete(id);
+    const urls = { ...this.assetUrls.value };
+    for (const id of gone) delete urls[id];
+    this.assetUrls.value = urls;
+  }
   private afterChange(structural: boolean, ops: readonly ResolvedOp[] = []) {
     this.scheduleSave();
     this.keepPathsValid();
     if (!ops.length || ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/'))) {
+      this.forgetUnusedAssets();
       void this.syncAssets();
       if (ops.length) this.engine.setAssets(this.assetLoads());
     }
@@ -934,6 +1145,9 @@ export class KitSession {
     // A knob may stand for several AudioParams (each use of a part, each copy of a spread knob) or none (a use's parameter
     // sets it): the patch is expanded again and every AudioParam whose value moved is sent.
     if (!structural && ops.length) {
+      // Other contents in a sound's place may be longer than its slot's resident holds.
+      if (ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/')))
+        void this.growToFit();
       if (!ops.some(op => op.op === 'setValue' || (op.op === 'setField' && op.field === 'spread')))
         return;
       const g = this.generated.value;
@@ -944,28 +1158,106 @@ export class KitSession {
         this.solo.value ? { solo: this.solo.value } : {},
       );
       let changed = false;
+      const stepped = steppedParams(g);
       for (const [name, value] of Object.entries(next))
         if (g.values[name] !== value) {
-          this.engine.setParam(name, value);
+          this.engine.setParam(name, value, stepped.includes(name));
           changed = true;
         }
       if (changed) this.generated.value = { ...g, values: next };
       return;
     }
-    const generated = generate(
-      this.doc.value,
-      catalog,
-      this.solo.value ? { solo: this.solo.value } : {},
-    );
-    const same = generated.hash && generated.hash === this.generated.value.hash;
+    // While each slot's sound fits its resident, the resident stays as it is; a new compile holds what each sound needs.
+    const fitted = this.generateLive(true);
+    const same = fitted.hash && fitted.hash === this.generated.value.hash;
+    const generated = same ? fitted : this.generateLive(false);
     this.generated.value = generated;
     if (same) {
+      // The same code can mark other params stepped (a knob's unit set to note).
+      const stepped = steppedParams(generated);
       for (const [name, value] of Object.entries(generated.values))
-        this.engine.setParam(name, value);
-      // A sampler pointed at another sound, or an asset replaced: new samples, no recompile.
+        this.engine.setParam(name, value, stepped.includes(name));
+      // A sampler pointed at another sound, or an asset replaced: new samples, and a recompile only for a longer sound.
       this.engine.setAssets(this.assetLoads());
+      void this.growToFit();
       return;
     }
+    this.scheduleCompile();
+  }
+
+  /** The length in frames of each sound the slots have read, by its contents key (0: not audio, or not here). */
+  private soundFrames = new Map<string, number>();
+  /**
+   * The sound of the work as it stands, each slot's resident sized to its sound (unknown length: the least);
+   * `fit`: no smaller than in the sound generated last, so that a sound that fits needs no recompile.
+   */
+  private generateLive(fit: boolean): Generated {
+    const files = assetsOf(this.doc.value.files);
+    const held = new Map(
+      fit ? this.generated.value.assets.map(slot => [slot.event, slot.capacity ?? 0]) : [],
+    );
+    return generate(this.doc.value, catalog, {
+      ...(this.solo.value ? { solo: this.solo.value } : {}),
+      assetFrames: (event, path) => {
+        const meta = path ? files[path] : undefined;
+        const key = meta ? (meta.hash ?? meta.url ?? '') : '';
+        const frames = key ? this.soundFrames.get(key) : undefined;
+        return Math.max(frames ?? 0, held.get(event) ?? 0) || undefined;
+      },
+    });
+  }
+  /** The sounds the slots read whose length is not known yet, by contents key. */
+  private unknownSounds(): Map<string, AssetMeta> {
+    const files = assetsOf(this.doc.value.files);
+    const unknown = new Map<string, AssetMeta>();
+    for (const { slot, path } of currentAssets(
+      this.doc.value,
+      catalog,
+      this.generated.value,
+      this.solo.value ? { solo: this.solo.value } : {},
+    )) {
+      const meta = path ? files[path] : undefined;
+      const key = meta ? (meta.hash ?? meta.url ?? '') : '';
+      if (meta && key && slot.kind !== 'bytes' && !this.soundFrames.has(key))
+        unknown.set(key, meta);
+    }
+    return unknown;
+  }
+  /** Learns the length of each of these sounds by decoding it. */
+  private async learnFrames(unknown: Map<string, AssetMeta>) {
+    await Promise.all([...unknown].map(([key, meta]) => this.framesOfSound(key, meta)));
+  }
+  /** A sound's length, decoded if need be: undefined while its contents are not here (asked again next time). */
+  private async framesOfSound(key: string, meta: AssetMeta): Promise<number | undefined> {
+    const known = this.soundFrames.get(key);
+    if (known !== undefined) return known;
+    const audio = await decodedAsset(key, () => this.assets.read(meta), SOUND_RATE);
+    if (audio === undefined) return undefined;
+    this.soundFrames.set(key, audio?.length ?? 0);
+    return audio?.length ?? 0;
+  }
+  /** The length in frames of each audio asset a work's sound reads, by path, for compiling it apart (a playable build). */
+  async soundFramesOf(doc: PatchDocument): Promise<Record<string, number>> {
+    const files = assetsOf(doc.files);
+    const frames: Record<string, number> = {};
+    for (const { slot, path } of currentAssets(doc, catalog, generate(doc, catalog))) {
+      const meta = path ? files[path] : undefined;
+      const key = meta ? (meta.hash ?? meta.url ?? '') : '';
+      if (!meta || !key || slot.kind === 'bytes' || path in frames) continue;
+      const n = await this.framesOfSound(key, meta);
+      if (n) frames[path] = n;
+    }
+    return frames;
+  }
+  /**
+   * After the slots' sounds changed and the patch did not: once each sound's length is known (decoded if need be), a
+   * sound longer than its slot's resident holds is compiled for.
+   */
+  private async growToFit() {
+    const unknown = this.unknownSounds();
+    if (unknown.size) await this.learnFrames(unknown);
+    if (this.generateLive(true).hash === this.generated.value.hash) return;
+    this.generated.value = this.generateLive(false);
     this.scheduleCompile();
   }
 
@@ -998,6 +1290,7 @@ export class KitSession {
         kind: slot.kind,
         key: meta ? (meta.hash ?? meta.url ?? '') : '',
         read: () => (meta ? this.assets.read(meta) : Promise.resolve(null)),
+        capacity: slot.capacity,
       };
     });
   }
@@ -1041,6 +1334,12 @@ export class KitSession {
   }
 
   private async compileAndLoad(): Promise<Artifact | null> {
+    // Each slot's resident holds what its sound needs: a sound's length is known once it is decoded.
+    const unknown = this.unknownSounds();
+    if (unknown.size) {
+      await this.learnFrames(unknown);
+      this.generated.value = this.generateLive(false);
+    }
     const doc = this.doc.value,
       generated = this.generated.value;
     if (!generated.source) {
@@ -1067,7 +1366,9 @@ export class KitSession {
         generated,
         compileInputs(doc, generated),
         phase => {
-          this.compileMessage.value = `${phase}…`;
+          // Only the latest compile, while it is what the toolbar shows, says how far it got.
+          if (serial === this.compileSerial && this.compileStatus.value === 'compiling')
+            this.compileMessage.value = `${phase}…`;
         },
       );
       if (this.generated.value.hash !== artifact.hash) return artifact; // a newer edit is on its way
@@ -1105,16 +1406,30 @@ export class KitSession {
     try {
       await this.engine.load(artifact, {
         values: { ...g.values },
+        stepped: steppedParams(g),
         voices: !!g.voices,
         audioIn: g.audioIn,
         probes: g.probes.length,
         assets: this.assetLoads(),
       });
+      // This version plays now: a load error it showed goes (its compile error cannot be, as it compiled).
+      if (
+        this.generated.value.hash === artifact.hash &&
+        this.engine.currentHash === artifact.hash &&
+        this.compileStatus.value === 'error'
+      ) {
+        this.compileStatus.value = 'ok';
+        this.compileMessage.value = `Compiled in ${(artifact.compileMs / 1000).toFixed(2)} s`;
+      }
     } catch (error) {
       this.toast(
         'error',
         `Audio: ${error instanceof Error ? error.message : String(error)} (the previous sound keeps playing)`,
       );
+      // What plays is not this patch: say so where a patch that does not compile says it, until a load succeeds.
+      if (this.generated.value.hash !== artifact.hash) return;
+      this.compileStatus.value = 'error';
+      this.compileMessage.value = `The sound of this version could not start, so den-kit keeps playing the last one that did: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 
@@ -1213,7 +1528,7 @@ export class KitSession {
     this.engine.noteOff(note, source);
     this.heldNotes.value = this.engine.heldNotes;
   }
-  /** Stop everything (⌘.): release notes and reset DSP state. */
+  /** Stop everything (⌘.): release notes, reset DSP state and stop the output until something is played again. */
   panic() {
     this.engine.panic();
     this.heldNotes.value = this.engine.heldNotes;
@@ -1254,7 +1569,7 @@ export class KitSession {
   // ---- Assets ---------------------------------------------------------------------
   /**
    * Find a URL for every asset of the patch whose contents have none yet: a path that holds other contents gets
-   * theirs, and a font is registered with the page again under its path's family.
+   * theirs, and a font is registered with the page again under its path's families.
    */
   async syncAssets() {
     const stale = Object.values(assetsOf(this.doc.value.files)).filter(
@@ -1269,6 +1584,10 @@ export class KitSession {
     stale.forEach((asset, i) => {
       if (!now[asset.id] || assetSource(now[asset.id]!) !== assetSource(asset)) return;
       const url = urls[i];
+      // A URL let go of meanwhile (the contents left the work and came back) is left to the call their return made,
+      // as is a path that call shows already.
+      if (url ? !this.assets.shows(url) : this.assetSources.get(asset.id) === assetSource(asset))
+        return;
       // Contents not here (yet) show nothing rather than what the path held before.
       if (!url) {
         delete next[asset.id];
@@ -1281,45 +1600,111 @@ export class KitSession {
     this.assetUrls.value = next;
     for (const asset of fonts) await this.registerFont(asset, next[asset.id]!);
   }
-  /** Register a font asset with the page under its path's family, in place of what the path held before. */
+  /** The work's files whose contents the storage does not hold (a read that fails counts as missing), sorted. */
+  private async missingContents(doc: PatchDocument): Promise<string[]> {
+    const missing: string[] = [];
+    for (const [path, file] of Object.entries(doc.files)) {
+      if (!isContent(file) || !file.hash || file.url) continue;
+      if (!(await this.assets.bytes(file.hash).catch(() => null))) missing.push(path);
+    }
+    return missing.sort();
+  }
+  /** Say which of a work's files have lost their contents, while that work is still open. */
+  private async sayMissing(doc: PatchDocument) {
+    const missing = await this.missingContents(doc);
+    if (!missing.length || this.doc.value.id !== doc.id) return;
+    const one = missing.length === 1;
+    this.toast(
+      'warn',
+      `${listPaths(missing)} ${one ? 'has' : 'have'} lost ${one ? 'its' : 'their'} contents, so ${one ? 'it does' : 'they do'} not show or play; exporting the work leaves ${one ? 'it' : 'them'} out.`,
+    );
+  }
+  /** Register a font asset with the page under its path's families, in place of what the path held before. */
   private async registerFont(asset: AssetMeta, url: string) {
     if (typeof FontFace === 'undefined') return;
-    let face: FontFace | null = new FontFace(assetFontFamily(asset.id), `url("${url}")`);
+    let faces: FontFace[] = [];
     try {
-      await face.load();
+      faces = await Promise.all(
+        assetFontFamilies(asset.id).map(family => new FontFace(family, `url("${url}")`).load()),
+      );
     } catch {
-      face = null;
       this.toast('warn', `The font "${asset.name}" could not be read.`);
     }
     if (this.assetSources.get(asset.id) !== assetSource(asset)) return;
-    const old = this.fontFaces.get(asset.id);
-    if (old) document.fonts.delete(old);
-    if (face) {
-      document.fonts.add(face);
-      this.fontFaces.set(asset.id, face);
-    } else this.fontFaces.delete(asset.id);
+    for (const old of this.fontFaces.get(asset.id) ?? []) document.fonts.delete(old);
+    for (const face of faces) document.fonts.add(face);
+    if (faces.length) this.fontFaces.set(asset.id, faces);
+    else this.fontFaces.delete(asset.id);
   }
 
-  /** Add a dropped file as an asset of the patch (one undo step); null when it is refused. */
-  async addAssetFile(file: Blob & { name?: string }): Promise<AssetMeta | null> {
+  /**
+   * Add a dropped file as an asset of the patch, in one undo step with what `then` does with it (its intents, under
+   * its label; `committed` is told that step's id as it is taken); null when it is refused.
+   */
+  async addAssetFile(
+    file: Blob & { name?: string },
+    then?: {
+      label: string;
+      intents: (asset: AssetMeta) => Intent[];
+      committed?: (step: string) => void;
+    },
+  ): Promise<AssetMeta | null> {
     let meta: AssetMeta;
     try {
-      meta = await this.assets.add(file, path => !!this.doc.value.files[path]);
+      const taken = (path: string) => !!this.doc.value.files[path];
+      // Placed again once kept, with nothing awaited between that and adding it to the work below.
+      meta = this.assets.place(await this.assets.add(file, taken), file.name ?? 'file', taken);
     } catch (error) {
       this.toast('warn', error instanceof Error ? error.message : String(error));
       return null;
     }
-    if (!assetsOf(this.doc.value.files)[meta.id]) {
-      const r = this.commit([{ op: 'addAsset', asset: meta }], { label: `Add ${meta.name}` });
+    const intents: Intent[] = [
+      ...(assetsOf(this.doc.value.files)[meta.id]
+        ? []
+        : [{ op: 'addAsset' as const, asset: meta }]),
+      ...(then?.intents(meta) ?? []),
+    ];
+    if (intents.length) {
+      const r = this.commit(intents, { label: then?.label ?? `Add ${meta.name}` });
       if (!r.ok) {
         this.toast('warn', r.error.message);
         return null;
       }
+      if (r.step) then?.committed?.(r.step);
     }
     await this.syncAssets();
     if (isOtherSound(file.name ?? meta.name, file.type))
       this.toast('warn', otherSoundNotice(meta.name));
     return assetsOf(this.doc.value.files)[meta.id] ?? meta;
+  }
+  /**
+   * Lay the sketch on the plugin under it as a picture to build on (one undo step with adding the picture's file),
+   * and rub out the marks it was drawn from that were not sent: undoing the step brings them back. False when it is
+   * refused.
+   */
+  async laySketchUnder(png: Blob): Promise<boolean> {
+    const drawn = this.unsentMarks('plugin');
+    let laid = false;
+    await this.addAssetFile(new File([png], 'sketch.png', { type: 'image/png' }), {
+      label: 'Sketch under the plugin',
+      intents: asset => [
+        { op: 'setUnderlay', underlay: { asset: asset.id, opacity: 0.6, visible: true } },
+      ],
+      // With the step itself, so that nothing else done meanwhile (a request's edit) takes the marks.
+      committed: step => {
+        laid = true;
+        const ids = new Set(drawn.map(m => m.id));
+        const rubbed = this.sketch.value.plugin.filter(
+          m => ids.has(m.id) && !this.sentMarks.value[m.id],
+        );
+        this.sketch.value = {
+          ...this.sketch.value,
+          plugin: this.sketch.value.plugin.filter(m => !rubbed.includes(m)),
+        };
+        this.marksBack.set(step, rubbed);
+      },
+    });
+    return laid;
   }
 
   /**
@@ -1332,7 +1717,7 @@ export class KitSession {
     at: XY,
     inside?: string,
   ): Promise<string[]> {
-    const kept: Array<{ meta: AssetMeta; label: string }> = [];
+    const kept: Array<{ meta: AssetMeta; name: string; label: string }> = [];
     for (const file of files) {
       const name = file.name ?? 'file';
       if (typeOfPath(assetName(name)).as !== 'audio') {
@@ -1344,12 +1729,21 @@ export class KitSession {
           file,
           path => !!this.doc.value.files[path] || kept.some(k => k.meta.id === path),
         );
-        kept.push({ meta, label: name.trim().replace(/\.[^.]+$/, '') || meta.name });
+        kept.push({ meta, name, label: name.trim().replace(/\.[^.]+$/, '') || meta.name });
       } catch (error) {
         this.toast('warn', error instanceof Error ? error.message : String(error));
       }
     }
     if (!kept.length) return [];
+    // Placed again once all are kept, with nothing awaited between that and the commit below: another drop may have
+    // taken a path meanwhile.
+    kept.forEach((k, i) => {
+      k.meta = this.assets.place(
+        k.meta,
+        k.name,
+        path => !!this.doc.value.files[path] || kept.some((o, j) => j < i && o.meta.id === path),
+      );
+    });
     const r = this.commit(
       kept.flatMap(({ meta, label }, i): Intent[] => [
         { op: 'addAsset', asset: meta },
@@ -1382,7 +1776,14 @@ export class KitSession {
     const fetcher = this.host?.fetch;
     if (!fetcher) throw new Error('den-kit cannot fetch files here.');
     const got = await fetcher.get(url, MAX_ASSET_BYTES);
-    const fromUrl = decodeURIComponent(new URL(got.url).pathname.split('/').at(-1) ?? '');
+    // The URL names the file only when the caller does not. Escapes that are not UTF-8 (a name in
+    // Shift_JIS, a bare %) stay as written: the name is cleaned as a dropped file's is.
+    let fromUrl = name ? '' : (new URL(got.url).pathname.split('/').at(-1) ?? '');
+    try {
+      fromUrl = decodeURIComponent(fromUrl);
+    } catch {
+      /* kept as written */
+    }
     const file = new File([got.bytes as BlobPart], name || fromUrl || 'imported', {
       type: got.type,
     });
@@ -1391,6 +1792,8 @@ export class KitSession {
   }
 
   // ---- Persistence --------------------------------------------------------------
+  /** The saved record could not be read when the work opened: it is not saved over while its copy is not kept. */
+  private unreadHeld = false;
   private scheduleSave() {
     if (!this.storage || this.refused.value) return;
     if (this.saveTimer) clearTimeout(this.saveTimer);
@@ -1403,6 +1806,7 @@ export class KitSession {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
+    if (this.unreadHeld) return;
     try {
       this.storage.setItem(AUTOSAVE_KEY, JSON.stringify(makeSaveRecord(this.doc.value)));
     } catch (error) {
@@ -1438,22 +1842,44 @@ export class KitSession {
   }
   /**
    * The work as a work file: its record, the contents of its files (a file that opens anywhere) and its playable
-   * build when it can be made (what is left out of it is said), all as the work was when the export started.
+   * build when it can be made, all as the work was when the export started. What is left out is said: files whose
+   * contents are missing (named once, for the work file and its build), and what the build could not make.
    */
   async exportWork(): Promise<Uint8Array> {
     const doc = this.doc.value;
     let build: PlayableBuild | undefined;
+    let buildMissing: string[] = [];
     try {
       const made = await buildPlayable(this, doc);
       build = made.build;
       for (const note of made.notes) this.toast('warn', note);
+      buildMissing = made.missing;
     } catch (error) {
       this.toast(
         'warn',
         `The work file has no playable build: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    return writeWorkFile(doc, hash => this.assets.bytes(hash), build);
+    const written = await writeWorkFile(
+      doc,
+      hash => this.assets.bytes(hash).catch(() => null),
+      build,
+    );
+    // Each file is named once: what the work file leaves out, its build lacks too.
+    if (written.missing.length)
+      this.toast(
+        'warn',
+        `The work file leaves out ${listPaths(written.missing)}, whose contents are missing.`,
+      );
+    // What only the build lacks: den-kit's own files it could not read (a work file names them
+    // without carrying them), and contents whose read failed while the build was made.
+    const buildOnly = buildMissing.filter(path => !written.missing.includes(path)).sort();
+    if (buildOnly.length)
+      this.toast(
+        'warn',
+        `The playable build leaves out ${listPaths(buildOnly)}: ${buildOnly.length === 1 ? 'it' : 'they'} could not be read (export again).`,
+      );
+    return written.bytes;
   }
   /** Open a work file in place of this work (one undo step); false when it is refused. */
   async importWork(bytes: Uint8Array): Promise<boolean> {
@@ -1491,7 +1917,7 @@ export class KitSession {
     return true;
   }
   importText(text: string): boolean {
-    const parsed = parseDocument(text, catalog);
+    const parsed = parseDocument(text, catalog, 'import');
     if (!parsed.ok) {
       this.toast('error', `Import refused: ${parsed.error}`);
       return false;
@@ -1537,4 +1963,12 @@ function safeStorage(): StorageLike | null {
   } catch {
     return null;
   }
+}
+
+/** Paths for a message: "a", "a and b", "a, b and c", the rest counted after five. */
+export function listPaths(paths: readonly string[]): string {
+  const shown = paths.length > 5 ? [...paths.slice(0, 5), `${paths.length - 5} more`] : paths;
+  return shown.length > 1
+    ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
+    : (shown[0] ?? '');
 }

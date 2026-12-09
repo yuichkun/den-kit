@@ -13,7 +13,7 @@ import type { AssetMeta } from '../work/ui.ts';
 import type { CompileClient } from '../sound/compile/compile-client.ts';
 import type { LookResult } from '../screen/look.ts';
 import type { PodSession } from '../workspace/pod-session.ts';
-import type { PageRect, Picture } from '../host/index.ts';
+import type { KeyNames, PageRect, Picture } from '../host/index.ts';
 import type { AI } from '../host/ai.ts';
 import type { Seeing } from './seeing.ts';
 import type { LlmController } from './llm.ts';
@@ -46,13 +46,19 @@ export interface AiSession {
     readonly source: 'tab' | 'shell' | null;
     picture(rect: PageRect, maxSide?: number): Promise<Picture>;
   };
+  /** The names of the person's keys, for the shortcuts den-kit's messages name. */
+  readonly keys: KeyNames;
   bridge: AI | null;
   requests: AiRequests | null;
   llm: LlmController | null;
   pod: PodSession | null;
   commit(intents: Intent[], options?: CommitOptions): CommitResult;
   onHistory(listener: HistoryListener): () => void;
-  look(options?: { picture?: boolean; doc?: PatchDocument }): Promise<LookResult>;
+  look(options?: {
+    picture?: boolean;
+    maxBytes?: number;
+    doc?: PatchDocument;
+  }): Promise<LookResult>;
   /** What the person is looking at now. */
   seeingNow(): Seeing;
   /** Where a view is on the page (CSS pixels). */

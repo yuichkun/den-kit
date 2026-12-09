@@ -311,7 +311,7 @@ export const kitIO: NodeDef[] = [
     singleton: true,
     summary:
       'MIDI → per-voice pitch/gate/velocity. Everything after it runs once per voice until Voice Mix.',
-    doc: 'mono: one voice, last-note priority (legato glides envelopes). poly: up to 16 voices with stealing. pitch is in Hz (equal temperament), note is the MIDI number, velocity 0..1, trigger is a one-sample pulse on each new note.',
+    doc: 'mono: one voice, last-note priority (legato glides envelopes). poly: up to 16 voices with stealing. pitch is in Hz (equal temperament), note is the MIDI number, velocity 0..1, trigger is a one-sample pulse on each new note. A note that takes a voice still sounding (a mono retrigger, a stolen voice) starts after the voice fades out (2 ms).',
     keywords: ['midi', 'keyboard', 'notes', 'poly', 'mono', 'synth'],
     config: [
       { id: 'mode', kind: 'enum', options: ['poly', 'mono'], default: 'poly' },
@@ -322,7 +322,7 @@ export const kitIO: NodeDef[] = [
         min: 1,
         max: 16,
         integer: true,
-        doc: 'Voices (mono must be 1).',
+        doc: 'Voices in poly; mono always plays one.',
       },
       {
         id: 'heldCapacity',
@@ -655,7 +655,10 @@ const valuePort = (node: PatchNode, id = 'value'): PortDef => {
     type: 'signal',
     role: 'control',
     hidden: true,
-    default: Math.min(max, Math.max(min, Number(node.config.initial ?? min))),
+    default: Math.min(
+      Math.max(min, max),
+      Math.max(Math.min(min, max), Number(node.config.initial ?? min)),
+    ),
     min,
     max,
     scale: node.config.scale === 'log' ? 'log' : 'linear',

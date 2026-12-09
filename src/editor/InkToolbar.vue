@@ -1,16 +1,17 @@
 <script setup lang="ts">
 // The sketch's tools, over the view while drawing: pen, marker, box,
-// arrow, sticky note, text, eraser; four colours; undo the last mark, rub all
-// out, keep marks after the AI is done; on the plugin, lay the sketch under it.
+// arrow, sticky note, text, eraser; four colours; take back the last change to
+// the sketch, rub all out, keep marks after the AI is done; on the plugin, lay the sketch under it.
 // Esc (or Done) puts the pen down; the marks stay for the next request.
 import { computed } from 'vue';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import { MARK_COLORS, COLOR_NAMES, type SketchView } from '../ai/sketch.ts';
 import type { InkTool } from './session.ts';
 
 const props = defineProps<{ view: SketchView }>();
 const emit = defineEmits<{ (e: 'underlay'): void }>();
 const session = useSession();
+const keyName = useKeys();
 const TOOLS: Array<{ tool: InkTool; icon: string; title: string }> = [
   { tool: 'pen', icon: '✎', title: 'Pen: draw, or circle things (loops go around them)' },
   { tool: 'marker', icon: '▰', title: 'Marker: a thick see-through stroke' },
@@ -24,8 +25,8 @@ const TOOLS: Array<{ tool: InkTool; icon: string; title: string }> = [
     icon: '→',
     title: 'Arrow: from one thing to another ("connect", "move this there")',
   },
-  { tool: 'note', icon: '🗒', title: 'Sticky note: click, type, Enter' },
-  { tool: 'text', icon: 'T', title: 'Text: click, type, Enter' },
+  { tool: 'note', icon: '🗒', title: 'Sticky note: click to write or edit, drag to move' },
+  { tool: 'text', icon: 'T', title: 'Text: click to write or edit, drag to move' },
   { tool: 'eraser', icon: '⌫', title: 'Eraser: click a mark to rub it out' },
 ];
 const unsent = computed(() => session.unsentMarks(props.view).length);
@@ -62,8 +63,8 @@ const all = computed(() => session.marksHere(props.view).length);
     <button
       type="button"
       class="tool"
-      title="Take back the last mark (⌘Z while drawing)"
-      :disabled="!unsent"
+      :title="`Take back the last change to the sketch (${keyName('mod+Z')} while drawing; ${keyName('mod+shift+Z')} or ${keyName('mod+Y')} does it again)`"
+      :disabled="!session.hasMarkStep(view)"
       data-testid="ink-undo"
       @click="session.undoMark(view)"
     >
@@ -72,10 +73,15 @@ const all = computed(() => session.marksHere(props.view).length);
     <button
       type="button"
       class="tool"
-      title="Rub out the sketch"
+      :title="`Rub out the sketch (${keyName('mod+Z')} brings it back)`"
       :disabled="!all"
       data-testid="ink-clear"
-      @click="session.clearSketch(view)"
+      @click="
+        session.rubOut(
+          view,
+          session.marksHere(view).map(m => m.id),
+        )
+      "
     >
       🗑
     </button>

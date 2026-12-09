@@ -4,19 +4,22 @@
 // an undo step), a terminal into the pod (the AI's commands show here too, with
 // their output), and the pod check (what working in the pod feels like, measured).
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import { GENERATED_FILES, checkPath, isGenerated, textFiles } from '../work/files.ts';
 import { kitFiles } from '../screen/kit-files.ts';
 import { templateFiles, withTemplate } from '../workspace/template.ts';
+import { indent } from './indent.ts';
 import { PodCheck, secs } from '../workspace/pod-check.ts';
 import CodeArea from './CodeArea.vue';
 import NetworkPanel from './NetworkPanel.vue';
 import { highlight, languageFor } from './highlight.ts';
+import { composing } from './keys.ts';
 
 const props = defineProps<{
   /** A file to open (from the inspector's "Open its file"). */ open?: string | null;
 }>();
 const session = useSession();
+const keyName = useKeys();
 const pod = session.pod;
 const check = podCheck();
 const project = computed(() => {
@@ -101,7 +104,8 @@ function create() {
 }
 function remove() {
   if (readOnly.value || !project.value?.files[current.value]) return;
-  if (!confirm(`Delete ${current.value} from the work? (⌘Z brings it back.)`)) return;
+  if (!confirm(`Delete ${current.value} from the work? (${keyName('mod+Z')} brings it back.)`))
+    return;
   session.commit([{ op: 'setProjectFiles', files: { [current.value]: null } }], {
     label: `Delete ${current.value}`,
   });
@@ -109,17 +113,13 @@ function remove() {
   draft.value = text(current.value);
 }
 function editorKey(e: KeyboardEvent) {
+  if (composing(e)) return;
   if ((e.metaKey || e.ctrlKey) && e.key === 's') {
     e.preventDefault();
     keep();
   } else if (e.key === 'Tab') {
     e.preventDefault();
-    const t = e.target as HTMLTextAreaElement;
-    const a = t.selectionStart;
-    draft.value = `${draft.value.slice(0, a)}  ${draft.value.slice(t.selectionEnd)}`;
-    void nextTick(() => {
-      t.selectionStart = t.selectionEnd = a + 2;
-    });
+    indent(e.target as HTMLTextAreaElement);
   }
   e.stopPropagation();
 }
@@ -140,7 +140,7 @@ async function run() {
     if (r.changed.length)
       session.toast(
         'info',
-        `Kept in the work: ${r.changed.slice(0, 4).join(', ')}${r.changed.length > 4 ? ` and ${r.changed.length - 4} more` : ''} (⌘Z takes it back).`,
+        `Kept in the work: ${r.changed.slice(0, 4).join(', ')}${r.changed.length > 4 ? ` and ${r.changed.length - 4} more` : ''} (${keyName('mod+Z')} takes it back).`,
       );
     if (r.skipped.length) session.toast('warn', `Not kept: ${r.skipped.slice(0, 3).join('; ')}`);
   } catch (error) {
@@ -149,6 +149,7 @@ async function run() {
 }
 function shellKey(e: KeyboardEvent) {
   e.stopPropagation();
+  if (composing(e)) return;
   if (e.key === 'Enter') {
     e.preventDefault();
     void run();
@@ -290,7 +291,7 @@ export function podCheck(): PodCheck {
             placeholder="src/parts/new.ts"
             spellcheck="false"
             @keydown.stop
-            @keydown.enter="create"
+            @keydown.enter="!composing($event) && create()"
           /><button class="small" @click="create">New</button>
         </div>
       </div>
@@ -300,7 +301,9 @@ export function podCheck(): PodCheck {
           <span v-if="readOnly" class="muted small"
             >made by den-kit from the patch (read only)</span
           >
-          <span v-else-if="dirty" class="muted small">changed — ⌘S keeps it in the work</span>
+          <span v-else-if="dirty" class="muted small"
+            >changed — {{ keyName('mod+S') }} keeps it in the work</span
+          >
           <span class="spacer" />
           <button
             v-if="!readOnly"
@@ -309,7 +312,7 @@ export function podCheck(): PodCheck {
             data-testid="file-keep"
             @click="keep"
           >
-            Keep <kbd>⌘S</kbd>
+            Keep <kbd>{{ keyName('mod+S') }}</kbd>
           </button>
           <button
             v-if="!readOnly && project?.files[current] !== undefined"

@@ -40,14 +40,16 @@ export default part({
       const dpr = devicePixelRatio,
         w = kit.size.width,
         h = kit.size.height;
-      if (canvas.width !== Math.round(w * dpr)) {
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
       }
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
       angle += dt * kit.props.speed * (0.5 + kit.audio.level * 4);
-      g.strokeStyle = getComputedStyle(root).getPropertyValue('--dk-accent');
+      // The Colour setting: a look token (its --dk- variable) or any CSS colour.
+      g.strokeStyle =
+        getComputedStyle(root).getPropertyValue(`--dk-${kit.props.color}`) || kit.props.color;
       g.lineWidth = 6;
       g.beginPath();
       g.arc(
@@ -61,7 +63,7 @@ export default part({
       // … kit.audio.wave, kit.audio.spectrum, kit.value('kcut') …
     });
     // The canvas is a knob with den-kit's knob behavior: drag up and down, the
-    // wheel, the arrow keys, a double-click for the default; one drag is one ⌘Z step.
+    // wheel, the arrow keys, a double-click for the default; one drag is one undo step.
     const knob = behaviors.createKnob(CONTROLS.kcut);
     const unbind = kit.bind(knob, 'kcut');
     const unlisten = behaviors.listen(canvas, knob);
@@ -94,7 +96,7 @@ The same part can be placed several times with different props.
   `createKeyboard`, `createMeter`. `behaviors.listen(element, behavior)` feeds a
   behavior the element's pointer, wheel and keys, and `kit.bind(behavior, id)`
   lets it move a control. A control drawn this way behaves like den-kit's (same
-  drag, wheel and keys, one drag one ⌘Z step); prefer it to handling input by hand.
+  drag, wheel and keys, one drag one undo step); prefer it to handling input by hand.
 - `kit.audio` — the plugin's output now: `level`, `peak`, `wave` (256 samples),
   `spectrum` (64 bands, low to high, 0..1). Read it in `kit.frame(...)`.
 - `kit.props` / `kit.onProps(fn)` — this part's settings.
@@ -105,8 +107,8 @@ The same part can be placed several times with different props.
 - `kit.size`, `kit.onResize(fn)` — the box in design pixels (draw for
   `devicePixelRatio`).
 - `kit.mode` — `'play'` or `'edit'` (being laid out; no mouse then).
-- `await kit.asset(path)` — a file of the work (assets/…) as a URL you can use,
-  or null when there is none.
+- `await kit.asset(path)` — a file of the work (assets/…), text files such as
+  .json included, as a URL you can fetch or load, or null when there is none.
 - A code part reaches only its own origin and the origins the musician allowed
   for this work. To need one (an API, a live stream), list it with its reason:
   kit_apply_ops `{"op":"setNetwork","network":[{"origin":"https://api.example.com","reason":"…"}]}`;

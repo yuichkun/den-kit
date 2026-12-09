@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
-import { generate } from '../../../src/sound/codegen.ts';
+import { generate, steppedParams } from '../../../src/sound/codegen.ts';
 import { inlineCodebox } from '../../../src/sound/codebox.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import { emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
@@ -89,7 +89,7 @@ describe('codegen', () => {
     expect(g.source).toContain('gate: gate, retrigger: trigger, reset: clear');
     expect(g.source).toMatch(/gat\.write\([^;]*, clear\.or\(trigger\)\);/);
     expect(g.source).toMatch(
-      /sig\.write\([^;]*, tuning\.read\(v\.note\.max\(0\)\)\);[\s\S]{0,200}const osc1 = p\.osc1\.tick\(sig\.read\([^)]*\), gat\.read\([^)]*\)\)/,
+      /sig\.write\([^;]*, tuning\.read\(voiceNote\.read\(n\)\.max\(0\)\)\);[\s\S]{0,200}const osc1 = p\.osc1\.tick\(sig\.read\([^)]*\), gat\.read\([^)]*\)\)/,
     );
     expect(g.source).toContain('select(clear, f32(0), osc1)');
   });
@@ -115,6 +115,44 @@ describe('codegen', () => {
     expect(g.params.map(p => p.name)).toContain('trem1_depth');
     expect(g.values.trem1_depth).toBe(0.08);
     expect(g.voices).toEqual({ node: 'voice1', capacity: 4, mode: 'poly' });
+  });
+  it('gates and pitch in steps take a new value at once; other values glide', () => {
+    const doc = build(
+      node('mtof1', 'kit.mtof'),
+      node('osc1', 'den.oscillator'),
+      node('pm1', 'kit.pitchMod'),
+      node('osc2', 'den.oscillator'),
+      node('k1', 'ui.knob', { config: { min: 36, max: 84, unit: 'note' } }),
+      node('mtof2', 'kit.mtof'),
+      node('osc3', 'den.oscillator'),
+      node('k2', 'ui.knob'),
+      node('gain1', 'kit.gain'),
+      node('mix1', 'kit.crossfade'),
+      node('verb1', 'den.algorithmicReverb'),
+      node('out1', 'kit.out'),
+      wire('mtof1.out', 'osc1.frequency'),
+      wire('pm1.out', 'osc2.frequency'),
+      wire('k1.out', 'mtof2.note'),
+      wire('mtof2.out', 'osc3.frequency'),
+      wire('osc1.out', 'mix1.a'),
+      wire('osc2.out', 'mix1.b'),
+      wire('mix1.out', 'gain1.in'),
+      wire('k2.out', 'gain1.gain'),
+      wire('gain1.out', 'verb1.left'),
+      wire('verb1.left', 'out1.left'),
+      wire('osc3.out', 'out1.right'),
+    );
+    const g = generate(doc, catalog);
+    expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
+    const stepped = steppedParams(g);
+    // A bypass is a gate, a note number and a transposition in semitones are pitch in steps,
+    // and a knob that sets a note is one too.
+    for (const name of ['verb1_bypass', 'mtof1_note', 'pm1_semitones', 'k1_value'])
+      expect(stepped).toContain(name);
+    for (const name of ['k2_value', 'mix1_mix', 'verb1_mix']) {
+      expect(g.params.map(p => p.name)).toContain(name);
+      expect(stepped).not.toContain(name);
+    }
   });
   it('maps node lines for the code view', () => {
     const g = generate(starter('bass', catalog), catalog);

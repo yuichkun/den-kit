@@ -38,6 +38,8 @@ function storage(initial: Record<string, string> = {}) {
     keys: async prefix => [...data.keys()].filter(k => k.startsWith(prefix)),
     readContent: async () => null,
     writeContent: async () => undefined,
+    listContents: async () => [],
+    removeContent: async () => undefined,
   };
   return s;
 }
@@ -60,6 +62,21 @@ describe("the editor's records", () => {
     records.setItem('den-kit:work', 'newest');
     await records.flush();
     expect(s.data.get('den-kit:work')).toBe('newest');
+  });
+
+  it('says whether the last change to one key is kept, once it has reached the host', async () => {
+    const s = storage();
+    const write = s.write;
+    s.write = async (key, value) => {
+      if (key === 'den-kit:copy') throw new Error('QuotaExceededError');
+      return write(key, value);
+    };
+    const records = await hostRecords(s, 'den-kit:');
+    records.setItem('den-kit:copy', 'record');
+    records.setItem('den-kit:work', 'work');
+    expect(await records.kept('den-kit:copy')).toBe(false);
+    expect(await records.kept('den-kit:work')).toBe(true);
+    expect(s.data.get('den-kit:work')).toBe('work');
   });
 
   it('reads what the host keeps, and writes each change through', async () => {

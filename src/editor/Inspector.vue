@@ -4,12 +4,12 @@
 import { computed, ref, watch } from 'vue';
 import { isParamInput, type ConfigDef, type PortDef } from '../work/catalog.ts';
 import type { ConfigValue } from '../work/schema.ts';
-import { RANGE_UNITS, membersOf, partInterface, usesOf } from '../work/parts.ts';
+import { RANGE_UNITS, membersOf, partInterface, scopeHere, usesOf } from '../work/parts.ts';
 import type { PartParam } from '../work/schema.ts';
 import { describeDiff } from '../work/library.ts';
 import { describeFace } from '../work/face.ts';
 import { faceOnPlugin } from '../screen/faces.ts';
-import { useSession } from './context.ts';
+import { useKeys, useSession } from './context.ts';
 import { vLabelled } from './labelled.ts';
 import { ControlError, controlFor } from '../screen/controls.ts';
 import ValueField from './ValueField.vue';
@@ -21,6 +21,7 @@ import { assetsOf } from '../work/ui.ts';
 
 const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
 const session = useSession();
+const keyName = useKeys();
 const node = computed(() =>
   session.selection.value.length === 1
     ? session.doc.value.nodes[session.selection.value[0]!]
@@ -28,7 +29,15 @@ const node = computed(() =>
 );
 const def = computed(() => (node.value ? session.catalog.find(node.value.type) : undefined));
 const scope = computed(() =>
-  node.value ? (session.validation.value.analysis.scope.get(node.value.id) ?? 'global') : 'global',
+  node.value
+    ? scopeHere(
+        session.doc.value,
+        session.catalog,
+        session.partPath.value,
+        node.value.id,
+        session.validation.value,
+      )
+    : 'global',
 );
 const label = ref('');
 watch(
@@ -39,9 +48,11 @@ watch(
   { immediate: true },
 );
 /**
- * Text typed in a name field, kept with the module or part it was typed for: a press on the
+ * Text typed in a field, kept with the module or part it was typed for: a press on the
  * empty patch empties the selection before the field's change arrives, and the change saves it
- * there. Esc drops it, and the field shows what the work has again.
+ * there. Esc drops it, and the field shows what the work has again. So does a change of the
+ * work to what the field shows (the AI's, an undo), which never leaves text the person no
+ * longer sees to be saved over it.
  */
 function typed() {
   let draft: { for: string; text: string } | null = null;
@@ -54,9 +65,23 @@ function typed() {
       draft = null;
       return d;
     },
+    drop(id: string) {
+      if (draft?.for === id) draft = null;
+    },
   };
 }
+/** Drops what was typed for a module or part when the work changes what its field shows (`shows`: its id and the text). */
+function dropWhenChanged(
+  field: ReturnType<typeof typed>,
+  shows: () => readonly [id: string | undefined, text: string | undefined],
+) {
+  watch(shows, ([id, text], [was, wasText]) => {
+    // Another module or part in the field is not a change of the work: the text stays for the one it was typed for.
+    if (id !== undefined && id === was && text !== wasText) field.drop(id);
+  });
+}
 const typedLabel = typed();
+dropWhenChanged(typedLabel, () => [node.value?.id, node.value?.label]);
 function saveLabel() {
   const d = typedLabel.take();
   const n = d && session.doc.value.nodes[d.for];
@@ -77,9 +102,14 @@ const issues = computed(() => {
       : i.node === node.value!.id,
   );
 });
-const inputs = computed(() =>
-  node.value ? session.catalog.inputs(node.value).filter(p => !p.hidden) : [],
-);
+/** The inputs listed here. A grid's steps are set on the module; one with a cable in is listed, so the cable can be taken out. */
+const inputs = computed(() => {
+  if (!node.value) return [];
+  const steps = new Set(session.catalog.grid(node.value).flat());
+  return session.catalog
+    .inputs(node.value)
+    .filter(p => !p.hidden && (!steps.has(p.id) || !!incoming(p.id)));
+});
 const incoming = (port: string) =>
   edges.value.find(e => e.to.node === node.value?.id && e.to.port === port);
 
@@ -88,10 +118,20 @@ function commit(...args: Parameters<typeof session.commit>) {
   if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
   return r;
 }
-function setConfig(c: ConfigDef, raw: string | boolean) {
+function setConfig(c: ConfigDef, raw: string | boolean, id = node.value!.id) {
   const value: ConfigValue =
     c.kind === 'number' ? Number(raw) : c.kind === 'boolean' ? Boolean(raw) : String(raw);
-  commit([{ op: 'setConfig', node: node.value!.id, key: c.id, value }]);
+  commit([{ op: 'setConfig', node: id, key: c.id, value }]);
+}
+/** A number typed in a setting's field, saved for the module it was typed for (as a name is). */
+const typedConfig = typed();
+dropWhenChanged(typedConfig, () => [
+  node.value?.id,
+  node.value && JSON.stringify(node.value.config),
+]);
+function saveConfig(c: ConfigDef) {
+  const d = typedConfig.take();
+  if (d && session.doc.value.nodes[d.for]) setConfig(c, d.text, d.for);
 }
 function expose(port: string) {
   let made;
@@ -161,6 +201,8 @@ const soloPath = computed(() =>
 const alone = computed(() => JSON.stringify(session.solo.value) === JSON.stringify(soloPath.value));
 const typedName = typed(),
   typedDoc = typed();
+dropWhenChanged(typedName, () => [shown.value?.id, shown.value?.name]);
+dropWhenChanged(typedDoc, () => [shown.value?.id, shown.value?.doc]);
 function rename() {
   const d = typedName.take();
   const p = d && session.doc.value.parts[d.for];
@@ -180,6 +222,10 @@ function describe() {
     commit([{ op: 'updatePart', part: p.id, doc: d.text || null }], {
       label: 'Describe part',
     });
+}
+function cancelDescribe() {
+  typedDoc.take();
+  partDoc.value = shown.value?.doc ?? '';
 }
 function unpack() {
   const r = commit([{ op: 'unpackPart', node: node.value!.id }], { label: 'Unpack a part' });
@@ -326,6 +372,7 @@ function updateMine() {
         data-testid="part-doc"
         @input="typedDoc.input(shown.id, $event)"
         @change="describe"
+        @keydown.escape="cancelDescribe"
       />
       <div class="muted small-text">
         {{ insideCount }} module{{ insideCount === 1 ? '' : 's' }} inside · used
@@ -356,10 +403,10 @@ function updateMine() {
         <template v-if="usedPart">
           <button
             data-testid="part-unpack"
-            title="Put the modules back in place of this part (⇧⌘G)"
+            :title="`Put the modules back in place of this part (${keyName('mod+shift+G')})`"
             @click="unpack"
           >
-            Unpack <span class="kbd-hint">⇧⌘G</span>
+            Unpack <span class="kbd-hint">{{ keyName('mod+shift+G') }}</span>
           </button>
           <button
             data-testid="part-detach"
@@ -576,7 +623,8 @@ function updateMine() {
             :max="c.max"
             :step="c.integer ? 1 : 'any'"
             :data-config="c.id"
-            @change="setConfig(c, ($event.target as HTMLInputElement).value)"
+            @input="typedConfig.input(node.id, $event)"
+            @change="saveConfig(c)"
           />
         </div>
       </div>
@@ -603,7 +651,6 @@ function updateMine() {
               />
             </template>
             <ValueField v-else :node="node.id" :port="p" :value="node.values[p.id]" />
-            <span class="muted unit">{{ p.unit }}</span>
             <button
               v-if="node.inside"
               class="small ptoggle"
@@ -644,7 +691,11 @@ function updateMine() {
     </template>
     <div v-else-if="session.selection.value.length > 1" class="section">
       <h3>{{ session.selection.value.length }} modules selected</h3>
-      <div class="muted">Make a part (⌘G), delete, copy (⌘C) or duplicate (⌘D).</div>
+      <div class="muted">
+        Make a part ({{ keyName('mod+G') }}), delete, copy ({{ keyName('mod+C') }}) or duplicate ({{
+          keyName('mod+D')
+        }}).
+      </div>
     </div>
     <div v-else-if="!shown" class="section empty">
       <div class="muted">Select a module to see all of its settings.</div>
@@ -666,14 +717,17 @@ function updateMine() {
   margin-top: 4px;
   font-size: 12px;
 }
+/* Names are shown as written: a long one with no spaces (a file's name) breaks where it must. */
 .mname {
   font-size: 15px;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 .msub {
   color: var(--text-muted);
   font-size: 12px;
   margin: 2px 0 4px;
+  overflow-wrap: anywhere;
 }
 .mono {
   font-family: var(--font-mono);
@@ -685,10 +739,6 @@ function updateMine() {
 }
 .small {
   padding: 0 6px;
-  font-size: 11px;
-}
-.unit {
-  width: 24px;
   font-size: 11px;
 }
 .row select,

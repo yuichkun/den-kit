@@ -1,26 +1,25 @@
 <script setup lang="ts">
-// "New": where a patch starts. It appears only when asked for (⌥⌘N, Patch ▸
-// New…) and on the very first launch, and goes away as soon as something is
-// picked (or with Esc); it never stays on screen. Everything works from the
-// keyboard: type what you want and press Enter, or pick a work from the
-// showcase (arrows) and, the Subway way, the look it should wear (Tab to the
-// looks, arrows, Enter). Sounds without a screen are at the bottom. Whatever is picked replaces the
-// patch (den-kit keeps one work), and the screen says so whenever there is a patch to lose.
+// The first launch and Patch ▸ New: start from a work, its look, a sound, or a typed
+// request. A request waits for the person to submit it while the AI is ready. Choosing
+// a starter or submitting a request replaces the patch; Esc keeps it.
 import { assetsOf } from '../work/ui.ts';
 import { shippedPath } from '../work/files.ts';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { STARTERS, emptyStarter, partStarter, type StarterId } from '../work/starters.ts';
 import { emptyDocument, type PatchDocument } from '../work/schema.ts';
 import { generate } from '../sound/codegen.ts';
 import { pluginSpec } from '../screen/build.ts';
+import { SHOW_CANVAS_ERRORS } from '../screen/canvas-runtime.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import { WORKS, type Work } from '../screen/showcase/index.ts';
 import { useSession } from './context.ts';
-import { MAX_REQUEST } from '../ai/requests.ts';
+import { MAX_REQUEST, NO_LLM_REASON } from '../ai/requests.ts';
+import { cutText } from '../work/text.ts';
 
 defineProps<{ replaces?: boolean }>();
 const emit = defineEmits<{ (e: 'close', asked: boolean): void; (e: 'settings'): void }>();
 const session = useSession();
+provide(SHOW_CANVAS_ERRORS, false);
 // Settings open from here when the host lets the person manage the AI account in den-kit.
 const hasSettings = !!session.host?.ai?.account;
 const SOUNDS: Record<StarterId, string> = {
@@ -31,7 +30,13 @@ const SOUNDS: Record<StarterId, string> = {
   rhythmic: 'Rhythmic delay',
 };
 type Section = 'describe' | 'works' | 'looks' | 'sounds';
-const section = ref<Section>('describe');
+const order: Section[] = session.requests
+  ? ['describe', 'works', 'looks', 'sounds']
+  : ['works', 'looks', 'sounds'];
+const section = ref<Section>(order[0]!);
+const requestReason = computed(() =>
+  session.llm?.ready ? null : (session.llm?.reason() ?? NO_LLM_REASON),
+);
 const work = ref(0);
 const look = ref(-1); // -1: the work's own look
 const sound = ref(0);
@@ -69,16 +74,18 @@ async function start(
   options: { work?: Work; look?: Work; sound?: StarterId | 'empty' | 'part' } = {},
 ) {
   const request = text.value.trim();
-  const name = request ? request.slice(0, 40) : 'Untitled';
+  const part = kind === 'sound' && options.sound === 'part';
+  const asked = (kind === 'describe' || part) && !!request;
+  if (asked && requestReason.value !== null) return;
+  const name = request ? cutText(request, 40) : 'Untitled';
   void session.ensureAudio().then(ok => {
     if (ok) void session.connectMidi();
   }); // picking is the click that may start sound
   // A part: open from the inside; what was typed is asked there (build it small, then use it again).
-  const part = kind === 'sound' && options.sound === 'part';
   if (kind === 'work' && options.work) session.loadWork(options.work, options.look);
   else if (part) {
     session.replace(
-      partStarter(session.catalog, request ? request.slice(0, 40) : 'Part'),
+      partStarter(session.catalog, request ? cutText(request, 40) : 'Part'),
       'Start from a part',
     );
     session.enterPart('part1');
@@ -92,7 +99,6 @@ async function start(
   else if (kind === 'sound' && options.sound === 'empty')
     session.replace(emptyStarter(session.catalog, name), 'New patch');
   else session.replace(emptyDocument(name), 'New patch');
-  const asked = (kind === 'describe' || part) && !!request;
   emit('close', asked);
   if (asked) await session.requests?.run(request, { via: 'typed' });
 }
@@ -101,7 +107,6 @@ function enter() {
   if (section.value === 'sounds') return start('sound', { sound: sounds.value[sound.value]!.id });
   return start('work', { work: WORKS[work.value], look: chosenLook.value });
 }
-const ORDER: Section[] = ['describe', 'works', 'looks', 'sounds'];
 // It has the keys: they are heard on the document and go no further, so moving off the text field (it
 // loses focus) keeps them working, and the work underneath (its views, the computer keys, the app's
 // shortcuts) never hears them. A dialog over it (Settings) listens on the window and hears them first.
@@ -130,8 +135,8 @@ function key(e: KeyboardEvent) {
     else void enter();
   } else if (e.key === 'Tab') {
     e.preventDefault();
-    const i = ORDER.indexOf(section.value);
-    focusSection(ORDER[(i + (e.shiftKey ? -1 : 1) + ORDER.length) % ORDER.length]!);
+    const i = order.indexOf(section.value);
+    focusSection(order[(i + (e.shiftKey ? -1 : 1) + order.length) % order.length]!);
   } else if (typingText) return;
   else if (e.key === 'ArrowDown') {
     if (section.value === 'describe') {
@@ -152,7 +157,7 @@ function key(e: KeyboardEvent) {
       if (work.value - COLUMNS >= 0) move('works', -COLUMNS);
       else {
         e.preventDefault();
-        focusSection('describe');
+        if (session.requests) focusSection('describe');
       }
     } else if (section.value === 'looks') {
       e.preventDefault();
@@ -171,19 +176,27 @@ function key(e: KeyboardEvent) {
 }
 onMounted(() => {
   document.addEventListener('keydown', key, true);
-  void nextTick(() => input.value?.focus());
+  void nextTick(() => {
+    if (input.value) input.value.focus();
+    else sheet.value?.querySelector<HTMLButtonElement>('.work.current')?.focus();
+  });
 });
-// On a small window the sheet scrolls: keep what the keys are on in view.
+// On a small window the sheet scrolls: keep what the keys are on in view, which is in the
+// section they are in (the work chosen stays marked while the keys are on the looks).
 const sheet = ref<HTMLElement | null>(null);
-watch(
-  [work, look, sound, section],
-  () =>
-    void nextTick(() =>
-      sheet.value
-        ?.querySelector<HTMLElement>('.row.current, .work.current')
-        ?.scrollIntoView({ block: 'nearest' }),
-    ),
-);
+const KEYS_ON: Record<Section, string> = {
+  describe: '.describe',
+  works: '.work.current',
+  looks: '.row.looks .chip.on',
+  sounds: '.row.sounds .chip.on',
+};
+watch([work, look, sound, section], () => {
+  void nextTick(() => {
+    const current = sheet.value?.querySelector<HTMLElement>(KEYS_ON[section.value]);
+    if (!session.requests) current?.focus({ preventScroll: true });
+    current?.scrollIntoView({ block: 'nearest' });
+  });
+});
 onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
 </script>
 
@@ -206,12 +219,14 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
         Starting replaces the current patch.
       </p>
       <input
+        v-if="session.requests"
         ref="input"
         v-model="text"
         class="describe"
         :class="{ current: section === 'describe' }"
         type="text"
         data-testid="start-describe"
+        :aria-describedby="requestReason ? 'start-request-reason' : undefined"
         :maxlength="MAX_REQUEST"
         placeholder="Describe it — e.g. “a warm acid bass”, “make a bass” — and press Enter"
         autocomplete="off"
@@ -219,11 +234,15 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
         @focus="section = 'describe'"
         @input="section = 'describe'"
       />
-      <div v-if="text.length >= MAX_REQUEST" class="hint limit" data-testid="start-limit">
+      <p v-if="session.requests && requestReason" id="start-request-reason" class="hint field-hint">
+        {{ requestReason }}
+      </p>
+      <div v-if="text.length >= MAX_REQUEST" class="hint field-hint" data-testid="start-limit">
         Up to {{ MAX_REQUEST }} characters
       </div>
       <div class="or">
-        or start from a work <span class="hint">← → ↑ ↓ choose · Tab: the look · Enter: start</span>
+        {{ session.requests ? 'or start from a work' : 'Start from a work' }}
+        <span class="hint">← → ↑ ↓ choose · Tab: the look · Enter: start</span>
       </div>
       <div class="works" role="listbox">
         <button
@@ -394,7 +413,7 @@ h1 {
 .replaces {
   margin: -8px 0 12px;
 }
-.limit {
+.field-hint {
   margin: 6px 4px 0;
 }
 .works {

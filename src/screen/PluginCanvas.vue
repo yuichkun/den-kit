@@ -5,9 +5,10 @@
 // takes the mouse while the plugin plays and can move controls (f.set): what it
 // writes during one press, or one burst of wheel turns, is one gesture, so one
 // ⌘Z takes it back, as with a knob. A broken or slow canvas shows its error in its
-// box and never stops the rest of the plugin.
+// box in the editor and leaves its space blank on the start screen.
 import { inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { COLOR_TOKENS, tokenVar, type CanvasElement } from '../work/ui.ts';
+import { NOTCH_PX, notchesOf } from '../behaviors/index.ts';
 import { toUnit } from './format.ts';
 import { TAP } from './meters.ts';
 import {
@@ -18,7 +19,13 @@ import {
   type CanvasPointerEvent,
   type CanvasPointerType,
 } from './canvas-api.ts';
-import { CANVAS_RUNNERS, CanvasRunner, type CanvasFrame } from './canvas-runtime.ts';
+import {
+  CANVAS_RUNNERS,
+  CanvasRunner,
+  SCALE,
+  SHOW_CANVAS_ERRORS,
+  type CanvasFrame,
+} from './canvas-runtime.ts';
 import type { WidgetSpec } from './spec.ts';
 
 const props = defineProps<{
@@ -32,9 +39,12 @@ const emit = defineEmits<{
   (e: 'set', id: string, values: Record<string, number | boolean>, gesture: string): void;
 }>();
 const tap = inject(TAP, null);
+const showErrors = inject(SHOW_CANVAS_ERRORS, true);
 const box = ref<HTMLElement | null>(null);
 const canvas = ref<HTMLCanvasElement | null>(null);
 const error = ref<string | null>(null);
+/** The canvas has drawn a frame since it (re)started; its box says so in data-canvas-state (drawn, error or loading), which the look waits for. */
+const drawn = ref(false);
 const interactive = ref(false);
 const cursor = ref('default');
 let runner: CanvasRunner | null = null;
@@ -51,10 +61,13 @@ function size() {
   const rect = el.getBoundingClientRect();
   const w = props.element.rect.w,
     h = props.element.rect.h;
+  // Its scale on screen, with the turn undone (the box measured bounds the turned canvas).
+  const a = ((props.element.style?.rotate ?? 0) * Math.PI) / 180;
+  const shown = rect.width / Math.max(1, w * Math.abs(Math.cos(a)) + h * Math.abs(Math.sin(a)));
   return {
     w,
     h,
-    ratio: Math.min(4, Math.max(0.25, (rect.width / Math.max(1, w)) * devicePixelRatio)),
+    ratio: Math.min(4, Math.max(0.25, shown * devicePixelRatio)),
   };
 }
 function readColors() {
@@ -214,6 +227,13 @@ function down(e: PointerEvent) {
   if (!live() || e.button !== 0) return;
   e.preventDefault();
   e.stopPropagation();
+  // The focus moves as on a click, which the default prevented above would not do: off a text field (the AI prompt,
+  // say) to the nearest ancestor that takes it, so the computer keys play again. Only a first finger moves it.
+  if (e.isPrimary) {
+    const holder = box.value!.parentElement?.closest<HTMLElement>('[tabindex]');
+    if (holder) holder.focus({ preventScroll: true });
+    else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }
   box.value!.setPointerCapture(e.pointerId);
   startGesture(true);
   send('down', e, { down: true, over: true, dx: 0, dy: 0 });
@@ -235,8 +255,9 @@ function leave(e: PointerEvent) {
 function wheel(e: WheelEvent) {
   if (!live()) return;
   e.preventDefault();
-  const scale = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
-  send('wheel', e, { dx: e.deltaX * scale, dy: e.deltaY * scale, over: true });
+  // In notches, as the knobs and sliders count the wheel (src/behaviors/dom.ts): 100 a notch.
+  const n = notchesOf(e, devicePixelRatio);
+  send('wheel', e, { dx: n.x * NOTCH_PX, dy: n.y * NOTCH_PX, over: true });
 }
 function dbl(e: MouseEvent) {
   if (live()) {
@@ -253,6 +274,7 @@ async function start() {
   runner = null;
   acked = 0;
   error.value = null;
+  drawn.value = false;
   interactive.value = false;
   cursor.value = 'default';
   generation.value++;
@@ -267,7 +289,11 @@ async function start() {
     status: s => {
       error.value = s.error ? `${s.error}${s.line ? ` (line ${s.line})` : ''}` : null;
       emit('status', s.error, s.line);
-      if (s.error) endGesture();
+      if (!s.error) return;
+      endGesture();
+      // A stopped canvas takes no more mouse: the controls under it play, with the usual cursor.
+      interactive.value = false;
+      cursor.value = 'default';
     },
     loaded: on => {
       interactive.value = on;
@@ -277,6 +303,9 @@ async function start() {
       if ((CANVAS_CURSORS as readonly string[]).includes(c)) cursor.value = c;
     },
     handled: onHandled,
+    drawn: () => {
+      drawn.value = true;
+    },
   });
   CANVAS_RUNNERS.set(el, runner);
 }
@@ -300,7 +329,11 @@ watch(
 );
 watch(
   () => JSON.stringify(props.element.props),
-  () => runner?.setProps(props.element.props),
+  () => {
+    // A canvas stopped by an error starts over: the new props may be what fixes it.
+    if (error.value) void start();
+    else runner?.setProps(props.element.props);
+  },
 );
 watch(
   () => [props.element.rect.w, props.element.rect.h],
@@ -315,6 +348,27 @@ watch(
     }
   },
 );
+
+// The canvas draws at the pixels it is shown with. The plugin's scale and the screen's
+// pixel density change them without resizing the canvas element, so each sends the size again.
+const pluginScale = inject(SCALE, null);
+watch(
+  () => pluginScale?.value,
+  () => runner?.resize(size()),
+  { flush: 'post' },
+);
+let density: MediaQueryList | null = null;
+function watchDensity() {
+  density?.removeEventListener('change', densityChanged);
+  density = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+  density.addEventListener('change', densityChanged);
+}
+function densityChanged() {
+  runner?.resize(size());
+  watchDensity();
+}
+onMounted(watchDensity);
+onBeforeUnmount(() => density?.removeEventListener('change', densityChanged));
 </script>
 
 <template>
@@ -324,6 +378,7 @@ watch(
     :class="{ live: play && interactive }"
     :style="play && interactive ? { cursor } : undefined"
     :data-canvas-error="error ?? undefined"
+    :data-canvas-state="error ? 'error' : drawn ? 'drawn' : 'loading'"
     :data-interactive="interactive ? '' : undefined"
     @pointerdown="down"
     @pointermove="move"
@@ -332,8 +387,8 @@ watch(
     @pointerleave="leave"
     @dblclick="dbl"
   >
-    <canvas :key="generation" ref="canvas" class="surface" />
-    <div v-if="error" class="error" data-testid="canvas-error">{{ error }}</div>
+    <canvas v-show="showErrors || !error" :key="generation" ref="canvas" class="surface" />
+    <div v-if="showErrors && error" class="error" data-testid="canvas-error">{{ error }}</div>
   </div>
 </template>
 

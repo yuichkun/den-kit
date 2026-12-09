@@ -12,12 +12,18 @@ den-kit starts its sound on the first click or key press. What it shows, and wha
 - **Sound paused**: click anywhere to resume.
 - **No sound**, with the reason under it: click anywhere to try again.
 - **Nothing to play** in the toolbar: connect a module to **Out**.
-- **Error** in the toolbar: the patch does not compile, so den-kit keeps playing the last
-  version that did. The reason shows at the top of the view, or on the module marked **!**
-  when you hold the pointer over the mark. Fix the patch, or undo (`⌘Z`).
+- **Error** in the toolbar: the patch does not compile, or its sound could not start, so
+  den-kit keeps playing the last version that did. The reason shows at the top of the view,
+  or on the module marked **!** when you hold the pointer over the mark. Fix the patch, or
+  undo (`⌘Z`).
+- A **Sampler** or **codebox** marked **!** that says a file **is not in the work**: it
+  names a path the work does not have, so it plays nothing. Paths match exactly, letter
+  case included, and start with `assets/`; the mark names the asset it likely means.
 - **Sound is muted** at the top of the view: the patch kept making runaway or invalid audio,
   often from a feedback loop. Change the patch or undo, and the sound comes back. `⌘.` also
   turns it back on, and den-kit mutes it again if the patch still runs away.
+- **Sound is stopped** at the top of the view: `⌘.` stopped it. Play a note, change the
+  patch, choose an **Input** or open another work, and the sound comes back.
 
 An instrument sounds while you play it ([Basic workflow](usage.md#basic-workflow) says how).
 An effect plays only what it hears. Choose that in **Input**, on the Plugin view or in the
@@ -63,6 +69,8 @@ BrowserPod. They start by themselves when a code part or the AI needs them, and 
   installs the project's packages, and it needs an internet connection.
 - **Needs attention** or **Unavailable**: do what the tab says next to the message.
   **Retry project tools** tries again; it does not change your work.
+- **This version of den-kit can no longer start project tools**: update den-kit
+  ([den-kit does not update](#den-kit-does-not-update) says how).
 
 The rest of den-kit works without the project tools, and
 [Custom code parts](usage.md#custom-code-parts) says how code parts show then. When the tab

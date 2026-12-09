@@ -7,7 +7,7 @@
 import { createApp, h, nextTick, type App } from 'vue';
 import type { Catalog } from '../work/catalog.ts';
 import type { PatchDocument } from '../work/schema.ts';
-import { assetFontFamily, isFontAsset, assetsOf } from '../work/ui.ts';
+import { assetFontFamilies, isFontAsset, assetsOf } from '../work/ui.ts';
 import { pluginSpec } from './build.ts';
 import { capture, pngBytes } from './capture.ts';
 import {
@@ -21,6 +21,7 @@ import type { ProbeList, Rect } from './spec.ts';
 import PluginWindow from './PluginWindow.vue';
 import { POD } from './code-frames.ts';
 import type { CodePartSource } from './code-frames.ts';
+import { CANVAS_LOAD_TIMEOUT_MS, CANVAS_TIMEOUT_MS } from './canvas-runtime.ts';
 
 export interface LookOptions {
   generated: ProbeList;
@@ -30,6 +31,8 @@ export interface LookOptions {
   picture?: boolean;
   /** The longest side of the picture, in pixels (the design size is scaled down to fit). */
   maxSide?: number;
+  /** The most bytes the picture may have: a larger one is drawn smaller until it fits, or left out. */
+  maxBytes?: number;
   /** The work's pod: code parts are drawn from it (when it is up; the look never starts it). */
   pod?: CodePartSource | null;
 }
@@ -79,14 +82,22 @@ async function mount(
     host.remove();
     throw new Error('The plugin did not draw.');
   }
-  // Pictures load, controls lay out and canvases draw their first frames.
+  // Pictures load and controls lay out.
   await Promise.all(
     [...host.querySelectorAll('img')].map(img =>
       img.complete ? null : img.decode().catch(() => null),
     ),
   );
   await frames(3);
-  if (host.querySelector('[data-element] canvas')) await wait(350);
+  // Wait for the code to load and the first frame to finish, or for the runner to report a failure.
+  if (host.querySelector('[data-canvas-state]')) {
+    const settled = () =>
+      [...host.querySelectorAll<HTMLElement>('[data-canvas-state]')].every(
+        el => el.dataset.canvasState !== 'loading',
+      );
+    const deadline = performance.now() + CANVAS_LOAD_TIMEOUT_MS + CANVAS_TIMEOUT_MS + 500;
+    while (!settled() && performance.now() < deadline) await wait(50);
+  }
   // Code parts load their page from the pod and draw: wait until each is drawing (or failed), a few seconds at most.
   if (host.querySelector('[data-code-part]')) {
     const settled = () =>
@@ -213,6 +224,13 @@ function measure(doc: PatchDocument, panel: HTMLElement): Measured {
         message: `The canvas ${label(doc, id)} fails: ${error}`,
         severity: 'error',
       });
+    else if (cell.querySelector('[data-canvas-state=loading]'))
+      out.issues.push({
+        code: 'canvas-error',
+        ids: [id],
+        message: `The canvas ${label(doc, id)} has not drawn its first frame within the time allowed for loading and drawing.`,
+        severity: 'error',
+      });
     const code = cell.querySelector<HTMLElement>('[data-code-part]');
     if (code) {
       const state = code.dataset.codeState,
@@ -316,7 +334,9 @@ export async function lookAt(
       Object.values(assetsOf(doc.files))
         .filter(isFontAsset)
         .flatMap(a =>
-          options.assetUrls[a.id] ? [[assetFontFamily(a.id), options.assetUrls[a.id]!]] : [],
+          options.assetUrls[a.id]
+            ? assetFontFamilies(a.id).map(family => [family, options.assetUrls[a.id]!])
+            : [],
         ),
     );
     const base = { width: W, height: H, fontUrls, rootStyle: { transform: 'none' } };
@@ -341,11 +361,21 @@ export async function lookAt(
       width = 0,
       height = 0;
     if (options.picture) {
-      const scale = Math.min(1, (options.maxSide ?? 1200) / Math.max(W, H));
-      const shot = scale === 1 ? full : await capture(panel, { ...base, scale });
-      png = await pngBytes(shot.canvas);
-      width = shot.width;
-      height = shot.height;
+      let scale = Math.min(1, (options.maxSide ?? 1200) / Math.max(W, H));
+      let shot = scale === 1 ? full : await capture(panel, { ...base, scale });
+      let bytes = await pngBytes(shot.canvas);
+      // Photos make large PNGs: draw it smaller, by how much it is over and a little more.
+      const max = options.maxBytes ?? Infinity;
+      for (let tries = 0; bytes.length > max && tries < 3; tries++) {
+        scale *= 0.9 * Math.sqrt(max / bytes.length);
+        shot = await capture(panel, { ...base, scale });
+        bytes = await pngBytes(shot.canvas);
+      }
+      if (bytes.length <= max) {
+        png = bytes;
+        width = shot.width;
+        height = shot.height;
+      }
     }
     return {
       issues: dedupe(issues),

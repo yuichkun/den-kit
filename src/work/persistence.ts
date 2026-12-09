@@ -1,6 +1,6 @@
 // The document as JSON (in a work file, see work-file.ts, and in saved records).
-// Loading never trusts the data: unknown versions are refused, broken pieces are
-// repaired or dropped and every repair is reported, so nothing disappears silently.
+// Imports require the patch's main sections. Recovery reads what it can.
+// Unknown versions are refused, and individual repairs are reported.
 import type { Catalog } from './catalog.ts';
 import { hashString, canonicalJson } from './hash.ts';
 import type { Issue } from './issues.ts';
@@ -39,6 +39,7 @@ import {
   emptyUi,
   type CheckContext,
 } from './ui.ts';
+import { cutText } from './text.ts';
 
 export type ParseResult =
   | { ok: true; doc: PatchDocument; report: Issue[] }
@@ -63,7 +64,11 @@ export function serializeDocument(doc: PatchDocument): string {
   );
 }
 
-export function parseDocument(input: string | unknown, catalog: Catalog): ParseResult {
+export function parseDocument(
+  input: unknown,
+  catalog: Catalog,
+  mode: 'recover' | 'import' = 'recover',
+): ParseResult {
   let data: unknown = input;
   if (typeof input === 'string') {
     try {
@@ -92,15 +97,20 @@ export function parseDocument(input: string | unknown, catalog: Catalog): ParseR
       ok: false,
       error: `This work was made by an earlier preview of den-kit (version ${data.version}); this version cannot open it.`,
     };
+  if (
+    mode === 'import' &&
+    (!isObject(data.nodes) || !isObject(data.edges) || !isObject(data.ui) || !isObject(data.files))
+  )
+    return { ok: false, error: 'The work file is damaged (its patch could not be read).' };
   const report: Issue[] = [];
   const doc: PatchDocument = {
     schema: PATCH_SCHEMA,
     version: PATCH_VERSION,
     id:
       typeof data.id === 'string' && data.id
-        ? data.id.slice(0, 80)
+        ? cutText(data.id, 80)
         : `patch-${hashString(JSON.stringify(data)).slice(0, 8)}`,
-    name: typeof data.name === 'string' && data.name.trim() ? data.name.slice(0, 80) : 'Untitled',
+    name: typeof data.name === 'string' && data.name.trim() ? cutText(data.name, 80) : 'Untitled',
     revision:
       Number.isInteger(data.revision) && (data.revision as number) >= 0
         ? (data.revision as number)
@@ -175,7 +185,7 @@ export function parseDocument(input: string | unknown, catalog: Catalog): ParseR
         node: id,
         message: `Unknown block "${raw.type}"; kept as a missing block.`,
       });
-    if (typeof raw.label === 'string') node.label = raw.label.slice(0, 80);
+    if (typeof raw.label === 'string') node.label = cutText(raw.label, 80);
     if (isObject(raw.config))
       for (const [k, v] of Object.entries(raw.config)) {
         if (typeof v === 'string' || typeof v === 'boolean' || finite(v)) node.config[k] = v;
@@ -209,7 +219,7 @@ export function parseDocument(input: string | unknown, catalog: Catalog): ParseR
       raw.panel.h > 0
     )
       node.panel = { x: raw.panel.x, y: raw.panel.y, w: raw.panel.w, h: raw.panel.h };
-    if (typeof raw.code === 'string') node.code = raw.code.slice(0, 64000);
+    if (typeof raw.code === 'string') node.code = cutText(raw.code, 64000);
     if (isObject(raw.ports) && Array.isArray(raw.ports.inputs) && Array.isArray(raw.ports.outputs))
       node.ports = {
         inputs: raw.ports.inputs
@@ -220,7 +230,7 @@ export function parseDocument(input: string | unknown, catalog: Catalog): ParseR
           .map(p => ({ id: String(p.id), type: p.type === 'gate' ? 'gate' : 'signal' })),
       };
     else if (def?.kind === 'codebox') node.ports = { inputs: [], outputs: [] };
-    if (typeof raw.text === 'string') node.text = raw.text.slice(0, 2000);
+    if (typeof raw.text === 'string') node.text = cutText(raw.text, 2000);
     if (typeof raw.inside === 'string' && raw.inside) node.inside = raw.inside;
     if (raw.type === 'kit.part' && typeof raw.part === 'string') node.part = raw.part;
     if (raw.count !== undefined && raw.count !== 1) {
@@ -547,7 +557,7 @@ function readParts(
           node: ref(p.node),
           port: p.port,
           ...(typeof p.label === 'string' && p.label.trim()
-            ? { label: p.label.trim().slice(0, 40) }
+            ? { label: cutText(p.label.trim(), 40) }
             : {}),
           ...(range ? { range } : {}),
         });
@@ -556,12 +566,12 @@ function readParts(
     const def: PartDef = {
       id: key,
       name:
-        typeof value.name === 'string' && value.name.trim() ? value.name.trim().slice(0, 60) : key,
+        typeof value.name === 'string' && value.name.trim() ? cutText(value.name.trim(), 60) : key,
       inputs,
       outputs: ports(value.outputs),
       params,
     };
-    if (typeof value.doc === 'string' && value.doc.trim()) def.doc = value.doc.trim().slice(0, 600);
+    if (typeof value.doc === 'string' && value.doc.trim()) def.doc = cutText(value.doc.trim(), 600);
     if (
       isObject(value.from) &&
       typeof value.from.id === 'string' &&

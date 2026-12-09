@@ -17,6 +17,7 @@ import { desktopStorage } from './storage.ts';
 import { desktopSandbox } from './sandbox.ts';
 import { desktopWording } from './ai-wording.ts';
 import { windowCapture } from './window-capture.ts';
+import { browserKeys } from './keys.ts';
 import { desktopProjectError } from './project-errors.ts';
 import type { DesktopInfo } from './api.ts';
 
@@ -86,6 +87,7 @@ const workspace: PodFactory = apiKey
         (await import('./browserpod.ts')).bootBrowserPod({
           apiKey,
           audience: 'desktop',
+          keyRefused: () => shell.podKeyRefused(),
           work,
           log: progress,
         }),
@@ -108,6 +110,7 @@ const host: Host = {
   audio: null,
   consent: null,
   lifecycle,
+  keys: browserKeys(),
 };
 // Checks open the page with ?noStart to begin on the starter instead of the start screen.
 const session = await startEditor(host, {

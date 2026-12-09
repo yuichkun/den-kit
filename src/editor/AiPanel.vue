@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The AI panel: a full-height column on the right, next to (never over) the
-// patch or the plugin. Press Enter to send a request to the LLM, which edits
+// The AI panel: a full-height column on the right, next to the patch or the
+// plugin (over them only in a window too narrow for both). Press Enter to send a request to the LLM, which edits
 // the patch step by step while the line below shows what it does. Nothing here
 // asks you to choose; ⌘Z takes a request back, Esc stops the LLM. What is
 // selected rides along with the request (the chips above the prompt; × or
@@ -13,8 +13,8 @@ import { MAX_REQUEST, type AgentLane, type AiRequests, type Outcome } from '../a
 import { attachmentsOf, type Attachment } from '../ai/attachments.ts';
 import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
-import { useSession } from './context.ts';
-import { offerEnter, startScreenOpen } from './keys.ts';
+import { useKeys, useSession } from './context.ts';
+import { codeEditorOpen, dialogOpen, heldByPen, offerEnter, startScreenOpen } from './keys.ts';
 import { sketchSummary, type SketchView } from '../ai/sketch.ts';
 import { takeSketch } from './sketch-send.ts';
 
@@ -37,10 +37,12 @@ const text = ref('');
 const input = ref<HTMLTextAreaElement | null>(null);
 const list = ref<HTMLElement | null>(null);
 const turns = computed(() => requests.history.value);
-const latestId = computed(() => turns.value.at(-1)?.id);
+// A line added to a running request is never the latest: the request it went into is.
+const latestId = computed(() => turns.value.findLast(o => o.status !== 'merged')?.id);
 const showEarlier = ref(false);
 // ---- attachments: the selection, minus what was left out for this request ----
 const session = useSession();
+const keyName = useKeys();
 const leftOut = ref<string[]>([]);
 watch(
   () => [session.selection.value, session.edgeSelection.value],
@@ -111,12 +113,15 @@ const SKETCH_REQUEST = 'Do what my sketch shows.';
 const preparing = ref(false);
 
 async function send(value: string) {
+  // The marks of the request being sent are taken once its sketch is drawn: until then Enter waits, and what is typed stays.
+  if (preparing.value) return;
   const request = value.trim();
   text.value = ''; // the request moves to the history; the prompt is ready for the next one
   resize();
   const sketched = sketchParts.value.length > 0;
   if (!request && !sketched) return;
   emit('request');
+  pinned = true; // a request sent ends the reading: its line shows
   let attached = attachments.value.length ? attachments.value.map(a => ({ ...a })) : undefined;
   leftOut.value = []; // left out of that request only
   const taken = sketched ? await sketchNow() : null;
@@ -151,7 +156,7 @@ async function sketchNow() {
   }
 }
 
-// Keep the newest line in view while it changes (unless the user scrolled up to read).
+// Keep the newest line in view while it changes (unless the person scrolled up to read, until they send a request).
 let pinned = true;
 function onScroll() {
   const el = list.value;
@@ -253,18 +258,33 @@ function keydown(e: KeyboardEvent) {
     focus();
     return;
   }
-  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z takes back the last mark, not an edit.
-  if (session.inking.value && !inOtherField(e)) {
+  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z and ⇧⌘Z (or ⌘Y) take back and do again
+  // changes to the sketch, not edits; the editing keys are held back. A dialog or a code editor over the views keeps
+  // all of them, and on a view the pen does not draw on (the code, the project) they are that view's.
+  if (
+    session.inking.value &&
+    inkView.value &&
+    !inOtherField(e) &&
+    !dialogOpen() &&
+    !codeEditorOpen()
+  ) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
       session.inking.value = null;
       return;
     }
-    if (mod && !e.altKey && e.code === 'KeyZ' && !inPrompt(e) && inkView.value) {
+    if (mod && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY') && !inPrompt(e)) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (!e.shiftKey) session.undoMark(inkView.value);
+      if (e.code === 'KeyZ' && !e.shiftKey) session.undoMark(inkView.value);
+      else session.redoMark(inkView.value);
+      return;
+    }
+    // The keys that edit the patch or the plugin do nothing: the pen only draws.
+    if (!inPrompt(e) && heldByPen(e)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
       return;
     }
   }
@@ -393,7 +413,7 @@ defineExpose({ focus });
       <button
         type="button"
         class="icon"
-        title="Hide the AI panel (⌘J)"
+        :title="`Hide the AI panel (${keyName('mod+J')})`"
         data-testid="ai-close"
         @click="emit('close')"
       >
@@ -421,11 +441,17 @@ defineExpose({ focus });
           <dd>type a request</dd>
           <dt><kbd>Esc</kbd></dt>
           <dd>stop AI · back to the canvas</dd>
-          <dt><kbd>⌘Z</kbd></dt>
+          <dt>
+            <kbd>{{ keyName('mod+Z') }}</kbd>
+          </dt>
           <dd>take a request back</dd>
-          <dt><kbd>⌘J</kbd></dt>
+          <dt>
+            <kbd>{{ keyName('mod+J') }}</kbd>
+          </dt>
           <dd>hide or show this panel</dd>
-          <dt><kbd>⌥⌘E</kbd></dt>
+          <dt>
+            <kbd>{{ keyName('mod+alt+E') }}</kbd>
+          </dt>
           <dd>patch ⇄ plugin</dd>
           <dt><kbd>P</kbd></dt>
           <dd>sketch over the view for the AI</dd>
@@ -498,10 +524,10 @@ defineExpose({ focus });
               type="button"
               class="show"
               data-testid="ai-show-plugin"
-              title="The request changed the plugin screen (⌥⌘E switches)"
+              :title="`The request changed the plugin screen (${keyName('mod+alt+E')} switches)`"
               @click="emit('show-plugin')"
             >
-              Show the plugin <kbd>⌥⌘E</kbd>
+              Show the plugin <kbd>{{ keyName('mod+alt+E') }}</kbd>
             </button>
             <ul
               v-if="o.steps?.length && (o.live || o.id === latestId)"
@@ -759,6 +785,7 @@ kbd {
 .ask {
   color: var(--text-primary);
   font-size: 16px;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .answer {

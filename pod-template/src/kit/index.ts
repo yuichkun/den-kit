@@ -1,7 +1,7 @@
 // den-kit's side of a code part: what a part gets to read and move. A part is a
 // file in src/parts/ that exports `part({...})`; den-kit shows it on the plugin
 // in its own box, feeds it the controls' values and the sound, and takes back
-// what it moves (the sound follows at once, and ⌘Z takes it back).
+// what it moves (the sound follows at once, and undo takes it back).
 //
 //   import { part } from '../kit';
 //   export default part({
@@ -52,7 +52,7 @@ export interface Audio {
   /** Loudness of the plugin's output now (0..1, RMS-like) and its recent peak. */
   level: number;
   peak: number;
-  /** The last 256 samples of the output (−1..1). */
+  /** 256 samples spread over the output's latest 2,048 (−1..1). */
   wave: Float32Array;
   /** 64 bands of the output's spectrum, low to high, 0..1. */
   spectrum: Float32Array;
@@ -70,7 +70,7 @@ export interface Kit<P extends PropSpecs = PropSpecs> {
   on(id: ControlId, listener: (value: ControlValue) => void): () => void;
   /**
    * Move a control (clamped to its range). Moves between begin() and end() — one
-   * drag — are one ⌘Z step; moves outside a drag that follow each other closely
+   * drag — are one undo step; moves outside a drag that follow each other closely
    * (wheel turns) are one step too.
    */
   set(id: ControlId, value: ControlValue): void;
@@ -79,7 +79,7 @@ export interface Kit<P extends PropSpecs = PropSpecs> {
   begin(): void;
   end(): void;
   /**
-   * Let a behavior move a control: its gestures become moves (one drag, one ⌘Z
+   * Let a behavior move a control: its gestures become moves (one drag, one undo
    * step), and it follows the control when something else moves it. Returns a
    * function that lets go.
    */
@@ -97,7 +97,7 @@ export interface Kit<P extends PropSpecs = PropSpecs> {
   /** 'play': the musician plays it. 'edit': it is being laid out (it gets no mouse then). */
   readonly mode: 'play' | 'edit';
   onMode(listener: (mode: 'play' | 'edit') => void): () => void;
-  /** A file of the work, by its path (assets/…), as a URL you can use, or null when there is none. */
+  /** A file of the work, by its path (assets/…, text files included), as a URL you can fetch or load, or null when there is none. */
   asset(path: string): Promise<string | null>;
 }
 

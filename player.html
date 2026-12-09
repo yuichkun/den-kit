@@ -2,11 +2,22 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- Pictures and fonts load only from this page's own address and from memory, whatever a work's look asks for. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="img-src 'self' data: blob:; font-src 'self' data: blob:"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>den-kit player</title>
   </head>
   <body>
     <div id="app"></div>
+    <script>
+      // Opened as a file, the browser loads none of the page's own files: say how to open it.
+      if (location.protocol === 'file:')
+        document.getElementById('app').innerHTML =
+          '<p data-testid="player-file" style="margin: 16px; font: 14px system-ui, sans-serif">This page plays only from a web server. Put the build folder on an https server, or serve it from localhost, then open its index.html there.</p>';
+    </script>
     <script type="module" src="/src/player/main.ts"></script>
   </body>
 </html>

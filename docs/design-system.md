@@ -49,9 +49,11 @@ curved) and what rules the canvas (lines, dots or nothing).
   with `radius-panel`, docked panels with `dock-radius`, modules with `radius-module` and
   ports with `port-radius`; a circle (50%) stays a circle in every theme.
 - Text is readable in every theme: the text, `accent-text` and state colors have a contrast
-  of at least 4.5:1 on den-kit's surfaces (the `app-*` tokens). Text in the accent's color uses `accent-text`, not
-  `accent`. Text on a module has the same contrast on every type's color, so a state on a
-  module is told by more than the state's color.
+  of at least 4.5:1 on den-kit's surfaces (`app-canvas`, `app-chrome`, `app-card` and
+  `app-field`), and so do `text-on-ink` on `ink` and `text-on-accent` on `accent`. Text in
+  the accent's color uses `accent-text`, not `accent`. Text on a module has the same
+  contrast on every type's color, so a state on a module is told by more than the state's
+  color.
 - [look.test.ts](../test/unit/editor/look.test.ts) checks the styles in `src/editor`: no
   hex or functional color, no fixed radius and no fixed letter case outside the tokens, the
   same tokens in every theme with that contrast, also on modules, no `none` for a token used
@@ -80,6 +82,9 @@ data. Who pays for a service and whose account or key it uses, the plumbing betw
 and its services, and switches that compare implementations stay off them. A technical
 detail that is needed goes in the developer docs or in a section labeled Diagnostics, and
 a failure tells the person what they can do, not how to set up a development environment.
+A shortcut is named with the host's names of the keys (`useKeys` in
+[context.ts](../src/editor/context.ts)), never written as ⌘ or Ctrl, so each person sees
+their own keyboard's names.
 
 The development host is for contributors and also shows the technical details. A host says
 which it is for, as the AI's wording (`AIWording.technical`) and the project tools' failures

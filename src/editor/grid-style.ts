@@ -78,35 +78,3 @@ export function formatValue(value: number, unit?: string): string {
   const text = a >= 1000 ? fixed(value, 0) : a >= 100 ? fixed(value, 1) : fixed(value, 2);
   return unit && unit !== 'ratio' && unit !== 'q' ? `${text} ${unit}` : text;
 }
-
-export function shortLabel(port: PortDef): string {
-  const map: Record<string, string> = {
-    attack: 'A',
-    decay: 'D',
-    sustain: 'S',
-    release: 'R',
-    resonance: 'Res',
-    frequency: 'Freq',
-    frequencyHz: 'Freq',
-    cutoffHz: 'Cutoff',
-    poleHz: 'Cutoff',
-    timeLeftSeconds: 'Time',
-    timeSeconds: 'Time',
-    feedback: 'Fdbk',
-    thresholdDb: 'Thresh',
-    depthSeconds: 'Depth',
-    rateHz: 'Rate',
-    modulatorHz: 'Mod',
-    deviationHz: 'Dev',
-    feedbackHz: 'Fdbk',
-    gainDb: 'Gain',
-    semitones: 'Semi',
-    octaves: 'Oct',
-    phaseOffset: 'Phase',
-    correlation: 'Corr',
-    seconds: 'Time',
-    b: 'Amount',
-    hz: 'Base',
-  };
-  return port.label ?? map[port.id] ?? port.id.charAt(0).toUpperCase() + port.id.slice(1);
-}

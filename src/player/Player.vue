@@ -4,24 +4,32 @@
 // Nothing compiles here and nothing is saved: a value moved on the screen is the
 // player's own state (the sound follows it), never the work's record. The sound
 // starts when the person clicks, and comes back on any click or key after the
-// browser or device suspends it; the computer keys and MIDI play notes. The code
-// parts come from their own origin, named by ?parts=: never from the player's
-// origin, where they could reach the player.
+// browser or device suspends it; the computer keys and MIDI play notes. On an origin
+// the browser does not let play (neither https nor localhost), it says so instead of
+// offering to play. The code parts come from their own origin, named by ?parts=:
+// never from the player's origin, where they could reach the player.
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
 import { AudioEngine } from '../sound/audio-engine.ts';
 import { listenToMidi } from '../sound/midi-input.ts';
-import { currentAssets, currentValues, generate, type Generated } from '../sound/codegen.ts';
+import {
+  currentAssets,
+  currentValues,
+  generate,
+  steppedParams,
+  type Generated,
+} from '../sound/codegen.ts';
 import type { Artifact } from '../sound/compile/protocol.ts';
 import type { AssetLoad } from '../sound/assets.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import { pluginSpec } from '../screen/build.ts';
-import { POD, type CodePartSource } from '../screen/code-frames.ts';
+import { POD, type CodePartReport, type CodePartSource } from '../screen/code-frames.ts';
 import { computerKeys } from '../screen/computer-keys.ts';
 import { applyIntents, type Intent } from '../work/ops.ts';
+import { assetText } from '../work/files.ts';
 import { parseDocument } from '../work/persistence.ts';
 import type { PatchDocument } from '../work/schema.ts';
-import { assetFontFamily, assetsOf, isFontAsset } from '../work/ui.ts';
+import { assetFontFamilies, assetsOf, isFontAsset } from '../work/ui.ts';
 import {
   PARTS_FOLDER,
   PLAYABLE_MANIFEST,
@@ -31,20 +39,76 @@ import {
 } from '../work/playable.ts';
 
 const state = ref<'loading' | 'ready' | 'starting' | 'playing' | 'failed'>('loading');
+const stopped = ref(false);
 const message = ref('');
+/** The work's assets the server did not send: the rest of the work plays and shows without them. */
+const missing = ref<string[]>([]);
+const shown = computed(() => {
+  if (!missing.value.length || state.value === 'failed') return message.value;
+  const names =
+    missing.value.length === 1
+      ? missing.value[0]
+      : `${missing.value.slice(0, -1).join(', ')} and ${missing.value.at(-1)}`;
+  const it = missing.value.length === 1 ? 'it' : 'them';
+  return [
+    message.value,
+    `The server did not send ${names}, so the work plays without ${it}. Put the whole build folder on the server, then reload this page.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+});
 const doc = shallowRef<PatchDocument | null>(null);
 const generated = shallowRef<Generated | null>(null);
 const held = ref<number[]>([]);
 let artifact: Artifact | null = null;
 const engine = new AudioEngine({
+  stopped: value => {
+    stopped.value = value;
+  },
   state: (s, text) => {
     message.value = s === 'error' || s === 'suspended' ? text : '';
-    // The audio device closed under the sound: Click to play starts it on a new one.
+    // The audio device closed under the sound: the start button starts it on a new one.
     if (s === 'error' && state.value === 'playing') state.value = 'ready';
   },
 });
 const partsAt = ref<string | null>(null);
 const partsMessage = ref('');
+const partsWanted = ref(false);
+/** Why the code parts did not load from the address the page was given. */
+const partsWrong = ref('');
+/** What the page says about the code parts' address, for the whole page: a part's own box may be too small to read it. */
+const partsNotice = computed(
+  () =>
+    partsWrong.value ||
+    (partsWanted.value && !partsAt.value
+      ? `To show the code parts, serve the build's ${PARTS_FOLDER} folder from another origin and open this page with ?parts= and its address.`
+      : ''),
+);
+/** How long a part's page may take to say hello before its address counts as wrong. */
+const PART_LOAD_MS = 10000;
+const partTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let partsHeard = false;
+/** A part's page started loading (it says hello when it has), or got further. */
+function partReport(element: string, patch: Partial<CodePartReport>) {
+  clearTimeout(partTimers.get(element));
+  partTimers.delete(element);
+  // Anything from the page but the start of its load: the page is there.
+  if (patch.state !== 'loading' || patch.at) {
+    partsHeard = true;
+    return;
+  }
+  const from = partsAt.value;
+  partTimers.set(
+    element,
+    setTimeout(() => {
+      // Some part's page loaded from this address: it is right, whatever holds this one back.
+      if (partsHeard || partsAt.value !== from || !from) return;
+      partsWrong.value = `The code parts did not load from ${from}. Check that the build's ${PARTS_FOLDER} folder is served there, then reload this page.`;
+      partsMessage.value = `did not load from ${from}. Check that the build's ${PARTS_FOLDER} folder is served there.`;
+      partsAt.value = null;
+    }, PART_LOAD_MS),
+  );
+}
 // The code parts' pages, from their own origin; this player never edits them.
 const parts: CodePartSource = {
   available: true,
@@ -53,7 +117,8 @@ const parts: CodePartSource = {
   message: partsMessage,
   reloads: ref(0),
   ensure: async () => undefined,
-  report: () => undefined,
+  report: partReport,
+  fileText: path => assetText(doc.value?.files ?? {}, path),
 };
 provide(POD, parts);
 
@@ -82,6 +147,40 @@ async function buildFile(path: string): Promise<Response> {
   return r;
 }
 
+/** How many of the work's assets are asked for at once, and how long one may keep its request open. */
+const CHECKS_AT_ONCE = 2;
+const CHECK_MS = 10_000;
+
+/**
+ * Ask the server for each of the work's assets, as its sound and screen will; each one it does not send is named at
+ * once. A few at a time, and none for long: the checks leave the server's connections to what plays.
+ */
+function checkAssets(work: PatchDocument) {
+  const paths = Object.keys(assetsOf(work.files));
+  const queue = [...paths];
+  const failed = new Set<string>();
+  const check = async (path: string) => {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), CHECK_MS);
+    // Not sent: an answer that is not OK, or a failed request; a server that has not answered yet is neither.
+    const unsent = await fetch(path, { signal: stop.signal }).then(
+      r => {
+        void r.body?.cancel();
+        return !r.ok;
+      },
+      () => !stop.signal.aborted,
+    );
+    clearTimeout(timer);
+    if (!unsent) return;
+    failed.add(path);
+    missing.value = paths.filter(p => failed.has(p));
+  };
+  const next = async (): Promise<void> => {
+    for (let path = queue.shift(); path !== undefined; path = queue.shift()) await check(path);
+  };
+  for (let i = 0; i < CHECKS_AT_ONCE; i++) void next();
+}
+
 onMounted(async () => {
   try {
     const manifest = readPlayableManifest(await (await buildFile(PLAYABLE_MANIFEST)).json());
@@ -92,6 +191,9 @@ onMounted(async () => {
       buildFile(PROCESSOR_MODULE).then(r => r.text()),
       buildFile(PROCESSOR_WASM).then(r => r.arrayBuffer()),
     ]);
+    // Once the sound's files are here, alongside, never in the way: a server slow to answer for an asset holds the
+    // rest back neither by its time nor by the connections it keeps.
+    checkAssets(read.doc);
     artifact = {
       hash: manifest.processor.hash,
       meta: manifest.processor.meta as Artifact['meta'],
@@ -103,12 +205,27 @@ onMounted(async () => {
     };
     await registerFonts(read.doc);
     doc.value = read.doc;
-    generated.value = generate(read.doc, catalog);
+    // The slots hold what the build's sound was compiled for.
+    const frames = manifest.processor.assetFrames ?? {};
+    generated.value = generate(read.doc, catalog, {
+      assetFrames: (_, path) => {
+        const n = frames[path];
+        return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+      },
+    });
+    partsWanted.value = manifest.parts;
     partsAt.value = partsAddress(new URLSearchParams(location.search).get('parts'));
     if (!partsAt.value)
       partsMessage.value = manifest.parts
         ? `serve the build's ${PARTS_FOLDER} folder from another origin and open this page with ?parts= and its address.`
         : 'this build has no code parts.';
+    // The browser gives the sound its AudioWorklet only on a secure origin: https or localhost.
+    if (!window.isSecureContext) {
+      state.value = 'failed';
+      message.value =
+        'This page plays sound only over https or from localhost. Put the build folder on an https server, or open it from localhost, then reload this page.';
+      return;
+    }
     state.value = 'ready';
   } catch (error) {
     state.value = 'failed';
@@ -124,8 +241,10 @@ async function registerFonts(work: PatchDocument) {
       .filter(isFontAsset)
       .map(async asset => {
         try {
-          const face = new FontFace(assetFontFamily(asset.id), `url("${asset.id}")`);
-          document.fonts.add(await face.load());
+          const faces = await Promise.all(
+            assetFontFamilies(asset.id).map(f => new FontFace(f, `url("${asset.id}")`).load()),
+          );
+          for (const face of faces) document.fonts.add(face);
         } catch {
           // A font that cannot be read shows as the fallback font, as in the editor.
         }
@@ -154,6 +273,7 @@ function loads(): AssetLoad[] {
       path
         ? fetch(path).then(async r => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null))
         : Promise.resolve(null),
+    capacity: slot.capacity,
   }));
 }
 
@@ -169,6 +289,7 @@ async function start() {
   try {
     await engine.load(artifact, {
       values: { ...g.values },
+      stepped: steppedParams(g),
       voices: !!g.voices,
       audioIn: g.audioIn,
       probes: g.probes.length,
@@ -181,10 +302,14 @@ async function start() {
   }
 }
 
-/** Sound the browser or device suspended comes back on a click anywhere or a key press, as its message says. */
+/**
+ * Before the sound starts, a key press starts it, as a click anywhere on the page does (the start button covers the
+ * page). Sound the browser or device suspended comes back on a click anywhere or a key press, as its message says.
+ */
 function resume(e: PointerEvent | KeyboardEvent) {
-  if (state.value !== 'playing' || engine.state !== 'suspended') return;
   if ('key' in e && (e.metaKey || e.ctrlKey)) return;
+  if (state.value === 'ready' && 'key' in e) void start();
+  if (state.value !== 'playing' || engine.state !== 'suspended') return;
   void start();
 }
 window.addEventListener('pointerdown', resume, true);
@@ -202,8 +327,9 @@ function change(widget: string, values: Record<string, number | boolean>) {
   doc.value = applyIntents(doc.value, intents, catalog).doc;
   const g = generated.value;
   const next = currentValues(doc.value, catalog, g);
+  const stepped = steppedParams(g);
   for (const [name, value] of Object.entries(next))
-    if (g.values[name] !== value) engine.setParam(name, value);
+    if (g.values[name] !== value) engine.setParam(name, value, stepped.includes(name));
   generated.value = { ...g, values: next };
 }
 
@@ -213,9 +339,13 @@ function note(n: number, on: boolean, velocity = 100, source?: string) {
   held.value = engine.heldNotes;
 }
 
+// The keys play as in den-kit, and ⌘. stops what it stops there.
 const keys = computerKeys({
-  octaveStart: 60,
   onNote: (n, velocity) => note(n, velocity > 0, velocity),
+  onStopAll: () => {
+    engine.panic();
+    held.value = engine.heldNotes;
+  },
 });
 let midi: Promise<() => void> | null = null;
 /** MIDI controllers play notes too; asked for when the person starts the sound, like den-kit's start overlay. */
@@ -251,6 +381,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', resume, true);
   window.removeEventListener('keydown', resume, true);
   keys.stop();
+  for (const timer of partTimers.values()) clearTimeout(timer);
   void midi?.then(stop => stop());
   void engine.dispose();
 });
@@ -258,6 +389,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="player" data-testid="player" :data-state="state">
+    <p v-if="partsNotice" class="notice" data-testid="player-parts-message">{{ partsNotice }}</p>
+    <p v-if="stopped && state === 'playing'" class="notice stopped" role="status">
+      Sound is stopped. Play a note, and it plays again.
+    </p>
     <PluginWindow
       v-if="spec"
       class="window"
@@ -276,9 +411,11 @@ onBeforeUnmount(() => {
       :disabled="state === 'starting'"
       @click="start"
     >
-      {{ state === 'starting' ? 'Starting…' : 'Click to play' }}
+      <span v-if="doc?.name" class="name">{{ doc.name }}</span>
+      <span class="call">{{ state === 'starting' ? 'Starting…' : 'Click anywhere to play' }}</span>
+      <span class="hint">Then play with the keys A–K; Z and X change the octave.</span>
     </button>
-    <p v-if="message" class="message" data-testid="player-message">{{ message }}</p>
+    <p v-if="shown" class="message" data-testid="player-message">{{ shown }}</p>
   </div>
 </template>
 
@@ -296,22 +433,55 @@ body,
   position: relative;
   height: 100%;
 }
+.notice {
+  position: relative;
+  z-index: 1;
+  top: 16px;
+  margin: 0 16px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.75);
+  color: #fff;
+  font:
+    14px system-ui,
+    sans-serif;
+  text-align: center;
+}
+.stopped {
+  pointer-events: none;
+}
 .window {
   position: absolute;
   inset: 0;
 }
+/* Covers the whole page, so the first click starts the sound and reaches no control. */
 .start {
   position: absolute;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
-  padding: 10px 18px;
-  font:
-    600 15px system-ui,
-    sans-serif;
-  border-radius: 8px;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
   border: 0;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font:
+    15px system-ui,
+    sans-serif;
+  text-align: center;
   cursor: pointer;
+}
+.start .name {
+  font-size: 20px;
+  font-weight: 600;
+}
+.start .call {
+  font-size: 24px;
+}
+.start .hint {
+  opacity: 0.8;
 }
 .message {
   position: absolute;

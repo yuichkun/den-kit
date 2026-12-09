@@ -15,7 +15,8 @@ import {
   type Intent,
   type ResolvedOp,
 } from '../../../src/work/ops.ts';
-import { flatten, MAX_EXPANDED, partIdFor, usesOf } from '../../../src/work/parts.ts';
+import { flatten, MAX_EXPANDED, partIdFor, scopeHere, usesOf } from '../../../src/work/parts.ts';
+import { formatIssue } from '../../../src/work/issues.ts';
 import { documentHash, parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { PATCH_VERSION, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
@@ -607,22 +608,20 @@ describe('parts inside parts', () => {
     expect(r.created).toEqual(['inner1']);
     expect(doc.nodes.inner1!.inside).toBe('tone');
     expect(doc.nodes.filter1!.inside).toBe('inner');
-    // The outer part's parameter followed the knob into the inner part? No: the knob moved, so the outer parameter is gone.
-    expect(doc.parts.tone!.params).toEqual([]);
+    // The outer part's parameter follows the knob into the inner part: it stands for the inner part's parameter.
     expect(doc.parts.inner!.params.map(p => p.id)).toEqual(['resonance']);
+    expect(doc.parts.tone!.params).toEqual([
+      { id: 'resonance', node: 'inner1', port: 'resonance' },
+    ]);
     const flat = validate(doc, catalog).flat.doc;
     expect(flat.nodes.tone1_inner1_filter1).toBeDefined();
     expect(sound(doc)).toEqual(sound(bass()));
-    const p = apply(
-      doc,
-      { op: 'addParam', part: 'tone', node: 'inner1', port: 'resonance', id: 'peak' },
-      { op: 'setValue', node: 'tone1', port: 'peak', value: 5 },
-    ).doc;
+    const p = apply(doc, { op: 'setValue', node: 'tone1', port: 'resonance', value: 5 }).doc;
     const g = generate(p, catalog);
     expect(g.values.tone1_inner1_filter1_resonance).toBe(5);
     expect(
       currentValues(
-        apply(p, { op: 'setValue', node: 'tone1', port: 'peak', value: 6 }).doc,
+        apply(p, { op: 'setValue', node: 'tone1', port: 'resonance', value: 6 }).doc,
         catalog,
         g,
       ).tone1_inner1_filter1_resonance,
@@ -635,6 +634,60 @@ describe('parts inside parts', () => {
         g,
       ),
     ).toEqual(g.values);
+  });
+  it('a parameter of the outer part keeps its value and its cable when its knob goes into a part inside, and when that part is unpacked', () => {
+    const doc = apply(
+      toned().doc,
+      { op: 'setValue', node: 'tone1', port: 'resonance', value: 3 },
+      { op: 'addNode', node: { id: 'knob9', type: 'ui.knob' } },
+      {
+        op: 'connect',
+        from: { node: 'knob9', port: 'out' },
+        to: { node: 'tone1', port: 'resonance' },
+      },
+    ).doc;
+    const resonance = (d: PatchDocument) =>
+      Object.values(validate(d, catalog).flat.doc.nodes).find(n => n.type === 'den.filter')!.values
+        .resonance;
+    const into = (d: PatchDocument) =>
+      Object.values(d.edges)
+        .filter(e => e.from.node === 'knob9')
+        .map(e => `${e.to.node}.${e.to.port}`);
+    const made = apply(doc, { op: 'makePart', ids: ['filter1'], name: 'Inner' });
+    undoes(doc, made);
+    expect(made.doc.parts.tone!.params).toEqual([
+      { id: 'resonance', node: 'inner1', port: 'resonance' },
+    ]);
+    expect(made.doc.nodes.tone1!.values.resonance).toBe(3);
+    expect(into(made.doc)).toEqual(['tone1.resonance']);
+    expect(resonance(made.doc)).toBe(3);
+    const unpacked = apply(made.doc, { op: 'unpackPart', node: 'inner1' });
+    undoes(made.doc, unpacked);
+    expect(unpacked.doc.parts.tone!.params).toEqual([
+      { id: 'resonance', node: 'filter1', port: 'resonance' },
+    ]);
+    expect(unpacked.doc.nodes.tone1!.values.resonance).toBe(3);
+    expect(into(unpacked.doc)).toEqual(['tone1.resonance']);
+    expect(resonance(unpacked.doc)).toBe(3);
+    // A knob that is not a main knob (so not made a parameter by itself) stays shown too.
+    const extra = apply(
+      doc,
+      { op: 'addNode', node: { id: 'mul9', type: 'kit.mul', inside: 'tone' } },
+      { op: 'addParam', part: 'tone', node: 'mul9', port: 'a', id: 'amount' },
+      { op: 'setValue', node: 'tone1', port: 'amount', value: 0.25 },
+    ).doc;
+    const deeper = apply(extra, { op: 'makePart', ids: ['mul9'], name: 'Scale' }).doc;
+    expect(deeper.parts.scale!.params.map(p => `${p.id} ${p.node}.${p.port}`)).toEqual([
+      'b mul9.b',
+      'a mul9.a',
+    ]);
+    expect(deeper.parts.tone!.params.find(p => p.id === 'amount')).toEqual({
+      id: 'amount',
+      node: 'scale1',
+      port: 'a',
+    });
+    expect(deeper.nodes.tone1!.values.amount).toBe(0.25);
+    expect(validate(deeper, catalog).flat.doc.nodes.tone1_scale1_mul9!.values.a).toBe(0.25);
   });
   it('a definition used in itself (a broken file) is reported, never expanded forever; deep nesting stops at the cap', () => {
     const doc = nested().doc;
@@ -702,11 +755,39 @@ describe('what the checks and the compiler say, in terms of the patch as drawn',
     expect(live.message).toMatch(/box1 \(in tone\d\)/);
     expect(generate(doc, catalog).source).toBe('');
   });
+  it('a codebox inside a part used twice is compiled once; its problems belong to every use, and the AI reads where', () => {
+    const doc = apply(
+      toned().doc,
+      { op: 'addNode', node: { id: 'box1', type: 'kit.codebox', inside: 'tone' } },
+      { op: 'connect', from: { node: 'filter1', port: 'out' }, to: { node: 'box1', port: 'in' } },
+      { op: 'addNode', node: { id: 'tone2', type: 'kit.part', part: 'tone' } },
+    ).doc;
+    const g = generate(doc, catalog);
+    const shared = Object.values(g.boxes).find(b => b.copies.length > 1)!;
+    expect(shared.copies.map(id => g.origin[id])).toEqual([
+      ['tone1', 'box1'],
+      ['tone2', 'box1'],
+    ]);
+    const where = validate(doc, catalog).issues.find(i => i.path?.at(-1) === 'box1')!;
+    expect(formatIssue(where)).toMatch(/ @tone\d › box1/);
+  });
   it('the analysis on the main patch: a part runs per voice when anything in it does', () => {
     const v = validate(toned().doc, catalog);
     expect(v.analysis.scope.get('tone1')).toBe('voice');
     expect(v.analysis.live.has('tone1')).toBe(true);
     expect(v.flatAnalysis.scope.get('tone1_osc1')).toBe('voice');
+  });
+  it('seen from inside a part, a module runs per voice as what it expands into does (the first copy of a stacked use)', () => {
+    const doc = apply(toned().doc, { op: 'makePart', ids: ['gain1'], name: 'Level' }).doc;
+    const v = validate(doc, catalog);
+    expect(v.analysis.scope.get('filter1')).toBeUndefined();
+    expect(scopeHere(doc, catalog, [], 'tone1', v)).toBe('voice');
+    expect(scopeHere(doc, catalog, ['tone1'], 'filter1', v)).toBe('voice');
+    expect(scopeHere(doc, catalog, ['level1'], 'gain1', v)).toBe('global');
+    const stacked = apply(doc, { op: 'setCount', node: 'tone1', count: 2 }).doc;
+    expect(scopeHere(stacked, catalog, ['tone1'], 'filter1', validate(stacked, catalog))).toBe(
+      'voice',
+    );
   });
   it('a codebox inside a part used twice is one module (inlined and type-checked once) with an instance per use', () => {
     const doc = apply(
@@ -795,6 +876,30 @@ describe('hearing a part alone', () => {
         .filter(e => e.to.node === 'out1')
         .map(e => e.from.node),
     ).toEqual(['level1_gain1']);
+  });
+  it('never a gate: with the amp envelope inside, its done leaves the part first, and the sound is what is heard', () => {
+    const doc = apply(bass(), {
+      op: 'makePart',
+      ids: ['osc1', 'filter1', 'vca1', 'aenv1'],
+      name: 'Synth',
+    }).doc;
+    expect(doc.parts.synth!.outputs.map(o => doc.nodes[o.node]!.config.type)).toEqual([
+      'gate',
+      'signal',
+    ]);
+    const flat = flatten(doc, catalog, { solo: ['synth1'] }).doc;
+    const into = (port: string) =>
+      Object.values(flat.edges).filter(e => e.to.node === 'out1' && e.to.port === port);
+    // One sound output: left only, and Out's right takes the left.
+    expect(into('right')).toEqual([]);
+    const mix = into('left')[0]!.from.node;
+    expect(Object.values(flat.edges).find(e => e.to.node === mix)!.from).toEqual({
+      node: 'synth1_vca1',
+      port: 'out',
+    });
+    const g = generate(doc, catalog, { solo: ['synth1'] });
+    expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
+    expect(g.issues.some(i => i.code === 'solo-silent')).toBe(false);
   });
 });
 

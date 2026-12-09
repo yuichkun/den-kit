@@ -4,7 +4,8 @@
 // file there whose name den-kit did not make this way is left out), and
 // the contents of work files in contents/ by their SHA-256. A record is written to
 // a temporary file and renamed, so a quit or crash never leaves half of one; a
-// content is checked against its hash before it is kept.
+// content is checked against its hash before it is kept, and is removed when den-kit
+// asks (a start's sweep, src/work/asset-store.ts).
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -87,5 +88,16 @@ export class FileStorage {
     if (existsSync(file)) return;
     writeFileSync(`${file}.tmp`, bytes, { mode: 0o600 });
     renameSync(`${file}.tmp`, file);
+  }
+
+  /** The hashes of every content kept here. */
+  listContents(): string[] {
+    return readdirSync(this.contents).filter(name => HASH.test(name));
+  }
+
+  /** Stop keeping a content. */
+  removeContent(hash: string) {
+    if (!HASH.test(hash)) throw new Error('Invalid content hash.');
+    rmSync(join(this.contents, hash), { force: true });
   }
 }

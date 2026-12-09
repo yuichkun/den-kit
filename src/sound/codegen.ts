@@ -4,15 +4,21 @@
 // - One AudioParam per unconnected control input, named `${node}_${port}`, declared
 //   with the descriptor default; current values are applied at node creation, so a
 //   knob turn never recompiles.
-// - Voice In / Voice Mix replicate den's createInstrument loop exactly (voice
-//   controls, deferred retrigger, CC120 capture, release at block end).
+// - Voice In / Voice Mix replicate den's createInstrument loop (voice controls,
+//   deferred retrigger, CC120 capture, release at block end), with one addition: a
+//   note that starts on a voice that is still audible (a mono retrigger, a reused or
+//   stolen poly voice) waits while the voice fades out, keeping the old note's gate,
+//   pitch and velocity; then the voice restarts as in den and fades in
+//   (RETRIGGER_FADE). A voice that is silent starts at once, sample for sample as in den.
+// - A block den-kit writes itself (a descriptor's `kit`) is written out once, above
+//   the processor, and ticked like a codebox: an object of inputs in, of outputs out.
 // - unworklet 0.4.1 expands expression DAGs recursively, so any non-trivial signal
 //   that is read more than once (or by every voice) is written once per sample into
 //   a transient slot and read from there. Single-use signals stay expressions, like
 //   den's own final audio paths, so tiny values are never flushed needlessly.
 import { isParamInput, defaultValue, type Catalog, type PortDef } from '../work/catalog.ts';
 import { inlineCodebox } from './codebox.ts';
-import { ASSET_BYTES, ASSET_FRAMES, type AssetSlot } from './assets.ts';
+import { ASSET_BYTES, ASSET_CHUNK_FRAMES, assetCapacity, type AssetSlot } from './assets.ts';
 import { hasErrors, type Issue } from '../work/issues.ts';
 import { flatten, mapIssue, type FlattenOptions } from '../work/parts.ts';
 import type { Scope } from '../work/scope.ts';
@@ -35,6 +41,8 @@ export interface ParamInfo {
   max: number;
   default: number;
   gate: boolean;
+  /** Takes a new value at once (see LoadInfo in audio-engine.ts): a gate, or a pitch set in steps. */
+  stepped: boolean;
 }
 export interface Generated {
   /** Empty when there is nothing to compile or errors block compilation. */
@@ -56,8 +64,11 @@ export interface Generated {
   origin: Record<NodeId, NodeId[]>;
   /** Ids of the generated program's nodes (for attributing compile errors). */
   nodes: NodeId[];
-  /** Codebox sources by generated node id (a codebox inside a part appears once per use). */
-  boxes: Record<NodeId, { code: string; inputs: PortSpec[]; outputs: PortSpec[] }>;
+  /** Codebox sources by generated node id; `copies` are the generated nodes that share that source and its problems (itself included). */
+  boxes: Record<
+    NodeId,
+    { code: string; inputs: PortSpec[]; outputs: PortSpec[]; copies: NodeId[] }
+  >;
   /** Where the assets the sound reads are loaded: samplers' sounds and what codeboxes read. */
   assets: AssetSlot[];
 }
@@ -65,7 +76,7 @@ export interface Generated {
 const RESERVED = new Set(
   (
     'break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await async of ' +
-    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo residentSample CAPACITY_16'
+    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger voiceFade voiceNote voiceGate voiceTake fadeOut fadeIn fadeDecay fadeAudible completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo kitAssetChunks kitAssetAck residentSample CAPACITY_16 kitStepSequencer musicalClock defineSubgraph'
   ).split(' '),
 );
 const jsName = (id: string) => (RESERVED.has(id) ? `${id}$` : id);
@@ -73,6 +84,12 @@ const lit = (value: unknown) =>
   typeof value === 'string'
     ? `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
     : JSON.stringify(value);
+/**
+ * When a note takes a voice that is still audible: the old note fades `out` (s), then
+ * the voice restarts and fades `in` (s). Audible: the voice's peak level, held with a
+ * `hold` (s) decay, is above `audible`.
+ */
+export const RETRIGGER_FADE = { out: 0.002, in: 0.001, hold: 0.01, audible: 0.001 } as const;
 const num = (n: number) => (Number.isInteger(n) ? String(n) : String(n));
 /** Cheap expressions that may be repeated without DAG expansion. */
 const isLeafPattern = (expr: string) =>
@@ -103,10 +120,18 @@ interface OutRef {
   expr: string;
 }
 
+export interface GenerateOptions extends FlattenOptions {
+  /**
+   * The frames an audio asset slot's sound has (its event, the asset's path; '' for none), when known: the slot's
+   * resident holds that many (assetCapacity). Unknown: the least a resident holds.
+   */
+  assetFrames?: (event: string, path: string) => number | undefined;
+}
+
 export function generate(
   input: PatchDocument,
   catalog: Catalog,
-  options: FlattenOptions = {},
+  options: GenerateOptions = {},
 ): Generated {
   const validation = validate(input, catalog, options);
   const { flat } = validation;
@@ -121,9 +146,12 @@ export function generate(
   ];
   // Copies of a codebox (a part used twice, a stacked codebox) share one module: it is inlined, and checked, once.
   const boxOf = new Map<string, NodeId>();
+  const copies = new Map<string, NodeId[]>();
   for (const n of Object.values(doc.nodes).sort((a, b) => a.id.localeCompare(b.id)))
-    if (n.code !== undefined && catalog.find(n.type)?.kind === 'codebox' && !boxOf.has(n.code))
-      boxOf.set(n.code, n.id);
+    if (n.code !== undefined && catalog.find(n.type)?.kind === 'codebox') {
+      if (!boxOf.has(n.code)) boxOf.set(n.code, n.id);
+      (copies.get(n.code) ?? copies.set(n.code, []).get(n.code)!).push(n.id);
+    }
   const mapping = {
     origin: flat.origin,
     nodes: Object.keys(doc.nodes),
@@ -132,7 +160,12 @@ export function generate(
         const n = doc.nodes[id]!;
         return [
           id,
-          { code: n.code ?? '', inputs: n.ports?.inputs ?? [], outputs: n.ports?.outputs ?? [] },
+          {
+            code: n.code ?? '',
+            inputs: n.ports?.inputs ?? [],
+            outputs: n.ports?.outputs ?? [],
+            copies: copies.get(n.code ?? '') ?? [id],
+          },
         ];
       }),
     ),
@@ -195,11 +228,14 @@ export function generate(
     const name = flat.shared[n.id]?.[port.id] ?? `${n.id}_${port.id}`;
     if (!params.some(p => p.name === name)) {
       const gate = port.type === 'gate';
+      // A knob or slider on the panel takes its unit from its config.
+      const unit = port.unit ?? (def(n.id).kind === 'widget' ? n.config.unit : undefined);
       const info: ParamInfo = {
         name,
         node: n.id,
         port: port.id,
         gate,
+        stepped: gate || unit === 'note' || unit === 'st',
         min: gate ? 0 : (port.min ?? -1e6),
         max: gate ? 1 : (port.max ?? 1e6),
         default: Number(defaultValue(port)),
@@ -378,14 +414,6 @@ export function generate(
   for (const id of codeboxIds) {
     const inlined = inlineCodebox(id, node(id).code ?? '');
     issues.push(...inlined.issues);
-    for (const path of [...inlined.assets.audio, ...inlined.assets.bytes])
-      if (!doc.files[path])
-        issues.push({
-          severity: 'warning',
-          code: 'missing-asset',
-          node: id,
-          message: `${id} reads "${path}", which is not in the work, so it reads nothing.`,
-        });
     inlined.assets.audio.forEach(p => boxAudio.add(p));
     inlined.assets.bytes.forEach(p => boxBytes.add(p));
     top.push(`// ${id}: codebox`);
@@ -397,27 +425,43 @@ export function generate(
   if (hasErrors(issues)) return empty();
 
   // Assets: a den resident sample (bytes: a buffer) for each channel of each sampler's sound and of each audio asset a codebox reads,
-  // loaded from the page through an event. A sampler's sound is not in the source: pointing it elsewhere never recompiles.
+  // loaded from the page in chunks through an event. A sampler's sound is not in the source, only how many frames its
+  // resident holds: pointing it at a sound that fits never recompiles. Each chunk received is counted, and the count
+  // goes back to the page once a block (kitAssetAck), so that it sends no more chunks than the event's ring holds.
   const assets: AssetSlot[] = [];
   const assetLines: string[] = [];
   const residents = new Map<string, { left: string; right: string }>();
-  const resident = (event: string) => {
+  const capacityOf = (event: string, path: string) =>
+    assetCapacity(options.assetFrames?.(event, path));
+  const resident = (event: string, capacity: number, fresh?: string) => {
     need('@denaudio/den/sample', 'residentSample');
-    need('@unworklet/core', 'CAPACITY_16');
+    need('@unworklet/core', 'CAPACITY_16', 'i32');
     assetLines.push(
-      `const ${event} = instantiate(residentSample, { capacity: ${ASSET_FRAMES}, sourceSampleRate: sampleRate }, { name: '${event}' });`,
-      `event<{ data: Float32Array }>({ from: 'main', name: '${event}', capacity: CAPACITY_16, payloadCapacity: ${ASSET_FRAMES * 4} }).onReceive(({ data }) => ${event}.load(data));`,
+      `const ${event} = instantiate(residentSample, { capacity: ${capacity}, sourceSampleRate: sampleRate, chunkCapacity: ${ASSET_CHUNK_FRAMES} }, { name: '${event}' });`,
+      // A chunk at offset 0 starts a sound anew.
+      `event<{ data: Float32Array; offset: number }>({ from: 'main', name: '${event}', capacity: CAPACITY_16, payloadCapacity: ${ASSET_CHUNK_FRAMES * 4} }).onReceive(({ data, offset }) => { ${event}.write(data, i32(offset)); kitAssetChunks.write(kitAssetChunks.read().add(1));${fresh ? ` ${fresh}.write(${fresh}.read().or(offset.lte(0)));` : ''} });`,
     );
   };
+  // A den block's sound that arrives while its gate is on plays from its start: den does not restart a held gate on a new
+  // sound, so the block is reset for the sample its sound arrives in (when the work opens, the gate is on before the sound arrives).
+  const freshFlags = new Map<NodeId, string>();
   for (const id of [...pre, ...post, ...voiceOrder]) {
     const den = def(id).den;
     for (const key of Object.keys(den?.assets ?? {})) {
       const left = `kitAsset${assets.length}`;
-      assets.push({ event: left, kind: 'left', node: id, config: key });
-      resident(left);
+      const fresh = `${left}_fresh`;
+      const value = node(id).config[key];
+      const capacity = capacityOf(left, typeof value === 'string' ? value : '');
+      assetLines.push(`const ${fresh} = state.bool(false).named('${fresh}');`);
+      freshFlags.set(
+        id,
+        freshFlags.has(id) ? `${freshFlags.get(id)}.or(${fresh}.read())` : `${fresh}.read()`,
+      );
+      assets.push({ event: left, kind: 'left', node: id, config: key, capacity });
+      resident(left, capacity, fresh);
       const right = `kitAsset${assets.length}`;
-      assets.push({ event: right, kind: 'right', node: id, config: key });
-      resident(right);
+      assets.push({ event: right, kind: 'right', node: id, config: key, capacity });
+      resident(right, capacity, fresh);
       residents.set(`${id}.${key}`, { left, right });
     }
   }
@@ -429,13 +473,20 @@ export function generate(
   if (boxAudio.size || boxBytes.size) need('@unworklet/core', 'f64', 'i32', 'f32', 'select');
   for (const path of [...boxAudio].sort()) {
     const left = `kitAsset${assets.length}`;
-    assets.push({ event: left, kind: 'left', path });
-    resident(left);
+    const capacity = capacityOf(left, path);
+    assets.push({ event: left, kind: 'left', path, capacity });
+    resident(left, capacity);
     const right = `kitAsset${assets.length}`;
-    assets.push({ event: right, kind: 'right', path });
-    resident(right);
+    assets.push({ event: right, kind: 'right', path, capacity });
+    resident(right, capacity);
     assetLines.push(`kitAudio.set(${lit(path)}, [${left}, ${right}]);`);
   }
+  // The chunk count comes first: the residents' events add to it.
+  if (assets.length)
+    assetLines.unshift(
+      "const kitAssetChunks = state.i32(0).named('kitAssetChunks');",
+      "const kitAssetAck = event<{ chunks: number }>({ to: 'main', name: 'kitAssetAck', capacity: CAPACITY_16 });",
+    );
   for (const path of [...boxBytes].sort()) {
     const event = `kitAsset${assets.length}`;
     assets.push({ event, kind: 'bytes', path });
@@ -448,6 +499,7 @@ export function generate(
   }
 
   // Instances.
+  const kitBlocks = new Set<string>();
   const instanceLines: string[] = [];
   const voiceInstances: string[] = [];
   const instanceExpr = (id: NodeId, name: string): string | null => {
@@ -455,6 +507,18 @@ export function generate(
       n = node(id);
     if (d.kind === 'codebox')
       return `instantiate(${jsName(boxOf.get(n.code ?? '') ?? id)}Box, { sampleRate }, { name: ${name} })`;
+    if (d.kind === 'block' && d.kit) {
+      // den-kit's own block: its subgraph is written out once, above the processor.
+      if (!kitBlocks.has(d.kit.name)) {
+        kitBlocks.add(d.kit.name);
+        for (const m of d.imports ?? []) need(m.module, ...m.names);
+        top.push(`// ${d.title}: den-kit's own block`);
+        for (const line of `const ${d.kit.name} = ${d.kit.source};`.split('\n'))
+          top.lines.push(line);
+      }
+      const fields = Object.entries(catalog.config(n)).map(([k, v]) => `${k}: ${lit(v)}`);
+      return `instantiate(${d.kit.name}, { ${['sampleRate', ...fields].join(', ')} }, { name: ${name} })`;
+    }
     if (d.kind !== 'block' || !d.den) return null;
     need(d.den.module, d.den.export);
     const config = catalog.config(n);
@@ -579,6 +643,7 @@ export function generate(
         const arg = (portId: PortId) => {
           const port = ports.get(portId)!;
           let expr = inputExpr(n, port, scope);
+          if (portId === 'reset' && freshFlags.has(id)) expr = `${expr}.or(${freshFlags.get(id)})`;
           // A cleared voice starts cold: stateful blocks see silence on their audio inputs (den createInstrument).
           if (
             scope === 'voice' &&
@@ -594,6 +659,9 @@ export function generate(
         if (d.kind === 'codebox') {
           const ins = (n.ports?.inputs ?? []).map(p => `${p.id}: ${arg(p.id)}`);
           call = `${holder}.${jsName(id)}.tick({ ${ins.join(', ')} })`;
+        } else if (d.kit) {
+          const ins = inputsOf().map(p => `${p.id}: ${arg(p.id)}`);
+          call = `${holder}.${jsName(id)}.tick({ ${ins.join(', ')} })`;
         } else {
           const args = d.den!.call.args.map(a =>
             typeof a === 'string'
@@ -607,6 +675,8 @@ export function generate(
         mark(id, w.push(`const ${name} = ${call};`));
         if (d.kind === 'codebox')
           for (const p of n.ports?.outputs ?? []) bindOutput(id, p.id, `${name}.${p.id}`, scope);
+        else if (d.kit)
+          for (const p of catalog.outputs(n)) bindOutput(id, p.id, `${name}.${p.id}`, scope);
         else if (typeof d.den!.call.returns === 'string')
           bindOutput(id, d.den!.call.returns, name, scope);
         else {
@@ -700,21 +770,41 @@ export function generate(
                 'voiceControls.write(n * 3 + 2, voice.takeRetrigger().or(deferredRetrigger.read(n)));',
               ),
             );
-            mark(
-              vid,
-              w.push(
-                'const clear = voiceControls.read(n * 3), gate = voiceControls.read(n * 3 + 1), trigger = voiceControls.read(n * 3 + 2);',
-              ),
-            );
+            mark(vid, w.push('const clear = voiceControls.read(n * 3);'));
+            // Retrigger fade. voiceFade per voice: [position, gain, velocity, level].
+            // Position 0 is idle; 1..fadeOut fades the old note out while the new one
+            // waits (the voice keeps the old gate, note and velocity); then the voice
+            // restarts and fades in over fadeOut+1..fadeOut+fadeIn. Only an audible voice
+            // fades (level: a peak follower of what the voice sends to Voice Mix); a start
+            // during the fade-in turns back from the current position, to a whole sample so
+            // the fade-out still ends on fadeOut. Both fades follow a smoothstep curve, so
+            // they add no corner of their own. voiceTake holds first whether this start takes
+            // an audible voice, then whether the voice is fading out.
+            for (const line of [
+              'voiceFade.write(n * 4, select(voiceFade.read(n * 4).gt(0).and(voiceFade.read(n * 4).lt(fadeOut + fadeIn)), voiceFade.read(n * 4).add(1), f32(0)));',
+              'voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).mul(fadeDecay)));',
+              'voiceTake.write(n, voiceControls.read(n * 3 + 2).and(clear.not()).and(voiceFade.read(n * 4).gt(0).or(voiceFade.read(n * 4 + 3).gt(fadeAudible))));',
+              'voiceFade.write(n * 4, select(clear, f32(0), select(voiceTake.read(n), select(voiceFade.read(n * 4).gt(fadeOut), f32(fadeOut + fadeOut * fadeOut / fadeIn).sub(voiceFade.read(n * 4).mul(fadeOut / fadeIn)).floor(), voiceFade.read(n * 4)).max(1), voiceFade.read(n * 4))));',
+              'voiceControls.write(n * 3 + 2, voiceControls.read(n * 3 + 2).and(voiceTake.read(n).not()).or(voiceFade.read(n * 4).eq(fadeOut)));',
+              'voiceFade.write(n * 4 + 1, select(voiceFade.read(n * 4).gt(fadeOut), voiceFade.read(n * 4).sub(fadeOut).div(fadeIn), f32(1).sub(voiceFade.read(n * 4).div(fadeOut))));',
+              'voiceFade.write(n * 4 + 1, voiceFade.read(n * 4 + 1).mul(voiceFade.read(n * 4 + 1)).mul(f32(3).sub(voiceFade.read(n * 4 + 1).mul(2))));',
+              'voiceTake.write(n, voiceFade.read(n * 4).gt(0).and(voiceFade.read(n * 4).lt(fadeOut)));',
+              'voiceControls.write(n * 3 + 1, select(voiceTake.read(n), voiceGate.read(n), voiceControls.read(n * 3 + 1)));',
+              'voiceGate.write(n, voiceControls.read(n * 3 + 1));',
+              'voiceNote.write(n, select(voiceTake.read(n), voiceNote.read(n), v.note));',
+              'voiceFade.write(n * 4 + 2, select(voiceTake.read(n), voiceFade.read(n * 4 + 2), v.velocity));',
+              'const gate = voiceControls.read(n * 3 + 1), trigger = voiceControls.read(n * 3 + 2);',
+            ])
+              mark(vid, w.push(line));
             mark(
               vid,
               w.push('deferredRetrigger.write(n, clear.and(trigger).and(v.active).and(v.gate));'),
             );
-            bindOutput(vid, 'pitch', 'tuning.read(v.note.max(0))', 'voice');
-            bindOutput(vid, 'note', 'f32(v.note)', 'voice');
+            bindOutput(vid, 'pitch', 'tuning.read(voiceNote.read(n).max(0))', 'voice');
+            bindOutput(vid, 'note', 'f32(voiceNote.read(n))', 'voice');
             outputs.set(`${vid}.gate`, { expr: 'gate' });
             outputs.set(`${vid}.trigger`, { expr: 'trigger' });
-            bindOutput(vid, 'velocity', 'v.velocity', 'voice');
+            bindOutput(vid, 'velocity', 'voiceFade.read(n * 4 + 2)', 'voice');
             readHistories('voice');
             for (const id of voiceOrder) if (id !== vid) emitNode(id, 'voice', 'p');
             let done: string | null = null;
@@ -723,13 +813,26 @@ export function generate(
               const [inPort, donePort] = catalog.inputs(mixNode);
               const hasIn = edgesInto(doc, m, 'in').some(e => live(e.from.node));
               mark(m, w.push(`at('${m}'); // Voice Mix: sum active voices`));
-              if (hasIn)
+              if (hasIn) {
+                const input = materializeInput(
+                  m,
+                  inputExpr(mixNode, inPort!, 'voice'),
+                  'signal',
+                  'voice',
+                );
                 mark(
                   m,
                   w.push(
-                    `${jsName(m)} = ${jsName(m)}.add(select(v.active.and(clear.not()), ${inputExpr(mixNode, inPort!, 'voice')}, f32(0)));`,
+                    `${jsName(m)} = ${jsName(m)}.add(select(v.active.and(clear.not()), ${input}.mul(voiceFade.read(n * 4 + 1)), f32(0)));`,
                   ),
                 );
+                mark(
+                  m,
+                  w.push(
+                    `voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).max(${input}.abs())));`,
+                  ),
+                );
+              }
               if (!done && edgesInto(doc, m, 'done').some(e => live(e.from.node)))
                 done = inputExpr(mixNode, donePort!, 'voice');
             }
@@ -764,6 +867,8 @@ export function generate(
           );
         });
         w.push('panic.write(false);');
+        for (const asset of assets)
+          if (asset.kind === 'left' && asset.node) w.push(`${asset.event}_fresh.write(false);`);
         if (voiceInNode) {
           w.push('rendered.write(true);');
           w.push('live.write(true);');
@@ -886,7 +991,8 @@ export function generate(
       );
     for (const p of params)
       out.push(
-        `const ${p.name} = param.f32({ default: ${num(p.default)}, min: ${num(p.min)}, max: ${num(p.max)}, automationRate: 'a-rate' }).named('${p.name}');`,
+        // A control's min may be above its max; the AudioParam takes the values between them.
+        `const ${p.name} = param.f32({ default: ${num(p.default)}, min: ${num(Math.min(p.min, p.max))}, max: ${num(Math.max(p.min, p.max))}, automationRate: 'a-rate' }).named('${p.name}');`,
       );
     if (voiceInNode) {
       const c = voiceInNode.config;
@@ -911,6 +1017,24 @@ export function generate(
       );
       out.push(
         "const deferredRetrigger = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_deferredRetrigger', snapshot: 'transient' });",
+      );
+      out.push(
+        "const voiceFade = state.buffer.f32({ size: 4 * policy.capacity }).expose({ name: 'kit_voiceFade', snapshot: 'transient' });",
+      );
+      out.push(
+        "const voiceNote = state.buffer.i32({ size: policy.capacity }).expose({ name: 'kit_voiceNote', snapshot: 'transient' });",
+      );
+      out.push(
+        "const voiceGate = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_voiceGate', snapshot: 'transient' });",
+      );
+      out.push(
+        "const voiceTake = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_voiceTake', snapshot: 'transient' });",
+      );
+      out.push(
+        `const fadeOut = Math.max(1, Math.round(${RETRIGGER_FADE.out} * sampleRate)), fadeIn = Math.max(1, Math.round(${RETRIGGER_FADE.in} * sampleRate));`,
+      );
+      out.push(
+        `const fadeDecay = Math.exp(-1 / (${RETRIGGER_FADE.hold} * sampleRate)), fadeAudible = ${RETRIGGER_FADE.audible};`,
       );
       out.push(
         "const completed = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_completed', snapshot: 'transient' });",
@@ -956,6 +1080,13 @@ export function generate(
     }
     out.push('return { process() {');
     out.indent(() => {
+      // The chunks that arrived for this block went into the residents before it: say how many.
+      if (assets.some(a => a.kind !== 'bytes')) {
+        out.push(
+          'kitAssetAck.emitIf(kitAssetChunks.read().gt(0), { chunks: kitAssetChunks.read() });',
+        );
+        out.push('kitAssetChunks.write(0);');
+      }
       if (voiceInNode) {
         out.push('policy.reset(panic.read());');
         out.push(
@@ -1013,6 +1144,11 @@ export function currentValues(
     values[p.name] = value === undefined ? p.default : Number(value);
   }
   return values;
+}
+
+/** The AudioParams of `generated` that take a new value at once instead of gliding to it. */
+export function steppedParams(generated: Pick<Generated, 'params'>): string[] {
+  return generated.params.filter(p => p.stepped).map(p => p.name);
 }
 
 /**

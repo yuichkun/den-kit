@@ -1,5 +1,5 @@
 // The work's pod: boots it when the work first needs it (the AI's first command,
-// a code part to show, the Project drawer), keeps its copy of the screen project,
+// a code part to show, the Project view), keeps its copy of the screen project,
 // the work's assets included so code can import them, in step with the document
 // (an undo, an edit in den-kit or another work loaded is written into the pod),
 // installs packages when package.json changes, keeps
@@ -125,7 +125,7 @@ export interface PartReport {
   /** When it last (re)loaded (ms since epoch). */
   at?: number;
 }
-/** How long the steps took (the Project drawer and the pod check show them). */
+/** How long the steps took (the Project view and the pod check show them). */
 export interface PodTimings {
   bootMs?: number;
   syncMs?: number;
@@ -831,11 +831,17 @@ export class PodSession {
   }
 
   /** den-kit's own steps (logged too, so the person can see what happened). */
-  private async system(command: string, label: string, timeoutMs = 300_000): Promise<PodRunResult> {
+  private async system(
+    command: string,
+    label: string,
+    timeoutMs = 300_000,
+    env?: Record<string, string>,
+  ): Promise<PodRunResult> {
     const host = this.host!;
     const entry = this.begin('den-kit', label);
     const result = await host.run(command, {
       cwd: this.projectDir,
+      env,
       timeoutMs,
       onOutput: text => this.progress(entry, text),
     });
@@ -1215,14 +1221,15 @@ export class PodSession {
 
   /**
    * An install: the only time the pod reaches the internet. Only npm runs then,
-   * from the npm registry, with packages' install scripts off; the network
-   * closes again whatever happens.
+   * from the npm registry, with packages' install scripts off and no program for
+   * git, whatever the project's npm settings say; the network closes again
+   * whatever happens.
    */
   private async npm(command: string, label: string, timeoutMs: number): Promise<PodRunResult> {
     const host = this.host!;
     host.network(true);
     try {
-      return await this.system(command, label, timeoutMs);
+      return await this.system(command, label, timeoutMs, { npm_config_git: 'false' });
     } finally {
       host.network(false);
     }

@@ -3,6 +3,8 @@
 :root {
   font-family: var(--font-ui);
   font-size: 14px;
+  /* The inspector's column; App.vue reads it to know when the AI panel no longer fits. */
+  --inspector-w: 270px;
 }
 * {
   box-sizing: border-box;
@@ -93,6 +95,9 @@ input[type='range'] {
   display: flex;
   min-height: 0;
 }
+.kit-shell > .body {
+  position: relative;
+}
 .left {
   flex: 1;
   min-width: 0;
@@ -106,6 +111,16 @@ input[type='range'] {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+/* On a narrow window the panel opens over the right side of the workspace, under dialogs. */
+.ai-dock.over {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 25;
+  background: var(--app-canvas);
+  box-shadow: var(--shadow-menu);
 }
 .ai-dock .resizer {
   position: absolute;
@@ -124,6 +139,10 @@ input[type='range'] {
   background: var(--accent);
   border-color: var(--accent);
   font-weight: 600;
+}
+/* A button with its own fill and text keeps both under the mouse, or the text sits on the plain button's hover. */
+.update-ready:hover:not(:disabled) {
+  background: var(--accent);
 }
 .ai-toggle,
 .patch-menu .menu button {
@@ -147,9 +166,6 @@ input[type='range'] {
   right: 10px;
   z-index: 40;
   opacity: 0.25;
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--text-on-ink);
   transition: opacity 0.2s;
   display: inline-flex;
   gap: 8px;
@@ -157,6 +173,11 @@ input[type='range'] {
 }
 .leave-focus:hover {
   opacity: 1;
+}
+/* The key's hint is in the button's text color, as muted text is not readable on the ink. */
+.leave-focus .kbd-hint {
+  color: inherit;
+  border-color: color-mix(in srgb, currentColor 40%, transparent);
 }
 .toolbar {
   display: flex;
@@ -177,6 +198,13 @@ input[type='range'] {
 }
 .toolbar .name {
   width: 170px;
+}
+/* In a window under 960 px wide the name gives way, so that the toolbar keeps to one line where
+   the keys are named Ctrl, Alt and Shift (the AI button's Ctrl+J is longer than ⌘J). */
+@media (max-width: 960px) {
+  .toolbar .name {
+    width: 120px;
+  }
 }
 .toolbar b {
   font-weight: 700;
@@ -299,7 +327,7 @@ input[type='range'] {
 }
 .main {
   display: grid;
-  grid-template-columns: 270px 1fr;
+  grid-template-columns: var(--inspector-w) 1fr;
   min-height: 0;
 }
 .kit-shell.focus .main,

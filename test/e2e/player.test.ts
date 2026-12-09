@@ -1,27 +1,35 @@
 // The playable build without den-kit: the work file den-kit exports carries it; one
 // static server serves it, another one on a second origin serves the built code
 // parts (built with a picture of the work that a part imports). The player plays
-// when clicked, the computer keys play notes, a code part shows from its own
-// origin, the work's own font and a control's pictures are loaded, and moving a
-// control changes only the player's own state. The record and the build are of
-// the work as it was when the export started: the build's document is the
-// record's without the text files, which only the record keeps. The build plays
-// the whole sound, whatever the editor has soloed. The sound comes back after the
+// when clicked, the computer keys play notes in the octave den-kit plays them in
+// and ⌘. stops all sound and shows how to resume it, a code part shows from its own
+// origin and reads a text file of the work's assets/ with kit.asset, the work's own
+// font and a control's pictures are loaded, and moving a control changes only the
+// player's own state; the page says when the code parts' address is wrong or
+// missing. The record and the build are of the work as it was when the export
+// started: the build's document is the record's without the text files outside
+// assets/, which only the record keeps. The build plays
+// the whole sound, whatever the editor has soloed, and names the work's assets the
+// server does not send while it plays the rest. The sound comes back after the
 // browser or device suspends it, and after the audio device closes; a build missing
-// one of its files says so instead of offering to play. Needs den-kit's player build
-// (vp run build makes dist/player/).
+// one of its files, and a page on an origin the browser does not let play, say so
+// instead of offering to play, and a page opened as a file says how to open it. A
+// Sampler whose gate was left on plays its sound as the page starts. Needs den-kit's
+// player build (vp run build makes dist/player/).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createServer, type Server } from 'node:http';
-import { extname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { Page } from 'playwright';
 import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { parseDocument } from '../../src/work/persistence.ts';
 import { PLAYER_FOLDER } from '../../src/work/playable.ts';
-import { assetFontFamily } from '../../src/work/ui.ts';
+import { assetFontFamilies } from '../../src/work/ui.ts';
 import { readZip } from '../../src/work/zip.ts';
 
 const TYPES: Record<string, string> = {
@@ -53,6 +61,15 @@ export default part({ mount(root) {
   img.src = logo;
 } });
 `;
+const NOTES = '{"title":"Dawn"}\n';
+// A code part that shows a text file of the work, read with kit.asset.
+const NOTES_PART = `import { part } from '../kit';
+export default part({ mount(root, kit) {
+  void kit.asset('assets/notes.json').then(async url => {
+    root.dataset.notes = url ? await (await fetch(url)).text() : 'none';
+  });
+} });
+`;
 /** A work file's entries by path. */
 const entriesOf = (bytes: number[]) =>
   new Map(
@@ -63,16 +80,53 @@ const entriesOf = (bytes: number[]) =>
     }).map(e => [e.path, e.data] as const),
   );
 const json = (data: Uint8Array | undefined) => JSON.parse(new TextDecoder().decode(data));
-/** A record's document without its text files, as the build's build.json has it. */
+/** A record's document without its text files outside assets/, as the build's build.json has it. */
 const withoutText = (doc: { files: Record<string, object> }) => ({
   ...doc,
-  files: Object.fromEntries(Object.entries(doc.files).filter(([, file]) => !('text' in file))),
+  files: Object.fromEntries(
+    Object.entries(doc.files).filter(
+      ([path, file]) => !('text' in file) || path.startsWith('assets/'),
+    ),
+  ),
 });
+/** A mono 16-bit WAV of a 220 Hz sine at 48 kHz, half a second unless `frames` says otherwise, silent before `from`. */
+function toneWav(amplitude: number, frames = 24000, from = 0): number[] {
+  const rate = 48000;
+  const view = new DataView(new ArrayBuffer(44 + frames * 2));
+  const text = (at: number, s: string) =>
+    [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + frames * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, frames * 2, true);
+  for (let i = from; i < frames; i++)
+    view.setInt16(
+      44 + i * 2,
+      Math.round(32767 * amplitude * Math.sin((2 * Math.PI * 220 * i) / rate)),
+      true,
+    );
+  return Array.from(new Uint8Array(view.buffer));
+}
 const servers: Server[] = [];
-async function serve(files: Map<string, Uint8Array>, headers: Record<string, string>) {
+/** Serves the files; a path in `stalled` is never answered. */
+async function serve(
+  files: Map<string, Uint8Array>,
+  headers: Record<string, string>,
+  stalled: string[] = [],
+) {
   const server = createServer((req, res) => {
     const path =
       decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname.slice(1)) || 'index.html';
+    if (stalled.includes(path)) return;
     const data = files.get(path);
     if (!data) {
       res.writeHead(404).end();
@@ -95,7 +149,10 @@ before(async () => {
   h = await startHarness({ pod: true });
 });
 after(async () => {
-  for (const s of servers) s.close();
+  for (const s of servers) {
+    s.closeAllConnections();
+    s.close();
+  }
   await h?.close();
 });
 
@@ -130,7 +187,7 @@ describe('the playable build', () => {
       );
       assert.deepEqual(added, ['assets/title.woff2', 'assets/logo.svg']);
       const placed = await page.evaluate(
-        async ([part, logoPart]) => {
+        async ([part, logoPart, notesPart, notes]) => {
           const k = (window as any).__kit;
           // den-kit's own files (the controls list, the kit's behaviors) are not kept in the work.
           const files = Object.fromEntries(
@@ -141,7 +198,13 @@ describe('the playable build', () => {
           const result = k.commit([
             {
               op: 'setProjectFiles',
-              files: { ...files, 'src/parts/meter.ts': part, 'src/parts/logo.ts': logoPart },
+              files: {
+                ...files,
+                'src/parts/meter.ts': part,
+                'src/parts/logo.ts': logoPart,
+                'src/parts/notes.ts': notesPart,
+                'assets/notes.json': notes,
+              },
             },
             // A knob on the plugin that sets the filter's cutoff.
             {
@@ -188,10 +251,20 @@ describe('the playable build', () => {
                 props: {},
               },
             },
+            {
+              op: 'addElement',
+              element: {
+                id: 'notes1',
+                kind: 'code',
+                part: 'notes',
+                rect: { x: 20, y: 120, w: 120, h: 40 },
+                props: {},
+              },
+            },
           ]);
           return { ok: result.ok, error: result.error?.message };
         },
-        [METER, LOGO_PART] as const,
+        [METER, LOGO_PART, NOTES_PART, NOTES] as const,
       );
       assert.equal(placed.ok, true, placed.error);
       // The work file carries the playable build: the player, the compiled sound and the built code parts.
@@ -234,14 +307,16 @@ describe('the playable build', () => {
         null,
         { timeout: 30000 },
       );
-      // The work's font, under the family its screen names it by.
+      // The work's font, under the families its screen and its CSS name it by.
       assert.ok(
         await player.evaluate(
-          family =>
-            [...document.fonts].some(
-              f => f.family.replace(/"/g, '') === family && f.status === 'loaded',
+          families =>
+            families.every(family =>
+              [...document.fonts].some(
+                f => f.family.replace(/"/g, '') === family && f.status === 'loaded',
+              ),
             ),
-          assetFontFamily('assets/title.woff2'),
+          assetFontFamilies('assets/title.woff2'),
         ),
         "the work's font is loaded",
       );
@@ -262,6 +337,16 @@ describe('the playable build', () => {
       await player.waitForFunction(
         origin => [...document.querySelectorAll('iframe')].some(f => f.src.startsWith(origin)),
         partsSite,
+      );
+      // A code part reads a text file of the work's assets/ from the build.
+      await player.waitForSelector('[data-element=notes1] [data-code-state=ready]', {
+        timeout: 30000,
+      });
+      const notesFrame = player.frames().find(f => f.url().includes('part=notes'))!;
+      await notesFrame.waitForFunction(() => !!document.getElementById('root')?.dataset.notes);
+      assert.equal(
+        await notesFrame.evaluate(() => document.getElementById('root')!.dataset.notes),
+        NOTES,
       );
       // The computer keys play a note: the output moves.
       const peak = () =>
@@ -306,6 +391,38 @@ describe('the playable build', () => {
         0,
       );
       await same.close();
+      // An address nothing serves the parts from: the page says so, in its box and over the whole page.
+      const wrong = await h.browser.newPage();
+      await wrong.goto(`${site}/index.html?parts=${encodeURIComponent('http://127.0.0.1:1/')}`);
+      await wrong.waitForSelector('[data-testid=player-parts-message]', { timeout: 20000 });
+      assert.equal(
+        await wrong.textContent('[data-testid=player-parts-message]'),
+        "The code parts did not load from http://127.0.0.1:1/. Check that the build's parts/ folder is served there, then reload this page.",
+      );
+      assert.match(
+        (await wrong.textContent('[data-element=meter1] [data-testid=code-status]')) ?? '',
+        /did not load from http:\/\/127\.0\.0\.1:1\//,
+      );
+      await wrong.close();
+      // No address: the whole page says what to do, not only the part's box, over the plugin window.
+      const none = await h.browser.newPage();
+      await none.goto(`${site}/index.html`);
+      assert.equal(
+        await none.textContent('[data-testid=player-parts-message]'),
+        "To show the code parts, serve the build's parts/ folder from another origin and open this page with ?parts= and its address.",
+      );
+      await none.waitForSelector('[data-testid=player] .window');
+      assert.equal(
+        await none.evaluate(() => {
+          const notice = document.querySelector('[data-testid=player-parts-message]')!;
+          const box = notice.getBoundingClientRect();
+          const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return !!top && notice.contains(top);
+        }),
+        true,
+        'the notice shows above the plugin window',
+      );
+      await none.close();
       await page.close();
     },
   );
@@ -375,7 +492,7 @@ describe('the playable build', () => {
   );
 
   it(
-    "is of the work as it was when the export started, edits made meanwhile in neither the record nor the build, has the record's document without its text files, and plays the whole sound while the editor solos a part",
+    "is of the work as it was when the export started, edits made meanwhile in neither the record nor the build, has the record's document without its text files outside assets/, and plays the whole sound while the editor solos a part",
     { timeout: 300000 },
     async () => {
       const { page, errors } = await openKit(h);
@@ -415,15 +532,15 @@ describe('the playable build', () => {
       const manifest = json(file.get('build/build.json'));
       assert.equal(record.name, exported.name);
       assert.doesNotMatch(JSON.stringify(record), /\/\/ changed/);
-      // The record keeps the work's text files; the build leaves them out.
+      // The record keeps the work's text files; the build leaves out those outside assets/.
       for (const path of ['src/parts/meter.ts', 'package.json'])
         assert.equal(typeof record.files[path]?.text, 'string', `${path} in the record`);
       assert.deepEqual(
         Object.keys(manifest.document.files).filter(
-          path => 'text' in manifest.document.files[path],
+          path => 'text' in manifest.document.files[path] && !path.startsWith('assets/'),
         ),
         [],
-        'no text file in the build',
+        'no text file outside assets/ in the build',
       );
       assert.deepEqual(manifest.document, withoutText(record));
       const read = parseDocument(record, catalog);
@@ -449,6 +566,162 @@ describe('the playable build', () => {
       assert.deepEqual(json(again.get('build/build.json')).document, withoutText(record2));
       assert.ok(again.has('build/parts/index.html'), 'the code parts were built');
       assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+  it('plays a Sampler whose gate was left on as the page starts', { timeout: 300000 }, async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const placed = await page.evaluate(async wav => {
+      const k = (window as any).__kit;
+      await k.addAssetFile(new File([new Uint8Array(wav)], 'tone.wav', { type: 'audio/wav' }));
+      const result = k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'smp',
+            type: 'den.samplePlayer',
+            config: { sound: 'assets/tone.wav', loop: true },
+            values: { gate: true },
+          },
+        },
+        {
+          op: 'connect',
+          from: { node: 'smp', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]);
+      return { ok: result.ok, error: result.error?.message };
+    }, toneWav(0.5));
+    assert.equal(placed.ok, true, placed.error);
+    await waitCompiled(page);
+    const build = new Map(
+      [
+        ...entriesOf(
+          await page.evaluate(async () =>
+            Array.from((await (window as any).__kit.exportWork()) as Uint8Array),
+          ),
+        ),
+      ]
+        .filter(([p]) => p.startsWith('build/') && !p.startsWith('build/parts/'))
+        .map(([p, d]) => [p.slice('build/'.length), d] as const),
+    );
+    const site = await serve(build, {
+      'cross-origin-opener-policy': 'same-origin',
+      'cross-origin-embedder-policy': 'require-corp',
+    });
+    const player = await h.browser.newPage();
+    await player.goto(`${site}/index.html`);
+    await player.click('[data-testid=player-start]');
+    await player.waitForFunction(
+      () =>
+        document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'playing',
+      null,
+      { timeout: 30000 },
+    );
+    assert.equal(await player.evaluate(() => (window as any).__player.values().smp_gate), 1);
+    await player.evaluate(() => (window as any).__player.engine.settled());
+    const peak = await player.evaluate(async () => {
+      const analyser: AnalyserNode = (window as any).__player.engine.outAnalyser;
+      const data = new Float32Array(analyser.fftSize);
+      let peak = 0;
+      const end = performance.now() + 1000;
+      while (performance.now() < end) {
+        analyser.getFloatTimeDomainData(data);
+        for (const s of data) peak = Math.max(peak, Math.abs(s));
+        await new Promise(r => setTimeout(r, 20));
+      }
+      return peak;
+    });
+    assert.ok(peak > 0.1, `the Sampler plays (peak ${peak})`);
+    assert.deepEqual(errors, []);
+    await player.close();
+    await page.close();
+  });
+
+  it(
+    'plays a sound longer than 1.4 s to its end, its Sampler sized as in the editor',
+    { timeout: 300000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      // Three seconds: silent for two, then a tone, so that only frames past 1.4 s are heard.
+      const placed = await page.evaluate(
+        async wav => {
+          const k = (window as any).__kit;
+          await k.addAssetFile(new File([new Uint8Array(wav)], 'long.wav', { type: 'audio/wav' }));
+          const result = k.commit([
+            {
+              op: 'addNode',
+              node: {
+                id: 'smp',
+                type: 'den.samplePlayer',
+                config: { sound: 'assets/long.wav', loop: false },
+                values: { gate: true },
+              },
+            },
+            {
+              op: 'connect',
+              from: { node: 'smp', port: 'out' },
+              to: { node: 'out1', port: 'left' },
+              replace: true,
+            },
+          ]);
+          return { ok: result.ok, error: result.error?.message };
+        },
+        toneWav(0.5, 144000, 96000),
+      );
+      assert.equal(placed.ok, true, placed.error);
+      await waitCompiled(page);
+      const build = new Map(
+        [
+          ...entriesOf(
+            await page.evaluate(async () =>
+              Array.from((await (window as any).__kit.exportWork()) as Uint8Array),
+            ),
+          ),
+        ]
+          .filter(([p]) => p.startsWith('build/') && !p.startsWith('build/parts/'))
+          .map(([p, d]) => [p.slice('build/'.length), d] as const),
+      );
+      assert.deepEqual(json(build.get('build.json')).processor.assetFrames, {
+        'assets/long.wav': 144000,
+      });
+      const site = await serve(build, {
+        'cross-origin-opener-policy': 'same-origin',
+        'cross-origin-embedder-policy': 'require-corp',
+      });
+      const player = await h.browser.newPage();
+      await player.goto(`${site}/index.html`);
+      await player.click('[data-testid=player-start]');
+      await player.waitForFunction(
+        () =>
+          document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'playing',
+        null,
+        { timeout: 30000 },
+      );
+      const peakAfter = (from: number, ms: number) =>
+        player.evaluate(
+          async ({ from, ms }) => {
+            await new Promise(r => setTimeout(r, from));
+            const analyser: AnalyserNode = (window as any).__player.engine.outAnalyser;
+            const data = new Float32Array(analyser.fftSize);
+            let peak = 0;
+            const end = performance.now() + ms;
+            while (performance.now() < end) {
+              analyser.getFloatTimeDomainData(data);
+              for (const s of data) peak = Math.max(peak, Math.abs(s));
+              await new Promise(r => setTimeout(r, 20));
+            }
+            return peak;
+          },
+          { from, ms },
+        );
+      const tail = await peakAfter(2200, 400);
+      assert.ok(tail > 0.1, `the tone past 1.4 s plays (peak ${tail})`);
+      assert.deepEqual(errors, []);
+      await player.close();
       await page.close();
     },
   );
@@ -519,6 +792,28 @@ describe('the player page', () => {
       timeout: 10000,
     });
 
+  it("starts the sound on a click anywhere on the page or a key press, showing the work's name and keys until then", async () => {
+    const site = await serve(build, ISOLATED);
+    const name: string = json(build.get('build.json')).document.name;
+    const clicked = await h.browser.newPage();
+    await clicked.goto(`${site}/index.html`);
+    const start = await clicked.waitForSelector('[data-testid=player-start]', { timeout: 30000 });
+    const text = (await start.textContent()) ?? '';
+    assert.ok(text.includes(name), text);
+    assert.match(text, /Click anywhere to play/);
+    assert.match(text, /Then play with the keys A–K; Z and X change the octave\./);
+    // A corner of the page, far from where a button would sit.
+    await clicked.mouse.click(10, 10);
+    await waitPlaying(clicked);
+    await clicked.close();
+    const pressed = await h.browser.newPage();
+    await pressed.goto(`${site}/index.html`);
+    await pressed.waitForSelector('[data-testid=player-start]', { timeout: 30000 });
+    await pressed.keyboard.press('a');
+    await waitPlaying(pressed);
+    await pressed.close();
+  });
+
   it('brings the sound back on a click anywhere or a key press after the browser or device suspends it', async () => {
     const player = await playing();
     await suspend(player);
@@ -534,6 +829,38 @@ describe('the player page', () => {
     await player.close();
   });
 
+  it("plays the computer keys in den-kit's octave and, after ⌘., shows how to resume until a note sounds", async () => {
+    const player = await playing();
+    const held = () => player.evaluate(() => (window as any).__player.engine.heldNotes);
+    const stopped = player.getByText('Sound is stopped. Play a note, and it plays again.', {
+      exact: true,
+    });
+    assert.equal(await stopped.isVisible(), false);
+    // A is C3, as in den-kit; Z and X move an octave.
+    await player.keyboard.down('a');
+    assert.deepEqual(await held(), [48]);
+    await player.keyboard.up('a');
+    await player.keyboard.press('z');
+    await player.keyboard.down('a');
+    assert.deepEqual(await held(), [36]);
+    await player.keyboard.up('a');
+    await player.keyboard.press('x');
+    // A held note stops on ⌘. (Ctrl+. here).
+    await player.keyboard.down('s');
+    assert.deepEqual(await held(), [50]);
+    await player.keyboard.press('ControlOrMeta+Period');
+    assert.deepEqual(await held(), []);
+    await player.keyboard.up('s');
+    assert.ok(await stopped.isVisible(), 'the page says how to bring the sound back');
+    await player.mouse.click(10, 10);
+    assert.ok(await stopped.isVisible(), 'a click leaves the sound stopped');
+    await player.keyboard.down('a');
+    assert.ok((await peak(player)) > 0.001, 'the next note sounds');
+    assert.equal(await stopped.isVisible(), false);
+    await player.keyboard.up('a');
+    await player.close();
+  });
+
   it('offers Click to play again after the audio device closes', async () => {
     const player = await playing();
     // The device goes away under the sound: the player did not close it.
@@ -545,6 +872,142 @@ describe('the player page', () => {
     await player.keyboard.down('a');
     assert.ok((await peak(player)) > 0.001, 'a note sounds');
     await player.keyboard.up('a');
+    await player.close();
+  });
+
+  it("names the work's assets the server did not send, and plays the rest", async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    // A short sound and a picture, in the work's files.
+    const wav = new Uint8Array(44 + 800);
+    const view = new DataView(wav.buffer);
+    const text = (at: number, s: string) =>
+      [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    text(0, 'RIFF');
+    view.setUint32(4, 36 + 800, true);
+    text(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, 8000, true);
+    view.setUint32(28, 16000, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    text(36, 'data');
+    view.setUint32(40, 800, true);
+    const exported = await page.evaluate(
+      async ([wav, logo]) => {
+        const k = (window as any).__kit;
+        const add = async (data: BlobPart, name: string, type: string) =>
+          (await k.addAssetFile(new File([data], name, { type })))?.id;
+        const ids = [
+          await add(new Uint8Array(wav as number[]), 'tone.wav', 'audio/wav'),
+          await add(logo as string, 'logo.svg', 'image/svg+xml'),
+        ];
+        return { ids, bytes: Array.from((await k.exportWork()) as Uint8Array) };
+      },
+      [Array.from(wav), LOGO] as const,
+    );
+    await page.close();
+    assert.deepEqual(exported.ids, ['assets/tone.wav', 'assets/logo.svg']);
+    const whole = new Map(
+      [...entriesOf(exported.bytes)]
+        .filter(([p]) => p.startsWith('build/'))
+        .map(([p, d]) => [p.slice('build/'.length), d] as const),
+    );
+    const ready = (player: Page) =>
+      player.waitForFunction(
+        () =>
+          document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'ready',
+        null,
+        { timeout: 30000 },
+      );
+    // Served whole: nothing to say, once the page has asked for both.
+    const all = await h.browser.newPage();
+    const fetched = new Set<string>();
+    all.on('response', r => fetched.add(new URL(r.url()).pathname));
+    await all.goto(`${await serve(whole, ISOLATED)}/index.html`);
+    await ready(all);
+    for (
+      let i = 0;
+      i < 200 && !(fetched.has('/assets/tone.wav') && fetched.has('/assets/logo.svg'));
+      i++
+    )
+      await all.waitForTimeout(50);
+    assert.ok(fetched.has('/assets/tone.wav') && fetched.has('/assets/logo.svg'), 'both asked for');
+    await all.waitForTimeout(100);
+    assert.equal(await all.locator('[data-testid=player-message]').count(), 0);
+    await all.close();
+    // A server that never answers for an asset holds back neither the rest nor the naming of one it did not send.
+    const stalled = await h.browser.newPage();
+    await stalled.goto(
+      `${await serve(new Map([...whole].filter(([p]) => p !== 'assets/tone.wav')), ISOLATED, [
+        'assets/logo.svg',
+      ])}/index.html`,
+    );
+    await ready(stalled);
+    await stalled.waitForSelector('[data-testid=player-message]');
+    assert.equal(
+      await stalled.textContent('[data-testid=player-message]'),
+      'The server did not send assets/tone.wav, so the work plays without it. Put the whole build folder on the server, then reload this page.',
+    );
+    await stalled.click('[data-testid=player-start]');
+    await waitPlaying(stalled);
+    await stalled.close();
+    // Served without them: the page names them, and the rest plays.
+    const site = await serve(
+      new Map([...whole].filter(([p]) => p !== 'assets/tone.wav' && p !== 'assets/logo.svg')),
+      ISOLATED,
+    );
+    const player = await h.browser.newPage();
+    await player.goto(`${site}/index.html`);
+    await ready(player);
+    const said =
+      'The server did not send assets/logo.svg and assets/tone.wav, so the work plays without them. Put the whole build folder on the server, then reload this page.';
+    // Each asset is checked on its own, and the message names each as its answer comes: wait for both.
+    const message = player.locator('[data-testid=player-message]');
+    for (let i = 0; i < 100 && (await message.textContent()) !== said; i++)
+      await player.waitForTimeout(50);
+    assert.equal(await message.textContent(), said);
+    await player.click('[data-testid=player-start]');
+    await waitPlaying(player);
+    assert.equal(await player.textContent('[data-testid=player-message]'), said);
+    await player.keyboard.down('a');
+    await player.waitForTimeout(200);
+    assert.ok((await peak(player)) > 0.001, 'a note sounds');
+    await player.keyboard.up('a');
+    await player.close();
+  });
+
+  it("plays with many of the work's assets left unanswered: their checks leave the connections to the sound", async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    // More pictures than the browser opens connections to one server for.
+    const exported = await page.evaluate(async logo => {
+      const k = (window as any).__kit;
+      const ids: string[] = [];
+      for (let i = 0; i < 8; i++)
+        ids.push(
+          (await k.addAssetFile(new File([logo], `pic${i}.svg`, { type: 'image/svg+xml' })))?.id,
+        );
+      return { ids, bytes: Array.from((await k.exportWork()) as Uint8Array) };
+    }, LOGO);
+    await page.close();
+    assert.equal(exported.ids.length, 8);
+    const whole = new Map(
+      [...entriesOf(exported.bytes)]
+        .filter(([p]) => p.startsWith('build/'))
+        .map(([p, d]) => [p.slice('build/'.length), d] as const),
+    );
+    const player = await h.browser.newPage();
+    await player.goto(`${await serve(whole, ISOLATED, exported.ids)}/index.html`);
+    await player.waitForFunction(
+      () => document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'ready',
+      null,
+      { timeout: 30000 },
+    );
+    await player.click('[data-testid=player-start]');
+    await waitPlaying(player);
     await player.close();
   });
 
@@ -565,5 +1028,49 @@ describe('the player page', () => {
     );
     assert.equal(await player.locator('[data-testid=player-start]').count(), 0);
     await player.close();
+  });
+
+  it('says the page needs https or localhost to play, instead of offering to play, on an origin the browser does not let play', async () => {
+    const site = await serve(build, ISOLATED);
+    const player = await h.browser.newPage();
+    // As on a plain http address other than localhost, where the browser has no AudioWorklet.
+    await player.addInitScript(() =>
+      Object.defineProperty(window, 'isSecureContext', { value: false }),
+    );
+    await player.goto(`${site}/index.html`);
+    await player.waitForFunction(
+      () =>
+        document.querySelector('[data-testid=player]')?.getAttribute('data-state') !== 'loading',
+      null,
+      { timeout: 30000 },
+    );
+    assert.equal(await player.getAttribute('[data-testid=player]', 'data-state'), 'failed');
+    assert.equal(
+      await player.textContent('[data-testid=player-message]'),
+      'This page plays sound only over https or from localhost. Put the build folder on an https server, or open it from localhost, then reload this page.',
+    );
+    assert.equal(await player.locator('[data-testid=player-start]').count(), 0);
+    // The work's screen still shows.
+    await player.waitForSelector('[data-testid=player] .window');
+    await player.close();
+  });
+
+  it('says how to open the page when its index.html is opened as a file', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'den-kit-build-'));
+    try {
+      for (const [path, data] of build) {
+        mkdirSync(dirname(join(folder, path)), { recursive: true });
+        writeFileSync(join(folder, path), data);
+      }
+      const player = await h.browser.newPage();
+      await player.goto(pathToFileURL(join(folder, 'index.html')).href);
+      assert.equal(
+        (await player.textContent('[data-testid=player-file]'))?.trim(),
+        'This page plays only from a web server. Put the build folder on an https server, or serve it from localhost, then open its index.html there.',
+      );
+      await player.close();
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });

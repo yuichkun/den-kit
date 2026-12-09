@@ -65,7 +65,7 @@ describe('the work file', () => {
   });
   it('a written work file reads back as the same work, with its contents', async () => {
     const { doc, hash, contents } = await work();
-    const bytes = await writeWorkFile(doc, async h => contents.get(h) ?? null);
+    const bytes = (await writeWorkFile(doc, async h => contents.get(h) ?? null)).bytes;
     const read = await readWorkFile(bytes, catalog);
     if (!read.ok) throw new Error(read.error);
     expect(read.report).toEqual([]);
@@ -80,7 +80,7 @@ describe('the work file', () => {
     const { doc, contents } = await work();
     const build = { 'index.html': new TextEncoder().encode('<!doctype html>') };
     const read = await readWorkFile(
-      await writeWorkFile(doc, async h => contents.get(h) ?? null, build),
+      (await writeWorkFile(doc, async h => contents.get(h) ?? null, build)).bytes,
       catalog,
     );
     if (!read.ok) throw new Error(read.error);
@@ -97,7 +97,7 @@ describe('the work file', () => {
       [{ op: 'setProjectFiles', files }],
       catalog,
     ).doc;
-    const bytes = await writeWorkFile(doc, async () => null);
+    const bytes = (await writeWorkFile(doc, async () => null)).bytes;
     expect(readZip(bytes, limits)[0]!.data.length).toBeGreaterThan(WORK_LIMITS.fileBytes);
     const read = await readWorkFile(bytes, catalog);
     if (!read.ok) throw new Error(read.error);
@@ -105,21 +105,32 @@ describe('the work file', () => {
     // A work file's build.json may hold the text files as well.
     const build = { 'build.json': new Uint8Array(WORK_LIMITS.fileBytes + 1) };
     const withBuild = await readWorkFile(
-      await writeWorkFile(starter('bass', catalog), async () => null, build),
+      (await writeWorkFile(starter('bass', catalog), async () => null, build)).bytes,
       catalog,
     );
     if (!withBuild.ok) throw new Error(withBuild.error);
     expect(withBuild.build['build.json']!.length).toBe(WORK_LIMITS.fileBytes + 1);
   }, 60_000);
 
-  it('cannot be written without the contents it names', async () => {
+  it('leaves out the contents it cannot get, says which files they are, and still opens', async () => {
     const { doc } = await work();
-    await expect(writeWorkFile(doc, async () => null)).rejects.toThrow(/dot\.png/);
+    const written = await writeWorkFile(doc, async () => null);
+    expect(written.missing).toEqual(['assets/dot.png']);
+    expect(readZip(written.bytes, limits).map(e => e.path)).toEqual(['work.json']);
+    const read = await readWorkFile(written.bytes, catalog);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.doc.files['assets/dot.png']).toBeUndefined();
+    expect(read.report.map(i => i.message)).toContain(
+      'assets/dot.png: its contents are not in the work file; left out.',
+    );
   });
 
   it('contents that do not hash to their name, or that are not what the file says, are left out with a reason', async () => {
     const { doc, hash, contents } = await work();
-    const good = readZip(await writeWorkFile(doc, async h => contents.get(h) ?? null), limits);
+    const good = readZip(
+      (await writeWorkFile(doc, async h => contents.get(h) ?? null)).bytes,
+      limits,
+    );
     // Damaged on the way: the bytes no longer match their hash.
     const damaged = good.map(e =>
       e.path === `contents/${hash}` ? { ...e, data: new Uint8Array([...PNG.slice(0, -1), 9]) } : e,
@@ -127,7 +138,10 @@ describe('the work file', () => {
     const r1 = await readWorkFile(writeZip(damaged), catalog);
     if (!r1.ok) throw new Error(r1.error);
     expect(r1.doc.files['assets/dot.png']).toBeUndefined();
-    expect(r1.report.map(i => i.code)).toEqual(['damaged-content', 'dropped-file']);
+    // Said once, for the file, as damaged: its contents are in the work file, but not as they were written.
+    expect(r1.report.map(i => i.message)).toEqual([
+      'assets/dot.png: its contents are damaged in the work file; left out.',
+    ]);
     // Its picture element stays, pointing at a picture that is missing (it shows as a gap).
     expect(Object.values(r1.doc.ui.elements).some(e => e.kind === 'image')).toBe(true);
     // A "PNG" whose bytes are HTML: matching its hash, but not what it says.
@@ -153,14 +167,19 @@ describe('the work file', () => {
 
   it('refuses what is not a work file, is damaged as a whole, or comes from a newer den-kit', async () => {
     const { doc, contents } = await work();
-    const bytes = await writeWorkFile(doc, async h => contents.get(h) ?? null);
+    const bytes = (await writeWorkFile(doc, async h => contents.get(h) ?? null)).bytes;
     expect(
       await readWorkFile(new TextEncoder().encode('{"schema":"den-kit/patch"}'), catalog),
     ).toMatchObject({
       ok: false,
     });
+    // Cut short on the way (a download or a copy that did not finish): it may be a work file, only incomplete.
     const cut = bytes.slice(0, bytes.length - 30);
-    expect(await readWorkFile(cut, catalog)).toMatchObject({ ok: false });
+    expect(await readWorkFile(cut, catalog)).toEqual({
+      ok: false,
+      error:
+        'This is not a den-kit work file, or it is incomplete (no archive directory at its end).',
+    });
     const entries = readZip(bytes, limits);
     const record = JSON.parse(new TextDecoder().decode(entries[0]!.data));
     record.version = 99;

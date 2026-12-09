@@ -7,9 +7,12 @@ import type { Storage } from '../../../src/host/index.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { AssetStore } from '../../../src/work/asset-store.ts';
 import { sha256 } from '../../../src/work/files.ts';
+import { hashString } from '../../../src/work/hash.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
+import { emptyDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
-import { writeWorkFile } from '../../../src/work/work-file.ts';
+import { WORK_FILE_FORMAT, WORK_FILE_VERSION, writeWorkFile } from '../../../src/work/work-file.ts';
+import { writeZip } from '../../../src/work/zip.ts';
 
 function memoryStorage(): StorageLike {
   const data = new Map<string, string>();
@@ -40,7 +43,8 @@ describe('importing a work file', () => {
     const from = session(storage);
     from.restore('bass');
     from.commit([{ op: 'setName', name: 'Elsewhere' }]);
-    const file = await writeWorkFile({ ...from.doc.value, id: 'another-work' }, async () => null);
+    const file = (await writeWorkFile({ ...from.doc.value, id: 'another-work' }, async () => null))
+      .bytes;
     const here = session(memoryStorage());
     here.restore('bass');
     const id = here.doc.value.id;
@@ -59,7 +63,7 @@ describe('importing a work file', () => {
     const hash = await sha256(png);
     const asset = { id: 'assets/dot.png', name: 'dot.png', mime: 'image/png', bytes: 14, hash };
     const doc = applyIntents(starter('bass', catalog), [{ op: 'addAsset', asset }], catalog).doc;
-    const file = await writeWorkFile(doc, async () => png);
+    const file = (await writeWorkFile(doc, async () => png)).bytes;
     const full = new AssetStore({
       readContent: async () => null,
       writeContent: async () => {
@@ -78,7 +82,86 @@ describe('importing a work file', () => {
   });
 });
 
+describe.each(['work file', 'patch text'] as const)('importing %s', source => {
+  function open(here: KitSession, document: unknown) {
+    if (source === 'patch text') return here.importText(JSON.stringify(document));
+    const record = JSON.stringify({
+      format: WORK_FILE_FORMAT,
+      version: WORK_FILE_VERSION,
+      document,
+    });
+    return here.importWork(
+      writeZip([{ path: 'work.json', data: new TextEncoder().encode(record) }]),
+    );
+  }
+
+  it.each(['nodes', 'edges', 'ui', 'files'])(
+    'keeps the open work when %s is missing or malformed',
+    async key => {
+      const storage = memoryStorage();
+      const here = session(storage);
+      here.restore('bass');
+      here.saveNow();
+      const before = here.doc.value;
+      for (const value of [undefined, 'x', null, []]) {
+        expect(await open(here, { ...emptyDocument(), [key]: value })).toBe(false);
+        expect(here.toasts.value.at(-1)).toMatchObject({
+          kind: 'error',
+          text: 'Import refused: The work file is damaged (its patch could not be read).',
+        });
+        expect(here.doc.value).toBe(before);
+        expect(here.history.canUndo).toBe(false);
+      }
+      here.saveNow();
+      const again = session(storage);
+      expect(again.restore()).toBe(true);
+      expect(again.doc.value).toEqual(before);
+    },
+  );
+
+  it('opens an intentionally empty work', async () => {
+    const here = session(memoryStorage());
+    here.restore('bass');
+    expect(await open(here, emptyDocument('Blank canvas'))).toBe(true);
+    expect(here.doc.value).toMatchObject({ name: 'Blank canvas', nodes: {} });
+    expect(Object.keys(here.doc.value.nodes)).toHaveLength(0);
+  });
+
+  it('keeps readable modules and reports a dropped module and cable', async () => {
+    const here = session(memoryStorage());
+    const doc = starter('bass', catalog);
+    expect(
+      await open(here, {
+        ...doc,
+        nodes: { ...doc.nodes, incomplete: {} },
+        edges: { ...doc.edges, incomplete: {} },
+      }),
+    ).toBe(true);
+    expect(here.doc.value.nodes).toEqual(doc.nodes);
+    expect(here.doc.value.edges).toEqual(doc.edges);
+    expect(here.toasts.value.map(t => t.text)).toEqual([
+      'Dropped node "incomplete": missing type.',
+      'Dropped a malformed cable.',
+    ]);
+  });
+});
+
 describe('opening the saved work', () => {
+  it('recovers readable modules from an autosave with a malformed file tree', () => {
+    const storage = memoryStorage();
+    const doc = starter('pad', catalog);
+    const text = JSON.stringify({ ...doc, files: 'x' });
+    storage.setItem(
+      `${RECORD_PREFIX}work`,
+      JSON.stringify({ savedAt: 1, checksum: hashString(text), text }),
+    );
+    const here = session(storage);
+    expect(here.restore('bass')).toBe(true);
+    expect(here.doc.value.name).toBe(doc.name);
+    expect(here.doc.value.nodes).toEqual(doc.nodes);
+    expect(here.doc.value.files).toEqual({});
+  });
+
   it('gives back the document as it was saved, its revision included', () => {
     const storage = memoryStorage();
     const first = session(storage);
@@ -109,6 +192,8 @@ describe('opening the saved work', () => {
       keys: async prefix => [...data.keys()].filter(k => k.startsWith(prefix)),
       readContent: async () => null,
       writeContent: async () => undefined,
+      listContents: async () => [],
+      removeContent: async () => undefined,
     };
     const records = await hostRecords(host, RECORD_PREFIX);
     const first = session(records);

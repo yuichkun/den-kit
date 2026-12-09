@@ -2,6 +2,9 @@
 // palette shows them next to den's modules). Saving a part again makes a new
 // version; a patch keeps the contents of the version it placed, and is offered
 // a newer one with what changed shown first (like a Figma library update).
+// Two parts are one My part only when they share contents: an entry's id is
+// made once and never from the name alone, and an id that turns up with other
+// contents (a file or a work from someone else) is another part.
 // Pure data: the editor keeps the library in the host's storage
 // (src/editor/records.ts); files carry it to other machines.
 import {
@@ -9,6 +12,7 @@ import {
   PART_ID_PATTERN,
   PORT_ID_PATTERN,
   clone,
+  randomId,
   type EdgeId,
   type NodeId,
   type PartDef,
@@ -32,12 +36,15 @@ import {
 } from './ui.ts';
 import { assetReads } from './codebox-assets.ts';
 import { membersOf, partIdFor, partInterface, readParamRange } from './parts.ts';
+import { cutText } from './text.ts';
 
 export const LIBRARY_SCHEMA = 'den-kit/my-parts';
 export const LIBRARY_VERSION = 1;
 /** Versions kept per part (the newest ones). */
 export const KEEP_VERSIONS = 10;
 export const MAX_LIBRARY_PARTS = 200;
+/** Ids kept per part from other My parts (MyPart.aliases). */
+const MAX_ALIASES = 20;
 
 /** A part and everything it needs: its definition, the parts used inside it, and their nodes and cables (ids as they were in the patch). */
 export interface PartBundle {
@@ -57,6 +64,10 @@ export interface MyPart {
   id: string;
   name: string;
   doc?: string;
+  /** The id it has where it came from, when a file brought it and that id was another part's here. */
+  origin?: string;
+  /** The ids it has in other My parts whose versions a file added to it here: works placed from those name them. */
+  aliases?: string[];
   versions: MyPartVersion[];
 }
 export interface Library {
@@ -67,6 +78,60 @@ export const emptyLibrary = (): Library => ({ parts: {} });
 export const latest = (part: MyPart): MyPartVersion => part.versions[part.versions.length - 1]!;
 export const versionOf = (part: MyPart, version: number) =>
   part.versions.find(v => v.version === version);
+
+/** A fresh id for a new My part: its name as an id, then letters made once, so the same name saved by someone else (or again after this one is removed) is another part. */
+export function entryIdFor(library: Library, name: string): string {
+  const base = partIdFor({ parts: {} }, name);
+  for (;;) {
+    const id = randomId(base).replace('-', '').slice(0, 32);
+    if (!Object.hasOwn(library.parts, id)) return id;
+  }
+}
+
+/**
+ * The My part a part of a patch came from and its version there, or undefined when `from` names
+ * none here. An entry with that id (or brought in from a file under that id) is the one only when
+ * its contents fit: the version the part records is what the part was then (`from.hash`) or is now
+ * (`hash`), or another version is, as a file merged here may bring versions under other numbers
+ * (mergeLibrary). What cannot be checked is taken as fitting, in the entry with that id or else in
+ * the one entry brought in under it where it fits: a record without a hash, of a version the entry
+ * has, and a version older than every one the entry keeps.
+ */
+export function sourceEntry(
+  library: Library,
+  from: PartDef['from'],
+  hash: string,
+): { entry: MyPart; version: number } | undefined {
+  if (!from) return undefined;
+  const own = Object.hasOwn(library.parts, from.id) ? library.parts[from.id]! : undefined;
+  const placed = own && versionOf(own, from.version);
+  if (placed && from.hash === undefined) return { entry: own!, version: from.version };
+  // Every entry it may have come from: the one with its id, then those brought in under that id.
+  const entries = [
+    ...(own ? [own] : []),
+    ...Object.values(library.parts).filter(
+      e => e !== own && (e.origin === from.id || !!e.aliases?.includes(from.id)),
+    ),
+  ];
+  // What the part was when placed decides before what it is now, in every entry: the recorded
+  // version first, then the version that holds those contents.
+  for (const contents of [from.hash, hash]) {
+    if (contents === undefined) continue;
+    for (const entry of entries) {
+      const recorded = versionOf(entry, from.version);
+      if (recorded && bundleHash(recorded.bundle) === contents)
+        return { entry, version: from.version };
+      const renumbered = entry.versions.find(v => bundleHash(v.bundle) === contents);
+      if (renumbered) return { entry, version: renumbered.version };
+    }
+  }
+  const unchecked = entries.filter(e =>
+    versionOf(e, from.version) ? from.hash === undefined : from.version < e.versions[0]!.version,
+  );
+  const entry =
+    own && unchecked[0] === own ? own : unchecked.length === 1 ? unchecked[0] : undefined;
+  return entry && { entry, version: from.version };
+}
 
 const byId = <T extends { id: string }>(a: T, b: T) => a.id.localeCompare(b.id);
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -176,6 +241,30 @@ export function bundleHash(bundle: PartBundle): string {
   return hashString(canonicalJson(shape));
 }
 
+/**
+ * The part of `doc` that is `entry`'s newest version, unchanged: placing `entry` again adds a use of it. The part
+ * may name `entry` by an id it was brought in under, and its version by that copy's number (sourceEntry).
+ */
+export function placedUnchanged(
+  doc: PatchDocument,
+  entry: MyPart,
+  library: Library,
+): PartDef | undefined {
+  const last = latest(entry);
+  const hash = bundleHash(last.bundle);
+  const ids = new Set([
+    entry.id,
+    ...(entry.origin ? [entry.origin] : []),
+    ...(entry.aliases ?? []),
+  ]);
+  return Object.values(doc.parts).find(p => {
+    if (!p.from || !ids.has(p.from.id) || bundleHash(extractBundle(doc, p.id)) !== hash)
+      return false;
+    const source = sourceEntry(library, p.from, hash);
+    return source?.entry.id === entry.id && source.version === last.version;
+  });
+}
+
 export interface SaveResult {
   library: Library;
   entry: MyPart;
@@ -188,7 +277,9 @@ export interface SaveResult {
 
 /**
  * Save part `defId` of `doc`: a new version of the My part it came from (when
- * it came from one that is still there), or a new My part.
+ * it came from one that is still there, sourceEntry), or a new My part. A part
+ * that is the newest version of a My part, under the same name, is that My part
+ * unchanged, even when it no longer records it (an undo can take that away).
  */
 export function saveToLibrary(
   library: Library,
@@ -200,11 +291,18 @@ export function saveToLibrary(
   if (!def) throw new Error(`No part "${defId}".`);
   const bundle = extractBundle(doc, defId);
   const hash = bundleHash(bundle);
-  const existing = def.from ? library.parts[def.from.id] : undefined;
-  if (existing) {
+  let source = sourceEntry(library, def.from, hash);
+  if (!source) {
+    const same = Object.values(library.parts).find(
+      p => p.name === def.name && bundleHash(latest(p).bundle) === hash,
+    );
+    if (same) source = { entry: same, version: latest(same).version };
+  }
+  if (source) {
+    const existing = source.entry;
     const last = latest(existing);
     if (
-      last.version === def.from!.version &&
+      last.version === source.version &&
       bundleHash(last.bundle) === hash &&
       existing.name === def.name &&
       (existing.doc ?? '') === (def.doc ?? '')
@@ -235,7 +333,7 @@ export function saveToLibrary(
   }
   if (Object.keys(library.parts).length >= MAX_LIBRARY_PARTS)
     throw new Error(`My parts holds at most ${MAX_LIBRARY_PARTS} parts; remove some first.`);
-  const id = partIdFor({ parts: library.parts as unknown as PatchDocument['parts'] }, def.name);
+  const id = entryIdFor(library, def.name);
   const entry: MyPart = {
     id,
     name: def.name,
@@ -360,7 +458,7 @@ export function checkBundle(raw: unknown, catalog: Catalog): PartBundle | string
               id: p.id,
               node: p.node,
               port: p.port,
-              ...(typeof p.label === 'string' && p.label ? { label: p.label.slice(0, 40) } : {}),
+              ...(typeof p.label === 'string' && p.label ? { label: cutText(p.label, 40) } : {}),
               ...(range ? { range } : {}),
             };
           })
@@ -371,12 +469,12 @@ export function checkBundle(raw: unknown, catalog: Catalog): PartBundle | string
       return `part ${v.id}: its inputs, outputs or parameters cannot be read`;
     const def: PartDef = {
       id: v.id,
-      name: typeof v.name === 'string' && v.name.trim() ? v.name.trim().slice(0, 60) : v.id,
+      name: typeof v.name === 'string' && v.name.trim() ? cutText(v.name.trim(), 60) : v.id,
       inputs,
       outputs,
       params,
     };
-    if (typeof v.doc === 'string' && v.doc.trim()) def.doc = v.doc.trim().slice(0, 600);
+    if (typeof v.doc === 'string' && v.doc.trim()) def.doc = cutText(v.doc.trim(), 600);
     return def;
   };
   const faces = new Map<string, unknown>();
@@ -656,13 +754,17 @@ export function parseLibrary(
     versions.sort((a, b) => a.version - b.version);
     const name =
       typeof raw.name === 'string' && raw.name.trim()
-        ? raw.name.trim().slice(0, 60)
+        ? cutText(raw.name.trim(), 60)
         : versions.at(-1)!.bundle.part.name;
     library.parts[key] = {
       id: key,
       name,
+      ...(typeof raw.origin === 'string' && PART_ID_PATTERN.test(raw.origin)
+        ? { origin: raw.origin }
+        : {}),
+      ...aliasesOf(raw.aliases, key),
       ...(typeof raw.doc === 'string' && raw.doc.trim()
-        ? { doc: raw.doc.trim().slice(0, 600) }
+        ? { doc: cutText(raw.doc.trim(), 600) }
         : {}),
       versions: versions.slice(-KEEP_VERSIONS),
     };
@@ -670,7 +772,26 @@ export function parseLibrary(
   return { ok: true, library, report, assetData };
 }
 
-/** Add what a file brought: new parts as they are; versions of a part already here after its own (the same content is not added twice). */
+/** An entry's aliases as a file writes them: part ids, each once, never its own. */
+function aliasesOf(raw: unknown, id: string): { aliases?: string[] } {
+  if (!Array.isArray(raw)) return {};
+  const aliases = [
+    ...new Set(
+      raw.filter((a): a is string => typeof a === 'string' && PART_ID_PATTERN.test(a) && a !== id),
+    ),
+  ].slice(-MAX_ALIASES);
+  return aliases.length ? { aliases } : {};
+}
+
+/**
+ * Add what a file brought. An entry is the same My part as one here when they share a version's
+ * contents and one leads to the other: the same id, or one came from a file under the other's id
+ * (its origin, or an alias), or both came from the same id. Its other versions go after the ones
+ * here (the same content is not added twice), and the ids it goes by (its id, origin and aliases),
+ * when they are others, become aliases of the one here. Any other entry is a new part; one whose
+ * id is another part's here gets a fresh id and keeps the file's as its origin (and the origin the
+ * file gave it as an alias).
+ */
 export function mergeLibrary(
   library: Library,
   incoming: Library,
@@ -679,11 +800,32 @@ export function mergeLibrary(
   const added: string[] = [],
     updated: string[] = [];
   for (const entry of Object.values(incoming.parts)) {
-    const here = parts[entry.id];
+    const theirs = new Set(entry.versions.map(v => bundleHash(v.bundle)));
+    const shares = (e: MyPart) => e.versions.some(v => theirs.has(bundleHash(v.bundle)));
+    const taken = Object.hasOwn(parts, entry.id) ? parts[entry.id]! : undefined;
+    const ids = [entry.id, ...(entry.origin ? [entry.origin] : []), ...(entry.aliases ?? [])];
+    const here =
+      ids
+        .map(id => (Object.hasOwn(parts, id) ? parts[id]! : undefined))
+        .find(e => e && shares(e)) ??
+      Object.values(parts).find(
+        e => [e.origin, ...(e.aliases ?? [])].some(id => id && ids.includes(id)) && shares(e),
+      );
     if (!here) {
       if (Object.keys(parts).length >= MAX_LIBRARY_PARTS) break;
-      parts[entry.id] = clone(entry);
-      added.push(entry.id);
+      const id = taken ? entryIdFor({ parts }, entry.name) : entry.id;
+      // Under a fresh id it keeps the file's id as its origin, and the origin the file gave it as an alias.
+      const remapped = taken
+        ? {
+            origin: entry.id,
+            ...aliasesOf(
+              [...(entry.aliases ?? []), entry.origin].filter(a => a !== entry.id),
+              id,
+            ),
+          }
+        : {};
+      parts[id] = { ...clone(entry), id, ...remapped };
+      added.push(id);
       continue;
     }
     const known = new Set(here.versions.map(v => bundleHash(v.bundle)));
@@ -691,14 +833,24 @@ export function mergeLibrary(
     const fresh = entry.versions
       .filter(v => !known.has(bundleHash(v.bundle)))
       .map(v => ({ ...clone(v), version: ++next }));
-    if (!fresh.length) continue;
-    parts[entry.id] = {
+    // Works placed from it under the file's id stay linked to it (sourceEntry).
+    const before = here.aliases ?? [];
+    const aliases = [...new Set([...before, ...ids])]
+      .filter(id => id !== here.id && id !== here.origin)
+      .slice(-MAX_ALIASES);
+    const named = aliases.length ? { aliases } : {};
+    if (!fresh.length) {
+      if (aliases.some(id => !before.includes(id))) parts[here.id] = { ...here, ...named };
+      continue;
+    }
+    parts[here.id] = {
       ...here,
       name: entry.name,
       ...(entry.doc ? { doc: entry.doc } : {}),
+      ...named,
       versions: [...here.versions, ...fresh].slice(-KEEP_VERSIONS),
     };
-    updated.push(entry.id);
+    updated.push(here.id);
   }
   return { library: { parts }, added, updated };
 }

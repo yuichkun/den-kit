@@ -1,12 +1,15 @@
 // Undo and redo over author-attributed transactions, and the one way to change a
 // work: commit(). A step of the history can hold many operations. A drag is one
-// step: consecutive transactions with the same gesture id merge, also when an AI
+// step: consecutive transactions with the same gesture id merge while each comes
+// within mergeWindowMs of the last and none changes the structure, also when an AI
 // request's step that changed none of what the drag changes landed in between
 // (the drag's step then moves to the top). An AI request is one step, its sub-agents included: its transactions share a group
 // and merge into one entry, which moves to the top as the request goes on, so an
 // edit the person makes meanwhile stays a step of its own below it. Undo
 // restores exactly the state each operation replaced, except where someone
-// else changed the same thing later: that later change is kept and reported.
+// else changed the same thing later: that later change is kept and reported,
+// and the operation it kept joins the later step, so undoing every step always
+// gives back the work as it was before them.
 import type { Catalog } from './catalog.ts';
 import {
   ChangeLog,
@@ -51,6 +54,8 @@ export interface Transaction {
   replaced?: boolean;
   /** The transactions this step is made of, when several merged into it (a request's, a drag's). */
   merged?: string[];
+  /** Operations of another step that an undo left in place and that joined this one: not its author's own. */
+  carried?: ResolvedOp[];
 }
 
 /** The transactions a step is made of. */
@@ -101,6 +106,10 @@ export class History {
   }
   entries(): readonly Transaction[] {
     return this.undoStack;
+  }
+  /** The steps undone that redo brings back, the next one last. */
+  redoEntries(): readonly Transaction[] {
+    return this.redoStack;
   }
 
   /** Record an applied transaction; `revision` is the work's revision after it. Empty transactions are ignored. */
@@ -187,11 +196,14 @@ export class History {
     const inverse: ResolvedOp[] = [];
     const undone: ResolvedOp[] = [];
     const kept = new Map<ChangeKey, Change>();
+    const left: Array<{ op: ResolvedOp; stamp: number }> = [];
     for (let i = tx.ops.length - 1; i >= 0; i--) {
       const op = tx.ops[i]!;
-      const later = this.changes.standing([op], stamps[i]!, author);
+      // The step's own operations (a carried one's included) never hold each other back.
+      const later = this.changes.standing([op], stamps[i]!, author, txIds(tx));
       if (later.length) {
         for (const { key, change } of later) kept.set(key, change);
+        left.push({ op, stamp: stamps[i]! });
         continue;
       }
       inverse.push(invert(op));
@@ -206,6 +218,7 @@ export class History {
     const problem = options.check?.(next);
     if (problem) return { error: dependsOn(tx) };
     this.undoStack.pop();
+    for (const { op, stamp } of left.reverse()) this.carry(op, stamp, txIds(tx));
     const redo = { ...tx, ops: undone, stamps: undone.map(() => next.revision) };
     this.redoStack.push(redo);
     this.changes.record(
@@ -220,6 +233,28 @@ export class History {
       txIds(tx),
     );
     return { doc: next, tx: redo, kept: [...kept].map(([key, change]) => ({ key, change })) };
+  }
+
+  /**
+   * An operation an undo left in place because later steps changed the same
+   * thing joins the earliest of those steps, so that undoing it takes the
+   * operation back too and undoing everything gives back the work before both.
+   */
+  private carry(op: ResolvedOp, stamp: number, from: readonly string[]) {
+    const keys = keysOf(op);
+    const host = this.undoStack.find(t =>
+      t.ops.some(
+        (o, i) => stampsOf(t)[i]! > stamp && keysOf(o).some(k => keys.some(c => overlaps(k, c))),
+      ),
+    );
+    if (!host) return;
+    const ops = [...host.ops, op];
+    const all = [...stampsOf(host), stamp];
+    const order = ops.map((_, i) => i).sort((a, b) => all[a]! - all[b]!);
+    host.ops = order.map(i => ops[i]!);
+    host.stamps = order.map(i => all[i]!);
+    host.merged = [...new Set([...txIds(host), ...from])];
+    host.carried = [...(host.carried ?? []), op];
   }
 
   redo(
@@ -304,6 +339,8 @@ export interface CommitOptions {
    * this commit: it fails and says what changed.
    */
   seen?: ReadAt;
+  /** How the author reads again what it has not seen of what changed after `seen`: the keys `seen` was asked for (default: read the work again). */
+  reread?: (keys: ChangeKey[]) => string;
 }
 export type CommitResult =
   | {
@@ -357,7 +394,9 @@ export function commit(
             .join('; ')} after you read the work. Nothing was applied.`,
           0,
           'conflict',
-          'Read the work again to see the change, then decide what to do.',
+          // How to read again what was judged unread, each once.
+          options.reread?.([...new Set(unseen.slice(0, 6).map(u => u.at))]) ??
+            'Read the work again to see the change, then decide what to do.',
         ),
       };
   }

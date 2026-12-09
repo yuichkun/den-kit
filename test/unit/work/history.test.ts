@@ -246,6 +246,144 @@ describe('undo steps', () => {
   });
 });
 
+describe('undoing every step gives back the work before the request', () => {
+  const ai = (w: ReturnType<typeof work>, intents: Intent[]) =>
+    expect(w.edit(intents, lead, { group: 'rq1' }).ok).toBe(true);
+  const mine = (w: ReturnType<typeof work>, intents: Intent[]) =>
+    expect(w.edit(intents, PERSON).ok).toBe(true);
+  const snap = (doc: PatchDocument) => ({ ...structuredClone(doc), revision: 0 });
+  // The AI edits, the person edits, the AI edits again: two steps, the request on top.
+  // Undo one step at a time against what the work was, then redo everything and undo again.
+  function check(first: Intent[], person: Intent[], second: Intent[]) {
+    const w = work();
+    const before = snap(w.state.doc);
+    ai(w, first);
+    const afterFirst = snap(w.state.doc);
+    mine(w, person);
+    ai(w, second);
+    const after = snap(w.state.doc);
+    expect(w.state.history.size).toBe(2);
+    expect(w.state.history.peek()!.group).toBe('rq1');
+    // The request is taken back; the person's edit stays as they left it.
+    expect(w.undo()).toHaveProperty('doc');
+    const requestUndone = snap(w.state.doc);
+    // The person's edit is taken back, and with it what it changed of the request.
+    expect(w.undo()).toHaveProperty('doc');
+    expect(snap(w.state.doc)).toEqual(before);
+    expect(w.state.history.canUndo).toBe(false);
+    w.redo();
+    expect(snap(w.state.doc)).toEqual(requestUndone);
+    w.redo();
+    expect(snap(w.state.doc)).toEqual(after);
+    w.undo();
+    expect(snap(w.state.doc)).toEqual(requestUndone);
+    w.undo();
+    expect(snap(w.state.doc)).toEqual(before);
+    return { before, afterFirst, requestUndone };
+  }
+
+  it('the same value', () => {
+    const { requestUndone } = check(
+      [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 1500 }],
+      [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 444 }],
+      [{ op: 'setValue', node: 'osc1', port: 'frequency', value: 110 }],
+    );
+    expect(value(requestUndone as PatchDocument, 'filter1', 'cutoff')).toBe(444);
+  });
+
+  it('another value', () => {
+    const { before, requestUndone } = check(
+      [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 1500 }],
+      [{ op: 'setValue', node: 'osc1', port: 'frequency', value: 110 }],
+      [{ op: 'setValue', node: 'filter1', port: 'resonance', value: 4 }],
+    );
+    expect(value(requestUndone as PatchDocument, 'filter1', 'cutoff')).toBe(
+      value(before as PatchDocument, 'filter1', 'cutoff'),
+    );
+    expect(value(requestUndone as PatchDocument, 'osc1', 'frequency')).toBe(110);
+  });
+
+  it('a cable the person connects to a module the AI added', () => {
+    const { requestUndone } = check(
+      [
+        { op: 'addNode', node: { id: 'gain1', type: 'kit.gain' } },
+        { op: 'connect', from: { node: 'osc1', port: 'out' }, to: { node: 'gain1', port: 'in' } },
+      ],
+      [{ op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'out1', port: 'left' } }],
+      [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 900 }],
+    );
+    expect(requestUndone.nodes.gain1).toBeDefined();
+    expect(Object.values(requestUndone.edges).some(e => e.from.node === 'gain1')).toBe(true);
+  });
+
+  it('a value the person sets on a module the AI added', () => {
+    check(
+      [{ op: 'addNode', node: { id: 'gain1', type: 'kit.gain' } }],
+      [{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.5 }],
+      [{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }],
+    );
+  });
+
+  it('a module the AI added and the person deleted', () => {
+    const { requestUndone } = check(
+      [{ op: 'addNode', node: { id: 'gain1', type: 'kit.gain' } }],
+      [{ op: 'removeNode', id: 'gain1' }],
+      [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 900 }],
+    );
+    expect(requestUndone.nodes.gain1).toBeUndefined();
+  });
+
+  it('several edits of the person, each a step of its own', () => {
+    const w = work();
+    const before = snap(w.state.doc);
+    ai(w, [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 1500 }]);
+    mine(w, [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 444 }]);
+    mine(w, [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 555 }]);
+    ai(w, [{ op: 'setValue', node: 'osc1', port: 'frequency', value: 110 }]);
+    w.undo();
+    expect(value(w.state.doc, 'filter1', 'cutoff')).toBe(555);
+    w.undo();
+    expect(value(w.state.doc, 'filter1', 'cutoff')).toBe(444);
+    w.undo();
+    expect(snap(w.state.doc)).toEqual(before);
+  });
+
+  it("several edits of the request to one thing, carried into the person's step, undo and redo together", () => {
+    const w = work();
+    mine(w, [{ op: 'setLabel', node: 'osc1', label: 'one' }]);
+    const start = snap(w.state.doc);
+    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'two' }]);
+    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'three' }]);
+    mine(w, [{ op: 'setLabel', node: 'osc1', label: 'four' }]);
+    ai(w, [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 900 }]);
+    const after = snap(w.state.doc);
+    w.undo();
+    expect(w.state.doc.nodes.osc1!.label).toBe('four');
+    w.undo();
+    expect(snap(w.state.doc)).toEqual(start);
+    w.undo();
+    expect(w.state.doc.nodes.osc1!.label).toBeUndefined();
+    w.redo();
+    expect(snap(w.state.doc)).toEqual(start);
+    w.redo();
+    w.redo();
+    expect(snap(w.state.doc)).toEqual(after);
+  });
+
+  it('the AI is not told its taken-back edit stands once everything is undone', () => {
+    const w = work();
+    ai(w, [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 1500 }]);
+    mine(w, [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 444 }]);
+    ai(w, [{ op: 'setValue', node: 'osc1', port: 'frequency', value: 110 }]);
+    w.undo();
+    w.undo();
+    // A new edit of the person, undone, gives back the start: nothing of the request stands.
+    mine(w, [{ op: 'setValue', node: 'filter1', port: 'cutoff', value: 700 }]);
+    const r = w.undo();
+    expect(r && 'kept' in r ? r.kept : null).toEqual([]);
+  });
+});
+
 describe('the AI never overwrites a change it has not seen', () => {
   it('an operation on something the person changed after the AI read the work fails and says what changed', () => {
     const w = work();

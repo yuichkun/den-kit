@@ -30,13 +30,17 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_get_patch',
     description:
-      'Read the patch as it is now: every module (id, type, label, settings, knob values, codebox code) and every cable, plus a readable summary and any problems. Call this first, and again whenever you are unsure of ids or an edit was refused (the user edits too).',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      'Read the patch as it is now: every module (id, type, label, settings, knob values, codebox code) and every cable, plus a readable summary and any problems. Call this first, and again whenever you are unsure of ids or an edit was refused (the user edits too). With "node": that module alone (its code not cut, with its place and its cables), or that part\'s definition (both when a part has the id of a module). A patch too long for one answer ends by saying what it left out and the "from" that reads on: call it again with that "from" before you rely on modules you have not seen.',
+    inputSchema: {
+      type: 'object',
+      properties: { node: { type: 'string' }, from: { type: 'number', minimum: 1 } },
+      additionalProperties: false,
+    },
   },
   {
     name: 'kit_list_blocks',
     description:
-      'List the module types you can add (type, title, category, one-line summary). Optionally filter by category: voice, source, filter, envelope, modulation, fx, dynamics, math, io, ui, code.',
+      'List the module types you can add (type, title, category, one-line summary). Optionally filter by category: voice, source, filter, envelope, modulation, fx, dynamics, math, io, ui, code, part.',
     inputSchema: {
       type: 'object',
       properties: { category: { type: 'string' } },
@@ -73,7 +77,7 @@ export const KIT_TOOLS: ToolSpec[] = [
       '  {"op":"addParam","part":"drop","node":"lfo3","port":"rate","label":"Rate"}  (show a free knob inside on the part: each use sets its own) · {"op":"removeParam","part":"drop","id":"rate"}',
       '  A parameter can have its own knob range: "range":{"min":0,"max":1,"unit":"st","scale"?:"log"} on addParam, or {"op":"updatePart","part":"saw","ranges":{"detune":{"min":0,"max":1,"unit":"st"}}} (null = the inner knob\'s). Give one when the knob inside is a math block (its range is huge).',
       '  {"op":"updatePart","part":"drop","name":"Rain drop","doc":"One drop: a noise burst through a bandpass"} · {"op":"unpackPart","node":"drop2"}  (back to ordinary modules) · {"op":"detachPart","node":"drop2"}  (this use gets its own copy)',
-      '  {"op":"placeMyPart","id":"rainDrop"}  (a part the person saved in My parts — kit_list_blocks lists them — comes into this patch with one use; then use it like any part)',
+      '  {"op":"placeMyPart","id":"rainDrop"}  (a part the person saved in My parts — kit_list_blocks lists them — comes into this patch with one use, or is one more use of it when that version is here unchanged; then use it like any part)',
       "Faces (a part's own little screen; kit_get_patch says each part's face):",
       '  {"op":"putFace","node":"drop1","at":{"x":24,"y":96}}  (put the face of this use on the plugin: controls wired to its parameters plus decorations, grouped as "drop1Face"; putting it again replaces it in place; "at" optional)',
       '  {"op":"updatePart","part":"drop","face":{"width":220,"height":130,"controls":[{"param":"cutoff","type":"ui.knob","rect":{"x":12,"y":28,"w":84,"h":96},"label":"Tone"}],"elements":[{"kind":"text","text":"DROP","rect":{"x":12,"y":6,"w":196,"h":20}}]}}  (the part\'s own face: rects inside the face box; controls only for its parameters; text and lamps bind to a control by parameter id; null = the default face, its name over a knob per parameter). Then putFace each use to show it.',
@@ -196,7 +200,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_write_codebox',
     description:
-      'Write the code of a codebox module (add one first with kit_apply_ops, type "kit.codebox") and declare its ports. The code must default-export defineSubgraph from "@unworklet/core" (it may also import audio and bytes from "@den-kit/assets"); inputs and outputs are Node<"f32"> (signal) or Node<"bool"> (gate). Code that compiles lands at once; type errors and compile errors come back with line numbers in your code and nothing lands.',
+      'Write the code of a codebox module (add one first with kit_apply_ops, type "kit.codebox") and declare its ports. The code must default-export defineSubgraph from "@unworklet/core" (it may also import audio and bytes from "@den-kit/assets"); inputs and outputs are Node<"f32"> (signal) or Node<"bool"> (gate). To rename a port, give it was: its current id, so its cables, value and plugin control follow it; a port that is only gone loses its cables, and the result lists them. Code that compiles lands at once; type errors and compile errors come back with line numbers in your code and nothing lands.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -209,6 +213,7 @@ export const KIT_TOOLS: ToolSpec[] = [
             properties: {
               id: { type: 'string' },
               type: { type: 'string', enum: ['signal', 'gate'] },
+              was: { type: 'string', description: 'Its current id, when this renames a port.' },
             },
             required: ['id', 'type'],
             additionalProperties: false,
@@ -221,6 +226,7 @@ export const KIT_TOOLS: ToolSpec[] = [
             properties: {
               id: { type: 'string' },
               type: { type: 'string', enum: ['signal', 'gate'] },
+              was: { type: 'string', description: 'Its current id, when this renames a port.' },
             },
             required: ['id', 'type'],
             additionalProperties: false,
@@ -247,10 +253,15 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_get_plugin',
     description:
-      'Read the plugin screen as it is now: its size and look (colour and font tokens, background, default skins), everything on it back to front (controls with their skin, value, range and what they drive; decorations and code parts with their exact fields), controls kept off it, groups, assets and the screen project\'s parts. With "canvas": one canvas element\'s whole code.',
+      'Read the plugin screen as it is now: its size and look (colour and font tokens, background, default skins), everything on it back to front (controls with their skin, value, range and what they drive; decorations and code parts with their exact fields), controls kept off it, groups, assets and the screen project\'s parts. With "canvas": one canvas element\'s whole code. With "element": one decoration or control whole (an SVG or canvas source not cut; a control\'s place, look, values and settings). With "look": true, the whole look (its CSS not cut). A screen too long for one answer ends by saying what it left out and the "from" that reads on.',
     inputSchema: {
       type: 'object',
-      properties: { canvas: { type: 'string' } },
+      properties: {
+        canvas: { type: 'string' },
+        element: { type: 'string' },
+        look: { type: 'boolean' },
+        from: { type: 'number', minimum: 1 },
+      },
       additionalProperties: false,
     },
   },
@@ -370,7 +381,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_finish',
     description:
-      'Finish: give a one-sentence summary of what you changed, in the language the user wrote in. Your edits are already live; the user can undo the whole request with one ⌘Z. A sub-agent also reports to the agent that started it: names (ids and names others rely on, e.g. "knob3 Drive → drive1.amount"), needs (what it needed outside its scope) and problems (what is left).',
+      'Finish: give a one-sentence summary of what you changed, in the language the user wrote in. Your edits are already live; the user can undo the whole request in one step. A sub-agent also reports to the agent that started it: names (ids and names others rely on, e.g. "knob3 Drive → drive1.amount"), needs (what it needed outside its scope) and problems (what is left).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -443,7 +454,7 @@ Sub-agents
 - Fix the seam before you split: the controls both sides use (addControl, with labels and ranges), the signals a display shows, the names of parts. Land them first with kit_apply_ops.
 - Tell each sub-agent its goal, why, what it may change, and when it is done; it starts with kit_claim_scope and its scope. Scopes of agents working at the same time must not overlap, and while a sub-agent works nobody else changes its scope. The screen project has one holder at a time.
 - If you are a sub-agent: call kit_claim_scope before your first edit, change only your scope, keep the names others rely on (do not remove, rename or rewire what existed when you started), and end with a short report of what you changed and what you need.
-- When they are done, look (kit_look) and listen (kit_listen) once over the whole, then kit_finish. Sub-agents included, the request is one ⌘Z for the person.`;
+- When they are done, look (kit_look) and listen (kit_listen) once over the whole, then kit_finish. Sub-agents included, the request is one undo step for the person.`;
 
 function baseInstructions(blocks: string): string {
   return `You edit a modular synthesizer patch in den-kit, a Bitwig-Grid-like environment whose patch compiles to an AudioWorklet. The user plays it live while you work.
@@ -466,7 +477,7 @@ How to work
 The patch model
 - Cables carry a signal (one f32 per sample) or a gate (on/off). An input takes at most one cable; an unconnected input is a knob (its value in "values") or follows its default/binding.
 - Units: Hz, seconds (s), dB, octaves, semitones, gain (linear), mix 0..1. Knob values must stay inside each input's range (kit_describe_block shows it).
-- Voices: everything between Voice In (kit.voiceIn: pitch in Hz, gate, velocity, retrigger) and Voice Mix (kit.voiceMix) runs once per voice. Envelope gate/retrigger inputs follow the note automatically when unconnected. Connect the amp envelope's done output to Voice Mix done.
+- Voices: everything between Voice In (kit.voiceIn: pitch in Hz, note, gate, trigger, velocity) and Voice Mix (kit.voiceMix) runs once per voice. Envelope gate/retrigger inputs follow the note automatically when unconnected. Connect the amp envelope's done output to Voice Mix done.
 - Out (kit.out) is the stereo output; right falls back to left. Effect patches start from Audio In (kit.audioIn).
 - Feedback loops must pass through History (kit.history, one-sample delay).
 - Modulation helpers: kit.cutoffMod (base Hz + octaves), kit.pitchMod (Hz + semitones), kit.mul, kit.add, kit.scale, kit.mix, kit.gain.
@@ -474,7 +485,8 @@ The patch model
   import { defineSubgraph, type Node } from '@unworklet/core';
   export default defineSubgraph(() => ({ tick(i: { in: Node<'f32'>; drive: Node<'f32'> }) { return { out: i.in.mul(i.drive).tanh() }; } }));
   Declare its ports with kit_write_codebox; inputs become knobs when unconnected.
-- Audio assets in the sound: a Sampler (den.samplePlayer) plays one; set its sound config to the asset's path (assets/…): it plays the first 65,536 frames (about 1.4 s): left and right are the sound's two channels (a mono sound is the same in both), out is their mean. A codebox reads assets with import { audio, bytes } from '@den-kit/assets', the path written out: audio('assets/kick.wav').read(channel, position) gives a sample (two channels, 0 outside the sound), bytes('assets/table.bin').at(index) a byte.
+- Audio assets in the sound: a Sampler (den.samplePlayer) plays one; set its sound config to the asset's path (assets/…): it plays the first 4,194,304 frames (about 87 s): left and right are the sound's two channels (a mono sound is the same in both), out is their mean. A codebox reads assets with import { audio, bytes } from '@den-kit/assets', the path written out: audio('assets/kick.wav').read(channel, position) gives a sample (two channels, 0 outside the sound), bytes('assets/table.bin').at(index) a byte.
+- Beats: a Step Sequencer (kit.stepSequencer) loops rows of sixteenth-note steps at its bpm. Each step is a gate input named by row and number (a1 … a16, b1 …): turn steps on and off with setValue (true or false); kit_get_patch shows each row as x (on) and - (off). Connect a row's output (a, b, …) to the gate of a Sampler for each drum sound.
 
 Parts (build small, listen, then reuse)
 - A part is a piece of patch defined once and used in several places (kit.part nodes; each use has its own parameter values). Nodes inside a part have "inside": "<part id>"; kit_get_patch lists every part, its uses, inputs, parameters, outputs and what is inside.
