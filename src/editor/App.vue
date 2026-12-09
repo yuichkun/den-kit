@@ -149,13 +149,30 @@ function resizeAi(e: PointerEvent) {
   el.addEventListener('pointermove', move);
   el.addEventListener('pointerup', up);
 }
-/** Leaving the prompt (Esc): keys go to the patch or the plugin again. */
+/** Leaving an editor field: keys go to the patch or the plugin again. */
 function backToCanvas() {
   (
     document.querySelector(
       '[data-testid=patch-view], [data-testid=plugin-view]',
     ) as HTMLElement | null
   )?.focus();
+}
+
+/** A completed non-text choice returns the playing and editing keys to the view. */
+function controlChanged(e: Event) {
+  const field = e.target;
+  if (
+    !(field instanceof HTMLElement) ||
+    !field.matches('select, input[type=checkbox], input[type=range]')
+  )
+    return;
+  if (
+    field.closest('[data-testid=inspector], [data-testid=plugin-inspector]') ||
+    (pluginEdit.value && field.matches('[data-testid=plugin-view] > .bar select'))
+  ) {
+    field.blur();
+    backToCanvas();
+  }
 }
 
 // ---- full screen: only the plugin -------------------------------------------------------
@@ -247,7 +264,7 @@ function keys(e: KeyboardEvent) {
   ) {
     e.preventDefault();
     field.blur();
-    document.querySelector<HTMLElement>('[data-testid=plugin-view], .patch-view')?.focus();
+    backToCanvas();
     return;
   }
   if (field && !field.matches('[data-testid=ai-input]') && !(settled && mod)) return;
@@ -441,6 +458,7 @@ async function importPatch(e: Event) {
     class="kit-shell"
     :class="{ focus: focusMode }"
     :style="{ '--ai-w': aiShown ? `${dockWidth}px` : '0px' }"
+    @change="controlChanged"
   >
     <div v-show="!focusMode" class="toolbar">
       <div class="group">
