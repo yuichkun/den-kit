@@ -49,6 +49,15 @@ async function fresh() {
   await waitCompiled(page);
   return { page, errors };
 }
+async function typeValue(page: Page, port: string, text: string) {
+  const inspector = page.getByTestId('inspector');
+  const field = inspector.locator(`.value-field[title^="${port}:"]`);
+  await field.dblclick();
+  const input = inspector.locator('.value-input');
+  await input.fill(text);
+  await input.press('Enter');
+  await field.waitFor();
+}
 async function handle(page: Page, node: string, port: string, type: 'source' | 'target') {
   const el = page.locator(
     `.vue-flow__node[data-id="${node}"] .vue-flow__handle[data-handleid="${port}"].${type}`,
@@ -727,6 +736,55 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('reads typed inspector values in the units shown on the patch', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => k.select(['cut1']));
+    for (const [text, value] of [
+      ['1.5k', 1500],
+      ['440 Hz', 440],
+      ['1.5 kHz', 1500],
+      ['４４０', 440],
+    ] as const) {
+      await typeValue(page, 'hz', text);
+      assert.equal(await kit(page, k => k.doc.value.nodes.cut1.values.hz), value);
+    }
+    await kit(page, k => k.select(['fenv1']));
+    await typeValue(page, 'sustain', '50%');
+    await typeValue(page, 'attack', '10ms');
+    assert.deepEqual(
+      await kit(page, k => [
+        k.doc.value.nodes.fenv1.values.sustain,
+        k.doc.value.nodes.fenv1.values.attack,
+      ]),
+      [0.5, 0.01],
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('reports invalid and out-of-range inspector values', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => k.select(['cut1']));
+    const hz = () => kit(page, k => k.doc.value.nodes.cut1.values.hz);
+    const toast = page.getByTestId('toast').last();
+    const original = await hz();
+    await typeValue(page, 'hz', 'abc');
+    assert.equal(await hz(), original);
+    assert.deepEqual(await toast.allTextContents(), ['"abc" is not a value for hz.']);
+    await typeValue(page, 'hz', '99999');
+    assert.equal(await hz(), 20000);
+    assert.deepEqual(await toast.allTextContents(), [
+      'hz goes up to 20.00 kHz; it is set to that.',
+    ]);
+    await typeValue(page, 'hz', '-5');
+    assert.equal(await hz(), 20);
+    assert.deepEqual(await toast.allTextContents(), [
+      'hz goes down to 20.0 Hz; it is set to that.',
+    ]);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a label or part name typed in the inspector is kept for what it was typed for when a press on the patch empties the selection; Esc leaves it as it was', async () => {
     const { page, errors } = await fresh();
     const label = page.locator('[data-testid=inspector] .row:has(label:text-is("Label")) input');
@@ -870,10 +928,10 @@ describe('patch editor', () => {
     assert.deepEqual(
       (await rows.allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()),
       [
-        'attack 0.003 s → Plugin',
-        'decay 0.180 s → Plugin',
-        'sustain 0.200 → Plugin',
-        'release 0.120 s → Plugin',
+        'attack 3.0 ms → Plugin',
+        'decay 180 ms → Plugin',
+        'sustain 20.0 % → Plugin',
+        'release 120 ms → Plugin',
       ],
     );
     for (const id of ['fenv1', 'gain1', 'cut1']) {

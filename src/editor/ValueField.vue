@@ -5,9 +5,10 @@
 // opens focused, with the value selected: `autofocus` works once per page, and keys
 // that miss the field reach the patch, where Backspace deletes the selected module.
 import { computed, nextTick, ref } from 'vue';
-import type { PortDef } from '../work/catalog.ts';
+import { clampPortValue, type PortDef } from '../work/catalog.ts';
 import { knobConfig } from '../screen/controls.ts';
 import { useSession } from './context.ts';
+import { formatValue, parseValue } from './grid-style.ts';
 import { composing } from './keys.ts';
 
 const props = defineProps<{ node: string; port: PortDef; value: number | boolean | undefined }>();
@@ -21,19 +22,7 @@ const max = computed(() => knobConfig(props.port).max);
 const log = computed(() => props.port.scale === 'log' && min.value > 0);
 const shown = computed(() => {
   if (props.port.type === 'gate') return props.value ? 'on' : 'off';
-  const v = Number(props.value ?? props.port.default ?? 0),
-    a = Math.abs(v);
-  const t =
-    a >= 1000
-      ? `${(v / 1000).toFixed(a >= 10000 ? 1 : 2)}k`
-      : a >= 100
-        ? v.toFixed(0)
-        : a >= 10
-          ? v.toFixed(1)
-          : v.toFixed(a >= 1 ? 2 : 3);
-  return props.port.unit && !['mix', 'level', 'ratio', 'q', 'gain'].includes(props.port.unit)
-    ? `${t} ${props.port.unit}`
-    : t;
+  return formatValue(Number(props.value ?? props.port.default ?? 0), props.port.unit);
 });
 const set = (value: number | boolean, gesture?: string) => {
   const r = session.commit(
@@ -41,6 +30,7 @@ const set = (value: number | boolean, gesture?: string) => {
     { gesture, label: `Set ${props.node}.${props.port.id}` },
   );
   if (!r.ok) session.toast('warn', r.error.message);
+  return r.ok;
 };
 function down(e: PointerEvent) {
   if (props.port.type === 'gate') {
@@ -83,8 +73,21 @@ function finish() {
   if (!editing.value) return; // Esc cancelled: the blur that follows keeps the value
   editing.value = false;
   if (!text.value.trim()) return; // nothing typed: the value stays (Number('') is 0)
-  const v = Number(text.value);
-  if (Number.isFinite(v)) set(v);
+  const port = props.port;
+  const name = port.label ?? port.id;
+  const value = parseValue(text.value, port.unit);
+  if (value === undefined) {
+    session.toast('warn', `"${text.value}" is not a value for ${name}.`);
+    return;
+  }
+  const bounded = clampPortValue(port, value);
+  if (set(bounded) && bounded !== value) {
+    const direction = bounded < value ? 'up' : 'down';
+    session.toast(
+      'warn',
+      `${name} goes ${direction} to ${formatValue(bounded, port.unit)}; it is set to that.`,
+    );
+  }
 }
 </script>
 
