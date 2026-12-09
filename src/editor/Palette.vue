@@ -108,6 +108,7 @@ const matches = computed<Entry[]>(() => {
 });
 const list = useId();
 const optionId = (i: number) => `${list}-${i}`;
+const activeOption = computed(() => (matches.value.length ? optionId(active.value) : undefined));
 function closeOutside(target: EventTarget | null) {
   if (!(target instanceof Node && box.value?.contains(target))) emit('close');
 }
@@ -117,13 +118,7 @@ onMounted(() => {
   void nextTick(() => input.value?.focus());
 });
 onUnmounted(() => document.removeEventListener('pointerdown', onPointerDown, true));
-function escape(e: KeyboardEvent) {
-  if (composing(e)) return;
-  e.preventDefault();
-  e.stopPropagation();
-  emit('close');
-}
-/** The arrow keys move through the matches from the field; the list scrolls to keep the one picked in view. */
+/** The arrow keys move through the matches; the list scrolls to keep the one picked in view. */
 const show = () =>
   nextTick(() =>
     document.getElementById(optionId(active.value))?.scrollIntoView({ block: 'nearest' }),
@@ -138,8 +133,14 @@ function key(e: KeyboardEvent) {
     active.value = Math.max(0, active.value - 1);
     void show();
     e.preventDefault();
-  } else if (e.key === 'Enter' && matches.value[active.value])
+  } else if (e.key === 'Enter' && matches.value[active.value]) {
+    e.preventDefault();
     emit('pick', matches.value[active.value]!.type);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    emit('close');
+  }
 }
 </script>
 
@@ -150,7 +151,7 @@ function key(e: KeyboardEvent) {
     :style="place"
     @pointerdown.stop
     @focusout="closeOutside($event.relatedTarget)"
-    @keydown.esc="escape"
+    @keydown="key"
   >
     <input
       ref="input"
@@ -162,12 +163,17 @@ function key(e: KeyboardEvent) {
       aria-autocomplete="list"
       aria-expanded="true"
       :aria-controls="list"
-      :aria-activedescendant="matches.length ? optionId(active) : undefined"
+      :aria-activedescendant="activeOption"
       data-testid="palette-search"
       @input="active = 0"
-      @keydown="key"
     />
-    <ul :id="list" role="listbox" aria-label="Matches" tabindex="0">
+    <ul
+      :id="list"
+      role="listbox"
+      aria-label="Matches"
+      :aria-activedescendant="activeOption"
+      tabindex="0"
+    >
       <!-- prettier-ignore -->
       <li v-for="(d, i) in matches" :id="optionId(i)" :key="d.type" role="option" :aria-selected="i === active" :class="{ active: i === active }" :data-type="d.type" @mousemove="active = i" @click="emit('pick', d.type)">
         <b>{{ d.title }}</b> <span class="cat">{{ d.category === 'mine' ? 'my part' : d.category }}</span>

@@ -176,6 +176,30 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('uses the arrow keys and Enter to add a match while the block search list has focus', async () => {
+    const { page } = await fresh();
+    await page.getByTestId('patch-view').focus();
+    await page.keyboard.press('Tab');
+    const search = page.getByRole('combobox', { name: 'Add a block' });
+    await search.fill('filter');
+    await search.press('Tab');
+    const list = page.getByRole('listbox', { name: 'Matches' });
+    assert.ok(await list.evaluate(el => el.matches(':focus')));
+    const rows = list.getByRole('option');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await rows.nth(1).getAttribute('aria-selected'), 'true');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await rows.first().getAttribute('aria-selected'), 'true');
+    await page.keyboard.press('ArrowDown');
+    const type = await rows.nth(1).getAttribute('data-type');
+    const before = await nodeCount(page);
+    await page.keyboard.press('Enter');
+    assert.equal(await search.count(), 0);
+    assert.equal(await nodeCount(page), before + 1);
+    assert.equal(await kit(page, k => k.doc.value.nodes[k.selection.value[0]].type), type);
+    await page.close();
+  });
+
   it('the search popup adds the top match after typing, even with the mouse resting over the list; moving the mouse still picks a row', async () => {
     const { page, errors } = await fresh();
     await page.locator('[data-testid=patch-view]').click({ position: { x: 20, y: 20 } });
