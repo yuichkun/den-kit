@@ -191,6 +191,14 @@ function isValidConnection(c: Connection) {
   if (c.source === c.target) return false;
   return !createsCycle(session.doc.value, c.source, c.target);
 }
+/** Vue Flow draws the modules and cables inside the pane. */
+function onEmptyPatch(target: EventTarget | null) {
+  return (
+    target instanceof Element &&
+    !!target.closest('.vue-flow__pane') &&
+    !target.closest('.vue-flow__node, .vue-flow__edge')
+  );
+}
 // ---- moving a cable's end at an input -----------------------------------------------
 // A drag from an input that has a cable lifts that end of the cable instead of starting a
 // new one. Dropped on another input, the cable moves there; dropped on the empty patch, it
@@ -234,10 +242,8 @@ const liftedEnd = useHandle({
     lifted.value = null;
     if (!edge || landed || !session.doc.value.edges[edge.id]) return;
     const at = 'changedTouches' in event ? event.changedTouches[0] : event;
-    const under = at && document.elementFromPoint(at.clientX, at.clientY);
-    // The pane holds the modules and the other cables too: only a drop on the patch itself unplugs.
-    if (under?.closest('.vue-flow__pane') && !under.closest('.vue-flow__node, .vue-flow__edge'))
-      commit([{ op: 'disconnect', id: edge.id }], 'Unplug');
+    const under = at ? document.elementFromPoint(at.clientX, at.clientY) : null;
+    if (onEmptyPatch(under)) commit([{ op: 'disconnect', id: edge.id }], 'Unplug');
   },
 });
 function onLift(event: MouseEvent) {
@@ -728,9 +734,7 @@ defineExpose({ openPalette, fit });
         @pane-click="palette = null"
         @pane-context-menu="(e: MouseEvent) => e.preventDefault()"
         @node-double-click="onNodeDoubleClick"
-        @dblclick="
-          (e: MouseEvent) => (e.target as HTMLElement).closest('.vue-flow__pane') && openPalette(e)
-        "
+        @dblclick="(e: MouseEvent) => onEmptyPatch(e.target) && openPalette(e)"
       >
         <template #node-kit="nodeProps"
           ><KitNode v-bind="nodeProps" @edit-code="id => emit('edit-code', id)"
