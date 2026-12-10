@@ -9,7 +9,7 @@ import { Handle, Position } from '@vue-flow/core';
 import type { PortDef } from '../work/catalog.ts';
 import { portLabel } from '../work/port-label.ts';
 import type { PatchNode } from '../work/schema.ts';
-import { membersOf, usesOf } from '../work/parts.ts';
+import { membersOf, nodeInPartView, resolvePartValue, usesOf } from '../work/parts.ts';
 import { formatCpu } from '../work/cost.ts';
 import { copiesOf } from '../work/stacks.ts';
 import type { Issue } from '../work/issues.ts';
@@ -37,7 +37,9 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
 const session = useSession();
 const expanded = ref(false);
-const node = computed(() => props.data.node);
+const node = computed(() =>
+  nodeInPartView(session.doc.value, session.partPath.value, props.data.node),
+);
 const def = computed(() => session.catalog.find(node.value.type));
 const group = computed(() => typeGroup(def.value));
 const connected = computed(() => new Set(props.data.connected));
@@ -80,11 +82,10 @@ const portName = computed(() => {
   const p = node.value.inside ? session.doc.value.parts[node.value.inside] : undefined;
   return [...(p?.inputs ?? []), ...(p?.outputs ?? [])].find(q => q.node === props.id)?.id ?? '?';
 });
-/** Inside a part, a knob that is one of its parameters shows (and sets) the value of the use we came through. */
-const useHere = computed(() => session.partPath.value.at(-1));
+/** The parameter marking on a knob belongs to the part currently open. */
 const paramOf = (p: PortDef) => {
   const inside = node.value.inside;
-  if (!inside || !useHere.value) return undefined;
+  if (!inside) return undefined;
   return session.doc.value.parts[inside]?.params.find(q => q.node === props.id && q.port === p.id);
 };
 const faceKnobs = computed(() =>
@@ -93,12 +94,7 @@ const faceKnobs = computed(() =>
     .filter(p => faceSet.value.has(p.id) && !connected.value.has(p.id) && p.type === 'signal'),
 );
 const grid = computed(() => session.catalog.grid(node.value));
-/** Whether a step of the grid is on: inside a part, for the use we came through when the step is one of its parameters. */
-const stepOn = (id: string) => {
-  const param = paramOf({ id, type: 'gate' });
-  const own = param ? session.doc.value.nodes[useHere.value!]?.values[param.id] : undefined;
-  return !!(own ?? node.value.values[id]);
-};
+const stepOn = (id: string) => !!node.value.values[id];
 /** Turns a step of the grid on or off. */
 const toggleStep = (id: string) => commitValue({ id, type: 'gate' }, !stepOn(id));
 const worst = computed(() =>
@@ -136,10 +132,10 @@ const load = computed(() => {
 });
 
 function commitValue(port: PortDef, value: number | boolean, gesture?: string) {
-  const param = paramOf(port);
-  const target = param
-    ? { node: useHere.value!, port: param.id }
-    : { node: props.id, port: port.id };
+  const { target } = resolvePartValue(session.doc.value, session.partPath.value, {
+    node: props.id,
+    port: port.id,
+  });
   const r = session.commit(
     [{ op: 'setValue', node: target.node, port: target.port, value, clamp: true }],
     // The knob's gesture (a wheel names only a time) joins only this value's changes.
@@ -154,11 +150,7 @@ function setConfig(key: string, value: string) {
   const r = session.commit([{ op: 'setConfig', node: props.id, key, value }]);
   if (!r.ok) session.toast('warn', r.error.message);
 }
-const num = (p: PortDef) => {
-  const param = paramOf(p);
-  const own = param ? session.doc.value.nodes[useHere.value!]?.values[param.id] : undefined;
-  return Number(own ?? node.value.values[p.id] ?? p.default ?? 0);
-};
+const num = (p: PortDef) => Number(node.value.values[p.id] ?? p.default ?? 0);
 
 const precord = (p: PortDef) =>
   p.binding === 'gate'
