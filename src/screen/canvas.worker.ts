@@ -279,20 +279,23 @@ onmessage = async (e: MessageEvent) => {
     }
     const f = frameOf(last);
     try {
-      ctx.save();
-      if (needsSetup && setup) setup(ctx, f);
-      needsSetup = false;
-      draw(ctx, f);
-      ctx.restore();
-      postMessage({ type: 'drawn' });
-    } catch (error) {
-      try {
+      if (needsSetup) {
+        // Start each setup from the scaled context, including after a props change.
+        // A resize clears the save stack, so the first restore then does nothing.
         ctx.restore();
-      } catch {
-        /* ignore */
+        ctx.save();
+        setup?.(ctx, f);
+        needsSetup = false;
       }
+      ctx.save();
+      try {
+        draw(ctx, f);
+      } finally {
+        ctx.restore();
+      }
+    } catch (error) {
       fail(error, 'Drawing');
-      postMessage({ type: 'drawn' });
     }
+    postMessage({ type: 'drawn' });
   }
 };
