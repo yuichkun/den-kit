@@ -22,6 +22,7 @@ import {
   type PendingWrites,
 } from './canvas-api.ts';
 import { COMPUTE_GLOBALS, lockDown } from '../work/lockdown.ts';
+import { syntaxErrorLine } from './canvas-syntax.ts';
 
 interface Frame {
   t: number;
@@ -108,18 +109,19 @@ lockDown([
   'DOMQuad',
 ]);
 
-/** The line of the user's code an error points at (blob: module stack). */
-function lineOf(error: unknown): number | undefined {
+/** Prefer the blob module's stack. Chromium can omit it when rejecting the module's syntax. */
+function lineOf(error: unknown, source?: string): number | undefined {
   const m = /blob:[^\s)]*:(\d+):\d+/.exec(error instanceof Error ? (error.stack ?? '') : '');
-  return m ? Number(m[1]) : undefined;
+  if (m) return Number(m[1]);
+  if (source !== undefined && error instanceof SyntaxError) return syntaxErrorLine(source);
 }
-const fail = (error: unknown, where: string, loadId?: number) => {
+const fail = (error: unknown, where: string, loadId?: number, source?: string) => {
   ready = false;
   postMessage({
     type: 'error',
     loadId,
     message: `${where}: ${error instanceof Error ? error.message : String(error)}`,
-    line: lineOf(error),
+    line: lineOf(error, source),
   });
 };
 
@@ -212,7 +214,7 @@ async function load(code: string, loadId: number) {
     postMessage({ type: 'loaded', loadId, interactive: !!pointer });
   } catch (error) {
     if (loadId !== currentLoad) return;
-    fail(error, 'Loading', loadId);
+    fail(error, 'Loading', loadId, code);
   } finally {
     URL.revokeObjectURL(url);
   }
