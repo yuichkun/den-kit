@@ -162,6 +162,17 @@ function kitVirtual(): Plugin {
       if (id.startsWith('virtual:kit-')) return `\0${id}`;
     },
     async load(id) {
+      // The development worker's policy allows screen modules. Bundle Acorn into its diagnostic
+      // module here too, so the worker can load it without access to node_modules.
+      if (serving && id === join(kit, 'src/screen/canvas-syntax.ts')) {
+        const result = await build({
+          entryPoints: [id],
+          bundle: true,
+          write: false,
+          format: 'esm',
+        });
+        return result.outputFiles[0]!.text;
+      }
       if (id === '\0virtual:kit-modules') {
         const modules = ['@unworklet/core', ...denModules()];
         return (
