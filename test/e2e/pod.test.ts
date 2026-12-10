@@ -144,7 +144,8 @@ describe('the pod: a free environment for the AI', () => {
     'the AI writes a code part with bash, checks it with tsc and ESLint, puts it on the plugin; it reads and moves the knob; one ⌘Z takes it all back',
     { timeout: 420000 },
     async () => {
-      const { page, errors } = await openKit(h);
+      // This context is fresh. Creating a part's frame must not delete the editor's open database.
+      const { page, errors } = await openKit(h, { clearStorage: false });
       await waitCompiled(page);
       await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
         timeout: 30000,
@@ -219,6 +220,7 @@ describe('the pod: a free environment for the AI', () => {
       );
       assert.equal(await height(), initialHeight);
       // The knob moves (the person turns it): the part follows.
+      const initialValue = await kit(page, k => k.doc.value.nodes.knob1.values.value);
       await kit(page, k =>
         k.commit([{ op: 'setValue', node: 'knob1', port: 'value', value: 200 }], { label: 'turn' }),
       );
@@ -236,17 +238,48 @@ describe('the pod: a free environment for the AI', () => {
       );
       assert.ok((await norm()) > 0.9, `norm ${await norm()}`);
       // ⌘Z pressed while the part has the focus reaches den-kit: the click is undone.
+      const meter = page.locator('[data-element=meter1] iframe');
+      assert.ok(await meter.evaluate(el => document.activeElement === el));
       await page.keyboard.press('Control+z');
       await page.waitForFunction(
         v => (window as any).__kit.doc.value.nodes.knob1.values.value === v,
         valueBefore,
         { timeout: 10000 },
       );
-      // Undo the turn, then the whole AI request: the project, the part and the knob go.
-      await kit(page, k => {
-        k.undo();
-        k.undo();
+      // Tab moves focus out before the kit passes the key on. Only the browser handles that Tab.
+      const tab = await meter.evaluateHandle(iframe => {
+        const result = { reported: false, forwarded: false };
+        iframe.parentElement!.addEventListener(
+          'keydown',
+          e => {
+            if (e.key === 'Tab') result.forwarded = true;
+          },
+          { once: true },
+        );
+        function report(e: MessageEvent) {
+          if (e.source !== (iframe as HTMLIFrameElement).contentWindow) return;
+          if (e.data?.type !== 'key' || e.data.kind !== 'keydown' || e.data.key !== 'Tab') return;
+          result.reported = true;
+          window.removeEventListener('message', report);
+        }
+        window.addEventListener('message', report);
+        return result;
       });
+      await page.keyboard.press('Tab');
+      await page.waitForFunction(result => result.reported, tab);
+      assert.ok(await meter.evaluate(el => document.activeElement !== el));
+      assert.equal(await tab.evaluate(result => result.forwarded), false);
+      // Click outside the part. The next undo goes through the editor and undoes only the turn.
+      const pluginTab = page.getByTestId('view-plugin');
+      await pluginTab.click();
+      assert.ok(await pluginTab.evaluate(el => document.activeElement === el));
+      await page.keyboard.press('Control+z');
+      await page.waitForFunction(
+        v => (window as any).__kit.doc.value.nodes.knob1.values.value === v,
+        initialValue,
+      );
+      // Undo the whole AI request: the project, the part and the knob go.
+      await page.keyboard.press('Control+z');
       assert.equal(await snapshot(page), before);
       // The pod follows the work: the part's file is gone from it too.
       await waitForPodFile(page, 'src/parts/meter.ts', null);

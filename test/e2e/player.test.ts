@@ -365,6 +365,17 @@ describe('the playable build', () => {
       await player.waitForTimeout(200);
       assert.ok((await peak()) > 0.001, 'a note sounds');
       await player.keyboard.up('a');
+      // A note starts and stops with the keys while the person is using a code part.
+      await notesFrame.click('#root');
+      assert.ok(
+        await player
+          .locator('[data-element=notes1] iframe')
+          .evaluate(el => el === document.activeElement),
+      );
+      await player.keyboard.down('s');
+      await player.waitForFunction(() => (window as any).__player.engine.heldNotes.includes(50));
+      await player.keyboard.up('s');
+      await player.waitForFunction(() => (window as any).__player.engine.heldNotes.length === 0);
       // A control moved: the sound's value follows, the player's own state changes, the build does not.
       const before = await player.evaluate(() => (window as any).__player.values());
       const knob = player.locator('[data-widget=cutknob] dk-knob');

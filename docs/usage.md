@@ -180,6 +180,8 @@ files have not changed since.
 - A code part loads scripts only from its work's own address, but what it fetches
   from an address you allowed it can still run as WebAssembly or in a worker of its
   own.
+- While a code part has keyboard focus, its code can trigger den-kit shortcuts
+  such as Undo. Click outside the part to return the keyboard to den-kit.
 - In a playable build, canvas drawing code can load code from the network with
   dynamic `import()` unless the server sends the canvas worker's script with its
   policy (`src/screen/canvas-policy.ts`).
