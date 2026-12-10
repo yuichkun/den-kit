@@ -5,15 +5,18 @@
 // things shift a little so they do not hide the originals, and in the patch further
 // on while a pasted module would land on another (placement.ts). File settings
 // carry asset metadata; the paste reads the contents from the session’s store.
-import type { Intent } from '../work/ops.ts';
+// A part use carries its definition, including the parts used inside it.
+import { bundleHash, extractBundle, type PartBundle } from '../work/library.ts';
+import { applyIntents, OpError, type Intent } from '../work/ops.ts';
 import { checkPlacement } from '../work/part-ops.ts';
-import { nextNodeId, type PatchDocument, type PatchNode } from '../work/schema.ts';
+import { nextNodeId, type PartDef, type PatchDocument, type PatchNode } from '../work/schema.ts';
 import { assetsOf, assetSource, type AssetMeta, type UiElement } from '../work/ui.ts';
 import type { KitSession } from './session.ts';
 import { clearOffset, PASTE_STEP } from './placement.ts';
 
 interface Copied {
   nodes: PatchNode[];
+  parts: Map<string, { bundle: PartBundle; hash: string; from: PartDef['from']; use: string }>;
   assets: Map<string, AssetMeta>;
   edges: PatchDocument['edges'][string][];
   elements: UiElement[];
@@ -38,6 +41,12 @@ export function copySelection(session: KitSession): boolean {
   const elements = [...picked].map(id => doc.ui.elements[id]).filter((e): e is UiElement => !!e);
   if (!ids.size && !elements.length) return false;
   const nodes = [...ids].map(id => doc.nodes[id]!);
+  const parts: Copied['parts'] = new Map();
+  for (const { part, id } of nodes) {
+    if (!part || !doc.parts[part] || parts.has(part)) continue;
+    const bundle = extractBundle(doc, part);
+    parts.set(part, { bundle, hash: bundleHash(bundle), from: doc.parts[part].from, use: id });
+  }
   const files = assetsOf(doc.files);
   const assets = new Map<string, AssetMeta>();
   for (const node of nodes)
@@ -47,12 +56,56 @@ export function copySelection(session: KitSession): boolean {
     }
   copied = {
     nodes,
+    parts,
     assets,
     edges: Object.values(doc.edges).filter(e => ids.has(e.from.node) && ids.has(e.to.node)),
     elements,
     groups: Object.values(doc.ui.groups).filter(m => m.every(id => picked.has(id))),
   };
   return true;
+}
+
+type ImportPart = Extract<Intent, { op: 'importPart' }>;
+
+/** Try the bundle operations on a copy so other selected modules still paste if a part cannot.
+ * Place outer bundles first: a selected use may share a definition one of them brings along.
+ */
+function planParts(session: KitSession, selection: Copied) {
+  let doc = session.doc.value;
+  const matches = new Map<string, string>();
+  const imports = new Map<string, { intent: ImportPart; node: string }>();
+  const refused = new Map<string, string>();
+  const hashes = new Map<string, string>();
+  const outerFirst = [...selection.parts.values()].sort(
+    (a, b) => Object.keys(b.bundle.parts).length - Object.keys(a.bundle.parts).length,
+  );
+  for (const { bundle, hash, from, use } of outerFirst) {
+    const same = (def: PartDef) => {
+      if (def.name !== bundle.part.name) return false;
+      if (!hashes.has(def.id)) hashes.set(def.id, bundleHash(extractBundle(doc, def.id)));
+      return hashes.get(def.id) === hash;
+    };
+    const id = bundle.part.id;
+    const original = doc.parts[id];
+    const match = original && same(original) ? original : Object.values(doc.parts).find(same);
+    if (match) {
+      matches.set(id, match.id);
+      continue;
+    }
+    const intent: ImportPart = { op: 'importPart', bundle, from };
+    try {
+      // Plan outside the destination part so its contents still compare as they were before paste.
+      const result = applyIntents(doc, [intent], session.catalog);
+      doc = result.doc;
+      const node = result.created[0]!;
+      matches.set(id, doc.nodes[node]!.part!);
+      imports.set(use, { intent, node });
+    } catch (error) {
+      if (!(error instanceof OpError)) throw error;
+      refused.set(id, error.message.replace(/\.$/, ''));
+    }
+  }
+  return { doc, matches, imports, refused };
 }
 
 /**
@@ -75,11 +128,12 @@ export async function paste(session: KitSession): Promise<boolean> {
   }
   // Resolve names and placement against the current work after the storage reads.
   const doc = session.doc.value;
-  const { clipboard, left, why } = fitting(session, selection, inside);
+  const parts = planParts(session, selection);
+  const { clipboard, left, why } = fitting(session, selection, inside, parts);
   const rename = new Map<string, string>();
-  const intents: Intent[] = [];
+  const intents: Intent[] = [...parts.imports.values()].map(placed => placed.intent);
   const taken = new Set([
-    ...Object.keys(doc.nodes),
+    ...Object.keys(parts.doc.nodes),
     ...Object.keys(doc.ui.elements),
     ...Object.keys(doc.ui.groups),
   ]);
@@ -97,9 +151,9 @@ export async function paste(session: KitSession): Promise<boolean> {
     PASTE_STEP,
     1,
   );
-  const files = assetsOf(doc.files);
+  const files = assetsOf(parts.doc.files);
   const placed = new Map<string, string>();
-  const takenPaths = new Set(Object.keys(doc.files));
+  const takenPaths = new Set(Object.keys(parts.doc.files));
   function pastePath(path: string): string {
     const asset = clipboard.assets.get(path);
     if (!asset || !available.get(assetSource(asset))) return '';
@@ -119,7 +173,26 @@ export async function paste(session: KitSession): Promise<boolean> {
   }
   const missing: string[] = [];
   for (const n of nodes) {
+    const pos = { x: n.pos.x + shift.x, y: n.pos.y + shift.y };
+    const placedUse = parts.imports.get(n.id);
+    if (placedUse) {
+      const { intent, node } = placedUse;
+      intent.pos = pos;
+      intent.inside = inside;
+      rename.set(n.id, node);
+      // importPart creates the first use at its defaults.
+      if (n.label) intents.push({ op: 'setLabel', node, label: n.label });
+      if (n.count) intents.push({ op: 'setCount', node, count: n.count });
+      for (const [port, value] of Object.entries(n.values))
+        intents.push({ op: 'setValue', node, port, value });
+      for (const [port, spread] of Object.entries(n.spread ?? {}))
+        intents.push({ op: 'setSpread', node, port, spread });
+      for (const port of n.stepped ?? [])
+        intents.push({ op: 'setGlide', node, port, glide: false });
+      continue;
+    }
     const id = fresh(n.id);
+    const target = n.part && parts.matches.get(n.part);
     const { iface: _, ...rest } = n;
     const config = { ...n.config };
     for (const [key, path] of assetSettings(session, n)) {
@@ -133,7 +206,8 @@ export async function paste(session: KitSession): Promise<boolean> {
         config,
         id,
         inside,
-        pos: { x: n.pos.x + shift.x, y: n.pos.y + shift.y },
+        pos,
+        ...(target ? { part: target } : {}),
         panel: n.panel ? { ...n.panel, x: n.panel.x + 20, y: n.panel.y + 20 } : undefined,
       },
     });
@@ -187,14 +261,25 @@ export async function paste(session: KitSession): Promise<boolean> {
 }
 
 /** What was copied without the modules that cannot go into `inside`, how many those are and why they cannot. */
-function fitting(session: KitSession, copied: Copied, inside: string | undefined) {
-  const doc = session.doc.value;
+function fitting(
+  session: KitSession,
+  copied: Copied,
+  inside: string | undefined,
+  parts: ReturnType<typeof planParts>,
+) {
+  const { doc, matches, refused } = parts;
   const why = new Set<string>();
   const nodes = copied.nodes.filter(n => {
     const def = session.catalog.find(n.type);
     if (def?.singleton) return true;
+    const part = n.part && matches.get(n.part);
+    const reason = n.part && refused.get(n.part);
+    if (reason) {
+      why.add(reason);
+      return false;
+    }
     try {
-      checkPlacement(doc, session.catalog, n.type, inside, n.part);
+      checkPlacement(doc, session.catalog, n.type, inside, part ?? n.part);
       return true;
     } catch {
       why.add(
@@ -202,8 +287,8 @@ function fitting(session: KitSession, copied: Copied, inside: string | undefined
           ? 'a part’s inputs and outputs work only inside a part'
           : def?.kind === 'widget'
             ? 'controls stay in the main patch'
-            : n.part && doc.parts[n.part]
-              ? `${doc.parts[n.part]!.name} cannot go inside itself`
+            : part && doc.parts[part]
+              ? `${doc.parts[part]!.name} cannot go inside itself`
               : 'the part it uses is no longer in this work',
       );
       return false;
