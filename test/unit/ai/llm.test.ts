@@ -664,6 +664,56 @@ describe('while it works', () => {
 });
 
 describe('when something does not work', () => {
+  it('describes a refused edit and keeps the successful retry in the request steps', async () => {
+    const before = snapshot();
+    const o = llm.run('add an output gain');
+    await t.call(o.id, 'read', 'kit_get_patch', {});
+    const ops = [
+      { op: 'addNode', node: { id: 'chop1', type: 'kit.mul', values: { b: 1 } } },
+      { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'chop1', port: 'a' } },
+      { op: 'connect', from: { node: 'chop1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+    ];
+    const refused = await t.call(o.id, 'refused', 'kit_apply_ops', { ops });
+    expect(refused.success).toBe(false);
+    expect(refused.text).toMatch(/already connected/);
+    expect(snapshot()).toBe(before);
+    expect(line(o.id).steps).toEqual(['read the patch', 'an edit was refused']);
+
+    const retry = await t.call(o.id, 'retry', 'kit_apply_ops', {
+      ops: ops.map(op => (op.op === 'connect' ? { ...op, replace: true } : op)),
+    });
+    expect(retry.success).toBe(true);
+    await t.call(o.id, 'finish', 'kit_finish', { summary: 'Added an output gain.' });
+    t.done(o.id);
+    expect(line(o.id).status).toBe('applied');
+    expect(line(o.id).steps).toEqual([
+      'read the patch',
+      'an edit was refused',
+      expect.stringMatching(/^\+ chop1.*✓$/),
+    ]);
+    expect(session.doc.value.nodes.chop1).toBeDefined();
+  });
+
+  it('describes a failed step without naming the tool', async () => {
+    const o = llm.run('write code');
+    const result = await t.call(o.id, 'write', 'kit_write_codebox', {
+      node: 'missing',
+      code: '',
+    });
+    expect(result.success).toBe(false);
+    expect(line(o.id).steps).toEqual(['a step did not work']);
+    t.done(o.id);
+  });
+
+  it('uses ordinary progress and failure words for an unknown tool', async () => {
+    const o = llm.run('try a step');
+    const result = t.call(o.id, 'unknown', 'kit_unknown', {});
+    expect(line(o.id).activity).toBe('working…');
+    expect((await result).success).toBe(false);
+    expect(line(o.id).steps).toEqual(['a step did not work']);
+    t.done(o.id);
+  });
+
   it('an edit that does not compile lands nothing; Codex gets the problem and can fix it', async () => {
     compileResult = {
       ok: false,
