@@ -76,6 +76,13 @@ export const InsideAPart: Story = patch(() => {
   return session;
 });
 
+/** The main patch while one of its parts is heard alone. */
+export const HearingAPartAlone: Story = patch(() => {
+  const session = storySession(supersaw());
+  session.setSolo(['saw1']);
+  return session;
+});
+
 /** A patch narrower than the palette's categories and two tiles: the categories become tabs above the tiles. */
 export const Narrow: Story = {
   render: () =>

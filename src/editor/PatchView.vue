@@ -536,13 +536,15 @@ const releaseEnter = claimEnter(onEnter);
 function onNodeDoubleClick(e: { node: { id: string } }) {
   if (session.doc.value.nodes[e.node.id]?.type === 'kit.part') enter(e.node.id);
 }
+function partName(id: string) {
+  const part = session.doc.value.nodes[id]?.part;
+  return (part && session.doc.value.parts[part]?.name) || id;
+}
 /** Breadcrumbs: Patch › Tone › Inner. */
 const crumbs = computed(() =>
-  session.partPath.value.map((id, i) => {
-    const n = session.doc.value.nodes[id];
-    return { id, depth: i + 1, name: (n?.part && session.doc.value.parts[n.part]?.name) || id };
-  }),
+  session.partPath.value.map((id, i) => ({ id, depth: i + 1, name: partName(id) })),
 );
+const soloName = computed(() => session.solo.value?.map(partName).join(' › '));
 const soloHere = computed(
   () =>
     !!session.solo.value &&
@@ -804,36 +806,44 @@ defineExpose({ openPalette, fit });
         @pick="pick"
         @close="palette = null"
       />
-      <div v-if="crumbs.length" class="crumbs" data-testid="part-crumbs">
-        <button
-          class="crumb"
-          data-crumb="0"
-          title="The main patch"
-          @click="session.leavePart(Infinity)"
-        >
-          Patch
-        </button>
-        <template v-for="c in crumbs" :key="c.id"
-          ><span class="sep">›</span
-          ><button
-            class="crumb as-written"
-            :class="{ here: c.depth === crumbs.length }"
-            :data-crumb="c.depth"
-            @click="session.leavePart(crumbs.length - c.depth)"
+      <div v-if="crumbs.length || soloName" class="crumbs" data-testid="part-crumbs">
+        <div v-if="crumbs.length" class="crumb-row">
+          <button
+            class="crumb"
+            data-crumb="0"
+            title="The main patch"
+            @click="session.leavePart(Infinity)"
           >
-            {{ c.name }}
-          </button></template
-        >
-        <span class="hint">Esc: out · edits here change every use</span>
-        <button
-          class="solo"
-          :class="{ on: soloHere }"
-          data-testid="part-solo"
-          :title="soloHere ? 'Hear everything again' : 'Hear only this part'"
-          @click="toggleSolo"
-        >
-          {{ soloHere ? '● Alone' : 'Hear alone' }}
-        </button>
+            Patch
+          </button>
+          <template v-for="c in crumbs" :key="c.id"
+            ><span class="sep">›</span
+            ><button
+              class="crumb as-written"
+              :class="{ here: c.depth === crumbs.length }"
+              :data-crumb="c.depth"
+              @click="session.leavePart(crumbs.length - c.depth)"
+            >
+              {{ c.name }}
+            </button></template
+          >
+          <span class="hint">Esc: out · edits here change every use</span>
+          <button
+            class="solo"
+            :class="{ on: soloHere }"
+            data-testid="part-solo"
+            :title="soloHere ? 'Hear everything again' : 'Hear only this part'"
+            @click="toggleSolo"
+          >
+            {{ soloHere ? '● Alone' : 'Hear alone' }}
+          </button>
+        </div>
+        <div v-if="soloName && !soloHere" class="crumb-row">
+          <span class="solo-name" :title="soloName"
+            >Alone · <span class="as-written">{{ soloName }}</span></span
+          >
+          <button class="solo on" @click="session.setSolo(null)">Hear everything</button>
+        </div>
       </div>
     </div>
   </div>
@@ -895,15 +905,26 @@ defineExpose({ openPalette, fit });
   left: 50%;
   transform: translateX(-50%);
   z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: grid;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  gap: 4px;
   padding: 4px 6px 4px 10px;
   background: color-mix(in srgb, var(--app-chrome) 93%, transparent);
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-panel);
   font-size: 13px;
   box-shadow: var(--shadow-menu);
+}
+.patch-view .crumb-row {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.patch-view .solo-name {
+  overflow-wrap: anywhere;
 }
 .patch-view .crumb {
   flex: none;
