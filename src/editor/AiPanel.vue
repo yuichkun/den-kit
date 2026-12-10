@@ -14,7 +14,14 @@ import { attachmentsOf, type Attachment } from '../ai/attachments.ts';
 import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
 import { useKeys, useSession } from './context.ts';
-import { codeEditorOpen, dialogOpen, heldByPen, offerEnter, startScreenOpen } from './keys.ts';
+import {
+  codeEditorOpen,
+  dialogOpen,
+  heldByPen,
+  inspectorNavigation,
+  offerEnter,
+  startScreenOpen,
+} from './keys.ts';
 import { sketchSummary, type SketchView } from '../ai/sketch.ts';
 import { takeSketch } from './sketch-send.ts';
 
@@ -285,7 +292,7 @@ function keydown(e: KeyboardEvent) {
       return;
     }
     // The keys that edit the patch or the plugin do nothing: the pen only draws.
-    if (!inPrompt(e) && heldByPen(e)) {
+    if (!inPrompt(e) && !inspectorNavigation(e) && heldByPen(e)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       return;

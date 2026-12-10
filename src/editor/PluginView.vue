@@ -37,7 +37,13 @@ import { isOtherSound, partPath, typeOfPath } from '../work/files.ts';
 import InputSelect from './InputSelect.vue';
 import { useKeys, useSession } from './context.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
-import { claimEnter, codeEditorOpen, composing, startScreenOpen } from './keys.ts';
+import {
+  claimEnter,
+  codeEditorOpen,
+  composing,
+  inspectorNavigation,
+  startScreenOpen,
+} from './keys.ts';
 import { controlWriter } from './play.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
@@ -528,7 +534,14 @@ function onKey(e: KeyboardEvent) {
     void runCheck();
     return;
   }
-  if (e.defaultPrevented || typing(e) || editingText.value || codeEditorOpen()) return;
+  if (
+    e.defaultPrevented ||
+    typing(e) ||
+    inspectorNavigation(e) ||
+    editingText.value ||
+    codeEditorOpen()
+  )
+    return;
   if (!props.edit) {
     if (mod && e.code === 'KeyA') e.preventDefault();
     return;
