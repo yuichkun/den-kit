@@ -127,7 +127,7 @@ export class DkSlider extends DkElement {
         },
         doubleClick: () => slider.doubleClick(),
       },
-      { target: this.$<HTMLElement>('.track') },
+      { target: this.$<HTMLElement>('.track'), coordinates: 'local' },
     );
     this.setAttribute('role', 'slider');
     this.setAttribute('aria-label', this.getAttribute('label') ?? '');

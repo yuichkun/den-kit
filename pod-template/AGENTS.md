@@ -94,9 +94,10 @@ The same part can be placed several times with different props.
 - `behaviors` — how den-kit's own controls respond to input, without their look:
   `createKnob`, `createSlider`, `createButton`, `createSwitch`, `createXYPad`,
   `createKeyboard`, `createMeter`. `behaviors.listen(element, behavior)` feeds a
-  behavior the element's pointer, wheel and keys, and `kit.bind(behavior, id)`
-  lets it move a control. A control drawn this way behaves like den-kit's (same
-  drag, wheel and keys, one drag one undo step); prefer it to handling input by hand.
+  behavior the element's pointer, wheel and keys. Pass `{ coordinates: 'local' }`
+  to `listen` as its third argument for a slider, pad or keyboard drawn on a
+  rotated or scaled element. Use `kit.bind(behavior, id)` to move a control
+  with the same drag, wheel, keys and undo as den-kit's controls.
 - `kit.audio` — the plugin's output now: `level`, `peak`, `wave` (256 samples),
   `spectrum` (64 bands, low to high, 0..1). Read it in `kit.frame(...)`.
 - `kit.props` / `kit.onProps(fn)` — this part's settings.

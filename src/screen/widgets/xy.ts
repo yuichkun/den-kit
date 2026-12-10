@@ -71,7 +71,7 @@ export class DkXy extends DkElement {
           return pad.keyDown(input);
         },
       },
-      { target: this.$<HTMLElement>('.pad') },
+      { target: this.$<HTMLElement>('.pad'), coordinates: 'local' },
     );
     this.setAttribute('role', 'slider');
     this.setAttribute('aria-label', this.getAttribute('label') ?? '');

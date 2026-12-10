@@ -9,7 +9,7 @@
 // --dk-key-white, --dk-key-black, --dk-key-line, --dk-key-label, --dk-key-down,
 // --dk-key-down-label and --dk-key-down-black: den-kit's keyboard bar sets them from
 // its theme, and a plugin leaves them unset.
-import { Keyboard, listen, velocityAt } from '../../behaviors/index.ts';
+import { Keyboard, listen, localPoint, velocityAt } from '../../behaviors/index.ts';
 import { BASE_CSS, DkElement, col, escapeHtml } from './base.ts';
 import { PAD_PALETTES, padInk } from './pads.ts';
 
@@ -70,10 +70,10 @@ export class DkKeyboard extends DkElement {
           this.root.elementFromPoint(box.left + x, box.top + y) as HTMLElement | null
         )?.closest?.('[data-note]') as HTMLElement | null;
         if (!pad?.dataset.note) return null;
-        const r = pad.getBoundingClientRect();
+        const point = localPoint(pad, box.left + x, box.top + y);
         return {
           note: Number(pad.dataset.note),
-          velocity: velocityAt(r.height, box.top + y - r.top),
+          velocity: velocityAt(pad.offsetHeight, point.y + pad.clientTop),
         };
       };
     else {
@@ -90,7 +90,7 @@ export class DkKeyboard extends DkElement {
         pointerUp: input => keys.pointerUp(input),
         releaseAll: () => keys.releaseAll(),
       },
-      { target: kb },
+      { target: kb, coordinates: this.skinName === 'pads' ? 'screen' : 'local' },
     );
     this.setAttribute('role', 'application');
     this.setAttribute('aria-label', 'Keyboard: press keys to play notes');
