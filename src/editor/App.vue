@@ -182,10 +182,14 @@ watchEffect(() => {
   props.session.seeing.value = { view: view.value, edit: pluginEdit.value, full: focusMode.value };
 });
 let aiWasOpen = true;
+let viewBeforeFocus = view.value;
+let pluginWasEditing = false;
 async function setFocus(on: boolean) {
   if (on === focusMode.value) return;
   if (on) {
     aiWasOpen = aiOpen.value;
+    viewBeforeFocus = view.value;
+    pluginWasEditing = pluginEdit.value;
     aiOpen.value = false;
     view.value = 'plugin';
     pluginEdit.value = false;
@@ -198,6 +202,8 @@ async function setFocus(on: boolean) {
   } else {
     focusMode.value = false;
     aiOpen.value = aiWasOpen;
+    view.value = viewBeforeFocus;
+    pluginEdit.value = pluginWasEditing;
     if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
   }
 }
