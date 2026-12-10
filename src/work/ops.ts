@@ -963,7 +963,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       const node = requireNode(draft, intent.node);
       if (intent.label !== undefined && intent.label !== null && typeof intent.label !== 'string')
         fail('bad-intent', 'label is text (or null to remove it).');
-      const to = intent.label ? cutText(intent.label, 80) : undefined;
+      const to = cutText(intent.label?.trim() ?? '', 80) || undefined;
       if (node.label === to) return;
       draft.apply({ op: 'setField', node: node.id, field: 'label', from: node.label, to });
       return;

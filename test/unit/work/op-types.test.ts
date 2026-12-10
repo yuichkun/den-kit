@@ -189,6 +189,21 @@ describe('what still fits', () => {
     expect(step(doc, { op: 'setText', node: 'note1', text: '' }).doc.nodes.note1!.text).toBe('');
   });
 
+  it('setLabel trims surrounding whitespace before applying the length limit', () => {
+    const doc = starter('bass', catalog);
+    const label = 'Bass Lead'.padStart(85);
+    const r = step(doc, { op: 'setLabel', node: 'osc1', label: `${label}  ` });
+    expect(r.doc.nodes.osc1!.label).toBe('Bass Lead');
+  });
+
+  it('setLabel with only whitespace removes a label and leaves an unlabeled module alone', () => {
+    const doc = starter('bass', catalog);
+    const blank = { op: 'setLabel', node: 'osc1', label: '   ' } as const;
+    expect(step(doc, blank).tx).toBeNull();
+    const named = step(doc, { op: 'setLabel', node: 'osc1', label: 'Bass' }).doc;
+    expect(step(named, blank).doc.nodes.osc1).not.toHaveProperty('label');
+  });
+
   it('disconnectInput frees only the input it names', () => {
     const doc = base();
     const into = (d: PatchDocument) => ({

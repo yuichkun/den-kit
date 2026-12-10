@@ -87,6 +87,7 @@ function saveLabel() {
   const n = d && session.doc.value.nodes[d.for];
   if (n && d.text !== (n.label ?? ''))
     commit([{ op: 'setLabel', node: n.id, label: d.text || null }]);
+  label.value = node.value?.label ?? '';
 }
 function cancelLabel() {
   typedLabel.take();
