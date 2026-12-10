@@ -123,20 +123,24 @@ function commit(...args: Parameters<typeof session.commit>) {
   if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
   return r;
 }
-function setConfig(c: ConfigDef, raw: string | boolean, id = node.value!.id) {
-  const value: ConfigValue =
-    c.kind === 'number' ? Number(raw) : c.kind === 'boolean' ? Boolean(raw) : String(raw);
-  commit([{ op: 'setConfig', node: id, key: c.id, value }]);
+function setConfig(c: ConfigDef, value: ConfigValue, id = node.value!.id) {
+  return commit([{ op: 'setConfig', node: id, key: c.id, value }]);
 }
-/** A number typed in a setting's field, saved for the module it was typed for (as a name is). */
+/** A number typed in a setting's field, saved for the module it was typed for (as a name is).
+ * An incomplete number in an initially empty field blurs without a change event. */
 const typedConfig = typed();
 dropWhenChanged(typedConfig, () => [
   node.value?.id,
   node.value && JSON.stringify(node.value.config),
 ]);
-function saveConfig(c: ConfigDef) {
+function saveConfig(c: ConfigDef, e: Event) {
   const d = typedConfig.take();
-  if (d && session.doc.value.nodes[d.for]) setConfig(c, d.text, d.for);
+  const n = d && session.doc.value.nodes[d.for];
+  if (!n) return;
+  const value = Number(d.text);
+  if (d.text.trim() !== '' && Number.isFinite(value) && setConfig(c, value, n.id).ok) return;
+  const field = e.target as HTMLInputElement;
+  field.value = String(n.config[c.id] ?? c.default ?? '');
 }
 function expose(port: string) {
   let made;
@@ -629,7 +633,8 @@ function updateMine() {
             :step="c.integer ? 1 : 'any'"
             :data-config="c.id"
             @input="typedConfig.input(node.id, $event)"
-            @change="saveConfig(c)"
+            @change="saveConfig(c, $event)"
+            @blur="($event.target as HTMLInputElement).validity.badInput && saveConfig(c, $event)"
           />
         </div>
       </div>

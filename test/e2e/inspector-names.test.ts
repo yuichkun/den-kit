@@ -1,9 +1,11 @@
+// Construction number fields show the value kept in the work after an edit.
 // The patch inspector shows a module's name as written at its top: a long name
 // with no spaces, such as a file's name a Sampler takes, breaks inside the
 // inspector instead of running past its edge.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import type { KitSession } from '../../src/editor/session.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
@@ -57,6 +59,89 @@ describe('long names in the patch inspector', () => {
       [0, 0],
     );
     assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
+describe('construction numbers in the patch inspector', () => {
+  async function voiceIn() {
+    const { page } = await openKit(h, { startScreen: true, start: false });
+    await page.locator('[data-card=bass]').click();
+    await waitCompiled(page);
+    await page.locator('.vue-flow__node[data-id=voice1] header').click();
+    const capacity = page
+      .getByTestId('inspector')
+      .getByRole('spinbutton', { name: 'capacity', exact: true });
+    return { page, capacity };
+  }
+
+  it('shows the saved capacity and the reason when a number is refused', async () => {
+    const { page, capacity } = await voiceIn();
+    const saved = await kit(page, k => k.doc.value.nodes.voice1.config.capacity);
+    for (const [input, reason] of [
+      ['99', 'capacity must be <= 16'],
+      ['0', 'capacity must be >= 1'],
+      ['2.5', 'capacity must be an integer'],
+      ['-3', 'capacity must be >= 1'],
+    ] as const) {
+      await capacity.fill(input);
+      await capacity.press('Tab');
+      assert.equal(await page.getByTestId('toast').last().innerText(), reason);
+      assert.equal(await kit(page, k => k.doc.value.nodes.voice1.config.capacity), saved);
+      assert.equal(await capacity.inputValue(), String(saved));
+    }
+    await page.close();
+  });
+
+  it('saves a valid capacity and leaves empty and incomplete edits unsent', async () => {
+    const { page, capacity } = await voiceIn();
+    const sent = await page.evaluateHandle(() => {
+      const session = (window as unknown as { __kit: KitSession }).__kit;
+      const commit = session.commit.bind(session);
+      const ops: string[] = [];
+      session.commit = (intents, options) => {
+        ops.push(...intents.map(i => i.op));
+        return commit(intents, options);
+      };
+      return ops;
+    });
+    await capacity.fill('8');
+    await capacity.press('Tab');
+    assert.equal(await kit(page, k => k.doc.value.nodes.voice1.config.capacity), 8);
+    assert.equal(await capacity.inputValue(), '8');
+
+    for (const input of ['', '1e']) {
+      await capacity.press('ControlOrMeta+a');
+      if (input) await capacity.pressSequentially(input);
+      else await capacity.press('Backspace');
+      await capacity.press('Tab');
+      assert.deepEqual(await sent.jsonValue(), ['setConfig']);
+      assert.equal(await page.getByTestId('toast').filter({ hasText: 'capacity' }).count(), 0);
+      assert.equal(await capacity.inputValue(), '8');
+      assert.equal(await kit(page, k => k.doc.value.nodes.voice1.config.capacity), 8);
+    }
+    await page.close();
+  });
+
+  it('clears incomplete input from an unset construction number', async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    await page.getByTestId('palette-filter').fill('Knob');
+    await page.locator('.tile[data-type="ui.knob"]').click();
+    const initial = page
+      .getByTestId('inspector')
+      .getByRole('spinbutton', { name: 'initial', exact: true });
+    assert.equal(await initial.inputValue(), '');
+    await initial.pressSequentially('1e');
+    const badInput = () => initial.evaluate(el => (el as HTMLInputElement).validity.badInput);
+    assert.equal(await badInput(), true);
+    await initial.press('Tab');
+    assert.equal(await badInput(), false);
+    assert.equal(await initial.inputValue(), '');
+    assert.equal(
+      await kit(page, k => k.doc.value.nodes[k.selection.value[0]].config.initial),
+      undefined,
+    );
     await page.close();
   });
 });
