@@ -375,7 +375,7 @@ export interface SvgElement extends ElementBase {
   kind: 'svg';
   svg: string;
 }
-/** A lamp: on while the bound control is on (or above `threshold`), or with `@level` while sound comes out. */
+/** A lamp: threshold is a control position, or a level from -60 to 0 dBFS for `@level`. */
 export interface LedElement extends ElementBase {
   kind: 'led';
   bind: string;
@@ -960,7 +960,7 @@ export function checkElement(v: unknown, ctx: CheckContext): UiElement {
         kind,
         bind: checkBind(e.bind, ctx, true),
         color: e.color === undefined ? 'accent' : checkColor(e.color, 'LED colour'),
-        threshold: num(e.threshold, 0, 1, 'threshold', 0.5),
+        threshold: num(e.threshold, 0, 1, 'threshold', e.bind === '@level' ? 0 : 0.5),
       };
     case 'canvas': {
       const code = str(e.code, LIMITS.code, 'code');

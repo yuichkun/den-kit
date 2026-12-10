@@ -521,7 +521,7 @@ export function uiReference(
         '  shape: "shape":"rect"|"ellipse"|"line" (a line is drawn with style.stroke).',
         '  image: "asset" (a picture asset id), "fit":"cover"|"contain"|"stretch".',
         '  svg: "svg" markup starting with <svg> (no scripts run).',
-        '  led: "bind" (a control id, or "@level" to light with the sound), "color", "threshold" 0..1.',
+        '  led: "bind" (a control id or "@level"), "color", "threshold" 0..1. For a control, threshold is its position (default 0.5). For "@level", it spans -60 to 0 dBFS RMS (default 0).',
         '  canvas: "code" (drawing code, see kit_ui_reference "canvas"), "props" (settings the code reads as f.props).',
         '  code: "part" (a code part of the screen project: src/parts/<part>.ts, see kit_ui_reference "code"), "props" (the settings the part declares; the person changes them in the inspector).',
         `style (every element): {"fill":[fills],"stroke":{"color","width","style":"solid"|"dashed"|"dotted"},"radius","opacity","shadows":[{"x","y","blur","spread","color","inset"}],"rotate","blend","blur"} (a glow is a shadow with no offset).`,

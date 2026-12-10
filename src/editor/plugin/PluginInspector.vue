@@ -140,6 +140,12 @@ const setRect = (patch: Partial<PanelRect>) => {
 const setEl = (set: Record<string, unknown>, label = 'Change', key?: string) => {
   if (element.value) commit([{ op: 'updateElement', id: element.value.id, set }], label, key);
 };
+function setLampBind(bind: string) {
+  if (element.value?.kind !== 'led') return;
+  // A different scale starts at its own default. Keep the setting between controls.
+  const changesScale = (bind === '@level') !== (element.value.bind === '@level');
+  setEl(changesScale ? { bind, threshold: null } : { bind }, 'Lamp');
+}
 function setWidget(patch: Partial<Record<keyof WidgetStyle, unknown>>, key?: string) {
   if (!node.value) return;
   const next = { ...node.value.style } as Record<string, unknown>;
@@ -403,7 +409,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             <label>Lights</label
             ><select
               :value="element.bind"
-              @change="setEl({ bind: ($event.target as HTMLSelectElement).value }, 'Lamp')"
+              @change="setLampBind(($event.target as HTMLSelectElement).value)"
             >
               <option value="@level">with the sound</option>
               <option v-for="c in controls" :key="c.id" :value="c.id">

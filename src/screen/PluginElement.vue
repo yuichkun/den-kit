@@ -9,7 +9,7 @@ import { boxCss, fillCss, textCss, type AssetUrl } from './css.ts';
 import type { WidgetSpec } from './spec.ts';
 import PluginCanvas from './PluginCanvas.vue';
 import PluginCode from './PluginCode.vue';
-import { LEVEL, type Meters } from './meters.ts';
+import { LEVEL, soundLampLit, type Meters } from './meters.ts';
 import { wholeText } from '../work/text.ts';
 
 const props = defineProps<{
@@ -36,18 +36,13 @@ const fills = computed(() =>
     .filter(Boolean),
 );
 
-/** The bound control's reading: its value as text, and whether it counts as on. */
-function reading(bind: string | undefined): { text: string; on: boolean; unit: number } {
-  if (!bind) return { text: '', on: false, unit: 0 };
-  if (bind === '@level') {
-    const level = meters?.value.level ?? 0;
-    return { text: level.toFixed(2), on: level > 0.02, unit: level };
-  }
+/** The bound control's value as text and as a position along its travel. */
+function reading(bind: string): { text: string; unit: number } {
   const [id, key] = bind.split('.');
   const control = props.controls[id!];
-  if (!control) return { text: '—', on: false, unit: 0 };
+  if (!control) return { text: '—', unit: 0 };
   const raw = control.values[key ?? (control.type === 'ui.xy' ? 'x' : 'value')];
-  if (typeof raw === 'boolean') return { text: raw ? 'ON' : 'OFF', on: raw, unit: raw ? 1 : 0 };
+  if (typeof raw === 'boolean') return { text: raw ? 'ON' : 'OFF', unit: raw ? 1 : 0 };
   const n = Number(raw ?? 0);
   const unit =
     control.type === 'ui.xy'
@@ -58,7 +53,7 @@ function reading(bind: string | undefined): { text: string; on: boolean; unit: n
           Number(control.config.max ?? 1),
           control.config.scale === 'log',
         );
-  return { text: formatValue(n, String(control.config.unit ?? '')), on: unit >= 0.5, unit };
+  return { text: formatValue(n, String(control.config.unit ?? '')), unit };
 }
 const text = computed(() => {
   if (el.value.kind !== 'text') return '';
@@ -70,12 +65,13 @@ const text = computed(() => {
       ? `${el.value.text} ${value}`
       : value;
 });
-const lit = computed(() =>
-  el.value.kind === 'led'
-    ? reading(el.value.bind).unit >= el.value.threshold &&
-      (el.value.bind !== '@level' || reading('@level').on)
-    : false,
-);
+const lit = computed(() => {
+  if (el.value.kind !== 'led') return false;
+  const { bind, threshold } = el.value;
+  return bind === '@level'
+    ? soundLampLit(meters?.value.level ?? 0, threshold)
+    : reading(bind).unit >= threshold;
+});
 const ledColor = computed(() => (el.value.kind === 'led' ? cssColor(el.value.color) : ''));
 const svgSrc = computed(() =>
   el.value.kind === 'svg'
