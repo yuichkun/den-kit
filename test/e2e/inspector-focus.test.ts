@@ -118,6 +118,27 @@ describe('keys after choosing an inspector value', () => {
     await page.close();
   });
 
+  it('shows the saved label after Enter even when the edit only changes whitespace', async () => {
+    const { page, errors } = await patch();
+    const label = page
+      .getByTestId('inspector')
+      .getByRole('textbox', { name: 'Label', exact: true });
+    const title = page.locator('.vue-flow__node[data-id=osc1] header .title');
+    for (const [input, saved] of [
+      ['   ', ''],
+      ['  Bass  ', 'Bass'],
+      [' Bass ', 'Bass'],
+      ['   ', ''],
+    ] as const) {
+      await label.fill(input);
+      await label.press('Enter');
+      assert.equal(await label.inputValue(), saved);
+      assert.equal(await title.innerText(), saved || 'Oscillator');
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('returns the patch keys after a checkbox change, and leaves numeric configuration focused', async () => {
     const { page, errors } = await patch();
     await page.locator('.vue-flow__node[data-id=voice1] header').click();
