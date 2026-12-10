@@ -398,7 +398,11 @@ input[type='range'] {
   padding: 6px 10px;
   clip-path: none;
 }
-.patch-menu .menu button:hover {
+.patch-menu .menu button:disabled {
+  color: var(--text-muted);
+  opacity: 1;
+}
+.patch-menu .menu button:hover:not(:disabled) {
   background: var(--app-field);
 }
 .patch-menu .menu-head {

@@ -1,4 +1,7 @@
 // Editor flows driven through the real UI (mouse and keyboard).
+import { sha256 } from '../../src/work/files.ts';
+import { emptyDocument } from '../../src/work/schema.ts';
+import { writeWorkFile } from '../../src/work/work-file.ts';
 import { writeZip } from '../../src/work/zip.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -48,6 +51,35 @@ async function fresh() {
   const { page, errors } = await openKit(h);
   await waitCompiled(page);
   return { page, errors };
+}
+/** Choose a real work file and pause its first asset write until the test releases it. */
+async function startSlowImport(page: Page, whileChoosing?: () => Promise<void>) {
+  const data = Uint8Array.of(1, 2, 3);
+  const doc = emptyDocument('Imported work');
+  doc.files['assets/sample.bin'] = {
+    bytes: data.length,
+    hash: await sha256(data),
+    type: 'application/octet-stream',
+  };
+  const file = await writeWorkFile(doc, async () => data);
+  await kit(page, k => {
+    const put = k.assets.put.bind(k.assets);
+    k.assets.put = async (bytes: Uint8Array) => {
+      await new Promise<void>(resolve => (k.releaseAssetWrite = resolve));
+      return put(bytes);
+    };
+  });
+  await page.getByTestId('patch-menu').click();
+  const choosing = page.waitForEvent('filechooser');
+  await page.getByTestId('menu-import').click();
+  const chooser = await choosing;
+  await whileChoosing?.();
+  await chooser.setFiles({
+    name: 'example.denkit',
+    mimeType: 'application/zip',
+    buffer: Buffer.from(file.bytes),
+  });
+  await page.waitForFunction(() => !!(window as any).__kit.releaseAssetWrite);
 }
 async function typeValue(page: Page, port: string, text: string) {
   const inspector = page.getByTestId('inspector');
@@ -1542,6 +1574,55 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('shows a pending import in the Patch menu and re-enables it after opening the file', async () => {
+    const { page } = await fresh();
+    await startSlowImport(page);
+    await page.getByTestId('patch-menu').click();
+    const newWork = page.getByTestId('menu-new');
+    const openFile = page.getByTestId('menu-import');
+    assert.match(await openFile.innerText(), /Importing…/);
+    assert.ok(await openFile.isDisabled());
+    assert.ok(await newWork.isDisabled());
+    await page.keyboard.press('Control+Alt+n');
+    assert.equal(await page.getByTestId('start-screen').count(), 0);
+
+    await kit(page, k => k.releaseAssetWrite());
+    await page.waitForFunction(() => (window as any).__kit.doc.value.name === 'Imported work');
+    assert.ok(await newWork.isEnabled());
+    assert.ok(await openFile.isEnabled());
+    assert.match(await openFile.innerText(), /Import…/);
+    await page.close();
+  });
+  it('keeps an open start screen from starting a work while a file is importing', async () => {
+    const { page } = await fresh();
+    await startSlowImport(page, () => page.keyboard.press('Control+Alt+n'));
+    const screen = page.getByTestId('start-screen');
+    assert.ok(await screen.getByRole('option').first().isDisabled());
+    assert.ok(await screen.getByRole('button', { name: 'Pad', exact: true }).isDisabled());
+    await page.keyboard.press('Enter');
+    assert.ok(await screen.isVisible());
+    assert.equal(await kit(page, k => k.doc.value.name), 'Bass');
+    await page.keyboard.press('Escape');
+    await kit(page, k => k.releaseAssetWrite());
+    await page.waitForFunction(() => (window as any).__kit.doc.value.name === 'Imported work');
+    await page.close();
+  });
+  it('keeps a starter opened during an import and adds no Import step to undo', async () => {
+    const { page } = await fresh();
+    await startSlowImport(page);
+    await kit(page, k => k.loadStarter('pad'));
+    const steps = await kit(page, k => k.history.entries().map((step: { id: string }) => step.id));
+    await kit(page, k => k.releaseAssetWrite());
+    const message =
+      'The work file was not opened, because another work was opened while it was read.';
+    await page.getByTestId('toast').filter({ hasText: message }).waitFor({ timeout: 5000 });
+    assert.equal(await page.getByTestId('patch-name').inputValue(), 'Pad');
+    assert.deepEqual(
+      await kit(page, k => k.history.entries().map((step: { id: string }) => step.id)),
+      steps,
+    );
+    await page.close();
+  });
   it('import refuses broken files with a reason; export → import round-trips; code view highlights the selection', async () => {
     const { page } = await fresh();
     // den-kit keeps one work: the menu says an import replaces it.
@@ -1567,6 +1648,10 @@ describe('patch editor', () => {
         /newer den-kit/.test(t.text),
       ),
     );
+    await page.getByTestId('patch-menu').click();
+    assert.ok(await page.getByTestId('menu-new').isEnabled());
+    assert.match(await page.getByTestId('menu-import').innerText(), /Import…/);
+    assert.ok(await page.getByTestId('menu-import').isEnabled());
     await page.setInputFiles('[data-testid=import-file]', {
       name: 'old.denkit.json',
       mimeType: 'application/json',
@@ -1603,9 +1688,11 @@ describe('patch editor', () => {
       mimeType: 'application/zip',
       buffer: Buffer.from(exported),
     };
-    // Something goes wrong while the file is read.
-    await kit(page, k => {
-      k.importWork = async () => {
+    // Fail the first disk read and let the next selection read the same file.
+    await page.evaluate(() => {
+      const read = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = async () => {
+        File.prototype.arrayBuffer = read;
         throw new Error('the file could not be read');
       };
     });
@@ -1622,7 +1709,6 @@ describe('patch editor', () => {
         .evaluate(input => (input as HTMLInputElement).files?.length),
       0,
     );
-    await kit(page, k => delete k.importWork);
     await page.setInputFiles('[data-testid=import-file]', file);
     await page.waitForFunction(() => (window as any).__kit.doc.value.name === 'Bass');
     await page.close();

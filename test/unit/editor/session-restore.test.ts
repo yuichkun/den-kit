@@ -58,6 +58,25 @@ describe('importing a work file', () => {
     expect(here.doc.value.id).toBe(id);
     expect(claims.filter(c => c !== id)).toEqual([]);
   });
+  it('holds the import from the file read and keeps a work restored by undo', async () => {
+    const here = session(memoryStorage());
+    here.restore('bass');
+    here.loadStarter('pad');
+    const { bytes } = await writeWorkFile(emptyDocument('From file'), async () => null);
+    const file = new File([new Uint8Array(bytes)], 'work.denkit');
+    let finishRead!: (buffer: ArrayBuffer) => void;
+    file.arrayBuffer = () => new Promise(resolve => (finishRead = resolve));
+    const pending = here.importWork(file);
+    expect(here.importing.value).toBe(true);
+    expect(await here.importWork(bytes)).toBe(false);
+    here.undo();
+    finishRead(new Uint8Array(bytes).buffer);
+    expect(await pending).toBe(false);
+    expect(here.doc.value.name).toBe('Bass');
+    expect(here.history.canUndo).toBe(false);
+    expect(here.history.canRedo).toBe(true);
+    expect(here.importing.value).toBe(false);
+  });
   it('is refused with the reason when its files cannot be kept, and the work stays as it was', async () => {
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2]);
     const hash = await sha256(png);
@@ -75,6 +94,7 @@ describe('importing a work file', () => {
     const before = here.doc.value;
     expect(await here.importWork(file)).toBe(false);
     expect(here.doc.value).toBe(before);
+    expect(here.importing.value).toBe(false);
     expect(here.history.canUndo).toBe(false);
     expect(here.toasts.value.map(t => t.text)).toContain(
       'Import refused: its files could not be kept (the disk is full).',

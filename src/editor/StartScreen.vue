@@ -73,6 +73,7 @@ async function start(
   kind: 'describe' | 'work' | 'sound',
   options: { work?: Work; look?: Work; sound?: StarterId | 'empty' | 'part' } = {},
 ) {
+  if (session.importing.value) return;
   const request = text.value.trim();
   const part = kind === 'sound' && options.sound === 'part';
   const asked = (kind === 'describe' || part) && !!request;
@@ -256,6 +257,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
           }"
           role="option"
           :aria-selected="i === work"
+          :disabled="session.importing.value"
           :data-work="b.work.id"
           @mouseenter="
             work = i;
@@ -327,6 +329,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
           type="button"
           class="chip as-written"
           :class="{ on: section === 'sounds' && i === sound }"
+          :disabled="session.importing.value"
           :data-card="s.id"
           @mouseenter="sound = i"
           @click="

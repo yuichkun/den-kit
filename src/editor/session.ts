@@ -78,7 +78,7 @@ import {
 } from '../work/persistence.ts';
 import CompilerWorker from '../sound/compile/compiler.worker.ts?worker';
 import { AssetStore, assetName } from '../work/asset-store.ts';
-import { SOUND_FORMATS, isContent, isOtherSound, typeOfPath } from '../work/files.ts';
+import { SOUND_FORMATS, WORK_LIMITS, isContent, isOtherSound, typeOfPath } from '../work/files.ts';
 import { readWorkFile, writeWorkFile, type PlayableBuild } from '../work/work-file.ts';
 import { buildPlayable } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
@@ -246,6 +246,7 @@ export class KitSession {
   );
   /** Increments whenever the whole document is replaced (load, import, recall, and undoing or redoing one) so views can re-fit. */
   readonly loadEpoch = ref(0);
+  readonly importing = ref(false);
   /** Where the bytes of the work's assets are kept (the host's storage), and the URLs the page shows them with. */
   readonly assets: AssetStore;
   readonly assetUrls = shallowRef<Record<string, string>>({});
@@ -1884,7 +1885,23 @@ export class KitSession {
     return written.bytes;
   }
   /** Open a work file in place of this work (one undo step); false when it is refused. */
-  async importWork(bytes: Uint8Array): Promise<boolean> {
+  async importWork(file: File | Uint8Array): Promise<boolean> {
+    if (this.importing.value) return false;
+    // Read nothing larger than a work file can be (its files and its playable build).
+    if ('size' in file && file.size > WORK_LIMITS.workBytes * 2) {
+      this.toast('error', `Import refused: ${file.name} is larger than a work file can be.`);
+      return false;
+    }
+    const epoch = this.loadEpoch.value;
+    this.importing.value = true;
+    try {
+      const bytes = 'arrayBuffer' in file ? new Uint8Array(await file.arrayBuffer()) : file;
+      return await this.openWorkBytes(bytes, epoch);
+    } finally {
+      this.importing.value = false;
+    }
+  }
+  private async openWorkBytes(bytes: Uint8Array, epoch: number): Promise<boolean> {
     const read = await readWorkFile(bytes, catalog);
     if (!read.ok) {
       this.toast('error', `Import refused: ${read.error}`);
@@ -1897,6 +1914,13 @@ export class KitSession {
       this.toast(
         'error',
         `Import refused: its files could not be kept (${error instanceof Error ? error.message : String(error)}).`,
+      );
+      return false;
+    }
+    if (this.loadEpoch.value !== epoch) {
+      this.toast(
+        'warn',
+        'The work file was not opened, because another work was opened while it was read.',
       );
       return false;
     }
