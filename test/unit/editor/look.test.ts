@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MARK_COLORS } from '../../../src/ai/sketch.ts';
 import { THEMES } from '../../../src/editor/theme.ts';
 
 const editor = fileURLToPath(new URL('../../../src/editor', import.meta.url));
@@ -223,6 +224,14 @@ describe("den-kit's own look", () => {
         .map(p => `${id}: ${p.fg} on ${p.bg} ${p.ratio.toFixed(2)}`),
     );
     expect(low).toEqual([]);
+  });
+
+  it('every sketch text color is readable against its outline in every theme (4.5:1)', () => {
+    for (const [id, tokens] of themeBlocks()) {
+      const halo = hex(tokens, 'note-halo');
+      for (const color of MARK_COLORS)
+        expect(contrast(color, halo), `${id}: ${color} on note-halo`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it('text on a module is readable in every theme, for every type (4.5:1)', () => {
