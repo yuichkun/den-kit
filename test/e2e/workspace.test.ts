@@ -236,6 +236,49 @@ describe('patch keys', () => {
 });
 
 describe('the plugin view', () => {
+  for (const origin of ['Patch', 'Edit', 'Play']) {
+    it(`returns to ${origin} after toggling full screen twice`, async () => {
+      const { page } = await openKit(h);
+      if (origin !== 'Patch') await page.getByTestId('view-plugin').click();
+      if (origin === 'Edit') {
+        await page.getByTestId('plugin-edit').click();
+        await page.getByTestId('ai-close').click();
+      }
+      const original = page.locator(
+        origin === 'Patch'
+          ? '[data-testid=patch-view]'
+          : `[data-testid=plugin-${origin.toLowerCase()}].active`,
+      );
+      const ai = page.getByTestId('ai-dock');
+      assert.ok(await original.isVisible());
+      assert.equal(await ai.isVisible(), origin !== 'Edit');
+
+      await page.keyboard.press('Control+Shift+KeyF');
+      await page.getByTestId('leave-focus').waitFor();
+      assert.ok(await page.locator('[data-testid=plugin-view] .stage:not(.editing)').isVisible());
+      assert.ok(await ai.isHidden());
+      await page.keyboard.press('Control+Shift+KeyF');
+      await page.getByTestId('leave-focus').waitFor({ state: 'hidden' });
+      assert.ok(await original.isVisible(), `back in ${origin}`);
+      assert.equal(await ai.isVisible(), origin !== 'Edit');
+      await page.close();
+    });
+  }
+
+  for (const exit of ['Leave full screen', 'browser exit']) {
+    it(`returns to Code on ${exit}`, async () => {
+      const { page } = await openKit(h);
+      await page.getByTestId('view-code').click();
+      await page.keyboard.press('Control+Shift+KeyF');
+      await page.waitForFunction(() => document.fullscreenElement !== null);
+      if (exit === 'browser exit') await page.evaluate(() => document.exitFullscreen());
+      else await page.getByTestId('leave-focus').click();
+      await page.getByTestId('leave-focus').waitFor({ state: 'hidden' });
+      assert.ok(await page.getByTestId('code-view').isVisible());
+      await page.close();
+    });
+  }
+
   it('fills its window and scales the panel; ⌥⌘E and ⌘E switch; edit keys; ⇧⌘F shows only the plugin', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
