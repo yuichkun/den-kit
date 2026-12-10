@@ -38,6 +38,24 @@ describe('a playable build’s manifest', () => {
     expect(readPlayableManifest({ format: PLAYABLE_FORMAT, version: 1, document })).toMatchObject({
       error: expect.stringMatching(/compiled sound/),
     });
+    for (const output of [
+      undefined,
+      null,
+      { clip: false },
+      { clip: true, mute: 0 },
+      { clip: false, mute: false },
+    ]) {
+      const manifest = readPlayableManifest({
+        format: PLAYABLE_FORMAT,
+        version: 1,
+        document,
+        processor,
+        output,
+      });
+      expect(manifest).toMatchObject({
+        output: output?.mute === false ? output : { clip: true, mute: true },
+      });
+    }
     expect(readPlayableManifest(null)).toMatchObject({ error: expect.any(String) });
   });
 });

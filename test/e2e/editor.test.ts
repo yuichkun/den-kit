@@ -1187,7 +1187,7 @@ describe('patch editor', () => {
     await page.close();
   });
 
-  it("the inspector shows each input's value with its unit once, and its → Plugin button inside the panel", async () => {
+  it("the inspector shows each input's value with its unit once, with Glide and → Plugin inside the panel", async () => {
     const { page } = await fresh();
     await kit(page, k => k.select(['fenv1']));
     const rows = page.locator('[data-testid=inspector] .row:has(.value-field)');
@@ -1195,19 +1195,23 @@ describe('patch editor', () => {
     assert.deepEqual(
       (await rows.allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()),
       [
-        'attack 3.0 ms → Plugin',
-        'decay 180 ms → Plugin',
-        'sustain 20.0 % → Plugin',
-        'release 120 ms → Plugin',
+        'attack 3.0 ms Glide → Plugin',
+        'decay 180 ms Glide → Plugin',
+        'sustain 20.0 % Glide → Plugin',
+        'release 120 ms Glide → Plugin',
       ],
     );
     for (const id of ['fenv1', 'gain1', 'cut1']) {
       await page.evaluate(m => (window as any).__kit.select([m]), id);
       const outside = await page.evaluate(() => {
         const panel = document.querySelector('[data-testid=inspector]')!.getBoundingClientRect();
-        return [...document.querySelectorAll('[data-testid=inspector] button[data-expose]')]
+        return [
+          ...document.querySelectorAll(
+            '[data-testid=inspector] button:is([data-expose], [data-glide])',
+          ),
+        ]
           .filter(b => b.getBoundingClientRect().right > panel.right)
-          .map(b => (b as HTMLElement).dataset.expose);
+          .map(b => b.textContent?.trim());
       });
       assert.deepEqual(outside, [], id);
     }

@@ -720,7 +720,7 @@ export function toy(catalog: Catalog) {
       add('vca1', 'kit.mul', { label: 'VCA' }),
       add('vel1', 'kit.mul', { label: 'Velocity' }),
       add('vmix1', 'kit.voiceMix'),
-      add('gain1', 'kit.gain', { values: { gain: 0.4 } }),
+      add('gain1', 'kit.gain', { values: { gain: 0.32 } }),
       add('room1', 'den.algorithmicReverb', {
         config: { roomScale: 0.7, decaySeconds: 0.9, dampingHz: 7000 },
         values: { mix: 0.16 },

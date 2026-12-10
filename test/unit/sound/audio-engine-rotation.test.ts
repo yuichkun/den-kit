@@ -263,6 +263,13 @@ describe('replacing the audio context', () => {
     engine.setVolume(0.8);
     await new Promise(resolve => setTimeout(resolve, 300));
     expect(master.gain.value).toBe(0);
+    engine.setOutput({ clip: false, mute: false });
+    expect(master.gain.value).toBe(0.8);
+    expect(engine.master!.gain.value).toBe(0.8);
+    const events = engine.stats.healthEvents;
+    sounding.runaway();
+    expect(engine.stats.healthEvents).toBe(events);
+    expect(master.gain.value).toBe(0.8);
   });
 
   it('stops the sound that plays on in the old context with the rest, and brings it back with the rest', async () => {

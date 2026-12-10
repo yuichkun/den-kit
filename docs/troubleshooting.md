@@ -21,7 +21,7 @@ den-kit starts its sound on the first click or key press. What it shows, and wha
   case included, and start with `assets/`; the mark names the asset it likely means.
 - **Sound is muted** at the top of the view: the patch kept making runaway or invalid audio,
   often from a feedback loop. Change the patch or undo, and the sound comes back. `⌘.` also
-  turns it back on, and den-kit mutes it again if the patch still runs away.
+  turns it back on. To disable automatic muting, turn off **Mute runaway sound** in **Settings** → **Sound**.
 - **Sound is stopped** at the top of the view: `⌘.` stopped it. Play a note, change the
   patch, choose an **Input** or open another work, and the sound comes back.
 
@@ -34,8 +34,8 @@ check that den-kit is turned on under **System Settings** → **Privacy & Securi
 ([Apple's guide](https://support.apple.com/guide/mac-help/control-access-to-the-microphone-on-mac-mchla1b1e1fe/mac)),
 or choose a test input.
 
-den-kit plays through the output your Mac uses for sound, at your Mac's volume. It has no
-output or volume setting of its own.
+den-kit plays through the output your Mac uses for sound, at your Mac's volume. Choose the output
+device and volume in your Mac's sound settings.
 
 ## ChatGPT does not connect
 

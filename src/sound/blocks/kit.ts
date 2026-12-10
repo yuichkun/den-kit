@@ -311,7 +311,7 @@ export const kitIO: NodeDef[] = [
     singleton: true,
     summary:
       'MIDI → per-voice pitch/gate/velocity. Everything after it runs once per voice until Voice Mix.',
-    doc: 'mono: one voice, last-note priority (legato glides envelopes). poly: up to 16 voices with stealing. pitch is in Hz (equal temperament), note is the MIDI number, velocity 0..1, trigger is a one-sample pulse on each new note. A note that takes a voice still sounding (a mono retrigger, a stolen voice) starts after the voice fades out (2 ms).',
+    doc: 'mono: one voice, last-note priority (legato glides envelopes). poly: up to 16 voices with stealing. pitch is in Hz (equal temperament), note is the MIDI number, velocity 0..1, trigger is a one-sample pulse on each new note. A note that takes a voice still sounding (a mono retrigger, a stolen voice) fades out the old note for 2 ms and fades in for 1 ms when fade is on. Turn fade off to start the new note immediately.',
     keywords: ['midi', 'keyboard', 'notes', 'poly', 'mono', 'synth'],
     config: [
       { id: 'mode', kind: 'enum', options: ['poly', 'mono'], default: 'poly' },
@@ -332,6 +332,12 @@ export const kitIO: NodeDef[] = [
         max: 128,
         integer: true,
         doc: 'Held notes remembered (larger compiles slower).',
+      },
+      {
+        id: 'fade',
+        kind: 'boolean',
+        default: true,
+        doc: 'Fade between notes when a sounding voice retriggers.',
       },
       {
         id: 'legato',

@@ -1,7 +1,7 @@
 // References, not audio goldens: the starters built from modules must reproduce
 // den's own engines sample for sample, and Empty its audio input. One difference is
-// den-kit's own: a note that takes a voice still sounding waits while the voice fades
-// out (retrigger.test.ts), so a phrase is compared up to the first such note.
+// den-kit's optional fade when a note takes a sounding voice (retrigger.test.ts).
+// Percussion plays through that retrigger with the fade turned off.
 import { describe, expect, it, beforeAll } from 'vite-plus/test';
 import { renderOffline } from '@unworklet/offline';
 import {
@@ -28,6 +28,7 @@ import { chorusSettings, rhythmicDelaySettings } from '@denaudio/den/delay-setti
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { emptyStarter, starter } from '../../src/work/starters.ts';
+import { applyIntents } from '../../src/work/ops.ts';
 import { PHRASES, phraseEvents } from '../../src/sound/phrases.ts';
 import { evaluate } from '../../src/sound/compile/evaluate.ts';
 import { loadRegistry } from '../helpers/registry.ts';
@@ -67,15 +68,24 @@ const cases = [
     phrase: PHRASES.percussion,
     quanta: 1400,
     // At quantum 668 a hit retriggers the voice while the previous one still rings.
-    until: 668,
+    fadeOff: true,
   },
   { id: 'pad', config: padConfig, parameters: padParameters, phrase: PHRASES.pad, quanta: 1200 },
 ] as const;
 
 describe('starter instruments reproduce den createInstrument', () => {
-  for (const c of cases as ReadonlyArray<(typeof cases)[number] & { until?: number }>) {
+  for (const c of cases as ReadonlyArray<(typeof cases)[number] & { fadeOff?: boolean }>) {
     it(`${c.id}: sample-identical to createInstrument`, async () => {
-      const generated = generate(starter(c.id, catalog), catalog);
+      let doc = starter(c.id, catalog);
+      if (c.fadeOff) {
+        const voice = Object.values(doc.nodes).find(n => n.type === 'kit.voiceIn')!;
+        doc = applyIntents(
+          doc,
+          [{ op: 'setConfig', node: voice.id, key: 'fade', value: false }],
+          catalog,
+        ).doc;
+      }
+      const generated = generate(doc, catalog);
       expect(generated.issues.filter(i => i.severity === 'error')).toEqual([]);
       const { processor } = evaluate(generated.source, registry);
       const duration = (c.quanta * 128) / 48000;
@@ -92,7 +102,7 @@ describe('starter instruments reproduce den createInstrument', () => {
         events,
         params: params(c.parameters),
       });
-      const end = (c.until ?? c.quanta) * 128;
+      const end = c.quanta * 128;
       const k = kit.outputs.main!.map(ch => ch.subarray(0, end)),
         d = den.outputs.main!.map(ch => ch.subarray(0, end));
       let peak = 0;

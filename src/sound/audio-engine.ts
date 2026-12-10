@@ -2,11 +2,9 @@
 // crossfade, held notes re-sent and the audio input kept open across swaps, knob
 // values applied as AudioParams that glide to a new value (PARAM_GLIDE_SECONDS) unless
 // stepped, assets decoded and sent in chunks to the processor that reads them (no
-// more on their way at once than its rings hold), and a safety stage (clipper +
-// health mute) in front of the speakers.
-// Where a host runs the audio (EngineHost), the output leaves as the patch puts it
-// out, with the health mute alone, and nothing that needs the host's audio to run
-// has a time limit.
+// more on their way at once than its rings hold). The output plays at unity gain with
+// optional clipping and health mute. Where a host runs the audio (EngineHost),
+// nothing that needs the host's audio to run has a time limit.
 // The context is replaced now and then (shouldRotate): it cannot unload a module, and a
 // disposed node's processor keeps running, and keeps its memory, until its context closes.
 // The sound plays on in the old context, with its volume, health mute and input, until the
@@ -24,6 +22,8 @@ import {
   type AssetLoad,
 } from './assets.ts';
 
+import { readOutput, type OutputSettings } from '../work/output.ts';
+
 export type EngineState = 'off' | 'starting' | 'running' | 'suspended' | 'error';
 /**
  * What an effect patch hears: test material, the audio input (`input`: the computer's, a microphone or a line in,
@@ -39,7 +39,7 @@ export const PARAM_GLIDE_SECONDS = 0.015;
 
 export interface LoadInfo {
   values: Record<string, number>;
-  /** AudioParams the load sets at once, where a value in between means nothing: gates, and pitch in steps. */
+  /** AudioParams the load sets at once, including gates, pitch in steps and parameters with glide off. */
   stepped?: readonly string[];
   voices: boolean;
   audioIn: boolean;
@@ -80,6 +80,7 @@ export interface EngineHost {
 }
 
 export interface EngineOptions {
+  output?: OutputSettings;
   /** Rotate the AudioContext after this many module registrations (Web Audio cannot unload modules). */
   rotateAfter?: number;
   /** Rotate the AudioContext after this many nodes were made in it, or after half as many while the sound is quiet. */
@@ -119,8 +120,10 @@ export class AudioEngine {
   rawAnalyser: AnalyserNode | null = null;
   outAnalyser: AnalyserNode | null = null;
   probeAnalysers: AnalyserNode[] = [];
-  /** The output volume: half where den-kit plays through the computer's devices, full where a host runs the audio. */
-  volume: number;
+  volume = 1;
+  private output: OutputSettings;
+  /** Each sounding master's bypass and clip paths, including contexts still fading out. */
+  private paths = new WeakMap<GainNode, { analyser: AnalyserNode; clipper: WaveShaperNode }>();
   readonly stats = {
     created: 0,
     disposed: 0,
@@ -164,7 +167,7 @@ export class AudioEngine {
   private unsettled = new Set<Promise<void>>();
   private assetLoads: AssetLoad[] = [];
   private incomingSent: Map<string, string> | null = null;
-  private readonly options: Required<EngineOptions>;
+  private readonly options: Required<Omit<EngineOptions, 'output'>>;
   private readonly events: EngineEvents;
 
   constructor(events: EngineEvents = {}, options: EngineOptions = {}) {
@@ -175,7 +178,7 @@ export class AudioEngine {
       crossfadeMs: options.crossfadeMs ?? 30,
       host: options.host ?? null,
     };
-    this.volume = this.options.host ? 1 : 0.5;
+    this.output = readOutput(options.output);
   }
 
   private setState(state: EngineState, message: string) {
@@ -253,17 +256,18 @@ export class AudioEngine {
     this.stats.registrations = 0;
     this.made = 0;
     this.rawAnalyser = new AnalyserNode(ctx, { fftSize: 2048 });
-    this.master = new GainNode(ctx, { gain: this.stopped ? 0 : this.volume });
+    this.master = new GainNode(ctx, { gain: this.stopped || this.healthMuted ? 0 : this.volume });
     this.outAnalyser = new AnalyserNode(ctx, { fftSize: 2048 });
-    let last: AudioNode = this.rawAnalyser.connect(this.master);
-    // The computer's speakers get the output clipped; a host that runs the audio gets it as the patch puts it out.
-    if (!this.options.host) {
-      const curve = new Float32Array(1025).map((_, i) =>
-        Math.max(-0.98, Math.min(0.98, (i / 512 - 1) * 1)),
-      );
-      last = last.connect(new WaveShaperNode(ctx, { curve, oversample: 'none' }));
-    }
-    last.connect(this.outAnalyser).connect(ctx.destination);
+    this.rawAnalyser.connect(this.master);
+    // The curve has a point at each clipping threshold so interpolation preserves every level between them.
+    const curve = Float32Array.from({ length: 101 }, (_, i) =>
+      Math.max(-0.98, Math.min(0.98, (i - 50) / 50)),
+    );
+    const clipper = new WaveShaperNode(ctx, { curve, oversample: 'none' });
+    this.paths.set(this.master, { analyser: this.outAnalyser, clipper });
+    clipper.connect(this.outAnalyser);
+    this.master.connect(this.output.clip ? clipper : this.outAnalyser);
+    this.outAnalyser.connect(ctx.destination);
     this.inputBus = new GainNode(ctx, { gain: 0 });
     ctx.onstatechange = () => {
       if (this.ctx !== ctx) return;
@@ -689,6 +693,27 @@ export class AudioEngine {
     return used();
   }
 
+  setOutput(output: OutputSettings) {
+    const previous = this.output;
+    this.output = { ...output };
+    if (output.clip !== previous.clip)
+      for (const { master } of this.masters()) {
+        const { clipper, analyser } = this.paths.get(master)!;
+        master.disconnect(previous.clip ? clipper : analyser);
+        master.connect(output.clip ? clipper : analyser);
+      }
+    if (!previous.mute && output.mute) {
+      // A continuous bad signal reported only its first sample while muting was off.
+      for (const node of new Set([this.current?.node, this.incoming]))
+        node?.events.kitCheckHealth?.emit({ value: 1 } as never);
+    }
+    if (previous.mute && !output.mute) {
+      this.healthTimes = [];
+      if (this.healthMuted) this.retryAfterChange();
+      else this.setVolume(this.volume);
+    }
+  }
+
   setVolume(volume: number) {
     this.volume = Math.max(0, Math.min(1, volume));
     if (this.healthMuted || this.stopped) return;
@@ -790,7 +815,7 @@ export class AudioEngine {
   }
 
   private onHealth() {
-    if (!this.ctx || !this.master) return;
+    if (!this.output.mute || !this.ctx || !this.master) return;
     this.stats.healthEvents++;
     const now = performance.now();
     this.healthTimes = [...this.healthTimes.filter(t => now - t < 5000), now];
@@ -814,7 +839,7 @@ export class AudioEngine {
       false,
     );
     setTimeout(() => {
-      if (this.healthMuted || this.stopped) return;
+      if (this.healthMuted || this.stopped || this.healthTimes.at(-1) !== now) return;
       for (const { master, ctx } of this.masters())
         master.gain.setTargetAtTime(this.volume, ctx.currentTime, 0.05);
     }, 250);

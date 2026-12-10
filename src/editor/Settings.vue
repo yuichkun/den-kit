@@ -1,7 +1,6 @@
 <script setup lang="ts">
-// Settings: the theme of den-kit's own screens, and what the host lets the person manage
-// there: the AI's model, effort and speed, the AI account, and updates. Every host has the
-// theme; the rest shows when the host provides it.
+// Settings for appearance and sound, plus the AI account, model and updates a host offers.
+import { useSession } from './context.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { AIAccount, AISettings, AISettingsControl } from '../host/ai.ts';
 import type { Lifecycle } from '../host/index.ts';
@@ -26,9 +25,11 @@ const props = defineProps<{
   lifecycle: Lifecycle | null;
 }>();
 const emit = defineEmits<{ close: [] }>();
+const session = useSession();
+const { output } = session;
 const themeId = ref(savedTheme());
 const chooseTheme = () => useTheme(themeId.value, { keep: true });
-/** The host offers something besides the theme. */
+/** The host offers something besides theme and sound. */
 const managed = !!(props.settings || props.account || props.lifecycle);
 const api = {
   async info(): Promise<SettingsInfo> {
@@ -211,6 +212,32 @@ onBeforeUnmount(() => {
         >
         <p class="help">
           The theme changes how den-kit looks. Each work's plugin screen keeps its own look.
+        </p>
+      </div>
+      <div class="settings-body">
+        <h3>Sound</h3>
+        <label
+          >Clip output at ±0.98
+          <input
+            type="checkbox"
+            :checked="output.clip"
+            @change="
+              session.setOutput({ ...output, clip: ($event.target as HTMLInputElement).checked })
+            "
+          />
+        </label>
+        <label
+          >Mute runaway sound
+          <input
+            type="checkbox"
+            :checked="output.mute"
+            @change="
+              session.setOutput({ ...output, mute: ($event.target as HTMLInputElement).checked })
+            "
+          />
+        </label>
+        <p class="help">
+          Mute and reset the patch if a sample is invalid or its magnitude exceeds 64.
         </p>
       </div>
       <div v-if="info && (info.account || info.ai || update || info.version)" class="settings-body">

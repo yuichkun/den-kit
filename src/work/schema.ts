@@ -66,6 +66,8 @@ export interface PatchNode {
   count?: number;
   /** How the copies differ, knob by knob (knobs without an entry are the same in every copy). */
   spread?: Record<PortId, Spread>;
+  /** Parameters whose values change immediately. */
+  stepped?: PortId[];
 }
 
 /** The most copies of one node. */

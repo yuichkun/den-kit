@@ -1,4 +1,4 @@
-// Settings (Settings.vue) in Storybook: the theme in every host, and the AI's settings, the
+// Settings (Settings.vue) in Storybook: theme and sound in every host, and the AI's settings, the
 // ChatGPT account and updates in the hosts that let the person manage them in den-kit.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
@@ -99,7 +99,7 @@ const meta = {
 export default meta;
 type Story = StoryObj;
 
-/** A host that lets the person manage nothing else in den-kit: the theme. */
+/** Theme and sound in a host without additional settings. */
 export const Theme: Story = dialog({ settings: null, account: null, lifecycle: null });
 
 /** The desktop app: the theme, the ChatGPT account and AI settings, and an update to install. */

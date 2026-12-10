@@ -79,10 +79,12 @@ export function describePatch(
           : undefined;
         const spread = count > 1 ? node.spread?.[port.id] : undefined;
         knobs.push(
-          `${port.id}=${fmt(node.values[port.id])}${port.unit ? port.unit : ''}${spread ? ` (copies spread: ${describeSpread(spread, port)})` : ''}${param ? ` (the part's parameter ${param.id}: each use sets its own)` : ''}`,
+          `${port.id}=${fmt(node.values[port.id])}${port.unit ? port.unit : ''}${node.stepped?.includes(port.id) ? ' (glide off)' : ''}${spread ? ` (copies spread: ${describeSpread(spread, port)})` : ''}${param ? ` (the part's parameter ${param.id}: each use sets its own)` : ''}`,
         );
       } else if (port.hidden && Object.hasOwn(node.values, port.id))
-        knobs.push(`value=${fmt(node.values[port.id])}`);
+        knobs.push(
+          `value=${fmt(node.values[port.id])}${node.stepped?.includes(port.id) ? ' (glide off)' : ''}`,
+        );
     }
     const outs = catalog
       .outputs(node)

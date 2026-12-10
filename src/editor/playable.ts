@@ -70,6 +70,7 @@ export async function buildPlayable(
   session: KitSession,
   doc: PatchDocument,
 ): Promise<{ build: PlayableBuild; notes: string[]; missing: string[] }> {
+  const output = session.output.value;
   const notes: string[] = [];
   const missing: string[] = [];
   // Each slot's resident holds its sound, as in the editor; the player sizes them the same from the manifest.
@@ -117,6 +118,7 @@ export async function buildPlayable(
   const manifest: PlayableManifest = {
     format: PLAYABLE_FORMAT,
     version: PLAYABLE_VERSION,
+    output,
     document: JSON.parse(
       serializeDocument({
         ...doc,

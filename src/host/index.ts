@@ -145,7 +145,7 @@ export interface ScreenCapture {
 /**
  * What a host provides when it runs den-kit's sound inside its own audio, such as a DAW that den-kit is a plugin
  * of. With it, den-kit starts its sound as it opens, without waiting for a click; an effect hears the host's audio
- * from the start; the output leaves den-kit as the patch puts it out, at full level and unclipped; and nothing that
+ * from the start; the output follows the listener's sound settings; and nothing that
  * needs the host's audio to run has a time limit, because the host may hold its audio still for any length of time.
  */
 export interface HostAudio {

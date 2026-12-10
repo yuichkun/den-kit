@@ -583,6 +583,10 @@ describe('the playable build', () => {
   it('plays a Sampler whose gate was left on as the page starts', { timeout: 300000 }, async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
+    await page.click('[data-testid=desktop-settings-open]');
+    await page.getByRole('checkbox', { name: 'Clip output at ±0.98' }).uncheck();
+    await page.getByRole('checkbox', { name: 'Mute runaway sound' }).uncheck();
+    await page.keyboard.press('Escape');
     const placed = await page.evaluate(async wav => {
       const k = (window as any).__kit;
       await k.addAssetFile(new File([new Uint8Array(wav)], 'tone.wav', { type: 'audio/wav' }));
@@ -596,9 +600,17 @@ describe('the playable build', () => {
             values: { gate: true },
           },
         },
+        { op: 'addNode', node: { type: 'kit.gain', id: 'louder', values: { gain: 4 } } },
+        { op: 'connect', from: { node: 'smp', port: 'out' }, to: { node: 'louder', port: 'in' } },
         {
           op: 'connect',
-          from: { node: 'smp', port: 'out' },
+          from: { node: 'louder', port: 'out' },
+          to: { node: 'out1', port: 'right' },
+          replace: true,
+        },
+        {
+          op: 'connect',
+          from: { node: 'louder', port: 'out' },
           to: { node: 'out1', port: 'left' },
           replace: true,
         },
@@ -618,36 +630,47 @@ describe('the playable build', () => {
         .filter(([p]) => p.startsWith('build/') && !p.startsWith('build/parts/'))
         .map(([p, d]) => [p.slice('build/'.length), d] as const),
     );
-    const site = await serve(build, {
-      'cross-origin-opener-policy': 'same-origin',
-      'cross-origin-embedder-policy': 'require-corp',
-    });
-    const player = await h.browser.newPage();
-    await player.goto(`${site}/index.html`);
-    await player.click('[data-testid=player-start]');
-    await player.waitForFunction(
-      () =>
-        document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'playing',
-      null,
-      { timeout: 30000 },
-    );
-    assert.equal(await player.evaluate(() => (window as any).__player.values().smp_gate), 1);
-    await player.evaluate(() => (window as any).__player.engine.settled());
-    const peak = await player.evaluate(async () => {
-      const analyser: AnalyserNode = (window as any).__player.engine.outAnalyser;
-      const data = new Float32Array(analyser.fftSize);
-      let peak = 0;
-      const end = performance.now() + 1000;
-      while (performance.now() < end) {
-        analyser.getFloatTimeDomainData(data);
-        for (const s of data) peak = Math.max(peak, Math.abs(s));
-        await new Promise(r => setTimeout(r, 20));
+    const manifest = json(build.get('build.json'));
+    assert.deepEqual(manifest.output, { clip: false, mute: false });
+    for (const legacy of [false, true]) {
+      if (legacy) {
+        delete manifest.output;
+        build.set('build.json', new TextEncoder().encode(JSON.stringify(manifest)));
       }
-      return peak;
-    });
-    assert.ok(peak > 0.1, `the Sampler plays (peak ${peak})`);
-    assert.deepEqual(errors, []);
-    await player.close();
+      const site = await serve(build, {
+        'cross-origin-opener-policy': 'same-origin',
+        'cross-origin-embedder-policy': 'require-corp',
+      });
+      const player = await h.browser.newPage();
+      await player.goto(`${site}/index.html`);
+      await player.click('[data-testid=player-start]');
+      await player.waitForFunction(
+        () =>
+          document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'playing',
+        null,
+        { timeout: 30000 },
+      );
+      assert.equal(await player.evaluate(() => (window as any).__player.values().smp_gate), 1);
+      await player.evaluate(() => (window as any).__player.engine.settled());
+      const peak = await player.evaluate(async () => {
+        const analyser: AnalyserNode = (window as any).__player.engine.outAnalyser;
+        const data = new Float32Array(analyser.fftSize);
+        let peak = 0;
+        const end = performance.now() + 1000;
+        while (performance.now() < end) {
+          analyser.getFloatTimeDomainData(data);
+          for (const s of data) peak = Math.max(peak, Math.abs(s));
+          await new Promise(r => setTimeout(r, 20));
+        }
+        return peak;
+      });
+      assert.ok(
+        Math.abs(peak - (legacy ? 0.98 : 2)) < 0.02,
+        `sample peak ${peak}, legacy: ${legacy}`,
+      );
+      assert.deepEqual(errors, []);
+      await player.close();
+    }
     await page.close();
   });
 

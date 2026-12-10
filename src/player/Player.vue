@@ -185,6 +185,7 @@ onMounted(async () => {
   try {
     const manifest = readPlayableManifest(await (await buildFile(PLAYABLE_MANIFEST)).json());
     if ('error' in manifest) throw new Error(manifest.error);
+    engine.setOutput(manifest.output);
     const read = parseDocument(manifest.document, catalog);
     if (!read.ok) throw new Error(read.error);
     const [moduleSource, wasm] = await Promise.all([

@@ -6,7 +6,9 @@ instrument's interface inside den-kit.
 Click the start overlay to enable audio and MIDI.
 
 **Settings** → **Theme** changes how den-kit looks. Each work's plugin screen keeps its own
-look.
+look. In **Settings** → **Sound**, choose whether to clip output at ±0.98 and whether to mute
+and reset a patch that produces runaway or invalid audio. Both start on. The choices apply
+across works and are included when you export a playable build.
 
 ## The macOS app
 
@@ -33,7 +35,9 @@ includes.
 2. In **Patch**, add modules from the palette or press `Tab` to search. Drag an
    output to an input to connect them. Drag the end of a cable at an input to
    another input to move it, or onto the empty patch to unplug it. Turn unconnected input knobs to change
-   the sound without recompiling.
+   the sound without recompiling. In the inspector, turn **Glide** off beside an input to make
+   its value jump immediately. For a part parameter, set glide on the module inside the part.
+   Turn **fade** off on **Voice In** to retrigger sounding voices immediately.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
    keys. `Z` and `X` change octaves; `⌘.` stops all sound. A MIDI controller that goes
    away lets go of the notes it held. Its All Notes Off lets go of every held note, and

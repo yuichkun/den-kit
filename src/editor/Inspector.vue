@@ -108,7 +108,11 @@ const inputs = computed(() => {
   const steps = new Set(session.catalog.grid(node.value).flat());
   return session.catalog
     .inputs(node.value)
-    .filter(p => !p.hidden && (!steps.has(p.id) || !!incoming(p.id)));
+    .filter(
+      p =>
+        (!p.hidden || (def.value?.kind === 'widget' && session.catalog.canGlide(node.value!, p))) &&
+        (!steps.has(p.id) || !!incoming(p.id)),
+    );
 });
 const incoming = (port: string) =>
   edges.value.find(e => e.to.node === node.value?.id && e.to.port === port);
@@ -652,7 +656,27 @@ function updateMine() {
             </template>
             <ValueField v-else :node="node.id" :port="p" :value="node.values[p.id]" />
             <button
-              v-if="node.inside"
+              v-if="session.catalog.canGlide(node, p)"
+              class="small glide"
+              :class="{ on: !node.stepped?.includes(p.id) }"
+              :aria-pressed="!node.stepped?.includes(p.id)"
+              :data-glide="p.id"
+              title="Glide to a new value over 15 ms"
+              @click="
+                commit([
+                  {
+                    op: 'setGlide',
+                    node: node.id,
+                    port: p.id,
+                    glide: !!node.stepped?.includes(p.id),
+                  },
+                ])
+              "
+            >
+              Glide
+            </button>
+            <button
+              v-if="node.inside && !p.hidden"
               class="small ptoggle"
               :class="{ on: !!paramOf(p) }"
               :data-param-toggle="p.id"
@@ -666,7 +690,7 @@ function updateMine() {
               {{ paramOf(p) ? '◆' : '◇' }}
             </button>
             <button
-              v-else-if="!node.inside"
+              v-else-if="!node.inside && !p.hidden"
               class="small"
               :data-expose="p.id"
               title="Put a control for this on the plugin"
@@ -741,6 +765,9 @@ function updateMine() {
   padding: 0 6px;
   font-size: 11px;
 }
+.row:has([data-glide]) {
+  flex-wrap: wrap;
+}
 .row select,
 .row input[type='number'],
 .row input[type='text'] {
@@ -764,7 +791,8 @@ function updateMine() {
   gap: 6px;
   margin-top: 4px;
 }
-.buttons button.on {
+.buttons button.on,
+.glide.on {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--text-on-accent);

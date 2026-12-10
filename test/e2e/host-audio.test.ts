@@ -281,11 +281,11 @@ describe("den-kit's sound inside a host's audio", () => {
     await page.close();
   });
 
-  it('the output leaves den-kit as the patch puts it out: at full level and unclipped', async () => {
+  it('clips the host output by default and bypasses and restores clipping while playing', async () => {
     const { page, errors } = await open();
     await waitCompiled(page);
     assert.equal(await kit(page, k => k.engine.volume), 1);
-    // The host's tone, four times as loud: well over the level where the clipper of the computer's output acts.
+    // The host's fixed tone, four times as loud, exceeds both clipping thresholds.
     await kit(page, k => k.loadStarter('chorus'));
     await kit(page, k =>
       k.commit([
@@ -309,7 +309,7 @@ describe("den-kit's sound inside a host's audio", () => {
     await loaded(page);
     await page.waitForFunction(
       () => {
-        const a: AnalyserNode = (window as unknown as K).__kit.engine.outAnalyser;
+        const a: AnalyserNode = (window as unknown as K).__kit.engine.rawAnalyser;
         const data = new Float32Array(a.fftSize);
         a.getFloatTimeDomainData(data);
         return data.some(v => Math.abs(v) > 1.5);
@@ -317,6 +317,25 @@ describe("den-kit's sound inside a host's audio", () => {
       null,
       { timeout: 30000 },
     );
+    const clipped = async () => {
+      const { patch, speakers } = await recordOutput(page, 9600);
+      const peak = Math.max(...speakers.flat().map(Math.abs));
+      assert.ok(Math.abs(peak - 0.98) < 1e-5, `clipped peak ${peak}`);
+      for (const ch of [0, 1])
+        for (let i = 0; i < patch[ch]!.length; i++)
+          assert.ok(
+            Math.abs(speakers[ch]![i]! - Math.max(-0.98, Math.min(0.98, patch[ch]![i]!))) < 1e-5,
+          );
+    };
+    await clipped();
+    await page.click('[data-testid=desktop-settings-open]');
+    const clip = page.getByRole('checkbox', { name: 'Clip output at ±0.98' });
+    assert.equal(await clip.isChecked(), true);
+    assert.equal(
+      await page.getByRole('checkbox', { name: 'Mute runaway sound' }).isChecked(),
+      true,
+    );
+    await clip.uncheck();
     const { patch, speakers } = await recordOutput(page, 9600);
     const peak = Math.max(...speakers.flat().map(Math.abs));
     assert.ok(peak > 1.5, `peak ${peak}`);
@@ -325,6 +344,8 @@ describe("den-kit's sound inside a host's audio", () => {
       for (let i = 0; i < patch[channel]!.length; i++)
         worst = Math.max(worst, Math.abs(speakers[channel]![i]! - patch[channel]![i]!));
     assert.equal(worst, 0, 'the speakers get the very samples the patch puts out');
+    await clip.check();
+    await clipped();
     assert.deepEqual(errors, []);
     await page.close();
   });

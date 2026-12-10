@@ -8,6 +8,7 @@
 // player is told where with ?parts=). Each kind of file has its own place, so a file
 // from the work never takes the place of the player's or den-kit's own
 // (putPlayableFile).
+import { readOutput, type OutputSettings } from './output.ts';
 import { ASSETS } from './files.ts';
 import type { PatchDocument } from './schema.ts';
 import type { PlayableBuild } from './work-file.ts';
@@ -77,6 +78,7 @@ export function putPlayableFile(
 export interface PlayableManifest {
   format: typeof PLAYABLE_FORMAT;
   version: number;
+  output?: OutputSettings;
   /**
    * The work's document, for its screen and the parameters' values, without the text files outside
    * assets/: the code parts are in the build as built, and read only the files under assets/.
@@ -96,7 +98,9 @@ export interface PlayableManifest {
 }
 
 /** A playable build's manifest as read from build.json, or the reason it cannot be played. */
-export function readPlayableManifest(value: unknown): PlayableManifest | { error: string } {
+export function readPlayableManifest(
+  value: unknown,
+): (PlayableManifest & { output: OutputSettings }) | { error: string } {
   if (!value || typeof value !== 'object') return { error: 'build.json is not an object.' };
   const m = value as Partial<PlayableManifest>;
   if (m.format !== PLAYABLE_FORMAT) return { error: 'This is not a den-kit playable build.' };
@@ -119,6 +123,7 @@ export function readPlayableManifest(value: unknown): PlayableManifest | { error
     format: PLAYABLE_FORMAT,
     version: PLAYABLE_VERSION,
     document: m.document,
+    output: readOutput(m.output),
     processor: p,
     parts: m.parts === true,
   };
