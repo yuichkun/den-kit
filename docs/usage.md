@@ -105,6 +105,10 @@ than what the Sampler holds now (at least about 1.4 seconds). A codebox reads as
 `import { audio, bytes } from '@den-kit/assets'`,
 naming each file by its path written out, such as `audio('assets/kick.wav')`.
 
+Copying a Sampler to another work carries its sound with it. If a different file has the
+same name, den-kit gives the pasted file a new name. If the sound is missing, the
+Sampler pastes with its file setting empty. Choose another sound under **Files**.
+
 Drop an AIFF or another unsupported sound file on the plugin or its Assets panel to keep
 it in the work. A warning explains which formats a Sampler can play. Dropping the same
 file on the patch shows a warning and leaves the file out of the work.

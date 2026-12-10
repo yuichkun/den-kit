@@ -425,10 +425,10 @@ function onKey(e: KeyboardEvent) {
   } else if (mod && e.code === 'KeyC') copySelection(session);
   else if (mod && e.code === 'KeyV') {
     e.preventDefault();
-    paste(session);
+    void paste(session);
   } else if (mod && e.code === 'KeyD') {
     e.preventDefault();
-    duplicate(session);
+    void duplicate(session);
   } else if (ARROWS[e.key] && !mod && !e.altKey) {
     e.preventDefault();
     const [x, y] = ARROWS[e.key]!;
