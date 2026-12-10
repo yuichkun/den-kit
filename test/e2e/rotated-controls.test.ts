@@ -53,7 +53,10 @@ async function control(page: Page, type: string, w: number, h: number, skin: str
   await rotate.fill('90');
   await rotate.press('Enter');
   await page.getByTestId('plugin-play').click();
-  return page.locator('[data-widget=turned]');
+  const widget = page.locator('[data-widget=turned]');
+  // Play resizes the stage. Measure the control once the panel has settled at its new centre.
+  await widget.hover({ trial: true });
+  return widget;
 }
 
 async function box(el: Locator) {
