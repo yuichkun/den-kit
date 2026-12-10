@@ -10,7 +10,8 @@
 // broken part shows its error in its box; the rest of the plugin keeps playing. The frame runs scripts
 // on its own origin and nothing more (no popups, forms or leaving the frame), and
 // may use only the devices the person allowed for this work. Messages count only
-// from that frame's window and origin.
+// from that frame's window and origin. Keys also require both the page and that
+// frame to have keyboard focus.
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { typeOfPath } from '../work/files.ts';
 import { COLOR_TOKENS, FONT_TOKENS, tokenVar, type CodeElement } from '../work/ui.ts';
@@ -219,8 +220,8 @@ function onMessage(e: MessageEvent) {
       return;
     }
     case 'key': {
-      // A key pressed while the part has the focus, which it did not use: den-kit's shortcuts and keyboard get it.
-      if (props.preview) return;
+      // Only the focused part in the active page can pass keys on to den-kit.
+      if (props.preview || document.activeElement !== frame.value || !document.hasFocus()) return;
       const init: KeyboardEventInit = {
         key: String(m.key ?? ''),
         code: String(m.code ?? ''),
