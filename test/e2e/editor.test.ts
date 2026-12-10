@@ -107,6 +107,42 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  for (const gesture of ['Tab and pan', 'Tab', 'double-click']) {
+    it(`places Noise at the block search corner after ${gesture}`, async () => {
+      const { page } = await fresh();
+      const patch = page.getByTestId('patch-view');
+      if (gesture === 'double-click') {
+        await patch.dblclick({ position: { x: 50, y: 32 } });
+      } else {
+        await patch.focus();
+        await page.keyboard.press('Tab');
+      }
+      const search = page.getByRole('combobox', { name: 'Add a block' });
+      await search.fill('noise');
+      const corner = (await page.locator('.palette').boundingBox())!;
+      if (gesture === 'Tab and pan') {
+        const gain = page.locator('.vue-flow__node[data-id="gain1"]');
+        const start = (await gain.boundingBox())!;
+        await patch.hover({ position: { x: 30, y: 30 } });
+        for (let i = 0; i < 5; i++) await page.mouse.wheel(0, 300);
+        await frames(page);
+        assert.ok(
+          (await gain.boundingBox())!.y < start.y - 300,
+          'the patch panned under the search',
+        );
+      }
+      await search.press('Enter');
+      const noise = page
+        .locator('.vue-flow__node')
+        .filter({ has: page.getByText('Noise', { exact: true }) });
+      const added = (await noise.boundingBox())!;
+      // The nearest point on the 12-unit snap grid is at most half a cell away at this zoom.
+      assert.ok(Math.abs(added.x - corner.x) <= 6, `Noise x=${added.x}, search x=${corner.x}`);
+      assert.ok(Math.abs(added.y - corner.y) <= 6, `Noise y=${added.y}, search y=${corner.y}`);
+      await page.close();
+    });
+  }
+
   it('closes the block search when a module is clicked and lets Delete remove it', async () => {
     const { page } = await fresh();
     const gain = page.locator('.vue-flow__node[data-id="gain1"]');

@@ -45,13 +45,7 @@ const keyName = useKeys();
 /** What the AIs of a request with members just changed (outlined in their colour). */
 const touches = useTouches(session);
 const flow = useVueFlow('den-kit');
-const palette = ref<{
-  x: number;
-  y: number;
-  flowX: number;
-  flowY: number;
-  rise: boolean;
-} | null>(null);
+const palette = ref<(Point & { rise: boolean }) | null>(null);
 const wrapper = ref<HTMLElement | null>(null);
 const selectedEdges = computed({
   get: () => session.edgeSelection.value,
@@ -516,8 +510,7 @@ function openPalette(event?: MouseEvent) {
   const box = wrapper.value?.getBoundingClientRect();
   const x = event && box ? event.clientX - box.left : (box?.width ?? 600) / 2 - 160,
     y = event && box ? event.clientY - box.top : 80;
-  const p = gridAt({ x: (box?.left ?? 0) + x, y: (box?.top ?? 0) + y });
-  palette.value = { x, y, flowX: p.x, flowY: p.y, rise: !event };
+  palette.value = { x, y, rise: !event };
 }
 /** Add a module (or a use of a part: `part:<id>`) where the view is: in the main patch or inside the part shown; beside any module already on that spot. */
 function addAt(type: string, x: number, y: number) {
@@ -565,8 +558,11 @@ async function addSounds(files: File[], at: Point) {
 }
 function pick(type: string) {
   const at = palette.value;
+  const box = wrapper.value?.getBoundingClientRect();
+  if (!at || !box) return;
+  const p = gridAt({ x: box.left + at.x, y: box.top + at.y });
   palette.value = null;
-  addAt(type, at?.flowX ?? 0, at?.flowY ?? 0);
+  addAt(type, p.x, p.y);
 }
 // ---- fitting the patch in view ------------------------------------------------------
 /** Vue Flow can move the view, and knows the size of every module shown and where its ports are. */
