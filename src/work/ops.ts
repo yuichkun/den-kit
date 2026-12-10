@@ -92,6 +92,7 @@ import {
   checkWidgetStyle,
   isFontAsset,
   stackOrder,
+  placedWidgets,
   tokenVar,
   type AssetMeta,
   type CheckContext,
@@ -1479,14 +1480,8 @@ function checkContext(draft: Draft): CheckContext {
     if (draft.catalog.find(n.type)?.kind === 'widget') widgets[n.id] = true;
   return { assets: assetsOf(draft.doc.files), nodes: widgets };
 }
-/** Widget nodes on the plugin, in patch order. */
-function placedWidgets(draft: Draft): string[] {
-  return Object.values(draft.doc.nodes)
-    .filter(n => n.panel && draft.catalog.find(n.type)?.kind === 'widget')
-    .map(n => n.id);
-}
 function stackIds(draft: Draft): string[] {
-  return stackOrder(draft.doc.ui, placedWidgets(draft));
+  return stackOrder(draft.doc.ui, placedWidgets(draft.doc, draft.catalog));
 }
 /** Record the current stack plus the item about to be placed on top. */
 function enterStack(draft: Draft, id: string) {

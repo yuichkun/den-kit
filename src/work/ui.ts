@@ -8,6 +8,8 @@
 // written out again by css.ts, so a patch file or an AI edit cannot smuggle
 // anything into the page.
 import { cssUrls, scopedCss } from './css.ts';
+import type { Catalog } from './catalog.ts';
+import type { PatchDocument } from './schema.ts';
 import {
   HASH,
   PART_NAME,
@@ -1059,6 +1061,12 @@ export function checkAsset(v: unknown): AssetMeta {
 }
 
 // ---- reading the stack --------------------------------------------------------------------
+/** Widget nodes on the plugin, in patch order. */
+export function placedWidgets(doc: PatchDocument, catalog: Catalog): string[] {
+  return Object.values(doc.nodes)
+    .filter(n => n.panel && catalog.find(n.type)?.kind === 'widget')
+    .map(n => n.id);
+}
 /** Everything on the plugin, back to front. `placed` lists the widget nodes on the plugin (patch order). */
 export function stackOrder(ui: PluginUi, placed: readonly string[]): string[] {
   const present = new Set([...placed, ...Object.keys(ui.elements)]);
