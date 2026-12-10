@@ -762,6 +762,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           spread[port] = checkedSpread(catalog, node, port, raw);
         if (Object.keys(spread).length) node.spread = spread;
       }
+      if (node.panel && def.kind === 'widget') enterStack(draft, id);
       draft.apply({ op: 'addNode', node });
       created.push(id);
       return;
@@ -991,6 +992,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       if (intent.panel !== null && catalog.get(node.type).kind !== 'widget')
         fail('not-widget', `${node.id} is not a UI widget; only widgets appear on the panel.`);
       if (intent.panel === null) leaveStack(draft, [node.id]);
+      else if (!node.panel) enterStack(draft, node.id);
       if (JSON.stringify(node.panel) === JSON.stringify(intent.panel ?? undefined)) return;
       draft.apply({
         op: 'setField',
@@ -1486,6 +1488,15 @@ function placedWidgets(draft: Draft): string[] {
 function stackIds(draft: Draft): string[] {
   return stackOrder(draft.doc.ui, placedWidgets(draft));
 }
+/** Record the current stack plus the item about to be placed on top. */
+function enterStack(draft: Draft, id: string) {
+  draft.apply({
+    op: 'setUi',
+    field: 'order',
+    from: draft.doc.ui.order,
+    to: [...stackIds(draft), id],
+  });
+}
 function requireElement(draft: Draft, id: unknown): UiElement {
   const element = own(draft.doc.ui.elements, id);
   if (!element) {
@@ -1556,9 +1567,8 @@ function addElement(draft: Draft, spec: NewElement, created: string[]) {
   if (draft.doc.nodes[id] || draft.doc.ui.elements[id] || draft.doc.ui.groups[id])
     fail('duplicate-id', `Id "${id}" is already taken.`);
   const element = checkElement({ ...spec, id }, checkContext(draft));
-  const order = [...stackIds(draft), id];
+  enterStack(draft, id);
   draft.apply({ op: 'addElement', element });
-  draft.apply({ op: 'setUi', field: 'order', from: draft.doc.ui.order, to: order });
   created.push(id);
 }
 function updateElement(draft: Draft, id: string, set: Record<string, unknown>) {

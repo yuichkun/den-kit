@@ -853,9 +853,12 @@ describe('what a tool cuts or does not show is not read', () => {
     await call('kit_get_patch');
     const refused = await back();
     expect(refused.success).toBe(false);
-    expect(refused.text).toContain(
-      'Read it again with kit_get_plugin {"element":"meter1"} (module meter1 (panel))',
-    );
+    expect(refused.text).toContain('kit_get_plugin {"element":"meter1"} (module meter1 (panel))');
+    expect(refused.text).toContain("kit_get_plugin (the plugin's order)");
+    await call('kit_get_plugin', { element: 'meter1' });
+    const orderUnread = await back();
+    expect(orderUnread.success).toBe(false);
+    expect(orderUnread.text).toContain("Read it again with kit_get_plugin (the plugin's order)");
     expect(doc().nodes.meter1!.panel).toBeUndefined();
     await call('kit_get_plugin');
     const r = await back();

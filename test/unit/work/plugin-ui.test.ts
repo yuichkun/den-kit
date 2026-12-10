@@ -9,7 +9,7 @@ import {
   replaceOps,
   type Intent,
 } from '../../../src/work/ops.ts';
-import { History } from '../../../src/work/history.ts';
+import { commit, History } from '../../../src/work/history.ts';
 import { documentHash, parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { PATCH_VERSION, emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
@@ -356,6 +356,30 @@ describe('the plugin screen: decorations', () => {
 });
 
 describe('the plugin screen: stacking and groups', () => {
+  it('restores an overlapping scope behind its knob on every undo of deleting the scope', () => {
+    const history = new History();
+    let doc = starter('pad', catalog);
+    doc = undoes(doc, {
+      op: 'addNode',
+      node: { id: 'scope1', type: 'ui.scope', panel: { x: 411, y: 98, w: 62, h: 56 } },
+    }).doc;
+    doc = undoes(doc, {
+      op: 'addNode',
+      node: { id: 'knob1', type: 'ui.knob', panel: { x: 344, y: 126, w: 87, h: 28 } },
+    }).doc;
+    expect(stack(doc)).toEqual(['scope1', 'knob1']);
+    const removed = commit(history, doc, [{ op: 'removeNode', id: 'scope1' }], catalog);
+    if (!removed.ok) throw removed.error;
+    doc = removed.doc;
+    for (let i = 0; i < 2; i++) {
+      expect(stack(doc)).toEqual(['knob1']);
+      const restored = history.undo(doc);
+      if (!restored || 'error' in restored) throw new Error('Expected to undo the deletion');
+      expect(stack(restored.doc)).toEqual(['scope1', 'knob1']);
+      doc = history.redo(restored.doc)!.doc;
+    }
+  });
+
   const four = () =>
     apply(
       base(),
@@ -398,9 +422,13 @@ describe('the plugin screen: stacking and groups', () => {
   });
   it('a widget placed later is drawn on top; an element added after that is above it', () => {
     let doc = four();
-    doc = apply(doc, { op: 'setPanel', node: 'sw1', panel: { x: 0, y: 0, w: 40, h: 40 } }).doc;
+    const panel = { x: 0, y: 0, w: 40, h: 40 };
+    doc = undoes(doc, { op: 'setPanel', node: 'sw1', panel }).doc;
     expect(stack(doc)).toEqual(['k1', 'k2', 'a', 'b', 'sw1']);
-    doc = apply(doc, {
+    expect(doc.ui.order).toEqual(stack(doc));
+    const moved = undoes(doc, { op: 'setPanel', node: 'k1', panel });
+    expect(moved.ops.map(op => op.op)).toEqual(['setField']);
+    doc = undoes(moved.doc, {
       op: 'addElement',
       element: { kind: 'shape', id: 'c', rect: { x: 0, y: 0, w: 10, h: 10 } },
     }).doc;
