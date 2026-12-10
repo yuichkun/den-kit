@@ -5,7 +5,7 @@
 //                   log, picture (a PNG of the part), asset? (a file by path), key
 //                   (keys the part does not use), missing (no such part), hmr (the
 //                   dev server's connection; den-kit ignores it)
-//   den-kit → page: init, props, controls, frame (sound + values), look, size,
+//   den-kit → page: init, props, controls, frame (sound + values), look, size, pixelRatio,
 //                   mode, picture? (asks for one), asset (a URL on the page's own origin, or bytes)
 import type { Audio, ControlValue, Kit, Part, PropSpecs, PropValues } from './index';
 import { CONTROLS, type ControlId } from './controls';
@@ -219,6 +219,7 @@ export function boot(modules: Modules) {
   let def: Part | null = null;
   let props: Record<string, unknown> = {};
   let look: Record<string, string> = {};
+  let pixelRatio = window.devicePixelRatio;
   let size = { width: 100, height: 100 };
   let mode: 'play' | 'edit' = 'play';
   const audio: Audio = {
@@ -230,6 +231,7 @@ export function boot(modules: Modules) {
   const listeners = {
     props: new Set<(p: never) => void>(),
     look: new Set<(l: Record<string, string>) => void>(),
+    pixelRatio: new Set<(ratio: number) => void>(),
     size: new Set<(s: { width: number; height: number }) => void>(),
     mode: new Set<(m: 'play' | 'edit') => void>(),
     frame: new Set<(dt: number, t: number) => void>(),
@@ -405,6 +407,13 @@ export function boot(modules: Modules) {
       listeners.size.add(l);
       return () => listeners.size.delete(l);
     },
+    get pixelRatio() {
+      return pixelRatio;
+    },
+    onPixelRatio: l => {
+      listeners.pixelRatio.add(l);
+      return () => listeners.pixelRatio.delete(l);
+    },
     get mode() {
       return mode;
     },
@@ -449,6 +458,7 @@ export function boot(modules: Modules) {
       case 'init': {
         props = withDefaults(def?.props, (m.props ?? {}) as Record<string, unknown>);
         size = (m.size ?? size) as typeof size;
+        if (typeof m.pixelRatio === 'number') pixelRatio = m.pixelRatio;
         mode = m.mode === 'edit' ? 'edit' : 'play';
         Object.assign(ranges, (m.ranges ?? {}) as Record<string, Range>);
         Object.assign(values, (m.values ?? {}) as Record<string, ControlValue>);
@@ -462,6 +472,12 @@ export function boot(modules: Modules) {
         return;
       case 'look':
         void applyLook(m);
+        return;
+      case 'pixelRatio':
+        if (typeof m.pixelRatio === 'number' && pixelRatio !== m.pixelRatio) {
+          pixelRatio = m.pixelRatio;
+          for (const l of listeners.pixelRatio) l(pixelRatio);
+        }
         return;
       case 'size':
         size = m.size as typeof size;

@@ -94,6 +94,9 @@ export interface Kit<P extends PropSpecs = PropSpecs> {
   /** The part's box in the plugin's design pixels. */
   readonly size: { readonly width: number; readonly height: number };
   onResize(listener: (size: { width: number; height: number }) => void): () => void;
+  /** Screen pixels per design pixel, including the plugin's scale and the display's pixel density. */
+  readonly pixelRatio: number;
+  onPixelRatio(listener: (ratio: number) => void): () => void;
   /** 'play': the musician plays it. 'edit': it is being laid out (it gets no mouse then). */
   readonly mode: 'play' | 'edit';
   onMode(listener: (mode: 'play' | 'edit') => void): () => void;
