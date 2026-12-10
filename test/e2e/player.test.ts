@@ -32,6 +32,11 @@ import { PLAYER_FOLDER } from '../../src/work/playable.ts';
 import { assetFontFamilies } from '../../src/work/ui.ts';
 import { readZip } from '../../src/work/zip.ts';
 
+const ISOLATED = {
+  'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-embedder-policy': 'require-corp',
+};
+
 const TYPES: Record<string, string> = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -438,6 +443,107 @@ describe('the playable build', () => {
     },
   );
 
+  it('keeps the CSS font in the exported player and the reopened work when its asset is renamed', async () => {
+    const { page } = await openKit(h, { startScreen: true, start: false });
+    await page.getByTestId('start-screen').locator('[data-card=bass]').click();
+    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('plugin-edit').click();
+    await page.getByTestId('asset-input').setInputFiles({
+      name: 'caveat.woff2',
+      mimeType: 'font/woff2',
+      buffer: readFileSync(
+        join(kitRoot, 'node_modules/@fontsource/caveat/files/caveat-latin-400-normal.woff2'),
+      ),
+    });
+    const name = page.locator('[data-testid=asset-detail] [data-field=name]');
+    await name.waitFor();
+    assert.ok(
+      await page.evaluate(
+        () =>
+          (window as any).__kit.commit([
+            { op: 'setPanelSize', width: 420, height: 120 },
+            {
+              op: 'addElement',
+              element: {
+                id: 'title',
+                kind: 'text',
+                text: 'Evening Session',
+                rect: { x: 24, y: 20, w: 380, h: 80 },
+                textStyle: { size: 40 },
+              },
+            },
+          ]).ok,
+      ),
+    );
+    const css = page.getByTestId('look-css');
+    const rule =
+      '[data-element=title] .text { font-family: "dk-asset-assets_caveat_woff2", monospace !important; }';
+    await css.fill(rule);
+    await name.fill('hand');
+    await name.press('Enter');
+    await page.locator('[data-asset="assets/hand.woff2"]').waitFor();
+    await name.blur();
+    await page.keyboard.press('Control+z');
+    await page.locator('[data-asset="assets/caveat.woff2"]').waitFor();
+    assert.equal(await css.inputValue(), rule);
+    await page.keyboard.press('Control+Shift+z');
+    await page.locator('[data-asset="assets/hand.woff2"]').waitFor();
+
+    await page.getByTestId('patch-menu').click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
+    ]);
+    const file = readFileSync((await download.path())!);
+    const build = new Map(
+      [...entriesOf(Array.from(file))]
+        .filter(([p]) => p.startsWith('build/'))
+        .map(([p, d]) => [p.slice('build/'.length), d] as const),
+    );
+    const player = await h.browser.newPage();
+    await player.goto(await serve(build, ISOLATED));
+    await player.getByTestId('player-start').click();
+    const widths = (p: Page) =>
+      p.locator('[data-element=title] .text').evaluate(async el => {
+        await document.fonts.load('40px Caveat', el.textContent!);
+        await document.fonts.ready;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const width = () => range.getBoundingClientRect().width;
+        const shown = width();
+        const style = (el as HTMLElement).style;
+        const original = style.cssText;
+        style.setProperty('font-family', 'Caveat', 'important');
+        const caveat = width();
+        style.setProperty('font-family', 'monospace', 'important');
+        const fallback = width();
+        style.cssText = original;
+        return { shown, caveat, fallback };
+      });
+    const inPlayer = await widths(player);
+    assert.notEqual(inPlayer.caveat, inPlayer.fallback);
+    assert.equal(inPlayer.shown, inPlayer.caveat);
+    await player.close();
+
+    const { page: reopened } = await openKit(h);
+    await reopened.getByTestId('patch-menu').click();
+    const [chooser] = await Promise.all([
+      reopened.waitForEvent('filechooser'),
+      reopened.getByTestId('menu-import').click(),
+    ]);
+    await chooser.setFiles({
+      name: download.suggestedFilename(),
+      mimeType: 'application/zip',
+      buffer: file,
+    });
+    await reopened.getByTestId('view-plugin').click();
+    const inEditor = await widths(reopened);
+    assert.notEqual(inEditor.caveat, inEditor.fallback);
+    assert.equal(inEditor.shown, inEditor.caveat);
+    await reopened.close();
+    await page.close();
+  });
+
   it(
     "keeps the player's own files: a work's assets named like them stay the work's, and the build plays",
     { timeout: 300000 },
@@ -762,10 +868,6 @@ describe('the playable build', () => {
 });
 
 describe('the player page', () => {
-  const ISOLATED = {
-    'cross-origin-opener-policy': 'same-origin',
-    'cross-origin-embedder-policy': 'require-corp',
-  };
   /** The starter's playable build (it has no code parts). */
   let build: Map<string, Uint8Array>;
   before(async () => {

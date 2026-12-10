@@ -15,6 +15,7 @@ import {
 import { createsCycle } from './scope.ts';
 import { OpError, fail } from './op-error.ts';
 import { CODEBOX_TEMPLATE } from './codebox-template.ts';
+import { renameFontFamilies } from './css.ts';
 import { moveAssetReads } from './codebox-assets.ts';
 import { usesOfAsset } from './asset-uses.ts';
 import {
@@ -76,17 +77,21 @@ import {
 import { CONTROL_OF, type ControlKind } from './skins.ts';
 import {
   ELEMENT_FIELDS,
+  FONT_TOKENS,
   LIMITS,
   networkOrigin,
   UiCheckError,
   assetFile,
+  assetFontFamilies,
   assetsOf,
   checkAsset,
   checkElement,
   checkLook,
   checkRect,
   checkWidgetStyle,
+  isFontAsset,
   stackOrder,
+  tokenVar,
   type AssetMeta,
   type CheckContext,
   type ElementKind,
@@ -1204,7 +1209,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           to: undefined,
         });
         draft.apply({ op: 'setFile', path: asset.id, from: undefined, to: file });
-        moveAssetRefs(draft, old!.id, asset.id);
+        moveAssetRefs(draft, old!, asset.id);
       } else
         draft.apply({ op: 'setFile', path: asset.id, from: draft.doc.files[asset.id], to: file });
       return;
@@ -1896,8 +1901,9 @@ function defaultStem(type: string): string {
 const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
 /** Point every reference to an asset at its new path: the look, decorations, widget styles, the underlay, part faces, node settings and what codeboxes read. */
-function moveAssetRefs(draft: Draft, from: string, to: string) {
-  const move = (value: unknown): unknown => {
+function moveAssetRefs(draft: Draft, asset: AssetMeta, to: string) {
+  const from = asset.id;
+  const move = <T>(value: T): T => {
     const text = JSON.stringify(value ?? null);
     const next = text
       .split(JSON.stringify(from))
@@ -1906,11 +1912,38 @@ function moveAssetRefs(draft: Draft, from: string, to: string) {
       .join(`asset:${to}`);
     return next === text ? value : JSON.parse(next);
   };
-  for (const field of ['look', 'underlay'] as const) {
-    const before = draft.doc.ui[field];
-    const after = move(before);
-    if (after !== before) draft.apply({ op: 'setUi', field, from: before, to: after });
+  const before = draft.doc.ui.look;
+  let look = move(before);
+  if (look.css && isFontAsset(asset)) {
+    const nextNames = assetFontFamilies(to);
+    // A shared old alias still names the other font. If the new alias would be shared,
+    // use the renamed font's unique family for references we move.
+    const keptNames = new Set(
+      Object.values(assetsOf(draft.doc.files))
+        .filter(a => a.id !== to && isFontAsset(a))
+        .flatMap(a => assetFontFamilies(a.id).map(name => name.toLowerCase())),
+    );
+    const families = new Map<string, string>();
+    assetFontFamilies(from).forEach((name, i) => {
+      if (name !== nextNames[i] && !keptNames.has(name.toLowerCase()))
+        families.set(
+          name.toLowerCase(),
+          keptNames.has(nextNames[i]!.toLowerCase()) ? nextNames[0]! : nextNames[i]!,
+        );
+    });
+    const css = renameFontFamilies(look.css, families, FONT_TOKENS.map(tokenVar));
+    if (css.length > LIMITS.css)
+      fail(
+        'too-large',
+        `Renaming the font would take the look's CSS over ${LIMITS.css} characters.`,
+      );
+    if (css !== look.css) look = { ...look, css };
   }
+  if (look !== before) draft.apply({ op: 'setUi', field: 'look', from: before, to: look });
+  const underlay = draft.doc.ui.underlay;
+  const moved = move(underlay);
+  if (moved !== underlay)
+    draft.apply({ op: 'setUi', field: 'underlay', from: underlay, to: moved });
   for (const el of Object.values(draft.doc.ui.elements))
     for (const [field, before] of Object.entries(el)) {
       const after = move(before);
