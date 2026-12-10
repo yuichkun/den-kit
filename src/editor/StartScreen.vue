@@ -17,7 +17,11 @@ import { MAX_REQUEST, NO_LLM_REASON } from '../ai/requests.ts';
 import { cutText } from '../work/text.ts';
 
 defineProps<{ replaces?: boolean }>();
-const emit = defineEmits<{ (e: 'close', asked: boolean): void; (e: 'settings'): void }>();
+const emit = defineEmits<{
+  (e: 'close', asked: boolean): void;
+  (e: 'dismiss'): void;
+  (e: 'settings'): void;
+}>();
 const session = useSession();
 provide(SHOW_CANVAS_ERRORS, false);
 // Settings open from here when the host lets the person manage the AI account in den-kit.
@@ -129,7 +133,7 @@ function key(e: KeyboardEvent) {
   };
   if (e.key === 'Escape') {
     e.preventDefault();
-    emit('close', false);
+    emit('dismiss');
   } else if (e.key === 'Enter') {
     e.preventDefault();
     if (e.target === input.value && text.value.trim()) void start('describe');
