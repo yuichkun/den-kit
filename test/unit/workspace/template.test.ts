@@ -2,14 +2,22 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
-import { checkPath as checkProjectPath } from '../../../src/work/files.ts';
+import { checkPath as checkProjectPath, partNames } from '../../../src/work/files.ts';
 import { parameters } from '../../../src/work/parameters.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { controlsSource, starterPart, templateFiles } from '../../../src/workspace/template.ts';
 import { kitFiles } from '../../../src/screen/kit-files.ts';
 import { createKnob } from '../../../src/behaviors/index.ts';
 import { checkPath } from '../../../src/work/files.ts';
-import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  mkdirSync,
+  mkdtempDisposableSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 
 const syntaxErrors = (text: string) =>
   ts.transpileModule(text, {
@@ -75,6 +83,36 @@ describe('pod template', () => {
   });
   it('the starter part is valid TypeScript', () => {
     expect(syntaxErrors(starterPart('meter'))).toEqual([]);
+  });
+  it('accepts a .tsx code part name and reports TS17004 for JSX, as the guide says', () => {
+    const files = templateFiles();
+    const path = 'src/parts/meter.tsx';
+    const part = starterPart('meter');
+    expect(partNames({ [path]: { text: part } })).toEqual(['meter']);
+    expect(files['AGENTS.md'].replace(/\s+/g, ' ')).toContain(
+      'Both `.ts` and `.tsx` file extensions are accepted. The project is not configured for JSX.',
+    );
+
+    using project = mkdtempDisposableSync('node_modules/.den-kit-screen-');
+    for (const [name, text] of Object.entries({
+      ...files,
+      ...kitFiles(),
+      'src/kit/controls.ts': controlsSource({}),
+      [path]: part,
+    })) {
+      const file = join(project.path, name);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    }
+    const check = () =>
+      spawnSync('npm run check', { cwd: project.path, shell: true, encoding: 'utf8' });
+    const plain = check();
+    expect(plain.status, plain.stdout + plain.stderr).toBe(0);
+
+    writeFileSync(join(project.path, path), `${part}\nexport const label = <b>Level</b>;\n`);
+    const jsx = check();
+    expect(jsx.status).not.toBe(0);
+    expect(jsx.stdout).toMatch(/meter\.tsx\(\d+,\d+\): error TS17004\b/);
   });
   it("controls.ts lists the patch's controls with their ranges, as valid TypeScript", () => {
     const doc = applyIntents(
