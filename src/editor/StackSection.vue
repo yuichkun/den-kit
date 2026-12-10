@@ -115,10 +115,16 @@ function reroll(p: PortDef) {
   const old = spreadOf(p);
   if (old) setSpread(p, { ...old, seed: ((old.seed ?? 1) * 7919 + 13) % 2147483647 });
 }
+/** Preview the first copy of each enclosing stacked use, as the patch view does. */
+const outerCopies = computed(() =>
+  session.partPath.value.flatMap(id =>
+    copiesOf(session.catalog, session.doc.value.nodes[id]) > 1 ? [0] : [],
+  ),
+);
 /** The value each copy takes. */
 function values(p: PortDef, spread: Spread | undefined = spreadOf(p)): number[] {
   return Array.from({ length: count.value }, (_, k) =>
-    spread ? spreadValue(base(p), spread, k, count.value, p) : base(p),
+    spread ? spreadValue(base(p), spread, k, count.value, p, [...outerCopies.value, k]) : base(p),
   );
 }
 const lo = (p: PortDef) => p.uiMin ?? p.min ?? 0,

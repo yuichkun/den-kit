@@ -379,7 +379,7 @@ export function flatten(
         const def = catalog.input(n, port),
           base = v[port] ?? def?.default;
         if (def && spreadable(def) && typeof base === 'number')
-          v[port] = spreadValue(base, s, k, count, def);
+          v[port] = spreadValue(base, s, k, count, def, [...ctx.copies, k]);
       }
     return v;
   };
@@ -612,7 +612,7 @@ export function flatten(
     const def = s ? catalog.input(target, port) : undefined;
     if (!s || !def || !spreadable(def)) return from;
     const base = Number(ownValues(ctx, target)[port] ?? def.default ?? 0);
-    const { scale, offset } = spreadShape(s, k, m, def, base);
+    const { scale, offset } = spreadShape(s, k, m, def, base, [...ctx.copies, k]);
     out[id] = { id, type: 'kit.scale', pos: { x: 0, y: 0 }, config: {}, values: { scale, offset } };
     origin[id] = [...ctx.path, target.id];
     count++;

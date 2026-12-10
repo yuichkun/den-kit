@@ -63,6 +63,7 @@ import {
   type XY,
 } from './schema.ts';
 import { checkSpread, spreadable, stackable } from './stacks.ts';
+import { hashString } from './hash.ts';
 import {
   FILE_NAME_RULE,
   WORK_LIMITS,
@@ -1459,7 +1460,8 @@ function checkedSpread(catalog: Catalog, node: PatchNode, portId: PortId, raw: u
           .join(', ') || 'this node has none'
       }.`,
     );
-  const checked = checkSpread(raw, port!);
+  const seed = parseInt(hashString(`${node.id}.${portId}`).slice(0, 8), 16) & 0x7fffffff;
+  const checked = checkSpread(raw, port!, seed);
   if (typeof checked === 'string')
     fail(
       'bad-spread',
