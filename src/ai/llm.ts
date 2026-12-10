@@ -1012,7 +1012,7 @@ export class LlmController {
     args: unknown,
   ): Promise<ToolOutput> {
     agent.tools++;
-    this.activity(turn, agent, TOOL_ACTIVITY[tool] ?? `${tool}…`);
+    this.activity(turn, agent, TOOL_ACTIVITY[tool] ?? 'working…');
     const before = agent.ws.steps.length;
     const output = await agent.ws.call(tool, args);
     if (this.turn !== turn) return output;
@@ -1020,7 +1020,12 @@ export class LlmController {
     if (agent.ws.screenTouched && !turn.line.screen) this.update(turn, { screen: true });
     const step = added.length
       ? added.join(' · ')
-      : (TOOL_DONE[tool] ?? (output.success ? '' : `${tool} failed`));
+      : (TOOL_DONE[tool] ??
+        (output.success
+          ? ''
+          : tool === 'kit_apply_ops'
+            ? 'an edit was refused'
+            : 'a step did not work'));
     if (tool === 'kit_finish' && agent === turn.lead && agent.ws.summary)
       this.update(turn, { label: agent.ws.summary });
     if (step) this.step(turn, agent, step);
