@@ -90,7 +90,12 @@ const keyOf = (e: KeyboardEvent): KeyInput => ({
 export function localPoint(target: HTMLElement, clientX: number, clientY: number) {
   // offsetX/Y are relative to the event target. Ask the browser to measure against this
   // element when the press hit a child, or pointer capture belongs to another element.
-  const probe = new PointerEvent('den-kit-measure-point', { clientX, clientY });
+  // The target's window supplies the page zoom for converting CSS pixels to local offsets.
+  const probe = new PointerEvent('den-kit-measure-point', {
+    view: target.ownerDocument.defaultView,
+    clientX,
+    clientY,
+  });
   let x = 0,
     y = 0;
   target.addEventListener(

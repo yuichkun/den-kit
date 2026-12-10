@@ -84,6 +84,38 @@ it('a turned slider moves along its track and ignores a drag across it', async (
   await page.close();
 });
 
+it('the first pixel of a fader drag stays relative at page zoom, upright and turned', async () => {
+  const page = await h.browser.newPage();
+  // A zoomed iframe gives its document a real page zoom without changing the browser profile.
+  const zoom = 2;
+  await page.goto(h.url);
+  await page.setContent(`<body style="margin:0"><iframe style="border:0;width:400px;height:300px;zoom:${zoom}"
+    srcdoc="<script type=module>import {defineWidgets} from '/src/screen/widgets/widgets.ts'; defineWidgets()</script>
+    <dk-slider skin=fader label=Gain unit=gain value=0.25 style='position:absolute;left:150px;top:50px;width:100px;height:200px'></dk-slider>"></iframe>`);
+  const slider = page.frameLocator('iframe').locator('dk-slider');
+  const value = async () => Number(await slider.getAttribute('aria-valuenow'));
+  for (const angle of [0, 90]) {
+    await slider.evaluate((el, angle) => (el.style.rotate = `${angle}deg`), angle);
+    const cap = await slider.locator('.cap').evaluate(el => el.getBoundingClientRect().toJSON());
+    const track = await slider
+      .locator('.track')
+      .evaluate(el => el.getBoundingClientRect().toJSON());
+    const x = Math.round((cap.x + cap.width / 2) * zoom);
+    const y = Math.round((cap.y + cap.height / 2) * zoom);
+    const travel = zoom * (angle ? track.width - cap.width : track.height - cap.height);
+    const start = await value();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    assert.equal(await value(), start);
+    await page.mouse.move(x + (angle ? 1 : 0), y - (angle ? 0 : 1));
+    assert.ok(Math.abs((await value()) - start - 1 / travel) < 0.0001, `first pixel at ${angle}°`);
+    await page.mouse.move(x, y);
+    await page.mouse.up();
+    assert.ok(Math.abs((await value()) - start) < 0.0001);
+  }
+  await page.close();
+});
+
 it('the dot on a turned XY pad lands under the click', async () => {
   const { page } = await openKit(h);
   const pad = (await control(page, 'xy', 160, 120, 'pad')).locator('.pad');
