@@ -1,5 +1,4 @@
-// Choosing an inspector value hands the keys back to the view; typing in text
-// and number fields keeps them in the field.
+// Keyboard focus and editing shortcuts in the patch and plugin inspectors.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -213,6 +212,116 @@ describe('keys after choosing an inspector value', () => {
     assert.ok(await focused(page, '[data-testid=plugin-theme]'));
     assert.equal(await kit(page, k => k.doc.value.panel.theme), 'paper');
     assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
+describe('navigation from inspector controls', () => {
+  async function bass() {
+    const { page } = await openKit(h, { startScreen: true, start: false });
+    await page.locator('[data-card=bass]').click();
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    return page;
+  }
+
+  const filterEnv = '.vue-flow__node[data-id=fenv1] header';
+  const position = (page: Page) => kit(page, k => k.doc.value.nodes.fenv1.pos);
+  const glide = '[data-testid=inspector] [data-glide=attack]';
+  const expose = '[data-testid=inspector] [data-expose=attack]';
+
+  async function editAttack(page: Page) {
+    await page.locator(filterEnv).click();
+    const inspector = page.getByTestId('inspector');
+    await inspector.locator('.value-field[title^="attack:"]').dblclick();
+    await inspector.locator('.value-input').fill('0.01');
+    await page.keyboard.press('Tab');
+    assert.equal(await kit(page, k => k.doc.value.nodes.fenv1.values.attack), 0.01);
+    assert.ok(await focused(page, glide));
+  }
+
+  it('keeps the filter envelope in place on an arrow after editing attack', async () => {
+    const page = await bass();
+    await editAttack(page);
+    const before = await position(page);
+    await page.keyboard.press('ArrowRight');
+    assert.deepEqual(await position(page), before);
+    assert.ok(await focused(page, glide));
+    await page.close();
+  });
+
+  it('tabs through the patch inspector in both directions', async () => {
+    const page = await bass();
+    await editAttack(page);
+    await page.keyboard.press('Tab');
+    assert.equal(await page.getByTestId('palette-search').count(), 0);
+    assert.ok(await focused(page, expose));
+    const before = await position(page);
+    await page.keyboard.press('Shift+ArrowDown');
+    assert.deepEqual(await position(page), before);
+    await page.keyboard.press('Tab');
+    assert.ok(await focused(page, '[data-testid=inspector] [data-glide=decay]'));
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focused(page, expose));
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focused(page, glide));
+    assert.equal(await page.getByTestId('palette-search').count(), 0);
+    await page.close();
+  });
+
+  it('tabs between inspector buttons with the sketch pen selected', async () => {
+    const page = await bass();
+    await editAttack(page);
+    await page.keyboard.press('p');
+    await page.getByTestId('ink-bar').waitFor();
+    await page.keyboard.press('Tab');
+    assert.ok(await focused(page, expose));
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focused(page, glide));
+    await page.close();
+  });
+
+  it('moves and searches on the patch, and deletes from an inspector button', async () => {
+    const page = await bass();
+    await page.locator(filterEnv).click();
+    await page.getByTestId('inspector').getByLabel('Label', { exact: true }).click();
+    await page.keyboard.press('Escape');
+    assert.ok(await focused(page, '[data-testid=patch-view]'));
+    const before = await position(page);
+    await page.keyboard.press('ArrowRight');
+    assert.ok((await position(page)).x > before.x);
+    await page.keyboard.press('Tab');
+    await page.getByTestId('palette-search').waitFor();
+    await page.keyboard.press('Escape');
+    await editAttack(page);
+    await page.keyboard.press('Delete');
+    assert.equal(await kit(page, k => 'fenv1' in k.doc.value.nodes), false);
+    await page.close();
+  });
+
+  it('keeps tab and arrow keys in the plugin inspector while editing a canvas', async () => {
+    const page = await bass();
+    await page.keyboard.press('ControlOrMeta+KeyE');
+    await page.waitForSelector('[data-testid=plugin-edit].active');
+    await page.keyboard.press('Shift+Space');
+    await page.getByTestId('insert-search').fill('canvas');
+    await page.locator('[data-insert=canvas]').click();
+    const inspector = page.getByTestId('plugin-inspector');
+    await inspector.getByLabel('Height', { exact: true }).click();
+    await page.keyboard.press('Tab');
+    assert.ok(await focused(page, '[data-testid=edit-canvas]'));
+    const rect = () => kit(page, k => k.doc.value.ui.elements.canvas1.rect);
+    const before = await rect();
+    await page.keyboard.press('ArrowRight');
+    assert.deepEqual(await rect(), before);
+    await page.keyboard.press('Alt+ArrowDown');
+    assert.deepEqual(await rect(), before);
+    await page.keyboard.press('Tab');
+    assert.ok(await inspector.getByLabel('Settings').evaluate(el => el === document.activeElement));
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focused(page, '[data-testid=edit-canvas]'));
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focused(page, '[data-testid=plugin-inspector] [aria-label=Height]'));
+    assert.deepEqual(await kit(page, k => k.selection.value), ['canvas1']);
     await page.close();
   });
 });

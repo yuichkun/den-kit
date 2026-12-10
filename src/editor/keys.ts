@@ -11,6 +11,14 @@ type Claim = (e: KeyboardEvent) => boolean;
 /** An input method is composing: Esc cancels the conversion and Enter confirms it, so the key is not den-kit's. */
 export const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
 
+const ARROWS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+
+/** Tab and the arrows belong to the focused inspector control. */
+export const inspectorNavigation = (e: KeyboardEvent) =>
+  (e.key === 'Tab' || ARROWS.includes(e.key)) &&
+  e.target instanceof Element &&
+  !!e.target.closest('[data-testid=inspector], [data-testid=plugin-inspector]');
+
 const claims = new Set<Claim>();
 
 /** Take Enter when `claim` says so (it acts and returns true); returns the release. */
@@ -66,7 +74,6 @@ export const codeEditorOpen = () =>
 // keypad's Delete and arrows with Num Lock off count too; a bracket either way.
 // A modifier field: undefined means either way.
 type Chord = { code?: string; key?: string; mod?: boolean; shift?: boolean; alt?: boolean };
-const ARROWS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 const PEN_HOLDS: Chord[] = [
   ...['Backspace', 'Delete', 'Tab', ...ARROWS].map(key => ({ key, mod: false })),
   { key: ' ', shift: true }, // add a module / a control

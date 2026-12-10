@@ -59,9 +59,10 @@ back to the earlier one.
 
 ## Common shortcuts
 
-These shortcuts apply outside text inputs. den-kit's docs use macOS key names; on Windows
-and Linux, press `Ctrl` for `⌘`, `Alt` for `⌥` and `Shift` for `⇧`, as den-kit's screens
-show there.
+These shortcuts apply outside text inputs. In either inspector, `Tab` and `Shift+Tab`
+move between controls, and arrow keys stay with the focused control. The shortcuts below use
+macOS key names. On Windows and Linux, press `Ctrl` for `⌘`, `Alt` for `⌥` and `Shift`
+for `⇧`, as den-kit's screens show there.
 
 | Shortcut                          | Action                                        |
 | --------------------------------- | --------------------------------------------- |
