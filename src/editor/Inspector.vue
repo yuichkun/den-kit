@@ -657,7 +657,7 @@ function updateMine() {
             <ValueField v-else :node="node.id" :port="p" :value="node.values[p.id]" />
             <button
               v-if="session.catalog.canGlide(node, p)"
-              class="small ptoggle"
+              class="small glide"
               :class="{ on: !node.stepped?.includes(p.id) }"
               :aria-pressed="!node.stepped?.includes(p.id)"
               :data-glide="p.id"
@@ -791,7 +791,8 @@ function updateMine() {
   gap: 6px;
   margin-top: 4px;
 }
-.buttons button.on {
+.buttons button.on,
+.glide.on {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--text-on-accent);
