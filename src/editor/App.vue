@@ -662,6 +662,12 @@ async function importPatch(e: Event) {
       </div>
     </div>
     <StartOverlay v-if="!starting" />
-    <StartScreen v-if="starting" :replaces="newAsked" @close="started" @settings="openSettings" />
+    <StartScreen
+      v-if="starting"
+      :replaces="newAsked"
+      @close="started"
+      @dismiss="starting = false"
+      @settings="openSettings"
+    />
   </div>
 </template>
