@@ -708,7 +708,8 @@ export const denBlocks: NodeDef[] = [
     keywords: ['pingpong', 'delay', 'echo', 'stereo'],
     config: [num('maxDelaySeconds', 2, 0.01, 8)],
     inputs: [
-      ...stereoIn,
+      audio('left', 'L'),
+      audio('right', 'R', { doc: 'Unconnected: silence, so a mono source bounces.' }),
       sec('timeSeconds', 0.3, 8, { uiMax: 2, roles: ['time'] }),
       ctl('feedback', 0.4, -0.95, 0.95, { unit: 'ratio', roles: ['feedback'] }),
       unit('mix', 0.35, { roles: ['mix'] }),
