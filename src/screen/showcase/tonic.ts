@@ -43,12 +43,12 @@ export const TONIC_CIRCLE = `// The tanpura, lying on its side. The gourd, on th
 // as the hall holds and spread as far out as it reaches. In the corner is the
 // tonic as a singer asks for it: its note and octave, and its pitch, in the
 // same type as the names on the ring.
-// Press a note to make it Sa; drag the thread along the strings for Jawari, the
-// staff across for the pace (the plucks waiting spread out or close up with the
-// hand), the room in or out for the hall, and the tonic up or down a semitone at
-// a time (it reaches the ends of its range, which the ring does not). The
-// setting under the hand is written by it (the hall on the bare ground just
-// outside the room, out from its middle through the hand).
+// Press a note to tune Sa to its nearest octave in range. Drag the thread along
+// the strings for Jawari, the staff across for the pace (the plucks waiting
+// spread out or close up with the hand), the room in or out for the hall, and
+// the tonic up or down a semitone at a time. The setting under the hand is
+// written by it (the hall on the bare ground just outside the room, out from
+// its middle through the hand).
 const CX = 262, CY = 260, DISC = 148, R = 130, SW = R - 26;
 const BX = CX - 72, NUT = 628, END = 720; // the bridge, the nut, the end of the neck
 const YS = [-15, -5, 5, 15], YN = [-8, -2.7, 2.7, 8]; // the strings at the bridge and at the nut, in the order they are plucked
@@ -347,7 +347,12 @@ export default {
     }
     if ((e.type === 'down' || e.type === 'move') && s.drag) {
       if (s.drag === 'ring') {
-        f.set('ksa', 48 + noteAt(e.x, e.y));
+        let note = 48 + noteAt(e.x, e.y);
+        const distance = note - Math.round(f.value('ksa'));
+        // Choose the lower octave when both are six semitones away.
+        if (distance >= 6 && note - 12 >= 45) note -= 12;
+        else if (distance < -6 && note + 12 <= 60) note += 12;
+        f.set('ksa', note);
       } else if (s.drag === 'jaw') {
         f.set('kjaw', Math.max(0, Math.min(6, ((e.x - BX - 10) / THREAD) * 6)));
       } else if (s.drag === 'pace' && e.type === 'move') {
