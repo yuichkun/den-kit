@@ -181,12 +181,12 @@ describe('screen parts', () => {
     expect(session.makeScreenPart(['nope'])).toMatchObject({ ok: false });
     expect(session.doc.value).toBe(before);
   });
-  it('kept in My parts with its pictures; placed on another plugin its face goes there at once (one undo), but not inside a part', () => {
+  it('kept in My parts with its pictures; placed on another plugin its face goes there at once (one undo), but not inside a part', async () => {
     const storage = memoryStorage();
     const session = makeSession(storage);
     decorate(session);
     expect(session.makeScreenPart(ALL, 'Rain Logo').ok).toBe(true);
-    expect(session.saveToMyParts('rainLogo')).toMatchObject({ ok: true });
+    expect(await session.saveToMyParts('rainLogo')).toMatchObject({ ok: true });
     const saved = Object.values(session.myParts.value.parts)[0]!;
     expect(saved.name).toBe('Rain Logo');
     expect(Object.keys(saved.versions[0]!.bundle.assets ?? {}).sort()).toEqual(
@@ -234,7 +234,7 @@ describe('screen parts', () => {
     session.undo();
     session.undo();
     expect(session.makeScreenPart(ALL, 'Rain Logo').ok).toBe(true);
-    session.saveToMyParts('rainLogo');
+    await session.saveToMyParts('rainLogo');
     // In a browser the bytes come from the store; here the file is made with them directly.
     expect(
       libraryAssets(session.myParts.value)
@@ -254,7 +254,7 @@ describe('screen parts', () => {
     // Another machine: imported, the bytes land in its store and the picture shows.
     const store = new AssetStore(null);
     const elsewhere = makeSession(memoryStorage(), store);
-    expect(elsewhere.importMyParts(text)).toMatchObject({
+    expect(await elsewhere.importMyParts(text)).toMatchObject({
       ok: true,
       message: 'My parts: added 1.',
     });

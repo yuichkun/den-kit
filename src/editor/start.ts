@@ -37,8 +37,7 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
     compileTimeoutMs: options.compileTimeoutMs,
     rotateAfter: options.rotateAfter,
   });
-  unsaved = () =>
-    session.toast('warn', 'den-kit could not save your changes; export the work to keep it.');
+  unsaved = key => session.recordNotSaved(key);
   // Nothing saved yet (the very first launch): open on the start screen.
   const firstRun = !session.restore('bass') && !options.noStart;
   if (records.unread())
@@ -61,6 +60,7 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   session.pod = new PodSession(session, host.workspace, kitFiles());
   session.codeParts = new CodeParts(session, session.pod, host);
   host.lifecycle?.beforeQuit(async () => {
+    await session.finishMyParts();
     session.saveNow();
     try {
       await records.flush();

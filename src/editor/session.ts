@@ -27,7 +27,13 @@ import {
   type Intent,
   type ResolvedOp,
 } from '../work/ops.ts';
-import { emptyDocument, randomId, type PatchDocument, type XY } from '../work/schema.ts';
+import {
+  emptyDocument,
+  randomId,
+  type PartDef,
+  type PatchDocument,
+  type XY,
+} from '../work/schema.ts';
 import { faceGroup } from '../work/face.ts';
 import { usesOf } from '../work/parts.ts';
 import {
@@ -112,6 +118,7 @@ export interface Toast {
   id: number;
   kind: 'info' | 'warn' | 'error';
   text: string;
+  recordKey?: string;
 }
 export interface TransactionListener {
   (tx: Transaction, doc: PatchDocument): void;
@@ -129,9 +136,8 @@ const CONVERSATION_KEY = 'den-kit:conversation:';
 const SAMPLER_STEP = 144;
 /** My parts: saved parts every patch can place (kept apart from any one patch). */
 export const MY_PARTS_KEY = `${RECORD_PREFIX}my-parts`;
-/** What a save to My parts says when the host's storage has no room, in any host. */
-const MY_PARTS_FULL =
-  'My parts could not be saved: there is no space left to keep them. Remove parts you no longer need from My parts and try again.';
+const MY_PARTS_NOT_SAVED =
+  'My parts could not be saved. Remove parts you no longer need and try again, or export My parts to a file.';
 /** Whether a stylus draws where it touches nothing ("off" when the person turned it off). */
 const STYLUS_KEY = `${RECORD_PREFIX}stylus-draws`;
 type PlacedMarks = Array<{ mark: Mark; at: number }>;
@@ -436,10 +442,25 @@ export class KitSession {
   }
 
   // ---- My parts: saved parts every patch can place -----------------------------------------
+  // Each change starts from the library the host kept after the preceding change.
+  private myPartsQueue: Promise<unknown> = Promise.resolve();
+  // A confirmed save changes only the definition's source. Queued saves of the same part
+  // keep their click-time contents while following that source to the next version.
+  private savedPartOrigins = new WeakMap<PartDef, PartDef>();
+  async finishMyParts() {
+    await this.myPartsQueue;
+  }
+  private withMyParts<T>(action: () => Promise<T>): Promise<T> {
+    const result = this.myPartsQueue.then(action);
+    this.myPartsQueue = result.catch(() => undefined);
+    return result;
+  }
   /** Read My parts from storage again (another window may have saved one). */
-  async reloadMyParts() {
-    await this.storage?.refresh?.(MY_PARTS_KEY);
-    this.readMyParts();
+  reloadMyParts() {
+    return this.withMyParts(async () => {
+      await this.storage?.refresh?.(MY_PARTS_KEY);
+      this.readMyParts();
+    });
   }
   private readMyParts() {
     const raw = this.storage?.getItem(MY_PARTS_KEY);
@@ -450,11 +471,20 @@ export class KitSession {
     const read = parseLibrary(raw, catalog);
     this.myParts.value = read.ok ? read.library : emptyLibrary();
   }
-  private storeMyParts(library: Library): boolean {
+  private async storeMyParts(library: Library): Promise<boolean> {
     try {
-      this.storage?.setItem(MY_PARTS_KEY, serializeLibrary(library));
+      if (!this.storage) {
+        this.recordNotSaved(MY_PARTS_KEY);
+        return false;
+      }
+      this.storage.setItem(MY_PARTS_KEY, serializeLibrary(library));
+      if (this.storage.kept && !(await this.storage.kept(MY_PARTS_KEY))) {
+        this.readMyParts();
+        this.recordNotSaved(MY_PARTS_KEY);
+        return false;
+      }
     } catch {
-      this.toast('warn', MY_PARTS_FULL);
+      this.recordNotSaved(MY_PARTS_KEY);
       return false;
     }
     this.myParts.value = library;
@@ -494,33 +524,58 @@ export class KitSession {
       diff: newer ? diffBundles(now, newer.bundle) : null,
     };
   }
+  private myPartsResult(ok: boolean, message: string) {
+    this.toast(ok ? 'info' : 'warn', message);
+    return { ok, message };
+  }
   /** Save a part of this patch to My parts (a new version when it came from there). */
-  saveToMyParts(defId: string): { ok: boolean; message: string } {
-    let saved;
-    try {
-      saved = saveToLibrary(this.myParts.value, this.doc.value, defId);
-    } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : String(error) };
-    }
-    const already = `“${saved.entry.name}” is already in My parts (v${saved.version}).`;
-    // Already there: the part records where it is, when it does not yet (an undo can take that away).
-    const from = this.doc.value.parts[defId]?.from;
-    if (saved.unchanged && from?.id === saved.from.id && from.version === saved.from.version)
-      return { ok: true, message: already };
-    if (!saved.unchanged && !this.storeMyParts(saved.library))
-      return { ok: false, message: MY_PARTS_FULL };
-    const r = this.commit([{ op: 'updatePart', part: defId, from: saved.from }], {
-      label: `Save ${saved.entry.name} to My parts`,
+  saveToMyParts(defId: string) {
+    const doc = this.doc.value;
+    const epoch = this.loadEpoch.value;
+    const clicked = doc.parts[defId];
+    const origin = clicked && (this.savedPartOrigins.get(clicked) ?? clicked);
+    return this.withMyParts(async () => {
+      const current = this.doc.value.parts[defId];
+      const samePart =
+        current &&
+        this.loadEpoch.value === epoch &&
+        (this.savedPartOrigins.get(current) ?? current) === origin;
+      const snapshot =
+        samePart && current !== clicked
+          ? { ...doc, parts: { ...doc.parts, [defId]: current } }
+          : doc;
+      let saved;
+      try {
+        saved = saveToLibrary(this.myParts.value, snapshot, defId);
+      } catch (error) {
+        return this.myPartsResult(false, error instanceof Error ? error.message : String(error));
+      }
+      if (!saved.unchanged && !(await this.storeMyParts(saved.library)))
+        return { ok: false, message: MY_PARTS_NOT_SAVED };
+
+      // Only mark the part we saved. It may have been replaced while the host wrote it.
+      const part = this.doc.value.parts[defId];
+      if (
+        this.loadEpoch.value === epoch &&
+        samePart &&
+        part === current &&
+        (part.from?.id !== saved.from.id || part.from.version !== saved.version)
+      ) {
+        const r = this.commit([{ op: 'updatePart', part: defId, from: saved.from }], {
+          label: `Save ${saved.entry.name} to My parts`,
+        });
+        if (!r.ok) return this.myPartsResult(false, r.error.message);
+        this.savedPartOrigins.set(this.doc.value.parts[defId]!, origin!);
+      }
+      return this.myPartsResult(
+        true,
+        saved.unchanged
+          ? `“${saved.entry.name}” is already in My parts (v${saved.version}).`
+          : saved.version > 1
+            ? `Saved “${saved.entry.name}” to My parts as v${saved.version}.`
+            : `Saved “${saved.entry.name}” to My parts.`,
+      );
     });
-    if (!r.ok) return { ok: false, message: r.error.message };
-    return {
-      ok: true,
-      message: saved.unchanged
-        ? already
-        : saved.version > 1
-          ? `Saved “${saved.entry.name}” to My parts as v${saved.version}.`
-          : `Saved “${saved.entry.name}” to My parts.`,
-    };
   }
   /** Place a My part: another use when this patch already has that version unchanged, else its definition comes in with one use. */
   placeMyPart(
@@ -583,9 +638,11 @@ export class KitSession {
       ? { ok: true, message: `Updated to v${status.newer.version}.` }
       : { ok: false, message: r.error.message };
   }
-  removeFromMyParts(id: string): boolean {
-    if (!this.myParts.value.parts[id]) return false;
-    return this.storeMyParts(removeFromLibrary(this.myParts.value, id));
+  removeFromMyParts(id: string) {
+    return this.withMyParts(async () => {
+      if (!this.myParts.value.parts[id]) return false;
+      return this.storeMyParts(removeFromLibrary(this.myParts.value, id));
+    });
   }
   /** My parts as a file, with the assets they use inside (so it opens on another machine). */
   async exportMyParts(ids?: readonly string[]): Promise<string> {
@@ -602,31 +659,32 @@ export class KitSession {
     }
     return serializeLibrary(this.myParts.value, ids, { assetData });
   }
-  importMyParts(text: string): { ok: boolean; message: string; report: Issue[] } {
-    const read = parseLibrary(text, catalog);
-    if (!read.ok) return { ok: false, message: read.error, report: [] };
-    const merged = mergeLibrary(this.myParts.value, read.library);
-    if (!this.storeMyParts(merged.library))
+  importMyParts(text: string) {
+    return this.withMyParts(async () => {
+      const read = parseLibrary(text, catalog);
+      if (!read.ok) return { ...this.myPartsResult(false, read.error), report: [] };
+      const merged = mergeLibrary(this.myParts.value, read.library);
+      if (!(await this.storeMyParts(merged.library)))
+        return { ok: false, message: MY_PARTS_NOT_SAVED, report: [] };
+
+      const carried = Object.values(read.assetData);
+      if (carried.length)
+        void Promise.all(carried.map(data => this.assets.putDataUrl(data))).then(
+          () => this.syncAssets(),
+          () => this.toast('warn', 'Some assets in that file could not be kept.'),
+        );
+      const bits = [
+        merged.added.length ? `added ${merged.added.length}` : '',
+        merged.updated.length ? `new versions of ${merged.updated.length}` : '',
+      ].filter(Boolean);
       return {
-        ok: false,
-        message: MY_PARTS_FULL,
+        ...this.myPartsResult(
+          true,
+          bits.length ? `My parts: ${bits.join(', ')}.` : 'Nothing new in that file.',
+        ),
         report: read.report,
       };
-    const carried = Object.values(read.assetData);
-    if (carried.length)
-      void Promise.all(carried.map(data => this.assets.putDataUrl(data))).then(
-        () => this.syncAssets(),
-        () => this.toast('warn', 'Some assets in that file could not be kept.'),
-      );
-    const bits = [
-      merged.added.length ? `added ${merged.added.length}` : '',
-      merged.updated.length ? `new versions of ${merged.updated.length}` : '',
-    ].filter(Boolean);
-    return {
-      ok: true,
-      message: bits.length ? `My parts: ${bits.join(', ')}.` : 'Nothing new in that file.',
-      report: read.report,
-    };
+    });
   }
 
   // ---- Faces: a part's own screen on the plugin -------------------------------------------
@@ -1810,6 +1868,13 @@ export class KitSession {
   // ---- Persistence --------------------------------------------------------------
   /** The saved record could not be read when the work opened: it is not saved over while its copy is not kept. */
   private unreadHeld = false;
+  recordNotSaved(key: string) {
+    const message =
+      key === MY_PARTS_KEY
+        ? MY_PARTS_NOT_SAVED
+        : 'den-kit could not save your changes; export the work to keep it.';
+    this.toast('warn', message, key);
+  }
   private scheduleSave() {
     if (!this.storage || this.refused.value) return;
     if (this.saveTimer) clearTimeout(this.saveTimer);
@@ -1830,11 +1895,8 @@ export class KitSession {
     if (this.unreadHeld) return;
     try {
       this.storage.setItem(AUTOSAVE_KEY, JSON.stringify(makeSaveRecord(this.doc.value)));
-    } catch (error) {
-      this.toast(
-        'warn',
-        `Autosave failed (${error instanceof Error ? error.message : String(error)}); export the patch to keep it.`,
-      );
+    } catch {
+      this.recordNotSaved(AUTOSAVE_KEY);
     }
   }
   /** Read which conversation is a work's, from the host's storage. */
@@ -1977,9 +2039,10 @@ export class KitSession {
   }
 
   // ---- Misc ------------------------------------------------------------------------
-  toast(kind: Toast['kind'], text: string) {
+  toast(kind: Toast['kind'], text: string, recordKey?: string) {
+    if (recordKey && this.toasts.value.some(t => t.recordKey === recordKey)) return;
     const id = ++this.toastSerial;
-    this.toasts.value = [...this.toasts.value.slice(-4), { id, kind, text }];
+    this.toasts.value = [...this.toasts.value.slice(-4), { id, kind, text, recordKey }];
     setTimeout(
       () => {
         this.toasts.value = this.toasts.value.filter(t => t.id !== id);

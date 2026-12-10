@@ -129,8 +129,7 @@ async function importMine(e: Event) {
   const f = input.files?.[0];
   input.value = '';
   if (!f) return;
-  const r = session.importMyParts(await f.text());
-  session.toast(r.ok ? 'info' : 'warn', r.message);
+  const r = await session.importMyParts(await f.text());
   for (const i of r.report.slice(0, 3)) session.toast('warn', i.message);
 }
 function removeMine(id: string) {
