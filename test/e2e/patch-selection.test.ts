@@ -1,4 +1,4 @@
-// The modules and cables selected on the patch after a box selection or a module is added.
+// The patch selection after a box selection, adding modules, or undoing an edit.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -113,6 +113,43 @@ describe('the patch selection after an add', () => {
     await page.keyboard.press('Delete');
     assert.deepEqual(await edgeIds(page), before);
     assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
+describe('undo on the patch', () => {
+  it('clears the canvas and inspector selection when the selected copies disappear', async () => {
+    const { page } = await openKit(h, { startScreen: true, start: false });
+    await page.getByTestId('start-screen').locator('[data-card=bass]').click();
+    await page.getByTestId('view-patch').click();
+    await waitCompiled(page);
+    await node(page, 'osc1').locator('header').click();
+    await node(page, 'filter1')
+      .locator('header')
+      .click({ modifiers: ['Shift'] });
+    await page.keyboard.press('ControlOrMeta+KeyD');
+    assert.deepEqual(await selected(page, 'node'), ['filter2', 'osc2']);
+    const inspector = page.getByTestId('inspector');
+    await inspector.getByText('2 modules selected').waitFor();
+    await page.keyboard.press('ControlOrMeta+KeyZ');
+    assert.equal(await node(page, 'filter2').count(), 0);
+    assert.equal(await node(page, 'osc2').count(), 0);
+    assert.deepEqual(await selected(page, 'node'), []);
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    await inspector.getByText('Select a module to see all of its settings.').waitFor();
+    await page.close();
+  });
+
+  it('clears the selection when undo removes a module added from the palette', async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    await page.click('.grid-palette .catgrid button:has-text("FX")');
+    await page.click('.grid-palette .tile[data-type="den.algorithmicReverb"]');
+    const added = await selected(page, 'node');
+    assert.equal(added.length, 1);
+    await page.keyboard.press('ControlOrMeta+KeyZ');
+    assert.equal(await node(page, added[0]!).count(), 0);
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
     await page.close();
   });
 });
