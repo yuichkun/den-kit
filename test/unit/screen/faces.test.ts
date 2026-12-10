@@ -89,6 +89,30 @@ describe('putting a face on the plugin', () => {
     expect(validate(after, catalog).issues.filter(i => i.severity === 'error')).toEqual([]);
     expect(generate(after, catalog).source).not.toBe('');
   });
+  it('leaves a modulation cable in place, names the skipped control, and makes the other knob', () => {
+    const doc = apply(
+      toned(),
+      { op: 'addNode', node: { id: 'lfo1', type: 'den.lfo' } },
+      {
+        op: 'connect',
+        from: { node: 'lfo1', port: 'out' },
+        to: { node: 'tone1', port: 'resonance' },
+      },
+    ).doc;
+    const cable = Object.values(doc.edges).find(e => e.from.node === 'lfo1')!;
+    const made = faceIntents(doc, catalog, 'tone1');
+    const after = apply(doc, ...made.intents).doc;
+    expect(after.edges[cable.id]).toEqual(cable);
+    expect(made.notes.join(' ')).toContain('resonance');
+    const knobs = faceOnPlugin(after, 'tone1').filter(id => after.nodes[id]);
+    expect(knobs).toHaveLength(1);
+    expect(Object.values(after.edges)).toContainEqual(
+      expect.objectContaining({
+        from: { node: knobs[0], port: 'out' },
+        to: { node: 'tone1', port: 'hz' },
+      }),
+    );
+  });
   it('stacks as a plugin is drawn: its frame under its controls, its words and lamps over them; a seconds knob turns from 1 ms', () => {
     const doc = apply(toned(), {
       op: 'updatePart',
@@ -149,9 +173,21 @@ describe('putting a face on the plugin', () => {
     const doc = toned();
     const once = put(doc, 'tone1', { x: 200, y: 40 });
     const first = faceOnPlugin(once.doc, 'tone1');
-    const again = put(once.doc);
+    const reso = Object.values(once.doc.edges).find(
+      e => e.to.node === 'tone1' && e.to.port === 'resonance',
+    )!;
+    const turned = apply(once.doc, {
+      op: 'setValue',
+      node: reso.from.node,
+      port: 'value',
+      value: 4,
+    }).doc;
+    const again = put(turned);
     const second = faceOnPlugin(again.doc, 'tone1');
     expect(second).toHaveLength(first.length);
+    expect(second).toContain(reso.from.node);
+    expect(again.doc.nodes[reso.from.node]).toEqual(turned.nodes[reso.from.node]);
+    expect(again.doc.edges[reso.id]).toEqual(reso);
     const rect = (d: PatchDocument, ids: string[]) =>
       ids
         .map(id => d.ui.elements[id]?.rect ?? d.nodes[id]!.panel!)
@@ -172,6 +208,25 @@ describe('putting a face on the plugin', () => {
     const doc = apply(toned(), { op: 'makePart', ids: ['tone1'], name: 'Outer' }).doc;
     expect(failure(() => faceIntents(doc, catalog, 'osc1'))).toBeInstanceOf(FaceError);
     expect(failure(() => faceIntents(doc, catalog, 'tone1')).message).toMatch(/inside a part/);
+  });
+  it('refreshes a face knob as a slider with the same id, value and cables', () => {
+    const doc = put(toned()).doc;
+    const cable = Object.values(doc.edges).find(
+      e => e.to.node === 'tone1' && e.to.port === 'resonance',
+    )!;
+    const id = cable.from.node;
+    const face = defaultFace(doc.parts.tone!, catalog.inputs(doc.nodes.tone1!));
+    face.controls.find(c => c.param === 'resonance')!.type = 'ui.slider';
+    const edited = apply(
+      doc,
+      { op: 'setValue', node: id, port: 'value', value: 6 },
+      { op: 'connect', from: cable.from, to: { node: 'gain1', port: 'gain' } },
+      { op: 'updatePart', part: 'tone', face },
+    ).doc;
+    const after = put(edited).doc;
+    expect(faceOnPlugin(after, 'tone1')).toContain(id);
+    expect(after.nodes[id]).toMatchObject({ type: 'ui.slider', values: { value: 6 } });
+    expect(after.edges).toEqual(edited.edges);
   });
 });
 
@@ -356,6 +411,18 @@ describe('faces in the session', () => {
       Object.values(doc.edges).some(e => e.from.node === id && e.to.port === 'resonance'),
     )!;
     const frame = members.find(id => doc.ui.elements[id]?.kind === 'shape')!;
+    const otherCable = Object.values(doc.edges).find(
+      e => e.to.node === 'tone2' && e.to.port === 'resonance',
+    )!;
+    const otherKnob = otherCable.from.node;
+    const style = { skin: { name: 'ring' } };
+    expect(
+      session.commit([
+        { op: 'setLabel', node: reso, label: 'Bite' },
+        { op: 'setStyle', node: reso, style },
+        { op: 'setValue', node: otherKnob, port: 'value', value: 6 },
+      ]).ok,
+    ).toBe(true);
     const before = session.doc.value;
     const r = session.saveFace('tone1', [reso, frame]);
     expect(r).toMatchObject({
@@ -364,7 +431,9 @@ describe('faces in the session', () => {
     });
     const after = session.doc.value;
     expect(after.parts.tone!.face!.controls.map(c => c.param)).toEqual(['resonance']);
-    expect(faceOnPlugin(after, 'tone2').filter(id => after.nodes[id]).length).toBe(1);
+    expect(faceOnPlugin(after, 'tone2').filter(id => after.nodes[id])).toEqual([otherKnob]);
+    expect(after.nodes[otherKnob]).toMatchObject({ label: 'Bite', style, values: { value: 6 } });
+    expect(after.edges[otherCable.id]).toEqual(otherCable);
     expect(faceOnPlugin(after, 'tone1').sort()).toEqual([reso, frame].sort());
     session.undo();
     expect({ ...session.doc.value, revision: 0 }).toEqual({ ...before, revision: 0 });

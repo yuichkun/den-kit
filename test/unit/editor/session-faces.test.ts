@@ -3,17 +3,18 @@
 // pictures and put on another plugin at once when placed there (not when placed
 // inside a part); My parts files carry the pictures' bytes; a face of one
 // control stays a face.
-import { assetsOf } from '../../../src/work/ui.ts';
+import { assetsOf, stackOrder } from '../../../src/work/ui.ts';
 import { describe, expect, it } from 'vite-plus/test';
 import { KitSession, MY_PARTS_KEY, type StorageLike } from '../../../src/editor/session.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { generate } from '../../../src/sound/codegen.ts';
-import { faceGroup } from '../../../src/work/face.ts';
+import { faceGroup, faceOf } from '../../../src/work/face.ts';
 import { libraryAssets, parseLibrary, serializeLibrary } from '../../../src/work/library.ts';
 import { parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { validate } from '../../../src/work/validate.ts';
 import { faceOnPlugin } from '../../../src/screen/faces.ts';
+import { controlFor } from '../../../src/screen/controls.ts';
 import { AssetStore } from '../../../src/work/asset-store.ts';
 import { SHOWCASE_ASSETS } from '../../../src/screen/showcase/assets.ts';
 
@@ -273,6 +274,48 @@ describe('screen parts', () => {
 });
 
 describe('a face of one control in the session', () => {
+  it('puts the wired resonance knob on the face at its playing value, and one undo puts it back', () => {
+    const session = makeSession(memoryStorage());
+    expect(
+      session.commit([{ op: 'makePart', ids: ['osc1', 'filter1', 'vca1'], name: 'Tone' }]).ok,
+    ).toBe(true);
+    const knob = controlFor(session.doc.value, session.catalog, {
+      node: 'tone1',
+      port: 'resonance',
+    });
+    expect(session.commit(knob.intents).ok).toBe(true);
+    expect(
+      session.commit([
+        { op: 'setValue', node: knob.id, port: 'value', value: 6 },
+        { op: 'setLabel', node: knob.id, label: 'Bite' },
+        { op: 'setConfig', node: knob.id, key: 'max', value: 8 },
+      ]).ok,
+    ).toBe(true);
+    const before = session.doc.value;
+    const sound = session.generated.value;
+    expect(before.nodes.tone1!.values.resonance).toBe(0.707);
+    expect(sound.values[`${knob.id}_value`]).toBe(6);
+    const face = faceOf(before.parts.tone!, session.catalog.inputs(before.nodes.tone1!));
+    const slot = face.controls.find(c => c.param === 'resonance')!.rect;
+
+    expect(session.putFace('tone1').ok).toBe(true);
+    const after = session.doc.value;
+    expect(after.edges).toEqual(before.edges);
+    expect(Object.keys(after.nodes).sort()).toEqual(Object.keys(before.nodes).sort());
+    expect(session.generated.value.hash).toBe(sound.hash);
+    expect(session.generated.value.values).toEqual(sound.values);
+    const members = faceOnPlugin(after, 'tone1');
+    expect(members).toContain(knob.id);
+    const frame = members.map(id => after.ui.elements[id]).find(e => e?.kind === 'shape')!;
+    const panel = { ...slot, x: frame.rect.x + slot.x, y: frame.rect.y + slot.y };
+    expect(panel).not.toEqual(before.nodes[knob.id]!.panel);
+    expect(after.nodes[knob.id]).toEqual({ ...before.nodes[knob.id], panel });
+    const order = stackOrder(after.ui, [knob.id]);
+    expect(order.indexOf(knob.id)).toBeGreaterThan(order.indexOf(frame.id));
+    session.undo();
+    expect({ ...session.doc.value, revision: 0 }).toEqual({ ...before, revision: 0 });
+  });
+
   it('saved from one knob, the face is that knob: kept through other edits and the autosave', () => {
     const storage = memoryStorage();
     const session = makeSession(storage);
