@@ -8,6 +8,7 @@ import { starter } from '../../../src/work/starters.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import { clone, emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { ASSET_CHUNKS_IN_FLIGHT } from '../../../src/sound/assets.ts';
+import { PHRASES, phraseEvents } from '../../../src/sound/phrases.ts';
 import { LlmWorkspace, type WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import {
   CLAIM_TOOL,
@@ -361,6 +362,40 @@ describe('LlmWorkspace', () => {
     await fx.ws.call('kit_listen', { phrase: 'drums' });
     expect(fx.renders[0]!.input).toBe('drums');
     expect(fx.renders[0]!.events).toEqual([]);
+  });
+
+  it.each([
+    [{}, 8, 6],
+    [{ phrase: 'chord', seconds: 3 }, 3, 1.5],
+  ] as const)('kit_listen releases all four chord notes for %j', async (args, seconds, release) => {
+    const { ws, renders } = workspace({}, starter('pad', catalog));
+    expect((await ws.call('kit_listen', args)).success).toBe(true);
+    const render = renders[0]!;
+    const offs = [48, 55, 60, 64].map(note => ({
+      name: 'midi',
+      atSample: release * 48000,
+      payload: { type: 'noteOff', note, velocity: 0, channel: 0 },
+    }));
+    expect(render.seconds).toBe(seconds);
+    expect(render.events).toEqual([...phraseEvents(PHRASES.pad, 1), ...offs]);
+    expect(render.notes.offSamples).toEqual(offs.map(e => e.atSample));
+  });
+
+  it('kit_listen preserves the full bass phrase and releases a late note after its attack', async () => {
+    const { ws, renders } = workspace();
+    const bass = PHRASES.bass;
+    await ws.call('kit_listen', { phrase: 'bass', seconds: (bass.quanta * 128) / 48000 });
+    expect(renders[0]!.events).toEqual(phraseEvents(bass));
+
+    await ws.call('kit_listen', { phrase: 'bass', seconds: 1.5 });
+    expect(renders[1]!.events).toEqual([
+      ...phraseEvents(bass, 513),
+      {
+        name: 'midi',
+        atSample: 512 * 128,
+        payload: { type: 'noteOff', note: 36, velocity: 0, channel: 0 },
+      },
+    ]);
   });
 
   it('kit_listen loads a long sound as the editor does: its channels chunk for chunk, each pair in one quantum', async () => {

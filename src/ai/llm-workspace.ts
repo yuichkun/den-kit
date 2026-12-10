@@ -21,7 +21,7 @@ import {
 import { describePatch } from './describe.ts';
 import { formatIssue, type Issue } from '../work/issues.ts';
 import { applyIntents, droppedCables, OpError, type Intent } from '../work/ops.ts';
-import { PHRASES, phraseEvents, type Phrase } from '../sound/phrases.ts';
+import { PHRASES, listenPhraseEvents, type Phrase } from '../sound/phrases.ts';
 import type { PatchDocument, PortSpec } from '../work/schema.ts';
 import { validate } from '../work/validate.ts';
 import { KIT_TOOL_NAMES } from './llm-spec.ts';
@@ -1360,7 +1360,7 @@ export class LlmWorkspace {
                 : PHRASES.bass;
       const length = (chosen.quanta * 128) / 48000 + 1;
       const s = Math.min(8, seconds ?? length);
-      const events = phraseEvents(chosen, Math.floor((s * 48000) / 128));
+      const events = listenPhraseEvents(chosen, s);
       request = {
         ...base,
         seconds: s,
