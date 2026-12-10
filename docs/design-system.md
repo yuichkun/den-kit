@@ -34,7 +34,7 @@ tokens by name:
 | `app-*`, `line-*`, `text-*`, `ink`, `accent`, `accent-text`, `focus`, `selection*`                                                       | Surfaces, lines and text of the shell, panels, menus and dialogs                     |
 | `module-*`, `port-*`, `cable`, `param-*`, `title-type`, `value-type`                                                                     | Modules and cables on the patch                                                      |
 | `cat-<type>`, `cat-<type>-ink`, `cat-<type>-cable`                                                                                       | A module type's color, the text and lines drawn on it, and its cables                |
-| `key-*`, `note-*`, `state-*`, `code-*`, `lane-*`, `text-on-lane`                                                                         | The keyboard bar, sticky notes, states (ok, warning, danger), code, the AI's helpers |
+| `key-*`, `note-*`, `state-*`, `code-*`, `lane-*`, `text-on-lane`                                                                         | The keyboard bar, sticky notes, sketch text outlines, states, code, the AI's helpers |
 | `font-*`, `case-control`, `tracking-control`, `weight-title`, `heading-prefix`                                                           | Type, and the letter case of den-kit's own words                                     |
 | `radius-*`, `clip-control`, `button-*`, `field-*`, `dock-*`, `shadow-*`, `module-fill-type`, `module-ring`, `module-edge`, `cable-width` | Corners, lines and depth, and whether a module is filled with its type               |
 

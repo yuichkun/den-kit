@@ -35,6 +35,55 @@ const noteTexts = (page: Page): Promise<string[]> =>
   );
 
 describe('typing a sticky note', () => {
+  it('gives sticky notes paper and draws text as outlined letters in the chosen color', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const pane = (await page.locator('.vue-flow__pane').boundingBox())!;
+    await page.keyboard.press('p');
+    await page.getByTitle('yellow', { exact: true }).click();
+    const field = page.getByTestId('ink-note-input');
+    for (const [kind, x] of [
+      ['note', 40],
+      ['text', 260],
+    ] as const) {
+      await page.click(`[data-tool=${kind}]`);
+      await page.mouse.click(pane.x + x, pane.y + pane.height - 160);
+      await field.fill('More resonance');
+      await field.press('Enter');
+    }
+    const box = (kind: string) => page.locator(`[data-ink=patch] [data-kind=${kind}] .note`);
+    const surface = (el: Element) => {
+      const s = getComputedStyle(el);
+      return { paper: s.backgroundColor, border: s.borderWidth, shadow: s.boxShadow };
+    };
+    const note = await box('note').evaluate(surface);
+    assert.notEqual(note.paper, 'rgba(0, 0, 0, 0)');
+    assert.equal(note.border, '2px');
+    assert.notEqual(note.shadow, 'none');
+    assert.deepEqual(await box('text').evaluate(surface), {
+      paper: 'rgba(0, 0, 0, 0)',
+      border: '0px',
+      shadow: 'none',
+    });
+    // Give the theme token a distinct value to check that both renderings follow it.
+    const halo = 'rgb(10, 20, 30)';
+    await box('text').evaluate((el, color) => el.style.setProperty('--note-halo', color), halo);
+    const letters = (el: Element) => {
+      const s = getComputedStyle(el);
+      return {
+        color: s.color,
+        outlined: parseFloat(s.webkitTextStrokeWidth) > 0,
+        stroke: s.webkitTextStrokeColor,
+      };
+    };
+    const saved = await box('text').locator('span').evaluate(letters);
+    assert.deepEqual(saved, { color: 'rgb(255, 209, 102)', outlined: true, stroke: halo });
+    await box('text').click();
+    assert.deepEqual(await field.evaluate(letters), saved);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   for (const kind of ['note', 'text'] as const) {
     it(`reopens the same ${kind}, cancels with Escape and undoes a correction in one step`, async () => {
       const { page, errors } = await openKit(h);

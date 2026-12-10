@@ -344,7 +344,7 @@ defineExpose({ finishText });
           <div
             xmlns="http://www.w3.org/1999/xhtml"
             class="note"
-            :class="[m.kind, { editing: editing?.id === m.id }]"
+            :class="{ editing: editing?.id === m.id }"
             :style="{ fontSize: letters(m.kind, m.rect.w) }"
           >
             <template v-if="editing?.id === m.id && !sent[m.id]">
@@ -427,16 +427,16 @@ defineExpose({ finishText });
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.note.note {
+[data-kind='note'] .note {
   background: color-mix(in srgb, var(--pen) 28%, var(--note-body));
   color: var(--note-text);
   border: 2px solid var(--pen);
   border-radius: var(--radius-control);
   box-shadow: var(--shadow-menu);
 }
-.note.text {
-  color: currentColor;
-  text-shadow: 0 1px 3px color-mix(in srgb, var(--app-canvas) 80%, transparent);
+[data-kind='text'] .note {
+  -webkit-text-stroke: 0.16em var(--note-halo);
+  paint-order: stroke fill;
   font-weight: 700;
 }
 .note textarea {
