@@ -208,6 +208,12 @@ export function randomId(prefix: string): string {
   return `${prefix}-${random}`;
 }
 
+const NODE_STEM_LENGTH = 24;
+
+export function partPortStem(partId: string, direction: 'In' | 'Out'): string {
+  return partId.slice(0, NODE_STEM_LENGTH - direction.length) + direction;
+}
+
 /** Readable node ids (`osc1`, `filter2`) keep generated code and AI context legible. Plugin elements share the namespace. */
 export function nextNodeId(
   doc: Pick<PatchDocument, 'nodes'> & { ui?: Pick<PluginUi, 'elements' | 'groups'> },
@@ -218,7 +224,7 @@ export function nextNodeId(
     stem
       .replace(/[^a-zA-Z0-9]/g, '')
       .replace(/^[^a-z]+/, '')
-      .slice(0, 24) || 'node';
+      .slice(0, NODE_STEM_LENGTH) || 'node';
   for (let n = 1; ; n++) {
     const id = `${base}${n}`;
     if (

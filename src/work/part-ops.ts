@@ -29,6 +29,7 @@ import {
   nextEdgeId,
   nextNodeId,
   own,
+  partPortStem,
   type NodeId,
   type ParamRange,
   type PartDef,
@@ -237,7 +238,7 @@ export function makePart(
       const ys = list.map(e => doc().nodes[e.to.node]!.pos.y);
       return {
         id,
-        node: freshNode(`${partId}In`),
+        node: freshNode(partPortStem(partId, 'In')),
         type: outputType(list[0]!.from),
         edges: list,
         at: {
@@ -255,7 +256,7 @@ export function makePart(
       outIds.add(id);
       return {
         id,
-        node: freshNode(`${partId}Out`),
+        node: freshNode(partPortStem(partId, 'Out')),
         type: outputType(from),
         edges: list,
         at: { x: area.x1 + 252, y: doc().nodes[from.node]!.pos.y },

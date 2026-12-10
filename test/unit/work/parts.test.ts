@@ -57,6 +57,20 @@ const toned = () =>
   apply(bass(), { op: 'makePart', ids: ['osc1', 'filter1', 'vca1'], name: 'Tone' });
 
 describe('making a part from modules', () => {
+  it.each([
+    ['tone', 'toneIn', 'toneOut'],
+    ['resonantOscillatorVoiceX', 'resonantOscillatorVoicIn', 'resonantOscillatorVoiOut'],
+  ])('keeps the direction in port node ids when making and extending %s', (id, input, output) => {
+    const made = apply(bass(), { op: 'makePart', ids: ['osc1'], id }).doc;
+    const added = apply(
+      made,
+      { op: 'addNode', node: { type: 'kit.partIn', inside: id } },
+      { op: 'addNode', node: { type: 'kit.partOut', inside: id } },
+    );
+    const part = added.doc.parts[id]!;
+    expect(part.inputs.map(p => p.node)).toEqual([`${input}1`, `${input}2`]);
+    expect(part.outputs.map(p => p.node)).toEqual([`${output}1`, `${output}2`]);
+  });
   it('moves them inside, turns the cables across the edge into inputs and outputs, their free main knobs into parameters, and sounds the same', () => {
     const before = bass();
     const r = toned();

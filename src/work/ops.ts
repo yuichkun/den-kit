@@ -42,6 +42,7 @@ import {
   nextEdgeId,
   nextNodeId,
   own,
+  partPortStem,
   type ConfigValue,
   type EdgeId,
   type NodeId,
@@ -651,9 +652,9 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         def.kind === 'part'
           ? String(spec.part)
           : def.kind === 'partIn'
-            ? `${spec.inside}In`
+            ? partPortStem(spec.inside!, 'In')
             : def.kind === 'partOut'
-              ? `${spec.inside}Out`
+              ? partPortStem(spec.inside!, 'Out')
               : defaultStem(spec.type);
       const id = spec.id ?? nextNodeId(draft.doc, stem);
       if (!NODE_ID_PATTERN.test(id))
