@@ -134,6 +134,51 @@ describe('every block compiles and renders finite audio', () => {
 });
 
 describe('runtime semantics', () => {
+  it.each([
+    { wiring: 'left only', bothInputs: false },
+    { wiring: 'the same signal on both inputs', bothInputs: true },
+  ])('Ping-Pong Delay echoes with $wiring', async ({ bothInputs }) => {
+    const doc = applyIntents(
+      emptyDocument(),
+      [
+        { op: 'addNode', node: { id: 'in1', type: 'kit.audioIn' } },
+        {
+          op: 'addNode',
+          node: {
+            id: 'delay1',
+            type: 'den.pingPongDelay',
+            values: { timeSeconds: 0.3, feedback: 0.5, mix: 1 },
+          },
+        },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        wire('in1.left', 'delay1.left'),
+        ...(bothInputs ? [wire('in1.left', 'delay1.right')] : []),
+        wire('delay1.left', 'out1.left'),
+        wire('delay1.right', 'out1.right'),
+      ],
+      catalog,
+    ).doc;
+    const g = generate(doc, catalog);
+    const { processor } = evaluate(g.source, registry);
+    const sampleRate = 48000;
+    const impulse = new Float32Array(sampleRate);
+    impulse[0] = 1;
+    const result = await renderOffline(processor, {
+      sampleRate,
+      duration: 1,
+      inputs: { main: [impulse, new Float32Array(sampleRate)] },
+      params: params(g.values),
+    });
+    const [left, right] = result.outputs.main!;
+    const first = 0.3 * sampleRate;
+    const second = first * 2;
+    expect(left!.findIndex(s => Math.abs(s) > 0.001)).toBe(first);
+    expect(right!.findIndex(s => Math.abs(s) > 0.001)).toBe(bothInputs ? first : second);
+    expect(left![first]).toBeCloseTo(1);
+    expect(left![second]).toBeCloseTo(bothInputs ? 0.5 : 0);
+    expect(right![second]).toBeCloseTo(0.5);
+    if (bothInputs) expect(left!.every((s, i) => s === right![i])).toBe(true);
+  });
   it('History is exactly a one-sample delay', async () => {
     const doc = applyIntents(
       emptyDocument(),
