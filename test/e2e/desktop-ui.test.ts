@@ -132,7 +132,10 @@ describe('desktop interface', () => {
         await page.locator('[data-testid=desktop-model] option[value="gpt-6.1-sol"]').textContent(),
         'GPT-6.1-Codex',
       );
-      assert.equal(await dialog.locator('input[type=checkbox]').count(), 0);
+      assert.equal(await dialog.getByRole('checkbox').count(), 2);
+      for (const name of ['Clip output at ±0.98', 'Mute runaway sound']) {
+        assert.equal(await dialog.getByRole('checkbox', { name, exact: true }).isChecked(), true);
+      }
 
       await page.click('[data-testid=desktop-sign-in]');
       await page.getByRole('button', { name: 'Cancel sign-in' }).waitFor();
