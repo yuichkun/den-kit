@@ -407,21 +407,56 @@ describe('host persistence of My parts', () => {
     },
   );
 
-  it('saves an edit made before the first save finishes as the next version of the same part', async () => {
+  it('keeps the name and edits from each save click as versions of the same part', async () => {
     const { session, host } = await hosted();
     const { started, release } = holdMyPartsWrite(host);
     const first = session.saveToMyParts('tone');
     await started;
-    session.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'sine' }]);
+    expect(
+      session.commit([
+        { op: 'setConfig', node: 'osc1', key: 'waveform', value: 'sine' },
+        { op: 'updatePart', part: 'tone', name: 'Warm tone' },
+      ]).ok,
+    ).toBe(true);
     const second = session.saveToMyParts('tone');
+    expect(session.commit([{ op: 'updatePart', part: 'tone', name: 'Live tone' }]).ok).toBe(true);
 
     release();
     expect(await first).toMatchObject({ ok: true, message: 'Saved “Tone” to My parts.' });
-    expect(await second).toMatchObject({ ok: true, message: 'Saved “Tone” to My parts as v2.' });
+    expect(await second).toMatchObject({
+      ok: true,
+      message: 'Saved “Warm tone” to My parts as v2.',
+    });
     const entries = Object.values(session.myParts.value.parts);
     expect(entries).toHaveLength(1);
-    expect(entries[0]!.versions.map(v => v.version)).toEqual([1, 2]);
-    expect(session.doc.value.parts.tone!.from).toMatchObject({ id: entries[0]!.id, version: 2 });
+    const versions = entries[0]!.versions;
+    expect(versions.map(v => [v.version, v.bundle.part.name])).toEqual([
+      [1, 'Tone'],
+      [2, 'Warm tone'],
+    ]);
+    expect(versions[0]!.bundle.nodes.osc1!.config.waveform).not.toBe('sine');
+    expect(versions[1]!.bundle.nodes.osc1!.config.waveform).toBe('sine');
+    expect(session.doc.value.parts.tone).toMatchObject({
+      name: 'Live tone',
+      from: { id: entries[0]!.id, version: 2 },
+    });
+  });
+
+  it('leaves a part recreated with the same id in the same work untagged', async () => {
+    const { session, host } = await hosted();
+    const { started, release } = holdMyPartsWrite(host);
+    const saving = session.saveToMyParts('tone');
+    await started;
+    expect(session.commit([{ op: 'unpackPart', node: 'tone1' }]).ok).toBe(true);
+    expect(session.doc.value.parts.tone).toBeUndefined();
+    expect(
+      session.commit([{ op: 'makePart', id: 'tone', name: 'Replacement', ids: ['osc1'] }]).ok,
+    ).toBe(true);
+    release();
+
+    expect(await saving).toMatchObject({ ok: true, message: 'Saved “Tone” to My parts.' });
+    expect(session.doc.value.parts.tone!.from).toBeUndefined();
+    expect(Object.values(session.myParts.value.parts).map(part => part.name)).toEqual(['Tone']);
   });
 
   it('a save finishing after another work opens leaves its same-named part alone', async () => {

@@ -444,9 +444,8 @@ export class KitSession {
   // ---- My parts: saved parts every patch can place -----------------------------------------
   // Each change starts from the library the host kept after the preceding change.
   private myPartsQueue: Promise<unknown> = Promise.resolve();
-  // A confirmed save changes only the definition's source. Queued saves of the same part
-  // keep their click-time contents while following that source to the next version.
-  private savedPartOrigins = new WeakMap<PartDef, PartDef>();
+  // Removing a part invalidates its outstanding saves, even if another part takes its id.
+  private pendingPartSaves = new Set<{ id: string }>();
   async finishMyParts() {
     await this.myPartsQueue;
   }
@@ -533,16 +532,19 @@ export class KitSession {
     const doc = this.doc.value;
     const epoch = this.loadEpoch.value;
     const clicked = doc.parts[defId];
-    const origin = clicked && (this.savedPartOrigins.get(clicked) ?? clicked);
+    const saving = { id: defId };
+    this.pendingPartSaves.add(saving);
+    const livePart = () =>
+      this.loadEpoch.value === epoch && this.pendingPartSaves.has(saving)
+        ? this.doc.value.parts[defId]
+        : undefined;
     return this.withMyParts(async () => {
-      const current = this.doc.value.parts[defId];
-      const samePart =
-        current &&
-        this.loadEpoch.value === epoch &&
-        (this.savedPartOrigins.get(current) ?? current) === origin;
+      const current = livePart();
+      // An earlier save can confirm a source while this one waits. Keep everything
+      // else as it was when the person clicked, including the part's name and face.
       const snapshot =
-        samePart && current !== clicked
-          ? { ...doc, parts: { ...doc.parts, [defId]: current } }
+        clicked && current && !samePartSource(clicked.from, current.from)
+          ? { ...doc, parts: { ...doc.parts, [defId]: { ...clicked, from: current.from } } }
           : doc;
       let saved;
       try {
@@ -554,18 +556,16 @@ export class KitSession {
         return { ok: false, message: MY_PARTS_NOT_SAVED };
 
       // Only mark the part we saved. It may have been replaced while the host wrote it.
-      const part = this.doc.value.parts[defId];
+      const part = livePart();
       if (
-        this.loadEpoch.value === epoch &&
-        samePart &&
-        part === current &&
+        part &&
+        samePartSource(part.from, current?.from) &&
         (part.from?.id !== saved.from.id || part.from.version !== saved.version)
       ) {
         const r = this.commit([{ op: 'updatePart', part: defId, from: saved.from }], {
           label: `Save ${saved.entry.name} to My parts`,
         });
         if (!r.ok) return this.myPartsResult(false, r.error.message);
-        this.savedPartOrigins.set(this.doc.value.parts[defId]!, origin!);
       }
       return this.myPartsResult(
         true,
@@ -575,7 +575,7 @@ export class KitSession {
             ? `Saved “${saved.entry.name}” to My parts as v${saved.version}.`
             : `Saved “${saved.entry.name}” to My parts.`,
       );
-    });
+    }).finally(() => this.pendingPartSaves.delete(saving));
   }
   /** Place a My part: another use when this patch already has that version unchanged, else its definition comes in with one use. */
   placeMyPart(
@@ -1205,6 +1205,12 @@ export class KitSession {
     this.assetUrls.value = urls;
   }
   private afterChange(structural: boolean, ops: readonly ResolvedOp[] = []) {
+    for (const saving of this.pendingPartSaves) {
+      if (
+        ops.some(op => (op.op === 'addPart' || op.op === 'removePart') && op.part.id === saving.id)
+      )
+        this.pendingPartSaves.delete(saving);
+    }
     this.scheduleSave();
     this.keepPathsValid();
     if (!ops.length || ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/'))) {
@@ -2059,6 +2065,10 @@ export class KitSession {
   touch() {
     triggerRef(this.doc);
   }
+}
+
+function samePartSource(a: PartDef['from'], b: PartDef['from']) {
+  return a?.id === b?.id && a?.version === b?.version && a?.hash === b?.hash;
 }
 
 function safeStorage(): StorageLike | null {
