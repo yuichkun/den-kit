@@ -1436,7 +1436,7 @@ describe('each work does what its controls say', () => {
     };
     drag(h.x, h.y, out.x * 21, out.y * 21);
     expect(values.kspace).toBeCloseTo((was.kspace as number) + 0.5, 6);
-    // The tonic, a semitone for every 12 px up or down, as far as its range goes: C4 and A2, which the ring cannot reach.
+    // The tonic, a semitone for every 12 px up or down, as far as C4 and A2.
     const tx = TONIC.x - 40,
       ty = TONIC.bot - 60;
     drag(tx, ty, 0, -36);
@@ -1445,6 +1445,35 @@ describe('each work does what its controls say', () => {
     expect(values.ksa).toBe(60);
     drag(tx, ty, 0, 400);
     expect(values.ksa).toBe(45);
+  });
+
+  it('Tonic: pressing the ring selects the nearest in-range octave of the note', async () => {
+    const { default: circle } = await import(
+      `data:text/javascript;base64,${Buffer.from(TONIC_CIRCLE).toString('base64')}`
+    );
+    const notes = Array.from({ length: 16 }, (_, i) => 45 + i);
+    for (let pitch = 0; pitch < 12; pitch++) {
+      const angle = ((pitch + 0.5) * Math.PI) / 6 - Math.PI / 2;
+      const x = 262 + 130 * Math.cos(angle);
+      const y = 260 + 130 * Math.sin(angle);
+      const octaves = notes.filter(note => note % 12 === pitch);
+      for (const sa of notes) {
+        const values: Record<string, number> = { ksa: sa, kjaw: 4 };
+        circle.pointer(
+          { type: 'down', x, y },
+          {
+            state: {},
+            value: (id: string) => values[id],
+            set: (id: string, value: number) => {
+              values[id] = value;
+            },
+            cursor: () => {},
+          },
+        );
+        const nearest = octaves.toSorted((a, b) => Math.abs(a - sa) - Math.abs(b - sa))[0];
+        expect(values.ksa, `Sa ${sa}, pitch class ${pitch}`).toBe(nearest);
+      }
+    }
   });
 
   it('Tonic: the hall is written on the bare ground just outside the room, off the neck, the staff and the tonic, wherever the hand is on the room', async () => {
