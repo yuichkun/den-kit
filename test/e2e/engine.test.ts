@@ -228,6 +228,19 @@ describe('audio engine', () => {
       0.3,
     );
     await glides('undo', k => k.undo(), 0.3, 1);
+    await kit(page, k => k.select(['g1']));
+    const glide = page.locator('[data-glide=gain]');
+    assert.equal(await glide.getAttribute('aria-pressed'), 'true');
+    await glide.click();
+    const jump = await across(k =>
+      k.commit([{ op: 'setValue', node: 'g1', port: 'gain', value: 0.2 }]),
+    );
+    assert.ok(Math.abs(jump.step - 0.4) < 1e-5, JSON.stringify(jump));
+    await kit(page, k => {
+      k.undo();
+      k.undo();
+    });
+    assert.equal(await glide.getAttribute('aria-pressed'), 'true');
     // Pitch in steps is not glided: the first new note number the sound takes is 72, not a step on the way there.
     const note = await kit(page, async k => {
       const param = k.engine.current.node.params.note1_note;
@@ -293,19 +306,19 @@ describe('audio engine', () => {
     await page.close();
   });
 
-  it('what the patch puts out reaches the speakers at the output volume, with no delay and nothing else changed', async () => {
+  it('the speakers receive the patch samples at unity gain below the clipping threshold', async () => {
     const { page } = await ready();
     await kit(page, k => k.engine.noteOn(48, 100));
     await page.waitForTimeout(200);
     const { patch, speakers } = await recordOutput(page, 9600);
-    const volume = await kit(page, k => k.engine.volume);
+    assert.equal(await kit(page, k => k.engine.volume), 1);
     const peak = Math.max(...patch.flat().map(Math.abs));
     // Sounding, and under the level where the clipper starts to act.
-    assert.ok(peak > 0.01 && peak * volume < 0.9, `patch peak ${peak}`);
+    assert.ok(peak > 0.01 && peak < 0.98, `patch peak ${peak}`);
     let worst = 0;
     for (const channel of [0, 1])
       for (let i = 0; i < patch[channel]!.length; i++)
-        worst = Math.max(worst, Math.abs(speakers[channel]![i]! - patch[channel]![i]! * volume));
+        worst = Math.max(worst, Math.abs(speakers[channel]![i]! - patch[channel]![i]!));
     assert.ok(worst < 1e-5, `the speakers differ from the patch by up to ${worst}`);
     await page.close();
   });
@@ -515,6 +528,60 @@ describe('audio engine', () => {
     assert.equal(hasNode, false);
     assert.ok((await outputPeak(page)) < 0.002, 'quiet');
     await kit(page, k => k.engine.noteOff(48));
+    await page.close();
+  });
+
+  it('ignores invalid output with mute off and checks the sounding patch when mute is turned on', async () => {
+    const { page } = await ready();
+    await page.click('[data-testid=desktop-settings-open]');
+    const mute = page.getByRole('checkbox', { name: 'Mute runaway sound' });
+    await mute.uncheck();
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'invalid',
+            type: 'kit.codebox',
+            code: `import { defineSubgraph, f32, type Node } from '@unworklet/core';
+export default defineSubgraph(() => ({
+  tick(i: { in: Node<'f32'> }) {
+    return { out: f32(0).div(f32(0)) };
+  },
+}));`,
+          },
+        },
+        {
+          op: 'connect',
+          from: { node: 'invalid', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]),
+    );
+    await settle(page);
+    assert.equal(
+      await kit(page, k => k.compileStatus.value),
+      'ok',
+      await kit(page, k => k.compileMessage.value),
+    );
+    await page.waitForFunction(() => {
+      const k = (window as unknown as K).__kit;
+      return k.engine.currentHash === k.generated.value.hash;
+    });
+    assert.equal(await kit(page, k => k.engine.stats.healthEvents), 0);
+    assert.equal(
+      await kit(page, k =>
+        k.toasts.value.some((t: { text: string }) => /runaway|NaN/.test(t.text)),
+      ),
+      false,
+    );
+    await mute.check();
+    await page.waitForFunction(
+      () => (window as unknown as K).__kit.engine.stats.healthEvents > 0,
+      null,
+      { timeout: 10000 },
+    );
     await page.close();
   });
 

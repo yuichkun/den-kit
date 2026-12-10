@@ -10,6 +10,8 @@ import {
 } from '../../../src/work/ops.ts';
 import { emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
+import { parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
+import { generate } from '../../../src/sound/codegen.ts';
 import { validate } from '../../../src/work/validate.ts';
 
 const apply = (doc: PatchDocument, ...intents: Intent[]) => applyIntents(doc, intents, catalog);
@@ -31,6 +33,64 @@ const base = () =>
   ).doc;
 
 describe('ops: rejection keeps the document untouched', () => {
+  it('keeps glide choices through copying and saving, prunes them when the unit changes, and refuses fixed inputs', () => {
+    const knob = { type: 'ui.knob', id: 'k1', stepped: ['value'] };
+    const doc = apply(base(), { op: 'addNode', node: knob }).doc;
+    const copy = apply(doc, { op: 'addNode', node: { ...doc.nodes.k1!, id: 'k2' } }).doc;
+    const read = parseDocument(serializeDocument(copy), catalog);
+    expect(read.ok && read.doc.nodes.k2?.stepped).toEqual(['value']);
+    for (const unit of ['note', 'st']) {
+      const changed = apply(doc, { op: 'setConfig', node: 'k1', key: 'unit', value: unit });
+      expect(changed.doc.nodes.k1!.stepped).toBeUndefined();
+      expect(
+        failure(() =>
+          apply(changed.doc, { op: 'setGlide', node: 'k1', port: 'value', glide: false }),
+        ).code,
+      ).toBe('bad-glide');
+    }
+    const bad = parseDocument(
+      { ...doc, nodes: { ...doc.nodes, k1: { ...doc.nodes.k1, stepped: ['value', 'missing'] } } },
+      catalog,
+    );
+    expect(bad.ok && bad.report.some(i => i.code === 'dropped-glide')).toBe(true);
+    expect(bad.ok && bad.doc.nodes.k1!.stepped).toEqual(['value']);
+    const gate = apply(doc, {
+      op: 'addNode',
+      node: {
+        id: 'g1',
+        type: 'kit.codebox',
+        ports: { inputs: [{ id: 'hit', type: 'gate' }], outputs: [] },
+      },
+    }).doc;
+    expect(
+      failure(() => apply(gate, { op: 'setGlide', node: 'g1', port: 'hit', glide: false })).code,
+    ).toBe('bad-glide');
+  });
+
+  it('applies an internal glide choice to every use of a part', () => {
+    const doc = apply(
+      base(),
+      { op: 'addNode', node: { type: 'kit.value', id: 'v1', stepped: ['value'] } },
+      { op: 'connect', from: { node: 'v1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+      { op: 'makePart', ids: ['v1'], id: 'level', node: 'l1' },
+      { op: 'addParam', part: 'level', node: 'v1', port: 'value', id: 'amount' },
+      { op: 'addNode', node: { id: 'l2', type: 'kit.part', part: 'level' } },
+    ).doc;
+    const both = apply(doc, {
+      op: 'connect',
+      from: { node: 'l2', port: doc.parts.level!.outputs[0]!.id },
+      to: { node: 'out1', port: 'right' },
+    }).doc;
+    expect(
+      generate(both, catalog)
+        .params.filter(p => p.port === 'value')
+        .map(p => p.stepped),
+    ).toEqual([true, true]);
+    expect(
+      failure(() => apply(both, { op: 'setGlide', node: 'l2', port: 'amount', glide: false })).code,
+    ).toBe('bad-glide');
+  });
+
   it('unknown node type', () => {
     const doc = base();
     const before = JSON.stringify(doc);
@@ -424,6 +484,7 @@ describe('ops: rejection keeps the document untouched', () => {
         },
         { op: 'setValue', node: 'box1', port: 'amt', value: 0.3 },
         { op: 'setCount', node: 'box1', count: 2 },
+        { op: 'setGlide', node: 'box1', port: 'amt', glide: false },
         { op: 'setSpread', node: 'box1', port: 'amt', spread: { kind: 'range', amount: 0.1 } },
       ).doc;
       const r = apply(doc, {
@@ -433,6 +494,7 @@ describe('ops: rejection keeps the document untouched', () => {
         ports: { inputs: sig('in', 'level'), outputs: sig('out') },
         renames: { inputs: { amt: 'level' } },
       });
+      expect(r.doc.nodes.box1!.stepped).toEqual(['level']);
       expect(r.doc.nodes.box1!.spread).toEqual({ level: { kind: 'range', amount: 0.1 } });
       undone(doc, r);
 

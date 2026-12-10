@@ -9,7 +9,7 @@
 //   note that starts on a voice that is still audible (a mono retrigger, a reused or
 //   stolen poly voice) waits while the voice fades out, keeping the old note's gate,
 //   pitch and velocity; then the voice restarts as in den and fades in
-//   (RETRIGGER_FADE). A voice that is silent starts at once, sample for sample as in den.
+//   (RETRIGGER_FADE) when fade is on. With fade off, every voice starts at once as in den.
 // - A block den-kit writes itself (a descriptor's `kit`) is written out once, above
 //   the processor, and ticked like a codebox: an object of inputs in, of outputs out.
 // - unworklet 0.4.1 expands expression DAGs recursively, so any non-trivial signal
@@ -210,6 +210,7 @@ export function generate(
     .filter(id => kind(id) === 'voiceMix' && live(id))
     .sort();
   const mode = voiceInNode?.config.mode === 'mono' ? 'mono' : 'poly';
+  const fade = voiceInNode?.config.fade !== false;
   const capacity = voiceInNode
     ? mode === 'mono'
       ? 1
@@ -228,14 +229,12 @@ export function generate(
     const name = flat.shared[n.id]?.[port.id] ?? `${n.id}_${port.id}`;
     if (!params.some(p => p.name === name)) {
       const gate = port.type === 'gate';
-      // A knob or slider on the panel takes its unit from its config.
-      const unit = port.unit ?? (def(n.id).kind === 'widget' ? n.config.unit : undefined);
       const info: ParamInfo = {
         name,
         node: n.id,
         port: port.id,
         gate,
-        stepped: gate || unit === 'note' || unit === 'st',
+        stepped: catalog.alwaysSteps(n, port) || !!n.stepped?.includes(port.id),
         min: gate ? 0 : (port.min ?? -1e6),
         max: gate ? 1 : (port.max ?? 1e6),
         default: Number(defaultValue(port)),
@@ -780,31 +779,38 @@ export function generate(
             // the fade-out still ends on fadeOut. Both fades follow a smoothstep curve, so
             // they add no corner of their own. voiceTake holds first whether this start takes
             // an audible voice, then whether the voice is fading out.
-            for (const line of [
-              'voiceFade.write(n * 4, select(voiceFade.read(n * 4).gt(0).and(voiceFade.read(n * 4).lt(fadeOut + fadeIn)), voiceFade.read(n * 4).add(1), f32(0)));',
-              'voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).mul(fadeDecay)));',
-              'voiceTake.write(n, voiceControls.read(n * 3 + 2).and(clear.not()).and(voiceFade.read(n * 4).gt(0).or(voiceFade.read(n * 4 + 3).gt(fadeAudible))));',
-              'voiceFade.write(n * 4, select(clear, f32(0), select(voiceTake.read(n), select(voiceFade.read(n * 4).gt(fadeOut), f32(fadeOut + fadeOut * fadeOut / fadeIn).sub(voiceFade.read(n * 4).mul(fadeOut / fadeIn)).floor(), voiceFade.read(n * 4)).max(1), voiceFade.read(n * 4))));',
-              'voiceControls.write(n * 3 + 2, voiceControls.read(n * 3 + 2).and(voiceTake.read(n).not()).or(voiceFade.read(n * 4).eq(fadeOut)));',
-              'voiceFade.write(n * 4 + 1, select(voiceFade.read(n * 4).gt(fadeOut), voiceFade.read(n * 4).sub(fadeOut).div(fadeIn), f32(1).sub(voiceFade.read(n * 4).div(fadeOut))));',
-              'voiceFade.write(n * 4 + 1, voiceFade.read(n * 4 + 1).mul(voiceFade.read(n * 4 + 1)).mul(f32(3).sub(voiceFade.read(n * 4 + 1).mul(2))));',
-              'voiceTake.write(n, voiceFade.read(n * 4).gt(0).and(voiceFade.read(n * 4).lt(fadeOut)));',
-              'voiceControls.write(n * 3 + 1, select(voiceTake.read(n), voiceGate.read(n), voiceControls.read(n * 3 + 1)));',
-              'voiceGate.write(n, voiceControls.read(n * 3 + 1));',
-              'voiceNote.write(n, select(voiceTake.read(n), voiceNote.read(n), v.note));',
-              'voiceFade.write(n * 4 + 2, select(voiceTake.read(n), voiceFade.read(n * 4 + 2), v.velocity));',
-              'const gate = voiceControls.read(n * 3 + 1), trigger = voiceControls.read(n * 3 + 2);',
-            ])
-              mark(vid, w.push(line));
+            if (fade)
+              for (const line of [
+                'voiceFade.write(n * 4, select(voiceFade.read(n * 4).gt(0).and(voiceFade.read(n * 4).lt(fadeOut + fadeIn)), voiceFade.read(n * 4).add(1), f32(0)));',
+                'voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).mul(fadeDecay)));',
+                'voiceTake.write(n, voiceControls.read(n * 3 + 2).and(clear.not()).and(voiceFade.read(n * 4).gt(0).or(voiceFade.read(n * 4 + 3).gt(fadeAudible))));',
+                'voiceFade.write(n * 4, select(clear, f32(0), select(voiceTake.read(n), select(voiceFade.read(n * 4).gt(fadeOut), f32(fadeOut + fadeOut * fadeOut / fadeIn).sub(voiceFade.read(n * 4).mul(fadeOut / fadeIn)).floor(), voiceFade.read(n * 4)).max(1), voiceFade.read(n * 4))));',
+                'voiceControls.write(n * 3 + 2, voiceControls.read(n * 3 + 2).and(voiceTake.read(n).not()).or(voiceFade.read(n * 4).eq(fadeOut)));',
+                'voiceFade.write(n * 4 + 1, select(voiceFade.read(n * 4).gt(fadeOut), voiceFade.read(n * 4).sub(fadeOut).div(fadeIn), f32(1).sub(voiceFade.read(n * 4).div(fadeOut))));',
+                'voiceFade.write(n * 4 + 1, voiceFade.read(n * 4 + 1).mul(voiceFade.read(n * 4 + 1)).mul(f32(3).sub(voiceFade.read(n * 4 + 1).mul(2))));',
+                'voiceTake.write(n, voiceFade.read(n * 4).gt(0).and(voiceFade.read(n * 4).lt(fadeOut)));',
+                'voiceControls.write(n * 3 + 1, select(voiceTake.read(n), voiceGate.read(n), voiceControls.read(n * 3 + 1)));',
+                'voiceGate.write(n, voiceControls.read(n * 3 + 1));',
+                'voiceNote.write(n, select(voiceTake.read(n), voiceNote.read(n), v.note));',
+                'voiceFade.write(n * 4 + 2, select(voiceTake.read(n), voiceFade.read(n * 4 + 2), v.velocity));',
+              ])
+                mark(vid, w.push(line));
+            mark(
+              vid,
+              w.push(
+                'const gate = voiceControls.read(n * 3 + 1), trigger = voiceControls.read(n * 3 + 2);',
+              ),
+            );
             mark(
               vid,
               w.push('deferredRetrigger.write(n, clear.and(trigger).and(v.active).and(v.gate));'),
             );
-            bindOutput(vid, 'pitch', 'tuning.read(voiceNote.read(n).max(0))', 'voice');
-            bindOutput(vid, 'note', 'f32(voiceNote.read(n))', 'voice');
+            const note = fade ? 'voiceNote.read(n)' : 'v.note';
+            bindOutput(vid, 'pitch', `tuning.read(${note}.max(0))`, 'voice');
+            bindOutput(vid, 'note', `f32(${note})`, 'voice');
             outputs.set(`${vid}.gate`, { expr: 'gate' });
             outputs.set(`${vid}.trigger`, { expr: 'trigger' });
-            bindOutput(vid, 'velocity', 'voiceFade.read(n * 4 + 2)', 'voice');
+            bindOutput(vid, 'velocity', fade ? 'voiceFade.read(n * 4 + 2)' : 'v.velocity', 'voice');
             readHistories('voice');
             for (const id of voiceOrder) if (id !== vid) emitNode(id, 'voice', 'p');
             let done: string | null = null;
@@ -823,15 +829,16 @@ export function generate(
                 mark(
                   m,
                   w.push(
-                    `${jsName(m)} = ${jsName(m)}.add(select(v.active.and(clear.not()), ${input}.mul(voiceFade.read(n * 4 + 1)), f32(0)));`,
+                    `${jsName(m)} = ${jsName(m)}.add(select(v.active.and(clear.not()), ${fade ? `${input}.mul(voiceFade.read(n * 4 + 1))` : input}, f32(0)));`,
                   ),
                 );
-                mark(
-                  m,
-                  w.push(
-                    `voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).max(${input}.abs())));`,
-                  ),
-                );
+                if (fade)
+                  mark(
+                    m,
+                    w.push(
+                      `voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).max(${input}.abs())));`,
+                    ),
+                  );
               }
               if (!done && edgesInto(doc, m, 'done').some(e => live(e.from.node)))
                 done = inputExpr(mixNode, donePort!, 'voice');
@@ -980,6 +987,9 @@ export function generate(
       "const healthBad = state.bool(false).expose({ name: 'kit_healthBad', snapshot: 'transient' });",
     );
     out.push(
+      "event<{ value: number }>({ from: 'main', name: 'kitCheckHealth' }).onReceive(() => healthBad.write(false));",
+    );
+    out.push(
       `const sig = state.buffer.f32({ size: ${sigSize} }).expose({ name: 'kit_sig', snapshot: 'transient' });`,
     );
     out.push(
@@ -1018,24 +1028,26 @@ export function generate(
       out.push(
         "const deferredRetrigger = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_deferredRetrigger', snapshot: 'transient' });",
       );
-      out.push(
-        "const voiceFade = state.buffer.f32({ size: 4 * policy.capacity }).expose({ name: 'kit_voiceFade', snapshot: 'transient' });",
-      );
-      out.push(
-        "const voiceNote = state.buffer.i32({ size: policy.capacity }).expose({ name: 'kit_voiceNote', snapshot: 'transient' });",
-      );
-      out.push(
-        "const voiceGate = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_voiceGate', snapshot: 'transient' });",
-      );
-      out.push(
-        "const voiceTake = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_voiceTake', snapshot: 'transient' });",
-      );
-      out.push(
-        `const fadeOut = Math.max(1, Math.round(${RETRIGGER_FADE.out} * sampleRate)), fadeIn = Math.max(1, Math.round(${RETRIGGER_FADE.in} * sampleRate));`,
-      );
-      out.push(
-        `const fadeDecay = Math.exp(-1 / (${RETRIGGER_FADE.hold} * sampleRate)), fadeAudible = ${RETRIGGER_FADE.audible};`,
-      );
+      if (fade) {
+        out.push(
+          "const voiceFade = state.buffer.f32({ size: 4 * policy.capacity }).expose({ name: 'kit_voiceFade', snapshot: 'transient' });",
+        );
+        out.push(
+          "const voiceNote = state.buffer.i32({ size: policy.capacity }).expose({ name: 'kit_voiceNote', snapshot: 'transient' });",
+        );
+        out.push(
+          "const voiceGate = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_voiceGate', snapshot: 'transient' });",
+        );
+        out.push(
+          "const voiceTake = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_voiceTake', snapshot: 'transient' });",
+        );
+        out.push(
+          `const fadeOut = Math.max(1, Math.round(${RETRIGGER_FADE.out} * sampleRate)), fadeIn = Math.max(1, Math.round(${RETRIGGER_FADE.in} * sampleRate));`,
+        );
+        out.push(
+          `const fadeDecay = Math.exp(-1 / (${RETRIGGER_FADE.hold} * sampleRate)), fadeAudible = ${RETRIGGER_FADE.audible};`,
+        );
+      }
       out.push(
         "const completed = state.buffer.bool({ size: policy.capacity }).expose({ name: 'kit_completed', snapshot: 'transient' });",
       );

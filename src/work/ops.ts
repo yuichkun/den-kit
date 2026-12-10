@@ -139,7 +139,7 @@ export type Intent =
       code: string;
       ports?: { inputs: PortSpec[]; outputs: PortSpec[] };
       /**
-       * Ports renamed, old id → new id, per side. Their cables, value, spread and part
+       * Ports renamed, old id → new id, per side. Their cables, value, glide, spread and part
        * parameter move to the new id; ports that are only gone drop their cables.
        */
       renames?: PortRenames;
@@ -234,6 +234,7 @@ export type Intent =
       range?: ParamRange;
     }
   | { op: 'removeParam'; part: string; id: PortId }
+  | { op: 'setGlide'; node: NodeId; port: PortId; glide: boolean }
   // ---- copies (×N) ----
   /** Run a node (or a part) as this many copies side by side (1: once). Its outputs then carry one signal per copy (a thick cable). */
   | { op: 'setCount'; node: NodeId; count: number }
@@ -252,7 +253,8 @@ type Field =
   | 'part'
   | 'iface'
   | 'count'
-  | 'spread';
+  | 'spread'
+  | 'stepped';
 type UiField = 'look' | 'order' | 'groups' | 'underlay' | 'brief' | 'network';
 export interface Size {
   width: number;
@@ -334,7 +336,8 @@ export function isStructural(op: ResolvedOp): boolean {
         op.field === 'ports' ||
         op.field === 'inside' ||
         op.field === 'part' ||
-        op.field === 'count'))
+        op.field === 'count' ||
+        op.field === 'stepped'))
   );
 }
 
@@ -739,6 +742,12 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           );
       if (spec.count !== undefined && spec.count !== null && spec.count !== 1)
         node.count = checkCount(catalog, node, spec.count);
+      if (spec.stepped !== undefined) {
+        if (!Array.isArray(spec.stepped))
+          fail('bad-glide', 'stepped must be a list of input names.');
+        for (const port of spec.stepped) checkGlide(catalog, node, port);
+        if (spec.stepped.length) node.stepped = [...new Set(spec.stepped)];
+      }
       if (spec.spread !== undefined && spec.spread !== null) {
         if (typeof spec.spread !== 'object' || Array.isArray(spec.spread))
           fail('bad-spread', 'spread is {knob: {kind, amount?, seed?, values?}}.');
@@ -1282,6 +1291,22 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       draft.apply({ op: 'setField', node: node.id, field: 'count', from: node.count, to });
       return;
     }
+    case 'setGlide': {
+      const node = requireNode(draft, intent.node);
+      checkGlide(catalog, node, intent.port);
+      if (typeof intent.glide !== 'boolean') fail('bad-glide', 'glide must be true or false.');
+      const from = node.stepped ?? [];
+      if (from.includes(intent.port) === !intent.glide) return;
+      const next = intent.glide ? from.filter(p => p !== intent.port) : [...from, intent.port];
+      draft.apply({
+        op: 'setField',
+        node: node.id,
+        field: 'stepped',
+        from: node.stepped,
+        to: next.length ? next : undefined,
+      });
+      return;
+    }
     case 'setSpread': {
       const node = requireNode(draft, intent.node);
       const next = { ...node.spread };
@@ -1377,7 +1402,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       fail(
         'bad-intent',
         `Unknown op "${(intent as { op?: unknown }).op}".`,
-        'Valid ops: addNode, removeNode, connect, disconnect, disconnectInput, setValue, setConfig, setCode, move, setLabel, setText, setPanel, setName, setTheme, addElement, removeElement, updateElement, setRect, setStyle, arrange, group, ungroup, setLook, setPanelSize, addAsset, updateAsset, replaceAsset, removeAsset, setUnderlay, setBrief, setNetwork, setProjectFiles, makePart, unpackPart, detachPart, updatePart, addParam, removeParam, importPart, replacePart, setCount, setSpread.',
+        'Valid ops: addNode, removeNode, connect, disconnect, disconnectInput, setValue, setConfig, setCode, move, setLabel, setText, setPanel, setName, setTheme, addElement, removeElement, updateElement, setRect, setStyle, arrange, group, ungroup, setLook, setPanelSize, addAsset, updateAsset, replaceAsset, removeAsset, setUnderlay, setBrief, setNetwork, setProjectFiles, makePart, unpackPart, detachPart, updatePart, addParam, removeParam, importPart, replacePart, setCount, setSpread, setGlide.',
       );
   }
 }
@@ -1395,6 +1420,11 @@ function checkCount(catalog: Catalog, node: PatchNode, count: unknown): number {
     fail('bad-value', `count must be a whole number from 1 to ${MAX_COUNT}.`);
   return count as number;
 }
+function checkGlide(catalog: Catalog, node: PatchNode, port: PortId) {
+  if (!catalog.canGlide(node, catalog.input(node, port)))
+    fail('bad-glide', `${node.id}.${port} is not an input with adjustable glide.`);
+}
+
 function checkedSpread(catalog: Catalog, node: PatchNode, portId: PortId, raw: unknown): Spread {
   if (!stackable(catalog, node.type))
     fail(
@@ -1677,7 +1707,7 @@ function checkRenames(
   return out;
 }
 
-/** Renamed ports keep their cables, value, spread and part parameter under the new id. */
+/** Renamed ports keep their cables, value, glide, spread and part parameter under the new id. */
 function movePorts(draft: Draft, id: NodeId, renames: RenamePairs) {
   const ins = new Map(renames.inputs),
     outs = new Map(renames.outputs);
@@ -1724,7 +1754,15 @@ function movePorts(draft: Draft, id: NodeId, renames: RenamePairs) {
         from: node().values[to],
         to: values.get(from),
       });
-  const { spread, inside } = node();
+  const { spread, inside, stepped } = node();
+  if (stepped?.some(port => ins.has(port)))
+    draft.apply({
+      op: 'setField',
+      node: id,
+      field: 'stepped',
+      from: stepped,
+      to: [...new Set(stepped.map(port => ins.get(port) ?? port))],
+    });
   if (spread && renames.inputs.some(([from]) => spread[from])) {
     const to = Object.fromEntries(
       Object.entries(spread)
@@ -1791,6 +1829,22 @@ function pruneAfterPortChange(draft: Draft, id: NodeId) {
         port: port.id,
         from: value,
         to: clampPortValue(port, value),
+      });
+  }
+  if (node.stepped) {
+    const keep = node.stepped.filter(port =>
+      draft.catalog.canGlide(
+        node,
+        inputs.find(p => p.id === port),
+      ),
+    );
+    if (keep.length !== node.stepped.length)
+      draft.apply({
+        op: 'setField',
+        node: id,
+        field: 'stepped',
+        from: node.stepped,
+        to: keep.length ? keep : undefined,
       });
   }
   dropStaleSpreads(draft, id);

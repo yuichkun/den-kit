@@ -268,6 +268,7 @@ const NODE_FIELDS = [
   'iface',
   'count',
   'spread',
+  'stepped',
 ] as const;
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 

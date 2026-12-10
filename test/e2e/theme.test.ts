@@ -4,7 +4,14 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { THEMES } from '../../src/editor/theme.ts';
-import { openKit, reloadKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  openKit,
+  reloadKit,
+  startAudio,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 
 let h: Harness;
 before(async () => {
@@ -49,8 +56,11 @@ describe("den-kit's theme", () => {
       'Tile cables curve',
     );
 
-    // Without the AI there is nothing else to manage here; Settings still opens, with the theme.
+    // Appearance and sound are available in every host.
     await page.click('[data-testid=desktop-settings-open]');
+    const mute = page.getByRole('checkbox', { name: 'Mute runaway sound' });
+    assert.equal(await mute.isChecked(), true);
+    await mute.uncheck();
     await page.selectOption('[data-testid=settings-theme]', 'plate-dark');
     assert.equal(await theme(page), 'plate-dark');
     await page.keyboard.press('Escape');
@@ -63,6 +73,14 @@ describe("den-kit's theme", () => {
     await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
     await reloadKit(page);
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'plate-dark');
+    await startAudio(page);
+    await page.evaluate(() => (window as any).__kit.loadStarter('pad'));
+    await page.click('[data-testid=desktop-settings-open]');
+    assert.equal(await mute.isChecked(), false);
+    assert.equal(
+      await page.getByRole('checkbox', { name: 'Clip output at ±0.98' }).isChecked(),
+      true,
+    );
     assert.deepEqual(errors, []);
     await page.close();
   });

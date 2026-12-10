@@ -290,6 +290,10 @@ const CASES: Record<Intent['op'], Case> = {
     ok: () => [{ op: 'setCount', node: 'osc1', count: 4 }],
     bad: () => [{ op: 'setCount', node: 'osc1', count: 100_000 }],
   },
+  setGlide: {
+    ok: () => [{ op: 'setGlide', node: 'gain9', port: 'gain', glide: false }],
+    bad: () => [{ op: 'setGlide', node: 'gain9', port: 'in', glide: false }],
+  },
   setSpread: {
     ok: () => [
       { op: 'setCount', node: 'osc1', count: 4 },

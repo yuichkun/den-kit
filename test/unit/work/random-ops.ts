@@ -588,6 +588,10 @@ export const SPECS: Record<Intent['op'], OpSpec> = {
       f('count', [...NOT_FINITE, 0, -1, 1.5, 129, 100_000, -0.5]),
     ],
   },
+  setGlide: {
+    ok: () => ({ op: 'setGlide', node: 'gain1', port: 'gain', glide: false }),
+    fields: [f('node', ids()), f('port', ids(['in'])), f('glide', [null, 1, 'yes'])],
+  },
   setSpread: {
     ok: () => ({
       op: 'setSpread',

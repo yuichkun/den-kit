@@ -292,6 +292,29 @@ export function parseDocument(
         }
       if (def.kind !== 'part') dropUnknownValues(node, catalog, report);
     }
+    if (raw.stepped !== undefined) {
+      const ports = catalog.inputs(node).filter(port => catalog.canGlide(node, port));
+      const kept = new Set<string>();
+      if (Array.isArray(raw.stepped))
+        for (const name of raw.stepped) {
+          if (ports.some(port => port.id === name)) kept.add(name);
+          else
+            report.push({
+              severity: 'warning',
+              code: 'dropped-glide',
+              node: id,
+              message: `Dropped an unavailable stepped input on ${id}.`,
+            });
+        }
+      else
+        report.push({
+          severity: 'warning',
+          code: 'dropped-glide',
+          node: id,
+          message: `Dropped the stepped inputs on ${id}: expected a list.`,
+        });
+      if (kept.size) node.stepped = [...kept];
+    }
     doc.nodes[id] = node;
   }
   const faces = readParts(data.parts, doc, report, rename);

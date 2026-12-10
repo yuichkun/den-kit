@@ -108,12 +108,12 @@ the sound to `screen`.
   use the standard Web APIs. The host decides which devices den-kit may use, through the
   permissions it gives these APIs. An effect processes the audio input or a test signal that
   den-kit plays to try it; audio assets reach a patch through a Sampler or a codebox.
-- The output passes a safety stage, a clipper and a mute for broken audio, before it reaches
-  the speakers. Sound a code part plays on its own does not pass it.
+- The output plays at unity gain in every host. The listener's sound settings control the
+  ±0.98 clipper and the mute for runaway audio. Both default to on. A playable build carries
+  the choices made at export. Sound a code part plays on its own bypasses this stage.
 - A host may run den-kit's sound inside its own audio, as a DAW does for a plugin
   ([Interfaces](#interfaces), Host audio). den-kit then starts its sound as it opens, an
-  effect hears the host's audio, and the output leaves den-kit as the patch puts it out: at
-  full level and unclipped, with the mute for broken audio alone.
+  effect hears the host's audio, and its output goes to the host.
 
 ## The work
 

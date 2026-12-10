@@ -339,6 +339,7 @@ export class LlmWorkspace {
       part: n.part,
       count: n.count,
       spread: n.spread,
+      stepped: n.stepped,
       pos: whole ? n.pos : undefined,
       config: Object.keys(config).length ? config : undefined,
       values: Object.keys(n.values).length ? n.values : undefined,
@@ -1451,6 +1452,8 @@ export function describeOps(ops: Intent[], created: string[]): string {
         return `update ${o.part}`;
       case 'setCount':
         return `${o.node} ×${o.count}`;
+      case 'setGlide':
+        return `${o.node}.${o.port} glide ${o.glide ? 'on' : 'off'}`;
       case 'setSpread':
         return `${o.node}.${o.port} ${o.spread ? `spread ${o.spread.kind}` : 'same in every copy'}`;
       default:

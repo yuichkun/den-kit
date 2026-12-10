@@ -41,12 +41,12 @@ const note = (line: string) => {
 };
 type MidiEvent = { name: string; atSample: number; payload: unknown };
 /** Notes as [note, start s, length s]. */
-function notes(list: Array<[number, number, number]>): MidiEvent[] {
+function notes(list: Array<[number, number, number]>, velocity = 100): MidiEvent[] {
   return list.flatMap(([n, at, len]) => [
     {
       name: 'midi',
       atSample: Math.round(at * SR),
-      payload: { type: 'noteOn', note: n, velocity: 100, channel: 0 },
+      payload: { type: 'noteOn', note: n, velocity, channel: 0 },
     },
     {
       name: 'midi',
@@ -122,6 +122,45 @@ function fakeCanvas(): unknown {
 }
 
 describe('showcase works', () => {
+  const headroom: Array<[string, number, Record<string, number>]> = [
+    ['supersaw', 127, {}],
+    ['supersaw', 100, { kspace: 0 }],
+    ['supersaw', 100, { kres: 6, kcut: 60 }],
+    ['toy', 127, {}],
+    ['toy', 100, { kring: 1.2, kfizz: 2 }],
+    ['tide', 0, { kbay: 1, ksea: 1 }],
+    ['tide', 0, { kbay: 1, ksea: 1, kbells: 1 }],
+  ];
+  it.each(headroom)(
+    '%s has headroom at velocity %i with %j',
+    async (id, velocity, controls) => {
+      const doc = WORKS.find(w => w.id === id)!.build(catalog);
+      const keys = id === 'toy' ? [48, 50, 52, 55] : [48, 55, 60, 64];
+      const out = await render(
+        turned(
+          doc,
+          Object.entries(controls).map(([key, value]) => [key, 'value', value]),
+        ),
+        {
+          seconds: velocity ? 1.5 : 40,
+          events: velocity
+            ? notes(
+                keys.map(key => [key, 0, 1.2]),
+                velocity,
+              )
+            : [],
+        },
+      );
+      let peak = 0;
+      for (const channel of out)
+        for (const sample of channel) peak = Math.max(peak, Math.abs(sample));
+      note(`${id} ${velocity} ${JSON.stringify(controls)} peak ${peak.toFixed(5)}`);
+      expect(peak).toBeGreaterThan(0.02);
+      expect(peak).toBeLessThanOrEqual(0.98);
+    },
+    60000,
+  );
+
   for (const w of WORKS) {
     it(`${w.id}: builds, validates, compiles and renders audible, unclipped audio`, async () => {
       const doc = w.build(catalog);

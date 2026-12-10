@@ -223,6 +223,23 @@ export class Catalog {
   input(node: PatchNode, port: PortId): PortDef | undefined {
     return this.inputs(node).find(p => p.id === port);
   }
+  /** Whether a work can choose how this input moves between values. */
+  canGlide(node: PatchNode, port: PortDef | undefined): boolean {
+    return (
+      !!port &&
+      !port.fallback &&
+      node.type !== 'kit.part' &&
+      isParamInput(port, 'global') &&
+      !this.alwaysSteps(node, port)
+    );
+  }
+
+  alwaysSteps(node: PatchNode, port: PortDef): boolean {
+    const unit =
+      port.unit ?? (this.find(node.type)?.kind === 'widget' ? node.config.unit : undefined);
+    return port.type === 'gate' || unit === 'note' || unit === 'st';
+  }
+
   /** Inputs drawn as big knobs on the module (a part shows its first parameters). */
   face(node: PatchNode): PortId[] {
     if (node.type === 'kit.part')

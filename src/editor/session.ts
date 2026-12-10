@@ -68,6 +68,8 @@ import {
   type CompileClientOptions,
 } from '../sound/compile/compile-client.ts';
 import type { Artifact } from '../sound/compile/protocol.ts';
+import { keepOutput, savedOutput } from './output.ts';
+import type { OutputSettings } from '../work/output.ts';
 import { AudioEngine, type EngineState, type TestSignal } from '../sound/audio-engine.ts';
 import { listenToMidi } from '../sound/midi-input.ts';
 import {
@@ -187,6 +189,7 @@ export class KitSession {
   readonly engineState = ref<EngineState>('off');
   readonly engineMessage = ref('Audio is off.');
   readonly toasts = ref<Toast[]>([]);
+  readonly output = shallowRef(savedOutput());
   readonly healthMuted = ref(false);
   /** Shown as a banner while the safety stage keeps the output muted. */
   readonly healthMessage = ref('');
@@ -300,7 +303,7 @@ export class KitSession {
             error: message => this.toast('error', `Audio: ${message}`),
             startable: () => this.startHostedSound(),
           },
-          { rotateAfter: options.rotateAfter, host: this.host?.audio },
+          { rotateAfter: options.rotateAfter, host: this.host?.audio, output: this.output.value },
         ),
     );
     if (this.host?.audio) this.setInput('input');
@@ -318,6 +321,12 @@ export class KitSession {
         /* not kept */
       }
     });
+  }
+
+  setOutput(output: OutputSettings) {
+    this.output.value = { ...output };
+    this.engine.setOutput(output);
+    keepOutput(output);
   }
 
   // ---- Document lifecycle ----------------------------------------------------
