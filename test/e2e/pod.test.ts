@@ -461,6 +461,80 @@ export default part({ mount(root, kit) {
     },
   );
 
+  it('a code part can listen along a rotated slider, including a press on its thumb', async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    const ok = await kit(
+      page,
+      k =>
+        k.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'level',
+              type: 'ui.slider',
+              config: { min: 0, max: 1 },
+              values: { value: 0.25 },
+            },
+          },
+          {
+            op: 'setProjectFiles',
+            files: {
+              ...Object.fromEntries(
+                [...k.pod.wanted()].filter(
+                  ([path]) =>
+                    !path.startsWith('src/kit/behaviors/') && path !== 'src/kit/controls.ts',
+                ),
+              ),
+              'src/parts/fader.ts': `import { behaviors, CONTROLS, part } from '../kit';
+export default part({ mount(root, kit) {
+  const track = root.appendChild(document.createElement('div'));
+  track.id = 'track';
+  track.style.cssText = 'position:absolute;top:80px;left:20px;width:160px;height:40px;rotate:90deg';
+  const thumb = track.appendChild(document.createElement('div'));
+  thumb.id = 'thumb';
+  thumb.style.cssText = 'position:absolute;left:32px;top:8px;width:16px;height:24px';
+  const slider = behaviors.createSlider(CONTROLS.level, { orientation: 'horizontal', length: 1 });
+  const unbind = kit.bind(slider, 'level');
+  const stop = behaviors.listen(track, slider, { coordinates: 'local' });
+  return () => { stop(); unbind(); };
+} });`,
+            },
+          },
+          {
+            op: 'addElement',
+            element: {
+              id: 'fader1',
+              kind: 'code',
+              part: 'fader',
+              rect: { x: 20, y: 20, w: 200, h: 200 },
+              props: {},
+            },
+          },
+        ]).ok,
+    );
+    assert.ok(ok);
+    await page.getByTestId('view-plugin').click();
+    await partReady(page, 'fader1', 60000);
+    const frame = await partFrame(page, 'fader');
+    const surface = (await page.locator('[data-element=fader1] iframe').boundingBox())!;
+    const thumb = await frame.locator('#thumb').evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return { x: (r.x + r.width / 2) / innerWidth, y: (r.y + r.height / 2) / innerHeight };
+    });
+    const x = surface.x + surface.width * thumb.x,
+      y = surface.y + surface.height * thumb.y;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    // One quarter of the 160 px track in the 200 px frame.
+    await page.mouse.move(x, y + surface.height * (40 / 200), { steps: 4 });
+    await page.mouse.up();
+    await page.waitForFunction(
+      () => Math.abs((window as any).__kit.doc.value.nodes.level.values.value - 0.5) < 0.02,
+    );
+    await page.close();
+  });
+
   it(
     'a broken part: the plugin shows its error, the AI sees it in kit_look, fixes the file, and the part runs',
     { timeout: 300000 },

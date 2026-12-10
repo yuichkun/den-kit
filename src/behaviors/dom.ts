@@ -24,7 +24,9 @@ export interface InputTaker {
 export interface ListenOptions {
   /** The part of the element that takes the pointer (default: the element itself). */
   target?: HTMLElement;
-  /** The box the behavior gets, from the target's (default: the target's own size on screen). */
+  /** Screen axes by default; local axes follow the target's rotation and scale. */
+  coordinates?: 'screen' | 'local';
+  /** The box the behavior gets, measured in the chosen coordinates. */
   box?: (rect: DOMRect) => { width: number; height: number };
 }
 
@@ -84,6 +86,25 @@ const keyOf = (e: KeyboardEvent): KeyInput => ({
   command: e.metaKey || e.ctrlKey || e.altKey,
 });
 
+/** A viewport point in the target's padding box, including transforms on its ancestors. */
+export function localPoint(target: HTMLElement, clientX: number, clientY: number) {
+  // offsetX/Y are relative to the event target. Ask the browser to measure against this
+  // element when the press hit a child, or pointer capture belongs to another element.
+  const probe = new PointerEvent('den-kit-measure-point', { clientX, clientY });
+  let x = 0,
+    y = 0;
+  target.addEventListener(
+    probe.type,
+    () => {
+      x = probe.offsetX;
+      y = probe.offsetY;
+    },
+    { once: true },
+  );
+  target.dispatchEvent(probe);
+  return { x, y };
+}
+
 /** Feed an element's input to a behavior; returns a function that stops it. The element takes keyboard focus when pressed. */
 export function listen(
   element: HTMLElement,
@@ -91,7 +112,15 @@ export function listen(
   options: ListenOptions = {},
 ): () => void {
   const target = options.target ?? element;
+  const local = options.coordinates === 'local';
   const at = (e: PointerEvent): PointerInput => {
+    if (local) {
+      const p =
+        e.target === target
+          ? { x: e.offsetX, y: e.offsetY }
+          : localPoint(target, e.clientX, e.clientY);
+      return { ...p, shift: e.shiftKey, pointer: e.pointerId };
+    }
     const r = target.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top, shift: e.shiftKey, pointer: e.pointerId };
   };
@@ -106,8 +135,10 @@ export function listen(
     } catch {
       // A pointer the browser no longer tracks (it was let go meanwhile): the press still counts.
     }
-    const r = target.getBoundingClientRect();
-    const box = options.box?.(r) ?? { width: r.width, height: r.height };
+    const r = local
+      ? new DOMRect(0, 0, target.clientWidth, target.clientHeight)
+      : target.getBoundingClientRect();
+    const box = options.box?.(r) ?? r;
     behavior.fit?.(box.width, box.height);
     behavior.pointerDown?.(at(e));
     // Only a first finger takes the focus: taken by a second one, it would make the control the first
