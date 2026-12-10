@@ -15,7 +15,7 @@ import { boxCss, fillCss, widgetVars, type AssetUrl } from './css.ts';
 import { LEVEL, TAP, analyserTap, type Meters } from './meters.ts';
 import { WORK_FONTS } from './code-frames.ts';
 import { workFontUrls } from './inline-assets.ts';
-import { SCALE } from './canvas-runtime.ts';
+import { providePixelRatio } from './pixel-ratio.ts';
 import type { PluginSpec, WidgetSpec } from './spec.ts';
 import PluginElement from './PluginElement.vue';
 
@@ -112,8 +112,7 @@ function onNote(e: Event) {
   emit('note', d.note, d.on, d.velocity ?? 100);
 }
 
-// The scale, for canvases to draw at the pixels they are shown with.
-provide(SCALE, scale);
+providePixelRatio(scale);
 // The sound, for lamps and canvases.
 const meters = shallowRef<Meters>({ level: 0, peak: 0 });
 const tap = analyserTap(() => props.analyser?.(-1) ?? null);

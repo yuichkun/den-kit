@@ -51,7 +51,9 @@ export default part({
     Object.assign(canvas.style, { width: '100%', height: '100%', display: 'block' });
     const g = canvas.getContext('2d')!;
     return kit.frame(() => {
-      const dpr = devicePixelRatio, w = kit.size.width, h = kit.size.height;
+      // A work can carry an older copy of the kit.
+      const dpr = 'pixelRatio' in kit ? Number(kit.pixelRatio) : devicePixelRatio;
+      const { width: w, height: h } = kit.size;
       if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);

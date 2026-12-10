@@ -131,6 +131,23 @@ async function partFrame(page: Page, part: string, timeout = 60000): Promise<Fra
   throw new Error(`No frame for part ${part}`);
 }
 
+/** Wait for a part's canvas to have the physical pixels occupied by its frame. */
+async function canvasPixels(page: Page, element: string, frame: Frame) {
+  const shown = await page.locator(`[data-element=${element}] iframe`).evaluate(el => {
+    const { width, height } = el.getBoundingClientRect();
+    return [Math.round(width * devicePixelRatio), Math.round(height * devicePixelRatio)];
+  });
+  await frame.waitForFunction(
+    ([w, h]) => {
+      const canvas = document.querySelector('canvas');
+      return canvas?.width === w && canvas.height === h;
+    },
+    shown,
+    { timeout: 5000 },
+  );
+  return shown;
+}
+
 let h: Harness;
 before(async () => {
   h = await startHarness({ codex: true, pod: true });
@@ -699,6 +716,7 @@ export default part({ mount(root, kit) {
         'string',
       );
       await partReady(page, id, 120000);
+      await canvasPixels(page, id, await partFrame(page, 'wave'));
       // The inspector shows the setting the part declares (its colour).
       await page.waitForSelector('[data-testid=code-part-state]');
       await page.waitForSelector('[data-prop=color]', { timeout: 20000 });
@@ -733,7 +751,7 @@ export default part({ mount(root, kit) {
   );
 
   it(
-    "the guide's code part example type-checks, keeps its canvas at the box's size × devicePixelRatio when only the height changes, and draws in its Colour",
+    "the guide's code part example type-checks, draws in its Colour and follows its size, plugin scale and display density",
     { timeout: 120000 },
     async () => {
       // The example the AI copies, as the guide shows it.
@@ -760,14 +778,13 @@ export default part({ mount(root, kit) {
             },
           },
           { op: 'setProjectFiles', files: { ...files, 'src/parts/example.ts': example } },
-          // The guide's placement: 300 wide, which is also a new canvas's own width.
           {
             op: 'addElement',
             element: {
               id: 'example1',
               kind: 'code',
               part: 'example',
-              rect: { x: 0, y: 0, w: 300, h: 200 },
+              rect: { x: 0, y: 0, w: 240, h: 120 },
               props: {},
             },
           },
@@ -780,21 +797,9 @@ export default part({ mount(root, kit) {
       await page.click('[data-testid=view-plugin]');
       await partReady(page, 'example1', 60000);
       const f = await partFrame(page, 'example');
-      /** The canvas's pixels once they are the box's size × devicePixelRatio (or after 5 s), and those. */
-      const pixels = async (w: number, h: number) => {
-        const want = await f.evaluate(
-          ([w, h]) => `${Math.round(w * devicePixelRatio)}×${Math.round(h * devicePixelRatio)}`,
-          [w, h],
-        );
-        const got = () =>
-          f.evaluate(() => {
-            const c = document.querySelector('canvas')!;
-            return `${c.width}×${c.height}`;
-          });
-        for (let i = 0; i < 50 && (await got()) !== want; i++) await page.waitForTimeout(100);
-        return { got: await got(), want };
-      };
-      const placed = await pixels(300, 200);
+      const pixels = () => canvasPixels(page, 'example1', f);
+      const placed = await pixels();
+      assert.deepEqual(placed, [288, 144]);
       assert.equal(
         await kit(
           page,
@@ -803,14 +808,32 @@ export default part({ mount(root, kit) {
               {
                 op: 'updateElement',
                 id: 'example1',
-                set: { rect: { x: 0, y: 0, w: 300, h: 300 } },
+                set: { rect: { x: 0, y: 0, w: 240, h: 240 } },
               },
             ]).ok,
         ),
         true,
       );
-      const taller = await pixels(300, 300);
-      assert.deepEqual([placed.got, taller.got], [placed.want, taller.want]);
+      assert.deepEqual(await pixels(), [placed[0], placed[0]]);
+      await page.setViewportSize({ width: 1900, height: 1200 });
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-element=example1] iframe')!.getBoundingClientRect().width >
+          320,
+      );
+      const larger = await pixels();
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 1900,
+        height: 1200,
+        deviceScaleFactor: 2,
+        mobile: false,
+      });
+      // Ask Chromium to re-evaluate its resolution media queries on the emulated display.
+      await cdp.send('Emulation.setEmulatedMedia', { media: 'screen' });
+      const denser = await pixels();
+      assert.ok(Math.abs(denser[0]! - 2 * larger[0]!) <= 1);
+
       // The arc takes the part's Colour: a look token or any CSS colour.
       for (const [color, css] of [
         ['fg', 'var(--dk-fg)'],

@@ -3,7 +3,7 @@
 // in its own frame from the address the host gives it (the work's own origin).
 // den-kit and the part's page talk by postMessage only (the other side is
 // pod-template/src/kit/runtime.ts): den-kit sends the part its settings, the look,
-// its size and whether the plugin plays, and every frame the sound and the
+// its size, pixel ratio and whether the plugin plays, and every frame the sound and the
 // controls' values; the part sends back the controls it moves (one drag, or one
 // burst of moves, is one ⌘Z step, as with a canvas), its errors and console lines
 // (the AI reads them), and a picture of itself when den-kit looks at the plugin. A
@@ -16,6 +16,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { typeOfPath } from '../work/files.ts';
 import { COLOR_TOKENS, FONT_TOKENS, tokenVar, type CodeElement } from '../work/ui.ts';
 import { toUnit } from './format.ts';
+import { PIXEL_RATIO } from './pixel-ratio.ts';
 import { TAP } from './meters.ts';
 import { CODE_FRAMES, POD, WORK_FONTS } from './code-frames.ts';
 import { fontCss, Inliner } from './inline-assets.ts';
@@ -40,6 +41,7 @@ const emit = defineEmits<{
 }>();
 const pod = inject(POD, null);
 const tap = inject(TAP, null);
+const pixelRatio = inject(PIXEL_RATIO)!;
 const workFonts = inject(WORK_FONTS, null);
 // A family stays installed in this frame until its file changes or the frame reloads.
 const sentFonts = new Map<string, string | undefined>();
@@ -160,6 +162,7 @@ async function sendLook(next = readLook()) {
       type: 'init',
       props: props.element.props,
       size: size(),
+      pixelRatio: pixelRatio.value,
       mode: mode(),
       ...controls(),
       ...message,
@@ -393,6 +396,7 @@ onBeforeUnmount(() => {
   waits.clear();
 });
 watch(src, () => load());
+watch(pixelRatio, value => post({ type: 'pixelRatio', pixelRatio: value }));
 if (workFonts)
   watch(
     () => JSON.stringify(workFonts.value),

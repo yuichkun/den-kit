@@ -10,6 +10,7 @@ import { inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { COLOR_TOKENS, tokenVar, type CanvasElement } from '../work/ui.ts';
 import { NOTCH_PX, notchesOf } from '../behaviors/index.ts';
 import { toUnit } from './format.ts';
+import { PIXEL_RATIO } from './pixel-ratio.ts';
 import { TAP } from './meters.ts';
 import {
   NO_POINTER,
@@ -22,7 +23,6 @@ import {
 import {
   CANVAS_RUNNERS,
   CanvasRunner,
-  SCALE,
   SHOW_CANVAS_ERRORS,
   type CanvasFrame,
 } from './canvas-runtime.ts';
@@ -349,26 +349,8 @@ watch(
   },
 );
 
-// The canvas draws at the pixels it is shown with. The plugin's scale and the screen's
-// pixel density change them without resizing the canvas element, so each sends the size again.
-const pluginScale = inject(SCALE, null);
-watch(
-  () => pluginScale?.value,
-  () => runner?.resize(size()),
-  { flush: 'post' },
-);
-let density: MediaQueryList | null = null;
-function watchDensity() {
-  density?.removeEventListener('change', densityChanged);
-  density = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
-  density.addEventListener('change', densityChanged);
-}
-function densityChanged() {
-  runner?.resize(size());
-  watchDensity();
-}
-onMounted(watchDensity);
-onBeforeUnmount(() => density?.removeEventListener('change', densityChanged));
+// A plugin scale or display density change does not resize the canvas's layout box.
+watch(inject(PIXEL_RATIO)!, () => runner?.resize(size()), { flush: 'post' });
 </script>
 
 <template>

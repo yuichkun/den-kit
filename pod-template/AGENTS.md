@@ -35,16 +35,17 @@ export default part({
     const canvas = root.appendChild(document.createElement('canvas'));
     Object.assign(canvas.style, { width: '100%', height: '100%', display: 'block' });
     const g = canvas.getContext('2d')!;
+    function resize(ratio: number) {
+      canvas.width = Math.round(kit.size.width * ratio);
+      canvas.height = Math.round(kit.size.height * ratio);
+      g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    }
+    resize(kit.pixelRatio);
+    const stopResize = kit.onResize(() => resize(kit.pixelRatio));
+    const stopRatio = kit.onPixelRatio(resize);
     let angle = 0;
     const stop = kit.frame(dt => {
-      const dpr = devicePixelRatio,
-        w = kit.size.width,
-        h = kit.size.height;
-      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
-      }
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const { width: w, height: h } = kit.size;
       g.clearRect(0, 0, w, h);
       angle += dt * kit.props.speed * (0.5 + kit.audio.level * 4);
       // The Colour setting: a look token (its --dk- variable) or any CSS colour.
@@ -69,6 +70,8 @@ export default part({
     const unlisten = behaviors.listen(canvas, knob);
     return () => {
       stop();
+      stopResize();
+      stopRatio();
       unbind();
       unlisten();
     };
@@ -105,8 +108,9 @@ The same part can be placed several times with different props.
   `--dk-track`, `--dk-knob`, `--dk-pointer`, `--dk-muted`, `--dk-glow`,
   `--dk-font`, `--dk-label-font`, `--dk-value-font` — the work's look, so a part
   belongs to the same plugin.
-- `kit.size`, `kit.onResize(fn)` — the box in design pixels (draw for
-  `devicePixelRatio`).
+- `kit.size`, `kit.onResize(fn)` — the box in design pixels.
+- `kit.pixelRatio`, `kit.onPixelRatio(fn)` — screen pixels per design pixel. The ratio
+  follows both the plugin scale and the display density.
 - `kit.mode` — `'play'` or `'edit'` (being laid out; no mouse then).
 - `await kit.asset(path)` — a file of the work (assets/…), text files such as
   .json included, as a URL you can fetch or load, or null when there is none.
@@ -141,7 +145,7 @@ The same part can be placed several times with different props.
 - Make the screen fit this work (its name, its sound, the design brief, the
   reference pictures) — not a generic template.
 - Use the work's look (the `--dk-*` variables) unless the part is meant to stand
-  out; draw crisp at `devicePixelRatio`; keep text readable.
+  out; size canvas buffers with `kit.pixelRatio`; keep text readable.
 - Keep it light: it runs inside a plugin. One animation loop through
   `kit.frame`, nothing heavy per frame, no timers left running after unmount.
 - Look at the result with den-kit's kit_look (it shows code parts and reports
