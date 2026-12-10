@@ -63,6 +63,33 @@ async function settledBox(page: Page, selector: string) {
 }
 
 describe('parts', () => {
+  it('Hear alone shows a warning on a part with no connected sound output until Hear everything', async () => {
+    const { page, errors } = await fresh();
+    await page.click('.grid-palette .tile[data-type="den.oscillator"]');
+    await page.getByTestId('patch-view').focus();
+    await page.keyboard.press('Control+KeyG');
+
+    const inspector = page.getByTestId('inspector');
+    const message =
+      'Oscillator has no sound output connected inside, so there is nothing to hear alone.';
+    const badge = page.locator('.mod.part.selected .badge');
+    const warning = inspector.getByText(message, { exact: true });
+    const before = await kit(page, k => k.issues.value);
+    await inspector.getByRole('button', { name: 'Hear alone' }).click();
+    await warning.waitFor();
+    assert.equal(await badge.getAttribute('title'), message);
+    await page.getByTestId('patch-view').focus();
+    await page.keyboard.down('a');
+    assert.ok((await outputPeak(page, 400)) > 0.001, 'the bass still plays');
+    await page.keyboard.up('a');
+    await inspector.getByRole('button', { name: 'Hear everything' }).click();
+    await warning.waitFor({ state: 'detached' });
+    assert.equal(await badge.count(), 0);
+    assert.deepEqual(await kit(page, k => k.issues.value), before);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('⌘G makes a part of the picked modules and it still plays; Enter goes in, Esc comes out; ⇧⌘G unpacks; ⌘Z undoes each step', async () => {
     const { page, errors } = await fresh();
     const before = await snapshot(page);
@@ -255,11 +282,13 @@ describe('parts', () => {
         `${use} has the gain inside (${flat.join(', ')})`,
       );
     // Hear alone (the crumb bar), then everything again.
+    const issues = await kit(page, k => k.issues.value);
     await page.click('[data-testid=part-solo]');
     await page.waitForFunction(
       () => JSON.stringify((window as any).__kit.solo.value) === '["tone2"]',
     );
     assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.deepEqual(await kit(page, k => k.issues.value), issues);
     await page.click('[data-testid=part-solo]');
     await page.waitForFunction(() => (window as any).__kit.solo.value === null);
     // Out, then an own copy for tone2: an edit inside it leaves the other use alone.
