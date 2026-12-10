@@ -121,6 +121,9 @@ work and the contents of its files, so it opens on another computer; use it for 
 It also carries the work's playable build when den-kit can make one. A file may hold at
 most 100 MB (a text file 1 MB), and a work at most 2,000 files and 500 MB together.
 
+While the Patch menu shows **Importing…**, New and Import are unavailable. If you undo or
+redo a work replacement during the import, den-kit keeps the work you switched to.
+
 If the patch structure is missing or damaged, den-kit refuses the import and keeps your
 current work. If only a module or cable is damaged, den-kit opens the work and reports the repair.
 

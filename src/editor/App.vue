@@ -6,7 +6,6 @@ import { SESSION } from './context.ts';
 import { POD } from '../screen/code-frames.ts';
 import { KitSession, MY_PARTS_KEY } from './session.ts';
 import { workFileName } from '../work/work-file.ts';
-import { WORK_LIMITS } from '../work/files.ts';
 import { COST_LIMITS, formatCpu } from '../work/cost.ts';
 import PatchView from './PatchView.vue';
 import PluginView from './PluginView.vue';
@@ -398,6 +397,7 @@ function keepTypedName() {
 onMounted(() => window.addEventListener('pagehide', keepTypedName));
 onBeforeUnmount(() => window.removeEventListener('pagehide', keepTypedName));
 function openNew() {
+  if (session.importing.value) return;
   menu.value = false;
   newAsked.value = true;
   starting.value = true;
@@ -430,14 +430,8 @@ async function importPatch(e: Event) {
   // Emptied first, so the same file can be chosen again whatever happens to this one.
   input.value = '';
   if (!file) return;
-  // Read nothing larger than a work file can be (its files and its playable build).
-  if (file.size > WORK_LIMITS.workBytes * 2) {
-    session.toast('error', `Import refused: ${file.name} is larger than a work file can be.`);
-    return;
-  }
   try {
-    if (await session.importWork(new Uint8Array(await file.arrayBuffer())))
-      name.value = session.doc.value.name;
+    if (await session.importWork(file)) name.value = session.doc.value.name;
   } catch (error) {
     session.toast(
       'error',
@@ -478,12 +472,17 @@ async function importPatch(e: Event) {
           Patch ▾
         </button>
         <div v-if="menu" class="menu" data-testid="patch-menu-list">
-          <button data-testid="menu-new" @click="openNew">
+          <button data-testid="menu-new" :disabled="session.importing.value" @click="openNew">
             New… <span class="kbd-hint">{{ keyName('mod+alt+N') }}</span>
           </button>
           <hr />
-          <button data-testid="menu-import" @click="fileInput?.click()">
-            Import… <span class="menu-note">Replaces the current patch</span>
+          <button
+            data-testid="menu-import"
+            :disabled="session.importing.value"
+            @click="fileInput?.click()"
+          >
+            {{ session.importing.value ? 'Importing…' : 'Import…' }}
+            <span class="menu-note">Replaces the current patch</span>
           </button>
           <button @click="exportPatch">Export</button>
         </div>
