@@ -3,21 +3,33 @@
 // own). Cables between copied modules come along, so do groups copied whole; a
 // lamp or readout copied with the control it points at points at the copy; pasted
 // things shift a little so they do not hide the originals, and in the patch further
-// on while a pasted module would land on another (placement.ts).
+// on while a pasted module would land on another (placement.ts). File settings
+// carry asset metadata; the paste reads the contents from the session’s store.
 import type { Intent } from '../work/ops.ts';
 import { checkPlacement } from '../work/part-ops.ts';
 import { nextNodeId, type PatchDocument, type PatchNode } from '../work/schema.ts';
-import type { UiElement } from '../work/ui.ts';
+import { assetsOf, assetSource, type AssetMeta, type UiElement } from '../work/ui.ts';
 import type { KitSession } from './session.ts';
 import { clearOffset, PASTE_STEP } from './placement.ts';
 
 interface Copied {
   nodes: PatchNode[];
+  assets: Map<string, AssetMeta>;
   edges: PatchDocument['edges'][string][];
   elements: UiElement[];
   groups: string[][];
 }
 let copied: Copied | null = null;
+
+/** Only file pickers refer to assets. Other config strings and a codebox's source stay literal. */
+function assetSettings(session: KitSession, node: PatchNode) {
+  const settings: [key: string, path: string][] = [];
+  for (const field of session.catalog.find(node.type)?.config ?? []) {
+    const path = node.config[field.id];
+    if (field.kind === 'asset' && typeof path === 'string' && path) settings.push([field.id, path]);
+  }
+  return settings;
+}
 
 export function copySelection(session: KitSession): boolean {
   const doc = session.doc.value,
@@ -25,8 +37,17 @@ export function copySelection(session: KitSession): boolean {
   const ids = new Set([...picked].filter(id => doc.nodes[id]));
   const elements = [...picked].map(id => doc.ui.elements[id]).filter((e): e is UiElement => !!e);
   if (!ids.size && !elements.length) return false;
+  const nodes = [...ids].map(id => doc.nodes[id]!);
+  const files = assetsOf(doc.files);
+  const assets = new Map<string, AssetMeta>();
+  for (const node of nodes)
+    for (const [, path] of assetSettings(session, node)) {
+      const meta = files[path];
+      if (meta) assets.set(path, meta);
+    }
   copied = {
-    nodes: [...ids].map(id => doc.nodes[id]!),
+    nodes,
+    assets,
     edges: Object.values(doc.edges).filter(e => ids.has(e.from.node) && ids.has(e.to.node)),
     elements,
     groups: Object.values(doc.ui.groups).filter(m => m.every(id => picked.has(id))),
@@ -39,11 +60,22 @@ export function copySelection(session: KitSession): boolean {
  * Modules that cannot go there stay behind and the rest is pasted: the toast says why. A module the patch has one of,
  * such as Out, stays behind without a word.
  */
-export function paste(session: KitSession): boolean {
-  if (!copied) return false;
-  const doc = session.doc.value;
+export async function paste(session: KitSession): Promise<boolean> {
+  const selection = copied;
+  if (!selection) return false;
+  const epoch = session.loadEpoch.value;
   const inside = session.scope.value;
-  const { clipboard, left, why } = fitting(session, copied, inside);
+  const available = new Map<string, boolean>();
+  for (const meta of selection.assets.values()) {
+    const source = assetSource(meta);
+    if (!available.has(source)) {
+      available.set(source, !!(await session.assets.read(meta).catch(() => null)));
+      if (session.loadEpoch.value !== epoch || session.scope.value !== inside) return false;
+    }
+  }
+  // Resolve names and placement against the current work after the storage reads.
+  const doc = session.doc.value;
+  const { clipboard, left, why } = fitting(session, selection, inside);
   const rename = new Map<string, string>();
   const intents: Intent[] = [];
   const taken = new Set([
@@ -65,13 +97,40 @@ export function paste(session: KitSession): boolean {
     PASTE_STEP,
     1,
   );
+  const files = assetsOf(doc.files);
+  const placed = new Map<string, string>();
+  const takenPaths = new Set(Object.keys(doc.files));
+  function pastePath(path: string): string {
+    const asset = clipboard.assets.get(path);
+    if (!asset || !available.get(assetSource(asset))) return '';
+    const existing = files[path];
+    if (existing && assetSource(existing) === assetSource(asset)) return path;
+    const earlier = placed.get(path);
+    if (earlier) return earlier;
+    const meta = session.assets.place(
+      asset,
+      asset.name,
+      p => takenPaths.has(p) || (p !== path && clipboard.assets.has(p)),
+    );
+    intents.push({ op: 'addAsset', asset: meta });
+    takenPaths.add(meta.id);
+    placed.set(path, meta.id);
+    return meta.id;
+  }
+  const missing: string[] = [];
   for (const n of nodes) {
     const id = fresh(n.id);
     const { iface: _, ...rest } = n;
+    const config = { ...n.config };
+    for (const [key, path] of assetSettings(session, n)) {
+      config[key] = pastePath(path);
+      if (!config[key]) missing.push(`${id}’s ${key} ("${path}")`);
+    }
     intents.push({
       op: 'addNode',
       node: {
         ...rest,
+        config,
         id,
         inside,
         pos: { x: n.pos.x + shift.x, y: n.pos.y + shift.y },
@@ -119,6 +178,11 @@ export function paste(session: KitSession): boolean {
       'info',
       `Pasted all but ${left === 1 ? 'one module' : `${left} modules`}: ${why}.`,
     );
+  if (missing.length)
+    session.toast(
+      'warn',
+      `Unavailable files left these settings empty: ${missing.join(', ')}. Choose a replacement in the inspector.`,
+    );
   return true;
 }
 
@@ -152,7 +216,7 @@ function fitting(session: KitSession, copied: Copied, inside: string | undefined
   };
 }
 
-export function duplicate(session: KitSession): boolean {
+export async function duplicate(session: KitSession): Promise<boolean> {
   return copySelection(session) && paste(session);
 }
 
