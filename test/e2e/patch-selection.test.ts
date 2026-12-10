@@ -1,5 +1,4 @@
-// What the patch's selection holds after something is added: only what was added. A cable selected before is let
-// go, so a Delete right after an add takes only the new module.
+// The modules and cables selected on the patch after a box selection or a module is added.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -16,6 +15,64 @@ before(async () => {
 });
 after(async () => {
   await h?.close();
+});
+
+const node = (page: Page, id: string) => page.locator(`.vue-flow__node[data-id="${id}"]`);
+const selected = (page: Page, kind: 'node' | 'edge') =>
+  page
+    .locator(`.vue-flow__${kind}.selected`)
+    .evaluateAll(items => items.map(i => i.getAttribute('data-id')).sort());
+
+/** Drag up from empty canvas below the module, ending just above its top edge. */
+async function boxModule(page: Page, id: string, modifier?: string) {
+  const box = (await node(page, id).boundingBox())!;
+  await page.mouse.move(box.x + 1, box.y + box.height + 6);
+  if (modifier) await page.keyboard.down(modifier);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width + 2, box.y - 1, { steps: 8 });
+  await page.mouse.up();
+  if (modifier) await page.keyboard.up(modifier);
+}
+
+describe('box selection on the patch', () => {
+  for (const modifier of ['Shift', 'Meta', 'Control', undefined]) {
+    it(`a box with ${modifier ?? 'no modifier'} ${modifier ? 'adds to' : 'replaces'} the selection`, async () => {
+      const { page } = await openKit(h);
+      await waitCompiled(page);
+      await node(page, 'out1').locator('header').click();
+      await boxModule(page, 'voice1', modifier);
+      assert.deepEqual(await selected(page, 'node'), modifier ? ['out1', 'voice1'] : ['voice1']);
+      await page.close();
+    });
+  }
+
+  it('keeps the original cables as the box grows and shrinks, even after Shift is released', async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    await boxModule(page, 'out1');
+    assert.deepEqual(await selected(page, 'node'), ['out1']);
+    const cables = await selected(page, 'edge');
+    assert.ok(cables.length);
+
+    const voice = (await node(page, 'voice1').boundingBox())!;
+    const env = (await node(page, 'fenv1').boundingBox())!;
+    await page.mouse.move(voice.x - 4, voice.y + voice.height + 6);
+    await page.keyboard.down('Shift');
+    await page.mouse.down();
+    await page.keyboard.up('Shift');
+    await page.mouse.move(voice.x + voice.width / 2, env.y + env.height / 2, { steps: 8 });
+    assert.deepEqual(await selected(page, 'node'), ['fenv1', 'out1', 'voice1']);
+    await page.mouse.move(voice.x + voice.width / 2, voice.y + voice.height / 2, { steps: 4 });
+    await page.mouse.up();
+    assert.deepEqual(await selected(page, 'node'), ['out1', 'voice1']);
+    const combined = await selected(page, 'edge');
+    await boxModule(page, 'voice1');
+    assert.deepEqual(await selected(page, 'node'), ['voice1']);
+    const voiceCables = await selected(page, 'edge');
+    assert.ok(voiceCables.length);
+    assert.deepEqual(combined, [...cables, ...voiceCables].sort());
+    await page.close();
+  });
 });
 
 describe('the patch selection after an add', () => {

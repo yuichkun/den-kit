@@ -9,6 +9,7 @@ import {
   VueFlow,
   useVueFlow,
   useHandle,
+  getNodesInside,
   getRectOfNodes,
   getTransformForBounds,
   type Connection,
@@ -269,6 +270,38 @@ function onDragStop(event: NodeDragEvent) {
   if (intents.length) commit(intents, 'Move');
   dragging.value = {};
 }
+const multiSelectionKeys = ['Shift', 'Meta', 'Control'];
+let boxBase: { nodes: Set<string>; edges: Set<string>; pointerId: number } | null = null;
+/** Capture the selection before Vue Flow clears it on a press on the pane. */
+function startBox(event: PointerEvent) {
+  if (
+    event.button !== 0 ||
+    !(event.target instanceof Element) ||
+    !event.target.matches('.vue-flow__pane')
+  )
+    return;
+  const additive = multiSelectionKeys.some(key => event.getModifierState(key));
+  boxBase = {
+    nodes: new Set(additive ? session.selection.value : []),
+    edges: new Set(additive ? selectedEdges.value : []),
+    pointerId: event.pointerId,
+  };
+}
+function endBox(event: PointerEvent) {
+  if (event.pointerId !== boxBase?.pointerId || event.button !== 0) return;
+  const rect = flow.userSelectionRect.value;
+  if (rect && flow.userSelectionActive.value) {
+    // Vue Flow can skip its change events when successive boxes contain the same items.
+    const inside = getNodesInside(flow.getNodes.value, rect, flow.viewport.value, true, true);
+    const cables = flow.getConnectedEdges(inside).filter(edge => edge.selectable !== false);
+    session.select([...new Set([...session.selection.value, ...inside.map(node => node.id)])]);
+    selectedEdges.value = [...new Set([...selectedEdges.value, ...cables.map(edge => edge.id)])];
+  }
+  boxBase = null;
+}
+function releaseBox(event: PointerEvent) {
+  if (event.pointerId === boxBase?.pointerId) boxBase = null;
+}
 function onNodesChange(changes: NodeChange[]) {
   // A dragged module snaps to the grid here: Vue Flow's own snapping would also move each module it
   // draws for the first time onto the grid, away from where the document puts it.
@@ -288,7 +321,11 @@ function onNodesChange(changes: NodeChange[]) {
   for (const c of selects)
     if (c.type === 'select') {
       if (c.selected) set.add(c.id);
-      else set.delete(c.id);
+      // Vue Flow also writes the deselection into its own node before reporting it.
+      else if (boxBase?.nodes.has(c.id)) {
+        const node = flow.findNode(c.id);
+        if (node) node.selected = true;
+      } else set.delete(c.id);
     }
   session.select([...set].filter(id => session.doc.value.nodes[id]));
 }
@@ -297,7 +334,7 @@ function onEdgesChange(changes: EdgeChange[]) {
   for (const c of changes)
     if (c.type === 'select') {
       if (c.selected) set.add(c.id);
-      else set.delete(c.id);
+      else if (!boxBase?.edges.has(c.id)) set.delete(c.id);
     }
   selectedEdges.value = [...set].filter(id => session.doc.value.edges[id]);
 }
@@ -701,6 +738,10 @@ defineExpose({ openPalette, fit });
       class="patch-view"
       tabindex="0"
       data-testid="patch-view"
+      @pointerdown.capture="startBox"
+      @pointerup.capture="endBox"
+      @lostpointercapture="releaseBox"
+      @selectstart="(event: Event) => onEmptyPatch(event.target) && event.preventDefault()"
       @mousedown.capture="onLift"
       @dragover.prevent
       @drop="onDrop"
@@ -721,7 +762,7 @@ defineExpose({ openPalette, fit });
         :pan-on-scroll="true"
         :zoom-on-pinch="true"
         :selection-mode="SelectionMode.Partial"
-        :multi-selection-key-code="['Shift', 'Meta', 'Control']"
+        :multi-selection-key-code="multiSelectionKeys"
         :connection-mode="ConnectionMode.Strict"
         :is-valid-connection="isValidConnection"
         :zoom-on-double-click="false"
