@@ -205,6 +205,9 @@ export class KitSession {
   readonly issues = computed<Issue[]>(() => [
     ...this.validation.value.issues,
     ...this.compileIssues.value,
+    ...this.generated.value.issues.filter(
+      i => i.code === 'solo-silent' || i.code === 'solo-missing',
+    ),
   ]);
   readonly engine: AudioEngine;
   readonly compiler: CompileClient;
