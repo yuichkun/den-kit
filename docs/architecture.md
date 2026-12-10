@@ -169,7 +169,8 @@ the sound to `screen`.
   workspace's dev server, and otherwise it serves the playable build. The frame has no host
   API, cannot navigate away or register a service worker, and has no network access except
   to the origins the person allowed for that work, and it talks to `screen` only through the
-  kit. The sandbox sets these rules in its own responses, so nothing in the work's files,
+  kit. The screen sends the font files selected by the look through that connection, so the
+  part can draw and capture its text on its own origin. The sandbox sets these rules in its own responses, so nothing in the work's files,
   such as the dev server's settings, can change them.
 - A code part moves parameters through the kit: while editing, each move is an operation; in
   the player, a move changes only the player's own state. The

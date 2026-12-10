@@ -17,7 +17,8 @@ import { typeOfPath } from '../work/files.ts';
 import { COLOR_TOKENS, FONT_TOKENS, tokenVar, type CodeElement } from '../work/ui.ts';
 import { toUnit } from './format.ts';
 import { TAP } from './meters.ts';
-import { CODE_FRAMES, POD } from './code-frames.ts';
+import { CODE_FRAMES, POD, WORK_FONTS } from './code-frames.ts';
+import { fontCss, Inliner } from './inline-assets.ts';
 import type { AssetUrl } from './css.ts';
 import type { WidgetSpec } from './spec.ts';
 
@@ -39,6 +40,12 @@ const emit = defineEmits<{
 }>();
 const pod = inject(POD, null);
 const tap = inject(TAP, null);
+const workFonts = inject(WORK_FONTS, null);
+// A family stays installed in this frame until its file changes or the frame reloads.
+const sentFonts = new Map<string, string | undefined>();
+let lookRevision = 0;
+let needsInit = false;
+let acceptsFonts = false;
 const box = ref<HTMLElement | null>(null);
 const frame = ref<HTMLIFrameElement | null>(null);
 type State = 'off' | 'waiting' | 'loading' | 'ready' | 'missing' | 'error';
@@ -122,6 +129,44 @@ function readLook(): Record<string, string> {
     [...COLOR_TOKENS, ...FONT_TOKENS].map(t => [t, cs.getPropertyValue(tokenVar(t)).trim()]),
   );
 }
+async function sendLook(next = readLook()) {
+  const revision = ++lookRevision;
+  look = next;
+  const files = workFonts?.value ?? {};
+  const families = new Set(
+    FONT_TOKENS.flatMap(t =>
+      (next[t] ?? '').split(',').map(f =>
+        f
+          .trim()
+          .replace(/^["']|["']$/g, '')
+          .toLowerCase(),
+      ),
+    ),
+  );
+  const changed = acceptsFonts
+    ? [...families].filter(f => !sentFonts.has(f) || sentFonts.get(f) !== files[f])
+    : [];
+  const inliner = new Inliner();
+  const styles = await Promise.all(
+    changed.map(
+      async family => [family, await fontCss(new Set([family]), inliner, files)] as const,
+    ),
+  );
+  if (revision !== lookRevision || !hello) return;
+  for (const family of changed) sentFonts.set(family, files[family]);
+  const message = { look: next, fontStyles: Object.fromEntries(styles) };
+  if (needsInit) {
+    post({
+      type: 'init',
+      props: props.element.props,
+      size: size(),
+      mode: mode(),
+      ...controls(),
+      ...message,
+    });
+    needsInit = false;
+  } else post({ type: 'look', ...message });
+}
 const size = () => ({ width: props.element.rect.w, height: props.element.rect.h });
 const mode = () => (props.play ? 'play' : 'edit');
 function report(patch: Parameters<NonNullable<typeof pod>['report']>[1]) {
@@ -146,15 +191,10 @@ function onMessage(e: MessageEvent) {
         error: undefined,
         at: hello,
       });
-      look = readLook();
-      post({
-        type: 'init',
-        props: props.element.props,
-        look,
-        size: size(),
-        mode: mode(),
-        ...controls(),
-      });
+      sentFonts.clear();
+      needsInit = true;
+      acceptsFonts = m.lookFonts === true;
+      void sendLook();
       return;
     }
     case 'ready':
@@ -289,8 +329,7 @@ function tick(t: number) {
     lookAt = t;
     const next = readLook();
     if (JSON.stringify(next) !== JSON.stringify(look)) {
-      look = next;
-      post({ type: 'look', look });
+      void sendLook(next);
     }
   }
   const wave = new Float32Array(256),
@@ -317,6 +356,7 @@ function load() {
   const f = frame.value,
     s = src.value;
   if (!f) return;
+  lookRevision++;
   if (!s) {
     // Nothing serves the part now (no workspace, or its last build is not of these files): its page goes.
     if (f.getAttribute('src') && f.getAttribute('src') !== 'about:blank') {
@@ -344,6 +384,7 @@ onMounted(() => {
   else if (pod?.available && !props.preview) pod.ensure().catch(() => undefined);
 });
 onBeforeUnmount(() => {
+  lookRevision++;
   cancelAnimationFrame(raf);
   window.removeEventListener('message', onMessage);
   if (reloadTimer) clearTimeout(reloadTimer);
@@ -352,6 +393,13 @@ onBeforeUnmount(() => {
   waits.clear();
 });
 watch(src, () => load());
+if (workFonts)
+  watch(
+    () => JSON.stringify(workFonts.value),
+    () => {
+      if (hello) void sendLook();
+    },
+  );
 watch(
   () => pod?.state.value,
   s => {

@@ -277,12 +277,48 @@ export function boot(modules: Modules) {
     }
     return out;
   };
-  const applyLook = (l: Record<string, string>) => {
-    for (const [k, v] of Object.entries(l))
+  // CSS-backed faces are also visible to picture(), which embeds a part's fonts in its PNG.
+  const fontStyles = new Map<string, HTMLStyleElement>();
+  let lookRevision = 0;
+  const applyLook = async (message: Record<string, unknown>) => {
+    const revision = ++lookRevision;
+    look = (message.look ?? {}) as Record<string, string>;
+    for (const [k, v] of Object.entries(look))
       document.documentElement.style.setProperty(
         `--dk-${k.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}`,
         v,
       );
+    for (const [family, css] of Object.entries(
+      (message.fontStyles ?? {}) as Record<string, string>,
+    )) {
+      fontStyles.get(family)?.remove();
+      fontStyles.delete(family);
+      if (css) {
+        const style = document.createElement('style');
+        style.textContent = css;
+        document.head.append(style);
+        fontStyles.set(family, style);
+      }
+    }
+    // A canvas may draw only once, in mount or onLook. Load the faces before that first draw.
+    const families = new Set(
+      [look.font, look.labelFont, look.valueFont].flatMap(stack =>
+        (stack ?? '').split(',').map(f =>
+          f
+            .trim()
+            .replace(/^["']|["']$/g, '')
+            .toLowerCase(),
+        ),
+      ),
+    );
+    await Promise.allSettled(
+      [...document.fonts]
+        .filter(face => families.has(face.family.replace(/^["']|["']$/g, '').toLowerCase()))
+        .map(face => face.load()),
+    );
+    if (revision !== lookRevision) return;
+    if (!mounted) mount();
+    else for (const l of listeners.look) l(look);
   };
 
   const kit: Kit = {
@@ -412,14 +448,12 @@ export function boot(modules: Modules) {
     switch (m.type) {
       case 'init': {
         props = withDefaults(def?.props, (m.props ?? {}) as Record<string, unknown>);
-        look = (m.look ?? {}) as Record<string, string>;
-        applyLook(look);
         size = (m.size ?? size) as typeof size;
         mode = m.mode === 'edit' ? 'edit' : 'play';
         Object.assign(ranges, (m.ranges ?? {}) as Record<string, Range>);
         Object.assign(values, (m.values ?? {}) as Record<string, ControlValue>);
         Object.assign(norms, (m.norms ?? {}) as Record<string, number>);
-        mount();
+        void applyLook(m);
         return;
       }
       case 'props':
@@ -427,9 +461,7 @@ export function boot(modules: Modules) {
         for (const l of listeners.props) l(props as never);
         return;
       case 'look':
-        look = (m.look ?? {}) as Record<string, string>;
-        applyLook(look);
-        for (const l of listeners.look) l(look);
+        void applyLook(m);
         return;
       case 'size':
         size = m.size as typeof size;
@@ -513,6 +545,7 @@ export function boot(modules: Modules) {
       def = d;
       post({
         type: 'hello',
+        lookFonts: true,
         part: partName,
         props: d.props ?? {},
         interactive: d.interactive !== false,
