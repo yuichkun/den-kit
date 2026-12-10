@@ -107,6 +107,21 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  for (const [target, selector] of [
+    ['module title', '.vue-flow__node[data-id="gain1"] .title'],
+    ['port label', '.vue-flow__node[data-id="voice1"] .plabel:text-is("gate")'],
+    ['cable', '.vue-flow__edge[aria-label="Edge from aenv1 to mix1"]'],
+  ] as const) {
+    it(`keeps the block search closed when a ${target} is double-clicked`, async () => {
+      const { page } = await fresh();
+      const before = await nodeCount(page);
+      await page.locator(selector).dblclick();
+      assert.equal(await page.getByTestId('palette-search').count(), 0);
+      assert.equal(await nodeCount(page), before);
+      await page.close();
+    });
+  }
+
   for (const gesture of ['Tab and pan', 'Tab', 'double-click']) {
     it(`places Noise at the block search corner after ${gesture}`, async () => {
       const { page } = await fresh();
