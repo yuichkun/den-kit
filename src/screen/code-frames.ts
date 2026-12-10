@@ -40,3 +40,6 @@ export interface CodePartSource {
 
 export const POD: InjectionKey<CodePartSource | null> = Symbol('den-kit-pod');
 export const CODE_FRAMES = new WeakMap<HTMLIFrameElement, () => Promise<string | null>>();
+
+/** Font asset families and their current URLs, scoped to this plugin. */
+export const WORK_FONTS: InjectionKey<Readonly<Ref<Record<string, string>>>> = Symbol('work-fonts');

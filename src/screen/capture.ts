@@ -5,6 +5,7 @@
 // is drawn through an SVG image onto a canvas. Nothing leaves the page. Used to
 // let the AI look at the plugin (look.ts); `hideText` draws it without any text,
 // to measure what is behind each text.
+import { fontCss, Inliner, toDataUrl } from './inline-assets.ts';
 import { canvasSnapshot } from './canvas-runtime.ts';
 import { CODE_FRAMES } from './code-frames.ts';
 import { wholeText } from '../work/text.ts';
@@ -149,38 +150,6 @@ class Sandbox {
   }
   dispose() {
     this.frame.remove();
-  }
-}
-
-async function toDataUrl(blob: Blob): Promise<string> {
-  return await new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(blob);
-  });
-}
-
-class Inliner {
-  private urls = new Map<string, Promise<string | null>>();
-  /** A data: URL for a picture or font (null when it cannot be read). */
-  data(url: string, base = document.baseURI): Promise<string | null> {
-    if (url.startsWith('data:')) return Promise.resolve(url);
-    let abs: string;
-    try {
-      abs = new URL(url, base).href;
-    } catch {
-      return Promise.resolve(null);
-    }
-    let p = this.urls.get(abs);
-    if (!p) {
-      p = fetch(abs)
-        .then(r => (r.ok ? r.blob() : null))
-        .then(b => (b ? toDataUrl(b) : null))
-        .catch(() => null);
-      this.urls.set(abs, p);
-    }
-    return p;
   }
 }
 
@@ -382,41 +351,6 @@ function renameRefs(root: Element, ids: Map<string, string>) {
         el.setAttribute(a.name, swap(a.value));
     }
   }
-}
-
-/** The @font-face rules (with their files inlined) for the families the copy uses. */
-async function fontCss(
-  families: Set<string>,
-  inliner: Inliner,
-  extra: Record<string, string>,
-): Promise<string> {
-  const rules: string[] = [];
-  const wanted = (family: string) => families.has(family.replace(/^["']|["']$/g, ''));
-  for (const sheet of Array.from(document.styleSheets)) {
-    let list: CSSRuleList;
-    try {
-      list = sheet.cssRules;
-    } catch {
-      continue;
-    }
-    for (const rule of Array.from(list)) {
-      if (!(rule instanceof CSSFontFaceRule)) continue;
-      if (!wanted(rule.style.getPropertyValue('font-family'))) continue;
-      const base = sheet.href ?? document.baseURI;
-      let text = rule.cssText;
-      for (const m of text.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)) {
-        const data = await inliner.data(m[2]!, base);
-        text = text.replace(m[0], data ? `url("${data}")` : 'local("none")');
-      }
-      rules.push(text);
-    }
-  }
-  for (const [family, url] of Object.entries(extra)) {
-    if (!families.has(family)) continue;
-    const data = await inliner.data(url);
-    if (data) rules.push(`@font-face{font-family:"${family}";src:url("${data}")}`);
-  }
-  return rules.join('\n');
 }
 
 /** Draw `root` (as the browser shows it now) into a canvas. */

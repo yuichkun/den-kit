@@ -13,6 +13,8 @@ import { skinParams } from '../work/skins.ts';
 import { lookCss } from '../work/ui.ts';
 import { boxCss, fillCss, widgetVars, type AssetUrl } from './css.ts';
 import { LEVEL, TAP, analyserTap, type Meters } from './meters.ts';
+import { WORK_FONTS } from './code-frames.ts';
+import { workFontUrls } from './inline-assets.ts';
 import { SCALE } from './canvas-runtime.ts';
 import type { PluginSpec, WidgetSpec } from './spec.ts';
 import PluginElement from './PluginElement.vue';
@@ -49,6 +51,10 @@ const emit = defineEmits<{
 }>();
 
 const url: AssetUrl = id => props.assetUrls?.[id] ?? null;
+provide(
+  WORK_FONTS,
+  computed(() => workFontUrls(props.spec.assets, url)),
+);
 const stage = ref<HTMLElement | null>(null);
 const box = ref({ w: 0, h: 0 });
 const scale = computed(() =>

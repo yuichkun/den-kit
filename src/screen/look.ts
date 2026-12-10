@@ -7,7 +7,8 @@
 import { createApp, h, nextTick, type App } from 'vue';
 import type { Catalog } from '../work/catalog.ts';
 import type { PatchDocument } from '../work/schema.ts';
-import { assetFontFamilies, isFontAsset, assetsOf } from '../work/ui.ts';
+import { workFontUrls } from './inline-assets.ts';
+import { assetsOf } from '../work/ui.ts';
 import { pluginSpec } from './build.ts';
 import { capture, pngBytes } from './capture.ts';
 import {
@@ -330,15 +331,7 @@ export async function lookAt(
     const measured = measure(doc, panel);
     const W = doc.panel.width,
       H = doc.panel.height;
-    const fontUrls = Object.fromEntries(
-      Object.values(assetsOf(doc.files))
-        .filter(isFontAsset)
-        .flatMap(a =>
-          options.assetUrls[a.id]
-            ? assetFontFamilies(a.id).map(family => [family, options.assetUrls[a.id]!])
-            : [],
-        ),
-    );
+    const fontUrls = workFontUrls(assetsOf(doc.files), id => options.assetUrls[id] ?? null);
     const base = { width: W, height: H, fontUrls, rootStyle: { transform: 'none' } };
     // With and without the letters (keeping their shadows, and not): the difference finds the letters, the rest is what is behind them.
     const full = await capture(panel, base);
