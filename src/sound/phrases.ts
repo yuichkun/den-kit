@@ -92,3 +92,25 @@ export function phraseEvents(phrase: Phrase, maxQuanta = phrase.quanta) {
       payload: { type: e.type, note: e.note, velocity: e.velocity, channel: 0 },
     }));
 }
+
+/** Leave room to hear the release of notes still held when the listening render cuts off. */
+export function listenPhraseEvents(phrase: Phrase, seconds: number) {
+  const samples = Math.round(seconds * 48000);
+  const events = phraseEvents(phrase, samples / 128);
+  if (samples >= phrase.quanta * 128) return events;
+
+  const held = new Map<number, number>();
+  for (const { atSample, payload } of events) {
+    if (payload.type === 'noteOn') held.set(payload.note, atSample);
+    else held.delete(payload.note);
+  }
+  const release = Math.max(samples - 2 * 48000, Math.floor(samples / 2));
+  for (const [note, onset] of held) {
+    events.push({
+      name: 'midi',
+      atSample: Math.max(onset, release),
+      payload: { type: 'noteOff', note, velocity: 0, channel: 0 },
+    });
+  }
+  return events.sort((a, b) => a.atSample - b.atSample);
+}
