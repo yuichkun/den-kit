@@ -537,6 +537,92 @@ describe('building the plugin screen by hand', () => {
     await page.close();
   });
 
+  it('each draw starts with the settings from the latest canvas setup', async () => {
+    const { page } = await openKit(h);
+    await pluginEdit(page);
+    const settings = async (width: number, opacity: number) => {
+      const prefix = `Canvas ${width} ${opacity}: `;
+      const msg = await page.waitForEvent('console', msg => msg.text().startsWith(prefix));
+      return JSON.parse(msg.text().slice(prefix.length));
+    };
+
+    const first = settings(200, 0.5);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addElement',
+          element: {
+            id: 'ink',
+            kind: 'canvas',
+            rect: { x: 40, y: 40, w: 200, h: 100 },
+            code: `let frames = 0;
+export default {
+  setup(ctx, f) {
+    frames = 0;
+    ctx.lineWidth = f.w === 200 ? 7 : 9;
+    ctx.font = 'bold 20px serif';
+    ctx.globalAlpha *= f.props.opacity ?? 0.5;
+  },
+  draw(ctx, f) {
+    if (++frames === 11) {
+      const prefix = 'Canvas ' + f.w + ' ' + (f.props.opacity ?? 0.5) + ': ';
+      console.log(prefix + JSON.stringify([ctx.lineWidth, ctx.font, ctx.globalAlpha]));
+    }
+    ctx.lineWidth = 2;
+    ctx.font = '12px monospace';
+    ctx.globalAlpha = 1;
+  }
+};`,
+          },
+        },
+      ]),
+    );
+    assert.deepEqual(await first, [7, 'bold 20px serif', 0.5]);
+
+    const resized = settings(240, 0.5);
+    await kit(page, k =>
+      k.commit([{ op: 'setRect', id: 'ink', rect: { x: 40, y: 40, w: 240, h: 100 } }]),
+    );
+    assert.deepEqual(await resized, [9, 'bold 20px serif', 0.5]);
+
+    const changed = settings(240, 0.25);
+    await kit(page, k =>
+      k.commit([{ op: 'updateElement', id: 'ink', set: { props: { opacity: 0.25 } } }]),
+    );
+    assert.deepEqual(await changed, [9, 'bold 20px serif', 0.25]);
+    await page.close();
+  });
+
+  it('fills the center with the color set in canvas setup on frame eleven', async () => {
+    const { page } = await openKit(h);
+    await pluginEdit(page);
+    const pixel = page.waitForEvent('console', msg => msg.text().startsWith('Center pixel: '));
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addElement',
+          element: {
+            kind: 'canvas',
+            rect: { x: 40, y: 40, w: 200, h: 100 },
+            code: `let frames = 0;
+export default {
+  setup(ctx) { ctx.fillStyle = 'rgb(255, 0, 0)'; },
+  draw(ctx, f) {
+    ctx.fillRect(0, 0, f.w, f.h);
+    if (++frames === 11) {
+      const pixel = ctx.getImageData(ctx.canvas.width / 2, ctx.canvas.height / 2, 1, 1);
+      console.log('Center pixel: ' + pixel.data);
+    }
+  }
+};`,
+          },
+        },
+      ]),
+    );
+    assert.equal((await pixel).text(), 'Center pixel: 255,0,0,255');
+    await page.close();
+  });
+
   it('a canvas keeps its picture and its setup when it moves or the work changes elsewhere, also in its code editor', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
