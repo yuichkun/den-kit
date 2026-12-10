@@ -16,6 +16,7 @@ import { starter } from '../../../src/work/starters.ts';
 import {
   assetUses,
   isColor,
+  LIMITS,
   emptyUi,
   lookCss,
   stackOrder,
@@ -608,6 +609,77 @@ describe('the plugin screen: look, widget styles, size, assets, underlay', () =>
         'assets/wood.jpg'
       ],
     ).toBeUndefined();
+  });
+  it('renames font families in the look along with the file, in one undoable edit', () => {
+    const css = (legacy: string, unique: string) =>
+      [
+        `/* dk-asset-assets_my_woff2 */`,
+        `.dk-asset-assets_my_woff2 { --face: '${legacy}'; font: 20px var(--face); }`,
+        `.title { font-family: ${unique}, dk-asset-assets_my_woff2-other, monospace; }`,
+        `.title::after { content: "dk-asset-assets_my_woff2"; }`,
+        `.image { font-family: dk-asset-assets_wood_jpg; }`,
+        `.nested { --dk-label-font: var(--missing, "${legacy}"); }`,
+        `@media screen { .label { font: medium ${unique}; } }`,
+        `.other { font-family: dk-asset-assets_my_woff2 Display, My dk-asset-assets_my_woff2; }`,
+      ].join('\r\n');
+    const before = css('DK-ASSET-ASSETS_MY_WOFF2', 'dk-font-assets_2f_my_2e_woff2');
+    const doc = apply(
+      base(),
+      { op: 'addAsset', asset: font },
+      {
+        op: 'setLook',
+        look: { css: before, tokens: { font: font.id } },
+      },
+    ).doc;
+    const renamed = undoes(doc, { op: 'updateAsset', id: font.id, set: { name: 'hand' } }).doc;
+    expect(renamed.ui.look.tokens.font).toBe('assets/hand.woff2');
+    expect(renamed.ui.look.css).toBe(
+      css('dk-asset-assets_hand_woff2', 'dk-font-assets_2f_hand_2e_woff2'),
+    );
+    expect(
+      undoes(doc, { op: 'updateAsset', id: wood.id, set: { name: 'oak' } }).doc.ui.look.css,
+    ).toBe(before);
+  });
+  it('keeps a shared legacy family pointing to the remaining font, and follows a case-only rename of a sole font', () => {
+    const css = '.title { font-family: dk-asset-assets_my_woff2, dk-font-assets_2f_my_2e_woff2; }';
+    const doc = apply(
+      base(),
+      { op: 'addAsset', asset: font },
+      { op: 'setLook', look: { css } },
+    ).doc;
+    const rename = (doc: PatchDocument, name: string) =>
+      undoes(doc, {
+        op: 'updateAsset',
+        id: font.id,
+        set: { name },
+      }).doc.ui.look.css;
+    expect(rename(doc, 'MY')).toBe(
+      '.title { font-family: dk-asset-assets_MY_woff2, dk-font-assets_2f__4d__59__2e_woff2; }',
+    );
+    const destination = apply(doc, {
+      op: 'addAsset',
+      asset: { ...font, id: 'assets/Hand.woff2' },
+    }).doc;
+    expect(rename(destination, 'hand')).toBe(
+      '.title { font-family: dk-font-assets_2f_hand_2e_woff2, dk-font-assets_2f_hand_2e_woff2; }',
+    );
+    const shared = apply(doc, { op: 'addAsset', asset: { ...font, id: 'assets/My.woff2' } }).doc;
+    expect(rename(shared, 'hand')).toBe(
+      '.title { font-family: dk-asset-assets_my_woff2, dk-font-assets_2f_hand_2e_woff2; }',
+    );
+  });
+  it('refuses the rename atomically when the rewritten CSS would be too long to reopen', () => {
+    const css = '.title { font-family: dk-asset-assets_my_woff2; }'.padEnd(LIMITS.css);
+    const doc = apply(
+      base(),
+      { op: 'addAsset', asset: font },
+      { op: 'setLook', look: { css } },
+    ).doc;
+    expect(
+      failure(() => apply(doc, { op: 'updateAsset', id: font.id, set: { name: 'hand' } })).code,
+    ).toBe('too-large');
+    expect(doc.files[font.id]).toBeDefined();
+    expect(doc.ui.look.css).toBe(css);
   });
   it('a rename keeps from the name what a file name can keep, as adding a file does, and refuses a name with none of it', () => {
     const doc = base();

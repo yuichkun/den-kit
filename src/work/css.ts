@@ -93,7 +93,10 @@ const isName = (c: string) => isNameStart(c) || isDigit(c) || c === '-';
 const isControl = (c: string) => c < ' ' || c === '\x7f';
 const isNonPrintable = (c: string) => isControl(c) && c !== '\t' && c !== '\n';
 
-function tokenize(source: string): Token[] {
+function tokenize(
+  source: string,
+  span?: (token: Token, start: number, end: number) => void,
+): Token[] {
   const s = source.replace(/\r\n?|\f/g, '\n').replaceAll('\0', '\ufffd');
   const out: Token[] = [];
   let i = 0;
@@ -196,6 +199,8 @@ function tokenize(source: string): Token[] {
     return null;
   };
   while (i < s.length) {
+    const start = i;
+    const count = out.length;
     const c = s[i]!;
     if (c === '/' && at(i + 1) === '*') {
       const end = s.indexOf('*/', i + 2);
@@ -242,6 +247,7 @@ function tokenize(source: string): Token[] {
       if (':;,()[]{}'.includes(c)) out.push({ t: 'p', v: c });
       else if (c !== '\\') out.push({ t: 'delim', v: c });
     }
+    if (span && out.length > count) span(out[count]!, start, i);
   }
   return out;
 }
@@ -367,32 +373,100 @@ function variablesRead(nodes: Node[], into = new Set<string>()): Set<string> {
   }
   return into;
 }
-/** The custom properties an animation's name can come from: those an animation reads, and those these read. */
-function animatedProperties(tree: Node[]): Set<string> {
-  const animated = new Set<string>();
-  /** Custom property → the custom properties its values read. */
-  const reads = new Map<string, Set<string>>();
-  const walk = (nodes: Node[]) => {
-    let start = true;
-    for (let i = 0; i < nodes.length; i++) {
-      const n = nodes[i]!;
-      if (n.t === 'block') walk(n.body);
-      if (start && n.t === 'ident') {
-        let k = i + 1;
-        while (nodes[k]?.t === 'ws') k++;
-        if (isPunct(nodes[k], ':')) {
-          const value = nodes.slice(k + 1, statementEnd(nodes, k + 1));
-          if (ANIMATION.has(n.v.toLowerCase())) variablesRead(value, animated);
-          else if (n.v.startsWith('--'))
-            variablesRead(value, reads.get(n.v) ?? reads.set(n.v, new Set()).get(n.v)!);
-        }
+/** Visit declarations with their values, including those inside nested rules. */
+function declarations(tree: Node[], visit: (name: string, value: Node[]) => void) {
+  let start = true;
+  for (let i = 0; i < tree.length; i++) {
+    const n = tree[i]!;
+    if (n.t === 'block' && n.open === '{') declarations(n.body, visit);
+    if (start && n.t === 'ident') {
+      let k = i + 1;
+      while (tree[k]?.t === 'ws') k++;
+      if (isPunct(tree[k], ':')) {
+        const end = statementEnd(tree, k + 1);
+        if (!isCurly(tree[end])) visit(n.v, tree.slice(k + 1, end));
       }
-      if (n.t !== 'ws') start = isPunct(n, ';') || isCurly(n);
+    }
+    if (n.t !== 'ws') start = isPunct(n, ';') || isCurly(n);
+  }
+}
+
+/** The custom properties the named properties read, directly or through other custom properties. */
+function variablesOf(
+  tree: Node[],
+  properties: Pick<ReadonlySet<string>, 'has'>,
+  implicit: readonly string[] = [],
+) {
+  const used = new Set(implicit);
+  const reads = new Map<string, Set<string>>();
+  declarations(tree, (name, value) => {
+    if (properties.has(name.toLowerCase())) variablesRead(value, used);
+    else if (name.startsWith('--'))
+      variablesRead(value, reads.get(name) ?? reads.set(name, new Set()).get(name)!);
+  });
+  for (const property of used) for (const read of reads.get(property) ?? []) used.add(read);
+  return used;
+}
+
+const FONT_PROPERTIES = new Set(['font', 'font-family']);
+
+/** Retarget font names in the author's CSS, preserving the source around each name. */
+export function renameFontFamilies(
+  css: string,
+  families: ReadonlyMap<string, string>,
+  fontVariables: readonly string[],
+): string {
+  const spans = new Map<Token, [number, number]>();
+  const tree = parse(
+    tokenize(css, (token, start, end) => {
+      if ((token.t === 'ident' || token.t === 'str') && families.has(token.v.toLowerCase()))
+        spans.set(token, [start, end]);
+    }),
+  );
+  if (!spans.size) return css;
+  const variables = variablesOf(tree, FONT_PROPERTIES, fontVariables);
+  // Token positions count a CRLF as one character. Keep the author's line endings in the edit.
+  const offsets = css.includes('\r\n')
+    ? Array.from(css.matchAll(/\r\n|[\s\S]/g), m => m.index).concat(css.length)
+    : null;
+  let out = '',
+    copied = 0;
+  const replace = (value: Node[], shorthand: boolean) => {
+    const nodes = value.filter(n => n.t !== 'ws');
+    for (const [i, n] of nodes.entries()) {
+      if (n.t === 'fn' && n.v.toLowerCase() === 'var') {
+        const comma = n.body.findIndex(v => isPunct(v, ','));
+        if (comma >= 0) replace(n.body.slice(comma + 1), shorthand);
+      }
+      if (n.t !== 'str' && n.t !== 'ident') continue;
+      const span = spans.get(n);
+      if (!span) continue;
+      // Unquoted words separated by spaces make one family name. A shorthand
+      // may start the family after a named size or a line height.
+      const previous = nodes[i - 1],
+        slash = nodes[i - 2];
+      const followsSize =
+        shorthand &&
+        previous?.t === 'ident' &&
+        ((slash?.t === 'delim' && slash.v === '/') ||
+          /^(?:xx?-small|small|medium|large|x{1,3}-large|smaller|larger|math)$/i.test(previous.v));
+      if (
+        n.t === 'ident' &&
+        (nodes[i + 1]?.t === 'ident' || (previous?.t === 'ident' && !followsSize))
+      )
+        continue;
+      const start = offsets?.[span[0]] ?? span[0],
+        end = offsets?.[span[1]] ?? span[1];
+      const quote = n.t === 'str' ? css[start]! : '';
+      out += css.slice(copied, start + quote.length) + families.get(n.v.toLowerCase())!;
+      copied = quote && css[end - 1] === quote ? end - 1 : end;
     }
   };
-  walk(tree);
-  for (const property of animated) for (const read of reads.get(property) ?? []) animated.add(read);
-  return animated;
+  declarations(tree, (name, value) => {
+    if (FONT_PROPERTIES.has(name.toLowerCase()) || variables.has(name))
+      replace(value, name.toLowerCase() !== 'font-family');
+  });
+  return out + css.slice(copied);
 }
 
 /**
@@ -402,7 +476,7 @@ function animatedProperties(tree: Node[]): Set<string> {
 export function scopedCss(css: string, options: ScopedCssOptions): string {
   const tree = parse(tokenize(css));
   const names = keyframesNames(tree);
-  const animated = animatedProperties(tree);
+  const animated = variablesOf(tree, ANIMATION);
   const out = new Writer();
   const renamed = (name: string) => identText(`${options.prefix}-${name}`);
   const writeUrl = (target: string | null) => {
