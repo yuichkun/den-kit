@@ -220,7 +220,7 @@ function send(
     alt: e.altKey,
     meta: e.metaKey || e.ctrlKey,
   };
-  return runner?.pointer(event, { ...pointer }, controls()) ?? -1;
+  return runner?.pointer(event, pointer, controls) ?? -1;
 }
 const live = () => props.play && interactive.value && runner && !runner.stopped;
 function down(e: PointerEvent) {
