@@ -82,7 +82,12 @@ says the project tools belong to the work that started them, see
 den-kit saves each change by itself ([Saving and backups](usage.md#saving-and-backups)). When
 it cannot, it says **den-kit could not save your changes; export the work to keep it.** Export
 the work right away with **Patch** → **Export**, and choose where to save the work file.
-den-kit tries to save again with each change you make, and says so again each time it cannot.
+den-kit keeps trying to save as you edit. While the warning is visible, further failures
+show no additional warning. After it disappears, the next failed save shows it again.
+
+If saving or importing into **My parts** fails, the palette shows the last saved library.
+Choose **My parts** → **Export…** to keep a copy of that library. Remove parts you no
+longer need and try the save or import again.
 
 When den-kit says as it opens that it **could not read some of what it saved**, what it saved
 stays as it was: den-kit saves no changes over it, and says that it could not save them. Quit
