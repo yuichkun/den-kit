@@ -1,0 +1,130 @@
+// A code part keeps moving a control while the person edits. Read the host's
+// stored record before pagehide, which would otherwise hide a missed autosave.
+import { after, before, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+
+let h: Harness;
+before(async () => {
+  h = await startHarness({ pod: true });
+});
+after(async () => {
+  await h?.close();
+});
+
+it(
+  'keeps a human edit while a code part continues setting a control',
+  { timeout: 120000 },
+  async () => {
+    const { page, errors } = await openKit(h, {
+      clearStorage: false,
+      startScreen: true,
+      start: false,
+    });
+    await page
+      .getByTestId('start-screen')
+      .getByRole('button', { name: 'Bass', exact: true })
+      .click();
+    await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
+    await waitCompiled(page);
+    const created = await page.evaluate(() => {
+      const k = (window as any).__kit;
+      const files = Object.fromEntries(
+        [...k.pod.wanted()].filter(
+          ([path]: any) => !path.startsWith('src/kit/behaviors/') && path !== 'src/kit/controls.ts',
+        ),
+      );
+      const result = k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'moving',
+            type: 'ui.knob',
+            label: 'Moving control',
+            panel: { x: 20, y: 140, w: 110, h: 130 },
+            config: { min: 0, max: 100, scale: 'linear' },
+            values: { value: 0 },
+          },
+        },
+        {
+          op: 'setProjectFiles',
+          files: {
+            ...files,
+            'src/parts/moving.ts': `import { part } from '../kit';
+export default part({ mount(root, kit) {
+  const button = root.appendChild(document.createElement('button'));
+  button.textContent = 'Start moving';
+  const display = root.appendChild(document.createElement('output'));
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let moves = 0;
+  button.onclick = () => {
+    if (timer !== undefined) { clearInterval(timer); timer = undefined; kit.end(); button.textContent = 'Start moving'; return; }
+    kit.begin();
+    timer = setInterval(() => { kit.set('moving', ++moves % 100); display.textContent = String(moves); }, 100);
+    button.textContent = 'Stop moving';
+  };
+  return () => { clearInterval(timer); kit.end(); };
+} });\n`,
+          },
+        },
+        {
+          op: 'addElement',
+          element: {
+            id: 'movingPart',
+            kind: 'code',
+            part: 'moving',
+            rect: { x: 20, y: 20, w: 240, h: 100 },
+            props: {},
+          },
+        },
+      ]);
+      return { ok: result.ok, error: result.error?.message };
+    });
+    assert.equal(created.ok, true, created.error);
+    await page.getByTestId('view-plugin').click();
+    await page.waitForSelector('[data-element="movingPart"] [data-code-state=ready]', {
+      timeout: 60000,
+    });
+    const frame = page.frames().find(f => f.url().includes('part=moving'))!;
+    assert.ok(frame, 'the code part has its own frame');
+    const saved = () =>
+      page.evaluate(async () => {
+        const raw = await (window as any).__kit.host.storage.read('den-kit:editor:work');
+        return JSON.parse(JSON.parse(raw).text);
+      });
+    await page.waitForTimeout(500);
+    assert.equal((await saved()).name, 'Bass');
+    await frame.getByRole('button', { name: 'Start moving' }).click();
+    await frame.waitForFunction(() => Number(document.querySelector('output')?.textContent) >= 2);
+    await page.getByTestId('patch-name').fill('Autosaved Bass');
+    await page.getByTestId('patch-name').press('Tab');
+    await frame.waitForFunction(() => Number(document.querySelector('output')?.textContent) >= 25);
+    const first = await saved();
+    assert.equal(first.name, 'Autosaved Bass');
+    assert.ok(first.nodes.moving.values.value > 0);
+    await frame.waitForFunction(() => Number(document.querySelector('output')?.textContent) >= 50);
+    const second = await saved();
+    assert.ok(second.revision > first.revision, 'saving continues after the first deadline');
+    assert.ok(second.nodes.moving.values.value > first.nodes.moving.values.value);
+    assert.equal(await frame.getByRole('button').textContent(), 'Stop moving');
+
+    // Reopen a snapshot of the actual storage while the source page is still moving.
+    // No closing handler gets a chance to save the source's in-memory document.
+    const context = await h.browser.newContext({
+      storageState: await page.context().storageState({ indexedDB: true }),
+    });
+    const reopened = await context.newPage();
+    await reopened.goto(h.url);
+    await reopened.waitForSelector('[data-testid=patch-name]');
+    assert.equal(await reopened.getByTestId('patch-name').inputValue(), 'Autosaved Bass');
+    await context.close();
+    await frame.getByRole('button', { name: 'Stop moving' }).click();
+    await page.waitForTimeout(300);
+    assert.equal(
+      (await saved()).nodes.moving.values.value,
+      await page.evaluate(() => (window as any).__kit.doc.value.nodes.moving.values.value),
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  },
+);

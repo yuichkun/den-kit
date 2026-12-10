@@ -266,6 +266,7 @@ export class KitSession {
   private compileSerial = 0;
   private compileTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveMaxTimer: ReturnType<typeof setTimeout> | null = null;
   private toastSerial = 0;
   private storage: StorageLike | null;
 
@@ -1809,15 +1810,20 @@ export class KitSession {
   private scheduleSave() {
     if (!this.storage || this.refused.value) return;
     if (this.saveTimer) clearTimeout(this.saveTimer);
-    // After each change (a drag's moves coalesce): the host keeps the record.
+    // Coalesce a drag's moves, but keep saving while changes continue.
     this.saveTimer = setTimeout(() => this.saveNow(), 250);
+    this.saveMaxTimer ??= setTimeout(() => this.saveNow(), 2000);
   }
   saveNow() {
-    if (this.refused.value || !this.storage) return;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
+    if (this.saveMaxTimer) {
+      clearTimeout(this.saveMaxTimer);
+      this.saveMaxTimer = null;
+    }
+    if (this.refused.value || !this.storage) return;
     if (this.unreadHeld) return;
     try {
       this.storage.setItem(AUTOSAVE_KEY, JSON.stringify(makeSaveRecord(this.doc.value)));
