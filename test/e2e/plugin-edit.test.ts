@@ -9,7 +9,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
@@ -783,6 +783,68 @@ export default {
       'export default function draw(ctx, f) {\n  ctx.fillRect(0, 0, f.w, f.h);\n}',
     );
     await status.waitFor({ state: 'detached', timeout: 10000 });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a lamp added to Bass lights while a note sounds, and From can keep it dark', async () => {
+    const { page, errors } = await openKit(h, { startScreen: true, start: false });
+    await page.locator('[data-card=bass]').click();
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await pluginEdit(page);
+    await page.keyboard.press('Shift+Space');
+    await page.locator('[data-insert=led]').click();
+    const lights = page.getByLabel('Lights', { exact: true });
+    const from = page.getByLabel('From', { exact: true });
+    assert.equal(await lights.inputValue(), '@level');
+    assert.equal(await from.inputValue(), '0');
+
+    const lit = page.locator('[data-element=led1] .led.lit');
+    const dark = page.locator('[data-element=led1] .led:not(.lit)');
+    await page.getByTestId('plugin-play').click();
+    await dark.waitFor();
+    await page.keyboard.down('KeyA');
+    await lit.waitFor();
+    await page.keyboard.up('KeyA');
+    await dark.waitFor();
+
+    await page.getByTestId('plugin-edit').click();
+    await page.locator('[data-shield=led1]').click();
+    await from.press('End');
+    assert.equal(await from.inputValue(), '1');
+    await page.getByTestId('plugin-play').click();
+    await page.keyboard.down('KeyA');
+    assert.ok((await outputPeak(page)) > 0.001, 'the bass note sounds');
+    assert.equal(await lit.count(), 0);
+    await page.keyboard.up('KeyA');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a switch lamp follows its switch and changing to sound selects the sound threshold', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await pluginEdit(page);
+    for (const key of ['toggle', 'led']) {
+      await page.keyboard.press('Shift+Space');
+      await page.locator(`[data-insert=${key}]`).click();
+    }
+    const lights = page.getByLabel('Lights', { exact: true });
+    const from = page.getByLabel('From', { exact: true });
+    assert.equal(await lights.inputValue(), 'toggle1');
+    assert.equal(await from.inputValue(), '0.5');
+    await lights.selectOption('@level');
+    assert.equal(await from.inputValue(), '0');
+    await lights.selectOption('toggle1');
+    assert.equal(await from.inputValue(), '0.5');
+    await page.getByTestId('plugin-play').click();
+    const toggle = page.locator('[data-widget=toggle1] dk-toggle');
+    const lit = page.locator('[data-element=led1] .led.lit');
+    assert.equal(await lit.count(), 0);
+    await toggle.click();
+    await lit.waitFor();
+    await toggle.click();
+    await lit.waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
     await page.close();
   });

@@ -8,6 +8,11 @@ export interface Meters {
 }
 export const LEVEL: InjectionKey<Ref<Meters>> = Symbol('den-kit-level');
 
+/** The sound lamp's From slider spans -60 to 0 dBFS in equal steps. */
+export function soundLampLit(rms: number, threshold: number): boolean {
+  return 20 * Math.log10(rms) >= -60 + 60 * threshold;
+}
+
 /** Reads the output: the waveform, a 0..1 spectrum (dB-scaled), the RMS level and the peak. */
 export interface AudioTap {
   read(wave: Float32Array, spectrum: Float32Array): Meters;
