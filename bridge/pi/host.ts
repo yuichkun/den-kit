@@ -76,13 +76,15 @@ export const emptyRoutes = (): RouteState => ({ using: null, enabled: {} });
 function modelList(id: Route, way: SavedWay): AIModel[] {
   return offeredModels({ route: id, catalog: way.catalog });
 }
-function valid(settings: AISettings, models: AIModel[]) {
-  const model = models.find(m => m.id === settings.model);
-  return (
-    !!model &&
-    (!settings.effort || model.efforts.includes(settings.effort)) &&
-    (!settings.speed || model.speeds.some(s => s.id === settings.speed))
-  );
+function resolveSettings(settings: AISettings, models: AIModel[]): AISettings | null {
+  const model = models.find(m => (settings.model ? m.id === settings.model : m.isDefault));
+  if (
+    !model ||
+    (settings.effort && !model.efforts.includes(settings.effort)) ||
+    (settings.speed && !model.speeds.some(s => s.id === settings.speed))
+  )
+    return null;
+  return { ...settings, model: model.id };
 }
 
 export class RuntimeHost implements AgentRuntime {
@@ -181,11 +183,11 @@ export class RuntimeHost implements AgentRuntime {
       this.idle();
       const id = this.saved.using,
         way = id && this.saved.enabled[id];
-      if (!id || !way || !valid(settings, modelList(id, way)))
-        throw Error('Choose an offered model setting.');
+      const choice = id && way && resolveSettings(settings, modelList(id, way));
+      if (!id || !way || !choice) throw Error('Choose an offered model setting.');
       this.commit({
         ...this.saved,
-        enabled: { ...this.saved.enabled, [id]: { ...way, settings } },
+        enabled: { ...this.saved.enabled, [id]: { ...way, settings: choice } },
       });
       return this.info()!;
     },

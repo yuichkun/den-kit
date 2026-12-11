@@ -150,6 +150,18 @@ export async function instrumentSession() {
               return call('kit_apply_ops', {
                 ops: [{ op: 'setValue', node: 'filter1', port: 'resonance', value: 3 }],
               });
+            if (phrase === 'build a bass')
+              return call('kit_apply_ops', {
+                ops: [
+                  { op: 'addNode', node: { id: 'bassVoice', type: 'kit.voiceIn' } },
+                  { op: 'addNode', node: { id: 'bassOsc', type: 'den.oscillator' } },
+                  { op: 'addNode', node: { id: 'bassMix', type: 'kit.voiceMix' } },
+                  { op: 'addNode', node: { id: 'bassOut', type: 'kit.out' } },
+                  connect('bassVoice', 'pitch', 'bassOsc', 'frequency'),
+                  connect('bassOsc', 'out', 'bassMix', 'in'),
+                  connect('bassMix', 'out', 'bassOut', 'left'),
+                ],
+              });
             if (phrase === 'acid team please')
               return ['Sound', 'Screen'].map(name => ({
                 type: 'toolCall' as const,
@@ -182,7 +194,7 @@ export async function instrumentSession() {
               await pause(1600, undefined, { signal: options?.signal });
               return say('The instrument is ready.');
             }
-            if (phrase === 'slow please') {
+            if (phrase === 'slow please' || phrase === 'slow down please') {
               await pause(2200, undefined, { signal: options?.signal });
               return call('kit_apply_ops', { ops: [cutoff(1500)] });
             }

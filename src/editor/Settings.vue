@@ -111,7 +111,10 @@ async function action(fn: () => Promise<unknown>, kind: SettingsAction) {
   refreshing = false;
   try {
     await withTimeout(fn());
-    if (kind === 'settings') saved.value = true;
+    if (kind === 'settings') {
+      chosen = false;
+      saved.value = true;
+    }
     await refresh();
   } catch (e) {
     error.value = settingsError(e, kind);

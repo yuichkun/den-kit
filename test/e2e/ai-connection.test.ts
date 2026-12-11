@@ -71,7 +71,10 @@ test('connect and select all four ways from desktop Settings and send a request 
   const host = new RuntimeHost({
     initial: { using: null, enabled: {} },
     enable: async id => ({
-      catalog: [{ id: 'studio', name: 'Studio ' + id, images: false, contextWindow: 32000 }],
+      catalog: [
+        { id: 'studio', name: 'Studio ' + id, images: false, contextWindow: 32000 },
+        { id: 'studio-small', name: 'Studio Small', images: false, contextWindow: 16000 },
+      ],
       sealed: 'opaque fixture',
     }),
     engine: () =>
@@ -123,6 +126,28 @@ test('connect and select all four ways from desktop Settings and send a request 
       await row.getByRole('button', { name: 'Remove', exact: true }).waitFor();
       if (id !== 'plan') await row.getByRole('button', { name: 'Use', exact: true }).click();
       await row.getByText('In use', { exact: false }).waitFor();
+      if (id === 'plan') {
+        const model = page.getByTestId('desktop-model');
+        const save = page.getByTestId('desktop-settings-save');
+        await model.selectOption('studio-small');
+        await save.click();
+        await page.getByText('Saved. Your next AI request will use these settings.').waitFor();
+        await page.getByRole('button', { name: 'Close settings' }).click();
+        await page.getByTestId('desktop-settings-open').click();
+        await page.waitForFunction(
+          () =>
+            document.querySelector<HTMLSelectElement>('[data-testid=desktop-model]')?.value ===
+            'studio-small',
+        );
+        await model.selectOption('');
+        await save.click();
+        await page.getByText('Saved. Your next AI request will use these settings.').waitFor();
+        await page.waitForFunction(
+          () =>
+            document.querySelector<HTMLSelectElement>('[data-testid=desktop-model]')?.value ===
+            'studio',
+        );
+      }
       await page.getByRole('button', { name: 'Close settings' }).click();
       if (!(await page.getByTestId('ai-input').isVisible()))
         await page.getByTestId('ai-open').click();

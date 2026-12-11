@@ -2,6 +2,7 @@
 // sound goes on; Enter / double-click go inside, breadcrumbs and Esc come out;
 // a knob of the part (◆) turned inside sets the use we came through, without
 // recompiling; edits inside reach every use; ⇧⌘G and ⌘Z put things back.
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -9,7 +10,7 @@ import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from '.
 
 let h: Harness;
 before(async () => {
-  h = await startHarness({ bridge: false });
+  h = await startHarness({ bridge: false, localBrowser: true });
 });
 after(async () => {
   await h?.close();
@@ -462,12 +463,29 @@ describe('parts', () => {
     await page.close();
   });
 
-  it('opens an empty part from the start screen', async () => {
-    const { page, errors } = await openKit(h, { startScreen: true, start: false });
-    await page.locator('[data-card=part]').click();
-    await page.getByTestId('part-crumbs').waitFor();
+  it('the start screen starts from an empty part, opened from the inside; what was typed is asked there', async t => {
+    const fixture = await instrumentSession();
+    const withAI = await startHarness({ runtime: fixture.host, localBrowser: true });
+    t.after(async () => {
+      await withAI.close();
+      await fixture.close();
+    });
+    const { page, errors } = await openKit(withAI, { startScreen: true, start: false });
+    await page.waitForFunction(() => (window as any).__kit.llm.ready);
+    await page.waitForSelector('[data-testid=start-screen]');
+    await page.fill('[data-testid=start-describe]', 'Rain');
+    await page.click('[data-card=part]');
+    await page.waitForSelector('[data-testid=part-crumbs]');
+    assert.equal(await page.locator('[data-testid=part-crumbs] .crumb.here').textContent(), 'Rain');
     assert.deepEqual(await kit(page, k => k.partPath.value), ['part1']);
     assert.deepEqual(await shown(page), ['partOut1']);
+    // The request typed on the start screen was asked inside the part.
+    await page.waitForFunction(() => (window as any).__kit.requests.history.value.length > 0);
+    assert.deepEqual(await kit(page, k => k.requests.history.value[0].where), {
+      path: ['part1'],
+      part: 'part',
+      name: 'Rain',
+    });
     assert.deepEqual(errors, []);
     await page.close();
   });

@@ -1,4 +1,8 @@
-// Settings keeps editor shortcuts inside the dialog until it closes.
+// Settings, a dialog over the views, holds every key while it is open: the
+// editor's shortcuts behind it (P for the pen, Enter into a part or to the AI
+// prompt, ⌘K) do nothing, and Esc only closes it, with the pen in hand and
+// while an AI request runs, which keeps running.
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -9,11 +13,14 @@ const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
 const DIALOG = '[role=dialog][aria-modal=true]';
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness();
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 /** Opens Settings as ⌘, does; it takes the focus. */
@@ -54,6 +61,40 @@ describe('keys while Settings is open', () => {
     await page.keyboard.press('Escape');
     assert.equal(await dialogOpen(page), false);
     assert.equal((await editor(page)).inking, 'pen');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('Esc closes it while an AI request runs, and the request keeps running', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.waitForFunction(
+      () => {
+        const state = (window as any).__kit.bridge.state.value;
+        return state.connection === 'online' && state.runtime.state === 'ok';
+      },
+      null,
+      {
+        timeout: 30000,
+      },
+    );
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('slow down please');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => (window as any).__kit.llm.busy.value, null, {
+      timeout: 20000,
+    });
+    await openSettings(page);
+    await page.keyboard.press('Escape');
+    assert.equal(await dialogOpen(page), false);
+    await page.waitForTimeout(500);
+    assert.equal(await kit(page, k => k.llm.busy.value), true);
+    assert.notEqual(await kit(page, k => k.requests.history.value.at(-1).status), 'stopped');
+    // Esc outside Settings still stops it.
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !(window as any).__kit.llm.busy.value, null, {
+      timeout: 30000,
+    });
     assert.deepEqual(errors, []);
     await page.close();
   });
