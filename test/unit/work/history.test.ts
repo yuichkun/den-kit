@@ -171,6 +171,75 @@ describe('undo steps', () => {
     expect(value(w.state.doc, 'filter1', 'cutoff')).toBe(1234);
   });
 
+  function envelopePart() {
+    const w = work();
+    w.edit(
+      [
+        { op: 'addNode', node: { id: 'env1', type: 'den.envelope' } },
+        {
+          op: 'connect',
+          from: { node: 'env1', port: 'level' },
+          to: { node: 'out1', port: 'left' },
+        },
+        { op: 'makePart', ids: ['env1'], name: 'Env' },
+      ],
+      PERSON,
+    );
+    return w;
+  }
+
+  it('undo and redo keep part defaults in step when a request and a drag turn different knobs', () => {
+    const w = envelopePart();
+    const drag = { gesture: 'release' };
+    const request = { group: 'rq1' };
+    w.edit([{ op: 'setValue', node: 'env1', port: 'release', value: 11 }], PERSON, drag);
+    w.edit([{ op: 'setValue', node: 'env1', port: 'attack', value: 28 }], lead, request);
+    w.edit([{ op: 'setValue', node: 'env1', port: 'release', value: 12 }], PERSON, drag);
+    w.edit([{ op: 'addNode', node: { type: 'ui.meter' } }], lead, request);
+
+    function knobs(doc: PatchDocument) {
+      const { attack, release } = doc.nodes.env1!.values;
+      const use = doc.nodes.env2!;
+      return {
+        attack,
+        release,
+        attackDefault: catalog.input(use, 'attack')?.default,
+        releaseDefault: catalog.input(use, 'release')?.default,
+      };
+    }
+    const edited = { attack: 28, release: 12, attackDefault: 28, releaseDefault: 12 };
+    const restored = { ...edited, attack: 0.01, attackDefault: 0.01 };
+    expect(knobs(w.state.doc)).toEqual(edited);
+    const undo = w.state.history.undo(w.state.doc, { catalog });
+    if (!undo || 'error' in undo) throw new Error(undo?.error ?? 'nothing to undo');
+    expect({ kept: undo.kept.map(k => k.key), ...knobs(undo.doc) }).toEqual({
+      kept: [],
+      ...restored,
+    });
+    expect(knobs(w.state.doc)).toEqual(edited);
+    const redo = w.state.history.redo(undo.doc, { catalog })!;
+    expect(knobs(redo.doc)).toEqual(edited);
+    expect(knobs(undo.doc)).toEqual(restored);
+  });
+
+  it('undo and redo of a request keep a use the person removed out of the patch', () => {
+    const w = envelopePart();
+    w.edit([{ op: 'addNode', node: { id: 'env3', type: 'kit.part', part: 'env' } }], PERSON);
+    const request = { group: 'rq1' };
+    w.edit([{ op: 'setValue', node: 'env1', port: 'attack', value: 28 }], lead, request);
+    expect(catalog.input(w.state.doc.nodes.env3!, 'attack')?.default).toBe(28);
+    w.edit([{ op: 'removeNode', id: 'env3' }], PERSON);
+    w.edit([{ op: 'addNode', node: { type: 'ui.meter' } }], lead, request);
+    const undo = w.state.history.undo(w.state.doc, { catalog });
+    if (!undo || 'error' in undo) throw new Error(undo?.error ?? 'nothing to undo');
+    expect(undo.kept).toEqual([]);
+    expect(undo.doc.nodes.env3).toBeUndefined();
+    expect(catalog.input(undo.doc.nodes.env2!, 'attack')?.default).toBe(0.01);
+    const redo = w.state.history.redo(undo.doc, { catalog })!;
+    expect(redo.doc.nodes.env3).toBeUndefined();
+    expect(catalog.input(redo.doc.nodes.env2!, 'attack')?.default).toBe(28);
+  });
+
   it('an edit that was undone no longer stands: undoing the request after it restores everything', () => {
     const w = work();
     const start = value(w.state.doc, 'filter1', 'cutoff');

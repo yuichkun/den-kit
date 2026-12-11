@@ -24,6 +24,7 @@ import {
   detachPart,
   importPart,
   makePart,
+  refreshInterfaces,
   removeParam,
   replacePart,
   syncParts,
@@ -551,10 +552,18 @@ export function invertAll(ops: readonly ResolvedOp[]): ResolvedOp[] {
   return [...ops].reverse().map(invert);
 }
 
-/** Re-apply already-resolved ops (undo/redo). Bumps the revision. */
-export function applyResolvedOps(base: PatchDocument, ops: readonly ResolvedOp[]): PatchDocument {
+/** Replay resolved ops (undo/redo). With a catalog, derive part interfaces from the resulting work. */
+export function applyResolvedOps(
+  base: PatchDocument,
+  ops: readonly ResolvedOp[],
+  catalog?: Catalog,
+): PatchDocument {
   const doc = shallowCopy(base);
-  for (const op of ops) applyResolved(doc, op);
+  for (const op of ops) {
+    if (catalog && op.op === 'setField' && op.field === 'iface') continue;
+    applyResolved(doc, op);
+  }
+  if (catalog && Object.keys(doc.parts).length) refreshInterfaces(doc, catalog);
   doc.revision = base.revision + 1;
   return doc;
 }

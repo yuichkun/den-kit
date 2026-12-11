@@ -37,7 +37,8 @@ export function keysOf(op: ResolvedOp): ChangeKey[] {
     case 'setConfig':
       return [`node:${op.node}/config:${op.key}`];
     case 'setField':
-      return [`node:${op.node}/${op.field}`];
+      // A use's ports and defaults come from its part definition.
+      return op.field === 'iface' ? [] : [`node:${op.node}/${op.field}`];
     case 'setDoc':
       return [`doc/${op.field}`];
     case 'setSize':

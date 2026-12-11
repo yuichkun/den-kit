@@ -998,11 +998,12 @@ function followPorts(draft: PartDraft, id: NodeId) {
   }
 }
 
-/** Work out every use's ports from its part (a document read from a file; edits keep them in step by themselves). */
+/** Work out every use's ports from its part. The nodes record is writable, but its nodes may be shared. */
 export function refreshInterfaces(doc: PatchDocument, catalog: Catalog) {
-  for (const partId of nestingOrder(doc)) {
+  const { members, uses } = index(doc);
+  for (const partId of nestingOrder(doc, members)) {
     const iface = partInterface(doc, catalog, doc.parts[partId]!);
-    for (const use of usesOf(doc, partId)) use.iface = clone(iface);
+    for (const use of uses(partId)) doc.nodes[use.id] = { ...use, iface: clone(iface) };
   }
 }
 
