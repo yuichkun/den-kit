@@ -41,7 +41,7 @@ const over = ref(false);
 
 function commit(...args: Parameters<typeof session.commit>) {
   const r = session.commit(...args);
-  if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+  if (!r.ok) session.toast('warn', r.error.message);
   return r;
 }
 async function addFiles(files: FileList | File[] | null) {

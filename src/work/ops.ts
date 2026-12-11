@@ -835,7 +835,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       if (createsCycle(draft.doc, from.node, to.node))
         fail(
           'cycle',
-          `Connecting ${from.node} → ${to.node} would create a feedback loop.`,
+          `Connecting ${from.node} → ${to.node} would create a feedback loop. To make that connection, route it through a History node.`,
           'Route the feedback through a History node (one-sample delay).',
         );
       const id = intent.id ?? nextEdgeId(draft.doc);
@@ -1197,7 +1197,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         if (!plain.stem)
           fail(
             'bad-value',
-            `"${typed.slice(0, typed.length - plain.ext.length)}" has no character a file name can keep.`,
+            `"${typed.slice(0, typed.length - plain.ext.length)}" has no usable characters. Try "kick 2" or another name using ${FILE_NAME_RULE}.`,
             `Use ${FILE_NAME_RULE}, such as "kick 2".`,
           );
         // The extension says what the file is (typeOfPath), so a rename keeps it.
@@ -1206,7 +1206,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           const { ext } = splitFileName(old!.name, old!.mime);
           fail(
             'bad-value',
-            `"${typed}" names another kind of file; ${old!.name} is ${old!.mime}.`,
+            `"${typed}" names another kind of file. Rename ${old!.name} without an extension${ext ? ` or with ${ext}` : ''}.`,
             `Leave the extension out${ext ? `, or keep ${ext}` : ''}.`,
           );
         }

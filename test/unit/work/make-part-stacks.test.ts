@@ -29,7 +29,7 @@ function expectRefusal(doc: PatchDocument, selected: string, from: string, to: s
     expect.objectContaining({
       name: 'OpError',
       code: 'stacked',
-      message: expect.stringMatching(new RegExp(`${from}.*${to}`)),
+      message: expect.stringContaining(`Select both ${from} and ${to}`),
       hint: expect.stringMatching(/select.*(both|together| and )/i),
     }),
   );

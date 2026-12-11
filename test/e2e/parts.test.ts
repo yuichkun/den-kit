@@ -305,6 +305,33 @@ describe('parts', () => {
     await page.close();
   });
 
+  for (const action of ['shortcut', 'inspector']) {
+    it(`unpacking a stacked part with the ${action} shows the recovery message and keeps it selected`, async () => {
+      const { page, errors } = await openBassPatch();
+      try {
+        const made = await kit(page, k =>
+          k.commit([{ op: 'makePart', ids: ['osc1', 'filter1'], name: 'Tone' }]),
+        );
+        assert.equal(made.ok, true);
+        await pick(page, ['tone1']);
+        await page.getByTestId('stack-section').locator('[data-count="2"]').click();
+        await pick(page, ['tone1']);
+        if (action === 'shortcut') await page.keyboard.press('Control+Shift+KeyG');
+        else await page.getByTestId('part-unpack').click();
+
+        const warning = page.getByTestId('toast').filter({ hasText: 'tone1 runs as' });
+        assert.equal(
+          await warning.innerText(),
+          'tone1 runs as ×2 copies; set it to ×1 before unpacking it.',
+        );
+        assert.deepEqual(await kit(page, k => k.selection.value), ['tone1']);
+        assert.deepEqual(errors, []);
+      } finally {
+        await page.close();
+      }
+    });
+  }
+
   it('⇧⌘G on two picked parts unpacks both as one undo step', async () => {
     const { page, errors } = await fresh();
     await pick(page, ['filter1']);

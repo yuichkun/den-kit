@@ -201,6 +201,7 @@ describe('ops: rejection keeps the document untouched', () => {
       }),
     );
     expect(e.code).toBe('cycle');
+    expect(e.message).toContain('route it through a History node');
     expect(e.hint).toContain('History');
     expect(
       failure(() =>

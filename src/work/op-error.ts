@@ -1,5 +1,5 @@
-// The error every refused edit throws: a code for programs, a message and a
-// hint for people and the AI, and the index of the failing intent.
+// A refused edit carries its index, a code, a message for the editor and AI,
+// and an optional recovery hint for the AI.
 export class OpError extends Error {
   readonly index: number;
   readonly code: string;

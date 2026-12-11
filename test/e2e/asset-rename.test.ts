@@ -93,6 +93,10 @@ describe('renaming an asset', () => {
     await name.fill('pic.wav');
     await name.press('Enter');
     await page.waitForSelector('[data-testid=toast]:has-text("pic.wav")');
+    assert.match(
+      await page.getByTestId('toast').filter({ hasText: 'pic.wav' }).innerText(),
+      /without an extension or with \.png/,
+    );
     assert.deepEqual(Object.keys(await assets(page)).sort(), ['assets/kick.wav', 'assets/pic.png']);
 
     // The Sampler's Files list offers the renamed sound, and not the picture.
