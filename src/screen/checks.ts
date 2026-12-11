@@ -64,8 +64,9 @@ function overlapArea(a: Rect, b: Rect) {
 const PLAYED = new Set(['ui.knob', 'ui.slider', 'ui.toggle', 'ui.button', 'ui.xy']);
 const name = (doc: PatchDocument, id: string) => {
   const n = doc.nodes[id];
+  if (n) return `${id} (${JSON.stringify(n.label ?? id)})`;
   const el = doc.ui.elements[id];
-  return n ? `${id} ("${n.label ?? id}")` : el?.name ? `${id} ("${el.name}")` : id;
+  return el?.name ? `${id} (${JSON.stringify(el.name)})` : id;
 };
 
 /** Alpha of the strongest colour in a list of fills (pictures count as opaque). */

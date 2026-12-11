@@ -462,7 +462,7 @@ export class LlmWorkspace {
         problems: { noun: 'problems', title: 'Problems (continued):' },
         nodes: { noun: 'modules', title: 'Modules (continued):' },
       },
-      continued: `Patch "${doc.name}", continued`,
+      continued: `Patch ${JSON.stringify(doc.name)}, continued`,
       call: n => `kit_get_patch {"from": ${n}}`,
     };
     const absent = (kind: string, there: Record<string, unknown>) => (key: ChangeKey) =>

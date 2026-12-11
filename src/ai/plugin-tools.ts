@@ -130,7 +130,7 @@ export function pluginSource(
       );
     return [
       {
-        text: `Canvas ${el.id}${el.name ? ` "${el.name}"` : ''}, ${rectText(el.rect)}, props ${JSON.stringify(el.props)}:\n${el.code}`,
+        text: `Canvas ${el.id}${el.name ? ` ${JSON.stringify(el.name)}` : ''}, ${rectText(el.rect)}, props ${JSON.stringify(el.props)}:\n${el.code}`,
         // Only what it shows whole: not its look, lock or visibility, nor its place, which it rounds ("element" shows those).
         covers: key => ['code', 'props', 'name'].some(field => key === `element:${el.id}/${field}`),
       },
@@ -194,7 +194,7 @@ export function pluginPage(
   const entry = (list: string, text: string, covers?: Line['covers']) =>
     lines.push({ text, covers, list });
   add(
-    `Plugin "${doc.name}": ${doc.panel.width}×${doc.panel.height} px (design pixels; it scales to the window). Base theme: ${doc.panel.theme}.`,
+    `Plugin ${JSON.stringify(doc.name)}: ${doc.panel.width}×${doc.panel.height} px (design pixels; it scales to the window). Base theme: ${doc.panel.theme}.`,
     key => key === 'doc/name' || key === 'doc/size' || key === 'doc/theme',
   );
   add(
@@ -339,7 +339,7 @@ export function pluginPage(
       off: { noun: 'controls not on the plugin', title: `${OFF_PLUGIN} (continued):` },
       problems: { noun: 'problems', title: `${PROBLEMS} (continued):` },
     },
-    continued: `Plugin "${doc.name}", continued`,
+    continued: `Plugin ${JSON.stringify(doc.name)}, continued`,
     call: n => `kit_get_plugin {"from": ${n}}`,
   });
   if (shown === null)

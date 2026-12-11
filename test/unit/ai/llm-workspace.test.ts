@@ -119,6 +119,53 @@ describe('LlmWorkspace', () => {
     expect((await ws.call('kit_get_patch', {})).text).toContain('"label": "Tone"');
   });
 
+  it.each([
+    ['kit_get_patch', {}],
+    ['kit_get_patch', { from: 1 }],
+    ['kit_get_plugin', {}],
+    ['kit_get_plugin', { from: 1 }],
+    ['kit_get_plugin', { canvas: 'canvas1' }],
+  ] as const)('%s %j keeps quoted and multiline titles within their fields', async (tool, args) => {
+    const read = async (title: string) => {
+      const { doc } = applyIntents(
+        starter('bass', catalog),
+        [
+          { op: 'setName', name: title },
+          { op: 'makePart', ids: ['osc1', 'filter1'], id: 'tone', name: title },
+          { op: 'updatePart', part: 'tone', doc: title, labels: { resonance: title } },
+          { op: 'addNode', node: { id: 'note1', type: 'kit.comment', text: title } },
+          {
+            op: 'addNode',
+            node: {
+              id: 'knob1',
+              type: 'ui.knob',
+              label: title,
+              panel: { x: 0, y: 0, w: 80, h: 80 },
+            },
+          },
+          {
+            op: 'addElement',
+            element: {
+              id: 'canvas1',
+              kind: 'canvas',
+              name: title,
+              rect: { x: 720, y: 0, w: 80, h: 80 },
+              code: 'export default function draw() {\n}',
+            },
+          },
+        ],
+        catalog,
+      );
+      const result = await workspace({}, doc).ws.call(tool, args);
+      expect(result.success, result.text).toBe(true);
+      return result.text;
+    };
+    const plain = await read('Moonrise');
+    expect(plain).toContain('"Moonrise"');
+    const title = 'Mira "Moon"\nEllis';
+    expect(await read(title)).toBe(plain.replaceAll('"Moonrise"', JSON.stringify(title)));
+  });
+
   it('lists and describes module types; unknown types get suggestions', async () => {
     const { ws } = workspace();
     expect((await ws.call('kit_list_blocks', { category: 'modulation' })).text).toContain(

@@ -265,7 +265,7 @@ describe('the LLM and parts', () => {
     expect(bad.success).toBe(false);
     expect(bad.text).toMatch(/not in the same place/);
     const patch = await ws.call('kit_get_patch', {});
-    expect(patch.text).toMatch(/Part drop "Drop" — One drop\. Used by: drop1/);
+    expect(patch.text).toMatch(/Part drop "Drop" — "One drop"\. Used by: drop1/);
     expect(patch.text).toMatch(/"inside": "drop"/);
     expect(validate(state.live, catalog).issues.filter(i => i.severity === 'error')).toEqual([]);
   });
