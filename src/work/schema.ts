@@ -218,21 +218,25 @@ export function partPortStem(partId: string, direction: 'In' | 'Out'): string {
 export function nextNodeId(
   doc: Pick<PatchDocument, 'nodes'> & { ui?: Pick<PluginUi, 'elements' | 'groups'> },
   stem: string,
-  taken: ReadonlySet<string> = new Set(),
+  taken?: ReadonlySet<string>,
+  // Reuse only while adding nodes to the same document, so earlier suffixes stay occupied.
+  nextSuffix?: Map<string, number>,
 ): NodeId {
   const base =
     stem
       .replace(/[^a-zA-Z0-9]/g, '')
       .replace(/^[^a-z]+/, '')
       .slice(0, NODE_STEM_LENGTH) || 'node';
-  for (let n = 1; ; n++) {
+  for (let n = nextSuffix?.get(base) ?? 1; ; n++) {
     const id = `${base}${n}`;
     if (
       !Object.hasOwn(doc.nodes, id) &&
       !(doc.ui && (Object.hasOwn(doc.ui.elements, id) || Object.hasOwn(doc.ui.groups, id))) &&
-      !taken.has(id)
-    )
+      !taken?.has(id)
+    ) {
+      nextSuffix?.set(base, n + 1);
       return id;
+    }
   }
 }
 
