@@ -1500,7 +1500,7 @@ export default {
     await page.close();
   });
 
-  it('Enter presses a focused button or switch and leaves the focus on it (rule 6); elsewhere it goes to the AI input', async () => {
+  it('Enter presses a focused button or switch and leaves the focus on it (rule 6)', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await kit(page, k =>

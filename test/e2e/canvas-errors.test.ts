@@ -5,7 +5,7 @@ import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts'
 
 let h: Harness;
 before(async () => {
-  h = await startHarness({});
+  h = await startHarness();
 });
 after(async () => {
   await h?.close();

@@ -462,6 +462,16 @@ describe('parts', () => {
     await page.close();
   });
 
+  it('opens an empty part from the start screen', async () => {
+    const { page, errors } = await openKit(h, { startScreen: true, start: false });
+    await page.locator('[data-card=part]').click();
+    await page.getByTestId('part-crumbs').waitFor();
+    assert.deepEqual(await kit(page, k => k.partPath.value), ['part1']);
+    assert.deepEqual(await shown(page), ['partOut1']);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('the parts palette places another use; a problem inside shows on the use outside and on the module inside', async () => {
     const { page, errors } = await fresh();
     await kit(page, k => {

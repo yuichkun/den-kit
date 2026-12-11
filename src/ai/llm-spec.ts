@@ -1,6 +1,5 @@
-// What the LLM is told and which tools it gets. Dependency-free: the Node bridge
-// offers these tools to the runtime (as an MCP server, bridge/mcp.ts) and the browser
-// executes them against the live patch (src/ai/llm-workspace.ts).
+// Request instructions and tools for the page’s AI controller. The page runs the
+// tools against the live work in src/ai/llm-workspace.ts.
 
 export interface ToolSpec {
   name: string;
