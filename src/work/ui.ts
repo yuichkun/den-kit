@@ -925,8 +925,13 @@ export function checkElement(v: unknown, ctx: CheckContext): UiElement {
   const base: ElementBase = { id: typeof e.id === 'string' ? e.id : '', rect: checkRect(e.rect) };
   if (e.name !== undefined) base.name = str(e.name, 80, 'name');
   if (e.style !== undefined) base.style = checkStyle(e.style, ctx);
-  if (e.locked !== undefined) base.locked = e.locked === true;
-  if (e.hidden !== undefined) base.hidden = e.hidden === true;
+  for (const flag of ['locked', 'hidden'] as const) {
+    const value = e[flag];
+    if (value === undefined) continue;
+    if (!ctx.lenient && typeof value !== 'boolean')
+      bad('bad-value', `${flag} must be true or false.`);
+    base[flag] = value === true;
+  }
   switch (kind) {
     case 'text': {
       const el: TextElement = {

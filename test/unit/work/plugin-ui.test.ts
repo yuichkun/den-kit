@@ -960,6 +960,19 @@ describe('the plugin screen: saving and loading', () => {
       { op: 'setUnderlay', underlay: { asset: 'assets/wood.jpg', opacity: 0.3, visible: false } },
       { op: 'setPanelSize', width: 420, height: 260 },
     ).doc;
+  it('loads saved elements with non-boolean locked and hidden flags as unlocked and visible', () => {
+    const file = JSON.parse(serializeDocument(rich()));
+    Object.assign(file.ui.elements.text1, { locked: 'yes', hidden: 1 });
+    const parsed = parseDocument(JSON.stringify(file), catalog);
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.report).toEqual([]);
+    expect(parsed.doc.ui.elements.text1).toMatchObject({
+      text: 'den',
+      locked: false,
+      hidden: false,
+    });
+  });
+
   it('export → import keeps everything; the record names file contents by hash only', () => {
     const doc = rich();
     const parsed = parseDocument(serializeDocument(doc), catalog);
