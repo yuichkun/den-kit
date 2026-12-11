@@ -10,6 +10,59 @@ import {
 import { applyIntents } from '../../../src/work/ops.ts';
 import { WORK_LIMITS, sha256 } from '../../../src/work/files.ts';
 import { STARTERS, starter } from '../../../src/work/starters.ts';
+import { commit, History } from '../../../src/work/history.ts';
+import { emptyDocument } from '../../../src/work/schema.ts';
+import { stackOrder } from '../../../src/work/ui.ts';
+import { panelWidgets } from '../../../src/screen/build.ts';
+
+describe('reading the plugin stack', () => {
+  const panel = { x: 10, y: 10, w: 80, h: 80 };
+  const work = {
+    ...emptyDocument('Overlap'),
+    nodes: {
+      scope: { type: 'ui.scope', panel },
+      unplaced: { type: 'ui.toggle' },
+      knob: { type: 'ui.knob', panel },
+      oscillator: { type: 'den.oscillator', panel },
+    },
+    ui: {},
+  };
+
+  it('records overlapping controls in patch order when the file has no layer list', () => {
+    const read = parseDocument(work, catalog, 'import');
+    if (!read.ok) throw new Error(read.error);
+    expect(read.report).toEqual([]);
+    expect(read.doc.ui.order).toEqual(['scope', 'knob']);
+  });
+
+  it.each([
+    { saved: ['knob', 'label'], expected: ['knob', 'label', 'scope'] },
+    { saved: ['knob', 'label', 'scope'], expected: ['knob', 'label', 'scope'] },
+  ])(
+    'preserves the saved layers $saved when reading controls and decorations',
+    ({ saved, expected }) => {
+      const elements = { label: { kind: 'text', text: 'Level', rect: panel } };
+      const read = parseDocument({ ...work, ui: { order: saved, elements } }, catalog);
+      if (!read.ok) throw new Error(read.error);
+      expect(read.report).toEqual([]);
+      expect(read.doc.ui.order).toEqual(expected);
+      const reopened = parseDocument(serializeDocument(read.doc), catalog);
+      expect(reopened).toEqual(read);
+    },
+  );
+
+  it('restores the lower control behind the upper one after deleting it from a loaded patch', () => {
+    const read = parseDocument(work, catalog);
+    if (!read.ok) throw new Error(read.error);
+    const history = new History();
+    const deleted = commit(history, read.doc, [{ op: 'removeNode', id: 'scope' }], catalog);
+    if (!deleted.ok) throw deleted.error;
+    const restored = history.undo(deleted.doc);
+    if (!restored || 'error' in restored) throw new Error('Expected to undo the deletion');
+    const placed = panelWidgets(restored.doc, catalog).map(node => node.id);
+    expect(stackOrder(restored.doc.ui, placed)).toEqual(['scope', 'knob']);
+  });
+});
 
 describe('persistence', () => {
   it('export → import is identical for every starter', () => {

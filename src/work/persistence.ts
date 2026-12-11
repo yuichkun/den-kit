@@ -37,6 +37,7 @@ import {
   checkLook,
   checkWidgetStyle,
   emptyUi,
+  placedWidgets,
   type CheckContext,
 } from './ui.ts';
 import { cutText } from './text.ts';
@@ -470,7 +471,12 @@ export function parseDocument(
       doc.panel.height = Math.min(4000, data.panel.height);
   }
   if (isObject(data.ui)) readUi(data.ui, doc, report, rename);
-  if (!Object.keys(doc.parts).length) return { ok: true, doc, report };
+  function finish(loaded: PatchDocument): ParseResult {
+    // stackOrder draws unlisted controls in patch order. Keep those layers when undo reinserts a node.
+    loaded.ui.order = [...new Set([...loaded.ui.order, ...placedWidgets(loaded, catalog)])];
+    return { ok: true, doc: loaded, report };
+  }
+  if (!Object.keys(doc.parts).length) return finish(doc);
   // Parts: inputs, outputs and parameters follow what is inside; parts nothing uses are dropped (as after any edit).
   try {
     const before = new Set(Object.keys(doc.parts));
@@ -482,7 +488,7 @@ export function parseDocument(
         code: 'dropped-part',
         message: `Dropped part(s) nothing uses: ${gone.join(', ')}.`,
       });
-    return { ok: true, doc: { ...synced, revision: doc.revision }, report };
+    return finish({ ...synced, revision: doc.revision });
   } catch (error) {
     return {
       ok: false,
