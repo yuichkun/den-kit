@@ -133,6 +133,7 @@ export function parseDocument(
     if (THEMES.includes(data.panel.theme as ThemeId)) doc.panel.theme = data.panel.theme as ThemeId;
   }
   const rename = new Map<string, string>();
+  const nextSuffix = new Map<string, number>();
   // Spreads are checked once every node's inputs are known (a part's come from its definition).
   const spreads = new Map<string, Record<string, unknown>>();
   const nodeMap = isObject(data.nodes) ? data.nodes : {};
@@ -159,7 +160,7 @@ export function parseDocument(
     }
     let id = typeof raw.id === 'string' ? raw.id : key;
     if (!NODE_ID_PATTERN.test(id) || doc.nodes[id]) {
-      const fresh = nextNodeId(doc, raw.type.split('.').pop() ?? 'node');
+      const fresh = nextNodeId(doc, raw.type.split('.').pop() ?? 'node', undefined, nextSuffix);
       report.push({
         severity: 'warning',
         code: 'renamed-node',
@@ -657,8 +658,12 @@ function readUi(
       });
     }
   }
-  if (isObject(raw.elements))
-    for (const [key, value] of Object.entries(raw.elements)) {
+  if (isObject(raw.elements)) {
+    const keys = Object.keys(raw.elements);
+    const kept = Math.min(keys.length, LIMITS.elements);
+    for (let i = 0; i < kept; i++) {
+      const key = keys[i]!;
+      const value = raw.elements[key];
       try {
         if (!NODE_ID_PATTERN.test(key) || doc.nodes[key])
           throw new Error('its id is invalid or taken by a module');
@@ -681,6 +686,14 @@ function readUi(
         });
       }
     }
+    const omitted = keys.length - kept;
+    if (omitted > 0)
+      report.push({
+        severity: 'warning',
+        code: 'dropped-element',
+        message: `${omitted} ${omitted === 1 ? 'element was' : 'elements were'} left out: a plugin holds at most ${LIMITS.elements} elements.`,
+      });
+  }
   const exists = (id: string) => !!ui.elements[id] || !!doc.nodes[id];
   if (Array.isArray(raw.order)) ui.order = [...new Set(raw.order.map(ref).filter(exists))];
   if (isObject(raw.groups)) {

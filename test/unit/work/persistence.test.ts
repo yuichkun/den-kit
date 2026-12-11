@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import {
   documentHash,
@@ -12,7 +12,7 @@ import { WORK_LIMITS, sha256 } from '../../../src/work/files.ts';
 import { STARTERS, starter } from '../../../src/work/starters.ts';
 import { commit, History } from '../../../src/work/history.ts';
 import { emptyDocument } from '../../../src/work/schema.ts';
-import { stackOrder } from '../../../src/work/ui.ts';
+import { LIMITS, stackOrder } from '../../../src/work/ui.ts';
 import { panelWidgets } from '../../../src/screen/build.ts';
 import { useModuleLimit } from '../../helpers/module-limit.ts';
 
@@ -52,6 +52,41 @@ describe('reading the plugin stack', () => {
     },
   );
 
+  it.each(['import', 'recover'] as const)(
+    'reads plugin elements in file order in %s mode',
+    mode => {
+      const limit = LIMITS.elements;
+      onTestFinished(() => {
+        Object.assign(LIMITS, { elements: limit });
+      });
+      Object.assign(LIMITS, { elements: 2 });
+
+      const label = { kind: 'text', rect: panel, text: 'Level' };
+      const elements = { title: label, caption: label, accent: label, legend: label };
+      const ui = {
+        elements,
+        order: ['legend', 'caption', 'accent', 'title', 'knob'],
+        groups: { labels: ['title', 'legend', 'caption'] },
+      };
+      const read = parseDocument({ ...work, ui }, catalog, mode);
+      if (!read.ok) throw new Error(read.error);
+      expect(Object.keys(read.doc.ui.elements)).toEqual(['title', 'caption']);
+      expect(read.doc.ui.order).toEqual(['caption', 'title', 'knob', 'scope']);
+      expect(read.doc.ui.groups).toEqual({ labels: ['title', 'caption'] });
+      expect(read.report).toEqual([
+        {
+          severity: 'warning',
+          code: 'dropped-element',
+          message: '2 elements were left out: a plugin holds at most 2 elements.',
+        },
+      ]);
+      expect(parseDocument(serializeDocument(read.doc), catalog, mode)).toEqual({
+        ...read,
+        report: [],
+      });
+    },
+  );
+
   it('restores the lower control behind the upper one after deleting it from a loaded patch', () => {
     const read = parseDocument(work, catalog);
     if (!read.ok) throw new Error(read.error);
@@ -66,6 +101,32 @@ describe('reading the plugin stack', () => {
 });
 
 describe('persistence', () => {
+  it('keeps the first available number per module type when recovering a module list', () => {
+    const nodes = [
+      { id: 'knob2', type: 'ui.knob' },
+      { id: 'gain', type: 'ui.knob' },
+      { id: 'gain', type: 'ui.knob' },
+      { id: 'gain', type: 'ui.toggle' },
+      { id: 'knob3', type: 'ui.knob' },
+      { id: 'gain', type: 'ui.knob' },
+    ];
+    const read = parseDocument({ ...emptyDocument(), nodes }, catalog);
+    if (!read.ok) throw new Error(read.error);
+    expect(Object.keys(read.doc.nodes)).toEqual([
+      'knob2',
+      'gain',
+      'knob1',
+      'toggle1',
+      'knob3',
+      'knob4',
+    ]);
+    expect(read.report.map(i => [i.code, i.node])).toEqual([
+      ['renamed-node', 'knob1'],
+      ['renamed-node', 'toggle1'],
+      ['renamed-node', 'knob4'],
+    ]);
+  });
+
   it('reads the first module entries in file order and reports the omitted count once', () => {
     useModuleLimit(2);
     const doc = emptyDocument();
