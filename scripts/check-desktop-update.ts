@@ -241,7 +241,10 @@ try {
   if (await page.getByTestId('start-overlay').isVisible())
     await page.getByTestId('start-overlay').click();
   if (await page.getByTestId('start-screen').isVisible())
-    await page.locator('[data-work=bass]').click();
+    await page
+      .getByTestId('start-screen')
+      .getByRole('button', { name: 'Bass', exact: true })
+      .click();
   await page.getByTestId('patch-name').fill('Update check work');
   await page.getByTestId('patch-name').press('Tab');
   await page.getByTestId('desktop-settings-open').click();
