@@ -410,19 +410,27 @@ export function readFiles(raw: unknown, report: Issue[]): Record<string, WorkFil
       code: 'dropped-file',
       message: `${path}: ${why}; left out.`,
     });
-  for (const [path, entry] of Object.entries(raw as Record<string, unknown>).sort(([a], [b]) =>
-    a.localeCompare(b),
-  )) {
-    const bad = checkPath(path);
-    if (bad) {
-      drop(path, bad);
-      continue;
+  const entries = raw as Record<string, unknown>;
+  const paths = Object.keys(entries);
+  const overFileLimit = paths.length > WORK_LIMITS.files;
+  let selected = paths;
+  let omitted = 0;
+  if (overFileLimit) {
+    selected = [];
+    for (const [index, path] of paths.entries()) {
+      if (selected.length === WORK_LIMITS.files) {
+        omitted = paths.length - index;
+        break;
+      }
+      const bad = checkPath(path);
+      if (bad) drop(path, bad);
+      else selected.push(path);
     }
-    if (Object.keys(out).length >= WORK_LIMITS.files) {
-      drop(path, `a work holds at most ${WORK_LIMITS.files} files`);
-      continue;
-    }
-    const file = readFile(entry);
+  }
+  // Process the selected entries in path order, including byte limits and individual warnings.
+  for (const path of selected.sort((a, b) => a.localeCompare(b))) {
+    const bad = overFileLimit ? null : checkPath(path);
+    const file = bad ?? readFile(entries[path]);
     if (typeof file === 'string') {
       drop(path, file);
       continue;
@@ -445,6 +453,12 @@ export function readFiles(raw: unknown, report: Issue[]): Record<string, WorkFil
     if (!isText(file) && file.hash) counted.add(file.hash);
     out[path] = file;
   }
+  if (omitted > 0)
+    report.push({
+      severity: 'warning',
+      code: 'dropped-file',
+      message: `${omitted} ${omitted === 1 ? 'file was' : 'files were'} left out: a work holds at most ${WORK_LIMITS.files} files.`,
+    });
   return out;
 }
 
