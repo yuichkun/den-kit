@@ -683,6 +683,7 @@ const widgetRange = [
   {
     id: 'initial',
     kind: 'number',
+    placeholder: 'min',
     min: -BIG,
     max: BIG,
     doc: 'The value a double-click returns the control to, kept within min … max. Unset: min.',

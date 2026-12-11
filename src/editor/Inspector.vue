@@ -131,16 +131,14 @@ function commit(...args: Parameters<typeof session.commit>) {
   if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
   return r;
 }
-function setConfig(c: ConfigDef, value: ConfigValue, id = node.value!.id) {
+function setConfig(c: ConfigDef, value: ConfigValue | null, id = node.value!.id) {
   return commit([{ op: 'setConfig', node: id, key: c.id, value }]);
 }
 /** A number typed in a setting's field, saved for the module it was typed for (as a name is).
  * An incomplete number in an initially empty field blurs without a change event. */
 const typedConfig = typed();
-dropWhenChanged(typedConfig, () => [
-  node.value?.id,
-  node.value && JSON.stringify(node.value.config),
-]);
+const savedConfig = computed(() => node.value && JSON.stringify(node.value.config));
+dropWhenChanged(typedConfig, () => [node.value?.id, savedConfig.value]);
 function restoreConfig(c: ConfigDef, e: Event, n = node.value) {
   const field = e.target as HTMLInputElement;
   field.value = String(n?.config[c.id] ?? c.default ?? '');
@@ -154,8 +152,12 @@ function saveConfig(c: ConfigDef, e: Event) {
   const d = typedConfig.take();
   const n = d && session.doc.value.nodes[d.for];
   if (!n) return;
-  const value = Number(d.text);
-  if (d.text.trim() !== '' && Number.isFinite(value) && setConfig(c, value, n.id).ok) return;
+  const value = d.text.trim() === '' ? null : Number(d.text);
+  const valid =
+    value === null
+      ? c.default === undefined && !(e.target as HTMLInputElement).validity.badInput
+      : Number.isFinite(value);
+  if (valid && setConfig(c, value, n.id).ok) return;
   restoreConfig(c, e, n);
 }
 function expose(port: string) {
@@ -622,7 +624,15 @@ function updateMine() {
       </div>
       <div v-if="configDefs.length" class="section">
         <h3>Construction (recompiles)</h3>
-        <div v-for="c in configDefs" v-labelled :key="c.id" class="row" :title="c.doc">
+        <!-- Keep native number drafts through unrelated redraws, such as a recompile finishing. -->
+        <div
+          v-for="c in configDefs"
+          :key="c.id"
+          v-memo="[node.id, savedConfig, c]"
+          v-labelled
+          class="row"
+          :title="c.doc"
+        >
           <label>{{ c.label ?? c.id }}</label>
           <select
             v-if="c.kind === 'enum'"
@@ -643,6 +653,7 @@ function updateMine() {
             v-else
             type="number"
             :value="node.config[c.id] ?? c.default"
+            :placeholder="c.placeholder"
             :min="c.min"
             :max="c.max"
             :step="c.integer ? 1 : 'any'"
@@ -788,6 +799,9 @@ function updateMine() {
 .row input[type='text'] {
   flex: 1;
   min-width: 0;
+}
+.row input[type='number']::placeholder {
+  color: var(--text-muted);
 }
 .pdoc {
   width: 100%;

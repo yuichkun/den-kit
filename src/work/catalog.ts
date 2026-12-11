@@ -101,6 +101,8 @@ export interface ConfigDef {
   options?: readonly string[];
   /** Left out, the config is optional: a node may have no value for it, and its doc says what the node does then. */
   default?: ConfigValue;
+  /** What the inspector shows in an empty number field. */
+  placeholder?: string;
   min?: number;
   max?: number;
   integer?: boolean;

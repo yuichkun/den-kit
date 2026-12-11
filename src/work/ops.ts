@@ -141,7 +141,7 @@ export type Intent =
       value: Value;
       /** Clamp to the port range instead of rejecting. */ clamp?: boolean;
     }
-  | { op: 'setConfig'; node: NodeId; key: string; value: ConfigValue }
+  | { op: 'setConfig'; node: NodeId; key: string; value: ConfigValue | null }
   | {
       op: 'setCode';
       node: NodeId;
@@ -911,16 +911,19 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           `${def.title} has no config "${intent.key}".`,
           `Config keys: ${def.config.map(x => x.id).join(', ') || 'none'}`,
         );
-      const reason = checkConfigValue(c, intent.value);
-      if (reason) fail('bad-config', reason);
-      checkAssetConfig(draft, c, intent.value);
-      if (node.config[c.id] === intent.value) return;
+      if (intent.value !== null || c.default !== undefined) {
+        const reason = checkConfigValue(c, intent.value);
+        if (reason) fail('bad-config', reason);
+      }
+      const to = intent.value ?? undefined;
+      checkAssetConfig(draft, c, to);
+      if (node.config[c.id] === to) return;
       draft.apply({
         op: 'setConfig',
         node: node.id,
         key: c.id,
         from: node.config[c.id],
-        to: intent.value,
+        to,
       });
       pruneAfterPortChange(draft, node.id);
       return;

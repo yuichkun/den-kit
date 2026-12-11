@@ -68,7 +68,7 @@ export const KIT_TOOLS: ToolSpec[] = [
       '  {"op":"connect","from":{"node":"lfo2","port":"out"},"to":{"node":"cut1","port":"octaves"},"replace":true}  (an input takes one cable; replace swaps it)',
       '  {"op":"disconnectInput","to":{"node":"cut1","port":"octaves"}}',
       '  {"op":"setValue","node":"filter1","port":"resonance","value":2,"clamp":true}  (knob value of an unconnected input)',
-      '  {"op":"setConfig","node":"osc1","key":"waveform","value":"sine"}  (construction setting; recompiles)',
+      '  {"op":"setConfig","node":"osc1","key":"waveform","value":"sine"}  (construction setting; recompiles. Use null to clear a setting with no default.)',
       '  {"op":"setLabel","node":"lfo2","label":"Wobble"} · {"op":"move","node":"lfo2","pos":{"x":400,"y":200}} · {"op":"setName","name":"Acid bass"}',
       'Parts (a piece of patch defined once and used in several places; kit_get_patch lists each part, its uses and what is inside):',
       '  {"op":"makePart","ids":["osc1","filter1"],"name":"Drop","id":"drop"}  (the modules move inside; cables across the edge become its inputs and outputs, their main knobs its parameters; one use, "drop1", takes their place and sounds the same)',
