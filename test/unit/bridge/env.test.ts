@@ -32,11 +32,11 @@ describe('.env loading', () => {
     expect(maskSecret('short')).toBe('5 chars');
     expect(maskSecret('ts_live_0123456789abcd')).toBe('22 chars, …abcd');
   });
-  it("Codex never gets den-kit's secrets (Jev's key, the pod's key, the bridge token)", () => {
+  it('isolates host settings from the coding process', () => {
     const env = codexEnv('/h', {
       PATH: '/bin',
       TYPESAFE_API_KEY: 'a',
-      BROWSERPOD_API_KEY: 'b',
+      BROWSERPOD_SETTING: 'b',
       KIT_BRIDGE_TOKEN: 'c',
       HTTPS_PROXY: 'http://p',
     });

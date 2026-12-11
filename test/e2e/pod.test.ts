@@ -1014,7 +1014,7 @@ describe('the Project view', () => {
   );
 });
 
-describe('without a pod (no BrowserPod key)', () => {
+describe('with project tools disabled', () => {
   let bare: Harness;
   before(async () => {
     bare = await startHarness({ bridge: false });
@@ -1029,7 +1029,7 @@ describe('without a pod (no BrowserPod key)', () => {
       const { page, errors } = await openKit(bare);
       await waitCompiled(page);
       assert.equal(await kit(page, k => k.pod.state.value), 'unavailable');
-      assert.match(await kit(page, k => k.pod.fix.value), /BROWSERPOD_API_KEY/);
+      assert.match(await kit(page, k => k.pod.fix.value), /project tools enabled/i);
       await kit(page, k =>
         k.commit(
           [
@@ -1052,13 +1052,13 @@ describe('without a pod (no BrowserPod key)', () => {
       await page.waitForSelector('[data-element=code1] [data-code-state=off]');
       assert.match(
         await page.locator('[data-element=code1] [data-testid=code-status]').innerText(),
-        /Code part "x": no pod .*Project tools are not configured/,
+        /Code part "x": no pod .*Project tools are off/,
       );
       // Browser developers get setup instructions in Project rather than in each code-part frame.
       await page.click('[data-testid=view-project]');
       assert.match(
         await page.locator('[data-testid=pod-fix]').innerText(),
-        /BROWSERPOD_API_KEY=.*\.env.*restart `vp run dev`/s,
+        /project tools enabled/i,
       );
       assert.equal((await waitCompiled(page)).status, 'ok');
       assert.deepEqual(errors, []);

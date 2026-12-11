@@ -43,14 +43,6 @@ if (imageIndex >= 0 && (!real || !imagePath || !existsSync(imagePath)))
     '--image requires --real and the path of a PNG explicitly approved for sending to ChatGPT.',
   );
 if (aiPod && (!real || quick)) throw new Error('--ai-pod requires --real without --quick.');
-const operator = JSON.parse(
-  readFileSync(
-    packaged
-      ? join(packagedApp, 'Contents/Resources/operator.json')
-      : join(root, '.desktop-build/resources/operator.json'),
-    'utf8',
-  ),
-);
 let imageCheck: { sha256: string; bytes: number; reply: string; ms: number } | undefined;
 let aiPodCheck: { status: string; reply?: string; ms: number; checks: string[] } | undefined;
 let podDiskCheck: { persistent: boolean; rebootMs: number; packagesReused: boolean } | undefined;
@@ -175,11 +167,6 @@ try {
   assert.equal(facts.secure, true);
   assert.equal(facts.node, 'undefined');
   assert.equal(facts.podConfigured, true);
-  assert.equal(
-    await page.evaluate(key => window.denKitShell!.runtime.apiKey === key, operator.browserPodKey),
-    true,
-  );
-  console.log(JSON.stringify({ podKeyMatchesBundle: true }));
   console.log(
     JSON.stringify(
       await app.evaluate(({ app }) => ({

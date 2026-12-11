@@ -1,3 +1,4 @@
+import { framedWorkspace } from '../../web/framed-workspace.ts';
 // The desktop app's page: den-kit in the app's window. The preload bridge
 // (desktop/preload.ts) gives the page the local AI bridge's token, the BrowserPod
 // key of this build and the app's own services (ChatGPT sign-in, updates,
@@ -78,27 +79,7 @@ const lifecycle: Lifecycle = {
   async () => {
     for (const task of quitTasks) await task();
   };
-const apiKey = shell.runtime.apiKey;
-const workspace: PodFactory = apiKey
-  ? {
-      kind: 'browserpod',
-      startEarly: true,
-      create: async (work, progress) =>
-        (await import('./browserpod.ts')).bootBrowserPod({
-          apiKey,
-          audience: 'desktop',
-          keyRefused: () => shell.podKeyRefused(),
-          work,
-          log: progress,
-        }),
-      explain: error => desktopProjectError(error),
-    }
-  : {
-      kind: null,
-      create: () => Promise.reject(new Error('Project tools are unavailable.')),
-      reason: 'Project tools are unavailable in this app build.',
-      fix: 'Contact the app maintainer for an updated build.',
-    };
+const workspace: PodFactory = { ...framedWorkspace, explain: desktopProjectError };
 const host: Host = {
   storage: desktopStorage(shell),
   ai: new BridgeClient({ token: shell.runtime.token, wording: desktopWording, settings, account }),

@@ -11,7 +11,6 @@ import {
   type Request,
 } from 'playwright';
 import { createBridge, type Bridge } from '../../bridge/server.ts';
-import { SandboxServer } from '../../desktop/sandbox.ts';
 import { fakeCodex, type FakeCodex } from '../helpers/fake-codex.ts';
 import { startFakePod, type FakePod } from '../fakes/pod/fake-pod.ts';
 
@@ -62,14 +61,6 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     }
     bridge = await createBridge({
       codex: codex?.client,
-      // As in `vp run dev`: code parts load from each work's own origin on the bridge's port.
-      sandbox: new SandboxServer({
-        port: 0,
-        requireSecret: false,
-        content: () => null,
-        refused: () => undefined,
-      }),
-      sandboxControl: true,
       // As in `vp run dev`: Settings chooses the AI's model, effort and speed through the bridge.
       settingsControl: { note: 'A choice here lasts until the test ends.' },
     });
@@ -79,7 +70,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     delete process.env.KIT_BRIDGE_TOKEN;
   }
   // The page learns the pod's address through virtual:kit-pod when Vite loads it; BrowserPod is never used in tests.
-  delete process.env.BROWSERPOD_API_KEY;
+  process.env.KIT_POD_OFF = '1';
   const pod = options.pod ? await startFakePod() : null;
   if (pod) process.env.KIT_FAKE_POD_URL = pod.url;
   else delete process.env.KIT_FAKE_POD_URL;

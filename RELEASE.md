@@ -42,7 +42,7 @@ unworklet publish without such secrets, so they run on the pull request event.
    runtime, notarizes the apps with `notarytool` and staples their tickets, and verifies them with
    `codesign`, `stapler` and `spctl`. electron-builder runs `scripts/notarize.ts` after signing each
    app; its own notarization is turned off because it gives up on the first dropped connection while
-   stapling. This is the only job that can read the signing, notarization and BrowserPod secrets, and
+   stapling. This is the only job that can read the signing and notarization secrets, and
    it cannot write to the repository.
 4. **publish** runs without any of those secrets. It rechecks the source and tags, tags the checked
    commit, creates a draft release, attaches the `.dmg`, `.zip`, `.blockmap` and `latest-mac.yml`
@@ -70,25 +70,21 @@ None of this is needed to open or test pull requests.
 2. **Notarization.** In App Store Connect, under Users and Access → Integrations, create a team API
    key with the Developer role. Download the `.p8` file once and note its Key ID and the Issuer ID.
    An Apple ID with an app-specific password also works; see the optional secrets below.
-3. **BrowserPod key.** Use a BrowserPod key reserved for the distributed app, not a development key;
-   [docs/development.md](docs/development.md#build-the-macos-app) explains why. To replace it,
-   publish a new version with the new key, then revoke the old one once people have updated.
-4. **GitHub environment.** Under Settings → Environments, create `release`, allow deployments only
+3. **GitHub environment.** Under Settings → Environments, create `release`, allow deployments only
    from `main` (the Release workflow runs on pushes to `main`), and add these secrets:
 
-   | Secret               | Value                                      |
-   | -------------------- | ------------------------------------------ |
-   | `CSC_LINK`           | The base64 text of the `.p12` file         |
-   | `CSC_KEY_PASSWORD`   | The `.p12` password                        |
-   | `APPLE_API_KEY_P8`   | The full contents of the `.p8` file        |
-   | `APPLE_API_KEY_ID`   | The API key's Key ID                       |
-   | `APPLE_API_ISSUER`   | The Issuer ID                              |
-   | `BROWSERPOD_API_KEY` | The BrowserPod key for the distributed app |
+   | Secret             | Value                               |
+   | ------------------ | ----------------------------------- |
+   | `CSC_LINK`         | The base64 text of the `.p12` file  |
+   | `CSC_KEY_PASSWORD` | The `.p12` password                 |
+   | `APPLE_API_KEY_P8` | The full contents of the `.p8` file |
+   | `APPLE_API_KEY_ID` | The API key's Key ID                |
+   | `APPLE_API_ISSUER` | The Issuer ID                       |
 
    To notarize with an Apple ID instead of an API key, set `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`
    and `APPLE_TEAM_ID`, and leave the three `APPLE_API_*` secrets empty.
 
-5. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
+4. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
    requests (Settings → General → Features). Protect `main` with pull requests and the `verify`,
    `desktop-package` and `UI Tests` checks, and make sure tag rules allow the workflow to create
    `v*` tags. A maintainer reviews every release pull request before merging it. The ruleset

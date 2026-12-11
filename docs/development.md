@@ -3,8 +3,7 @@
 ## Run from source
 
 Use **Node.js 24.11 or a later 24 release**, the [Vite+](https://viteplus.dev/guide/)
-command `vp`, a **ChatGPT account** for AI requests, and a **BrowserPod API key** for
-the required workspace. Dependencies are installed from npm; you do not need a
+command `vp`, a **ChatGPT account** for AI requests. Dependencies are installed from npm; you do not need a
 separate checkout or build of den. Use `vp` instead of npm, pnpm, yarn and npx in this
 repository: `vp install`, `vp run <script>`, `vp exec <tool>`. CI installs with `npm ci`
 only to get `vp` itself.
@@ -13,13 +12,6 @@ only to get `vp` itself.
 git clone https://github.com/yuichkun/den-kit.git
 cd den-kit
 vp install --frozen-lockfile
-```
-
-For source development, create a key in the
-[BrowserPod console](https://console.browserpod.io/) and put it in `.env`:
-
-```dotenv
-BROWSERPOD_API_KEY=your_browserpod_key
 ```
 
 The repository includes the Codex CLI used by den-kit. Sign in with your ChatGPT
@@ -31,13 +23,12 @@ vp run doctor
 vp run dev
 ```
 
-Open [http://127.0.0.1:5180/](http://127.0.0.1:5180/). Complete both ChatGPT
-authentication and BrowserPod configuration for the normal den-kit workflow.
+Open [http://127.0.0.1:5180/](http://127.0.0.1:5180/). Sign in to use AI.
 [Using den-kit](usage.md) covers the supported browser and the basic workflow.
 
 The development host keeps works in the browser's storage, and starts the project tools,
 which use BrowserPod, the first time it opens in a browser. To try a change without the AI and the project
-tools, run `KIT_CODEX=off BROWSERPOD_API_KEY= vp run dev` and open it in a browser profile
+tools, run `KIT_CODEX=off KIT_POD_OFF=1 vp run dev` and open it in a browser profile
 of its own. AI agents try changes this way unless the change needs the AI or the project
 tools.
 
@@ -75,24 +66,20 @@ event. The development server bundles it once, with what it imports; restart
 
 Code parts and the Project workspace use
 [BrowserPod](https://browserpod.io/), which runs a Linux environment in the
-browser. Source development uses the key configured above.
+browser. Each work uses a separate project disk. The page downloads BrowserPod's runtime
+on first use. Project commands run offline, and den-kit opens registry access for package
+installation.
 
-The Project tab shows startup progress and provides a terminal, source editor,
-and checks. First startup includes package installation and requires network
-access. BrowserPod also supplies the AI's project environment.
-
-Code parts load from each work's own address on the AI bridge's port
-(`http://<work id>.localhost:5181`), and show only while the project runs; the
-header of `dev/sandbox.ts` says why.
-
-Keep `.env` and credentials out of version control. The development server
-passes the BrowserPod key to the local page; a regular `vp run build` excludes
-it from the web renderer.
+The development server serves the browser editor on 127.0.0.1 and built code parts on a
+random `*.localhost` origin for each work and page. Its AI bridge is optional.
+`vp run web:build` manually builds the browser editor and player into `dist-web/`. The
+public build uses IndexedDB storage and has no AI service. Serve its isolation and worker
+headers along with its files. The work origin service implements the Fetch contract in
+`sandbox/service.ts`.
 
 ## Build the macOS app
 
-On macOS, install dependencies and set `BROWSERPOD_API_KEY` in `.env` or the
-build environment, then run:
+On macOS, install dependencies and run:
 
 ```sh
 vp run desktop:package
@@ -117,9 +104,6 @@ The app then keeps everything in that folder, and neither offers to move itself 
 Applications nor looks for updates. AI agents try the app only this way: they never
 open, change or delete a person's own den-kit data, and never replace an installed
 den-kit.
-
-The build bundles the BrowserPod key, and it can be extracted from the app. Builders
-must supply a key they are authorized to distribute.
 
 The local packaging command creates an **unsigned, unnotarized** app for your
 Mac's architecture. The packaging scripts build macOS apps only. Signed releases follow

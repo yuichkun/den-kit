@@ -114,7 +114,7 @@ The same part can be placed several times with different props.
 - `kit.mode` — `'play'` or `'edit'` (being laid out; no mouse then).
 - `await kit.asset(path)` — a file of the work (assets/…), text files such as
   .json included, as a URL you can fetch or load, or null when there is none.
-- A code part reaches only its own origin and the origins the musician allowed
+- The browser permits requests to the part’s own origin and the origins the musician allowed
   for this work. To need one (an API, a live stream), list it with its reason:
   kit_apply_ops `{"op":"setNetwork","network":[{"origin":"https://api.example.com","reason":"…"}]}`;
   den-kit asks the musician, and until they allow it, requests to it fail. Code
@@ -131,11 +131,8 @@ The same part can be placed several times with different props.
   run them before you finish. ESLint cannot search folders in this pod (its
   Node has a fault there), so `npm run lint` hands it the files; to lint a few,
   name them: `npx eslint src/parts/meter.ts`.
-- The dev server is already running (den-kit starts it and shows the parts from
-  it); do not start another. Saving a file updates the plugin.
-- When the work is exported, den-kit builds this project (`npm run build`) into
-  the work's playable build, where the parts load from a folder of their own:
-  reach files by import or `kit.asset`, never by an absolute path.
+- Saving or replacing source files asks the running build process to rebuild the preview.
+  Use relative imports and `kit.asset` for assets so the parts also play from an exported work.
 - git works as usual. den-kit also commits after each request.
 - The pod has no network: only den-kit's installs reach the npm registry, so
   `npm install <name>`, curl and fetch to the internet fail here.

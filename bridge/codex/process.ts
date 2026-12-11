@@ -113,7 +113,8 @@ export const LOGIN_COMMAND = 'vp run codex:login';
 export function codexEnv(home: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...env, CODEX_HOME: home };
   for (const key of Object.keys(out))
-    if (/^(TYPESAFE_API_KEY|BROWSERPOD_API_KEY|KIT_BRIDGE_TOKEN)$/.test(key)) delete out[key];
+    if (key === 'TYPESAFE_API_KEY' || key === 'KIT_BRIDGE_TOKEN' || key.startsWith('BROWSERPOD_'))
+      delete out[key];
   return out;
 }
 

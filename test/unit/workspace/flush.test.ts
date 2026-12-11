@@ -2,8 +2,8 @@ import { shallowRef } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
-import type { PodHost, PodRunResult, Portal } from '../../../src/host/workspace.ts';
-import { DEV_PORT, PodSession, type WorkspaceSession } from '../../../src/workspace/pod-session.ts';
+import type { PodHost, PodRunResult } from '../../../src/host/workspace.ts';
+import { PodSession, type WorkspaceSession } from '../../../src/workspace/pod-session.ts';
 import { kitFiles } from '../../../src/screen/kit-files.ts';
 
 const success = (): PodRunResult => ({ exitCode: 0, output: '', timedOut: false, ms: 1 });
@@ -22,7 +22,6 @@ function harness(sync: () => Promise<PodRunResult> = async () => success()) {
     doc: shallowRef(starter('bass', catalog)),
   } as unknown as WorkspaceSession;
   const files = new Map<string, string>();
-  let portal: ((p: Portal) => void) | null = null;
   let finishPreview: (() => void) | null = null;
   let previewRunning = true;
   let releaseCommand: (() => void) | null = null;
@@ -40,11 +39,11 @@ function harness(sync: () => Promise<PodRunResult> = async () => success()) {
     network() {},
     stopAll: async () => undefined,
     run,
-    start(name) {
+    start(name, _script, options) {
       const done = new Promise<void>(resolve => {
         finishPreview = resolve;
       });
-      queueMicrotask(() => portal?.({ port: DEV_PORT, url: 'https://preview.example.test/' }));
+      queueMicrotask(() => options?.onOutput?.('Project builder ready.\n'));
       return {
         name,
         done,
@@ -63,12 +62,6 @@ function harness(sync: () => Promise<PodRunResult> = async () => success()) {
     },
     async readFile(path) {
       return files.get(path) ?? null;
-    },
-    onPortal(listener) {
-      portal = listener;
-      return () => {
-        portal = null;
-      };
     },
     dispose() {
       previewRunning = false;
@@ -92,7 +85,6 @@ const snapshot = (h: ReturnType<typeof harness>) =>
     state: h.pod.state.value,
     message: h.pod.message.value,
     fix: h.pod.fix.value,
-    portal: h.pod.portal.value,
     log: h.pod.log.value,
     document: h.session.doc.value,
   });

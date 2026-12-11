@@ -22,7 +22,7 @@ import { assetsOf, type AssetMeta } from '../../src/work/ui.ts';
 import { AssetStore } from '../../src/work/asset-store.ts';
 import { starter } from '../../src/work/starters.ts';
 import type { KitSession } from '../../src/editor/session.ts';
-import { connectFakePod } from '../../dev/fake-pod.ts';
+import { connectFakePod } from '../../test/fakes/pod/client.ts';
 import type { PodHost } from '../../src/host/workspace.ts';
 import { PodSession } from '../../src/workspace/pod-session.ts';
 import { starterPart, withTemplate } from '../../src/workspace/template.ts';
@@ -30,7 +30,6 @@ import { LlmWorkspace } from '../../src/ai/llm-workspace.ts';
 import { startFakePod, type FakePod } from '../fakes/pod/fake-pod.ts';
 import { kitFiles } from '../../src/screen/kit-files.ts';
 import { SHOWCASE_ASSETS } from '../../src/screen/showcase/assets.ts';
-import { throughSandbox } from '../helpers/sandboxed.ts';
 
 /** Where den-kit serves the files it ships (public/). */
 const PUBLIC = fileURLToPath(new URL('../../public', import.meta.url));
@@ -185,15 +184,14 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     await fake?.close();
   });
 
-  it('boots: writes the template, git init, npm install, starts the dev server and learns its address', async () => {
+  it('boots: writes the template, git init, npm install, starts the project builder', async () => {
     await pod.ensure();
     expect(pod.state.value).toBe('ready');
-    expect(pod.portal.value).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
     const t = pod.timings.value;
     expect(t.installMs).toBeGreaterThan(0);
-    expect(t.devMs).toBeGreaterThan(0);
+    expect(t.builderMs).toBeGreaterThan(0);
     expect(pod.log.value.map(e => e.command)).toEqual(
-      expect.arrayContaining(['git init', 'npm install', 'npm run dev']),
+      expect.arrayContaining(['git init', 'npm install', 'Start project builder']),
     );
     // The generated controls file lists the patch's knob.
     expect(await pod.readFile('src/kit/controls.ts')).toContain(
@@ -268,24 +266,11 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     expect(kit.steps.length).toBe(steps + 1);
   }, 60_000);
 
-  it("the dev server serves a part page that den-kit may embed (cross-origin isolated page), with the sandbox's rules", async () => {
-    const res = await throughSandbox(
-      pod.portal.value!,
-      '/?part=meter&el=e1&host=http://127.0.0.1:5180',
-    );
-    expect(res.status).toBe(200);
-    expect(res.headers['cross-origin-embedder-policy']).toBe('require-corp');
-    expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
-    expect(res.headers['content-security-policy']).toContain("connect-src 'self' blob:;");
-    expect(res.text).toContain('/src/main.ts');
-    // The rules come from den-kit, not from the work's own files.
-    const direct = await fetch(`${pod.portal.value}?part=meter`);
-    expect(direct.headers.get('cross-origin-embedder-policy')).toBeNull();
-    const part = await fetch(`${pod.portal.value}src/parts/meter.ts`);
-    expect(part.status).toBe(200);
-    expect(await part.text()).toContain('kit.frame');
-  }, 30_000);
-
+  it('builds a part page for the sandbox', async () => {
+    const files = await pod.buildParts(kit.doc.value);
+    expect(files).toHaveProperty('index.html');
+    expect(Object.keys(files ?? {}).some(path => path.startsWith('assets/'))).toBe(true);
+  });
   it('an undo in den-kit is written into the pod; a hand edit too', async () => {
     kit.undo();
     await settle(800);
@@ -328,8 +313,8 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     const installs = fake.runs.filter(r => r.script.includes('npm install --ignore-scripts'));
     expect(installs.at(-1)!.alongside).toEqual([]);
     const restarted = Date.now() + 60_000;
-    while (!pod.portal.value && Date.now() < restarted) await settle(200);
-    expect(pod.portal.value).toBeTruthy();
+    while (pod.state.value !== 'ready' && Date.now() < restarted) await settle(200);
+    expect(pod.state.value).toBe('ready');
     const build = await pod.bash('npm run build', { who: 'ai', timeoutMs: 180_000 });
     expect(build.exitCode, build.output).toBe(0);
     // The install updated the lockfile (it lands with the next change read back); dist/ stays in the pod.
@@ -348,18 +333,15 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     ).not.toContain('nothing');
   }, 60_000);
 
-  it('the dev server is started again when a command stops it', async () => {
-    // Only this pod's dev server (HOME is the pod's own folder; a bare `pkill -f vite` would also stop the test runner).
-    const starts = () => pod.log.value.filter(e => e.command === 'npm run dev').length;
+  it('reuses the running builder for another build of the current project', async () => {
+    const starts = () =>
+      pod.log.value.filter(entry => entry.command === 'Start project builder').length;
     const before = starts();
-    await pod.bash('pkill -f "$HOME/work/node_modules/.bin/vite" || true; sleep 1', { who: 'ai' });
-    const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline && (starts() === before || pod.state.value !== 'ready'))
-      await settle(200);
-    expect(starts()).toBe(before + 1);
-    expect(pod.state.value).toBe('ready');
-    expect((await fetch(pod.portal.value!)).status).toBe(200);
-  }, 240_000);
+    expect(before).toBeGreaterThan(0);
+    const built = await pod.buildParts(kit.doc.value);
+    expect(built).toHaveProperty('index.html');
+    expect(starts()).toBe(before);
+  }, 120_000);
 
   it("the work's assets are in the project, its stored ones outside its git: code imports them, a replaced or removed one follows, and a text file under assets/ reads back like any other", async () => {
     const add = async (path: string, bytes: Uint8Array, mime = 'image/png') => {
@@ -909,15 +891,14 @@ describe('pod session without a pod', () => {
       kit,
       {
         kind: null,
-        create: () => Promise.reject(new Error('no')),
-        reason: 'The pod (BrowserPod) is off: no API key.',
-        fix: 'Put BROWSERPOD_API_KEY=… in .env',
+        reason: 'Project tools are off.',
+        fix: 'Open the editor with project tools enabled.',
       },
       kitFiles(),
     );
     expect(pod.state.value).toBe('unavailable');
-    expect(pod.fix.value).toContain('BROWSERPOD_API_KEY');
-    await expect(pod.bash('ls', { who: 'ai' })).rejects.toThrow(/off: no API key/);
+    expect(pod.fix.value).toContain('project tools enabled');
+    await expect(pod.bash('ls', { who: 'ai' })).rejects.toThrow(/tools are off/);
   });
   it('a pod that fails to start says so, and the next try starts again', async () => {
     const kit = session(starter('bass', catalog));

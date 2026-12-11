@@ -8,14 +8,22 @@ import type { DesktopAPI } from './api.ts';
 const FILES_PATH = '/__den-kit/files/';
 
 export function desktopSandbox(shell: Pick<DesktopAPI, 'sandbox' | 'onSandboxRefused'>): Sandbox {
-  const origin = (work: string) => `http://${work}.localhost:${location.port}`;
+  const labels = new Map<string, string>();
+  const label = (work: string) => {
+    let value = labels.get(work);
+    if (!value) {
+      value = crypto.randomUUID();
+      labels.set(work, value);
+    }
+    return value;
+  };
+  const origin = (work: string) => `http://${label(work)}.localhost:${location.port}`;
   return {
     async open(work, settings) {
       await shell.sandbox({
         op: 'open',
-        work,
+        work: label(work),
         settings: {
-          portal: settings.devServer,
           origins: settings.origins,
           devices: settings.devices,
           files: settings.files,
@@ -24,12 +32,18 @@ export function desktopSandbox(shell: Pick<DesktopAPI, 'sandbox' | 'onSandboxRef
       });
     },
     close(work) {
-      void shell.sandbox({ op: 'close', work }).catch(() => undefined);
+      void shell.sandbox({ op: 'close', work: label(work) }).catch(() => undefined);
     },
     origin,
-    servesContents: true,
     fileUrl: (work, path) =>
       `${origin(work)}${FILES_PATH}${path.split('/').map(encodeURIComponent).join('/')}`,
-    onRefused: listener => shell.onSandboxRefused(listener),
+    onRefused: listener =>
+      shell.onSandboxRefused(report => {
+        for (const [work, id] of labels)
+          if (id === report.work) {
+            listener({ ...report, work });
+            break;
+          }
+      }),
   };
 }

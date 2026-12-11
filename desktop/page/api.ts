@@ -20,7 +20,6 @@ export interface DesktopInfo {
 }
 export interface DesktopRuntime {
   token: string;
-  apiKey: string | null;
 }
 export interface DesktopAPI {
   runtime: DesktopRuntime;
@@ -39,8 +38,6 @@ export interface DesktopAPI {
   storage(request: StorageRequest): Promise<unknown>;
   /** A file from a public URL (desktop/fetch.ts). */
   fetch(url: string, maxBytes: number): Promise<{ bytes: Uint8Array; type: string; url: string }>;
-  /** Whether BrowserPod's start endpoint refuses the app's key (desktop/pod-key.ts). */
-  podKeyRefused(): Promise<boolean>;
   /** Open or close a work's sandbox origin (desktop/sandbox.ts). */
   sandbox(request: SandboxRequest): Promise<void>;
   /** A work's code part tried to reach something it may not. */
@@ -60,7 +57,6 @@ export type SandboxRequest =
       op: 'open';
       work: string;
       settings: {
-        portal: string | null;
         origins: string[];
         devices: string[];
         files: Record<string, { hash: string; type: string }>;

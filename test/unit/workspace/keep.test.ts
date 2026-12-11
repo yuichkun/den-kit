@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
-import type { PodHost, PodRunResult, Portal } from '../../../src/host/workspace.ts';
-import { DEV_PORT, PodSession, type WorkspaceSession } from '../../../src/workspace/pod-session.ts';
+import type { PodHost, PodRunResult } from '../../../src/host/workspace.ts';
+import { PodSession, type WorkspaceSession } from '../../../src/workspace/pod-session.ts';
 import { kitFiles } from '../../../src/screen/kit-files.ts';
 
 const success = (output = ''): PodRunResult => ({ exitCode: 0, output, timedOut: false, ms: 1 });
@@ -34,7 +34,6 @@ function harness(project: Record<string, string>) {
     soundAssets: () => [],
   } as unknown as WorkspaceSession;
   const files = new Map<string, string>();
-  let portal: ((p: Portal) => void) | null = null;
   const host: PodHost = {
     kind: 'fake',
     home: '/home/test',
@@ -47,15 +46,15 @@ function harness(project: Record<string, string>) {
           [...files.keys()]
             .filter(p => p.startsWith(dir))
             .map(p => p.slice(dir.length))
-            .filter(p => !p.startsWith('.git/'))
+            .filter(p => !p.startsWith('.git/') && !p.startsWith('node_modules/'))
             .join('\n'),
         );
       if (command.startsWith('rm -f -- '))
         for (const [, path] of command.matchAll(/'([^']*)'/g)) files.delete(`${dir}${path}`);
       return success();
     },
-    start(name) {
-      queueMicrotask(() => portal?.({ port: DEV_PORT, url: 'https://preview.example.test/' }));
+    start(name, _script, options) {
+      queueMicrotask(() => options?.onOutput?.('Project builder ready.\n'));
       return {
         name,
         done: new Promise<void>(() => {}),
@@ -69,12 +68,6 @@ function harness(project: Record<string, string>) {
     },
     async readFile(path) {
       return files.get(path) ?? null;
-    },
-    onPortal(listener) {
-      portal = listener;
-      return () => {
-        portal = null;
-      };
     },
   };
   const pod = new PodSession(session, { kind: 'fake', create: async () => host }, kitFiles());

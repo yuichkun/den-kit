@@ -1,32 +1,8 @@
-// The real pod: BrowserPod (Leaning Technologies) — a Linux-like machine compiled
-// to WebAssembly that runs inside this browser tab, with bash, git, Node and npm.
-// Its runtime loads from rt.browserpod.io when the first pod boots; nothing of it
-// is fetched when no API key is set. The page must be cross-origin isolated
-// (COOP and COEP: desktop/renderer-server.ts in the app, vite.config.ts in development).
-//
-// BrowserPod's API runs a program with a terminal and reports nothing back but
-// what the terminal shows, so each command runs as a script file followed by a
-// line that prints its exit status (src/workspace/pod-io.ts); output is read from a terminal of
-// our own (createCustomTerminal), one per command.
-import type { BrowserPod as Pod } from '@leaningtech/browserpod';
-import { desktopProjectError } from './project-errors.ts';
-import type {
-  PodHost,
-  PodProcess,
-  PodRunOptions,
-  PodRunResult,
-  Portal,
-} from '../../src/host/workspace.ts';
-import {
-  MAX_OUTPUT,
-  PodUnavailable,
-  cleanOutput,
-  exitMarker,
-  keepEnd,
-  newNonce,
-  readExit,
-  runnerLine,
-} from '../../src/workspace/pod-io.ts';
+// The BrowserPod runtime inside a work's own frame. Each live process leases a
+// terminal until exit. Later commands reuse it, including after a timeout.
+import type { BrowserPod as Pod, Terminal, FetchInit } from '@leaningtech/browserpod';
+import type { PodHost, PodProcess, PodRunOptions, PodRunResult } from '../../src/host/workspace.ts';
+import { MAX_OUTPUT, PodUnavailable, cleanOutput, keepEnd } from '../../src/workspace/pod-io.ts';
 
 /**
  * Stop every process in the pod but den-kit's own, then make sure none is left (exit 1 and the
@@ -65,11 +41,8 @@ pass ""
 [ -z "$left" ] || { echo "Still running:$left"; exit 1; }`;
 
 export interface BrowserPodOptions {
-  apiKey: string;
   /** Who reads what goes wrong: app users or contributors (docs/design-system.md#what-the-screens-say). */
   audience?: 'desktop' | 'developer';
-  /** Whether BrowserPod's start endpoint refuses the key, asked when its connection fails (a page cannot see why). */
-  keyRefused?(): Promise<boolean>;
   /** The work the pod is for: its disk is kept in this browser (IndexedDB) under a key of its own, so installed packages survive a reload. */
   work: string;
   log?(line: string): void;
@@ -77,98 +50,6 @@ export interface BrowserPodOptions {
 
 /** The key BrowserPod keeps a work's disk under. */
 export const diskKey = (work: string) => `den-kit-work-${work}`;
-
-/**
- * What BrowserPod gets for an outbound socket while the network is closed: it
- * answers the way the portal answers a refused connection (a TCP connection is
- * disconnected at once) and leaves UDP (name lookups) unanswered, so a command
- * fails instead of waiting for a socket that never opens.
- */
-class Refusing extends EventTarget {
-  readyState = 1;
-  binaryType = 'arraybuffer';
-  readonly url: string;
-  onmessage: ((event: { target: unknown; data: unknown }) => void) | null = null;
-  onclose: ((event: { target: unknown }) => void) | null = null;
-  onerror: ((event: unknown) => void) | null = null;
-  constructor(url: string) {
-    super();
-    this.url = url;
-    // Ready, as the portal says it is (an init without a portal).
-    setTimeout(() => this.reply({ type: 'init' }));
-  }
-  private reply(message: Record<string, unknown>) {
-    if (this.readyState === 1) this.onmessage?.({ target: this, data: JSON.stringify(message) });
-  }
-  send(data: unknown) {
-    if (typeof data !== 'string') return;
-    let m: Record<string, unknown>;
-    try {
-      m = JSON.parse(data);
-    } catch {
-      return;
-    }
-    if (m.type === 'tcpconnect')
-      setTimeout(() =>
-        this.reply({
-          type: 'tcpdisconnect',
-          destip: m.srcip,
-          destport: m.srcport,
-          srcip: m.destip,
-          srcport: m.destport,
-        }),
-      );
-  }
-  close() {
-    if (this.readyState === 3) return;
-    this.readyState = 3;
-    this.onclose?.({ target: this });
-  }
-}
-
-/**
- * BrowserPod reaches the internet through WebSockets this page opens to its
- * portal (`wss://main.browserportal.io/conn`); its start and the portal of the dev
- * server use others. While the network is closed, those sockets are stand-ins
- * that refuse every connection, and opening or closing the network ends the
- * sockets of the other state, so BrowserPod's pool never mixes them. This relies
- * on how BrowserPod connects: `vp run desktop:check --real` checks that a pod
- * cannot reach github.com outside an install and can install inside one.
- */
-export function networkGate(scope: { WebSocket: typeof WebSocket } = globalThis) {
-  const Native = scope.WebSocket;
-  const outbound = new Set<{ close(): void }>();
-  let open = false;
-  const isOutbound = (url: string) => {
-    try {
-      const u = new URL(url);
-      return u.pathname === '/conn' && /(^|\.)browserportal\.io$/.test(u.hostname);
-    } catch {
-      return false;
-    }
-  };
-  scope.WebSocket = new Proxy(Native, {
-    construct(target, args: [string | URL, (string | string[])?], newTarget) {
-      const url = String(args[0]);
-      if (!isOutbound(url)) return Reflect.construct(target, args, newTarget);
-      const socket = open
-        ? (Reflect.construct(target, args, newTarget) as WebSocket)
-        : (new Refusing(url) as unknown as WebSocket);
-      outbound.add(socket);
-      socket.addEventListener('close', () => outbound.delete(socket));
-      return socket;
-    },
-  });
-  return (value: boolean) => {
-    if (value === open) return;
-    open = value;
-    for (const socket of outbound) {
-      outbound.delete(socket);
-      socket.close();
-    }
-  };
-}
-let network: ((open: boolean) => void) | null = null;
 
 /** Quiet, colourless tools (their output goes to den-kit's log and to the AI). */
 const QUIET = {
@@ -310,74 +191,6 @@ export function missingBrowserFeature(): string | null {
   return null;
 }
 
-export async function bootBrowserPod(
-  options: BrowserPodOptions & { testing?: BootTesting },
-): Promise<PodHost> {
-  try {
-    return await boot(options);
-  } catch (error) {
-    if (options.audience !== 'desktop') throw error;
-    // BrowserPod says the same when it refuses the key and when it cannot be reached.
-    const message = error instanceof Error ? error.message : String(error);
-    const keyRefused =
-      /websocket connection failed/i.test(message) &&
-      (await (options.keyRefused?.() ?? Promise.resolve(false)).catch(() => false));
-    throw desktopProjectError(error, [options.apiKey], { keyRefused });
-  }
-}
-
-async function boot(options: BrowserPodOptions & { testing?: BootTesting }): Promise<PodHost> {
-  if (!globalThis.crossOriginIsolated) {
-    const facts = await pageFacts();
-    const problem = isolationProblem(facts);
-    console.info('den-kit: not cross-origin isolated', facts);
-    throw new PodUnavailable(
-      `This page is not cross-origin isolated, which BrowserPod needs: ${problem.reason}.`,
-      problem.fix,
-    );
-  }
-  const missing = missingBrowserFeature();
-  if (missing)
-    throw new PodUnavailable(
-      `This browser is too old for BrowserPod (it lacks ${missing}).`,
-      'Update Chrome (chrome://settings/help), then reload the page.',
-    );
-  if (startedFor !== null && startedFor !== options.work)
-    throw new PodUnavailable(
-      'The project tools in this window belong to the work that started them.',
-      "Reopen den-kit with this work open: it starts this work's own project tools.",
-    );
-  startedFor = options.work;
-  starting ??= startBoot(options).catch(error => {
-    starting = null;
-    startedFor = null;
-    throw error;
-  });
-  const boot = await starting;
-  if (boot.problem && !boot.pod) throw boot.problem;
-  if (!boot.pod) options.log?.('Connecting project tools…');
-  const pod = boot.pod ?? (await Promise.race([boot.ready, boot.failed]));
-  options.log?.('Preparing the project workspace…');
-  network ??= networkGate();
-  const host = new BrowserPodHost(
-    pod,
-    line => console.info('[den-kit] Project tools:', line),
-    network,
-  );
-  await host.init();
-  return host;
-}
-/** For the tests: BrowserPod's module stand-in and a shorter limit. */
-export interface BootTesting {
-  load: () => Promise<typeof import('@leaningtech/browserpod')>;
-  limitMs?: number;
-}
-/** For the tests: as a fresh page. */
-export function resetBrowserPodForTest() {
-  starting = null;
-  startedFor = null;
-}
-
 /** BrowserPod's calls return thenables that are not always real Promises (no .catch): make them Promises. */
 const promise = <T>(work: () => PromiseLike<T> | T): Promise<T> => {
   try {
@@ -393,125 +206,68 @@ export const plainBytes = (data: ArrayBuffer | ArrayBufferView): Uint8Array =>
     : new Uint8Array(data)
   ).slice();
 
-const KEY_PROBLEM = /api ?key|auth|401|403|token|credential/i;
-const KEY_FIX =
-  'Check BROWSERPOD_API_KEY in .env (a key from console.browserpod.io) and the network; after changing the key, restart `vp run dev` and reload the page.';
-/** How long den-kit waits for BrowserPod to start before saying so (it keeps starting; asking again waits for the same start). */
-export const BOOT_LIMIT_MS = 300_000;
-
-/**
- * BrowserPod starts once per page: its disk can be opened only once, so a second
- * BrowserPod.boot in the same page fails with "Device already opened in another
- * tab". Every attempt after the first waits for that same start, whatever den-kit
- * said about it meanwhile (a refused key, a slow start).
- */
-interface Boot {
-  /** Settles when BrowserPod has started (it never settles when the key is refused). */
-  ready: Promise<Pod>;
-  pod: Pod | null;
-  /** Why it has not started (null: still starting, or started). */
-  problem: PodUnavailable | null;
-  /** Rejects with `problem` when one is found (for the attempt waiting now). */
-  failed: Promise<never>;
+export function registryFetch(
+  isInstalling: () => boolean,
+  adapt: (url: string, init: FetchInit) => Promise<Response>,
+) {
+  return async (url: string, init: FetchInit) => {
+    const target = new URL(url);
+    if (
+      !isInstalling() ||
+      target.origin !== 'https://registry.npmjs.org' ||
+      target.username ||
+      target.password ||
+      !['GET', 'HEAD'].includes(init.method ?? 'GET')
+    )
+      return new Response(null, { status: 403 });
+    return adapt(target.href, {
+      ...init,
+      redirect: 'error',
+      credentials: 'omit',
+      defaultFetch: (input, options) => {
+        const address = new URL(input instanceof Request ? input.url : String(input));
+        if (!isInstalling() || address.origin !== target.origin)
+          return Promise.resolve(new Response(null, { status: 403 }));
+        return init.defaultFetch(input, {
+          ...options,
+          redirect: 'error',
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+        });
+      },
+    });
+  };
 }
-let starting: Promise<Boot> | null = null;
-/** The work the pod of this page is for (BrowserPod starts once per page). */
-let startedFor: string | null = null;
 
-async function startBoot(options: BrowserPodOptions & { testing?: BootTesting }): Promise<Boot> {
+export async function bootBrowserPod(options: BrowserPodOptions): Promise<PodHost> {
+  if (!globalThis.crossOriginIsolated) {
+    const problem = isolationProblem(await pageFacts());
+    throw new PodUnavailable(problem.reason, problem.fix);
+  }
+  const missing = missingBrowserFeature();
+  if (missing)
+    throw new PodUnavailable(
+      `This browser lacks ${missing}.`,
+      'Update the browser and open den-kit again.',
+    );
   if (!(await claimPod(options.work)))
     throw new PodUnavailable(
-      "This work's project tools are running in another den-kit window.",
-      'Close the other window, then press Start the pod here.',
+      'This work is open in another window.',
+      'Close that window and try again.',
     );
   options.log?.('Loading project tools…');
-  let mod: typeof import('@leaningtech/browserpod');
-  try {
-    mod = await (options.testing?.load ?? (() => import('@leaningtech/browserpod')))();
-  } catch (error) {
-    throw new PodUnavailable(
-      `The BrowserPod package could not be loaded: ${error instanceof Error ? error.message : String(error)}`,
-      'Run `vp install --frozen-lockfile` in the den-kit repo.',
-    );
-  }
-  if (!mod.BrowserPod)
-    throw new PodUnavailable(
-      'The BrowserPod runtime could not be loaded from rt.browserpod.io.',
-      'Check the network connection, then reload.',
-    );
-  let fail!: (error: PodUnavailable) => void;
-  const failed = new Promise<never>((_, reject) => {
-    fail = reject;
+  const { BrowserPod } = await import('@leaningtech/browserpod');
+  if (!BrowserPod) throw new Error('The BrowserPod runtime could not be loaded.');
+  let installing = false;
+  const network = await BrowserPod.createFetchNetwork({
+    fetch: registryFetch(() => installing, BrowserPod.opinionatedFetch),
   });
-  failed.catch(() => undefined);
-  const boot: Boot = { ready: null as unknown as Promise<Pod>, pod: null, problem: null, failed };
-  const report = (problem: PodUnavailable) => {
-    if (boot.pod || boot.problem) return;
-    boot.problem = problem;
-    fail(problem);
-  };
-  // BrowserPod reports a refused key (and any failure of its connection) as an uncaught error, and its start never ends.
-  const check = (message: string) => {
-    if (/websocket connection failed|check your api key/i.test(message))
-      report(new PodUnavailable(`BrowserPod could not connect: ${message}`, KEY_FIX));
-    else if (/device already opened/i.test(message))
-      report(
-        new PodUnavailable(
-          "BrowserPod's disk is open in another den-kit tab (or in a page that is still closing).",
-          'Close the other den-kit tabs, then reload this one.',
-        ),
-      );
-  };
-  const onError = (e: ErrorEvent) =>
-    check(e.message || (e.error instanceof Error ? e.error.message : String(e.error ?? '')));
-  const onRejection = (e: PromiseRejectionEvent) =>
-    check(e.reason instanceof Error ? e.reason.message : String(e.reason ?? ''));
-  globalThis.addEventListener?.('error', onError);
-  globalThis.addEventListener?.('unhandledrejection', onRejection);
-  const limit = options.testing?.limitMs ?? BOOT_LIMIT_MS;
-  const timer = setTimeout(
-    () =>
-      report(
-        new PodUnavailable(
-          `BrowserPod has not started after ${Math.round(limit / 60_000)} minutes.`,
-          'It keeps starting: press Start the pod again in a minute. If it never starts, check the network and BROWSERPOD_API_KEY, then reload the page.',
-        ),
-      ),
-    limit,
-  );
-  const stop = () => {
-    clearTimeout(timer);
-    globalThis.removeEventListener?.('error', onError);
-    globalThis.removeEventListener?.('unhandledrejection', onRejection);
-  };
-  boot.ready = promise(() =>
-    mod.BrowserPod.boot({ apiKey: options.apiKey, storageKey: diskKey(options.work) }),
-  );
-  boot.ready.then(
-    pod => {
-      boot.pod = pod;
-      boot.problem = null;
-      stop();
-    },
-    error => {
-      stop();
-      const message = error instanceof Error ? error.message : String(error);
-      report(
-        /device already opened/i.test(message)
-          ? new PodUnavailable(
-              "BrowserPod's disk is open in another den-kit tab (or in a page that is still closing).",
-              'Close the other den-kit tabs, then reload this one.',
-            )
-          : new PodUnavailable(
-              `BrowserPod did not start: ${message}`,
-              KEY_PROBLEM.test(message)
-                ? KEY_FIX
-                : 'Reload the page to start BrowserPod again (it can start once per page).',
-            ),
-      );
-    },
-  );
-  return boot;
+  const pod = await BrowserPod.boot({ network, storageKey: diskKey(options.work) });
+  const host = new BrowserPodHost(pod, options.log, open => {
+    installing = open;
+  });
+  await host.init();
+  return host;
 }
 
 /** Only one den-kit tab may run BrowserPod (its disk is shared by every tab of this address): hold a lock for the page's lifetime. */
@@ -543,25 +299,39 @@ export class BrowserPodHost implements PodHost {
    * wait for that: a write made just before quitting was lost, one 0.5 s before kept.
    */
   readonly settleMs = 1000;
-  readonly watchMissesNewFolders = true;
-  /** The pod's own environment (PATH, HOME…), read once without passing any (see init). */
   private base: Record<string, string> = {};
-  private readonly portals = new Map<number, string>();
-  private readonly listeners = new Set<(p: Portal) => void>();
   private scripts = 0;
   private readonly pod: Pod;
   private readonly log?: (line: string) => void;
   private readonly gate: (open: boolean) => void;
+  private readonly idle: Array<{ terminal: Terminal; output: (bytes: Uint8Array) => void }> = [];
 
   constructor(pod: Pod, log?: (line: string) => void, gate: (open: boolean) => void = () => {}) {
     this.pod = pod;
     this.log = log;
     this.gate = gate;
-    pod.onPortal(({ url, port }) => {
-      this.portals.set(port, url);
-      this.log?.(`portal ${port} → ${url}`);
-      for (const l of this.listeners) l({ url, port });
-    });
+  }
+
+  private async terminal(output: (bytes: Uint8Array) => void) {
+    const slot =
+      this.idle.pop() ??
+      (await (async () => {
+        const created = { terminal: null as unknown as Terminal, output };
+        created.terminal = await this.pod.createCustomTerminal({
+          cols: 200,
+          rows: 50,
+          onOutput: bytes => created.output(bytes),
+        });
+        return created;
+      })());
+    slot.output = output;
+    return {
+      terminal: slot.terminal,
+      release: () => {
+        slot.output = () => {};
+        this.idle.push(slot);
+      },
+    };
   }
 
   network(open: boolean) {
@@ -570,7 +340,7 @@ export class BrowserPodHost implements PodHost {
 
   /** Stop every process in the pod but den-kit's own (STOP_ALL); throws when some keep running. */
   async stopAll(): Promise<void> {
-    const r = await this.run(STOP_ALL, { cwd: this.home, timeoutMs: 15_000 });
+    const r = await this.exec(['-c', STOP_ALL], { cwd: this.home });
     if (r.exitCode !== 0)
       throw new Error(`The project's processes could not be stopped. ${r.output}`.trim());
   }
@@ -580,13 +350,7 @@ export class BrowserPodHost implements PodHost {
    * environment rather than add to it, so every command gets it back) and where home is.
    */
   async init() {
-    const nonce = newNonce();
-    const r = await this.exec(
-      ['-c', `env 2>/dev/null || export -p; printf '\\n${exitMarker(nonce)}%d>>\\n' $?`],
-      nonce,
-      { cwd: '/', timeoutMs: 60_000 },
-      null,
-    );
+    const r = await this.exec(['-c', 'env'], { cwd: '/', timeoutMs: 60_000 }, null);
     this.base = parseEnv(r.output);
     if (this.base.HOME?.startsWith('/')) this.home = this.base.HOME;
     else this.base.HOME = this.home;
@@ -602,87 +366,46 @@ export class BrowserPodHost implements PodHost {
   }
 
   async run(script: string, options: PodRunOptions = {}): Promise<PodRunResult> {
-    const nonce = newNonce();
     const path = `${this.home}/.den-kit/run/${++this.scripts % 64}.sh`;
-    await this.writeFile(path, `${script.replace(/\s+$/, '')}\n`);
-    return this.exec(
-      ['-c', runnerLine(nonce), 'den-kit', options.cwd ?? this.home, path],
-      nonce,
-      options,
-    );
+    await this.writeFile(path, `${script.trimEnd()}\n`);
+    return this.exec([path], options);
   }
 
-  /** Run bash with `args`; `env` null: the pod's own environment untouched (to read it). */
   private async exec(
     args: string[],
-    nonce: string,
     options: PodRunOptions,
     env: string[] | null = this.env(options.env),
   ): Promise<PodRunResult> {
     const started = performance.now();
     const decoder = new TextDecoder();
-    let raw = '',
-      seen = 0,
-      settled = false;
-    let resolveMarker!: () => void;
-    const marked = new Promise<void>(r => {
-      resolveMarker = r;
+    let output = '';
+    const lease = await this.terminal(bytes => {
+      const chunk = decoder.decode(plainBytes(bytes), { stream: true });
+      output = keepEnd(output + chunk, MAX_OUTPUT);
+      options.onOutput?.(cleanOutput(chunk));
     });
-    const terminal = await this.pod.createCustomTerminal({
-      cols: 200,
-      rows: 50,
-      onOutput: buffer => {
-        raw += decoder.decode(plainBytes(buffer), { stream: true });
-        if (raw.length > MAX_OUTPUT * 2) raw = raw.slice(raw.length - MAX_OUTPUT * 2);
-        const text = cleanOutput(raw);
-        if (options.onOutput && text.length > seen) {
-          const fresh = text.slice(seen);
-          seen = text.length;
-          const shown = fresh.split(exitMarker(nonce))[0]!;
-          if (shown) options.onOutput(shown);
-        }
-        if (readExit(text, nonce)) resolveMarker();
-      },
-    });
-    const ran = promise(() =>
-      this.pod.run('bash', args, {
-        terminal,
-        cwd: options.cwd ?? this.home,
-        ...(env ? { env } : {}),
-        echo: false,
-      }),
-    ).catch(error => {
-      raw += `\n${error instanceof Error ? error.message : String(error)}\n`;
-    });
-    let timedOut = false;
-    const timer = options.timeoutMs
-      ? new Promise<void>(r =>
-          setTimeout(() => {
-            if (!settled) {
-              timedOut = true;
-              terminal.write('\x03');
-            }
-            r();
-          }, options.timeoutMs),
-        )
-      : null;
-    // The marker is the end; the run itself ending (without one) is too. A timeout gives it two more seconds to print.
-    await Promise.race([
-      marked,
-      ran.then(() => new Promise(r => setTimeout(r, 300))),
-      ...(timer
-        ? [timer.then(() => Promise.race([marked, new Promise(r => setTimeout(r, 2000))]))]
-        : []),
-    ]);
-    settled = true;
-    const text = cleanOutput(raw);
-    const found = readExit(text, nonce);
-    return {
-      exitCode: timedOut ? null : (found?.exitCode ?? null),
-      output: keepEnd((found?.output ?? text).trim()),
-      timedOut,
-      ms: Math.round(performance.now() - started),
-    };
+    const deadline = options.timeoutMs;
+    try {
+      const exitCode = await this.pod.run(
+        deadline ? 'timeout' : 'bash',
+        deadline ? ['-k', '2', String(deadline / 1000), 'bash', ...args] : args,
+        {
+          terminal: lease.terminal,
+          cwd: options.cwd ?? this.home,
+          ...(env ? { env } : {}),
+          echo: false,
+        },
+      );
+      const timedOut = !!deadline && (exitCode === 124 || exitCode === 137);
+      return {
+        exitCode: timedOut ? null : exitCode,
+        output: cleanOutput(output + decoder.decode()).trim(),
+        timedOut,
+        ms: Math.round(performance.now() - started),
+      };
+    } finally {
+      lease.release();
+    }
   }
 
   start(name: string, script: string, options: Omit<PodRunOptions, 'timeoutMs'> = {}): PodProcess {
@@ -694,21 +417,21 @@ export class BrowserPodHost implements PodHost {
       const path = `${file}.sh`;
       // The script says which process it runs as, so stop() can end it.
       await this.writeFile(path, `echo $$ > '${file}.pid'\n${script.replace(/\s+$/, '')}\n`);
-      const terminal = await this.pod.createCustomTerminal({
-        cols: 200,
-        rows: 50,
-        onOutput: buffer => {
-          const text = cleanOutput(decoder.decode(plainBytes(buffer), { stream: true }));
-          out = keepEnd(out + text, 64_000);
-          if (text) options.onOutput?.(text);
-        },
+      const lease = await this.terminal(buffer => {
+        const text = cleanOutput(decoder.decode(plainBytes(buffer), { stream: true }));
+        out = keepEnd(out + text, 64_000);
+        if (text) options.onOutput?.(text);
       });
-      await this.pod.run('bash', [path], {
-        terminal,
-        cwd: options.cwd ?? this.home,
-        env: this.env(options.env),
-        echo: false,
-      });
+      try {
+        await this.pod.run('bash', [path], {
+          terminal: lease.terminal,
+          cwd: options.cwd ?? this.home,
+          env: this.env(options.env),
+          echo: false,
+        });
+      } finally {
+        lease.release();
+      }
     })()
       .catch(error => {
         out += `\n${error instanceof Error ? error.message : String(error)}`;
@@ -799,11 +522,5 @@ export class BrowserPodHost implements PodHost {
     }
   }
 
-  onPortal(listener: (portal: Portal) => void): () => void {
-    this.listeners.add(listener);
-    for (const [port, url] of this.portals) listener({ url, port });
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
+  dispose() {}
 }

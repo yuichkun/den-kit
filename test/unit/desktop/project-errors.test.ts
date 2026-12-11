@@ -4,22 +4,6 @@ import { desktopProjectError } from '../../../desktop/page/project-errors.ts';
 afterEach(() => vi.restoreAllMocks());
 
 describe('installed-app project recovery', () => {
-  it('routes a refused bundled key to an update and redacts the operator key in diagnostics', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const key = 'operator-secret-for-this-test';
-    const error = desktopProjectError(
-      new Error(`BrowserPod API key ${key} was refused; set BROWSERPOD_API_KEY in .env.`),
-      [key],
-    );
-    expect(error.message).toBe('This version of den-kit can no longer start project tools.');
-    expect(error.fix).toMatch(/Update den-kit/);
-    expect(`${error.message} ${error.fix}`).not.toMatch(
-      /BrowserPod|API key|BROWSERPOD_API_KEY|\.env|operator-secret/,
-    );
-    expect(JSON.stringify(warn.mock.calls)).not.toContain(key);
-    expect(JSON.stringify(warn.mock.calls)).toContain('[redacted]');
-  });
-
   it('offers an app update for an incompatible runtime, without browser setup instructions', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const error = desktopProjectError(
@@ -33,7 +17,7 @@ describe('installed-app project recovery', () => {
 
   it('keeps a preview syntax error actionable in the project instead of diagnosing bundled credentials', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const error = desktopProjectError(new Error('dev server failed: Unexpected token export'));
+    const error = desktopProjectError(new Error('project build failed: Unexpected token export'));
     expect(error.message).toMatch(/project preview/i);
     expect(error.fix).toMatch(/AI.*project.*terminal/s);
     expect(`${error.message} ${error.fix}`).not.toMatch(/app build|maintainer|credential/);
@@ -56,45 +40,11 @@ describe('installed-app project recovery', () => {
     );
   });
 
-  it('routes explicit service authorization failures to an update', () => {
+  it('offers network recovery for a runtime download failure', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    for (const detail of [
-      'BrowserPod connection rejected: HTTP 401',
-      'BrowserPod connection denied: HTTP 403',
-      'Expired access token',
-    ]) {
-      const error = desktopProjectError(new Error(detail));
-      expect(error.message, detail).toMatch(/version of den-kit can no longer start project tools/);
-      expect(error.fix, detail).toMatch(/Update den-kit.*Settings.*Check for updates/s);
-    }
-  });
-
-  it('offers network recovery for an SDK transport failure when BrowserPod did not refuse the key', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    for (const keyRefused of [false, undefined]) {
-      const error = desktopProjectError(
-        new Error('BrowserPod could not connect: WebSocket connection failed, check your API key.'),
-        [],
-        { keyRefused },
-      );
-      expect(error.message).toBe('Project tools could not connect.');
-      expect(error.fix).toMatch(/internet connection.*reopen den-kit/s);
-      expect(`${error.message} ${error.fix}`).not.toMatch(
-        /version|Update den-kit|API key|BrowserPod/,
-      );
-    }
-  });
-
-  it('offers an update when the SDK transport fails because BrowserPod refused the key', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const error = desktopProjectError(
-      new Error('BrowserPod could not connect: WebSocket connection failed, check your API key.'),
-      [],
-      { keyRefused: true },
+    expect(desktopProjectError(new Error('Failed to fetch')).message).toBe(
+      'Project tools could not connect.',
     );
-    expect(error.message).toBe('This version of den-kit can no longer start project tools.');
-    expect(error.fix).toBe('Update den-kit: open Settings and choose Check for updates.');
-    expect(`${error.message} ${error.fix}`).not.toMatch(/internet|API key|BrowserPod|maintainer/);
   });
 
   it('does not remap an already translated failure or duplicate its diagnostic', () => {

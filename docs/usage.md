@@ -15,7 +15,7 @@ across works and are included when you export a playable build.
 Use **Settings** (`⌘,`) in the app to sign in to ChatGPT and choose a model, reasoning
 effort and speed. ChatGPT sign-in is required for AI requests, which use the signed-in
 account's ChatGPT plan. The model and the plan decide which speeds Settings offers.
-BrowserPod is required and configured by the build: app users do not enter a separate key.
+Project tools use BrowserPod without an account or key. On first use, the runtime loads from BrowserPod.
 
 The desktop app's interface is in English, and it bundles only English localizations, so menus and dialogs provided by macOS and Chromium
 also appear in English.
@@ -28,6 +28,10 @@ else, the app offers to move itself there.
 
 **Help** → **Licenses** shows den-kit's license and the licenses of the software it
 includes.
+
+## The browser editor
+
+Open the editor in a recent Chromium browser. Work is saved in this browser profile. Export a work from the Patch menu to move it to another device. The public browser editor includes the Project tab and runs without AI.
 
 ## Basic workflow
 
@@ -174,21 +178,18 @@ A code part is part of the plugin screen written in code, in the web project tha
 Project workspace keeps for each work. The [code-part guide](../pod-template/AGENTS.md)
 and the [API definitions](../pod-template/src/kit/index.ts) describe how to write one.
 
-A code part runs in a frame at the work's own address. It reaches nothing else unless
-you allow it: a work lists the addresses its code parts need, each with a reason (the
-AI can add to the list), and **Network and devices for code parts** in the Project tab
-allows them, and the microphone, camera and MIDI, for that work on this computer. What
-you allow is not saved in the work, so a work you receive asks again. A code part makes
-no sound until you click it. While the project tools are not running, the macOS app shows
-code parts as den-kit last built them, when the work was exported or imported, if their
-files have not changed since.
+Each work displays its code parts from its own address. **Network and devices for code parts**
+in the Project tab controls the addresses a part may request and its microphone, camera and
+MIDI permissions. These choices stay on this computer. New works, starters and imports begin
+with fresh permissions. Undo returns to the previous work and its permissions.
+
+Saving a source file or keeping a terminal edit rebuilds the preview. While the project
+tools are stopped, the editor can display the last successful build.
 
 ## Known limitations
 
 - BrowserPod needs recent WebAssembly features.
-- A work opens in one den-kit window at a time. Each work has its own project
-  disk, and a window's project tools are for the work they started with: to use
-  them with another work, reopen den-kit with that work open.
+- Each work opens in one window at a time and has its own project disk.
 - The project tools reach the internet only while den-kit installs the packages
   in `package.json`; commands in the project have no network. While den-kit
   installs, everything running in the project stops, and the code parts' preview

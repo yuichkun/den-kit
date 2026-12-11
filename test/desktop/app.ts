@@ -8,7 +8,7 @@
 // connect to https://allowed.test; work "devices" may use the microphone and MIDI.
 import { app, BrowserWindow, session } from 'electron';
 import { createServer } from 'node:http';
-import { SandboxServer } from '../../desktop/sandbox.ts';
+import { SandboxServer } from '../../sandbox/desktop.ts';
 import { applyWindowRules, AUTOPLAY_POLICY, beforeReady } from '../../desktop/window-rules.ts';
 import { workPermission } from '../../desktop/permissions.ts';
 

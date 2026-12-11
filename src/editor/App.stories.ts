@@ -13,7 +13,7 @@ import { editorParameters, mount, patchDrawn, storySession, withAI } from './sto
 const noWorkspace: PodFactory = {
   kind: null,
   reason: 'Storybook has no project workspace.',
-  create: () => Promise.reject(new Error('Storybook has no project workspace.')),
+  fix: 'Open the editor to use project tools.',
 };
 
 /** den-kit's window on the Bass starter, with the sound `running` or not started yet. */

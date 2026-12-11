@@ -8,9 +8,8 @@ import type {
   PodProcess,
   PodRunOptions,
   PodRunResult,
-  Portal,
-} from '../src/host/workspace.ts';
-import { PodUnavailable, keepEnd } from '../src/workspace/pod-io.ts';
+} from '../../../src/host/workspace.ts';
+import { PodUnavailable, keepEnd } from '../../../src/workspace/pod-io.ts';
 
 type Inbound =
   | { t: 'hello'; home: string }
@@ -18,7 +17,6 @@ type Inbound =
   | { t: 'exit'; id: string; code: number | null; timedOut: boolean }
   | { t: 'ok'; id: string }
   | { t: 'file'; id: string; content: string | null }
-  | { t: 'portal'; url: string; port: number }
   | { t: 'error'; id?: string; message: string };
 
 /** Bytes as base64, the way they go over the socket. */
@@ -48,10 +46,8 @@ class FakePodHost implements PodHost {
     string,
     { out: string; onOutput?: (t: string) => void; done(m: Inbound): void }
   >();
-  private readonly portals = new Map<number, string>();
   /** The machine is the test machine: closed, commands get a proxy that leads nowhere. */
   private online = false;
-  private readonly listeners = new Set<(p: Portal) => void>();
   private readonly socket: WebSocket;
 
   constructor(socket: WebSocket) {
@@ -65,11 +61,6 @@ class FakePodHost implements PodHost {
         if (m.t === 'hello') {
           this.home = m.home;
           resolve();
-          return;
-        }
-        if (m.t === 'portal') {
-          this.portals.set(m.port, m.url);
-          for (const l of this.listeners) l({ url: m.url, port: m.port });
           return;
         }
         const id = 'id' in m ? m.id : undefined;
@@ -208,13 +199,6 @@ class FakePodHost implements PodHost {
   async readFile(path: string): Promise<string | null> {
     const m = await this.request({ t: 'read', path });
     return m.t === 'file' ? m.content : null;
-  }
-  onPortal(listener: (portal: Portal) => void): () => void {
-    this.listeners.add(listener);
-    for (const [port, url] of this.portals) listener({ url, port });
-    return () => {
-      this.listeners.delete(listener);
-    };
   }
   dispose() {
     this.socket.close();

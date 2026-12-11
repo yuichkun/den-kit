@@ -49,7 +49,13 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   void session.lock.claim(opened.id).then(ours => {
     if (!ours) session.refused.value = opened.name;
     // Only a window that holds its work sweeps: another one may be keeping contents it has not saved a record of yet.
-    else void sweepContents(host.storage, hash => session.assets.keptThisSession(hash));
+    else {
+      void sweepContents(host.storage, hash => session.assets.keptThisSession(hash));
+      if (!records.unread())
+        void pruneWorkState(host, opened.id, () => session.doc.value.id === opened.id).catch(
+          () => {},
+        );
+    }
   });
   if (host.ai) {
     session.bridge = host.ai;
@@ -71,4 +77,28 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   createApp({ render: () => h(App, { session, firstRun }) }).mount(options.mount);
   session.startHostedSound();
   return session;
+}
+
+// Only a startup snapshot expires. A work held by another editor or a still
+// running pod keeps its state. Without Web Locks, defer collection.
+async function pruneWorkState(host: Host, keep: string, current: () => boolean) {
+  const locks = navigator.locks;
+  if (!locks) return;
+  const factory = host.workspace.kind ? host.workspace : null;
+  const prefixes = ['den-kit:allowed:', 'den-kit:built-parts:', 'den-kit:conversation:'];
+  const ids = new Set(factory?.staleDisks?.() ?? []);
+  for (const prefix of prefixes)
+    for (const key of await host.storage.keys(prefix)) ids.add(key.slice(prefix.length));
+  ids.delete(keep);
+  for (const id of ids) {
+    if (!current()) return;
+    await locks.request('den-kit:work:' + id, { ifAvailable: true }, async lock => {
+      if (!lock || !current()) return;
+      await locks.request('den-kit:browserpod:' + id, { ifAvailable: true }, async disk => {
+        if (!disk || !current()) return;
+        await factory?.removeDisk?.(id);
+        await Promise.all(prefixes.map(prefix => host.storage.remove(prefix + id)));
+      });
+    });
+  }
 }

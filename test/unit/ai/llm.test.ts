@@ -14,7 +14,7 @@ import {
   type LlmInbound,
   type ToolOutput,
 } from '../../../src/host/ai.ts';
-import { developerWording } from '../../../dev/ai-wording.ts';
+import { developerWording } from '../../../web/ai-wording.ts';
 import { desktopWording } from '../../../desktop/page/ai-wording.ts';
 import type { WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { analyse } from '../../../src/sound/analysis.ts';

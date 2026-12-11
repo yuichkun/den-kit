@@ -9,7 +9,7 @@ undone.
 den-kit gives you good starting points: den blocks that sound good as they are, and
 ready-made UI components that are easy to use and look right together. When those are
 not enough, write your own DSP in a codebox inside the patch, or write your own screen in
-code with libraries such as three.js in a BrowserPod workspace.
+code with libraries such as three.js in a BrowserPod workspace. Project tools run without a BrowserPod account or key.
 
 den-kit runs on its own as a desktop app. Other hosts, such as a DAW plugin, can run it
 through the same interfaces, so that you can make an instrument while you hear it in your

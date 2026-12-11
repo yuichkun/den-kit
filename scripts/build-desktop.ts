@@ -2,7 +2,6 @@ import { build } from 'esbuild';
 import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadEnvFile } from '../bridge/env.ts';
 import { isProblem, resolveCodex } from '../bridge/codex/process.ts';
 import { MAC_ARCHES, stageMacCodex } from './codex-native.ts';
 import { BUNDLED_PACKAGES, desktopLicenses } from './licenses.ts';
@@ -14,12 +13,6 @@ const resources = join(staging, 'resources');
 // One native Codex CLI per architecture; electron-builder copies the matching one into Resources/codex.
 const codex = join(staging, 'codex');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const env: NodeJS.ProcessEnv = { ...process.env };
-loadEnvFile(join(root, '.env'), env);
-if (!env.BROWSERPOD_API_KEY?.trim())
-  throw new Error(
-    'BrowserPod is required. The operator must set BROWSERPOD_API_KEY before building a desktop app; users must not supply their own key.',
-  );
 rmSync(staging, { recursive: true, force: true });
 mkdirSync(app, { recursive: true });
 mkdirSync(resources, { recursive: true });
@@ -72,13 +65,6 @@ writeFileSync(
 // Prevent the packager from walking up to the repository's development node_modules.
 mkdirSync(join(app, 'node_modules'));
 
-// Only operator-controlled service credentials. No ChatGPT login, local config or logs are ever packaged.
-// Shipping the BrowserPod key breaks principle 1 in docs/principles.md.
-writeFileSync(
-  join(resources, 'operator.json'),
-  JSON.stringify({ browserPodKey: env.BROWSERPOD_API_KEY || undefined }),
-  { mode: 0o600 },
-);
 let codexVersion: string | null = null;
 if (process.platform === 'darwin') {
   // Both Mac architectures ship from one build, so stage both Codex binaries from the locked packages.

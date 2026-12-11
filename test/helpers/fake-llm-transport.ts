@@ -12,7 +12,7 @@ import type {
   ToolOutput,
   TokenUsage,
 } from '../../src/host/ai.ts';
-import { developerWording } from '../../dev/ai-wording.ts';
+import { developerWording } from '../../web/ai-wording.ts';
 
 export class FakeLlmTransport {
   online = true;

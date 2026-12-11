@@ -9,7 +9,7 @@ import {
   type SocketLike,
 } from '../../desktop/page/bridge-client.ts';
 import { createBridge, type Bridge } from '../../bridge/server.ts';
-import { developerWording } from '../../dev/ai-wording.ts';
+import { developerWording } from '../../web/ai-wording.ts';
 import { PROTOCOL_VERSION, WS_PATH, type ServerMessage } from '../../bridge/protocol.ts';
 
 const ORIGIN = 'http://127.0.0.1:5180';

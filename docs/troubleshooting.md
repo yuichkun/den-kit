@@ -69,13 +69,9 @@ BrowserPod. They start by themselves when a code part or the AI needs them, and 
   installs the project's packages, and it needs an internet connection.
 - **Needs attention** or **Unavailable**: do what the tab says next to the message.
   **Retry project tools** tries again; it does not change your work.
-- **This version of den-kit can no longer start project tools**: update den-kit
-  ([den-kit does not update](#den-kit-does-not-update) says how).
 
-The rest of den-kit works without the project tools, and
-[Custom code parts](usage.md#custom-code-parts) says how code parts show then. When the tab
-says the project tools belong to the work that started them, see
-[Known limitations](usage.md#known-limitations).
+The first start needs a connection to BrowserPod and the npm registry. The last successful
+build can still appear while the tools are stopped. See [Custom code parts](usage.md#custom-code-parts).
 
 ## den-kit cannot save
 

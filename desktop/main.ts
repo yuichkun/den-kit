@@ -17,7 +17,7 @@ import {
   type IpcMainEvent,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CodexClient } from '../bridge/codex/client.ts';
 import { CODEX_VERSION } from '../bridge/codex/protocol.ts';
@@ -25,13 +25,12 @@ import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo, DesktopSettings } from './page/api.ts';
 import type { PageRect } from '../src/host/index.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
-import { checkPodKey } from './pod-key.ts';
 import { readSettings, writeSettings } from './settings.ts';
 import { aiModels, checkedSettings } from '../bridge/codex/settings.ts';
 import { allowedPermission, workPermission } from './permissions.ts';
 import { FileStorage } from './storage.ts';
 import { FetchRefused, fetchPublic } from './fetch.ts';
-import { SandboxServer, type SandboxWork } from './sandbox.ts';
+import { SandboxServer, type SandboxWork } from '../sandbox/desktop.ts';
 import { handleDownload } from './download.ts';
 import { applyWindowRules, AUTOPLAY_POLICY, beforeReady } from './window-rules.ts';
 import { openChatGPTSignIn } from './sign-in.ts';
@@ -39,16 +38,12 @@ import { DesktopUpdates } from './updates.ts';
 import { NoticesWindows } from './licenses.ts';
 import { signInPending } from '../src/editor/settings-presentation.ts';
 
-interface OperatorConfig {
-  browserPodKey?: string;
-}
 let window: BrowserWindow | null = null;
 let bridge: Bridge | null = null;
 let storage: FileStorage;
 let sandbox: SandboxServer;
 let codex: CodexClient;
 let settings: DesktopSettings;
-let operator: OperatorConfig = {};
 let updates = new DesktopUpdates({ updater: null, native: null });
 let quitting = false;
 let shutdownComplete = false;
@@ -57,7 +52,7 @@ let shutdownComplete = false;
 app.setName('den-kit');
 beforeReady(app);
 /** The hosts den-kit's own page connects to (BrowserPod); everything else goes through the sandbox's rules. */
-const DIRECT_HOSTS = ['browserpod.io', '*.browserpod.io', 'browserportal.io', '*.browserportal.io'];
+const DIRECT_HOSTS = ['browserpod.io', '*.browserpod.io', 'registry.npmjs.org'];
 // Explicit local override for isolated acceptance checks, including packaged builds.
 if (process.env.KIT_DESKTOP_USER_DATA)
   app.setPath('userData', resolve(process.env.KIT_DESKTOP_USER_DATA));
@@ -99,7 +94,7 @@ function info(): DesktopInfo {
     aiBusy: codex.busy,
     chatGPTSignedIn: codex.chatGPTSignedIn,
     models: aiModels(codex.models),
-    podConfigured: !!operator.browserPodKey,
+    podConfigured: true,
     login: codex.login.state,
     loginError: codex.login.error,
     update: updates.status,
@@ -203,11 +198,6 @@ async function start() {
   const data = app.getPath('userData');
   mkdirSync(data, { recursive: true, mode: 0o700 });
   settings = readSettings(data);
-  try {
-    operator = JSON.parse(readFileSync(join(resources, 'operator.json'), 'utf8'));
-  } catch {
-    /* build reports missing operator configuration */
-  }
   const home = join(data, 'codex');
   const cwd = join(data, 'codex-work');
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -245,14 +235,15 @@ async function start() {
     origins: [APP_ORIGIN],
     codex,
     // Serve the production renderer, not Vite, and each open work's sandbox origin. The loopback bridge is local to this machine.
-    handleHttp: renderer,
-    sandbox,
+    handleHttp: (req, res) => {
+      if (!sandbox.handle(req, res)) renderer(req, res);
+    },
   });
 
   ipcMain.on('den-kit:runtime', event => {
     try {
       trusted(event);
-      event.returnValue = { token: bridge!.token, apiKey: operator.browserPodKey ?? null };
+      event.returnValue = { token: bridge!.token };
     } catch {
       event.returnValue = null;
     }
@@ -309,12 +300,6 @@ async function start() {
       );
     }
   });
-  handle(
-    'den-kit:pod-key-refused',
-    async () =>
-      !!operator.browserPodKey &&
-      (await checkPodKey(operator.browserPodKey, APP_ORIGIN)) === 'refused',
-  );
   handle('den-kit:sandbox', value => {
     const r = value as { op: string; work?: string; settings?: SandboxWork };
     if (r?.op === 'open' && typeof r.work === 'string' && r.settings)
