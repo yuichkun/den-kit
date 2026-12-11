@@ -42,6 +42,10 @@ export interface CodePartSource {
 export const POD: InjectionKey<CodePartSource | null> = Symbol('den-kit-pod');
 export const CODE_FRAMES = new WeakMap<HTMLIFrameElement, () => Promise<string | null>>();
 
+const PNG_DATA_PREFIX = 'data:image/png;base64,';
+// The first 12 bytes of a PNG are its signature and the length of its IHDR chunk.
+const PNG_PICTURE_PREFIX = `${PNG_DATA_PREFIX}iVBORw0KGgoAAAAN`;
+
 /** Data URL budget for a PNG at the kit's rounded canvas size. */
 export function codePictureLimit(size: Size): number {
   const width = Math.max(1, Math.round(size.width));
@@ -49,11 +53,13 @@ export function codePictureLimit(size: Size): number {
   const scanlineBytes = (4 * width + 1) * height;
   // PNG headers, IDAT chunks and compression blocks also take space on large canvases.
   const overhead = Math.max(1024, Math.ceil(scanlineBytes / 100));
-  return 'data:image/png;base64,'.length + 4 * Math.ceil((scanlineBytes + overhead) / 3);
+  return PNG_DATA_PREFIX.length + 4 * Math.ceil((scanlineBytes + overhead) / 3);
 }
 
 export function readCodePicture(png: unknown, limit: number): string | null {
-  return typeof png === 'string' && png.length <= limit ? png : null;
+  return typeof png === 'string' && png.length <= limit && png.startsWith(PNG_PICTURE_PREFIX)
+    ? png
+    : null;
 }
 
 /** Font asset families and their current URLs, scoped to this plugin. */
