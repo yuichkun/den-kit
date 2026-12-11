@@ -32,6 +32,8 @@ const operator = JSON.parse(
     'utf8',
   ),
 );
+if (real && !quick && !operator.browserPodKey)
+  throw new Error('This build has no live Project workspace for the --real check.');
 let podDiskCheck: { persistent: boolean; rebootMs: number; packagesReused: boolean } | undefined;
 const diskMarker = randomUUID();
 // Keep one isolated origin across restarts without claiming the installed app's port.
@@ -170,15 +172,13 @@ try {
     await page.click('[data-testid=start-overlay]');
   await page.click('[data-testid=desktop-settings-open]');
   await page.getByTestId('settings-theme').waitFor();
-  assert.doesNotMatch(
-    await page.locator('[data-testid=desktop-settings]').innerText(),
-    /BrowserPod|API key/i,
-  );
   const settings = page.getByTestId('desktop-settings');
+  await settings.getByRole('heading', { name: 'AI connections' }).waitFor();
+  assert.doesNotMatch(await settings.innerText(), /BrowserPod/i);
+  assert.ok(await settings.getByRole('region', { name: 'OpenAI API key' }).isVisible());
   assert.ok(await settings.getByRole('checkbox', { name: 'Clip output at ±0.98' }).isChecked());
   assert.ok(await settings.getByRole('checkbox', { name: 'Mute runaway sound' }).isChecked());
   await page.screenshot({ path: join(profile, 'settings.png') });
-  assert.equal(await page.getByTestId('ai-input').count(), 0);
   await page.keyboard.press('Escape');
   if (real && !quick) {
     await page.keyboard.press('Escape');
@@ -381,7 +381,7 @@ try {
         ).find(n => n.type === 'ui.knob')!.id,
     );
     await page.click('[data-testid=view-plugin]');
-    await page.keyboard.press('Meta+KeyE');
+    await page.keyboard.press('ControlOrMeta+KeyE');
     await page.keyboard.press('Shift+Space');
     await page.waitForSelector('[data-testid=insert-menu]');
     await page.keyboard.type('code part');
