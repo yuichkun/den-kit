@@ -32,6 +32,7 @@ import { allowedPermission, workPermission } from './permissions.ts';
 import { FileStorage } from './storage.ts';
 import { FetchRefused, fetchPublic } from './fetch.ts';
 import { SandboxServer, type SandboxWork } from './sandbox.ts';
+import { handleDownload } from './download.ts';
 import { applyWindowRules, AUTOPLAY_POLICY, beforeReady } from './window-rules.ts';
 import { openChatGPTSignIn } from './sign-in.ts';
 import { DesktopUpdates } from './updates.ts';
@@ -384,14 +385,7 @@ async function start() {
     return !!work && workPermission(sandbox.devices(work), name, media);
   };
   ses.on('will-download', (_event, item, wc) => {
-    if (wc !== window?.webContents) {
-      item.cancel();
-      return;
-    }
-    item.setSaveDialogOptions({
-      title: 'Export den-kit work',
-      defaultPath: join(app.getPath('documents'), item.getFilename()),
-    });
+    handleDownload(item, window !== null && wc === window.webContents);
   });
 
   window = new BrowserWindow({
