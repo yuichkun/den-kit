@@ -1,10 +1,26 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { crc32, readZip, safePath, writeZip, ZipError } from '../../../src/work/zip.ts';
+import {
+  crc32,
+  matchesDirectoryEntry,
+  readZip,
+  safePath,
+  writeZip,
+  ZipError,
+} from '../../../src/work/zip.ts';
 
 const limits = { maxEntryBytes: 1024, maxTotalBytes: 4096, maxEntries: 10 };
 const text = (s: string) => new TextEncoder().encode(s);
 
 describe('the work file container', () => {
+  it('checks the next position and file name against directory metadata', () => {
+    const name = text('meter.js');
+    expect(matchesDirectoryEntry(12, 12, name, name)).toBe(true);
+    expect(matchesDirectoryEntry(15, 12, name, name)).toBe(true);
+    expect(matchesDirectoryEntry(11, 12, name, name)).toBe(false);
+    expect(matchesDirectoryEntry(12, 12, text('timer.js'), name)).toBe(false);
+    expect(matchesDirectoryEntry(12, 12, text('meter.json'), name)).toBe(false);
+  });
+
   it('reads back exactly what it wrote, in order', () => {
     const entries = [
       { path: 'work.json', data: text('{"a":1}') },
