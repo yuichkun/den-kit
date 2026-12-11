@@ -7,10 +7,9 @@ export interface Refusal {
   blocked: string;
   directive: string;
 }
-export interface SandboxFile {
-  type: string;
-  bytes: Uint8Array;
-}
+export type SandboxFile =
+  | { type: string; bytes: Uint8Array }
+  | { type: string; size: number; body(): Promise<ReadableStream<Uint8Array>> };
 export interface WorkResponse {
   origins: readonly string[];
   file(path: string, asset: boolean): SandboxFile | null;
@@ -164,11 +163,13 @@ export async function serveWork(
   const from = req.headers.get('referer');
   const origin = from ? URL.parse(from)?.origin : null;
   if (dest === 'iframe' ? origin !== pageOrigin : origin !== url.origin) return refuse(403);
-  return new Response(req.method === 'HEAD' ? null : new Uint8Array(file.bytes), {
+  const body =
+    req.method === 'HEAD' ? null : 'bytes' in file ? new Uint8Array(file.bytes) : await file.body();
+  return new Response(body, {
     headers: {
       ...headers,
       'content-type': file.type,
-      'content-length': String(file.bytes.byteLength),
+      'content-length': String('bytes' in file ? file.bytes.byteLength : file.size),
     },
   });
 }

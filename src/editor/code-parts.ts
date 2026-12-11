@@ -32,9 +32,9 @@ function parse(text: string | null): Allowed {
 
 /** The work's files the sandbox serves by path (stored contents). */
 function served(files: Record<string, WorkFile>) {
-  const out: Record<string, { hash: string; type: string }> = {};
+  const out: Record<string, { hash: string; type: string; bytes: number }> = {};
   for (const [path, f] of Object.entries(files))
-    if (isContent(f) && f.hash) out[path] = { hash: f.hash, type: f.type };
+    if (isContent(f) && f.hash) out[path] = { hash: f.hash, type: f.type, bytes: f.bytes };
   return out;
 }
 

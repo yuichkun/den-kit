@@ -2,6 +2,7 @@
 // hostname always dispatches to the sandbox, including when its label is unknown.
 import type { Plugin } from 'vite-plus';
 import { sandboxService } from '../sandbox/service.ts';
+import { nodeAssets } from '../sandbox/node-assets.ts';
 import { nodeSandbox } from '../sandbox/node.ts';
 import { CONTROL_PATH } from '../sandbox/policy.ts';
 import {
@@ -23,6 +24,10 @@ export function browserServing(): Plugin {
     },
     configureServer(server) {
       let handler: ReturnType<typeof sandboxService> | undefined;
+      const assets = nodeAssets();
+      server.httpServer?.once('close', () => {
+        void assets.close();
+      });
       server.httpServer?.prependListener('upgrade', (req, socket) => {
         if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) socket.destroy();
       });
@@ -41,10 +46,13 @@ export function browserServing(): Plugin {
           return;
         }
         if (host?.endsWith('.localhost:' + port) || path === CONTROL_PATH) {
-          handler ??= sandboxService({
-            pageOrigin: origin,
-            workOrigin: label => 'http://' + label + '.localhost:' + port,
-          });
+          handler ??= sandboxService(
+            {
+              pageOrigin: origin,
+              workOrigin: label => 'http://' + label + '.localhost:' + port,
+            },
+            assets,
+          );
           nodeSandbox(handler, req, res);
         } else if (host !== '127.0.0.1:' + port && host !== 'localhost:' + port) {
           res.writeHead(403).end();

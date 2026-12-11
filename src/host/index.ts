@@ -81,7 +81,7 @@ export interface Sandbox {
   open(
     work: string,
     settings: Allowed & {
-      files: Record<string, { hash: string; type: string }>;
+      files: Record<string, { hash: string; type: string; bytes: number }>;
       build: Record<string, { hash: string; type: string }>;
     },
   ): Promise<void>;

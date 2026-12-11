@@ -1,5 +1,6 @@
 // Connect's adapter for the Fetch sandbox. Only loopback development uses it.
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 export function nodeSandbox(
   handle: (request: Request) => Promise<Response>,
@@ -19,7 +20,12 @@ export function nodeSandbox(
       new Request('http://' + request.headers.host + (request.url ?? '/'), init),
     );
     response.writeHead(reply.status, Object.fromEntries(reply.headers));
-    response.end(Buffer.from(await reply.arrayBuffer()));
+    if (reply.body)
+      await pipeline(
+        Readable.fromWeb(reply.body as import('node:stream/web').ReadableStream<Uint8Array>),
+        response,
+      );
+    else response.end();
   })().catch(() => {
     if (!response.headersSent) response.writeHead(400);
     response.end();

@@ -171,6 +171,10 @@ the sound to `screen`.
   Network permissions are carried in the response CSP. Electron also restricts WebRTC
   with window-level settings. The browser editor cannot enforce that WebRTC restriction,
   which breaks [principle 2](principles.md#2-assume-the-worst-intent).
+  The browser sends a manifest of stored assets with the build and uploads missing asset
+  contents as separate binary bodies. The Fetch handler takes an asset store from its host.
+  The development host streams these files to a private temporary directory and removes
+  them when their work closes or expires.
 - The frame talks to `screen` through the kit. The screen sends the font files selected
   by the look through that connection so the part can draw and capture its text.
 - A code part moves parameters through the kit: while editing, each move is an operation; in

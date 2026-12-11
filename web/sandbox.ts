@@ -1,4 +1,4 @@
-// The page uploads the active work's bytes and permissions as a single update.
+// The page publishes a build and its permissions together, uploading missing binary assets separately.
 // Every page chooses its own capability and random origin for each work.
 import type { Sandbox, Storage } from '../src/host/index.ts';
 import { CONTROL_PATH, FILES_PATH, type Refusal } from '../sandbox/policy.ts';
@@ -7,7 +7,10 @@ const random = (bytes: number) =>
     n.toString(16).padStart(2, '0'),
   ).join('');
 type Settings = Parameters<Sandbox['open']>[1];
-export function browserSandbox(originFor: (label: string) => string, storage: Storage): Sandbox {
+export function browserSandbox(
+  originFor: (label: string) => string,
+  storage: Pick<Storage, 'readContent'>,
+): Sandbox {
   const works = new Map<
     string,
     {
@@ -40,31 +43,43 @@ export function browserSandbox(originFor: (label: string) => string, storage: St
     }
     return result;
   }
-  function send(w: ReturnType<typeof state>, op: string, body?: string) {
+  function send(w: ReturnType<typeof state>, op: string, body?: BodyInit, hash?: string) {
     return fetch(CONTROL_PATH, {
       method: 'POST',
       credentials: 'omit',
       redirect: 'error',
       headers: {
-        'content-type': 'application/json',
+        'content-type': hash ? 'application/octet-stream' : 'application/json',
         'x-work-label': w.label,
         'x-work-secret': w.secret,
         'x-work-operation': op,
+        ...(hash ? { 'x-work-asset': hash } : {}),
       },
       body,
     });
   }
   async function publish(w: ReturnType<typeof state>, settings: Settings) {
-    const r = await send(
-      w,
-      'open',
-      JSON.stringify({
-        origins: settings.origins,
-        build: await contents(settings.build),
-        files: await contents(settings.files),
-      }),
-    );
-    if (!r.ok) throw Error('Could not serve the project (' + r.status + ').');
+    const files = { ...settings.files };
+    const intended = new Set(Object.values(files).map(f => f.hash));
+    const build = await contents(settings.build);
+    const open = () => send(w, 'open', JSON.stringify({ origins: settings.origins, build, files }));
+    let reply = await open();
+    if (reply.status === 202) {
+      const { missing } = await reply.json();
+      if (!Array.isArray(missing) || missing.some(hash => !intended.has(hash)))
+        throw Error('Invalid asset request.');
+      for (const hash of new Set<string>(missing)) {
+        const bytes = await storage.readContent(hash);
+        if (!bytes) {
+          for (const [path, f] of Object.entries(files)) if (f.hash === hash) delete files[path];
+          continue;
+        }
+        const sent = await send(w, 'asset', new Blob([new Uint8Array(bytes)]), hash);
+        if (!sent.ok) throw Error('Could not serve a project asset (' + sent.status + ').');
+      }
+      reply = await open();
+    }
+    if (!reply.ok) throw Error('Could not serve the project (' + reply.status + ').');
   }
   function poll(work: string, w: ReturnType<typeof state>) {
     clearTimeout(w.timer);
