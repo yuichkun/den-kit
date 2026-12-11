@@ -46,6 +46,18 @@ async function pick(page: Page, ids: string[]) {
   for (const [i, id] of ids.entries())
     await page.click(`.vue-flow__node[data-id="${id}"] header`, { modifiers: i ? ['Shift'] : [] });
 }
+async function openBassPatch() {
+  const { page, errors } = await openKit(h, { startScreen: true, start: false });
+  await page.locator('[data-card=bass]').click();
+  await waitCompiled(page);
+  return { page, errors };
+}
+async function groupPart(page: Page, ids: string[], name: string) {
+  await pick(page, ids);
+  await page.keyboard.press('Control+KeyG');
+  await page.getByTestId('part-name').fill(name);
+  await page.getByTestId('patch-view').focus();
+}
 async function compiles(page: Page) {
   return kit(page, k => k.compiler.stats.started);
 }
@@ -86,6 +98,59 @@ describe('parts', () => {
     await warning.waitFor({ state: 'detached' });
     assert.equal(await badge.count(), 0);
     assert.deepEqual(await kit(page, k => k.issues.value), before);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('shows the path of a nested part heard alone after leaving it for the main patch', async () => {
+    const { page, errors } = await openBassPatch();
+    await groupPart(page, ['osc1', 'filter1'], 'Tone');
+    await page.keyboard.press('Enter');
+    await groupPart(page, ['filter1'], 'Inner');
+    await page.keyboard.press('Enter');
+    const bar = page.getByTestId('part-crumbs');
+    await bar.getByRole('button', { name: 'Hear alone', exact: true }).click();
+    assert.ok(await bar.getByRole('button', { name: '● Alone' }).isVisible());
+    assert.equal(await bar.getByRole('button', { name: 'Hear everything' }).count(), 0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape'); // Clear the selected inner use.
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await kit(page, k => k.partPath.value), []);
+    assert.ok(await bar.getByText('Tone › Inner', { exact: true }).isVisible());
+    await bar.getByRole('button', { name: 'Hear everything' }).click();
+    assert.equal(await kit(page, k => k.solo.value), null);
+    assert.equal(await bar.count(), 0);
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await page.getByTestId('patch-view').focus();
+    await page.keyboard.down('a');
+    assert.ok((await outputPeak(page, 400)) > 0.001, 'the full patch plays');
+    await page.keyboard.up('a');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('shows which other part is heard alone and can end it from the open part', async () => {
+    const { page, errors } = await openBassPatch();
+    await groupPart(page, ['gain1'], 'Level');
+    await groupPart(page, ['osc1'], 'Tone');
+    await page.keyboard.press('Enter');
+    const bar = page.getByTestId('part-crumbs');
+    await bar.getByRole('button', { name: 'Hear alone', exact: true }).click();
+    await page.keyboard.press('Escape');
+    assert.ok(await page.locator('.mod.selected .alone').isVisible());
+    assert.ok(
+      await page
+        .getByTestId('inspector')
+        .getByRole('button', { name: 'Hear everything' })
+        .isVisible(),
+    );
+    await page.locator('.mod.part header').getByText('Level', { exact: true }).dblclick();
+    assert.ok(await bar.getByRole('button', { name: 'Level' }).isVisible());
+    assert.ok(await bar.getByText('Tone', { exact: true }).isVisible());
+    await bar.getByRole('button', { name: 'Hear everything' }).click();
+    assert.equal(await kit(page, k => k.solo.value), null);
+    assert.equal(await bar.getByText('Tone', { exact: true }).count(), 0);
+    assert.ok(await bar.getByRole('button', { name: 'Hear alone', exact: true }).isVisible());
     assert.deepEqual(errors, []);
     await page.close();
   });
