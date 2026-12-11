@@ -144,7 +144,7 @@ export class ConversationEngine {
         name: spec.name,
         description:
           spec.name === 'kit_apply_ops'
-            ? 'Build and wire synthesis modules, group them into parts, stack voices, adjust parameters and arrange controls. The editor validates the entire set of edits before applying it.'
+            ? 'Send related edits in one ops array. The editor tries them in order on a copy and checks the resulting patch before applying the whole batch. For example, addNode with node {id, type, values}, connect with {from: {node, port}, to: {node, port}}, then addControl with {for: {node, port}, label} for the new module. Parts, stacks, parameter edits and control layout can share the batch.'
             : spec.description,
         parameters: spec.inputSchema,
         execute: async (args, api) => {

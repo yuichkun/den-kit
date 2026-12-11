@@ -6,7 +6,7 @@
 // llm-workspace.ts calls them.
 import type { Catalog } from '../work/catalog.ts';
 import type { Transaction } from '../work/history.ts';
-import { OpError, applyIntents, type Intent } from '../work/ops.ts';
+import { OpError, previewIntents, type Intent } from '../work/ops.ts';
 import { FaceError, faceIntents, screenPartIntents } from '../screen/faces.ts';
 import type { PatchDocument, XY } from '../work/schema.ts';
 import { bundleHash, latest, placedUnchanged, type Library } from '../work/library.ts';
@@ -616,8 +616,18 @@ export function expandOps(
   const intents: Intent[] = [],
     origin: number[] = [],
     notes: string[] = [];
-  const ids = new Set<string>(),
-    rects: { x: number; y: number; w: number; h: number }[] = [];
+  const ids = new Set<string>();
+  let preview: ReturnType<typeof previewIntents> | undefined;
+  let here = doc;
+  let seen = 0;
+  function workSoFar() {
+    while (seen < intents.length) {
+      preview ??= previewIntents(doc, catalog);
+      here = preview(intents[seen]!, origin[seen]!);
+      seen++;
+    }
+    return here;
+  }
   const added = new Set<string>();
   const addAsset = (id: string, at: number) => {
     if (assetsOf(doc.files)[id] || added.has(id) || !SHOWCASE_ASSETS[id]) return;
@@ -634,7 +644,7 @@ export function expandOps(
       };
       try {
         const made = controlFor(
-          doc,
+          workSoFar(),
           catalog,
           {
             node: String(target.node ?? ''),
@@ -645,10 +655,9 @@ export function expandOps(
             style: op.style as never,
             id: typeof op.id === 'string' ? op.id : undefined,
           },
-          { ids, rects },
+          { ids },
         );
         ids.add(made.id);
-        rects.push(made.panel);
         if (!made.placed)
           notes.push(
             `${made.id} went into the bottom-right corner: the plugin has no free space for it (grow it with setPanelSize, or give a panel rect).`,
@@ -671,14 +680,7 @@ export function expandOps(
     }
     if (op.op === 'putFace') {
       // On the patch as the edits before it leave it (a face just changed, a use just placed).
-      let here = doc;
-      if (intents.length) {
-        try {
-          here = applyIntents(doc, intents, catalog).doc;
-        } catch {
-          /* the edit itself will say what is wrong */
-        }
-      }
+      const here = workSoFar();
       try {
         const place =
           op.at && typeof op.at === 'object' ? (op.at as { x: number; y: number }) : undefined;
@@ -703,14 +705,7 @@ export function expandOps(
       return;
     }
     if (op.op === 'makeScreenPart') {
-      let here = doc;
-      if (intents.length) {
-        try {
-          here = applyIntents(doc, intents, catalog).doc;
-        } catch {
-          /* the edit itself will say what is wrong */
-        }
-      }
+      const here = workSoFar();
       try {
         const made = screenPartIntents(
           here,
@@ -753,14 +748,7 @@ export function expandOps(
               .join(', ') || 'none yet'
           } (kit_list_blocks lists them).`,
         );
-      let here = doc;
-      if (intents.length) {
-        try {
-          here = applyIntents(doc, intents, catalog).doc;
-        } catch {
-          /* the edit itself will say what is wrong */
-        }
-      }
+      const here = workSoFar();
       const placed = placedUnchanged(here, entry, context.myParts!);
       if (placed) {
         intents.push({

@@ -411,10 +411,30 @@ class Draft {
     // Shallow copies: records are replaced, node and element objects are copied on write.
     this.doc = shallowCopy(base);
   }
+  resolve(intent: Intent, index: number, created: NodeId[]) {
+    // Part ports follow each edit so later intents can use a new input or parameter.
+    try {
+      resolveIntent(this, intent, created);
+      syncPorts(this);
+    } catch (error) {
+      if (error instanceof OpError || error instanceof UiCheckError)
+        throw new OpError(error.message, index, error.code, error.hint);
+      throw new OpError(error instanceof Error ? error.message : String(error), index, 'internal');
+    }
+  }
   apply(op: ResolvedOp) {
     applyResolved(this.doc, op);
     this.ops.push(op);
   }
+}
+
+/** Read the work between intents, before end-of-transaction checks or unused-part cleanup. */
+export function previewIntents(base: PatchDocument, catalog: Catalog) {
+  const draft = new Draft(base, catalog);
+  return (intent: Intent, index: number) => {
+    draft.resolve(intent, index, []);
+    return draft.doc;
+  };
 }
 
 /** A document whose records can be written without touching `base` (look, order, groups and underlay are replaced whole, never mutated). */
@@ -609,15 +629,7 @@ export function applyIntents(
   let lastAdd = -1;
   intents.forEach((intent, index) => {
     const before = draft.ops.length;
-    // Ports of parts follow each edit, so a later edit in the same transaction can use a new input or parameter.
-    try {
-      resolveIntent(draft, intent, created);
-      syncPorts(draft);
-    } catch (error) {
-      if (error instanceof OpError || error instanceof UiCheckError)
-        throw new OpError(error.message, index, error.code, error.hint);
-      throw new OpError(error instanceof Error ? error.message : String(error), index, 'internal');
-    }
+    draft.resolve(intent, index, created);
     for (let i = before; i < draft.ops.length; i++) {
       if (draft.ops[i]!.op === 'setFile') lastFile = index;
       if (draft.ops[i]!.op === 'addNode') lastAdd = index;

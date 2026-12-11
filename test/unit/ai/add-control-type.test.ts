@@ -2,6 +2,7 @@
 // type that is not one of den-kit's controls with a reason the AI can act on, and lands
 // nothing; a known type still lands.
 import { describe, expect, it } from 'vite-plus/test';
+import { musicalChanges } from '../../../bridge/pi/music-tools.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { LlmWorkspace, type WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
@@ -67,4 +68,62 @@ describe('addControl with a type that is not a control', () => {
     expect(r.success).toBe(true);
     expect(landed).toHaveLength(1);
   });
+});
+
+it('applies a configured delay and its controls in one editor transaction', async () => {
+  const { ws, state, landed } = workspace();
+  const batch = {
+    ops: [
+      {
+        op: 'addNode',
+        node: {
+          id: 'echo',
+          type: 'den.delayFx',
+          config: { maxDelaySeconds: 3, tone: 'flat', stereoPhaseCycles: 0.25 },
+          values: { mix: 0.6, bypass: false },
+        },
+      },
+      { op: 'setValue', node: 'echo', port: 'bypass', value: true },
+      { op: 'addControl', id: 'mixknob', for: { node: 'echo', port: 'mix' } },
+      { op: 'addControl', id: 'bypass', for: { node: 'echo', port: 'bypass' } },
+    ],
+  };
+  expect(musicalChanges(batch)).toBe(true);
+  expect((await ws.call('kit_apply_ops', batch)).success).toBe(true);
+  expect(landed).toHaveLength(1);
+  expect(state.live.nodes.echo!.config).toEqual({
+    maxDelaySeconds: 3,
+    tone: 'flat',
+    stereoPhaseCycles: 0.25,
+  });
+  expect(state.live.nodes.mixknob!.values.value).toBe(0.6);
+  expect(state.live.nodes.bypass!.values.value).toBe(true);
+  expect(Object.values(state.live.edges)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        from: { node: 'mixknob', port: 'out' },
+        to: { node: 'echo', port: 'mix' },
+      }),
+      expect.objectContaining({
+        from: { node: 'bypass', port: 'out' },
+        to: { node: 'echo', port: 'bypass' },
+      }),
+    ]),
+  );
+});
+
+it('reports the original edit index when a control follows an invalid edit', async () => {
+  const { ws, state, landed } = workspace();
+  const original = state.live;
+  const result = await ws.call('kit_apply_ops', {
+    ops: [
+      { op: 'addControl', for: { node: 'filter1', port: 'resonance' } },
+      { op: 'addNode', node: { type: 'den.delayFx', id: 'echo', values: { mix: 2 } } },
+      { op: 'addControl', for: { node: 'echo', port: 'mix' } },
+    ],
+  });
+  expect(result.success).toBe(false);
+  expect(result.text).toContain('Edit #2');
+  expect(landed).toHaveLength(0);
+  expect(state.live).toBe(original);
 });

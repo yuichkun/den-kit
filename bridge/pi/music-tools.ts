@@ -1,5 +1,21 @@
 // The model can inspect the instrument and edit ordinary synthesis nodes.
 // Project execution and custom code use a separate capability.
+import { denBlocks } from '../../src/sound/blocks/den.ts';
+import { checkConfigValue } from '../../src/work/catalog.ts';
+
+const delaySettings = denBlocks.find(block => block.type === 'den.delayFx')!.config;
+function delayConfig(value: unknown) {
+  return (
+    record(value) &&
+    Object.entries(value).every(([key, setting]) => {
+      const def = delaySettings.find(option => option.id === key);
+      return (
+        def && (def.kind === 'number' || def.kind === 'enum') && !checkConfigValue(def, setting)
+      );
+    })
+  );
+}
+const portValue = (value: unknown) => typeof value === 'boolean' || Number.isFinite(value);
 const readable = new Set([
   'kit_get_patch',
   'kit_list_blocks',
@@ -60,9 +76,7 @@ export function musicalChanges(args: unknown) {
     if (!record(op)) return false;
     switch (op.op) {
       case 'setValue':
-        return (
-          typeof op.node === 'string' && typeof op.port === 'string' && Number.isFinite(op.value)
-        );
+        return typeof op.node === 'string' && typeof op.port === 'string' && portValue(op.value);
       case 'setLook':
         return screenLook(op.look);
       case 'setBrief':
@@ -120,10 +134,20 @@ export function musicalChanges(args: unknown) {
           typeof n.type === 'string' &&
           synthesisNodes.has(n.type) &&
           Object.keys(n).every(k =>
-            ['id', 'type', 'label', 'values', 'inside', 'part', 'count', 'spread'].includes(k),
+            [
+              'id',
+              'type',
+              'label',
+              'values',
+              'config',
+              'inside',
+              'part',
+              'count',
+              'spread',
+            ].includes(k),
           ) &&
-          (n.values === undefined ||
-            (record(n.values) && Object.values(n.values).every(Number.isFinite)))
+          (n.config === undefined || (n.type === 'den.delayFx' && delayConfig(n.config))) &&
+          (n.values === undefined || (record(n.values) && Object.values(n.values).every(portValue)))
         );
       }
       default:
