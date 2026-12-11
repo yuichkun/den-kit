@@ -1061,6 +1061,7 @@ export class KitSession {
       return null;
     }
     this.doc.value = r.doc;
+    this.pruneSelection();
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
     this.replacedAgain(r.tx);
@@ -1077,6 +1078,7 @@ export class KitSession {
     const r = this.history.redo(this.doc.value);
     if (r) {
       this.doc.value = r.doc;
+      this.pruneSelection();
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
       this.replacedAgain(r.tx);
@@ -1084,6 +1086,13 @@ export class KitSession {
       for (const l of this.historyListeners) l('redo', r.tx);
     }
     return r?.tx ?? null;
+  }
+  private pruneSelection() {
+    const { nodes, ui, edges } = this.doc.value;
+    this.selection.value = this.selection.value.filter(
+      id => Object.hasOwn(nodes, id) || Object.hasOwn(ui.elements, id),
+    );
+    this.edgeSelection.value = this.edgeSelection.value.filter(id => Object.hasOwn(edges, id));
   }
   /**
    * Undoing or redoing a replacement makes the whole patch another again: views re-fit, a request about the patch
