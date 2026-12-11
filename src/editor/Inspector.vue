@@ -10,6 +10,7 @@ import { describeDiff } from '../work/library.ts';
 import { describeFace } from '../work/face.ts';
 import { faceOnPlugin } from '../screen/faces.ts';
 import { useKeys, useSession } from './context.ts';
+import { composing } from './keys.ts';
 import { vLabelled } from './labelled.ts';
 import { ControlError, controlFor } from '../screen/controls.ts';
 import ValueField from './ValueField.vue';
@@ -133,14 +134,22 @@ dropWhenChanged(typedConfig, () => [
   node.value?.id,
   node.value && JSON.stringify(node.value.config),
 ]);
+function restoreConfig(c: ConfigDef, e: Event, n = node.value) {
+  const field = e.target as HTMLInputElement;
+  field.value = String(n?.config[c.id] ?? c.default ?? '');
+}
+function cancelConfig(c: ConfigDef, e: KeyboardEvent) {
+  if (composing(e)) return;
+  typedConfig.take();
+  restoreConfig(c, e);
+}
 function saveConfig(c: ConfigDef, e: Event) {
   const d = typedConfig.take();
   const n = d && session.doc.value.nodes[d.for];
   if (!n) return;
   const value = Number(d.text);
   if (d.text.trim() !== '' && Number.isFinite(value) && setConfig(c, value, n.id).ok) return;
-  const field = e.target as HTMLInputElement;
-  field.value = String(n.config[c.id] ?? c.default ?? '');
+  restoreConfig(c, e, n);
 }
 function expose(port: string) {
   let made;
@@ -633,6 +642,7 @@ function updateMine() {
             :step="c.integer ? 1 : 'any'"
             :data-config="c.id"
             @input="typedConfig.input(node.id, $event)"
+            @keydown.escape="cancelConfig(c, $event)"
             @change="saveConfig(c, $event)"
             @blur="($event.target as HTMLInputElement).validity.badInput && saveConfig(c, $event)"
           />

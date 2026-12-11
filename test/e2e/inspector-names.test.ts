@@ -75,6 +75,24 @@ describe('construction numbers in the patch inspector', () => {
     return { page, capacity };
   }
 
+  it('cancels a typed capacity with Escape and saves it with Enter', async () => {
+    const { page, capacity } = await voiceIn();
+    const saved = () => kit(page, k => k.doc.value.nodes.voice1.config.capacity);
+    await capacity.fill('3');
+    await capacity.press('Escape');
+    assert.equal(await saved(), 1);
+    assert.equal(await capacity.inputValue(), '1');
+
+    await capacity.fill('8');
+    await capacity.press('Enter');
+    assert.equal(await saved(), 8);
+    await capacity.fill('3');
+    await capacity.press('Escape');
+    assert.equal(await saved(), 8);
+    assert.equal(await capacity.inputValue(), '8');
+    await page.close();
+  });
+
   it('shows the saved capacity and the reason when a number is refused', async () => {
     const { page, capacity } = await voiceIn();
     const saved = await kit(page, k => k.doc.value.nodes.voice1.config.capacity);
