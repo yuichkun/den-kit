@@ -51,7 +51,7 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
     // Only a window that holds its work sweeps: another one may be keeping contents it has not saved a record of yet.
     else void sweepContents(host.storage, hash => session.assets.keptThisSession(hash));
   });
-  if (host.ai) {
+  if (host.ai.kind === 'ai') {
     session.bridge = host.ai;
     host.ai.start();
     session.requests = new AiRequests(session);

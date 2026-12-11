@@ -34,6 +34,7 @@ export interface AIWay {
   kind: 'sign-in' | 'key' | 'local' | 'account';
   name: string;
   note?: string;
+  enableLabel?: string;
   usage: boolean;
   state:
     | { is: 'off' | 'on' }

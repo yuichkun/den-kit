@@ -292,7 +292,7 @@ export class KitSession {
   ) {
     this.host = options.host ?? null;
     this.keys = this.host?.keys ?? macKeys;
-    this.screen = markRaw(new ScreenShare(this.host?.screenCapture ?? null));
+    this.screen = markRaw(new ScreenShare(this.host?.ai.kind === 'ai' ? this.host.ai.screenCapture : null));
     this.storage = options.storage === undefined ? safeStorage() : options.storage;
     this.assets = markRaw(options.assets ?? new AssetStore(this.host?.storage ?? null));
     this.engine = markRaw(
