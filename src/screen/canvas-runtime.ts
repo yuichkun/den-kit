@@ -7,6 +7,7 @@
 // (`acked` in the controls it sends).
 import type { InjectionKey } from 'vue';
 import CanvasWorker from './canvas.worker.ts?worker';
+import { canvasError } from './diagnostics.ts';
 import type {
   CanvasControls,
   CanvasFrame,
@@ -87,7 +88,7 @@ export class CanvasRunner {
           if (m.loadId !== this.loadId) return;
           this.phase = 'idle';
         }
-        this.on.status({ error: m.message, line: m.line });
+        this.on.status(canvasError(m.message, m.line));
       } else if (m.type === 'set') this.on.set?.(String(m.id), m.values, Number(m.write));
       else if (m.type === 'cursor') this.on.cursor?.(String(m.cursor));
       else if (m.type === 'handled' && this.sentPointer !== null && m.seq === this.sentPointer) {
@@ -103,7 +104,7 @@ export class CanvasRunner {
     };
     this.worker.onerror = e => {
       e.preventDefault();
-      if (!this.dead) this.on.status({ error: e.message || 'The canvas crashed.' });
+      if (!this.dead) this.on.status(canvasError(e.message || 'The canvas crashed.'));
     };
     this.since = performance.now();
     this.worker.postMessage(
