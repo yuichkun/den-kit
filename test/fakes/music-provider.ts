@@ -19,6 +19,7 @@ export function musicProvider(
   answer: (
     ...args: Parameters<StreamFunction>
   ) => Promise<AssistantMessage['content']> | AssistantMessage['content'],
+  chosen = fixtureModel,
 ) {
   const stream: StreamFunction = (model, context, options) => {
     const result = createAssistantMessageEventStream();
@@ -60,7 +61,7 @@ export function musicProvider(
   models.setProvider(
     createProvider({
       id: 'fixture',
-      models: [fixtureModel],
+      models: [chosen],
       auth: { apiKey: { name: 'Fixture', resolve: async () => ({ auth: {} }) } },
       api: { stream, streamSimple: stream },
     }),

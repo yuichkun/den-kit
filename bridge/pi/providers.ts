@@ -1,10 +1,12 @@
 // First-party catalogs are fetched only when the host enables a connection.
 // The editor sees the offered models. The runtime receives just the selected connection.
 import { createModels, createProvider, type Provider } from '@earendil-works/pi-ai/models';
-import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
-import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
+import { OPENAI_MODELS } from '@earendil-works/pi-ai/providers/openai.models';
+import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
+import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
+import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
-import type { Model } from '@earendil-works/pi-ai';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import type { AIModel } from '../../src/host/ai.ts';
 
 export type Route = 'plan' | 'openai' | 'anthropic' | 'ollama';
@@ -23,6 +25,19 @@ export interface Connection {
 const local = 'http://127.0.0.1:11434';
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object';
 const rows = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.filter(object) : []);
+
+// Register only direct model transports and the credential supplied by this host.
+function catalogFor(route: Route): Model<Api>[] {
+  return route === 'ollama'
+    ? []
+    : route === 'anthropic'
+      ? Object.values(ANTHROPIC_MODELS).filter(
+          m => m.api === 'anthropic-messages' && m.baseUrl === 'https://api.anthropic.com',
+        )
+      : Object.values(OPENAI_MODELS).filter(
+          m => m.api === 'openai-responses' && m.baseUrl === 'https://api.openai.com/v1',
+        );
+}
 
 export async function listModels(
   route: Route,
@@ -64,8 +79,7 @@ export async function listModels(
     return result;
   }
   if (!key) throw Error('The connection needs authorization.');
-  const native = route === 'anthropic' ? anthropicProvider() : openaiProvider();
-  const known = new Map(native.getModels().map(model => [model.id, model]));
+  const known = new Map(catalogFor(route).map(model => [model.id, model]));
   const result: CatalogItem[] = [];
   let url =
     route === 'anthropic'
@@ -114,10 +128,7 @@ export async function listModels(
 }
 
 export function offeredModels(c: Connection): AIModel[] {
-  const native =
-    c.route === 'ollama'
-      ? []
-      : (c.route === 'anthropic' ? anthropicProvider() : openaiProvider()).getModels();
+  const native = catalogFor(c.route);
   return c.catalog.map((item, index) => {
     const model = native.find(m => m.id === item.id);
     return {
@@ -167,12 +178,17 @@ export function connectionModels(c: Connection) {
     });
   } else {
     if (!c.credential) throw Error('The connection needs authorization.');
-    const native = c.route === 'anthropic' ? anthropicProvider() : openaiProvider();
-    provider = {
-      ...native,
+    const anthropic = c.route === 'anthropic';
+    const id = anthropic ? 'anthropic' : 'openai';
+    const baseUrl = anthropic ? 'https://api.anthropic.com' : 'https://api.openai.com/v1';
+    const catalog = catalogFor(c.route).filter(model => c.catalog.some(m => m.id === model.id));
+    provider = createProvider({
+      id,
+      baseUrl,
+      models: catalog,
       auth,
-      getModels: () => native.getModels().filter(m => c.catalog.some(item => item.id === m.id)),
-    };
+      api: anthropic ? anthropicMessagesApi() : openAIResponsesApi(),
+    });
   }
   models.setProvider(provider);
   return { models, provider: provider.id };

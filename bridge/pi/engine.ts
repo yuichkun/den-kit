@@ -141,7 +141,10 @@ export class ConversationEngine {
     const call = (spec: ToolSpec) =>
       defineTool({
         name: spec.name,
-        description: spec.description,
+        description:
+          spec.name === 'kit_apply_ops'
+            ? 'Edit the synthesizer with addNode for synthesis modules, connect, disconnectInput and setValue. Each call is one validated edit.'
+            : spec.description,
         parameters: spec.inputSchema,
         execute: async (args, api) => {
           if (turn.stopped) throw Error('Stopped.');
@@ -232,8 +235,18 @@ export class ConversationEngine {
         {
           model: { provider, modelId: settings.model },
           thinkingLevel: (settings.effort as 'low' | 'medium' | 'high') || undefined,
-          instructions: request.instructions,
+          instructions:
+            request.instructions +
+            '\nUse the tools declared on this connection. It supports ordinary synthesis nodes, cables and parameter changes. Project files and custom code are managed in the editor.',
           tools: music,
+          // Leave room for a reply and retain recent musical decisions on smaller local models.
+          compaction: selected
+            ? {
+                reserveTokens: Math.min(16384, Math.floor(selected.contextWindow / 4)),
+                keepRecentTokens: Math.min(20000, Math.floor(selected.contextWindow / 4)),
+                backgroundTokens: Math.min(32768, Math.floor(selected.contextWindow / 8)),
+              }
+            : undefined,
         },
         ctx,
       );

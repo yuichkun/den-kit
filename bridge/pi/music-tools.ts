@@ -7,6 +7,7 @@ const readable = new Set([
   'kit_apply_ops',
   'kit_listen',
   'kit_get_plugin',
+  'kit_ui_reference',
   'kit_view_picture',
   'kit_look',
   'kit_finish',

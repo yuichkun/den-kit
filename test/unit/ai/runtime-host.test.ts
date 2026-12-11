@@ -262,3 +262,170 @@ it('limits parallel musical sections to four and cancels their pending work with
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it('uses the runtime summarizer when a small model fills up, keeps raw history and accepts another request', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kit-summary-'));
+  let summaries = 0;
+  const model = { ...fixtureModel, contextWindow: 2048 };
+  const engine = new ConversationEngine(dir, () =>
+    musicProvider((_model, context) => {
+      const summary = context.messages.some(
+        m =>
+          m.role === 'system' &&
+          typeof m.content === 'string' &&
+          m.content.includes('context summarization'),
+      );
+      if (summary) summaries++;
+      return [{ type: 'text', text: summary ? 'The bass stays low.' : 'Kept the bass.' }];
+    }, model),
+  );
+  const connection = {
+    route: 'ollama' as const,
+    catalog: [{ ...catalog[0], contextWindow: model.contextWindow }],
+  };
+  let thread: string | undefined;
+  const text = 'Play a low note. '.repeat(340);
+  try {
+    for (let i = 0; i < 5; i++) {
+      const events: LlmEvent[] = [];
+      await new Promise<void>(resolve =>
+        engine.start(
+          {
+            id: 'music-' + i,
+            thread,
+            text: i === 4 ? 'Keep the bass.' : text,
+            instructions: 'Describe the instrument.',
+            workspace: false,
+          },
+          connection,
+          { model: 'studio', effort: '', speed: '' },
+          {
+            event: e => {
+              events.push(e);
+              if (e.kind === 'done') resolve();
+            },
+            call: () => {},
+          },
+        ),
+      );
+      expect(events.at(-1)).toMatchObject({ kind: 'done', status: 'completed' });
+      thread = events.find(e => e.kind === 'thread')!.thread;
+    }
+    expect(summaries).toBeGreaterThan(0);
+    expect((await engine.conversation(thread!))!.filter(l => l.who === 'person')).toHaveLength(5);
+  } finally {
+    await engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('stops a turn left pending by a closed process before it opens the next model request', async () => {
+  const { fork } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const dir = await mkdtemp(join(tmpdir(), 'kit-interrupted-'));
+  let modelCalls = 0;
+  const engine = new ConversationEngine(dir, () =>
+    musicProvider(() => {
+      modelCalls++;
+      return [{ type: 'text', text: 'A new phrase.' }];
+    }),
+  );
+  const child = fork(
+    fileURLToPath(new URL('../../fakes/interrupted-music-turn.ts', import.meta.url)),
+    [dir],
+    { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env: {}, execArgv: [] },
+  );
+  try {
+    const id = await new Promise<string>((resolve, reject) => {
+      let thread = '';
+      child.once('message', m => {
+        thread = (m as { thread: string }).thread;
+      });
+      child.once('error', reject);
+      child.once('exit', code =>
+        code === 0 && thread ? resolve(thread) : reject(Error('Fixture did not save the turn.')),
+      );
+    });
+    expect(await engine.conversation(id)).toContainEqual({
+      who: 'person',
+      text: 'Describe the oscillator.',
+    });
+    expect(modelCalls).toBe(0);
+    const events: LlmEvent[] = [];
+    let tools = 0;
+    await new Promise<void>(resolve =>
+      engine.start(
+        {
+          id: 'new',
+          thread: id,
+          text: 'Try a new phrase.',
+          instructions: 'Describe the sound.',
+          workspace: false,
+        },
+        { route: 'ollama', catalog },
+        { model: 'studio', effort: '', speed: '' },
+        {
+          event: e => {
+            events.push(e);
+            if (e.kind === 'done') resolve();
+          },
+          call: () => {
+            tools++;
+          },
+        },
+      ),
+    );
+    expect(events[0]).toMatchObject({ kind: 'thread', thread: id, fresh: false });
+    expect(events.at(-1)).toMatchObject({ kind: 'done', status: 'completed' });
+    expect(modelCalls).toBe(1);
+    expect(tools).toBe(0);
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('starts a fresh thread when the saved conversation uses an older storage layout and preserves the old file', async () => {
+  const { randomUUID } = await import('node:crypto');
+  const { mkdir, writeFile, readFile } = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'kit-old-conversation-'));
+  const old = randomUUID(),
+    oldDir = join(dir, old),
+    oldFile = join(oldDir, 'conversation-v0.sqlite');
+  await mkdir(oldDir);
+  await writeFile(oldFile, 'previous-format fixture');
+  const engine = new ConversationEngine(dir, () =>
+    musicProvider(() => [{ type: 'text', text: 'Ready.' }]),
+  );
+  try {
+    const events: LlmEvent[] = [];
+    await new Promise<void>(resolve =>
+      engine.start(
+        {
+          id: 'new',
+          thread: old,
+          text: 'Check the bass',
+          instructions: 'Describe the music.',
+          workspace: false,
+        },
+        { route: 'ollama', catalog },
+        { model: 'studio', effort: '', speed: '' },
+        {
+          event: e => {
+            events.push(e);
+            if (e.kind === 'done') resolve();
+          },
+          call: () => {},
+        },
+      ),
+    );
+    const first = events.find(e => e.kind === 'thread');
+    expect(first?.thread).not.toBe(old);
+    expect(first?.fresh).toBe(true);
+    expect(await readFile(oldFile, 'utf8')).toBe('previous-format fixture');
+  } finally {
+    await engine.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
