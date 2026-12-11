@@ -1431,7 +1431,7 @@ export function describeOps(ops: Intent[], created: string[]): string {
       case 'setValue':
         return `${o.node}.${o.port} = ${typeof o.value === 'number' ? +o.value.toFixed(3) : o.value}`;
       case 'setConfig':
-        return `${o.node} ${o.key} = ${o.value}`;
+        return `${o.node} ${o.key} = ${o.value ?? 'unset'}`;
       case 'setCode':
         return `code ${o.node}`;
       case 'makePart':

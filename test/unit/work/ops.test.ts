@@ -258,6 +258,25 @@ describe('ops: rejection keeps the document untouched', () => {
       ).code,
     ).toBe('bad-config');
   });
+  it('clears an optional setting, and undo restores its explicit value', () => {
+    const doc = apply(base(), {
+      op: 'addNode',
+      node: { id: 'k1', type: 'ui.knob', config: { initial: 0.5 } },
+    }).doc;
+    const clear: Intent = { op: 'setConfig', node: 'k1', key: 'initial', value: null };
+    const r = apply(doc, clear);
+    expect(r.doc.nodes.k1!.config).not.toHaveProperty('initial');
+    expect(apply(r.doc, clear).ops).toEqual([]);
+    expect(applyResolvedOps(r.doc, invertAll(r.ops)).nodes.k1!.config.initial).toBe(0.5);
+  });
+  it('refuses to clear a setting with a default', () => {
+    const doc = starter('bass', catalog);
+    const error = failure(() =>
+      apply(doc, { op: 'setConfig', node: 'voice1', key: 'capacity', value: null }),
+    );
+    expect(error.code).toBe('bad-config');
+    expect(doc.nodes.voice1!.config.capacity).toBe(1);
+  });
   it('a failing op rolls back the whole transaction', () => {
     const doc = base();
     const before = JSON.stringify(doc);

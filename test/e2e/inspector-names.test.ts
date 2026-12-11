@@ -162,4 +162,47 @@ describe('construction numbers in the patch inspector', () => {
     );
     await page.close();
   });
+
+  it('clears a knob’s initial value and resets the plugin knob to its current min', async () => {
+    const { page } = await openKit(h, { startScreen: true, start: false });
+    await page.locator('[data-card=bass]').click();
+    await waitCompiled(page);
+    await page.locator('.vue-flow__node[data-id=fenv1] header').click();
+    await page.locator('[data-expose=sustain]').click();
+    await page.keyboard.press('Shift+Digit1');
+    await page.locator('.vue-flow__node[data-id=knob1] header').click();
+    const settings = page.getByTestId('inspector');
+    const initial = settings.getByRole('spinbutton', { name: 'initial', exact: true });
+    await initial.fill('0.5');
+    await initial.press('Enter');
+    assert.equal(await kit(page, k => k.doc.value.nodes.knob1.config.initial), 0.5);
+
+    await initial.press('ControlOrMeta+a');
+    await initial.pressSequentially('1e');
+    await initial.press('Tab');
+    assert.equal(await initial.inputValue(), '0.5');
+    await initial.fill('');
+    await initial.press('Escape');
+    assert.equal(await initial.inputValue(), '0.5');
+    await initial.fill('');
+    await initial.press('Tab');
+    assert.equal(await initial.inputValue(), '');
+    assert.equal(await initial.evaluate(el => el.matches(':placeholder-shown')), true);
+    assert.equal(await initial.getAttribute('placeholder'), 'min');
+    assert.equal(
+      await kit(page, k => Object.hasOwn(k.doc.value.nodes.knob1.config, 'initial')),
+      false,
+    );
+
+    const min = settings.getByRole('spinbutton', { name: 'min', exact: true });
+    await min.fill('0.25');
+    await min.press('Enter');
+    await page.getByTestId('view-plugin').click();
+    const knob = page.locator('[data-widget=knob1] dk-knob');
+    await knob.press('End');
+    assert.equal(await knob.getAttribute('aria-valuenow'), '1');
+    await knob.locator('.dial').dblclick();
+    assert.equal(await knob.getAttribute('aria-valuenow'), '0.25');
+    await page.close();
+  });
 });
