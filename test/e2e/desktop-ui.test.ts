@@ -2,6 +2,7 @@
 // No Electron instance, external account, or BrowserPod service is used here.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { emptyRoutes, RuntimeHost } from '../../bridge/pi/host.ts';
 import type { DesktopInfo } from '../../desktop/page/api.ts';
 import { openKit, startHarness, type Harness } from './harness.ts';
 
@@ -50,7 +51,18 @@ function nativeAPI(token: string, initial: DesktopInfo): string {
 describe('desktop interface', () => {
   let h: Harness;
   before(async () => {
-    h = await startHarness();
+    const unused = (): never => {
+      throw new Error('Update checks do not use an AI connection.');
+    };
+    const runtime = new RuntimeHost({
+      initial: emptyRoutes(),
+      engine: unused,
+      save: unused,
+      enable: unused,
+      secret: unused,
+      usage: unused,
+    });
+    h = await startHarness({ runtime });
   });
   after(async () => {
     await h?.close();

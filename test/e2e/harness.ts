@@ -1,5 +1,6 @@
 // Shared e2e harness: real Vite dev server + Chromium (Playwright library, the
 // repo's existing browser-test style; no new test framework).
+import type { RuntimeHost } from '../../bridge/pi/host.ts';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
@@ -32,6 +33,7 @@ export interface Harness {
 }
 
 export interface HarnessOptions {
+  runtime?: RuntimeHost;
   port?: number;
   env?: Record<string, string>;
   /** Start the local AI bridge (default true). */
@@ -45,6 +47,8 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   let bridge: Bridge | null = null;
   if (options.bridge !== false) {
     bridge = await createBridge({
+      runtime: options.runtime,
+      access: options.runtime?.access,
       // As in `vp run dev`: code parts load from each work's own origin on the bridge's port.
       sandbox: new SandboxServer({
         port: 0,
