@@ -11,8 +11,8 @@ top.
 information about the person, that it can work without.** Anyone who has the app can read
 what is in it, so the app ships only values that are safe to publish. What den-kit must use
 that costs money or can be abused is handed out by a server, so that its use can be limited,
-changed and stopped without a new release. Sign-in tokens stay with the host, and the page
-never sees them.
+changed and stopped without a new release. Sign-in tokens and the keys a person enters stay in a host process outside the
+page. A host that consists only of a page asks for neither.
 
 ## 2. Assume the worst intent
 
@@ -66,7 +66,8 @@ repository is not named in it.
 running sub-agents and the harness around them. It uses a dedicated agent runtime behind an
 interface, and can move to another.** What den-kit builds is what sits outside the chat and
 helps make music, such as the audio graph, sticky notes, sketches and sharing the screen
-with the AI.
+with the AI. Declaring the tool through which the runtime runs a sub-agent is configuration;
+the runtime still runs it.
 
 ## Priority
 

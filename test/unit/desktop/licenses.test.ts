@@ -412,10 +412,10 @@ describe('the notices windows', () => {
     const window = made[0]!;
     const preventDefault = vi.fn();
     window.navigate!({ preventDefault }, 'https://www.electronjs.org');
-    expect(openExternal).toHaveBeenCalledWith('https://www.electronjs.org');
+    expect(openExternal).toHaveBeenCalledWith('https://www.electronjs.org/');
     window.navigate!({ preventDefault }, pathToFileURL(pages[1]!).href);
     expect(made.map(w => w.loaded)).toEqual(pages);
-    window.navigate!({ preventDefault }, 'file:///etc/passwd');
+    window.navigate!({ preventDefault }, 'file:///app/Resources/about.html');
     expect(made).toHaveLength(2);
     expect(preventDefault).toHaveBeenCalledTimes(3);
     expect(window.opening!({ url: 'https://example.com/' })).toEqual({ action: 'deny' });

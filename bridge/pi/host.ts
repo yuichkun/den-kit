@@ -9,6 +9,7 @@ import type {
 } from '../../src/host/ai.ts';
 import type { AgentRuntime, SteerRequest, TurnRequest, TurnSink } from '../runtime.ts';
 import type { ConversationEngine } from './engine.ts';
+import { MAX_SECTIONS } from './limits.ts';
 import { offeredModels, type Connection, type Route } from './providers.ts';
 
 export type Engine = Pick<
@@ -16,6 +17,7 @@ export type Engine = Pick<
   'start' | 'result' | 'steer' | 'stop' | 'conversation' | 'forget' | 'close'
 >;
 export interface SavedWay {
+  accountLabel?: string;
   catalog: Connection['catalog'];
   settings: AISettings;
   sealed?: string;
@@ -26,6 +28,8 @@ export interface RouteState {
 }
 export interface HostSetup {
   initial: RouteState;
+  reload?: () => Promise<RouteState>;
+  setupHint?: string;
   engine: () => Engine;
   enable: (route: Route, signal: AbortSignal) => Promise<Omit<SavedWay, 'settings'> | null>;
   secret: (route: Route, way: SavedWay) => Promise<string | undefined>;
@@ -72,13 +76,24 @@ export const emptyRoutes = (): RouteState => ({ using: null, enabled: {} });
 function modelList(id: Route, way: SavedWay): AIModel[] {
   return offeredModels({ route: id, catalog: way.catalog });
 }
-function valid(settings: AISettings, models: AIModel[]) {
-  const model = models.find(m => m.id === settings.model);
-  return (
-    !!model &&
-    (!settings.effort || model.efforts.includes(settings.effort)) &&
-    (!settings.speed || model.speeds.some(s => s.id === settings.speed))
-  );
+function resolveSettings(settings: AISettings, models: AIModel[]): AISettings | null {
+  const model = models.find(m => (settings.model ? m.id === settings.model : m.isDefault));
+  if (
+    !model ||
+    (settings.effort && !model.efforts.includes(settings.effort)) ||
+    (settings.speed && !model.speeds.some(s => s.id === settings.speed))
+  )
+    return null;
+  return { ...settings, model: model.id };
+}
+function settingsAfterSetup(models: AIModel[], previous?: AISettings): AISettings {
+  const model = models.find(item => item.id === previous?.model) ?? models[0];
+  if (!model) throw Error('No tool-capable models available.');
+  return {
+    model: model.id,
+    effort: previous && model.efforts.includes(previous.effort) ? previous.effort : '',
+    speed: previous && model.speeds.some(s => s.id === previous.speed) ? previous.speed : '',
+  };
 }
 
 export class RuntimeHost implements AgentRuntime {
@@ -88,6 +103,7 @@ export class RuntimeHost implements AgentRuntime {
   private failure = '';
   private changing = false;
   private closed = false;
+  private readonly starting = new Set<string>();
   private readonly active = new Map<string, TurnSink>();
   private readonly pending = new Map<Route, AbortController>();
   private readonly errors = new Map<Route, string>();
@@ -105,12 +121,24 @@ export class RuntimeHost implements AgentRuntime {
     const id = this.saved.using;
     const way = id && this.saved.enabled[id];
     const model = way && way.catalog.find(m => m.id === way.settings.model);
-    if (!model) return { state: 'setup', fix: 'Choose a connection in Settings.' };
+    if (!model)
+      return { state: 'setup', fix: this.setup.setupHint ?? 'Choose a connection in Settings.' };
     return {
       state: 'ok',
       model: model.name,
-      capabilities: { images: model.images, subAgents: 0, webSearch: false, conversations: 'kept' },
-      plan: id === 'plan' ? { name: 'ChatGPT plan', rateLimit: null } : null,
+      capabilities: {
+        images: model.images,
+        subAgents: MAX_SECTIONS,
+        webSearch: model.webSearch === true,
+        conversations: 'kept',
+      },
+      plan:
+        id === 'plan'
+          ? {
+              name: 'Using ChatGPT plan' + (way.accountLabel ? ' · ' + way.accountLabel : ''),
+              rateLimit: null,
+            }
+          : null,
     };
   }
   private update() {
@@ -138,9 +166,11 @@ export class RuntimeHost implements AgentRuntime {
         const error = this.errors.get(id);
         const state: AIWay['state'] = this.pending.has(id)
           ? { is: 'turning-on', step: 'waiting' }
-          : error
-            ? { is: 'error', message: error }
-            : { is: this.saved.enabled[id] ? 'on' : 'off' };
+          : this.saved.enabled[id]
+            ? { is: 'on', setupError: error }
+            : error
+              ? { is: 'error', message: error }
+              : { is: 'off' };
         return { ...label, state };
       }),
       using: this.saved.using,
@@ -164,11 +194,11 @@ export class RuntimeHost implements AgentRuntime {
       this.idle();
       const id = this.saved.using,
         way = id && this.saved.enabled[id];
-      if (!id || !way || !valid(settings, modelList(id, way)))
-        throw Error('Choose an offered model setting.');
+      const choice = id && way && resolveSettings(settings, modelList(id, way));
+      if (!id || !way || !choice) throw Error('Choose an offered model setting.');
       this.commit({
         ...this.saved,
-        enabled: { ...this.saved.enabled, [id]: { ...way, settings } },
+        enabled: { ...this.saved.enabled, [id]: { ...way, settings: choice } },
       });
       return this.info()!;
     },
@@ -178,7 +208,7 @@ export class RuntimeHost implements AgentRuntime {
     turnOn: async key => {
       this.idle();
       const id = route(key);
-      if (this.pending.has(id) || this.saved.enabled[id]) return;
+      if (this.pending.has(id) || (this.saved.enabled[id] && id !== 'plan')) return;
       const control = new AbortController();
       this.pending.set(id, control);
       this.errors.delete(id);
@@ -186,13 +216,13 @@ export class RuntimeHost implements AgentRuntime {
         .enable(id, control.signal)
         .then(row => {
           if (!row || control.signal.aborted || this.closed) return;
-          const first = row.catalog[0];
-          if (!first) throw Error('No tool-capable models available.');
+          const models = offeredModels({ route: id, catalog: row.catalog });
+          const settings = settingsAfterSetup(models, this.saved.enabled[id]?.settings);
           this.commit({
             using: this.saved.using ?? id,
             enabled: {
               ...this.saved.enabled,
-              [id]: { ...row, settings: { model: first.id, effort: '', speed: '' } },
+              [id]: { ...row, settings },
             },
           });
         })
@@ -234,6 +264,7 @@ export class RuntimeHost implements AgentRuntime {
     if (!way) return;
     this.changing = true;
     try {
+      this.pending.get(id)?.abort();
       await this.setup.remove?.(id, way);
       const enabled = { ...this.saved.enabled };
       delete enabled[id];
@@ -249,15 +280,17 @@ export class RuntimeHost implements AgentRuntime {
   startTurn(request: TurnRequest, sink: TurnSink) {
     const id = this.saved.using,
       way = id && this.saved.enabled[id];
-    if (!id || !way || this.closed || this.changing || this.failure)
+    if (!id || !way || this.closed || this.changing || this.pending.has(id) || this.failure)
       throw Error('Choose a connection first.');
     this.active.set(request.id, sink);
+    this.starting.add(request.id);
     const outcome: TurnSink = {
       call: sink.call,
       event: (event, agent) => {
         if (!this.active.has(request.id)) return;
         if (event.kind === 'done' && !agent) {
           this.active.delete(request.id);
+          this.starting.delete(request.id);
           this.update();
         }
         sink.event(event, agent);
@@ -266,6 +299,7 @@ export class RuntimeHost implements AgentRuntime {
     void this.setup
       .secret(id, way)
       .then(credential => {
+        this.starting.delete(request.id);
         if (this.active.has(request.id))
           this.worker.start(
             request,
@@ -284,23 +318,25 @@ export class RuntimeHost implements AgentRuntime {
       );
   }
   steer(request: SteerRequest, sink: TurnSink) {
-    void this.worker
-      .steer(request, sink)
-      .catch(() =>
-        sink.event({
-          kind: 'done',
-          status: 'failed',
-          ms: 0,
-          error: { message: 'The request has ended.', code: 'refused' },
-        }),
-      );
+    void this.worker.steer(request, sink).catch(() =>
+      sink.event({
+        kind: 'done',
+        status: 'failed',
+        ms: 0,
+        error: { message: 'Could not add this follow-up.', code: 'refused' },
+      }),
+    );
   }
   stopTurn(id: string) {
     const sink = this.active.get(id);
     if (!sink) return;
-    this.active.delete(id);
-    void this.engine?.stop(id).catch(() => {});
-    sink.event({ kind: 'done', status: 'interrupted', ms: 0 });
+    if (this.starting.delete(id)) {
+      this.active.delete(id);
+      sink.event({ kind: 'done', status: 'interrupted', ms: 0 });
+      this.update();
+      return;
+    }
+    void this.engine?.stop(id).catch(() => this.crashed());
   }
   toolResult(...args: Parameters<Engine['result']>) {
     this.engine?.result(...args);
@@ -313,6 +349,7 @@ export class RuntimeHost implements AgentRuntime {
   }
   crashed() {
     this.engine = null;
+    this.starting.clear();
     this.failure = 'The AI process stopped.';
     for (const [id, sink] of this.active) {
       this.active.delete(id);
@@ -326,6 +363,7 @@ export class RuntimeHost implements AgentRuntime {
     try {
       await this.engine?.close();
       this.engine = null;
+      if (this.setup.reload) this.saved = await this.setup.reload();
       this.failure = '';
       void this.worker;
       this.update();

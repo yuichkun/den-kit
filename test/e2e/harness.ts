@@ -1,6 +1,5 @@
 // Shared e2e harness: real Vite dev server + Chromium (Playwright library, the
 // repo's existing browser-test style; no new test framework).
-import type { RuntimeHost } from '../../bridge/pi/host.ts';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
@@ -12,6 +11,8 @@ import {
   type Request,
 } from 'playwright';
 import { createBridge, type Bridge } from '../../bridge/server.ts';
+import type { AIAccess } from '../../src/host/ai.ts';
+import type { AgentRuntime } from '../../bridge/runtime.ts';
 import { SandboxServer } from '../../desktop/sandbox.ts';
 import { startFakePod, type FakePod } from '../fakes/pod/fake-pod.ts';
 
@@ -29,15 +30,19 @@ export interface Harness {
   url: string;
   bridge: Bridge | null;
   pod: FakePod | null;
+  localBrowser?: boolean;
   close(): Promise<void>;
 }
 
 export interface HarnessOptions {
-  runtime?: RuntimeHost;
   port?: number;
   env?: Record<string, string>;
   /** Start the local AI bridge (default true). */
   bridge?: boolean;
+  runtime?: AgentRuntime;
+  access?: AIAccess;
+  /** Use the browser sandbox and allow only loopback network access in this fixture. */
+  localBrowser?: boolean;
   /** A pod for the screen project: the test stand-in (this machine's bash and npm), never BrowserPod. Off: no pod (as without a key). */
   pod?: boolean;
 }
@@ -48,7 +53,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   if (options.bridge !== false) {
     bridge = await createBridge({
       runtime: options.runtime,
-      access: options.runtime?.access,
+      access: options.access,
       // As in `vp run dev`: code parts load from each work's own origin on the bridge's port.
       sandbox: new SandboxServer({
         port: 0,
@@ -80,7 +85,10 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   bridge?.setOrigins([new URL(url).origin]);
   const browser = await chromium.launch({
     executablePath: chromiumPath(),
-    args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'],
+    ...(options.localBrowser ? { chromiumSandbox: true } : {}),
+    args: options.localBrowser
+      ? ['--autoplay-policy=no-user-gesture-required']
+      : ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'],
   });
   // close() uses the fields, so a test that replaces h.bridge (restart) still cleans up the live one.
   const h: Harness = {
@@ -89,6 +97,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     url,
     bridge,
     pod,
+    localBrowser: options.localBrowser,
     async close() {
       await h.browser.close();
       await h.server.close();
@@ -128,6 +137,12 @@ export async function openKit(
       await new Promise(resolve => setTimeout(resolve, holdFonts));
       await route.continue();
     });
+  if (h.localBrowser)
+    await context.route(/^https?:/, route =>
+      ['127.0.0.1', 'localhost'].includes(new URL(route.request().url()).hostname)
+        ? route.continue()
+        : route.abort(),
+    );
   const page = await context.newPage();
   // The context goes with its page; at the end of a file the browser may already be closing, which is fine.
   page.on('close', () => {

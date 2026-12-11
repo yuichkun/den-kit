@@ -12,7 +12,18 @@ across works and are included when you export a playable build.
 
 ## The desktop app
 
-Use **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust appearance and sound.
+Open **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust appearance, sound and AI connections.
+Turn on a connection, then choose **Use** to send your next request through it.
+You can keep several connections enabled. Each remembers its own model settings.
+On supported OpenAI API models, choosing Fast uses a higher-priced processing tier.
+[Fast mode pricing and availability](https://developers.openai.com/api/docs/guides/fast-mode).
+Enter an API key in the separate app window. Choose **Remove** when you finish using
+a connection. With a local model, start Ollama on this computer and install a model
+that supports tools before opening Settings.
+
+AI can change synthesis modules, layer parts and voices, place controls, and check a
+render of the instrument. Use the editor directly for custom code, project files and
+imports from a URL.
 Mac builds configure BrowserPod for project tools. On Windows, the Project workspace is unavailable. Saved code parts can display their existing build.
 
 The desktop app's interface is in English, and it bundles only English localizations, so Electron's menus and dialogs also appear in English.

@@ -131,7 +131,8 @@ watch(aiOver, over => {
   if (over) aiOverOpen.value = false;
 });
 const aiShown = computed({
-  get: () => !!session.requests && !focusMode.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
+  get: () =>
+    !!session.requests && !focusMode.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
   set: (open: boolean) => {
     if (aiOver.value) aiOverOpen.value = open;
     else aiOpen.value = open;
@@ -564,7 +565,9 @@ async function importPatch(e: Event) {
       <span class="status" :class="status.cls" data-testid="compile-status" :title="status.title">{{
         status.text
       }}</span>
-      <button v-if="noAI" class="ai-toggle" data-testid="ai-open" popovertarget="ai-entrance">✦ AI</button>
+      <button v-if="noAI" class="ai-toggle" data-testid="ai-open" popovertarget="ai-entrance">
+        ✦ AI
+      </button>
       <div v-if="noAI" ref="entrance" id="ai-entrance" popover>
         <p>{{ noAI.message }}</p>
         <a :href="noAI.link.url" target="_blank" rel="noopener noreferrer">{{ noAI.link.label }}</a>

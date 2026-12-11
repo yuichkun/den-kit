@@ -60,7 +60,7 @@ describe('without a bridge', () => {
   it('opens the editor without a bridge or AI', async () => {
     const { page, errors } = await openKit(h);
     assert.equal((await waitCompiled(page)).status, 'ok');
-    assert.equal(await kit(page, k => k.host.ai), null);
+    assert.equal(await kit(page, k => k.host.ai.kind), 'none');
     assert.equal(await page.getByTestId('ai-input').count(), 0);
     assert.deepEqual(errors, []);
     await page.close();

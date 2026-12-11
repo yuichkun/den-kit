@@ -6,7 +6,8 @@
 // canvas that handles the mouse moves controls in one undo step per
 // press; decorations never block the controls under them; the look and skins
 // change from the inspector; the start screen starts a work in another work's look.
-import { after, before, describe, it } from 'node:test';
+import { after, before, describe, it, type TestContext } from 'node:test';
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
@@ -63,9 +64,19 @@ function silentWav(): number[] {
   return Array.from(new Uint8Array(view.buffer));
 }
 
+async function openWithAI(t: TestContext) {
+  const fixture = await instrumentSession();
+  const host = await startHarness({ runtime: fixture.host, localBrowser: true });
+  t.after(async () => {
+    await host.close();
+    await fixture.close();
+  });
+  return openKit(host);
+}
+
 let h: Harness;
 before(async () => {
-  h = await startHarness({ bridge: false });
+  h = await startHarness({ bridge: false, localBrowser: true });
 });
 after(async () => {
   await h?.close();
@@ -1095,8 +1106,8 @@ export default {
     await page.close();
   });
 
-  it('pressing an interactive canvas lets the computer keys play', async () => {
-    const { page, errors } = await openKit(h);
+  it('a press on a canvas that handles the mouse takes the focus from the AI prompt: the computer keys play after it', async t => {
+    const { page, errors } = await openWithAI(t);
     await waitCompiled(page);
     await page.evaluate(() =>
       (window as any).__kit.commit([
@@ -1112,6 +1123,9 @@ export default {
     );
     await page.keyboard.press('Control+Alt+KeyE');
     await page.waitForSelector('[data-element=canvas1] .canvas-box[data-interactive]');
+    // A request half typed, then a press on the canvas.
+    await page.click('[data-testid=ai-input]');
+    await page.keyboard.type('rain');
     const b = (await page.locator('[data-element=canvas1] .canvas-box').boundingBox())!;
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await page.mouse.down();
@@ -1120,9 +1134,11 @@ export default {
       await page.evaluate(() => document.activeElement?.getAttribute('data-testid')),
       'plugin-view',
     );
+    // A plays its note instead of going into the prompt, which keeps what was typed.
     await page.keyboard.down('KeyA');
     await page.waitForFunction(() => (window as any).__kit.heldNotes.value.length === 1);
     await page.keyboard.up('KeyA');
+    assert.equal(await page.inputValue('[data-testid=ai-input]'), 'rain');
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -1500,8 +1516,8 @@ export default {
     await page.close();
   });
 
-  it('Enter presses a focused button or switch and leaves the focus on it (rule 6)', async () => {
-    const { page, errors } = await openKit(h);
+  it('Enter presses a focused button or switch and leaves the focus on it (rule 6); elsewhere it goes to the AI input', async t => {
+    const { page, errors } = await openWithAI(t);
     await waitCompiled(page);
     await kit(page, k =>
       k.commit([
@@ -1559,15 +1575,18 @@ export default {
     assert.equal(await focused(), 'et');
     await page.keyboard.press('Space');
     await becomes('et', true);
+    assert.equal(await page.inputValue('[data-testid=ai-input]'), '');
+    // Enter with no control focused still goes to the AI input.
     await page.locator('[data-widget=et] dk-toggle').blur();
     await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.matches('[data-testid=ai-input]'));
     assert.equal(await value('et'), true);
     assert.deepEqual(errors, []);
     await page.close();
   });
 
-  it('a number typed in the inspector lands on what it was typed for when a press on the plugin moves the selection', async () => {
-    const { page, errors } = await openKit(h);
+  it('a number typed in the inspector lands on what it was typed for when a press on the plugin moves the selection', async t => {
+    const { page, errors } = await openWithAI(t);
     await waitCompiled(page);
     await pluginEdit(page);
     await kit(page, k =>
@@ -1596,6 +1615,12 @@ export default {
     await page.mouse.click(panel.x + panel.width - 10, panel.y + panel.height - 10);
     assert.deepEqual(await kit(page, k => k.selection.value), []);
     assert.deepEqual(await xs(), [123, 77]);
+    // Writing to the AI, a press picks what the request is about and the prompt keeps the cursor.
+    await page.keyboard.press('Control+k');
+    await page.waitForFunction(() => document.activeElement?.matches('[data-testid=ai-input]'));
+    await page.click('[data-shield=shape1]');
+    assert.deepEqual(await kit(page, k => k.selection.value), ['shape1']);
+    assert.ok(await page.evaluate(() => document.activeElement?.matches('[data-testid=ai-input]')));
     assert.deepEqual(errors, []);
     await page.close();
   });

@@ -257,6 +257,7 @@ export default defineConfig({
         '.yarnrc.yml',
         '**/.git/**',
         '**/.logs/**',
+        '**/.den-kit/**',
         '**/.*-home/**',
       ],
     },

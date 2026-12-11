@@ -11,29 +11,35 @@ export const developmentData = () => join(homedir(), '.den-kit', 'development');
 export async function developmentAI(env: NodeJS.ProcessEnv, directory: string) {
   const id = env.KIT_AI_ROUTE;
   const key = env.KIT_AI_API_KEY;
-  const initial = emptyRoutes();
   const prefs = join(directory, 'models.json');
-  let settings = readState<Partial<Record<Route, AISettings>>>(prefs, () => ({}));
-  if (id === 'openai' || id === 'anthropic' || id === 'ollama') {
-    const catalog = await listModels(
-      id,
-      id === 'ollama' ? undefined : key,
-      new AbortController().signal,
-    );
-    if (catalog.length) {
-      const previous = settings[id];
-      initial.enabled[id] = {
-        catalog,
-        settings:
-          previous && catalog.some(m => m.id === previous.model)
-            ? previous
-            : { model: catalog[0].id, effort: '', speed: '' },
-      };
-      initial.using = id;
+  let settings: Partial<Record<Route, AISettings>> = {};
+  async function load() {
+    settings = readState(prefs, () => ({}));
+    const initial = emptyRoutes();
+    if (id === 'openai' || id === 'anthropic' || id === 'ollama') {
+      const catalog = await listModels(
+        id,
+        id === 'ollama' ? undefined : key,
+        new AbortController().signal,
+      );
+      if (catalog.length) {
+        const previous = settings[id];
+        initial.enabled[id] = {
+          catalog,
+          settings:
+            previous && catalog.some(m => m.id === previous.model)
+              ? previous
+              : { model: catalog[0].id, effort: '', speed: '' },
+        };
+        initial.using = id;
+      }
     }
+    return initial;
   }
   return new RuntimeHost({
-    initial,
+    initial: await load().catch(() => emptyRoutes()),
+    reload: load,
+    setupHint: 'Set KIT_AI_ROUTE and verify its model connection, then reconnect.',
     engine: () => new ConversationEngine(join(directory, 'conversations')),
     enable: async () => null,
     secret: async route => (route === 'ollama' ? undefined : key),

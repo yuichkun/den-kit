@@ -1,9 +1,10 @@
+import { instrumentSession } from '../fakes/instrument-session.ts';
 // Exercise the desktop renderer with a native API stand-in and the real Vue UI.
 // No Electron instance, external account, or BrowserPod service is used here.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyRoutes, RuntimeHost } from '../../bridge/pi/host.ts';
 import type { DesktopInfo } from '../../desktop/page/api.ts';
+import { nativeAPI } from '../helpers/desktop-shell.ts';
 import { openKit, startHarness, type Harness } from './harness.ts';
 
 const info = (overrides: Partial<DesktopInfo> = {}): DesktopInfo => ({
@@ -13,59 +14,121 @@ const info = (overrides: Partial<DesktopInfo> = {}): DesktopInfo => ({
   ...overrides,
 });
 
-function nativeAPI(token: string, initial: DesktopInfo): string {
-  return `(() => {
-    const fixture = window.__desktopTest = { info: ${JSON.stringify(initial)}, calls: [] };
-    window.denKitShell = {
-      runtime: { token: ${JSON.stringify(token)}, apiKey: null },
-      info: async () => structuredClone(fixture.info),
-      checkForUpdates: async () => {
-        fixture.calls.push('checkForUpdates');
-        fixture.info.update = { state: 'current' };
-        return structuredClone(fixture.info);
-      },
-      installUpdate: async () => { fixture.calls.push('installUpdate'); },
-      // The app's storage, its works' sandbox origins and files from URLs, kept in the page here.
-      storage: (() => {
-        const records = new Map(), contents = new Map();
-        return async r => {
-          switch (r.op) {
-            case 'read': return records.get(r.key) ?? null;
-            case 'write': records.set(r.key, r.value); return;
-            case 'remove': records.delete(r.key); return;
-            case 'keys': return [...records.keys()].filter(k => k.startsWith(r.prefix));
-            case 'readContent': return contents.get(r.hash) ?? null;
-            case 'writeContent': contents.set(r.hash, r.bytes); return;
-            case 'listContents': return [...contents.keys()];
-            case 'removeContent': contents.delete(r.hash); return;
-          }
-        };
-      })(),
-      sandbox: async r => { (fixture.sandbox ??= []).push(r.op); },
-      onSandboxRefused: () => () => {},
-      fetch: async () => { throw new Error('No network in this test.'); },
-    };
-  })();`;
-}
-
 describe('desktop interface', () => {
   let h: Harness;
+  let fixture: Awaited<ReturnType<typeof instrumentSession>>;
   before(async () => {
-    const unused = (): never => {
-      throw new Error('Update checks do not use an AI connection.');
-    };
-    const runtime = new RuntimeHost({
-      initial: emptyRoutes(),
-      engine: unused,
-      save: unused,
-      enable: unused,
-      secret: unused,
-      usage: unused,
+    fixture = await instrumentSession();
+    h = await startHarness({
+      runtime: fixture.host,
+      access: fixture.host.access,
+      localBrowser: true,
     });
-    h = await startHarness({ runtime });
   });
   after(async () => {
     await h?.close();
+    await fixture?.close();
+  });
+
+  it('shares the app window only after the eye is enabled and discards a capture stopped in flight', async () => {
+    const { page, errors } = await openKit(h, {
+      path: 'desktop.html',
+      initScript: nativeAPI(h.bridge!.token, info()),
+    });
+    try {
+      const requestsBefore = fixture.requests.length;
+      const sharing = () =>
+        page.evaluate(() => ({
+          state: (window as any).__kit.screen.state.value,
+          source: (window as any).__kit.screen.source,
+          captures: (window as any).__desktopTest.captures.length,
+        }));
+      const tryPicture = () =>
+        page.evaluate(async () => {
+          try {
+            await (window as any).__kit.screen.picture({ x: 0, y: 0, width: 80, height: 60 });
+            return 'captured';
+          } catch (error) {
+            return error instanceof Error ? error.message : String(error);
+          }
+        });
+      assert.deepEqual(await sharing(), { state: 'off', source: null, captures: 0 });
+      assert.equal(
+        await page.locator('[data-testid=ai-screen]').getAttribute('aria-pressed'),
+        'false',
+      );
+      assert.match(await tryPicture(), /not shared/i);
+      assert.equal(
+        (await sharing()).captures,
+        0,
+        'An off screen must not call the native capture API.',
+      );
+
+      await page.click('[data-testid=ai-screen]');
+      assert.equal(
+        await page.locator('[data-testid=ai-screen]').getAttribute('aria-pressed'),
+        'true',
+      );
+      assert.deepEqual(await sharing(), { state: 'on', source: 'shell', captures: 0 });
+      const picture = await page.evaluate(async () => {
+        const image = await (window as any).__kit.screen.picture({
+          x: 0,
+          y: 0,
+          width: 80,
+          height: 60,
+        });
+        return {
+          source: image.source,
+          width: image.width,
+          height: image.height,
+          bytes: image.data.length,
+        };
+      });
+      assert.equal(picture.source, 'shell');
+      assert.equal(picture.width, 80);
+      assert.equal(picture.height, 60);
+      assert.ok(picture.bytes > 0);
+      assert.deepEqual(await page.evaluate(() => (window as any).__desktopTest.captures), [
+        { x: 0, y: 0, width: 80, height: 60 },
+      ]);
+      await page.click('[data-testid=ai-screen]');
+      assert.deepEqual(await sharing(), { state: 'off', source: null, captures: 1 });
+      assert.match(await tryPicture(), /not shared/i);
+      assert.equal((await sharing()).captures, 1);
+
+      await page.click('[data-testid=ai-screen]');
+      await page.evaluate(() => {
+        const fixture = (window as any).__desktopTest;
+        fixture.holdCapture = true;
+        void (window as any).__kit.screen.picture({ x: 0, y: 0, width: 80, height: 60 }).then(
+          () => {
+            fixture.captureResult = 'captured';
+          },
+          (error: unknown) => {
+            fixture.captureResult = error instanceof Error ? error.message : String(error);
+          },
+        );
+      });
+      await page.waitForFunction(
+        () => typeof (window as any).__desktopTest.finishCapture === 'function',
+      );
+      await page.click('[data-testid=ai-screen]');
+      await page.evaluate(() => (window as any).__desktopTest.finishCapture());
+      await page.waitForFunction(() => (window as any).__desktopTest.captureResult !== null);
+      assert.match(
+        await page.evaluate(() => (window as any).__desktopTest.captureResult),
+        /not shared|stopped/i,
+      );
+      assert.deepEqual(await sharing(), { state: 'off', source: null, captures: 2 });
+      assert.equal(
+        fixture.requests.length,
+        requestsBefore,
+        'Toggling screen sharing must not send an AI request.',
+      );
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
   });
 
   it('shows update progress and offers a restart only for a staged update', async () => {

@@ -1,12 +1,50 @@
-// Keyboard editing, playing the plugin and starting a work.
+// The workspace in the browser: the AI panel sits next to the canvas on a wide window
+// (never over it), work goes by keyboard (request, stop, undo, back to the canvas),
+// playing and editing go on while the AI works, nothing ever asks you to choose, the
+// patch keys (⌘A, nudge, duplicate, redo, fit, zoom), the plugin view that scales to
+// its window (Patch ⇄ Plugin, Play ⇄ Edit, full screen), the computer keys (octaves,
+// ⌘. stops every note) and the start screen that appears only when asked for. Fake
+// the model only.
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { openKit, reloadKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  openKit,
+  outputPeak,
+  reloadKit,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
 const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
+const overlaps = (
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+const active = (page: Page) =>
+  page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    return el
+      ? `${el.tagName.toLowerCase()}${el.dataset.testid ? `[${el.dataset.testid}]` : ''}`
+      : '';
+  });
+async function settled(page: Page, text: string, timeout = 30000) {
+  await page.waitForFunction(
+    t => {
+      const o = (window as any).__kit.requests.history.value
+        .filter((x: any) => x.text === t)
+        .at(-1);
+      return o && !o.live && o.status !== 'working' && o.status !== 'thinking';
+    },
+    text,
+    { timeout },
+  );
+  return kit(page, k => k.requests.history.value.at(-1));
+}
 /** Four knobs on the plugin (one transaction). */
 const KNOBS = `k => {
   const knob = (id, label, node, port, min, max, scale, value, x) => [{ op: 'addNode', node: { id, type: 'ui.knob', label, pos: { x: -300, y: x }, panel: { x, y: 120, w: 110, h: 130 }, config: { min, max, scale, unit: '' }, values: { value } } }, { op: 'connect', from: { node: id, port: 'out' }, to: { node, port } }];
@@ -14,11 +52,121 @@ const KNOBS = `k => {
 }`;
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness();
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
+});
+
+describe('the AI panel', () => {
+  it('sits next to the canvas and never over it on a wide window; ⌘J hides it and the canvas takes the room', async () => {
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 1100, height: 760 },
+    ]) {
+      const { page, errors } = await openKit(h, { viewport });
+      await waitCompiled(page);
+      const dock = await box(page, '[data-testid=ai-dock]'),
+        canvas = await box(page, '[data-testid=workspace]');
+      assert.ok(!overlaps(dock, canvas), `${viewport.width}: ${JSON.stringify({ dock, canvas })}`);
+      assert.ok(dock.height > viewport.height * 0.85, 'full height');
+      assert.ok(dock.width <= viewport.width * 0.37 + 1, 'gives way on a narrow window');
+      // Requests and answers stay inside the panel, in readable type.
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type('longer release');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-testid=ai-result][data-status=applied]');
+      const line = await box(page, '[data-testid=ai-result]');
+      assert.ok(!overlaps(line, canvas));
+      assert.ok(
+        (await page.$eval('[data-testid=ai-result] .ask', el =>
+          parseFloat(getComputedStyle(el).fontSize),
+        )) >= 16,
+      );
+      assert.ok(
+        (await page.$eval('[data-testid=ai-input]', el =>
+          parseFloat(getComputedStyle(el).fontSize),
+        )) >= 16,
+      );
+      await page.keyboard.press('Escape'); // leave the prompt
+      await page.keyboard.press('Control+j');
+      await page.waitForSelector('[data-testid=ai-dock]', { state: 'hidden' });
+      assert.ok((await box(page, '[data-testid=workspace]')).width > canvas.width + 250);
+      await page.keyboard.press('Control+j');
+      await page.waitForSelector('[data-testid=ai-dock]', { state: 'visible' });
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  });
+
+  it('keyboard only: ask, Esc back to the canvas (its keys work again), ⌘Z takes the request back', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const release = await kit(page, k => k.doc.value.nodes.aenv1.values.release);
+    await page.keyboard.press('Enter'); // Enter anywhere jumps to the prompt
+    assert.equal(await active(page), 'textarea[ai-input]');
+    await page.keyboard.type('longer release');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=ai-result][data-status=applied]');
+    assert.equal(await active(page), 'textarea[ai-input]', 'ready for the next request');
+    await page.keyboard.press('Escape');
+    assert.notEqual(await active(page), 'textarea[ai-input]');
+    await page.keyboard.press('Control+a'); // a canvas key, no click needed
+    assert.equal(
+      await kit(page, k => k.selection.value.length),
+      await kit(page, k => Object.keys(k.doc.value.nodes).length),
+    );
+    await page.keyboard.press('Control+z');
+    assert.equal(await kit(page, k => k.doc.value.nodes.aenv1.values.release), release);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('requests go to the LLM without choosing a route; the keys play and hand edits land while it works; Esc stops it; no buttons to pick', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.waitForFunction(
+      () => {
+        const state = (window as any).__kit.bridge.state.value;
+        return state.connection === 'online' && state.runtime.state === 'ok';
+      },
+      null,
+      {
+        timeout: 30000,
+      },
+    );
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('make it pop somehow');
+    await page.keyboard.press('Enter');
+    const line = await settled(page, 'make it pop somehow');
+    assert.equal(line.route, 'llm', JSON.stringify(line));
+    assert.equal(await page.locator('[data-testid=ai-history] button').count(), 0);
+    // A long request: Esc stops it from the keyboard.
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('slow please');
+    await page.keyboard.press('Shift+Enter');
+    await page.waitForSelector('[data-testid=ai-stop]');
+    // While it works, the keys still play and a hand edit lands.
+    await page.locator('[data-testid=ai-input]').blur();
+    await page.keyboard.down('a');
+    assert.deepEqual(await kit(page, k => [...k.heldNotes.value]), [48]);
+    assert.ok((await outputPeak(page)) > 0.005, 'the note sounds while the AI works');
+    await page.keyboard.up('a');
+    const x0 = await kit(page, k => k.doc.value.nodes.osc1.pos.x);
+    await page.locator('.vue-flow__node[data-id="osc1"] header').click();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await kit(page, k => k.doc.value.nodes.osc1.pos.x), x0 + 12);
+    assert.equal(await kit(page, k => k.requests.history.value.at(-1).live), true);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.press('Escape');
+    assert.equal((await settled(page, 'slow please')).status, 'stopped');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 });
 
 describe('patch keys', () => {
@@ -103,20 +251,27 @@ describe('the plugin view', () => {
     it(`returns to ${origin} after toggling full screen twice`, async () => {
       const { page } = await openKit(h);
       if (origin !== 'Patch') await page.getByTestId('view-plugin').click();
-      if (origin === 'Edit') await page.getByTestId('plugin-edit').click();
+      if (origin === 'Edit') {
+        await page.getByTestId('plugin-edit').click();
+        await page.getByTestId('ai-close').click();
+      }
       const original = page.locator(
         origin === 'Patch'
           ? '[data-testid=patch-view]'
           : `[data-testid=plugin-${origin.toLowerCase()}].active`,
       );
+      const ai = page.getByTestId('ai-dock');
       assert.ok(await original.isVisible());
+      assert.equal(await ai.isVisible(), origin !== 'Edit');
 
       await page.keyboard.press('Control+Shift+KeyF');
       await page.getByTestId('leave-focus').waitFor();
       assert.ok(await page.locator('[data-testid=plugin-view] .stage:not(.editing)').isVisible());
+      assert.ok(await ai.isHidden());
       await page.keyboard.press('Control+Shift+KeyF');
       await page.getByTestId('leave-focus').waitFor({ state: 'hidden' });
       assert.ok(await original.isVisible(), `back in ${origin}`);
+      assert.equal(await ai.isVisible(), origin !== 'Edit');
       await page.close();
     });
   }
@@ -183,7 +338,7 @@ describe('the plugin view', () => {
     assert.ok(full.width >= 1430 && full.height >= 890, JSON.stringify(full));
     await page.keyboard.press('Escape');
     await page.waitForSelector('[data-testid=leave-focus]', { state: 'detached' });
-    assert.ok(await page.isVisible('.toolbar'));
+    assert.ok(await page.isVisible('[data-testid=ai-dock]'), 'the panel comes back as it was');
     await page.keyboard.press('Control+Alt+KeyE');
     await page.waitForSelector('[data-testid=patch-view]');
     assert.deepEqual(errors, []);
@@ -314,6 +469,7 @@ describe('the start screen', () => {
           r.top >= -1 && r.bottom <= innerHeight + 1 && r.left >= -1 && r.right <= innerWidth + 1
         );
       }, sel);
+    await page.keyboard.press('Tab'); // the works
     await page.keyboard.press('ArrowDown');
     assert.ok(await inView('.work.current'), 'the work chosen shows');
     await page.keyboard.press('Tab'); // the looks
@@ -332,9 +488,10 @@ describe('the start screen', () => {
     const { page, errors } = await openKit(h, { startScreen: true, start: false });
     await page.waitForSelector('[data-testid=start-screen]');
     assert.equal(await page.$('[data-testid=start-overlay]'), null, 'one screen at a time');
-    assert.ok(await page.locator('.work.current').evaluate(el => el === document.activeElement));
+    assert.equal(await active(page), 'input[start-describe]');
     // On the first launch there is no patch of the person's to lose, so it does not say it replaces one.
     assert.equal(await page.$('[data-testid=start-replaces]'), null);
+    await page.keyboard.press('ArrowRight'); // from the text to the works
     await page.keyboard.press('ArrowRight'); // the second work
     await page.keyboard.press('Enter');
     await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
@@ -355,6 +512,47 @@ describe('the start screen', () => {
     await page.keyboard.press('Escape');
     await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
     assert.equal(await kit(page, k => k.doc.value.revision), before);
+    // Described in words: a new patch, and the request goes to the AI.
+    await page.keyboard.press('Control+Alt+KeyN');
+    await page.locator('[data-work]').first().hover();
+    assert.equal(await active(page), 'input[start-describe]');
+    const describeMax = await page.$eval(
+      '[data-testid=start-describe]',
+      e => (e as HTMLInputElement).maxLength,
+    );
+    // A longer description pasted in stops at the limit, and the screen says so.
+    assert.equal(await page.locator('[data-testid=start-limit]').count(), 0);
+    await page.keyboard.insertText('a warm bass '.repeat(Math.ceil(describeMax / 10)));
+    assert.equal((await page.inputValue('[data-testid=start-describe]')).length, describeMax);
+    assert.ok(await page.isVisible('[data-testid=start-limit]'));
+    await page.fill('[data-testid=start-describe]', '');
+    assert.equal(await page.locator('[data-testid=start-limit]').count(), 0);
+    const requestsBefore = fixture.requests.length;
+    await page.keyboard.type('build a bass');
+    await page.keyboard.press('Enter');
+    const line = await settled(page, 'build a bass');
+    assert.equal(line.route, 'llm');
+    assert.equal(fixture.requests.length, requestsBefore + 1);
+    assert.equal(line.status, 'applied', JSON.stringify(line));
+    assert.ok(
+      await kit(page, k =>
+        Object.values<any>(k.doc.value.nodes).some((n: any) => n.type === 'kit.voiceIn'),
+      ),
+    );
+    assert.ok(await page.isVisible('[data-testid=ai-dock]'));
+    // Both prompt fields hold no more than a request carries: nothing is cut unseen.
+    assert.ok(describeMax > 0);
+    assert.equal(
+      describeMax,
+      await page.$eval('[data-testid=ai-input]', e => (e as HTMLTextAreaElement).maxLength),
+    );
+    await page.focus('[data-testid=ai-input]');
+    await page.keyboard.insertText('more warmth '.repeat(Math.ceil(describeMax / 10)));
+    assert.equal((await page.inputValue('[data-testid=ai-input]')).length, describeMax);
+    assert.ok(await page.isVisible('[data-testid=ai-limit]'));
+    await page.fill('[data-testid=ai-input]', '');
+    assert.equal(await page.locator('[data-testid=ai-limit]').count(), 0);
+    // A later launch with a saved patch does not show it.
     await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
     await kit(page, k => k.saveNow());
     await reloadKit(page);
@@ -373,6 +571,7 @@ describe('the start screen', () => {
     const pos = await kit(page, k => JSON.stringify(k.doc.value.nodes.osc1.pos));
     await page.keyboard.press('Control+Alt+KeyN');
     await page.waitForSelector('[data-testid=start-screen]');
+    await page.keyboard.press('ArrowDown'); // off the text field, into the works
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('Backspace');
     await page.keyboard.down('a');
@@ -400,6 +599,7 @@ describe('the start screen', () => {
       ),
     );
     assert.ok(at >= 0);
+    await page.keyboard.press('ArrowDown');
     for (let i = 0; i < at; i++) await page.keyboard.press('ArrowRight');
     await page.keyboard.press('Enter');
     await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });

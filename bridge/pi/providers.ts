@@ -1,14 +1,17 @@
 // First-party catalogs are fetched only when the host enables a connection.
 // The editor sees the offered models. The runtime receives just the selected connection.
 import { createModels, createProvider, type Provider } from '@earendil-works/pi-ai/models';
-import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
-import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
+import { OPENAI_MODELS } from '@earendil-works/pi-ai/providers/openai.models';
+import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
+import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
+import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
-import type { Model } from '@earendil-works/pi-ai';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import type { AIModel } from '../../src/host/ai.ts';
 
 export type Route = 'plan' | 'openai' | 'anthropic' | 'ollama';
 export interface CatalogItem {
+  webSearch?: boolean;
   id: string;
   name: string;
   images: boolean;
@@ -22,6 +25,19 @@ export interface Connection {
 const local = 'http://127.0.0.1:11434';
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object';
 const rows = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.filter(object) : []);
+
+// Register only direct model transports and the credential supplied by this host.
+function catalogFor(route: Route): Model<Api>[] {
+  return route === 'ollama'
+    ? []
+    : route === 'anthropic'
+      ? Object.values(ANTHROPIC_MODELS).filter(
+          m => m.api === 'anthropic-messages' && m.baseUrl === 'https://api.anthropic.com',
+        )
+      : Object.values(OPENAI_MODELS).filter(
+          m => m.api === 'openai-responses' && m.baseUrl === 'https://api.openai.com/v1',
+        );
+}
 
 export async function listModels(
   route: Route,
@@ -63,8 +79,7 @@ export async function listModels(
     return result;
   }
   if (!key) throw Error('The connection needs authorization.');
-  const native = route === 'anthropic' ? anthropicProvider() : openaiProvider();
-  const known = new Map(native.getModels().map(model => [model.id, model]));
+  const known = new Map(catalogFor(route).map(model => [model.id, model]));
   const result: CatalogItem[] = [];
   let url =
     route === 'anthropic'
@@ -83,7 +98,13 @@ export async function listModels(
       if (typeof id !== 'string') continue;
       const model = known.get(id);
       if (!model) continue;
+      const capabilities = object(row.capabilities) ? row.capabilities : {};
+      const serverTools = object(capabilities.server_tools) ? capabilities.server_tools : {};
+      const search = object(serverTools.web_search)
+        ? serverTools.web_search.supported === true
+        : false;
       result.push({
+        webSearch: route === 'anthropic' ? search : route === 'openai' && id === 'gpt-6.2-astra',
         id,
         name: typeof row.display_name === 'string' ? row.display_name : model.name,
         images: model.input.includes('image'),
@@ -106,18 +127,29 @@ export async function listModels(
   return result;
 }
 
+// Only offer a paid speed on API-key models listed in the Fast mode guide.
+const fastModels = new Set([
+  'gpt-5.6-sol',
+  'gpt-6.1-sol',
+  'gpt-6.1-terra',
+  'gpt-6.2-astra',
+  'gpt-6.2-sol',
+]);
+export function supportsFastMode(route: Route, model: string) {
+  return route === 'openai' && fastModels.has(model);
+}
+
 export function offeredModels(c: Connection): AIModel[] {
-  const native =
-    c.route === 'ollama'
-      ? []
-      : (c.route === 'anthropic' ? anthropicProvider() : openaiProvider()).getModels();
+  const native = catalogFor(c.route);
   return c.catalog.map((item, index) => {
     const model = native.find(m => m.id === item.id);
     return {
       id: item.id,
       name: item.name,
       isDefault: index === 0,
-      speeds: [],
+      speeds: supportsFastMode(c.route, item.id)
+        ? [{ id: 'fast', name: 'Fast', description: 'Lower latency at a higher API rate.' }]
+        : [],
       efforts: model?.reasoning
         ? ['low', 'medium', 'high'].filter(
             level => model.thinkingLevelMap?.[level as 'low' | 'medium' | 'high'] !== null,
@@ -160,12 +192,17 @@ export function connectionModels(c: Connection) {
     });
   } else {
     if (!c.credential) throw Error('The connection needs authorization.');
-    const native = c.route === 'anthropic' ? anthropicProvider() : openaiProvider();
-    provider = {
-      ...native,
+    const anthropic = c.route === 'anthropic';
+    const id = anthropic ? 'anthropic' : 'openai';
+    const baseUrl = anthropic ? 'https://api.anthropic.com' : 'https://api.openai.com/v1';
+    const catalog = catalogFor(c.route).filter(model => c.catalog.some(m => m.id === model.id));
+    provider = createProvider({
+      id,
+      baseUrl,
+      models: catalog,
       auth,
-      getModels: () => native.getModels().filter(m => c.catalog.some(item => item.id === m.id)),
-    };
+      api: anthropic ? anthropicMessagesApi() : openAIResponsesApi(),
+    });
   }
   models.setProvider(provider);
   return { models, provider: provider.id };

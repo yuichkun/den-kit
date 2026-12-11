@@ -1,8 +1,13 @@
-// Patch canvas selection, panning, zooming and insertion.
+import { instrumentSession } from '../fakes/instrument-session.ts';
+// In the browser: the patch canvas behaves like a drawing app (drag on
+// empty space selects, scrolling pans, a pinch or ⌘/Ctrl + wheel zooms); what
+// is selected rides along with an AI request as chips (× leaves one out); the
+// work's conversation, which the runtime keeps, goes on after a reload and shows
+// what was said; another work has its own.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { openKit, reloadKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
@@ -39,11 +44,14 @@ async function emptyPointNear(
 }
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness();
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 describe('the patch canvas', () => {
@@ -79,6 +87,192 @@ describe('the patch canvas', () => {
     const empty = await emptyPointNear(page, 'osc1');
     await page.mouse.dblclick(empty.x, empty.y);
     await page.waitForSelector('[data-testid=palette-search]');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
+describe('attachments and the conversation', () => {
+  it('the selection rides along as chips; × leaves one out; the request aims at what is attached', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.locator('.vue-flow__node[data-id="osc1"] header').click();
+    await page.keyboard.down('Shift');
+    await page.locator('.vue-flow__node[data-id="filter1"] header').click();
+    await page.keyboard.up('Shift');
+    await page.waitForSelector('[data-testid=ai-attachments] [data-attachment=osc1]');
+    await page.waitForSelector('[data-testid=ai-attachments] [data-attachment=filter1]');
+    // Leave the oscillator out of this request (it stays selected).
+    await page.click('[data-testid=ai-attachments] [data-attachment=osc1] .x');
+    await page.waitForSelector('[data-testid=ai-attachments] [data-attachment=osc1]', {
+      state: 'detached',
+    });
+    assert.ok((await kit(page, k => k.selection.value)).includes('osc1'));
+    // Backspace in the empty prompt leaves the last one out too; a new selection brings them back.
+    await page.keyboard.press('Control+k');
+    await page.keyboard.press('Backspace');
+    await page.waitForSelector('[data-testid=ai-attachments]', { state: 'detached' });
+    await page.keyboard.press('Escape'); // out of the prompt
+    await page.keyboard.press('Escape'); // nothing selected
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    await page.locator('.vue-flow__node[data-id="filter1"] header').click();
+    await page.waitForSelector('[data-testid=ai-attachments] [data-attachment=filter1]');
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('more resonance');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+      () => (window as any).__kit.requests.history.value.at(-1)?.status === 'applied',
+    );
+    const line = await kit(page, k => k.requests.history.value.at(-1));
+    assert.deepEqual(
+      line.attached.map((a: { id: string }) => a.id),
+      ['filter1'],
+    );
+    await page.waitForSelector('[data-testid=ai-result] [data-testid=ai-attached]');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a request sent after scrolling up to read earlier lines shows in the panel', async () => {
+    const { page, errors } = await openKit(h, { viewport: { width: 1280, height: 720 } });
+    await waitCompiled(page);
+    await page.waitForFunction(
+      () => {
+        const state = (window as any).__kit.bridge.state.value;
+        return state.connection === 'online' && state.runtime.state === 'ok';
+      },
+      null,
+      {
+        timeout: 30000,
+      },
+    );
+    const ask = async (text: string) => {
+      await page.keyboard.press('Control+k');
+      await page.keyboard.type(text);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(
+        t => {
+          const o = (window as any).__kit.requests.history.value.at(-1);
+          return o?.text === t && !o.live;
+        },
+        text,
+        { timeout: 30000 },
+      );
+    };
+    for (let i = 1; i <= 8; i++) await ask(`what does module ${i} do?`);
+    const history = page.locator('[data-testid=ai-history]');
+    assert.ok(await history.evaluate(el => el.scrollHeight > el.clientHeight));
+    await history.evaluate(el => {
+      el.scrollTop = 0;
+      el.dispatchEvent(new Event('scroll'));
+    });
+    await ask('and the last one?');
+    await page.waitForFunction(() => {
+      const line = document.querySelector('[data-testid=ai-result]')!.getBoundingClientRect();
+      const list = document.querySelector('[data-testid=ai-history]')!.getBoundingClientRect();
+      return line.top < list.bottom && line.bottom > list.top;
+    });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a request of several lines shows them as it went to the AI', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.waitForFunction(
+      () => {
+        const state = (window as any).__kit.bridge.state.value;
+        return state.connection === 'online' && state.runtime.state === 'ok';
+      },
+      null,
+      {
+        timeout: 30000,
+      },
+    );
+    await page.fill('[data-testid=ai-input]', 'line A\nline B\n\nline C');
+    await page.press('[data-testid=ai-input]', 'Enter');
+    await page.waitForFunction(
+      () => (window as any).__kit.requests.history.value.at(-1)?.live === false,
+      null,
+      { timeout: 30000 },
+    );
+    assert.equal(fixture.inputs.at(-1)!.at(-1)!.text, 'line A\nline B\n\nline C');
+    assert.equal(
+      await page.locator('[data-testid=ai-result] .ask').innerText(),
+      'line A\nline B\n\nline C',
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it("the work's conversation goes on after a reload and shows what was said; another work has its own", async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('longer release');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+      () => (window as any).__kit.requests.history.value.at(-1)?.status === 'applied',
+    );
+    const firstThread = await kit(page, k => k.conversation.value);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('more');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => {
+      const o = (window as any).__kit.requests.history.value.at(-1);
+      return o?.text === 'more' && o.status === 'applied';
+    });
+    assert.deepEqual(
+      await kit(page, k => k.requests.history.value.map((o: { route: string }) => o.route)),
+      ['llm', 'llm'],
+    );
+    assert.match(fixture.requests.at(-1)!, /more$/);
+    assert.equal(await kit(page, k => k.doc.value.nodes.aenv1.values.release), 1.2);
+    const thread = await kit(page, k => k.conversation.value);
+    assert.ok(firstThread);
+    assert.equal(thread, firstThread, "den-kit keeps the runtime's id, by work");
+    // Reload (keep the storage this time): the work comes back with its conversation, read from the runtime.
+    await page.evaluate(() => {
+      (window as any).__kit.saveNow();
+      sessionStorage.setItem('kit-e2e-keep', '1');
+    });
+    await reloadKit(page);
+    await page.waitForFunction(
+      () => (window as any).__kit?.requests?.earlier.value.length === 2,
+      null,
+      { timeout: 60000 },
+    );
+    assert.deepEqual(
+      await kit(page, k => k.requests.earlier.value.map((o: { text: string }) => o.text)),
+      ['longer release', 'more'],
+    );
+    assert.equal(await kit(page, k => k.requests.history.value.length), 0);
+    assert.match(
+      await page.locator('[data-testid=ai-earlier]').innerText(),
+      /Earlier in this work's conversation: 2 requests/,
+    );
+    // The next request goes on with the same conversation (it changes the release back: "more" again would change nothing).
+    await page.click('[data-testid=start-overlay]').catch(() => undefined);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('longer release');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => {
+      const o = (window as any).__kit.requests.history.value.at(-1);
+      return o?.text === 'longer release' && o.status === 'applied';
+    });
+    assert.equal(
+      await kit(page, k => k.conversation.value),
+      thread,
+      'after a reload, the conversation goes on',
+    );
+    // Another work: its own conversation (none yet); what was said about the other one is not shown.
+    await page.keyboard.press('Control+Alt+KeyN');
+    await page.waitForSelector('[data-testid=start-screen]');
+    await page.click('[data-work=acid]');
+    await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
+    assert.equal(await kit(page, k => k.conversation.value), null);
+    assert.equal(await kit(page, k => k.requests.history.value.length), 0);
+    assert.equal(await page.locator('[data-testid=ai-earlier]').count(), 0);
     assert.deepEqual(errors, []);
     await page.close();
   });

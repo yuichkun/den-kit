@@ -29,6 +29,16 @@ export interface TurnSink {
   call(callId: string, tool: string, args: unknown, agent?: string): void;
 }
 
+/** The editor can send this follow-up as a new request after the original finishes. */
+export function steerAfterTurn(sink: TurnSink) {
+  sink.event({
+    kind: 'done',
+    status: 'failed',
+    ms: 0,
+    error: { message: 'The request has ended.', code: 'not-steerable' },
+  });
+}
+
 export interface AgentRuntime {
   readonly status: RuntimeStatus;
   onStatus(listener: (status: RuntimeStatus) => void): () => void;
