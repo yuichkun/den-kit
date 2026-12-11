@@ -119,6 +119,7 @@ const bundleVersion = (app: string) =>
 const app = windows ? join(work, 'installed') : join(work, 'installed', 'den-kit.app');
 let server: ReturnType<typeof createHttpServer> | undefined;
 let running: ElectronApplication | undefined;
+let windowsInstalled = false;
 const requests: string[] = [];
 // The app's own output, printed only when the check fails.
 const output: string[] = [];
@@ -143,6 +144,7 @@ try {
     execFileSync(join(work, older, `den-kit-${older}-win-x64.exe`), ['/S', `/D=${app}`], {
       stdio: 'inherit',
     });
+    windowsInstalled = true;
   } else {
     mkdirSync(join(work, 'installed'));
     execFileSync('ditto', [join(work, older, appDirectory(arch), 'den-kit.app'), app]);
@@ -301,9 +303,17 @@ try {
   await running?.close().catch(() => undefined);
   writeFileSync(stagedPackage, staged);
   server?.close();
-  const uninstaller = join(app, 'Uninstall den-kit.exe');
-  if (windows && existsSync(uninstaller))
-    execFileSync(uninstaller, ['/S', `_?=${app}`], { stdio: 'inherit' });
+  if (windows && existsSync(app)) {
+    const uninstallers = readdirSync(app).filter(name => /^Uninstall .+\.exe$/i.test(name));
+    if (windowsInstalled || uninstallers.length) {
+      assert.equal(
+        uninstallers.length,
+        1,
+        'Expected the installed test app to contain one NSIS uninstaller.',
+      );
+      execFileSync(join(app, uninstallers[0]), ['/S', `_?=${app}`], { stdio: 'inherit' });
+    }
+  }
   for (const path of createdCaches) rmSync(path, { recursive: true, force: true });
   try {
     rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
