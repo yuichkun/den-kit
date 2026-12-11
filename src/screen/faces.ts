@@ -1,9 +1,9 @@
 // Putting a part's face on the plugin, and taking a face from the plugin.
 //
-// A face goes on the plugin for one use at a time as ordinary things: a control
-// per face control, wired to that use's parameter, and the decorations, all in
-// one group (`<use>Face`). Putting it again replaces that group in place, so a
-// face edited once can be put back on every use. Going the other way, controls
+// A face goes on the plugin as a group of controls and decorations (`<use>Face`).
+// It moves wired controls into their slots and makes controls for free parameters.
+// Putting the face again updates that group in place, so an edited face
+// can be put back on every use. Going the other way, controls
 // on the plugin wired to a use's parameters and the decorations around them
 // become the part's face. Everything is intents, so it undoes in one step and
 // the AI does it the same way.
@@ -13,6 +13,8 @@ import { CONTROL_SIZE, faceAssetUses, faceGroup, faceOf, wordsOnly } from '../wo
 import type { Intent, NewElement, NewNode } from '../work/ops.ts';
 import { partIdFor } from '../work/parts.ts';
 import {
+  edgesInto,
+  edgesOf,
   nextNodeId,
   type FaceControl,
   type PartFace,
@@ -65,6 +67,35 @@ const bounds = (rects: readonly Rect[]): Rect => {
 const rectOf = (doc: PatchDocument, id: string): Rect | undefined =>
   doc.ui.elements[id]?.rect ?? doc.nodes[id]?.panel;
 
+/** Move a wired control above the new backdrop. On a placed face, a saved design also updates its appearance. */
+function placeWiredControl(
+  doc: PatchDocument,
+  source: PatchNode,
+  panel: Rect,
+  appearance?: Pick<NewNode, 'type' | 'label' | 'style'>,
+): Intent[] {
+  const id = source.id;
+  if (appearance && appearance.type !== source.type) {
+    // Knob/slider and switch/button pairs share their ports and settings.
+    return [
+      { op: 'removeNode', id },
+      { op: 'addNode', node: { ...source, ...appearance, panel } },
+      ...edgesOf(doc, id).map(edge => ({ op: 'connect' as const, ...edge })),
+    ];
+  }
+  const intents: Intent[] = [
+    { op: 'setPanel', node: id, panel },
+    { op: 'arrange', ids: [id], to: 'front' },
+  ];
+  if (appearance) {
+    intents.push(
+      { op: 'setLabel', node: id, label: appearance.label ?? null },
+      { op: 'setStyle', node: id, style: appearance.style ?? null },
+    );
+  }
+  return intents;
+}
+
 /**
  * The intents that put the face of `useId` on the plugin: where it already is
  * (replacing it), at `at`, or in the first free space. Controls the face has
@@ -87,11 +118,27 @@ export function faceIntents(
   const face = faceOf(def, inputs);
   const intents: Intent[] = [],
     notes: string[] = [];
-  // Out with the face that is there now; the new one takes its place.
+  const params = new Set(face.controls.map(c => c.param));
+  const sources = new Map<PortId, PatchNode>();
+  for (const { from, to } of edgesInto(doc, useId)) {
+    const source = doc.nodes[from.node];
+    if (source && params.has(to.port)) sources.set(to.port, source);
+  }
+  const wired = new Set([...sources.values()].map(n => n.id));
+  const reused = new Set(
+    [...sources.values()]
+      .filter(n => n.panel && Object.hasOwn(CONTROL_SIZE, n.type))
+      .map(n => n.id),
+  );
+  const group = faceGroup(useId);
   const old = faceOnPlugin(doc, use.id);
   const oldRect = old.length ? bounds(old.map(id => rectOf(doc, id)!).filter(Boolean)) : undefined;
-  for (const id of old)
-    intents.push(doc.nodes[id] ? { op: 'removeNode', id } : { op: 'removeElement', id });
+  if (old.length) {
+    intents.push({ op: 'ungroup', id: group });
+    for (const id of old)
+      if (!wired.has(id))
+        intents.push(doc.nodes[id] ? { op: 'removeNode', id } : { op: 'removeElement', id });
+  }
   const spot = options.at
     ? { x: options.at.x, y: options.at.y, w: face.width, h: face.height }
     : oldRect
@@ -99,15 +146,7 @@ export function faceIntents(
       : freeSpot(
           {
             ...doc,
-            nodes: Object.fromEntries(
-              Object.entries(doc.nodes).filter(([id]) => !old.includes(id)),
-            ),
-            ui: {
-              ...doc.ui,
-              elements: Object.fromEntries(
-                Object.entries(doc.ui.elements).filter(([id]) => !old.includes(id)),
-              ),
-            },
+            nodes: Object.fromEntries(Object.entries(doc.nodes).filter(([id]) => !reused.has(id))),
           },
           catalog,
           face.width,
@@ -128,7 +167,18 @@ export function faceIntents(
   const widgetOf = new Map<PortId, string>();
   // Pictures and fonts: den-kit's own come in with the face; one this patch does not have leaves out what uses it.
   const lacking = new Map<string, string>();
-  for (const [asset, where] of faceAssetUses(face)) {
+  const styled = face.controls.filter(c => {
+    const source = sources.get(c.param);
+    if (!source) return true;
+    // A saved face updates its own controls. An adopted control keeps its design.
+    return (
+      def.face &&
+      old.includes(source.id) &&
+      reused.has(source.id) &&
+      catalog.output(source, 'out')?.type === catalog.input(use, c.param)?.type
+    );
+  });
+  for (const [asset, where] of faceAssetUses({ ...face, controls: styled })) {
     if (assetsOf(doc.files)[asset]) continue;
     if (SHOWCASE_ASSETS[asset]) {
       intents.push({ op: 'addAsset', asset: SHOWCASE_ASSETS[asset]! });
@@ -148,6 +198,35 @@ export function faceIntents(
       );
       return;
     }
+    const panel = { x: at.x + c.rect.x, y: at.y + c.rect.y, w: c.rect.w, h: c.rect.h };
+    const source = sources.get(port.id);
+    const missing = lacking.get(`control:${c.param}`);
+    if (missing)
+      notes.push(
+        `The control for "${c.param}" has its plain look: its picture or font ("${missing}") is not in this patch (add it in Assets, then put the face again).`,
+      );
+    const appearance = {
+      type: c.type,
+      label: c.label ?? port.label ?? port.id,
+      style: missing ? undefined : c.style,
+    };
+    if (source) {
+      if (!reused.has(source.id)) {
+        notes.push(
+          `The face's control for "${port.id}" was left out: ${source.id} is already wired to it.`,
+        );
+        return;
+      }
+      widgetOf.set(port.id, source.id);
+      // One control can drive more than one parameter. Put it in the first slot it drives.
+      if (!members.includes(source.id)) {
+        controls.push(
+          ...placeWiredControl(doc, source, panel, styled.includes(c) ? appearance : undefined),
+        );
+        members.push(source.id);
+      }
+      return;
+    }
     const id = fresh(
       c.type === 'ui.knob'
         ? 'knob'
@@ -159,9 +238,8 @@ export function faceIntents(
     );
     const widget: NewNode = {
       id,
-      type: c.type,
-      label: c.label ?? port.label ?? port.id,
-      panel: { x: at.x + c.rect.x, y: at.y + c.rect.y, w: c.rect.w, h: c.rect.h },
+      ...appearance,
+      panel,
       pos: { x: use.pos.x - 240, y: use.pos.y + i * 56 },
     };
     const current = use.values[port.id];
@@ -174,19 +252,12 @@ export function faceIntents(
         value: Math.min(max, Math.max(min, Number(current ?? port.default ?? min))),
       };
     }
-    const missing = lacking.get(`control:${c.param}`);
-    if (missing)
-      notes.push(
-        `The control for "${c.param}" has its plain look: its picture or font ("${missing}") is not in this patch (add it in Assets, then put the face again).`,
-      );
-    else if (c.style) widget.style = c.style;
     controls.push(
       { op: 'addNode', node: widget },
       {
         op: 'connect',
         from: { node: id, port: 'out' },
         to: { node: use.id, port: port.id },
-        replace: true,
       },
     );
     widgetOf.set(port.id, id);
@@ -224,7 +295,6 @@ export function faceIntents(
     members.push(element.id);
   }
   intents.push(...under, ...controls, ...over);
-  const group = faceGroup(use.id);
   if (members.length) intents.push({ op: 'group', ids: members, id: group });
   return { intents, rect: at, placed: !!spot || !!oldRect || !!options.at, notes, group };
 }
