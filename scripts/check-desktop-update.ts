@@ -203,6 +203,8 @@ try {
       undefined,
       { timeout: 60000 },
     );
+    const start = page.getByTestId('start-overlay');
+    if (await start.isVisible()) await start.click();
     return { launched, page };
   };
   const appState = (page: Page) =>
@@ -238,8 +240,6 @@ try {
   serve(second);
   step(`installed ${older}; serving ${second} from 127.0.0.1`);
   let { launched, page } = await launch();
-  if (await page.getByTestId('start-overlay').isVisible())
-    await page.getByTestId('start-overlay').click();
   if (await page.getByTestId('start-screen').isVisible())
     await page
       .getByTestId('start-screen')
