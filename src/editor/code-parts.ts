@@ -98,7 +98,7 @@ export class CodeParts {
       get available() {
         return !!sandbox && (pod.available || fromBuild.value);
       },
-      portal: computed(() => {
+      baseUrl: computed(() => {
         const t = told.value;
         const serves = t?.work === work() && t.build && t.build === this.built.value;
         return sandbox && serves ? `${sandbox.origin(work())}/` : null;
@@ -232,7 +232,12 @@ export class CodeParts {
       const built: Built = { from, files: {} };
       for (const [path, bytes] of Object.entries(files))
         built.files[path] = { hash: await this.session.assets.put(bytes), type: builtType(path) };
-      await this.host.storage.write(BUILT_KEY + id, JSON.stringify(built));
+      try {
+        await this.host.storage.write(BUILT_KEY + id, JSON.stringify(built));
+      } catch {
+        if (this.session.doc.value.id === id)
+          this.pod.note('The build is available in this window, but could not be saved.');
+      }
       if (
         this.session.doc.value.id === id &&
         version === this.builtVersion &&

@@ -76,9 +76,15 @@ export async function limitedBytes(body: ReadableStream<Uint8Array> | null, max:
   const reader = body.getReader(),
     chunks: Uint8Array[] = [];
   let size = 0;
+  let expired = false;
+  const timer = setTimeout(() => {
+    expired = true;
+    void reader.cancel().catch(() => {});
+  }, 30_000);
   try {
     for (;;) {
       const { value, done } = await reader.read();
+      if (expired) throw new Error('The request expired.');
       if (done) break;
       size += value.byteLength;
       if (size > max) {
@@ -88,6 +94,7 @@ export async function limitedBytes(body: ReadableStream<Uint8Array> | null, max:
       chunks.push(value);
     }
   } finally {
+    clearTimeout(timer);
     reader.releaseLock();
   }
   const bytes = new Uint8Array(size);

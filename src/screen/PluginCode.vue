@@ -72,17 +72,17 @@ let raf = 0,
   pictures = 0;
 const waits = new Map<number, (png: unknown) => void>();
 
-const portal = computed(() => pod?.portal.value ?? null);
+const baseUrl = computed(() => pod?.baseUrl.value ?? null);
 const origin = computed(() => {
   try {
-    return portal.value ? new URL(portal.value).origin : null;
+    return baseUrl.value ? new URL(baseUrl.value).origin : null;
   } catch {
     return null;
   }
 });
 const src = computed(() => {
-  if (!portal.value) return null;
-  const u = new URL(portal.value);
+  if (!baseUrl.value) return null;
+  const u = new URL(baseUrl.value);
   u.searchParams.set('part', props.element.part);
   u.searchParams.set('el', props.element.id);
   u.searchParams.set('host', location.origin);
@@ -408,7 +408,7 @@ if (workFonts)
 watch(
   () => pod?.state.value,
   s => {
-    if (!portal.value && state.value !== 'off')
+    if (!baseUrl.value && state.value !== 'off')
       state.value = s === 'unavailable' ? 'off' : 'waiting';
   },
 );

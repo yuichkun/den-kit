@@ -1083,7 +1083,7 @@ export class KitSession {
         probe >= 0 ? (this.engine.probeAnalysers[probe] ?? null) : this.engine.outAnalyser,
       picture: options.picture,
       maxBytes: options.maxBytes,
-      pod: this.codeParts?.source ?? this.pod,
+      pod: this.codeParts?.source ?? null,
     });
   }
 

@@ -163,7 +163,7 @@ export async function openKit(
   if (options.clearStorage !== false)
     await page.addInitScript(() => {
       try {
-        if (!sessionStorage.getItem('kit-e2e-keep')) {
+        if (window === window.top && !sessionStorage.getItem('kit-e2e-keep')) {
           localStorage.clear();
           // The host's records (desktop/page/storage.ts): den-kit opens them once this is done.
           indexedDB.deleteDatabase('den-kit-records');

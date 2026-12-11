@@ -23,7 +23,7 @@ export interface CodePartReport {
 export interface CodePartSource {
   readonly available: boolean;
   /** The address the parts' pages load from; null while there is none. */
-  readonly portal: Readonly<Ref<string | null>>;
+  readonly baseUrl: Readonly<Ref<string | null>>;
   readonly state: Readonly<Ref<string>>;
   readonly message: Readonly<Ref<string>>;
   /** Bumped when the parts' files changed and their pages reload. */

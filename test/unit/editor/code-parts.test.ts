@@ -103,10 +103,10 @@ describe("the editor's code parts", () => {
     );
     await parts.keep(built(), parts.builtFrom());
     await settled();
-    expect(parts.source.portal.value).toBeNull();
+    expect(parts.source.baseUrl.value).toBeNull();
     answers.at(-1)!();
     await settled();
-    expect(parts.source.portal.value).toBe('http://work-a.localhost:5247/');
+    expect(parts.source.baseUrl.value).toBe('http://work-a.localhost:5247/');
     const build = opened.at(-1)!.build;
     expect(build['index.html']).toMatchObject({ type: 'text/html' });
     expect(build['assets/index-1.js']).toMatchObject({ type: 'text/javascript' });
@@ -135,10 +135,9 @@ describe("the editor's code parts", () => {
 
   it('do not run where the host cannot keep them apart (no sandbox), and say so', async () => {
     const { pod, parts } = setup(hostStorage(), 'work-a', false);
-    pod.portal.value = 'https://p-5173.portal.example';
     await settled();
     expect(parts.source.available).toBe(false);
-    expect(parts.source.portal.value).toBeNull();
+    expect(parts.source.baseUrl.value).toBeNull();
     expect(parts.source.message.value).toMatch(/cannot keep code parts apart/);
   });
 
@@ -178,9 +177,9 @@ describe("the editor's code parts", () => {
     await first.parts.keep(built(), first.parts.builtFrom());
     const again = setup(first.storage);
     await settled();
-    expect(again.parts.source.portal.value).toBe('http://work-a.localhost:5247/');
+    expect(again.parts.source.baseUrl.value).toBe('http://work-a.localhost:5247/');
     const other = setup(first.storage, 'work-b');
     await settled();
-    expect(other.parts.source.portal.value).toBeNull();
+    expect(other.parts.source.baseUrl.value).toBeNull();
   });
 });

@@ -28,6 +28,7 @@ type Entry = {
 };
 export function sandboxService(address: Address, now = Date.now) {
   const works = new Map<string, Entry>();
+  let uploads = 0;
   const empty = (status: number) =>
     new Response(null, { status, headers: { 'cache-control': 'no-store' } });
   function sweep() {
@@ -79,6 +80,8 @@ export function sandboxService(address: Address, now = Date.now) {
     if (op !== 'open') return empty(400);
     if (!entry && works.size >= MAX_WORKS) return empty(429);
     if (Number(req.headers.get('content-length')) > MAX_BYTES * 1.4) return empty(413);
+    if (uploads >= 2) return empty(429);
+    uploads++;
     try {
       const input = JSON.parse(
         new TextDecoder().decode(await limitedBytes(req.body, MAX_BYTES * 1.4)),
@@ -136,6 +139,8 @@ export function sandboxService(address: Address, now = Date.now) {
       return empty(204);
     } catch (error) {
       return empty(error instanceof RangeError ? 413 : 400);
+    } finally {
+      uploads--;
     }
   };
 }

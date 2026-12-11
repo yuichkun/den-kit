@@ -81,7 +81,7 @@ async function partReady(page: Page, element: string, timeout: number) {
           status: document.querySelector(`[data-element=${id}] [data-testid=code-status]`)
             ?.textContent,
           pod: `${k.pod.state.value}: ${k.pod.message.value}`,
-          portal: k.pod.portal.value,
+          build: k.codeParts.built.value?.from,
           log: k.pod.log.value
             .slice(-6)
             .map(
@@ -651,79 +651,50 @@ export default part({ mount(root, kit) {
     },
   );
 
-  it(
-    'a code part comes back when the dev server starts again (as after an install)',
-    { timeout: 180000 },
-    async () => {
-      const { page, errors } = await openKit(h);
-      await waitCompiled(page);
-      const created = await kit(page, k => {
-        const files = Object.fromEntries(
-          [...k.pod.wanted()].filter(
-            ([p]) => !p.startsWith('src/kit/behaviors/') && p !== 'src/kit/controls.ts',
-          ),
-        );
-        const result = k.commit([
-          {
-            op: 'setProjectFiles',
-            files: {
-              ...files,
-              'src/parts/again.ts': `import { part } from '../kit';\nexport default part({ mount(root) { root.textContent = 'again'; } });\n`,
-            },
-          },
-          {
-            op: 'addElement',
-            element: {
-              id: 'again1',
-              kind: 'code',
-              part: 'again',
-              rect: { x: 20, y: 20, w: 200, h: 80 },
-              props: {},
-            },
-          },
-        ]);
-        return { ok: result.ok, error: result.error?.message };
-      });
-      assert.equal(created.ok, true, JSON.stringify(created.error));
-      await page.click('[data-testid=view-plugin]');
-      await partReady(page, 'again1', 60000);
-      const hello = () => kit(page, k => k.pod.parts.value.again1.at as number);
-      const helloAgain = async (after: number) => {
-        await page.waitForFunction(
-          at => ((window as any).__kit.pod.parts.value.again1?.at ?? 0) > at,
-          after,
-          { timeout: 60000 },
-        );
-        await partReady(page, 'again1', 60000);
-      };
-      // The dev server's address goes and comes back the same, as BrowserPod's does (its dev server keeps its
-      // port) while the dev server's own page keeps running: den-kit loads the part's page again.
-      const first = await hello();
-      const portal: string = await kit(page, k => {
-        const p = k.pod.portal.value;
-        k.pod.portal.value = null;
-        return p;
-      });
-      // Meanwhile nothing serves the part: its page goes, and it waits.
-      await page.waitForSelector('[data-element=again1] [data-code-state=waiting]');
-      assert.equal(
-        await page.locator('[data-element=again1] iframe').getAttribute('src'),
-        'about:blank',
+  it('shows the last built part when project tools stop', { timeout: 180000 }, async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const created = await kit(page, k => {
+      const files = Object.fromEntries(
+        [...k.pod.wanted()].filter(
+          ([p]) => !p.startsWith('src/kit/behaviors/') && p !== 'src/kit/controls.ts',
+        ),
       );
-      await page.evaluate(p => {
-        (window as any).__kit.pod.portal.value = p;
-      }, portal);
-      await helloAgain(first);
-      // Only this pod's dev server stops (HOME is the pod's own folder); den-kit starts it again.
-      const second = await hello();
-      await kit(page, k =>
-        k.pod.bash('pkill -f "$HOME/work/node_modules/.bin/vite" || true; sleep 1', { who: 'ai' }),
-      );
-      await helloAgain(second);
-      assert.deepEqual(errors, []);
-      await page.close();
-    },
-  );
+      const result = k.commit([
+        {
+          op: 'setProjectFiles',
+          files: {
+            ...files,
+            'src/parts/again.ts': `import { part } from '../kit';\nexport default part({ mount(root) { root.textContent = 'again'; } });\n`,
+          },
+        },
+        {
+          op: 'addElement',
+          element: {
+            id: 'again1',
+            kind: 'code',
+            part: 'again',
+            rect: { x: 20, y: 20, w: 200, h: 80 },
+            props: {},
+          },
+        },
+      ]);
+      return { ok: result.ok, error: result.error?.message };
+    });
+    assert.equal(created.ok, true, JSON.stringify(created.error));
+    await page.click('[data-testid=view-plugin]');
+    await partReady(page, 'again1', 60000);
+    const frame = page.locator('[data-element=again1] iframe');
+    const served = await frame.getAttribute('src');
+    await kit(page, k => k.pod.dispose());
+    await page.getByTestId('view-project').click();
+    await page.getByTestId('view-plugin').click();
+    await partReady(page, 'again1', 30000);
+    assert.equal(await frame.getAttribute('src'), served);
+    assert.equal(await frame.contentFrame().getByText('again', { exact: true }).count(), 1);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 
   it(
     'by hand: Insert ▸ Code part shows the starter from the pod; its settings come from the part; the terminal runs commands into the work',
