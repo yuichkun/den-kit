@@ -78,10 +78,17 @@ export function freeAssetPath(name: string, taken: (path: string) => boolean): s
 
 export class AssetError extends Error {}
 
+function svgUrl(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:image/svg+xml;base64,${btoa(binary)}`;
+}
+
 export class AssetStore {
   private readonly storage: ContentStorage | null;
   private memory = new Map<string, Uint8Array>();
-  private urls = new Map<string, Promise<string | null>>();
+  private urls = new Map<string, { hash: string; url: Promise<string | null> }>();
   /** The object URLs made here that are not let go of: one let go of shows nothing. */
   private readonly live = new Set<string>();
   /** The hashes the open work names (`use`); null until told, when memory keeps every content. */
@@ -115,13 +122,11 @@ export class AssetStore {
     const inUse = this.inUse;
     if (!this.storage || !inUse) return;
     for (const hash of this.memory.keys()) if (!inUse.has(hash)) this.memory.delete(hash);
-    for (const [hash, url] of this.urls)
+    for (const [key, { hash, url }] of this.urls)
       if (!inUse.has(hash)) {
-        this.urls.delete(hash);
+        this.urls.delete(key);
         void url.then(made => {
-          if (!made) return;
-          this.live.delete(made);
-          URL.revokeObjectURL(made);
+          if (made && this.live.delete(made)) URL.revokeObjectURL(made);
         });
       }
   }
@@ -224,24 +229,28 @@ export class AssetStore {
     }
   }
 
-  /** A URL the page can show the asset with (one per contents); null when its contents are not here. */
+  /** A preview URL for this content and its path's media type. SVG previews have their own opaque origin. */
   async url(meta: AssetMeta): Promise<string | null> {
     if (meta.url) return shippedPath(meta.url);
     const hash = meta.hash;
     if (!hash) return null;
-    let url = this.urls.get(hash);
+    const named = typeOfPath(meta.id);
+    const type = named.as ? named.type : 'application/octet-stream';
+    const key = `${type} ${hash}`;
+    let url = this.urls.get(key)?.url;
     if (!url) {
       url = this.bytes(hash).then(bytes => {
         // Let go of while the contents were read (the work stopped naming them): no URL for them.
-        if (!bytes || this.urls.get(hash) !== url) return null;
-        const made = URL.createObjectURL(new Blob([bytes as BlobPart], { type: meta.mime }));
+        if (!bytes || this.urls.get(key)?.url !== url) return null;
+        if (type === 'image/svg+xml') return svgUrl(bytes);
+        const made = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
         this.live.add(made);
         return made;
       });
-      this.urls.set(hash, url);
+      this.urls.set(key, { hash, url });
       // Contents that are not here yet may come later: they are looked for again then.
       const forget = () => {
-        if (this.urls.get(hash) === url) this.urls.delete(hash);
+        if (this.urls.get(key)?.url === url) this.urls.delete(key);
       };
       url.then(made => made || forget(), forget);
     }

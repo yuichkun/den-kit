@@ -37,8 +37,8 @@ const font = (last: number) =>
   new File([new Uint8Array([0x77, 0x4f, 0x46, 0x46, last])], 'title.woff', { type: 'font/woff' });
 /** The bytes behind the URL the page shows a path with. */
 async function shown(k: KitSession, path: string): Promise<Uint8Array | null> {
-  const blob = resolveObjectURL(k.assetUrls.value[path] ?? '');
-  return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  const url = k.assetUrls.value[path];
+  return url ? new Uint8Array(await (await fetch(url)).arrayBuffer()) : null;
 }
 const text = (bytes: Uint8Array | null) => (bytes ? new TextDecoder().decode(bytes) : null);
 
@@ -93,15 +93,18 @@ describe("the URLs of the work's pictures and fonts", () => {
       }),
     });
     k.restore('bass');
-    const meta = await k.addAssetFile(picture('red'));
-    const url = k.assetUrls.value['assets/logo.svg']!;
-    expect(k.commit([{ op: 'removeAsset', id: 'assets/logo.svg' }]).ok).toBe(true);
+    const file = font(1);
+    const meta = await k.addAssetFile(file);
+    const path = meta!.id;
+    const url = k.assetUrls.value[path]!;
+    expect(resolveObjectURL(url)).toBeDefined();
+    expect(k.commit([{ op: 'removeAsset', id: path }]).ok).toBe(true);
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(k.assetUrls.value['assets/logo.svg']).toBeUndefined();
+    expect(k.assetUrls.value[path]).toBeUndefined();
     expect(resolveObjectURL(url)).toBeUndefined();
     k.undo();
     await k.syncAssets();
-    expect(text(await shown(k, 'assets/logo.svg'))).toContain('red');
+    expect(await shown(k, path)).toEqual(new Uint8Array(await file.arrayBuffer()));
     expect(reads).toEqual([meta!.hash]);
   });
 
@@ -213,7 +216,8 @@ describe("the URLs of the work's pictures and fonts", () => {
     await k.addAssetFile(font(1));
     expect(k.commit([{ op: 'removeAsset', id: 'assets/title.woff' }]).ok).toBe(true);
     await k.addAssetFile(font(2));
-    const url = k.assetUrls.value['assets/title.woff'];
+    const url = k.assetUrls.value['assets/title.woff']!;
+    expect((await fetch(url)).headers.get('content-type')).toBe('font/woff');
     expect([...fonts]).toEqual(
       assetFontFamilies('assets/title.woff').map(family => ({ family, source: `url("${url}")` })),
     );

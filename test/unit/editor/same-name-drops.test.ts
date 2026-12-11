@@ -2,7 +2,6 @@
 // Japanese gives file.png, as does every other such name): a file dropped while
 // the one before is still being kept gets a path of its own when it goes into the
 // work, so neither file is lost, refused or shown in place of the other.
-import { resolveObjectURL } from 'node:buffer';
 import { describe, expect, it } from 'vite-plus/test';
 import { KitSession } from '../../../src/editor/session.ts';
 import { assetsOf } from '../../../src/work/ui.ts';
@@ -35,8 +34,8 @@ const wav = (name: string, length: number) =>
   });
 /** The text behind the URL the page shows a path with. */
 async function shown(k: KitSession, path: string): Promise<string | null> {
-  const blob = resolveObjectURL(k.assetUrls.value[path] ?? '');
-  return blob ? blob.text() : null;
+  const url = k.assetUrls.value[path];
+  return url ? (await fetch(url)).text() : null;
 }
 const warnings = (k: KitSession) => k.toasts.value.filter(t => t.kind !== 'info').map(t => t.text);
 
