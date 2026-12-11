@@ -201,7 +201,7 @@ export interface AI {
     text: string,
     instructions: string,
     thread?: string,
-    options?: LlmStartOptions,
+    options?: LlmStartOptions & { workspace: boolean },
   ): boolean;
   llmSteer(id: string, target: string, text: string, options?: LlmStartOptions): boolean;
   llmStop(id: string): boolean;

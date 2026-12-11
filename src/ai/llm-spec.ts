@@ -424,8 +424,16 @@ export const CLAIM_TOOL: ToolSpec = {
 export const KIT_TOOL_NAMES = new Set([...KIT_TOOLS, CLAIM_TOOL].map(t => t.name));
 
 /** The tools every conversation gets (sub-agents included: the runtime gives them their parent's). */
-export function toolsFor(): ToolSpec[] {
-  return [...KIT_TOOLS, CLAIM_TOOL];
+export interface ToolContext {
+  subAgents: number;
+  workspace: boolean;
+}
+
+const podTools = new Set(['kit_bash', 'kit_read_file', 'kit_write_file']);
+
+export function toolsFor(ctx: ToolContext): ToolSpec[] {
+  const tools = KIT_TOOLS.filter(tool => ctx.workspace || !podTools.has(tool.name));
+  return ctx.subAgents > 0 ? [...tools, CLAIM_TOOL] : tools;
 }
 
 /** The pod may have to start first (on BrowserPod: boot, npm install, the dev server — minutes the first time). */
@@ -446,8 +454,8 @@ export function toolDeadlineMs(tool: string, args: unknown, base: number): numbe
 }
 
 /** The rules the LLM works under; `blocks` is the catalogue summary from the browser. */
-export function developerInstructions(blocks: string): string {
-  return `${baseInstructions(blocks)}${AGENT_RULES}`;
+export function developerInstructions(blocks: string, ctx: ToolContext): string {
+  return `${baseInstructions(blocks, ctx.workspace)}${ctx.subAgents > 0 ? AGENT_RULES : ''}`;
 }
 
 const AGENT_RULES = `
@@ -459,11 +467,11 @@ Sub-agents
 - If you are a sub-agent: call kit_claim_scope before your first edit, change only your scope, keep the names others rely on (do not remove, rename or rewire what existed when you started), and end with a short report of what you changed and what you need.
 - When they are done, look (kit_look) and listen (kit_listen) once over the whole, then kit_finish. Sub-agents included, the request is one undo step for the person.`;
 
-function baseInstructions(blocks: string): string {
+function baseInstructions(blocks: string, workspace: boolean): string {
   return `You edit a modular synthesizer patch in den-kit, a Bitwig-Grid-like environment whose patch compiles to an AudioWorklet. The user plays it live while you work.
 
 How to work
-- Use only the kit_* tools. Your shell and files are den-kit's pod (a Linux environment in the person's browser): kit_bash runs commands there, in the work's screen project; kit_read_file and kit_write_file read and write its files. The patch and the plugin's den-kit controls are edited with kit_apply_ops, not with files.
+- Use only the kit_* tools. ${workspace ? 'The project tools operate inside the work’s pod. ' : ''} The patch and the plugin's den-kit controls are edited with kit_apply_ops, not with files.
 - Start with kit_get_patch. Edit with kit_apply_ops: every call is checked (validated and compiled) and, if it passes, lands on the live patch at once, so the user hears and sees each step. A call that fails lands nothing: fix the problems it reports and send it again. Keep each call a complete, working step (add a module and wire it in the same call).
 - Prefer existing modules and knob values over new structure; keep the user's sound unless asked to replace it.
 - When the sound matters (most requests), check it with kit_listen before you finish, and adjust if it is silent, clipping or obviously off.
@@ -515,13 +523,15 @@ The plugin screen (what the user plays)
 - Canvas elements draw with code; with a pointer handler they take the mouse and move controls (f.set), e.g. a curve whose points you drag.
 - Keep what the user built unless asked to change it; change the screen only when the request is about it (or a new sound needs controls).
 
-The screen project (code parts: when den-kit's own pieces are not enough)
+${workspace ? PROJECT_RULES : ''}Module types
+${blocks}`;
+}
+
+const PROJECT_RULES = `The screen project (code parts: when den-kit's own pieces are not enough)
 - Each work can have a web project (Vite + TypeScript, ESLint, git) that lives in the pod; its code parts show on the plugin in their own box, fed with the controls' values and the sound, and can move controls (one drag is one undo step for the person). Use it when the screen needs what controls, skins, decorations and canvases do not do: a look of its own, 3D (three.js), motion and physics, a display of the sound, a control that behaves its own way, a whole custom screen.
 - Before your first code part, read the project's AGENTS.md (kit_read_file "AGENTS.md"): the part API (src/kit/index.ts), how parts reach the controls (src/kit/controls.ts, made from the patch), and the rules. A work without a project gets one from den-kit's template on your first kit_bash or kit_write_file.
 - Work as in any web project: write files, add the packages you need to package.json (den-kit installs them), run npm run check and npm run lint, fix what they report, and git diff to see your changes. Then put the part on the plugin with kit_apply_ops (addElement kind "code") and look with kit_look: it shows code parts as they draw and reports their errors.
 - A control a code part reads or moves must exist in the patch (a knob wired to the input it stands for; it need not be on the plugin). Use the look's colours (the --dk-* CSS variables) so the part belongs to the plugin, and keep parts light (one animation loop through kit.frame).
 - What you change in the project lands in the work at once (assets once den-kit has checked them; kit_bash says which files) and undoes with your request; node_modules, dist and .git stay in the pod.
 
-Module types
-${blocks}`;
-}
+`;

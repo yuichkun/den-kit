@@ -2,9 +2,10 @@
 // browser sends (with the start options: den-kit's notes, pictures) and plays
 // what the runtime would send back (events, tool calls, sub-agents) for any
 // request id. Conversations it "keeps" are read back from `conversations`.
-import { shallowRef } from 'vue';
+import { computed, shallowRef } from 'vue';
 import type {
-  AIStatus,
+  AIState,
+  RuntimeStatus,
   ConversationLine,
   LlmEvent,
   LlmInbound,
@@ -16,22 +17,38 @@ import type { AIWording } from '../../src/host/ai.ts';
 
 export const testWording: AIWording = {
   technical: true,
-  unavailable: (_online, state) =>
-    `AI not available: ${state?.detail ?? 'offline'} ${state?.fix ?? ''}`,
+  unavailable: state =>
+    state.connection === 'online' && state.runtime.state === 'error'
+      ? `AI not available: ${state.runtime.detail} ${state.runtime.fix ?? ''}`
+      : 'AI not available: offline',
   failure: error => ({ message: error?.message ?? 'Request failed', fix: error?.fix }),
-  stopped: error => (error?.message ? `Stopped: ${error.message}` : 'Stopped.'),
+  stopped: () => 'Stopped.',
   activity: (what, detail) => [what, detail].filter(Boolean).join(': '),
   retrying: message => `reconnecting to the model… (${message})`,
 };
 
-export class FakeLlmTransport {
-  online = true;
-  readonly wording = testWording;
-  readonly status = shallowRef<AIStatus>({
+export class FakeConnection {
+  private readonly connected = shallowRef(true);
+  readonly status = shallowRef<RuntimeStatus>({
     state: 'ok',
-    images: false,
     model: 'test-model',
+    plan: null,
+    capabilities: { images: true, subAgents: 4, webSearch: false, conversations: 'kept' },
   });
+  readonly state = computed<AIState>(() =>
+    this.connected.value
+      ? { connection: 'online', runtime: this.status.value }
+      : { connection: 'offline', detail: 'Disconnected.' },
+  );
+  get online() {
+    return this.connected.value;
+  }
+  set online(online: boolean) {
+    this.connected.value = online;
+  }
+}
+export class FakeLlmTransport extends FakeConnection {
+  readonly wording = testWording;
   sent: Array<Record<string, unknown>> = [];
   results: Array<{ id: string; callId: string; output: ToolOutput }> = [];
   telemetryRecords: Array<Record<string, unknown>> = [];
@@ -104,7 +121,12 @@ export class FakeLlmTransport {
     status: 'completed' | 'interrupted' | 'failed' = 'completed',
     error?: { message: string; fix?: string; code?: string },
   ) {
-    this.event(id, { kind: 'done', status, ...(error ? { error } : {}), ms: 10 });
+    this.event(
+      id,
+      status === 'failed'
+        ? { kind: 'done', status, error: error ?? { message: 'Request failed' }, ms: 10 }
+        : { kind: 'done', status, ms: 10 },
+    );
   }
   usage(id: string, input: number, output: number, cached = 0) {
     const u = (i: number, o: number, c: number): TokenUsage => ({

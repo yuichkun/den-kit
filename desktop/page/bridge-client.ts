@@ -36,6 +36,13 @@ const OPEN = 1;
 export class BridgeClient {
   readonly state = ref<BridgeState>('disabled');
   readonly detail = ref('');
+  private readonly listeners = new Set<(message: ServerMessage) => void>();
+  subscribe(listener: (message: ServerMessage) => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
   readonly stats = { connects: 0, reconnects: 0, sent: 0 };
   private socket: SocketLike | null = null;
   private token: string | null;
@@ -62,6 +69,7 @@ export class BridgeClient {
   }
 
   start() {
+    if (!this.stopped) return;
     if (!this.token) {
       this.state.value = 'disabled';
       this.detail.value =
@@ -120,6 +128,8 @@ export class BridgeClient {
         return;
       }
       if (!message || typeof message !== 'object') return;
+      if (socket !== this.socket) return;
+      for (const listener of this.listeners) listener(message);
       switch (message.t) {
         case 'welcome':
           welcomed = true;
@@ -130,7 +140,7 @@ export class BridgeClient {
           return;
         case 'error':
           if (!welcomed) this.detail.value = message.message;
-          else console.warn(`[den-kit] bridge: ${message.message}`);
+          else if (!message.ref) console.warn('[den-kit] Bridge request failed.');
           return;
       }
     };
@@ -204,7 +214,7 @@ export class BridgeClient {
     this.scheduleRetry(this.detail.value, 0);
   }
 
-  private post(message: ClientMessage): boolean {
+  post(message: ClientMessage): boolean {
     const s = this.socket;
     if (!s || s.readyState !== OPEN || this.state.value !== 'online') return false;
     try {

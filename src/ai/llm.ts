@@ -84,9 +84,7 @@ export type LlmTransport = Pick<
   | 'conversation'
   | 'onLlm'
   | 'telemetry'
-  | 'status'
-  | 'ready'
-  | 'online'
+  | 'state'
   | 'wording'
 >;
 
@@ -313,11 +311,14 @@ export class LlmController {
   }
 
   get ready() {
-    return this.bridge.ready;
+    return this.runtime?.state === 'ok';
+  }
+  private get runtime() {
+    const state = this.bridge.state.value;
+    return state.connection === 'online' ? state.runtime : null;
   }
   get off() {
-    const c = this.bridge.status.value ?? undefined;
-    return !this.bridge.online || !c || c.state === 'off';
+    return !this.runtime || this.runtime.state === 'setup';
   }
   get running() {
     return this.turn !== null;
@@ -325,10 +326,7 @@ export class LlmController {
 
   /** Why the LLM cannot take a request right now. */
   reason(): string {
-    return this.bridge.wording.unavailable(
-      this.bridge.online,
-      this.bridge.status.value ?? undefined,
-    );
+    return this.bridge.wording.unavailable(this.bridge.state.value);
   }
 
   /** Send a request with its attachments. Always returns its history line. */
@@ -392,7 +390,7 @@ export class LlmController {
     turn.stopping = true;
     turn.stopNote = note;
     this.update(turn, { activity: 'stopping…' });
-    if (!this.bridge.online || !this.bridge.llmStop(turn.id)) {
+    if (this.bridge.state.value.connection !== 'online' || !this.bridge.llmStop(turn.id)) {
       this.finish(turn, { kind: 'done', status: 'interrupted', ms: 0 });
       return true;
     }
@@ -474,13 +472,17 @@ export class LlmController {
     const context = fitNotes(this.context(line, !!thread, turn.work));
     if (context.cut) this.step(turn, turn.lead, CUT_STEP);
     this.lastStarted.set(turn.work, Date.now());
+    const ctx = {
+      subAgents: this.runtime?.state === 'ok' ? this.runtime.capabilities.subAgents : 0,
+      workspace: !!this.session.pod?.available,
+    };
     const sent = this.bridge.llmStart(
       turn.id,
       line.text,
       // Instructions are sent every time: a new conversation starts with them.
-      developerInstructions(this.blocks()),
+      developerInstructions(this.blocks(), ctx),
       thread ?? undefined,
-      { context: context.text, images: imagesOf(line.sketch?.parts) },
+      { context: context.text, images: imagesOf(line.sketch?.parts), workspace: ctx.workspace },
     );
     if (!sent)
       this.finish(turn, {
@@ -654,7 +656,7 @@ export class LlmController {
     const sub = agent !== turn.lead && agent.id !== 'request';
     return {
       catalog: this.session.catalog,
-      images: !!this.bridge.status.value?.images,
+      images: this.runtime?.state === 'ok' && this.runtime.capabilities.images,
       read: () => this.session.doc.value,
       myParts: () => this.session.myParts.value,
       land: (intents, label, seen, reread) => this.land(turn, agent, intents, label, seen, reread),
@@ -952,7 +954,7 @@ export class LlmController {
       if (this.turn) this.step(this.turn, this.turn.lead, `you added: “${line.text.slice(0, 60)}”`);
     } else if (event.kind === 'done') {
       // The bridge refused it: it would be refused as a request of its own too.
-      if (event.error?.code === 'refused') {
+      if (event.status === 'failed' && event.error.code === 'refused') {
         this.steering.delete(line.id);
         // Its sketch did not reach the AI: the marks are new marks again, not the request's.
         const turn = this.turn;
@@ -962,7 +964,9 @@ export class LlmController {
           this.session.markSent(line.sketch.ids, line.id);
           this.session.releaseSent(line.id, true);
         }
-        const failure = this.bridge.wording.failure(event.error);
+        const failure = this.bridge.wording.failure(
+          event.status === 'failed' ? event.error : undefined,
+        );
         this.requests.upsert({
           ...line,
           status: 'failed',
@@ -1141,7 +1145,13 @@ export class LlmController {
         return;
       case 'done':
         if (lead) this.finish(turn, event);
-        else this.agentEnded(turn, agent, event.status, event.error?.message);
+        else
+          this.agentEnded(
+            turn,
+            agent,
+            event.status,
+            event.status === 'failed' ? event.error.message : undefined,
+          );
         return;
     }
   }
@@ -1183,11 +1193,13 @@ export class LlmController {
         status: 'stopped',
         ms,
         label: landed ? label : undefined,
-        message: turn.stopNote ?? this.bridge.wording.stopped(done.error),
+        message: turn.stopNote ?? this.bridge.wording.stopped(),
         note: kept ? keptNote(this.session.keys) : landed ? undefined : 'Nothing was changed.',
       });
     else {
-      const failure = this.bridge.wording.failure(done.error);
+      const failure = this.bridge.wording.failure(
+        done.status === 'failed' ? done.error : undefined,
+      );
       this.close(turn, {
         status: 'failed',
         ms,

@@ -6,6 +6,7 @@
 // starts the editor.
 import type { Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
 import { startEditor } from '../../src/editor/start.ts';
+import { editorAI } from './ai.ts';
 import { BridgeClient } from './bridge-client.ts';
 import { desktopStorage } from './storage.ts';
 import { desktopSandbox } from './sandbox.ts';
@@ -70,13 +71,17 @@ const bridge = new BridgeClient({ token: shell.runtime.token });
 bridge.start();
 const host: Host = {
   storage: desktopStorage(shell),
-  ai: null,
+  ai: editorAI(
+    bridge,
+    windowCapture(rect => shell.capturePage(rect)),
+    true,
+    false,
+  ),
   telemetry: record => bridge.telemetry(record),
   account: null,
   workspace,
   sandbox: desktopSandbox(shell),
   fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },
-  screenCapture: windowCapture(rect => shell.capturePage(rect)),
   audio: null,
   consent: null,
   lifecycle,

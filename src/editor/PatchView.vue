@@ -797,8 +797,8 @@ defineExpose({ openPalette, fit });
           :line-width="1"
         />
       </VueFlow>
-      <InkLayer view="patch" :viewport="flow.viewport.value" />
-      <InkToolbar v-if="inking" view="patch" />
+      <InkLayer v-if="session.requests" view="patch" :viewport="flow.viewport.value" />
+      <InkToolbar v-if="session.requests && inking" view="patch" />
       <Palette
         v-if="palette"
         :at="{ x: palette.x, y: palette.y }"

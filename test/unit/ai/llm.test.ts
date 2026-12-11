@@ -3,18 +3,16 @@
 // own, steer/stop, edits that do not compile,
 // lost requests, and short prompts using the same LLM path.
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
-import { shallowRef } from 'vue';
 import { AiRequests, type Outcome } from '../../../src/ai/requests.ts';
 import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
 import {
   MAX_LLM_TEXT,
-  type AIStatus,
   type AIWording,
   type LlmEvent,
   type LlmInbound,
   type ToolOutput,
 } from '../../../src/host/ai.ts';
-import { testWording } from '../../helpers/fake-llm-transport.ts';
+import { FakeConnection, testWording } from '../../helpers/fake-llm-transport.ts';
 import type { WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { clone, randomId } from '../../../src/work/schema.ts';
@@ -23,14 +21,8 @@ import { catalog } from '../../../src/sound/blocks/index.ts';
 import type { KitSession } from '../../../src/editor/session.ts';
 import { testSession } from '../../helpers/test-session.ts';
 
-class FakeTransport {
-  online = true;
+class FakeTransport extends FakeConnection {
   wording: AIWording = testWording;
-  readonly status = shallowRef<AIStatus>({
-    state: 'ok',
-    images: false,
-    model: 'test-model',
-  });
   sent: Array<Record<string, unknown>> = [];
   results: Array<{ id: string; callId: string; output: ToolOutput }> = [];
   telemetryRecords: Array<Record<string, unknown>> = [];
@@ -92,7 +84,12 @@ class FakeTransport {
     status: 'completed' | 'interrupted' | 'failed' = 'completed',
     error?: { message: string; fix?: string; code?: string },
   ) {
-    this.event(id, { kind: 'done', status, ...(error ? { error } : {}), ms: 10 });
+    this.event(
+      id,
+      status === 'failed'
+        ? { kind: 'done', status, error: error ?? { message: 'Request failed' }, ms: 10 }
+        : { kind: 'done', status, ms: 10 },
+    );
   }
   /** Send a tool call and wait for its result. */
   async call(id: string, callId: string, tool: string, args: unknown): Promise<ToolOutput> {

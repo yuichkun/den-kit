@@ -1,0 +1,343 @@
+// Host-owned route selection. The public methods return only labels, settings and status.
+import type {
+  AIAccess,
+  AIModel,
+  AISettings,
+  AISettingsInfo,
+  AIWay,
+  RuntimeStatus,
+} from '../../src/host/ai.ts';
+import type { AgentRuntime, SteerRequest, TurnRequest, TurnSink } from '../runtime.ts';
+import type { ConversationEngine } from './engine.ts';
+import { offeredModels, type Connection, type Route } from './providers.ts';
+
+export type Engine = Pick<
+  ConversationEngine,
+  'start' | 'result' | 'steer' | 'stop' | 'conversation' | 'forget' | 'close'
+>;
+export interface SavedWay {
+  catalog: Connection['catalog'];
+  settings: AISettings;
+  sealed?: string;
+}
+export interface RouteState {
+  using: Route | null;
+  enabled: Partial<Record<Route, SavedWay>>;
+}
+export interface HostSetup {
+  initial: RouteState;
+  engine: () => Engine;
+  enable: (route: Route, signal: AbortSignal) => Promise<Omit<SavedWay, 'settings'> | null>;
+  secret: (route: Route, way: SavedWay) => Promise<string | undefined>;
+  save: (state: RouteState) => void;
+  usage: () => Promise<void>;
+  remove?: (route: Route, way: SavedWay) => Promise<void>;
+}
+const labels: Record<Route, Omit<AIWay, 'state'>> = {
+  plan: {
+    id: 'plan',
+    kind: 'sign-in',
+    name: 'ChatGPT plan',
+    enableLabel: 'Continue with ChatGPT',
+    note: 'Requests and shared work are sent to OpenAI and use your ChatGPT plan allowance.',
+    usage: true,
+  },
+  openai: {
+    id: 'openai',
+    kind: 'key',
+    name: 'OpenAI API key',
+    note: 'Requests use your API account. Enter the key in the separate app window.',
+    usage: false,
+  },
+  anthropic: {
+    id: 'anthropic',
+    kind: 'key',
+    name: 'Anthropic API key',
+    note: 'Requests use your API account. Enter the key in the separate app window.',
+    usage: false,
+  },
+  ollama: {
+    id: 'ollama',
+    kind: 'local',
+    name: 'Ollama',
+    note: 'Run a tool-capable model on this computer.',
+    usage: false,
+  },
+};
+function route(id: string): Route {
+  if (!Object.hasOwn(labels, id)) throw Error('Unknown connection.');
+  return id as Route;
+}
+export const emptyRoutes = (): RouteState => ({ using: null, enabled: {} });
+function modelList(id: Route, way: SavedWay): AIModel[] {
+  return offeredModels({ route: id, catalog: way.catalog });
+}
+function valid(settings: AISettings, models: AIModel[]) {
+  const model = models.find(m => m.id === settings.model);
+  return (
+    !!model &&
+    (!settings.effort || model.efforts.includes(settings.effort)) &&
+    (!settings.speed || model.speeds.some(s => s.id === settings.speed))
+  );
+}
+
+export class RuntimeHost implements AgentRuntime {
+  private saved: RouteState;
+  private readonly setup: HostSetup;
+  private engine: Engine | null = null;
+  private failure = '';
+  private changing = false;
+  private closed = false;
+  private readonly active = new Map<string, TurnSink>();
+  private readonly pending = new Map<Route, AbortController>();
+  private readonly errors = new Map<Route, string>();
+  private readonly listeners = new Set<(state: RuntimeStatus) => void>();
+  constructor(setup: HostSetup) {
+    this.setup = setup;
+    this.saved = setup.initial;
+  }
+  private get worker() {
+    return (this.engine ??= this.setup.engine());
+  }
+  get status(): RuntimeStatus {
+    if (this.failure)
+      return { state: 'error', detail: this.failure, fix: 'Restart AI in Settings.' };
+    const id = this.saved.using;
+    const way = id && this.saved.enabled[id];
+    const model = way && way.catalog.find(m => m.id === way.settings.model);
+    if (!model) return { state: 'setup', fix: 'Choose a connection in Settings.' };
+    return {
+      state: 'ok',
+      model: model.name,
+      capabilities: { images: model.images, subAgents: 0, webSearch: false, conversations: 'kept' },
+      plan: id === 'plan' ? { name: 'ChatGPT plan', rateLimit: null } : null,
+    };
+  }
+  private update() {
+    for (const cb of this.listeners) cb(this.status);
+  }
+  onStatus(cb: (state: RuntimeStatus) => void) {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  }
+  private commit(next: RouteState) {
+    this.setup.save(next);
+    this.saved = next;
+    this.update();
+  }
+  private idle() {
+    if (this.active.size || this.changing || this.closed)
+      throw Error('Wait for the current request.');
+  }
+  ways() {
+    return {
+      ways: Object.entries(labels).map(([key, label]): AIWay => {
+        const id = route(key);
+        const error = this.errors.get(id);
+        const state: AIWay['state'] = this.pending.has(id)
+          ? { is: 'turning-on', step: 'waiting' }
+          : error
+            ? { is: 'error', message: error }
+            : { is: this.saved.enabled[id] ? 'on' : 'off' };
+        return { ...label, state };
+      }),
+      using: this.saved.using,
+    };
+  }
+  private info(): AISettingsInfo | null {
+    const id = this.saved.using,
+      way = id && this.saved.enabled[id];
+    return id && way
+      ? {
+          settings: way.settings,
+          models: modelList(id, way),
+          aiBusy: this.active.size > 0,
+          runtime: this.status,
+        }
+      : null;
+  }
+  readonly settings = {
+    info: async () => this.info(),
+    save: async (settings: AISettings) => {
+      this.idle();
+      const id = this.saved.using,
+        way = id && this.saved.enabled[id];
+      if (!id || !way || !valid(settings, modelList(id, way)))
+        throw Error('Choose an offered model setting.');
+      this.commit({
+        ...this.saved,
+        enabled: { ...this.saved.enabled, [id]: { ...way, settings } },
+      });
+      return this.info()!;
+    },
+  };
+  readonly access: AIAccess = {
+    info: async () => ({ ...this.ways(), aiBusy: this.active.size > 0 || this.changing }),
+    turnOn: async key => {
+      this.idle();
+      const id = route(key);
+      if (this.pending.has(id) || this.saved.enabled[id]) return;
+      const control = new AbortController();
+      this.pending.set(id, control);
+      this.errors.delete(id);
+      void this.setup
+        .enable(id, control.signal)
+        .then(row => {
+          if (!row || control.signal.aborted || this.closed) return;
+          const first = row.catalog[0];
+          if (!first) throw Error('No tool-capable models available.');
+          this.commit({
+            using: this.saved.using ?? id,
+            enabled: {
+              ...this.saved.enabled,
+              [id]: { ...row, settings: { model: first.id, effort: '', speed: '' } },
+            },
+          });
+        })
+        .catch(() => {
+          if (!control.signal.aborted)
+            this.errors.set(
+              id,
+              id === 'plan'
+                ? 'Sign-in is unavailable.'
+                : 'Could not connect. Check the connection and try again.',
+            );
+        })
+        .finally(() => {
+          this.pending.delete(id);
+          this.update();
+        });
+    },
+    cancel: async key => {
+      this.pending.get(route(key))?.abort();
+    },
+    use: key => this.use(key),
+    remove: key => this.remove(key),
+    reconnect: () => this.restart(),
+    openUsage: async key => {
+      if (route(key) !== 'plan' || !this.saved.enabled.plan) throw Error('Usage is unavailable.');
+      await this.setup.usage();
+    },
+  };
+  async use(key: string) {
+    this.idle();
+    const id = route(key);
+    if (!this.saved.enabled[id]) throw Error('Enable the connection first.');
+    this.commit({ ...this.saved, using: id });
+  }
+  async remove(key: string) {
+    this.idle();
+    const id = route(key);
+    const way = this.saved.enabled[id];
+    if (!way) return;
+    this.changing = true;
+    try {
+      await this.setup.remove?.(id, way);
+      const enabled = { ...this.saved.enabled };
+      delete enabled[id];
+      const using =
+        this.saved.using === id ? ((Object.keys(enabled)[0] as Route) ?? null) : this.saved.using;
+      this.commit({ enabled, using });
+      this.errors.delete(id);
+    } finally {
+      this.changing = false;
+    }
+  }
+
+  startTurn(request: TurnRequest, sink: TurnSink) {
+    const id = this.saved.using,
+      way = id && this.saved.enabled[id];
+    if (!id || !way || this.closed || this.changing || this.failure)
+      throw Error('Choose a connection first.');
+    this.active.set(request.id, sink);
+    const outcome: TurnSink = {
+      call: sink.call,
+      event: (event, agent) => {
+        if (!this.active.has(request.id)) return;
+        if (event.kind === 'done' && !agent) {
+          this.active.delete(request.id);
+          this.update();
+        }
+        sink.event(event, agent);
+      },
+    };
+    void this.setup
+      .secret(id, way)
+      .then(credential => {
+        if (this.active.has(request.id))
+          this.worker.start(
+            request,
+            { route: id, catalog: way.catalog, credential },
+            way.settings,
+            outcome,
+          );
+      })
+      .catch(() =>
+        outcome.event({
+          kind: 'done',
+          status: 'failed',
+          ms: 0,
+          error: { message: 'Could not open this connection.' },
+        }),
+      );
+  }
+  steer(request: SteerRequest, sink: TurnSink) {
+    void this.worker
+      .steer(request, sink)
+      .catch(() =>
+        sink.event({
+          kind: 'done',
+          status: 'failed',
+          ms: 0,
+          error: { message: 'The request has ended.', code: 'refused' },
+        }),
+      );
+  }
+  stopTurn(id: string) {
+    const sink = this.active.get(id);
+    if (!sink) return;
+    this.active.delete(id);
+    void this.engine?.stop(id).catch(() => {});
+    sink.event({ kind: 'done', status: 'interrupted', ms: 0 });
+  }
+  toolResult(...args: Parameters<Engine['result']>) {
+    this.engine?.result(...args);
+  }
+  conversation(id: string) {
+    return this.worker.conversation(id);
+  }
+  forget(id: string) {
+    return this.worker.forget(id);
+  }
+  crashed() {
+    this.engine = null;
+    this.failure = 'The AI process stopped.';
+    for (const [id, sink] of this.active) {
+      this.active.delete(id);
+      sink.event({ kind: 'done', status: 'failed', ms: 0, error: { message: this.failure } });
+    }
+    this.update();
+  }
+  async restart() {
+    this.idle();
+    this.changing = true;
+    try {
+      await this.engine?.close();
+      this.engine = null;
+      this.failure = '';
+      void this.worker;
+      this.update();
+    } finally {
+      this.changing = false;
+    }
+  }
+  async stop() {
+    this.closed = true;
+    for (const p of this.pending.values()) p.abort();
+    for (const id of this.active.keys()) this.stopTurn(id);
+    await this.engine?.close();
+    this.engine = null;
+  }
+}

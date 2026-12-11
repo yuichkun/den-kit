@@ -4,6 +4,7 @@ import audio from 'virtual:kit-host-audio';
 import podConfig from 'virtual:kit-pod';
 import type { Host, PodFactory } from '../src/host/index.ts';
 import { startEditor } from '../src/editor/start.ts';
+import { editorAI } from '../desktop/page/ai.ts';
 import { BridgeClient, fetchBridgeToken } from '../desktop/page/bridge-client.ts';
 import { browserStorage } from '../desktop/page/storage.ts';
 import { tabCapture } from './tab-capture.ts';
@@ -49,13 +50,18 @@ bridge.start();
 const host: Host = {
   telemetry: record => bridge.telemetry(record),
   storage: browserStorage(),
-  ai: null,
+  ai: bridgeConfig.bridge
+    ? editorAI(bridge, tabCapture(), false, true)
+    : {
+        kind: 'none',
+        message: 'Use the den-kit app to make music with AI.',
+        link: { label: 'Get the app', url: 'https://github.com/yuichkun/den-kit/releases/latest' },
+      },
   account: null,
   workspace,
   // Code parts load from each work's own origin on the bridge (none without a bridge).
   sandbox: bridgeToken ? devSandbox(bridgeToken, bridgeConfig.port) : null,
   fetch: null,
-  screenCapture: tabCapture(),
   audio,
   consent: null,
   lifecycle: null,

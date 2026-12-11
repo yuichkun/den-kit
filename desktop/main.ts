@@ -19,6 +19,7 @@ import {
 import { autoUpdater } from 'electron-updater';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { desktopAI } from './ai.ts';
 import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo } from './page/api.ts';
 import type { PageRect } from '../src/host/index.ts';
@@ -199,7 +200,10 @@ async function start() {
       window?.webContents.send('den-kit:sandbox-refused', { work, ...report }),
   });
   const renderer = rendererServer(join(root, 'renderer'));
+  const runtime = desktopAI(root, data, () => window);
   bridge = await createBridge({
+    runtime,
+    access: runtime.access,
     port: APP_PORT,
     origins: [APP_ORIGIN],
     // Serve the production renderer, not Vite, and each open work's sandbox origin. The loopback bridge is local to this machine.

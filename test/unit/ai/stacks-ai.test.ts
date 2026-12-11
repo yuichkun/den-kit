@@ -16,7 +16,7 @@ describe('the LLM and copies', () => {
       expect(JSON.stringify(apply.inputSchema)).toContain(op);
     }
     expect(JSON.stringify(apply.inputSchema)).toContain('"count"');
-    const rules = developerInstructions('');
+    const rules = developerInstructions('', { workspace: true, subAgents: 4 });
     expect(rules).toMatch(/Copies \(×N: many of the same\)/);
     expect(rules).toMatch(/under about 60% of one core/);
     const ws = new LlmWorkspace(deps().deps);

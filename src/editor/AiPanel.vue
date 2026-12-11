@@ -158,7 +158,13 @@ async function sketchNow() {
   session.inking.value = null;
   preparing.value = true;
   try {
-    return await takeSketch(session, { pictures: !!session.bridge?.status.value?.images });
+    const state = session.bridge?.state.value;
+    return await takeSketch(session, {
+      pictures:
+        state?.connection === 'online' &&
+        state.runtime.state === 'ok' &&
+        state.runtime.capabilities.images,
+    });
   } finally {
     preparing.value = false;
   }
