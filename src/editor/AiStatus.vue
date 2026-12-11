@@ -1,6 +1,5 @@
 <script setup lang="ts">
-// The AI's status in the AI panel's header: signed in, starting, needing sign-in or
-// broken, as the host words it, and usage when it runs high.
+// The optional AI host can retry a disconnected session from the panel.
 import { computed } from 'vue';
 import type { AI } from '../host/ai.ts';
 
@@ -43,19 +42,8 @@ const bridgeTitle = computed(() =>
   cursor: default;
   font-variant-numeric: tabular-nums;
 }
-.chip.clickable {
-  cursor: pointer;
-}
-.chip.ok {
-  color: var(--state-ok);
-}
-.chip.error {
-  color: var(--state-danger);
-}
-.chip.wait {
-  color: var(--state-warn);
-}
 .chip.off {
+  cursor: pointer;
   color: var(--text-muted);
 }
 </style>

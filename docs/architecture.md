@@ -63,8 +63,8 @@ them outside den-kit. No module refers to the desktop app or any other host: the
 work imports none of these modules: a code part imports the kit, which includes `behaviors`,
 and any npm package; a codebox uses the unworklet core API and the asset API; a canvas's
 drawing code gets only the frame its worker passes in (`src/screen/canvas.worker.ts`). The desktop app (`desktop/`) and the development
-host that `vp run dev` serves (`dev/`) implement `host`; both run the local bridge in
-`bridge/`, which connects den-kit's tools to the agent runtime.
+host that `vp run dev` serves (`dev/`) implement `host`; both start without an AI. Their local bridge
+(`bridge/`) handles connections, telemetry and sandbox resources.
 
 ## How a change moves
 

@@ -245,7 +245,21 @@ export default defineConfig({
     host: '127.0.0.1',
     // Cross-origin isolation: the pod (BrowserPod) needs SharedArrayBuffer.
     headers: ISOLATION,
-    fs: { allow: [kit] },
+    fs: {
+      allow: [kit],
+      // Setting deny replaces Vite's defaults. Keep those protections and exclude
+      // local logs and runtime homes left in checkouts from earlier versions.
+      deny: [
+        '.env',
+        '.env.*',
+        '*.{crt,pem,key,p12,pfx,cer,der}',
+        '.npmrc',
+        '.yarnrc.yml',
+        '**/.git/**',
+        '**/.logs/**',
+        '**/.*-home/**',
+      ],
+    },
     // Local tool data can contain project configs that would trigger an editor reload.
     watch: { ignored: ['**/.*-home/**'] },
     proxy: {

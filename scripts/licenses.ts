@@ -129,19 +129,12 @@ export function homepageOf(pkg: Pick<PackageJson, 'homepage' | 'repository'>): s
   return https.startsWith('https://') ? https : undefined;
 }
 
-/** The license and notice files in a folder, read; with `deep`, in its subfolders too. */
-function licenseTexts(folder: string, deep = false, under = ''): Notice['texts'] {
-  return readdirSync(join(folder, under))
+/** License and notice files shipped at the root of a package. */
+function licenseTexts(folder: string): Notice['texts'] {
+  return readdirSync(folder)
     .sort()
-    .flatMap(name => {
-      const path = join(under, name);
-      if (statSync(join(folder, path)).isDirectory())
-        return deep ? licenseTexts(folder, deep, path) : [];
-      const inLicenses = under.split(sep).at(-1)?.toLowerCase() === 'licenses';
-      return LICENSE_FILE.test(name) || (deep && inLicenses)
-        ? [{ title: path, text: read(join(folder, path)) }]
-        : [];
-    });
+    .filter(name => LICENSE_FILE.test(name) && statSync(join(folder, name)).isFile())
+    .map(name => ({ title: name, text: read(join(folder, name)) }));
 }
 
 /** A package's notice: its license and notice files, or the standard text of the license it names. */

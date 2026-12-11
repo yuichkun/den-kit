@@ -103,27 +103,20 @@ describe('the plugin view', () => {
     it(`returns to ${origin} after toggling full screen twice`, async () => {
       const { page } = await openKit(h);
       if (origin !== 'Patch') await page.getByTestId('view-plugin').click();
-      if (origin === 'Edit') {
-        await page.getByTestId('plugin-edit').click();
-        await page.getByTestId('ai-close').click();
-      }
+      if (origin === 'Edit') await page.getByTestId('plugin-edit').click();
       const original = page.locator(
         origin === 'Patch'
           ? '[data-testid=patch-view]'
           : `[data-testid=plugin-${origin.toLowerCase()}].active`,
       );
-      const ai = page.getByTestId('ai-dock');
       assert.ok(await original.isVisible());
-      assert.equal(await ai.isVisible(), origin !== 'Edit');
 
       await page.keyboard.press('Control+Shift+KeyF');
       await page.getByTestId('leave-focus').waitFor();
       assert.ok(await page.locator('[data-testid=plugin-view] .stage:not(.editing)').isVisible());
-      assert.ok(await ai.isHidden());
       await page.keyboard.press('Control+Shift+KeyF');
       await page.getByTestId('leave-focus').waitFor({ state: 'hidden' });
       assert.ok(await original.isVisible(), `back in ${origin}`);
-      assert.equal(await ai.isVisible(), origin !== 'Edit');
       await page.close();
     });
   }

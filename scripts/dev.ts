@@ -1,4 +1,4 @@
-// `vp run dev`: the local local bridge (127.0.0.1:5181) and the Vite dev server
+// `vp run dev`: the local bridge (127.0.0.1:5181) and the Vite dev server
 // for the editor (127.0.0.1:5180), in one process. The bridge starts first and the
 // page reads its per-launch token from the bridge (GET /__kit/token through Vite).
 import { createServer } from 'vite';
