@@ -264,18 +264,16 @@ export function boot(modules: Modules) {
     const out: Record<string, unknown> = {};
     for (const [k, s] of Object.entries(spec ?? {})) {
       const g = given[k];
-      out[k] =
-        s.type === 'number'
-          ? typeof g === 'number'
-            ? g
-            : s.default
-          : s.type === 'boolean'
-            ? typeof g === 'boolean'
-              ? g
-              : s.default
-            : typeof g === 'string'
-              ? g
-              : s.default;
+      if (s.type === 'number') {
+        const value = typeof g === 'number' && Number.isFinite(g) ? g : s.default;
+        out[k] = Math.min(s.max ?? Infinity, Math.max(s.min ?? -Infinity, value));
+      } else if (s.type === 'select') {
+        out[k] = typeof g === 'string' && s.options.includes(g) ? g : s.default;
+      } else if (s.type === 'boolean') {
+        out[k] = typeof g === 'boolean' ? g : s.default;
+      } else {
+        out[k] = typeof g === 'string' ? g : s.default;
+      }
     }
     return out;
   };
