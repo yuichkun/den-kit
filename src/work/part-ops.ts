@@ -20,7 +20,7 @@ import {
   usedParts,
   usesOf,
 } from './parts.ts';
-import { spreadable } from './stacks.ts';
+import { copiesOf, spreadable } from './stacks.ts';
 import {
   NODE_ID_PATTERN,
   PART_ID_PATTERN,
@@ -204,6 +204,18 @@ export function makePart(
     .sort(byId);
   const incoming = scoped.filter(e => !inside.has(e.from.node) && inside.has(e.to.node));
   const outgoing = scoped.filter(e => inside.has(e.from.node) && !inside.has(e.to.node));
+  for (const { from, to } of [...incoming, ...outgoing]) {
+    const target = doc().nodes[to.node]!;
+    if (
+      copiesOf(catalog, doc().nodes[from.node]) > 1 &&
+      (copiesOf(catalog, target) > 1 || (target.type === 'kit.splay' && to.port === 'in'))
+    )
+      fail(
+        'stacked',
+        `Making a part here would mix the separate copies on the cable from ${from.node} to ${to.node}.`,
+        `Select both ${from.node} and ${to.node}, then make the part.`,
+      );
+  }
   const groups = <K>(edges: PatchEdge[], key: (e: PatchEdge) => K) => {
     const m = new Map<K, PatchEdge[]>();
     for (const e of edges) (m.get(key(e)) ?? m.set(key(e), []).get(key(e))!).push(e);

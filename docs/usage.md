@@ -83,6 +83,10 @@ for `⇧`, as den-kit's screens show there.
 | `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
 | `⌘J`                              | Show or hide the AI panel.                    |
 
+When a thick cable feeds another stacked module or Splay's **In**, select both ends
+to make a part. If you select just one end, den-kit names the two modules and keeps
+the patch as it is so the copies stay separate.
+
 With the sticky note or text tool, click an unsent note or text to edit it, or drag it to move it.
 `Enter` saves the words and `Esc` cancels a correction. While sketching, `⌘Z` takes back the
 last change to the sketch, `Esc` puts the pen down, and the keys that edit the patch or the
