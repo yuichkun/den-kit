@@ -1,6 +1,6 @@
 // The AI's free environment. The (fake) model works in the pod like in any
 // web project — reads the guide, writes a code part with bash, runs TypeScript
-// and ESLint on it — and the part shows on the plugin from the pod's dev server,
+// and ESLint on it — and the part shows on the plugin from the work’s build,
 // reads and moves a knob, and undoes with the request. The pod here is the test
 // stand-in (this machine's bash, git, Node and npm behind BrowserPod's interface);
 // the code parts' frames, the page's cross-origin isolation and the message
@@ -88,7 +88,7 @@ async function partReady(page: Page, element: string, timeout: number) {
               (e: any) =>
                 `${e.who} ${e.command.slice(0, 60)} → ${e.running ? 'running' : e.exitCode} (${e.ms} ms)`,
             ),
-          // What the part's page told den-kit (its console lines included), and what the dev server printed.
+          // What the part's page told den-kit (its console lines included), and what the project tools printed.
           report: k.pod.parts.value[id] ?? null,
           dev: k.pod.log.value
             .filter((e: any) => e.command === 'npm run dev')
@@ -249,7 +249,7 @@ describe('the pod: a free environment for the AI', () => {
       );
       assert.match(gitLog, /den-kit AI: Created a meter code part and placed it on the plugin/);
 
-      // On the plugin: the part's page from the pod's dev server, drawing the knob.
+      // On the plugin: the part's page from the work’s build, drawing the knob.
       await page.click('[data-testid=ai-show-plugin]');
       await partReady(page, 'meter1', 60000);
       const frame = await partFrame(page, 'meter');

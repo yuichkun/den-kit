@@ -362,7 +362,7 @@ function load() {
   if (!f) return;
   lookRevision++;
   if (!s) {
-    // Nothing serves the part now (no workspace, or its last build is not of these files): its page goes.
+    // The host has no build for this work yet.
     if (f.getAttribute('src') && f.getAttribute('src') !== 'about:blank') {
       f.src = 'about:blank';
       hello = 0;

@@ -284,6 +284,7 @@ export class PodSession {
       return Promise.reject(new PodUnavailable(this.factory.reason ?? 'No pod.', this.factory.fix));
     if (this.switching) return this.switching;
     if (this.otherWork()) {
+      this.set('syncing', 'Switching project tools to this work…');
       this.switching = (async () => {
         for (;;) {
           try {
@@ -826,12 +827,21 @@ export class PodSession {
     return { files, assets, skipped };
   }
 
-  async readFile(path: string): Promise<string | null> {
+  /** A request started in one work may not act on the next one's disk. */
+  private async commandHost() {
+    const work = this.session.doc.value.id;
     const host = await this.ensure();
+    if (work !== this.work || work !== this.session.doc.value.id || host !== this.host)
+      throw new Error('The work changed.');
+    return host;
+  }
+
+  async readFile(path: string): Promise<string | null> {
+    const host = await this.commandHost();
     return this.enqueue(() => host.readFile(`${this.projectDir}/${path}`));
   }
   async writeFile(path: string, text: string): Promise<void> {
-    const host = await this.ensure();
+    const host = await this.commandHost();
     await this.enqueue(async () => {
       this.unread = true;
       await host.writeFile(`${this.projectDir}/${path}`, text);
@@ -844,7 +854,7 @@ export class PodSession {
     command: string,
     options: { who: PodWho; timeoutMs?: number } = { who: 'you' },
   ): Promise<PodRunResult> {
-    const host = await this.ensure();
+    const host = await this.commandHost();
     const timeoutMs = Math.min(
       MAX_COMMAND_TIMEOUT,
       Math.max(1000, options.timeoutMs ?? COMMAND_TIMEOUT),
@@ -861,7 +871,7 @@ export class PodSession {
     });
     this.end(entry, result);
     // A command may have stopped the project builder, or fixed what kept it from starting: start it again.
-    if (!this.builder?.running) {
+    if (host === this.host && !this.otherWork() && !this.builder?.running) {
       this.crashes = 0;
       await this.ensureBuilder();
     }

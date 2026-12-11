@@ -64,7 +64,6 @@ function setup(
   // A workspace that is there, with no dev server until a test starts one.
   const pod = {
     available: true,
-    portal: ref<string | null>(null),
     reloads: ref(0),
     state: ref('idle'),
     message: ref(''),
@@ -134,7 +133,7 @@ describe("the editor's code parts", () => {
   });
 
   it('do not run where the host cannot keep them apart (no sandbox), and say so', async () => {
-    const { pod, parts } = setup(hostStorage(), 'work-a', false);
+    const { parts } = setup(hostStorage(), 'work-a', false);
     await settled();
     expect(parts.source.available).toBe(false);
     expect(parts.source.baseUrl.value).toBeNull();

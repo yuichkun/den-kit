@@ -74,7 +74,18 @@ test(
         { timeout: 120_000 },
       );
       await plugin.click();
-      await label('Shade');
+      await page.waitForSelector('[data-code-state=ready]', { timeout: 45_000 });
+      await page.waitForFunction(() =>
+        Object.values(window.__kit.pod!.parts.value).some(
+          report =>
+            report.state === 'ready' &&
+            (report.props?.color as { label?: string } | undefined)?.label === 'Shade',
+        ),
+      );
+      assert.match(
+        (await page.evaluate(() => window.__kit.pod!.readFile('src/parts/wave.ts'))) ?? '',
+        /label: 'Shade'/,
+      );
       assert.equal(
         await page.evaluate(() => !!window.__kit.doc.value.files['work-note.txt']),
         false,
