@@ -37,7 +37,8 @@ export interface AIWay {
   enableLabel?: string;
   usage: boolean;
   state:
-    | { is: 'off' | 'on' }
+    | { is: 'off' }
+    | { is: 'on'; setupError?: string }
     | { is: 'turning-on'; step: 'starting' | 'waiting' | 'checking' | 'canceling' }
     | { is: 'error'; message: string };
 }

@@ -152,6 +152,74 @@ test('a stopped worker fails its request and Reconnect AI restores the next requ
     await rm(dir, { recursive: true, force: true });
   }
 });
+test('choosing an account keeps its supported preferences and a saved connection can still be used or removed after an error', async () => {
+  const studio = { id: 'studio', name: 'Studio', contextWindow: 32000, images: false };
+  const alternate = { ...studio, id: 'gpt-6.2-astra', name: 'Astra' };
+  const standard = { model: studio.id, effort: '', speed: '' };
+  const preferred = { model: alternate.id, effort: 'medium', speed: '' };
+  let result: 'both' | 'studio' | 'unavailable' = 'both';
+  const host = new RuntimeHost({
+    initial: {
+      using: 'plan',
+      enabled: {
+        plan: { catalog: [studio, alternate], settings: preferred },
+        ollama: { catalog: [studio], settings: standard },
+      },
+    },
+    enable: async () => {
+      if (result === 'unavailable') throw Error('Fixture is unavailable.');
+      return {
+        catalog: result === 'studio' ? [studio] : [studio, alternate],
+        accountLabel: result,
+      };
+    },
+    engine: () => {
+      throw Error('This fixture only manages connections.');
+    },
+    secret: async () => undefined,
+    save: () => {},
+    usage: async () => {},
+  });
+  const h = await startHarness({ runtime: host, access: host.access, localBrowser: true });
+  try {
+    const { page } = await openKit(h, {
+      path: 'desktop.html',
+      initScript: nativeAPI(h.bridge!.token, {
+        version: '0.2.1',
+        podConfigured: false,
+        update: { state: 'off' },
+      }),
+    });
+    await page.getByTestId('desktop-settings-open').click();
+    const plan = page.getByRole('region', { name: 'ChatGPT plan', exact: true });
+    const choose = plan.getByRole('button', { name: 'Choose account' });
+    await choose.click();
+    await page.getByText('Using ChatGPT plan · both', { exact: true }).waitFor();
+    assert.deepEqual((await host.settings.info())?.settings, preferred);
+    assert.equal(await page.getByTestId('desktop-model').inputValue(), alternate.id);
+    assert.equal(await page.getByTestId('desktop-effort').inputValue(), preferred.effort);
+    result = 'studio';
+    await choose.click();
+    await page.getByText('Using ChatGPT plan · studio', { exact: true }).waitFor();
+    assert.deepEqual((await host.settings.info())?.settings, standard);
+    assert.equal(await page.getByTestId('desktop-model').inputValue(), studio.id);
+    await page
+      .getByRole('region', { name: 'Ollama' })
+      .getByRole('button', { name: 'Use', exact: true })
+      .click();
+    result = 'unavailable';
+    await choose.click();
+    await plan.getByRole('alert').waitFor();
+    await plan.getByRole('button', { name: 'Use', exact: true }).click();
+    await plan.getByText('In use', { exact: false }).waitFor();
+    await plan.getByRole('button', { name: 'Remove' }).click();
+    await plan.getByRole('button', { name: 'Continue with ChatGPT' }).waitFor();
+    assert.equal((await host.access.info()).using, 'ollama');
+  } finally {
+    await h.close();
+  }
+});
+
 test('connect and select all four ways from desktop Settings and send a request on each', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'kit-desktop-ai-'));
   const names = {

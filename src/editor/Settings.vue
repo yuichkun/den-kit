@@ -82,6 +82,15 @@ async function refresh() {
   try {
     const next = await withTimeout(api.info(), 10000);
     if (disposed || id !== refreshId) return;
+    const previous = info.value?.ai?.settings;
+    const current = next.ai?.settings;
+    if (
+      previous?.model !== current?.model ||
+      previous?.effort !== current?.effort ||
+      previous?.speed !== current?.speed ||
+      (model.value && next.ai && !next.ai.models.some(item => item.id === model.value))
+    )
+      chosen = false;
     if (next.access?.using !== info.value?.access?.using) {
       chosen = false;
       saved.value = false;
@@ -254,6 +263,9 @@ onBeforeUnmount(() => {
             <span v-if="info.access.using === way.id"> · In use</span>
             <p v-if="way.note" class="help">{{ way.note }}</p>
             <p v-if="way.state.is === 'error'" role="alert">{{ way.state.message }}</p>
+            <p v-else-if="way.state.is === 'on' && way.state.setupError" role="alert">
+              {{ way.state.setupError }}
+            </p>
             <div class="actions">
               <template v-if="way.state.is === 'on'">
                 <button

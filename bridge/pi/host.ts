@@ -86,6 +86,15 @@ function resolveSettings(settings: AISettings, models: AIModel[]): AISettings | 
     return null;
   return { ...settings, model: model.id };
 }
+function settingsAfterSetup(models: AIModel[], previous?: AISettings): AISettings {
+  const model = models.find(item => item.id === previous?.model) ?? models[0];
+  if (!model) throw Error('No tool-capable models available.');
+  return {
+    model: model.id,
+    effort: previous && model.efforts.includes(previous.effort) ? previous.effort : '',
+    speed: previous && model.speeds.some(s => s.id === previous.speed) ? previous.speed : '',
+  };
+}
 
 export class RuntimeHost implements AgentRuntime {
   private saved: RouteState;
@@ -157,9 +166,11 @@ export class RuntimeHost implements AgentRuntime {
         const error = this.errors.get(id);
         const state: AIWay['state'] = this.pending.has(id)
           ? { is: 'turning-on', step: 'waiting' }
-          : error
-            ? { is: 'error', message: error }
-            : { is: this.saved.enabled[id] ? 'on' : 'off' };
+          : this.saved.enabled[id]
+            ? { is: 'on', setupError: error }
+            : error
+              ? { is: 'error', message: error }
+              : { is: 'off' };
         return { ...label, state };
       }),
       using: this.saved.using,
@@ -205,13 +216,13 @@ export class RuntimeHost implements AgentRuntime {
         .enable(id, control.signal)
         .then(row => {
           if (!row || control.signal.aborted || this.closed) return;
-          const first = row.catalog[0];
-          if (!first) throw Error('No tool-capable models available.');
+          const models = offeredModels({ route: id, catalog: row.catalog });
+          const settings = settingsAfterSetup(models, this.saved.enabled[id]?.settings);
           this.commit({
             using: this.saved.using ?? id,
             enabled: {
               ...this.saved.enabled,
-              [id]: { ...row, settings: { model: first.id, effort: '', speed: '' } },
+              [id]: { ...row, settings },
             },
           });
         })
