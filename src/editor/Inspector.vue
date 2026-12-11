@@ -128,7 +128,7 @@ const incoming = (port: string) =>
 
 function commit(...args: Parameters<typeof session.commit>) {
   const r = session.commit(...args);
-  if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+  if (!r.ok) session.toast('warn', r.error.message);
   return r;
 }
 function setConfig(c: ConfigDef, value: ConfigValue, id = node.value!.id) {

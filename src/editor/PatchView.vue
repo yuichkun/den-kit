@@ -171,7 +171,7 @@ const edges = computed(() => {
 
 function commit(intents: Intent[], label?: string) {
   const r = session.commit(intents, { label });
-  if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+  if (!r.ok) session.toast('warn', r.error.message);
   return r;
 }
 

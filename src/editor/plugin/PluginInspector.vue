@@ -130,7 +130,7 @@ function commit(intents: Intent[], label: string, key?: string) {
     g = gesture.id;
   }
   const r = session.commit(intents, { label, gesture: g });
-  if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+  if (!r.ok) session.toast('warn', r.error.message);
   return r;
 }
 const setRect = (patch: Partial<PanelRect>) => {

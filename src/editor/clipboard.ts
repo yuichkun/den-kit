@@ -243,7 +243,7 @@ export async function paste(session: KitSession): Promise<boolean> {
   }
   const r = session.commit(intents, { label: 'Paste' });
   if (!r.ok) {
-    session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+    session.toast('warn', r.error.message);
     return false;
   }
   session.select([...rename.values()]);

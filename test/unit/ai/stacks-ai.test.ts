@@ -27,6 +27,19 @@ describe('the LLM and copies', () => {
     for (const hidden of ['kit.stackSum', 'kit.stackGate', 'kit.splayN', 'kit.copyConst'])
       expect(list.text).not.toContain(hidden);
   });
+  it('kit_apply_ops tells the AI how to unpack a stacked part', async () => {
+    const ws = new LlmWorkspace(deps().deps);
+    const made = await ws.call('kit_apply_ops', {
+      ops: [
+        { op: 'makePart', ids: ['osc1', 'filter1'], name: 'Tone' },
+        { op: 'setCount', node: 'tone1', count: 2 },
+      ],
+    });
+    expect(made.success).toBe(true);
+    const refused = await ws.call('kit_apply_ops', { ops: [{ op: 'unpackPart', node: 'tone1' }] });
+    expect(refused.success).toBe(false);
+    expect(refused.text).toContain('setCount {node: "tone1", count: 1}, then unpackPart.');
+  });
   it('kit_apply_ops stacks and spreads; kit_get_patch shows ×N, the spread and the load; a broken spread is refused with the reason', async () => {
     const { deps: d, state } = deps();
     const ws = new LlmWorkspace(d);

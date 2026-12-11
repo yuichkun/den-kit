@@ -124,7 +124,7 @@ function designPoint(clientX: number, clientY: number) {
 function commit(intents: Intent[], label: string, gesture?: string) {
   if (!intents.length) return null;
   const r = session.commit(intents, { label, gesture });
-  if (!r.ok) session.toast('warn', `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''}`);
+  if (!r.ok) session.toast('warn', r.error.message);
   return r.ok ? r : null;
 }
 
