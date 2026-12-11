@@ -5,12 +5,14 @@
 // request's step that changed none of what the drag changes landed in between
 // (the drag's step then moves to the top). An AI request is one step, its sub-agents included: its transactions share a group
 // and merge into one entry, which moves to the top as the request goes on, so an
-// edit the person makes meanwhile stays a step of its own below it. Undo
+// edit the person makes meanwhile stays a step of its own below it. Steps stay in
+// order when moving a group could use a module slot twice during undo. Undo
 // restores exactly the state each operation replaced, except where someone
 // else changed the same thing later: that later change is kept and reported,
 // and the operation it kept joins the later step, so undoing every step always
 // gives back the work as it was before them.
 import type { Catalog } from './catalog.ts';
+import { WORK_LIMITS } from './files.ts';
 import {
   ChangeLog,
   describeKey,
@@ -113,7 +115,7 @@ export class History {
   }
 
   /** Record an applied transaction; `revision` is the work's revision after it. Empty transactions are ignored. */
-  record(tx: Transaction, revision = tx.baseRevision + 1) {
+  record(tx: Transaction, revision = tx.baseRevision + 1, nodesBefore?: PatchDocument['nodes']) {
     if (!tx.ops.length) return;
     this.redoStack = [];
     this.changes.record(tx.ops, {
@@ -127,7 +129,7 @@ export class History {
       const at = this.undoStack.findLastIndex(
         t => t.group === tx.group && sameAuthor(t.author, tx.author),
       );
-      if (at >= 0) {
+      if (at >= 0 && this.canMoveGroup(at, nodesBefore)) {
         const entry = this.undoStack[at]!;
         entry.stamps = [...stampsOf(entry), ...stamps];
         entry.ops = [...entry.ops, ...tx.ops];
@@ -178,6 +180,22 @@ export class History {
     this.undoStack.push({ ...tx, ops: [...tx.ops], stamps });
     if (this.undoStack.length > this.limit)
       this.undoStack.splice(0, this.undoStack.length - this.limit);
+  }
+
+  /** A reordered undo may restore a removed module while a later addition still occupies its slot. */
+  private canMoveGroup(at: number, nodesBefore?: PatchDocument['nodes']): boolean {
+    if (
+      at === this.undoStack.length - 1 ||
+      !this.undoStack[at]!.ops.some(op => op.op === 'removeNode')
+    )
+      return true;
+    const absent = new Set<string>();
+    const present = nodesBefore ?? {};
+    for (const step of this.undoStack.slice(at))
+      for (const op of step.ops)
+        if (op.op === 'removeNode' && !Object.hasOwn(present, op.node.id)) absent.add(op.node.id);
+    if (!absent.size) return true;
+    return !!nodesBefore && Object.keys(nodesBefore).length + absent.size <= WORK_LIMITS.modules;
   }
 
   /**
@@ -416,7 +434,7 @@ export function commit(
     group: options.group,
     baseRevision: doc.revision,
   };
-  history.record(tx, result.doc.revision);
+  history.record(tx, result.doc.revision, doc.nodes);
   return { ok: true, doc: result.doc, ops: result.ops, created: result.created, tx };
 }
 

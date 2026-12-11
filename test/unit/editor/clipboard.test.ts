@@ -8,6 +8,7 @@ import { catalog } from '../../../src/sound/blocks/index.ts';
 import { bundleHash, extractBundle } from '../../../src/work/library.ts';
 import { assetsOf } from '../../../src/work/ui.ts';
 import { starter } from '../../../src/work/starters.ts';
+import { useModuleLimit } from '../../helpers/module-limit.ts';
 
 function makeSession() {
   const session = new KitSession({
@@ -40,6 +41,21 @@ const inside = (session: KitSession, part: string | undefined) =>
 const toasts = (session: KitSession) => session.toasts.value.map(t => t.text);
 
 describe('paste', () => {
+  it('refuses the whole paste when a copied part does not fit the module limit', async () => {
+    const session = withPart();
+    session.select(['tone1', 'vca1']);
+    expect(copySelection(session)).toBe(true);
+    session.loadStarter('pad');
+    const before = session.doc.value;
+    const steps = session.history.size;
+    const limit = Object.keys(before.nodes).length + 1;
+    useModuleLimit(limit);
+    expect(await paste(session)).toBe(false);
+    expect(toasts(session)).toContain(`A work holds at most ${limit} modules.`);
+    expect(session.doc.value).toBe(before);
+    expect(session.history.size).toBe(steps);
+  });
+
   it('pastes what was copied inside a part into the main patch, without the part’s inputs and outputs', async () => {
     const session = withPart();
     expect(session.enterPart('tone1')).toBe(true);

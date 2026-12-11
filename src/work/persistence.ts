@@ -28,7 +28,7 @@ import { CONTROL_OF } from './skins.ts';
 import { checkSpread, spreadable, stackable } from './stacks.ts';
 import { checkFace } from './face.ts';
 import { partInterface, readParamRange } from './parts.ts';
-import { readFiles } from './files.ts';
+import { readFiles, WORK_LIMITS } from './files.ts';
 import {
   LIMITS,
   networkOrigin,
@@ -135,18 +135,20 @@ export function parseDocument(
   const rename = new Map<string, string>();
   // Spreads are checked once every node's inputs are known (a part's come from its definition).
   const spreads = new Map<string, Record<string, unknown>>();
-  const rawNodes = isObject(data.nodes)
-    ? Object.entries(data.nodes)
-    : Array.isArray(data.nodes)
-      ? (data.nodes as unknown[]).map((n, i) => [String(i), n] as const)
-      : [];
-  if (data.nodes !== undefined && !rawNodes.length && !isObject(data.nodes))
+  const nodeMap = isObject(data.nodes) ? data.nodes : {};
+  const keys = Object.keys(nodeMap);
+  const nodeList: unknown[] | undefined = Array.isArray(data.nodes) ? data.nodes : undefined;
+  const total = nodeList?.length ?? keys.length;
+  if (data.nodes !== undefined && !total && !isObject(data.nodes))
     report.push({
       severity: 'warning',
       code: 'bad-nodes',
       message: 'nodes was not an object; no nodes loaded.',
     });
-  for (const [key, raw] of rawNodes) {
+  const kept = Math.min(total, WORK_LIMITS.modules);
+  for (let i = 0; i < kept; i++) {
+    const key = nodeList ? String(i) : keys[i]!;
+    const raw = nodeList ? nodeList[i] : nodeMap[key];
     if (!isObject(raw) || typeof raw.type !== 'string') {
       report.push({
         severity: 'warning',
@@ -318,6 +320,13 @@ export function parseDocument(
     }
     doc.nodes[id] = node;
   }
+  const omitted = total - kept;
+  if (omitted > 0)
+    report.push({
+      severity: 'warning',
+      code: 'dropped-node',
+      message: `${omitted} ${omitted === 1 ? 'module was' : 'modules were'} left out: a work holds at most ${WORK_LIMITS.modules} modules.`,
+    });
   const faces = readParts(data.parts, doc, report, rename);
   const orphans = Object.values(doc.nodes).filter(
     n => n.inside !== undefined && !doc.parts[n.inside],

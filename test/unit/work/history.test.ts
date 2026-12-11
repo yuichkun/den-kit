@@ -9,6 +9,7 @@ import { History, commit, type Author } from '../../../src/work/history.ts';
 import type { Intent } from '../../../src/work/ops.ts';
 import { emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
+import { useModuleLimit } from '../../helpers/module-limit.ts';
 
 const PERSON: Author = { kind: 'human' };
 const lead: Author = { kind: 'ai-llm', take: 'rq1', trace: 'rq1' };
@@ -49,6 +50,31 @@ function work() {
 const value = (doc: PatchDocument, node: string, port: string) => doc.nodes[node]!.values[port];
 
 describe('undo steps', () => {
+  it.each([3, 4])('undoes and redoes interleaved edits at a module limit of %i', limit => {
+    useModuleLimit(limit);
+    const w = work();
+    const start = w.state.doc;
+    const group = { group: 'rq1' };
+    expect(w.edit([{ op: 'removeNode', id: 'osc1' }], lead, group).ok).toBe(true);
+    expect(w.edit([{ op: 'addNode', node: { id: 'level', type: 'kit.value' } }], PERSON).ok).toBe(
+      true,
+    );
+    expect(w.edit([{ op: 'setName', name: 'Edited' }], lead, group).ok).toBe(true);
+    const end = w.state.doc;
+    const steps = limit === 3 ? 3 : 2;
+    expect(w.state.history.size).toBe(steps);
+    for (let i = 0; i < steps; i++) {
+      expect(w.undo()).toHaveProperty('doc');
+      expect(Object.keys(w.state.doc.nodes).length).toBeLessThanOrEqual(limit);
+    }
+    expect({ ...w.state.doc, revision: start.revision }).toEqual(start);
+    for (let i = 0; i < steps; i++) {
+      expect(w.redo()).toHaveProperty('doc');
+      expect(Object.keys(w.state.doc.nodes).length).toBeLessThanOrEqual(limit);
+    }
+    expect({ ...w.state.doc, revision: end.revision }).toEqual(end);
+  });
+
   it('undo restores exactly what was there, and redo exactly what was done', () => {
     const w = work();
     const before = structuredClone(w.state.doc);
