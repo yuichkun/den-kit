@@ -16,6 +16,12 @@ it('accepts a reply at the limit and drops it when it is one character over', ()
   expect(readCodePicture(dot, dot.length - 1)).toBeNull();
 });
 
+it('treats plain text and an empty PNG data URL as no picture', () => {
+  const limit = codePictureLimit({ width: 1, height: 1 });
+  expect(readCodePicture('no picture', limit)).toBeNull();
+  expect(readCodePicture('data:image/png;base64,', limit)).toBeNull();
+});
+
 it('counts the URL prefix and padded base64 for the rounded canvas dimensions', () => {
   expect(codePictureLimit({ width: 100, height: 50 })).toBe(28_122);
   expect(codePictureLimit({ width: 1.5, height: 2.5 })).toBe(1426);
