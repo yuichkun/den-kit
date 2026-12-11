@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { copySelection, paste } from '../../../src/editor/clipboard.ts';
 import { KitSession } from '../../../src/editor/session.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
+import { bundleHash, extractBundle } from '../../../src/work/library.ts';
 import { assetsOf } from '../../../src/work/ui.ts';
 import { starter } from '../../../src/work/starters.ts';
 
@@ -105,11 +106,164 @@ describe('paste', () => {
 
   it('pastes a copy in the place it was copied from without a word, as before', async () => {
     const session = withPart();
+    const parts = session.doc.value.parts;
     session.select(['tone1', 'vca1', 'out1']);
     copySelection(session);
     expect(await paste(session)).toBe(true);
     expect(session.selection.value.length).toBe(2);
+    const uses = Object.values(session.doc.value.nodes).filter(n => n.part === 'tone');
+    expect(uses).toHaveLength(2);
+    expect(session.doc.value.parts).toEqual(parts);
     expect(toasts(session)).toEqual([]);
+  });
+});
+
+describe('pasting a part use with its definition', () => {
+  const hash = (session: KitSession, part: string) =>
+    bundleHash(extractBundle(session.doc.value, part));
+
+  it('restores the last use with its settings after deletion, in one undo step', async () => {
+    const session = withPart();
+    expect(
+      session.commit([
+        { op: 'setValue', node: 'tone1', port: 'resonance', value: 3 },
+        { op: 'setCount', node: 'tone1', count: 4 },
+        { op: 'setSpread', node: 'tone1', port: 'resonance', spread: { kind: 'range', amount: 1 } },
+        { op: 'setLabel', node: 'tone1', label: 'Bright' },
+      ]).ok,
+    ).toBe(true);
+    const original = session.doc.value.nodes.tone1!;
+    const definition = hash(session, 'tone');
+    session.select(['tone1']);
+    expect(copySelection(session)).toBe(true);
+    expect(session.commit([{ op: 'removeNode', id: 'tone1' }]).ok).toBe(true);
+    expect(session.doc.value.parts).toEqual({});
+    const before = session.doc.value;
+    const steps = session.history.size;
+
+    expect(await paste(session)).toBe(true);
+    expect(session.selection.value).toHaveLength(1);
+    const use = session.doc.value.nodes[session.selection.value[0]!]!;
+    expect(hash(session, use.part!)).toBe(definition);
+    expect(use).toMatchObject({
+      label: 'Bright',
+      count: 4,
+      values: original.values,
+      spread: original.spread,
+    });
+    expect(use.pos).not.toEqual(original.pos);
+    expect(session.history.size).toBe(steps + 1);
+    session.undo();
+    expect(session.doc.value).toEqual({ ...before, revision: session.doc.value.revision });
+  });
+
+  it('pastes a nested part into another starter, sharing its definition between uses and keeping copied cables', async () => {
+    const session = withPart();
+    expect(
+      session.commit([
+        { op: 'makePart', ids: ['filter1'], name: 'Inner' },
+        { op: 'addNode', node: { id: 'tone2', type: 'kit.part', part: 'tone' } },
+      ]).ok,
+    ).toBe(true);
+    const definition = hash(session, 'tone');
+    session.select(['tone1', 'tone2', 'vca1']);
+    expect(copySelection(session)).toBe(true);
+    session.loadStarter('pad');
+    const before = session.doc.value;
+
+    expect(await paste(session)).toBe(true);
+    const doc = session.doc.value;
+    const [first, second, vca] = session.selection.value;
+    expect(session.selection.value).toHaveLength(3);
+    expect(Object.keys(doc.parts)).toHaveLength(2);
+    expect(hash(session, doc.nodes[first]!.part!)).toBe(definition);
+    expect(doc.nodes[second]!.part).toBe(doc.nodes[first]!.part);
+    expect(Object.values(doc.edges)).toContainEqual(
+      expect.objectContaining({
+        from: { node: first, port: 'out' },
+        to: { node: vca, port: 'a' },
+      }),
+    );
+    session.undo();
+    expect(session.doc.value).toEqual({ ...before, revision: session.doc.value.revision });
+  });
+
+  it('keeps a definition edited since copying and reuses the pasted version on the next paste', async () => {
+    const session = withPart();
+    const original = hash(session, 'tone');
+    session.select(['tone1']);
+    expect(copySelection(session)).toBe(true);
+    expect(
+      session.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'sine' }]).ok,
+    ).toBe(true);
+    const edited = hash(session, 'tone');
+    expect(edited).not.toBe(original);
+
+    expect(await paste(session)).toBe(true);
+    const imported = session.doc.value.nodes[session.selection.value[0]!]!.part!;
+    expect(imported).not.toBe('tone');
+    expect(hash(session, imported)).toBe(original);
+    expect(hash(session, 'tone')).toBe(edited);
+    expect(await paste(session)).toBe(true);
+    expect(session.doc.value.nodes[session.selection.value[0]!]!.part).toBe(imported);
+    expect(Object.keys(session.doc.value.parts)).toHaveLength(2);
+  });
+
+  it('keeps a detached use linked to its own definition when another has the same contents', async () => {
+    const session = withPart();
+    expect(
+      session.commit([
+        { op: 'addNode', node: { id: 'tone2', type: 'kit.part', part: 'tone' } },
+        { op: 'detachPart', node: 'tone2', name: 'Tone' },
+      ]).ok,
+    ).toBe(true);
+    const detached = session.doc.value.nodes.tone2!.part!;
+    expect(detached).not.toBe('tone');
+    expect(hash(session, detached)).toBe(hash(session, 'tone'));
+    session.select(['tone2']);
+    expect(copySelection(session)).toBe(true);
+    expect(await paste(session)).toBe(true);
+    expect(session.doc.value.nodes[session.selection.value[0]!]!.part).toBe(detached);
+  });
+
+  it.each(['parent first', 'child first'])(
+    'shares a nested definition when pasting both uses (%s)',
+    async order => {
+      const session = withPart();
+      expect(
+        session.commit([
+          { op: 'makePart', ids: ['filter1'], name: 'Inner' },
+          { op: 'addNode', node: { id: 'inner2', type: 'kit.part', part: 'inner' } },
+        ]).ok,
+      ).toBe(true);
+      session.select(order === 'parent first' ? ['tone1', 'inner2'] : ['inner2', 'tone1']);
+      expect(copySelection(session)).toBe(true);
+      session.loadStarter('pad');
+
+      expect(await paste(session)).toBe(true);
+      const doc = session.doc.value;
+      expect(Object.keys(doc.parts)).toHaveLength(2);
+      const uses = session.selection.value.map(id => doc.nodes[id]!.part!);
+      expect(uses.map(id => doc.parts[id]!.name).sort()).toEqual(['Inner', 'Tone']);
+      const nested = Object.values(doc.nodes).find(n => n.type === 'kit.part' && n.inside);
+      expect(uses).toContain(nested?.part);
+    },
+  );
+
+  it('leaves a part with a conflicting file behind and pastes the other module', async () => {
+    const { session } = await copySamplerAndVca();
+    expect(session.commit([{ op: 'makePart', ids: ['smp1'], name: 'Drum' }]).ok).toBe(true);
+    session.select(['drum1', 'vca1']);
+    expect(copySelection(session)).toBe(true);
+    session.loadStarter('pad');
+    const destination = await session.addAssetFile(wav('kick.wav', 2));
+    expect(destination?.id).toBe(kick);
+
+    expect(await paste(session)).toBe(true);
+    expect(session.selection.value).toEqual(['vca2']);
+    expect(session.doc.value.nodes.vca2?.type).toBe('kit.mul');
+    expect(session.doc.value.parts).toEqual({});
+    expect(assetsOf(session.doc.value.files)).toEqual({ [kick]: destination });
   });
 });
 
