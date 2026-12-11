@@ -826,7 +826,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       if (createsCycle(draft.doc, from.node, to.node))
         fail(
           'cycle',
-          `Connecting ${from.node} → ${to.node} would create a feedback loop.`,
+          `Connecting ${from.node} → ${to.node} would create a feedback loop. To make that connection, route it through a History node.`,
           'Route the feedback through a History node (one-sample delay).',
         );
       const id = intent.id ?? nextEdgeId(draft.doc);

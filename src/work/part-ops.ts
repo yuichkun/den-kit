@@ -212,7 +212,7 @@ export function makePart(
     )
       fail(
         'stacked',
-        `Making a part here would mix the separate copies on the cable from ${from.node} to ${to.node}.`,
+        `Select both ${from.node} and ${to.node} to keep their cable's copies separate when making a part.`,
         `Select both ${from.node} and ${to.node}, then make the part.`,
       );
   }
