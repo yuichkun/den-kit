@@ -81,6 +81,10 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - run: npm run desktop:build
+      - run: npm run build:renderer
+      - run: node scripts/build-desktop.ts
       - name: Install and update the x64 app from a loopback feed
         run: npm run desktop:check-update
+      - name: Type-check the desktop build
+        if: ${{ !cancelled() }}
+        run: npm run typecheck

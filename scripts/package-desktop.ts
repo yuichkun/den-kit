@@ -5,8 +5,8 @@ export function windowsTestConfig(name = 'den-kit-test'): Configuration {
   return {
     appId: `com.escentier.${name}`,
     productName: 'den-kit Test',
-    extraMetadata: { name },
-    win: { publish: { provider: 'generic', url: 'http://127.0.0.1:9/' } },
+    extraMetadata: { name, denKitTestBuild: true },
+    win: { forceCodeSigning: false, publish: { provider: 'generic', url: 'http://127.0.0.1:9/' } },
     nsis: { createDesktopShortcut: false, createStartMenuShortcut: false },
   };
 }

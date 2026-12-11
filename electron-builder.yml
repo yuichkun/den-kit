@@ -42,6 +42,7 @@ mac:
     NSMicrophoneUsageDescription: den-kit uses your microphone or audio interface for audio input when you choose it.
     NSAudioCaptureUsageDescription: den-kit uses audio input when you choose it.
 win:
+  forceCodeSigning: true
   icon: build/icon.png
   artifactName: den-kit-${version}-win-${arch}.${ext}
   target:

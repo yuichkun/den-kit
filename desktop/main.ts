@@ -46,13 +46,18 @@ let quitting = false;
 let shutdownComplete = false;
 
 // One stable application identity and storage root for development, installed versions and updates.
-app.setName('den-kit');
+const testInstaller =
+  process.platform === 'win32' &&
+  app.isPackaged &&
+  JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).denKitTestBuild === true;
+app.setName(testInstaller ? 'den-kit Test' : 'den-kit');
 beforeReady(app);
 /** The hosts den-kit's own page connects to (BrowserPod); everything else goes through the sandbox's rules. */
 const DIRECT_HOSTS = ['browserpod.io', '*.browserpod.io', 'browserportal.io', '*.browserportal.io'];
 // Explicit local override for isolated acceptance checks, including packaged builds.
 if (process.env.KIT_DESKTOP_USER_DATA)
   app.setPath('userData', resolve(process.env.KIT_DESKTOP_USER_DATA));
+else if (testInstaller) app.setPath('userData', join(app.getPath('appData'), 'den-kit-test'));
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => {
@@ -128,7 +133,11 @@ function setupUpdates(): DesktopUpdates {
   const isolated = !!process.env.KIT_DESKTOP_USER_DATA;
   // Isolated update checks may point at a local feed; they never touch the published releases.
   const feed = isolated ? process.env.KIT_DESKTOP_UPDATE_URL : undefined;
-  if (isolated && !feed) return new DesktopUpdates({ updater: null, native: null });
+  if (isolated || testInstaller) {
+    const url = feed && URL.canParse(feed) ? new URL(feed) : null;
+    if (url?.protocol !== 'http:' || url.hostname !== '127.0.0.1')
+      return new DesktopUpdates({ updater: null, native: null });
+  }
   if (mac && !isolated && !app.isInApplicationsFolder())
     return new DesktopUpdates({ updater: null, native: null, disabled: 'move' });
   if (feed) autoUpdater.setFeedURL({ provider: 'generic', url: feed });

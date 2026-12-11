@@ -81,8 +81,8 @@ The bundle is written to `release/mac-arm64/den-kit.app` on Apple silicon or
 `release/mac/den-kit.app` on Intel Macs. The Windows x64 test app is written to `release/win-unpacked/den-kit.exe`.
 The packaged app includes the renderer and runs without Node.js or a development server.
 
-`vp run desktop:run` opens it with your own den-kit data, in the
-[desktop profile](usage.md#the-desktop-app), and waits until you quit the app. It opens
+`vp run desktop:run` opens the local package and waits until you quit. Windows test installers
+use `%APPDATA%\den-kit-test`. The Mac app uses the [desktop profile](usage.md#the-desktop-app). It opens
 the bundle that is already built, so it can open an old one after you change code;
 `vp run desktop:try` builds the bundle first and then opens it. To try a
 build as a fresh installation instead, give the app a data folder and a free port of
