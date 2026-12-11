@@ -175,6 +175,20 @@ try {
     KIT_DESKTOP_CHECK_PORT: String(await freePort()),
     KIT_DESKTOP_UPDATE_URL: `http://127.0.0.1:${feedPort}/`,
   };
+  // The host loads this isolated profile. No connection is selected or used during the check.
+  const fixtureWay = (label: string) => ({
+    settings: { model: '', effort: '', speed: '' },
+    catalog: [],
+    sealed: Buffer.from('fixture-' + label).toString('base64'),
+  });
+  const routes = JSON.stringify({
+    using: null,
+    enabled: { plan: fixtureWay('account'), openai: fixtureWay('key') },
+  });
+  const aiDirectory = join(env.KIT_DESKTOP_USER_DATA, 'ai');
+  mkdirSync(aiDirectory, { recursive: true });
+  const connections = join(aiDirectory, 'connections.json');
+  writeFileSync(connections, routes);
   const launch = async () => {
     const launched = (running = await electron.launch({
       executablePath: packagedLayout(app).executable,
@@ -224,10 +238,6 @@ try {
   serve(second);
   step(`installed ${older}; serving ${second} from 127.0.0.1`);
   let { launched, page } = await launch();
-  // The account and key markers are inert bytes in this check's own profile.
-  const markerDir = join(env.KIT_DESKTOP_USER_DATA, 'update-check-fixtures');
-  mkdirSync(markerDir);
-  for (const name of ['account', 'key']) writeFileSync(join(markerDir, name), `fixture-${name}`);
   if (await page.getByTestId('start-overlay').isVisible())
     await page.getByTestId('start-overlay').click();
   if (await page.getByTestId('start-screen').isVisible())
@@ -281,8 +291,7 @@ try {
   assert.equal(await page.getByTestId('settings-theme').inputValue(), selectedTheme);
   await launched.close();
   running = undefined;
-  for (const name of ['account', 'key'])
-    assert.equal(readFileSync(join(markerDir, name), 'utf8'), `fixture-${name}`);
+  assert.equal(readFileSync(connections, 'utf8'), routes);
   assert.deepEqual(after, { version: third, name: 'Update check work' });
   console.log(
     JSON.stringify({
