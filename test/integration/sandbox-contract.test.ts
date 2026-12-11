@@ -130,6 +130,63 @@ const address = {
   pageOrigin: 'https://editor.example',
   workOrigin: (label: string) => 'https://' + label + '.parts.example',
 };
+it('removes idle temporary assets at the renewed lease deadline without a request', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const disk = nodeAssets();
+  let finished!: () => void;
+  const removed = new Promise<void>(done => {
+    finished = done;
+  });
+  const remove = vi.fn(async (item: Awaited<ReturnType<AssetStorage['put']>>) => {
+    await item.remove();
+    finished();
+  });
+  const service = sandboxService(address, {
+    async put(source) {
+      const item = await disk.put(source);
+      return { body: item.body, remove: () => remove(item) };
+    },
+  });
+  try {
+    const label = randomBytes(16).toString('hex'),
+      secret = randomBytes(32).toString('hex');
+    const hash = 'sha256-' + createHash('sha256').update('demo').digest('hex');
+    const post = (op: string, body?: string) =>
+      service(
+        new Request(address.pageOrigin + CONTROL_PATH, {
+          method: 'POST',
+          headers: {
+            origin: address.pageOrigin,
+            'content-type': op === 'asset' ? 'application/octet-stream' : 'application/json',
+            'x-work-label': label,
+            'x-work-secret': secret,
+            'x-work-operation': op,
+            'x-work-asset': hash,
+          },
+          body,
+        }),
+      );
+    const manifest = JSON.stringify({
+      origins: [],
+      build: {},
+      files: { 'assets/sample.bin': { hash, type: 'application/octet-stream', bytes: 4 } },
+    });
+    expect((await post('open', manifest)).status).toBe(202);
+    expect((await post('asset', 'demo')).status).toBe(204);
+    expect((await post('open', manifest)).status).toBe(204);
+    await vi.advanceTimersByTimeAsync(LEASE_MS / 2);
+    expect((await post('reports')).status).toBe(200);
+    await vi.advanceTimersByTimeAsync(LEASE_MS - 1);
+    expect(remove).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await removed;
+    expect(remove).toHaveBeenCalledOnce();
+  } finally {
+    await service.dispose();
+    await disk.close();
+    vi.useRealTimers();
+  }
+});
 it('the browser publishes a build and uploads a large stored asset only once', async () => {
   const data = new Uint8Array(40 * 1024 * 1024);
   const hash = 'sha256-' + createHash('sha256').update(data).digest('hex');

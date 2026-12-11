@@ -31,6 +31,7 @@ type Entry = {
   needed: Map<string, number>;
   bytes: number;
   until: number;
+  timer?: ReturnType<typeof setTimeout>;
   reports: Refusal[];
 };
 const empty = (status: number) =>
@@ -95,12 +96,33 @@ export function sandboxService(address: Address, storage: AssetStorage, now = Da
     await Promise.all(removed);
   }
   function close(label: string, entry: Entry) {
+    clearTimeout(entry.timer);
     works.delete(label);
     entry.needed.clear();
     entry.files.clear();
     return prune(entry);
   }
-  return async (req: Request): Promise<Response> => {
+  // An idle editor may disappear without sending close. Keep the original timer
+  // on renewal and let it check the current deadline when it wakes.
+  function scheduleExpiry(label: string, entry: Entry) {
+    entry.timer = setTimeout(
+      () => {
+        entry.timer = undefined;
+        if (works.get(label) !== entry) return;
+        if (now() < entry.until) scheduleExpiry(label, entry);
+        else
+          void close(label, entry).catch(() =>
+            console.warn('Could not remove expired project assets.'),
+          );
+      },
+      Math.max(0, entry.until - now()),
+    );
+    entry.timer.unref?.();
+  }
+  const dispose = async () => {
+    await Promise.all(Array.from(works, ([label, entry]) => close(label, entry)));
+  };
+  const handle = async (req: Request): Promise<Response> => {
     for (const [key, entry] of works) if (entry.until <= now()) await close(key, entry);
     const url = new URL(req.url);
     if (url.origin !== address.pageOrigin) {
@@ -223,6 +245,7 @@ export function sandboxService(address: Address, storage: AssetStorage, now = Da
           needed: new Map(),
         };
         works.set(label, entry);
+        scheduleExpiry(label, entry);
       }
       for (const [hash, size] of hashes)
         if (entry.retained.has(hash) && entry.retained.get(hash)!.size !== size) return empty(400);
@@ -251,4 +274,5 @@ export function sandboxService(address: Address, storage: AssetStorage, now = Da
       uploads--;
     }
   };
+  return Object.assign(handle, { dispose });
 }

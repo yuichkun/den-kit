@@ -26,7 +26,9 @@ export function browserServing(): Plugin {
       let handler: ReturnType<typeof sandboxService> | undefined;
       const assets = nodeAssets();
       server.httpServer?.once('close', () => {
-        void assets.close();
+        void Promise.resolve(handler?.dispose())
+          .finally(() => assets.close())
+          .catch(() => console.warn('Could not finish project asset cleanup.'));
       });
       server.httpServer?.prependListener('upgrade', (req, socket) => {
         if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) socket.destroy();
