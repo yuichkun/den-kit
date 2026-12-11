@@ -2,7 +2,7 @@
 // them yields *resolved ops* that carry their before-state, so every transaction
 // can be inverted exactly. Application is atomic: on any failure the input
 // document is untouched (documents are treated as immutable values). The work's
-// size limits (files.ts) are checked once, on the files the whole transaction
+// size limits (files.ts) are checked once, on the modules and files the whole transaction
 // leaves, so the room one intent frees counts for the others in any order.
 import {
   checkConfigValue,
@@ -303,6 +303,17 @@ export type ResolvedOp =
 
 export { OpError } from './op-error.ts';
 
+export class ModuleLimitError extends OpError {
+  constructor(index: number) {
+    super(`A work holds at most ${WORK_LIMITS.modules} modules.`, index, 'too-large');
+  }
+}
+
+function checkModuleLimit(doc: PatchDocument, lastAdd: number) {
+  if (lastAdd >= 0 && Object.keys(doc.nodes).length > WORK_LIMITS.modules)
+    throw new ModuleLimitError(lastAdd);
+}
+
 const STRUCTURAL: ReadonlySet<ResolvedOp['op']> = new Set([
   'addNode',
   'removeNode',
@@ -563,6 +574,10 @@ export function applyResolvedOps(
     if (catalog && op.op === 'setField' && op.field === 'iface') continue;
     applyResolved(doc, op);
   }
+  checkModuleLimit(
+    doc,
+    ops.findLastIndex(op => op.op === 'addNode'),
+  );
   if (catalog && Object.keys(doc.parts).length) refreshInterfaces(doc, catalog);
   doc.revision = base.revision + 1;
   return doc;
@@ -591,6 +606,7 @@ export function applyIntents(
     createdBy: number[] = [];
   /** The last intent that changed a file: a transaction over the work's limits fails there. */
   let lastFile = -1;
+  let lastAdd = -1;
   intents.forEach((intent, index) => {
     const before = draft.ops.length;
     // Ports of parts follow each edit, so a later edit in the same transaction can use a new input or parameter.
@@ -602,7 +618,10 @@ export function applyIntents(
         throw new OpError(error.message, index, error.code, error.hint);
       throw new OpError(error instanceof Error ? error.message : String(error), index, 'internal');
     }
-    if (draft.ops.slice(before).some(op => op.op === 'setFile')) lastFile = index;
+    for (let i = before; i < draft.ops.length; i++) {
+      if (draft.ops[i]!.op === 'setFile') lastFile = index;
+      if (draft.ops[i]!.op === 'addNode') lastAdd = index;
+    }
     while (createdBy.length < created.length) createdBy.push(index);
   });
   // Every use of a part follows its definition; parts nothing uses go.
@@ -615,6 +634,7 @@ export function applyIntents(
       error instanceof OpError ? error.code : 'internal',
     );
   }
+  checkModuleLimit(draft.doc, lastAdd);
   const over = lastFile < 0 ? null : overLimits(draft.doc.files);
   if (over) throw new OpError(over, lastFile, 'too-large');
   draft.doc.revision = base.revision + 1;

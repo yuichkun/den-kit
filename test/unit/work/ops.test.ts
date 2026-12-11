@@ -10,9 +10,11 @@ import {
 } from '../../../src/work/ops.ts';
 import { emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
+import { extractBundle } from '../../../src/work/library.ts';
 import { parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { generate } from '../../../src/sound/codegen.ts';
 import { validate } from '../../../src/work/validate.ts';
+import { useModuleLimit } from '../../helpers/module-limit.ts';
 
 const apply = (doc: PatchDocument, ...intents: Intent[]) => applyIntents(doc, intents, catalog);
 const failure = (fn: () => unknown) => {
@@ -33,6 +35,59 @@ const base = () =>
   ).doc;
 
 describe('ops: rejection keeps the document untouched', () => {
+  it('accepts edits up to the module limit and refuses the whole transaction above it', () => {
+    useModuleLimit(3);
+    const doc = base();
+    const before = serializeDocument(doc);
+    const add: Intent = { op: 'addNode', node: { id: 'level', type: 'kit.value' } };
+    const error = failure(() => apply(doc, { op: 'setName', name: 'Changed' }, add));
+    expect(error).toMatchObject({
+      code: 'too-large',
+      index: 1,
+      message: 'A work holds at most 3 modules.',
+    });
+    expect(serializeDocument(doc)).toBe(before);
+    const swap = apply(doc, add, { op: 'removeNode', id: 'osc1' });
+    expect(Object.keys(swap.doc.nodes)).toEqual(['filter1', 'out1', 'level']);
+    expect(applyResolvedOps(swap.doc, invertAll(swap.ops)).nodes).toEqual(doc.nodes);
+    expect(failure(() => applyResolvedOps(doc, [swap.ops[0]!])).code).toBe('too-large');
+  });
+
+  it('counts modules inside parts, including copies created by unpacking a shared part', () => {
+    useModuleLimit(5);
+    const part = apply(base(), {
+      op: 'makePart',
+      ids: ['osc1', 'filter1'],
+      id: 'tone',
+      node: 'tone1',
+    }).doc;
+    const full = apply(part, {
+      op: 'addNode',
+      node: { id: 'tone2', type: 'kit.part', part: 'tone' },
+    }).doc;
+    expect(Object.keys(full.nodes)).toHaveLength(5);
+    const before = serializeDocument(full);
+    const bundle = extractBundle(full, 'tone');
+    const larger = {
+      ...bundle,
+      nodes: { ...bundle.nodes, extra: { ...bundle.nodes.osc1!, id: 'extra' } },
+    };
+    for (const intent of [
+      { op: 'makePart', ids: ['osc1'] },
+      { op: 'detachPart', node: 'tone1' },
+      { op: 'unpackPart', node: 'tone1' },
+      { op: 'importPart', bundle },
+      { op: 'replacePart', part: 'tone', bundle: larger },
+    ] satisfies Intent[]) {
+      expect(failure(() => apply(full, intent)).code).toBe('too-large');
+      expect(serializeDocument(full)).toBe(before);
+    }
+    expect(
+      Object.keys(apply(full, { op: 'replacePart', part: 'tone', bundle }).doc.nodes),
+    ).toHaveLength(5);
+    expect(Object.keys(apply(part, { op: 'unpackPart', node: 'tone1' }).doc.nodes)).toHaveLength(3);
+  });
+
   it('keeps glide choices through copying and saving, prunes them when the unit changes, and refuses fixed inputs', () => {
     const knob = { type: 'ui.knob', id: 'k1', stepped: ['value'] };
     const doc = apply(base(), { op: 'addNode', node: knob }).doc;

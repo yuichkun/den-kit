@@ -139,6 +139,9 @@ redo a work replacement during the import, den-kit keeps the work you switched t
 
 If the patch structure is missing or damaged, den-kit refuses the import and keeps your
 current work. If only a module or cable is damaged, den-kit opens the work and reports the repair.
+A work holds up to 1,000 modules, including those inside parts. Edits that exceed the limit
+are refused as a whole. When opening a work, den-kit reads the first 1,000 module entries
+in file order and reports how many it left out.
 
 If den-kit's storage has lost the contents of some of a work's files, den-kit names
 them when it opens the work. Those files do not show or play, and an exported work

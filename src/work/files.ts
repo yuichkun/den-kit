@@ -34,6 +34,7 @@ export const isContent = (f: WorkFile | undefined): f is ContentFile => !!f && !
 
 /** Size limits of a work. */
 export const WORK_LIMITS = {
+  modules: 1000,
   /** One file's contents. */
   fileBytes: 100 * 1024 * 1024,
   /** All files of a work together. */

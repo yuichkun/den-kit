@@ -7,7 +7,7 @@
 // carry asset metadata; the paste reads the contents from the session’s store.
 // A part use carries its definition, including the parts used inside it.
 import { bundleHash, extractBundle, type PartBundle } from '../work/library.ts';
-import { applyIntents, OpError, type Intent } from '../work/ops.ts';
+import { applyIntents, ModuleLimitError, OpError, type Intent } from '../work/ops.ts';
 import { checkPlacement } from '../work/part-ops.ts';
 import { nextNodeId, type PartDef, type PatchDocument, type PatchNode } from '../work/schema.ts';
 import { assetsOf, assetSource, type AssetMeta, type UiElement } from '../work/ui.ts';
@@ -101,6 +101,7 @@ function planParts(session: KitSession, selection: Copied) {
       matches.set(id, doc.nodes[node]!.part!);
       imports.set(use, { intent, node });
     } catch (error) {
+      if (error instanceof ModuleLimitError) return error;
       if (!(error instanceof OpError)) throw error;
       refused.set(id, error.message.replace(/\.$/, ''));
     }
@@ -129,6 +130,10 @@ export async function paste(session: KitSession): Promise<boolean> {
   // Resolve names and placement against the current work after the storage reads.
   const doc = session.doc.value;
   const parts = planParts(session, selection);
+  if (parts instanceof ModuleLimitError) {
+    session.toast('warn', parts.message);
+    return false;
+  }
   const { clipboard, left, why } = fitting(session, selection, inside, parts);
   const rename = new Map<string, string>();
   const intents: Intent[] = [...parts.imports.values()].map(placed => placed.intent);
@@ -265,7 +270,7 @@ function fitting(
   session: KitSession,
   copied: Copied,
   inside: string | undefined,
-  parts: ReturnType<typeof planParts>,
+  parts: Exclude<ReturnType<typeof planParts>, ModuleLimitError>,
 ) {
   const { doc, matches, refused } = parts;
   const why = new Set<string>();

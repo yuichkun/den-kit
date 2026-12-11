@@ -14,6 +14,7 @@ import { commit, History } from '../../../src/work/history.ts';
 import { emptyDocument } from '../../../src/work/schema.ts';
 import { stackOrder } from '../../../src/work/ui.ts';
 import { panelWidgets } from '../../../src/screen/build.ts';
+import { useModuleLimit } from '../../helpers/module-limit.ts';
 
 describe('reading the plugin stack', () => {
   const panel = { x: 10, y: 10, w: 80, h: 80 };
@@ -65,7 +66,55 @@ describe('reading the plugin stack', () => {
 });
 
 describe('persistence', () => {
+  it('reads the first module entries in file order and reports the omitted count once', () => {
+    useModuleLimit(2);
+    const doc = emptyDocument();
+    const nodes = {
+      zebra: { type: 'den.oscillator' },
+      bell: { type: 'kit.out' },
+      alpha: { type: 'kit.value' },
+      echo: { type: 'kit.value' },
+    };
+    const read = parseDocument({ ...doc, nodes }, catalog, 'import');
+    if (!read.ok) throw new Error(read.error);
+    expect(Object.keys(read.doc.nodes)).toEqual(['zebra', 'bell']);
+    expect(read.report).toEqual([
+      {
+        severity: 'warning',
+        code: 'dropped-node',
+        message: '2 modules were left out: a work holds at most 2 modules.',
+      },
+    ]);
+    const reopened = parseDocument(serializeDocument(read.doc), catalog, 'import');
+    expect(reopened).toEqual({ ...read, report: [] });
+  });
+
+  it('applies the module limit to recovered lists and drops cables with omitted endpoints', () => {
+    useModuleLimit(2);
+    const read = parseDocument(
+      {
+        ...emptyDocument(),
+        nodes: [
+          { id: 'osc', type: 'den.oscillator' },
+          { id: 'out', type: 'kit.out' },
+          { id: 'extra', type: 'kit.value' },
+        ],
+        edges: [
+          { from: { node: 'osc', port: 'out' }, to: { node: 'out', port: 'left' } },
+          { from: { node: 'extra', port: 'out' }, to: { node: 'out', port: 'right' } },
+        ],
+      },
+      catalog,
+    );
+    if (!read.ok) throw new Error(read.error);
+    expect(Object.keys(read.doc.nodes)).toEqual(['osc', 'out']);
+    expect(Object.values(read.doc.edges).map(e => e.from.node)).toEqual(['osc']);
+    expect(read.report.map(i => i.code)).toEqual(['dropped-node', 'dropped-edge']);
+    expect(read.report[0]!.message).toBe('1 module was left out: a work holds at most 2 modules.');
+  });
+
   it('export → import is identical for every starter', () => {
+    expect(WORK_LIMITS.modules).toBe(1000);
     for (const id of STARTERS) {
       const doc = starter(id, catalog);
       const parsed = parseDocument(serializeDocument(doc), catalog);
