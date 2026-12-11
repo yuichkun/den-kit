@@ -78,6 +78,53 @@ function hostStorage() {
 }
 const bytesOf = (text: string) => new TextEncoder().encode(text);
 
+// A 2×2 red PNG and a single silent PCM sample.
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR42mP4z8DwH4QZYAwAR8oH+Rq28akAAAAASUVORK5CYII=',
+  'base64',
+);
+const wav = Buffer.from(
+  'UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==',
+  'base64',
+);
+
+const asset = (name: string, hash: string, bytes: number) => ({
+  id: `assets/${name}`,
+  name,
+  hash,
+  bytes,
+  mime: 'application/x-sample',
+});
+
+describe('asset preview URLs', () => {
+  it('gives a static SVG an opaque origin and preserves its bytes', async () => {
+    const store = new AssetStore();
+    const svg = bytesOf('<svg xmlns="http://www.w3.org/2000/svg"><title>音</title></svg>');
+    const hash = await store.put(svg);
+    const url = (await store.url(asset('label.SVG', hash, svg.length)))!;
+    expect(url).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(new URL(url).origin).toBe('null');
+    expect(new Uint8Array(await (await fetch(url)).arrayBuffer())).toEqual(svg);
+  });
+
+  it.each([
+    ['dot.png', 'image/png', png],
+    ['silence.wav', 'audio/wav', wav],
+    ['sample.bin', 'application/octet-stream', png],
+    ['notes.txt', 'application/octet-stream', bytesOf('sample notes')],
+    ['score.mid', 'application/octet-stream', wav],
+  ] as const)('serves %s with type %s', async (name, type, bytes) => {
+    const store = new AssetStore(hostStorage());
+    const hash = await store.put(bytes);
+    const url = (await store.url(asset(name, hash, bytes.length)))!;
+    expect(url).toMatch(/^blob:/);
+    const response = await fetch(url);
+    expect(response.headers.get('content-type')).toBe(type);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array(bytes));
+    store.use([]);
+  });
+});
+
 describe('the contents held in memory', () => {
   it('are those the open work names; the rest is read from the storage again when wanted', async () => {
     const host = hostStorage();
@@ -105,18 +152,22 @@ describe('the contents held in memory', () => {
     expect(host.reads).toEqual([refused]);
   });
 
-  it('let go of the URL of contents the work no longer names', async () => {
+  it('share URLs by content and preview type, and let go of every object URL for removed contents', async () => {
     const store = new AssetStore(hostStorage());
-    const hash = await store.put(bytesOf('<svg/>'));
-    const meta = { id: 'assets/a.svg', name: 'a.svg', mime: 'image/svg+xml', bytes: 6, hash };
+    const hash = await store.put(png);
+    const meta = asset('dot.png', hash, png.length);
     store.use([hash]);
-    const url = await store.url(meta);
-    expect(url).toMatch(/^blob:/);
-    const revoked = vi.spyOn(URL, 'revokeObjectURL');
+    const url = (await store.url(meta))!;
+    expect(await store.url(asset('copy.PNG', hash, png.length))).toBe(url);
+    const other = (await store.url(asset('copy.bin', hash, png.length)))!;
+    expect(other).not.toBe(url);
+    expect((await fetch(other)).headers.get('content-type')).toBe('application/octet-stream');
     store.use([]);
     await Promise.resolve();
-    expect(revoked).toHaveBeenCalledWith(url);
-    revoked.mockRestore();
+    for (const released of [url, other]) {
+      expect(store.shows(released)).toBe(false);
+      await expect(fetch(released)).rejects.toThrow();
+    }
     // Brought back, the contents get a URL again.
     store.use([hash]);
     expect(await store.url(meta)).toMatch(/^blob:/);
