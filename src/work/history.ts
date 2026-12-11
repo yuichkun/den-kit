@@ -187,7 +187,11 @@ export class History {
    */
   undo(
     doc: PatchDocument,
-    options: { author?: Author; check?: (doc: PatchDocument) => string | null } = {},
+    options: {
+      author?: Author;
+      catalog?: Catalog;
+      check?: (doc: PatchDocument) => string | null;
+    } = {},
   ): Undone | { error: string } | null {
     const tx = this.undoStack.at(-1);
     if (!tx) return null;
@@ -211,7 +215,7 @@ export class History {
     }
     let next: PatchDocument;
     try {
-      next = applyResolvedOps(doc, inverse);
+      next = applyResolvedOps(doc, inverse, options.catalog);
     } catch {
       return { error: dependsOn(tx) };
     }
@@ -259,11 +263,13 @@ export class History {
 
   redo(
     doc: PatchDocument,
-    author: Author = PERSON,
+    options: { author?: Author; catalog?: Catalog } | Author = {},
   ): { doc: PatchDocument; tx: Transaction } | null {
-    const tx = this.redoStack.pop();
+    const tx = this.redoStack.at(-1);
     if (!tx) return null;
-    const next = applyResolvedOps(doc, tx.ops);
+    const { author = PERSON, catalog } = 'kind' in options ? { author: options } : options;
+    const next = applyResolvedOps(doc, tx.ops, catalog);
+    this.redoStack.pop();
     this.undoStack.push({ ...tx, stamps: tx.ops.map(() => next.revision) });
     this.changes.record(
       tx.ops,

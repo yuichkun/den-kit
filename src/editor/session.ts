@@ -1110,6 +1110,7 @@ export class KitSession {
   /** Undo the last step; what someone else changed after it stays (and is said in a toast). */
   undo() {
     const r = this.history.undo(this.doc.value, {
+      catalog,
       check: doc =>
         validate(doc, catalog).issues.some(i => i.code === 'dangling-edge') ? 'x' : null,
     });
@@ -1133,7 +1134,7 @@ export class KitSession {
     return r.tx;
   }
   redo() {
-    const r = this.history.redo(this.doc.value);
+    const r = this.history.redo(this.doc.value, { catalog });
     if (r) {
       this.doc.value = r.doc;
       this.pruneSelection();
