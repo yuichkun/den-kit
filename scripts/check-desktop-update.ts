@@ -106,7 +106,7 @@ const bundleVersion = (app: string) =>
           '-NoProfile',
           '-NonInteractive',
           '-Command',
-          '(Get-Item -LiteralPath $env:CHECK_FILE -ErrorAction SilentlyContinue).VersionInfo.ProductVersion',
+          "$v = (Get-Item -LiteralPath $env:CHECK_FILE -ErrorAction SilentlyContinue).VersionInfo; if ($v) { '{0}.{1}.{2}' -f $v.ProductMajorPart,$v.ProductMinorPart,$v.ProductBuildPart }",
         ],
         { env: { ...process.env, CHECK_FILE: packagedLayout(app).executable }, encoding: 'utf8' },
       ).trim()

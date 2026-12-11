@@ -30,7 +30,7 @@ export function packagedLayout(
 export function packagedApp(
   root: string,
   platform: NodeJS.Platform = process.platform,
-  arch: NodeJS.Architecture = process.arch,
+  arch: NodeJS.Architecture = platform === 'win32' ? 'x64' : process.arch,
 ): PackagedApp {
   return packagedLayout(
     platform === 'win32'
