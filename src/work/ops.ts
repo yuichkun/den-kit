@@ -1185,7 +1185,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         if (!plain.stem)
           fail(
             'bad-value',
-            `"${typed.slice(0, typed.length - plain.ext.length)}" has no character a file name can keep.`,
+            `"${typed.slice(0, typed.length - plain.ext.length)}" has no usable characters. Try "kick 2" or another name using ${FILE_NAME_RULE}.`,
             `Use ${FILE_NAME_RULE}, such as "kick 2".`,
           );
         // The extension says what the file is (typeOfPath), so a rename keeps it.
@@ -1194,7 +1194,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           const { ext } = splitFileName(old!.name, old!.mime);
           fail(
             'bad-value',
-            `"${typed}" names another kind of file; ${old!.name} is ${old!.mime}.`,
+            `"${typed}" names another kind of file. Rename ${old!.name} without an extension${ext ? ` or with ${ext}` : ''}.`,
             `Leave the extension out${ext ? `, or keep ${ext}` : ''}.`,
           );
         }

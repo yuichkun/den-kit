@@ -723,7 +723,7 @@ describe('the plugin screen: look, widget styles, size, assets, underlay', () =>
     for (const name of ['オーク', '🌳', 'オーク.jpg', '.', '..']) {
       const e = failure(() => apply(doc, { op: 'updateAsset', id: wood.id, set: { name } }));
       expect(e.message, name).toBe(
-        `"${name.replace(/\.jpg$/, '')}" has no character a file name can keep.`,
+        `"${name.replace(/\.jpg$/, '')}" has no usable characters. Try "kick 2" or another name using ASCII letters, digits, spaces and _ . @ + -.`,
       );
       expect(e.hint).toContain('ASCII letters, digits, spaces and _ . @ + -');
     }
