@@ -24,8 +24,8 @@ const emit = defineEmits<{
 }>();
 const session = useSession();
 provide(SHOW_CANVAS_ERRORS, false);
-// Settings open from here when the host lets the person manage the AI account in den-kit.
-const hasSettings = !!session.host?.ai?.account;
+// The desktop host offers app settings from the start screen.
+const hasSettings = !!session.host?.lifecycle;
 const SOUNDS: Record<StarterId, string> = {
   bass: 'Bass',
   percussion: 'Percussion',

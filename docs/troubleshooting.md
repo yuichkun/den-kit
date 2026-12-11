@@ -37,31 +37,10 @@ or choose a test input.
 den-kit plays through the output your Mac uses for sound, at your Mac's volume. Choose the output
 device and volume in your Mac's sound settings.
 
-## ChatGPT does not connect
-
-[The macOS app](usage.md#the-macos-app) says how ChatGPT sign-in works. The status at the top
-of the AI panel (`⌘J`) shows the connection:
-
-- **ChatGPT: sign in**: click it, or open **Settings** (`⌘,`), and choose **Sign in with
-  ChatGPT**. Sign in on the page that opens in your browser; Settings then says **Signed in**.
-  If sign-in does not finish, Settings says why: choose **Sign in with ChatGPT** again.
-- **AI starting…**: wait a moment, then send the request again.
-- **AI offline**, **AI disconnected** or **AI unavailable**: click the status to reconnect.
-  For the last two, **Reconnect AI** in Settings does the same. If den-kit still does not
-  connect, quit and reopen it.
-
-When a request fails, the AI panel says what to do under the request.
-
-Requests count toward your ChatGPT plan's usage limits. Once half of the current usage window
-is used, the status shows how much, such as **AI 72%**; hold the pointer over it to see when
-the window resets. When the limit is reached, requests fail until it resets. **Manage usage**
-in Settings opens your usage on ChatGPT, and you can keep playing and editing by hand
-meanwhile.
-
 ## The project tools do not start
 
 Code parts and the terminal in the **Project** tab run on the project tools, which use
-BrowserPod. They start by themselves when a code part or the AI needs them, and the top of the
+BrowserPod. They start by themselves when a code part needs them, and the top of the
 **Project** tab shows how they are doing:
 
 - **Not started**: **Start project tools** starts them.

@@ -13,6 +13,8 @@ export type * from './keys.ts';
 export type * from './workspace.ts';
 
 export interface Host {
+  /** Optional diagnostics sink for this host. */
+  telemetry?(record: Record<string, unknown>): void;
   /** What den-kit keeps on this computer (docs/architecture.md, Interfaces: Storage). */
   storage: Storage;
   /** The AI, or null when this host offers none. */

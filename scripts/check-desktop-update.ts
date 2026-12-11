@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { parseVersion } from './release-version.ts';
 import { appDirectory } from './check-desktop-artifacts.ts';
-import type { MacArch } from './codex-native.ts';
+import type { MacArch } from './mac-arch.ts';
 import { waitForShell } from './desktop-shell.ts';
 import { denKitRunning, listProcesses } from './clean-desktop.ts';
 

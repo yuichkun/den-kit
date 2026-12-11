@@ -58,9 +58,6 @@ watch(
 const starting = ref(!!props.firstRun);
 // The start screen says it replaces the patch, except on the first launch, before anything was made.
 const newAsked = ref(false);
-// What the host lets the person manage here: the AI's settings and account, and updates.
-const aiSettings = session.host?.ai?.settings ?? null;
-const account = session.host?.ai?.account ?? null;
 const lifecycle = session.host?.lifecycle ?? null;
 const settingsOpen = ref(false);
 const stopHost: Array<() => void> = [];
@@ -128,7 +125,8 @@ watch(aiOver, over => {
   if (over) aiOverOpen.value = false;
 });
 const aiShown = computed({
-  get: () => !focusMode.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
+  get: () =>
+    !!session.requests && !focusMode.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
   set: (open: boolean) => {
     if (aiOver.value) aiOverOpen.value = open;
     else aiOpen.value = open;
@@ -644,13 +642,7 @@ async function importPatch(e: Event) {
       :id="editing"
       @close="editing = null"
     />
-    <Settings
-      v-if="settingsOpen"
-      :settings="aiSettings"
-      :account="account"
-      :lifecycle="lifecycle"
-      @close="settingsOpen = false"
-    />
+    <Settings v-if="settingsOpen" :lifecycle="lifecycle" @close="settingsOpen = false" />
     <CanvasEditor
       v-if="editingCanvas && session.doc.value.ui.elements[editingCanvas]"
       :id="editingCanvas"

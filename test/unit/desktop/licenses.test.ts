@@ -5,12 +5,11 @@ import { build } from 'vite-plus';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import type { BrowserWindow } from 'electron';
 import type { Metafile } from 'esbuild';
 import {
   BUNDLED_PACKAGES,
-  CODEX_NOTICES,
   LICENSE_FILE,
   bundledPackages,
   desktopLicenses,
@@ -23,7 +22,6 @@ import {
 } from '../../../scripts/licenses.ts';
 import { NOTICES_WINDOW, NoticesWindows, linkTarget } from '../../../desktop/licenses.ts';
 
-const repo = fileURLToPath(new URL('../../..', import.meta.url));
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -59,7 +57,7 @@ describe('which packages are bundled', () => {
       '/repo/src/editor/App.vue',
       '\0virtual:kit-types',
       '\0vite/preload-helper.js',
-      '/repo/node_modules/.cache/den-kit/codex/x',
+      '/repo/node_modules/.cache/den-kit/tool/x',
       '/repo/node_modules/@scope',
     ])
       expect(packageDir(id, root), id).toBeNull();
@@ -253,8 +251,8 @@ describe('the licenses page', () => {
 });
 
 describe("the desktop app's licenses", () => {
-  /** A repository with den-kit's own files, a bundled package, Electron and a staged Codex. */
-  function project(codexNotice = 'GStreamer notice') {
+  /** A repository with den-kit's own files, a bundled package, and Electron. */
+  function project() {
     const root = temp();
     write(root, {
       'package.json': JSON.stringify({ version: '9.9.9', license: 'MIT OR Apache-2.0' }),
@@ -267,14 +265,6 @@ describe("the desktop app's licenses", () => {
       'node_modules/main-pkg/package.json': pkg('main-pkg'),
       'node_modules/main-pkg/LICENSE': 'main-pkg license',
       'dist/bundled-packages.json': JSON.stringify(['node_modules/page-pkg']),
-      'build/licenses/codex/LICENSE': 'Codex license',
-      'build/licenses/codex/NOTICE': 'Codex notice',
-      'codex/arm64/bin/codex': 'binary',
-      'codex/arm64/codex-resources/voice/NOTICE.md': 'GStreamer notice',
-      'codex/arm64/codex-resources/voice/licenses/LGPL-2.1.txt': 'LGPL',
-      'codex/x64/bin/codex': 'binary',
-      'codex/x64/codex-resources/voice/NOTICE.md': codexNotice,
-      'codex/x64/codex-resources/voice/licenses/LGPL-2.1.txt': 'LGPL',
     });
     const metafile = {
       inputs: {},
@@ -284,19 +274,14 @@ describe("the desktop app's licenses", () => {
       root,
       builds: [join(root, 'dist/bundled-packages.json')],
       metafiles: [metafile],
-      codex: {
-        version: CODEX_NOTICES.version,
-        folders: [join(root, 'codex/arm64'), join(root, 'codex/x64')],
-      },
     };
   }
 
-  it('lists den-kit, the bundled packages, the Codex CLI with what comes with it, and Electron', () => {
+  it('lists den-kit, the bundled packages and Electron', () => {
     const page = desktopLicenses(project());
     const rows = [...page.matchAll(/<tr><td><a href="#[^"]+">([^<]+)<\/a><\/td><td>([^<]+)/g)];
     expect(rows.map(r => `${r[1]} ${r[2]}`)).toEqual([
       'den-kit 9.9.9',
-      `Codex CLI ${CODEX_NOTICES.version}`,
       'Electron 44.0.0',
       'main-pkg 1.2.3',
       'page-pkg 1.2.3',
@@ -304,33 +289,12 @@ describe("the desktop app's licenses", () => {
     for (const text of [
       'MIT text of den-kit',
       'Apache text of den-kit',
-      'Codex license',
-      'Codex notice',
-      '<h3>codex-resources/voice/NOTICE.md</h3>',
-      '<h3>codex-resources/voice/licenses/LGPL-2.1.txt</h3>',
       'Electron license',
       '<a href="LICENSES.chromium.html">',
       'main-pkg license',
       'page-pkg license',
     ])
       expect(page).toContain(text);
-    expect(page).not.toContain('<h3>bin/codex</h3>');
-  });
-
-  it("stops when the Codex CLI's notices are for another version, or differ between architectures", () => {
-    expect(() =>
-      desktopLicenses({ ...project(), codex: { ...project().codex, version: '0.0.1' } }),
-    ).toThrow(/Codex 0\.0\.1.*rust-v0\.0\.1/);
-    expect(() => desktopLicenses(project('another notice'))).toThrow(/same notices/);
-  });
-
-  it("keeps openai/codex's LICENSE and NOTICE for the Codex CLI den-kit bundles", () => {
-    const installed = JSON.parse(
-      readFileSync(join(repo, 'node_modules/@openai/codex/package.json'), 'utf8'),
-    ) as { version: string };
-    expect(CODEX_NOTICES.version).toBe(installed.version);
-    for (const file of CODEX_NOTICES.files)
-      expect(readFileSync(join(repo, file), 'utf8')).toContain('OpenAI');
   });
 });
 
@@ -447,8 +411,8 @@ describe('the notices windows', () => {
     notices.show(pages[0]!);
     const window = made[0]!;
     const preventDefault = vi.fn();
-    window.navigate!({ preventDefault }, 'https://github.com/openai/codex');
-    expect(openExternal).toHaveBeenCalledWith('https://github.com/openai/codex');
+    window.navigate!({ preventDefault }, 'https://www.electronjs.org');
+    expect(openExternal).toHaveBeenCalledWith('https://www.electronjs.org');
     window.navigate!({ preventDefault }, pathToFileURL(pages[1]!).href);
     expect(made.map(w => w.loaded)).toEqual(pages);
     window.navigate!({ preventDefault }, 'file:///etc/passwd');

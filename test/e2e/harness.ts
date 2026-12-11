@@ -12,7 +12,6 @@ import {
 } from 'playwright';
 import { createBridge, type Bridge } from '../../bridge/server.ts';
 import { SandboxServer } from '../../desktop/sandbox.ts';
-import { fakeCodex, type FakeCodex } from '../helpers/fake-codex.ts';
 import { startFakePod, type FakePod } from '../fakes/pod/fake-pod.ts';
 
 export const kitRoot = fileURLToPath(new URL('../..', import.meta.url));
@@ -28,7 +27,6 @@ export interface Harness {
   browser: Browser;
   url: string;
   bridge: Bridge | null;
-  codex: FakeCodex | null;
   pod: FakePod | null;
   close(): Promise<void>;
 }
@@ -38,10 +36,6 @@ export interface HarnessOptions {
   env?: Record<string, string>;
   /** Start the local AI bridge (default true). */
   bridge?: boolean;
-  /** Run the LLM path against the fake Codex app-server (never the real one). */
-  codex?:
-    | boolean
-    | { signedIn?: boolean; env?: Record<string, string>; timeouts?: Record<string, number> };
   /** A pod for the screen project: the test stand-in (this machine's bash and npm), never BrowserPod. Off: no pod (as without a key). */
   pod?: boolean;
 }
@@ -49,19 +43,8 @@ export interface HarnessOptions {
 export async function startHarness(options: HarnessOptions = {}): Promise<Harness> {
   for (const [k, v] of Object.entries(options.env ?? {})) process.env[k] = v;
   let bridge: Bridge | null = null;
-  let codex: FakeCodex | null = null;
   if (options.bridge !== false) {
-    if (options.codex) {
-      const c = options.codex === true ? {} : options.codex;
-      codex = fakeCodex({
-        signedIn: c.signedIn,
-        env: c.env,
-        client: c.timeouts ? { timeouts: c.timeouts } : {},
-      });
-      await codex.client.start();
-    }
     bridge = await createBridge({
-      codex: codex?.client,
       // As in `vp run dev`: code parts load from each work's own origin on the bridge's port.
       sandbox: new SandboxServer({
         port: 0,
@@ -70,8 +53,6 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
         refused: () => undefined,
       }),
       sandboxControl: true,
-      // As in `vp run dev`: Settings chooses the AI's model, effort and speed through the bridge.
-      settingsControl: { note: 'A choice here lasts until the test ends.' },
     });
     process.env.KIT_BRIDGE_TOKEN = bridge.token;
     process.env.KIT_BRIDGE_PORT = String(bridge.port);
@@ -103,13 +84,11 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     browser,
     url,
     bridge,
-    codex,
     pod,
     async close() {
       await h.browser.close();
       await h.server.close();
       await h.bridge?.close();
-      await h.codex?.cleanup();
       await h.pod?.close();
     },
   };

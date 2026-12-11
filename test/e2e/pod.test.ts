@@ -1,10 +1,4 @@
-// The AI's free environment. The (fake) model works in the pod like in any
-// web project — reads the guide, writes a code part with bash, runs TypeScript
-// and ESLint on it — and the part shows on the plugin from the pod's dev server,
-// reads and moves a knob, and undoes with the request. The pod here is the test
-// stand-in (this machine's bash, git, Node and npm behind BrowserPod's interface);
-// the code parts' frames, the page's cross-origin isolation and the message
-// protocol are the real ones.
+// Code parts and the Project tab use an isolated local stand-in for the pod.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,16 +8,6 @@ import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './ha
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
-const snapshot = (page: Page) =>
-  kit(page, k =>
-    JSON.stringify({
-      ui: k.doc.value.ui,
-      nodes: Object.keys(k.doc.value.nodes).sort(),
-      edges: Object.keys(k.doc.value.edges).sort(),
-      files: k.doc.value.files,
-    }),
-  );
-
 // Poll from Node so each asynchronous pod read finishes before checking its result.
 async function waitForPodFile(
   page: Page,
@@ -49,23 +33,6 @@ async function waitForPodFile(
   }
 }
 
-async function ask(page: Page, text: string, timeout = 300000) {
-  await page.keyboard.press('Control+k');
-  await page.keyboard.type(text);
-  await page.keyboard.press('Shift+Enter');
-  await page.waitForFunction(
-    t => {
-      const o = (window as any).__kit.requests.history.value.at(-1);
-      return o && o.text === t && !o.live && o.status !== 'thinking';
-    },
-    text,
-    { timeout },
-  );
-  return kit(page, k => {
-    const o = k.requests.history.value.at(-1);
-    return { status: o.status, label: o.label, steps: o.steps, message: o.message };
-  });
-}
 /** Wait until a code part on the plugin is ready; when it is not in time, say what it and the pod were doing. */
 async function partReady(page: Page, element: string, timeout: number) {
   try {
@@ -150,13 +117,13 @@ async function canvasPixels(page: Page, element: string, frame: Frame) {
 
 let h: Harness;
 before(async () => {
-  h = await startHarness({ codex: true, pod: true });
+  h = await startHarness({ pod: true });
 });
 after(async () => {
   await h?.close();
 });
 
-describe('the pod: a free environment for the AI', () => {
+describe('the pod: the project workspace', () => {
   it('shows the missing part and its path on the plugin and in the part report', async () => {
     const { page, errors } = await openKit(h);
     try {
@@ -189,155 +156,6 @@ describe('the pod: a free environment for the AI', () => {
       await page.close();
     }
   });
-
-  it(
-    'the AI writes a code part with bash, checks it with tsc and ESLint, puts it on the plugin; it reads and moves the knob; one ⌘Z takes it all back',
-    { timeout: 420000 },
-    async () => {
-      // This context is fresh. Creating a part's frame must not delete the editor's open database.
-      const { page, errors } = await openKit(h, { clearStorage: false });
-      await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
-      const before = await snapshot(page);
-      const line = await ask(page, 'make a code part');
-      assert.equal(line.status, 'applied', JSON.stringify(line));
-      assert.equal(
-        line.label,
-        'Created a meter code part and placed it on the plugin',
-        JSON.stringify(line),
-      );
-      assert.ok(
-        line.steps.some((s: string) => /^ran `npm run check && npm run lint`$/.test(s)),
-        line.steps.join(' | '),
-      );
-      // What the command changed is said once: the files kept in the work.
-      assert.ok(
-        line.steps.some((s: string) =>
-          /^ran `mkdir -p src\/parts && cat > src\/parts\/meter\.ts …` · kept \d+ files in the work ✓$/.test(
-            s,
-          ),
-        ),
-        line.steps.join(' | '),
-      );
-      // The work keeps the project (the template, the part); node_modules and dist stay in the pod.
-      const doc = await kit(page, k => k.doc.value);
-      assert.match(doc.files['src/parts/meter.ts'].text, /kit\.norm\('knob1'\)/);
-      assert.ok(
-        doc.files['package.json'] && doc.files['AGENTS.md'] && doc.files['src/kit/index.ts'],
-      );
-      assert.ok(
-        !Object.keys(doc.files).some(
-          (p: string) => /^(node_modules|dist|\.git)\//.test(p) || p === 'src/kit/controls.ts',
-        ),
-      );
-      assert.deepEqual(
-        { kind: doc.ui.elements.meter1.kind, part: doc.ui.elements.meter1.part },
-        { kind: 'code', part: 'meter' },
-      );
-      // What the model got back: the guide, real tool output with exit statuses, the look with the part drawn.
-      const replies = h.codex!.mcpCalls().map(c => c.text);
-      assert.ok(replies.some(r => /## Code parts/.test(r)));
-      assert.ok(replies.some(r => /\[exit 0/.test(r)));
-      assert.ok(!replies.some(r => /code part meter1[^"]*fails/.test(r)));
-      // The pod's git has the request as a commit.
-      await page.waitForFunction(() => (window as any).__kit.pod.log.value.length > 0);
-      const gitLog = await kit(
-        page,
-        async k => (await k.pod.bash('git log --oneline', { who: 'den-kit' })).output,
-      );
-      assert.match(gitLog, /den-kit AI: Created a meter code part and placed it on the plugin/);
-
-      // On the plugin: the part's page from the pod's dev server, drawing the knob.
-      await page.click('[data-testid=ai-show-plugin]');
-      await partReady(page, 'meter1', 60000);
-      const frame = await partFrame(page, 'meter');
-      const height = () => frame.evaluate(() => document.getElementById('meter-bar')!.style.height);
-      const norm = () =>
-        kit(page, k => {
-          const n = k.doc.value.nodes.knob1;
-          const v = n.values.value,
-            min = n.config.min,
-            max = n.config.max;
-          return Math.log(v / min) / Math.log(max / min);
-        });
-      const initialHeight = `${Math.round((await norm()) * 100)}%`;
-      // The ready message precedes the first animation frame that draws the controls.
-      await frame.waitForFunction(
-        h => document.getElementById('meter-bar')?.style.height === h,
-        initialHeight,
-      );
-      assert.equal(await height(), initialHeight);
-      // The knob moves (the person turns it): the part follows.
-      const initialValue = await kit(page, k => k.doc.value.nodes.knob1.values.value);
-      await kit(page, k =>
-        k.commit([{ op: 'setValue', node: 'knob1', port: 'value', value: 200 }], { label: 'turn' }),
-      );
-      await frame.waitForFunction(
-        h => document.getElementById('meter-bar')!.style.height === h,
-        `${Math.round((await norm()) * 100)}%`,
-      );
-      // A click on the part sets the knob (near the top: near the top of its range), as one undo step.
-      const valueBefore = await kit(page, k => k.doc.value.nodes.knob1.values.value);
-      await frame.click('#root', { position: { x: 30, y: 8 } });
-      await page.waitForFunction(
-        v => (window as any).__kit.doc.value.nodes.knob1.values.value !== v,
-        valueBefore,
-        { timeout: 10000 },
-      );
-      assert.ok((await norm()) > 0.9, `norm ${await norm()}`);
-      // ⌘Z pressed while the part has the focus reaches den-kit: the click is undone.
-      const meter = page.locator('[data-element=meter1] iframe');
-      assert.ok(await meter.evaluate(el => document.activeElement === el));
-      await page.keyboard.press('Control+z');
-      await page.waitForFunction(
-        v => (window as any).__kit.doc.value.nodes.knob1.values.value === v,
-        valueBefore,
-        { timeout: 10000 },
-      );
-      // Tab moves focus out before the kit passes the key on. Only the browser handles that Tab.
-      const tab = await meter.evaluateHandle(iframe => {
-        const result = { reported: false, forwarded: false };
-        iframe.parentElement!.addEventListener(
-          'keydown',
-          e => {
-            if (e.key === 'Tab') result.forwarded = true;
-          },
-          { once: true },
-        );
-        function report(e: MessageEvent) {
-          if (e.source !== (iframe as HTMLIFrameElement).contentWindow) return;
-          if (e.data?.type !== 'key' || e.data.kind !== 'keydown' || e.data.key !== 'Tab') return;
-          result.reported = true;
-          window.removeEventListener('message', report);
-        }
-        window.addEventListener('message', report);
-        return result;
-      });
-      await page.keyboard.press('Tab');
-      await page.waitForFunction(result => result.reported, tab);
-      assert.ok(await meter.evaluate(el => document.activeElement !== el));
-      assert.equal(await tab.evaluate(result => result.forwarded), false);
-      // Click outside the part. The next undo goes through the editor and undoes only the turn.
-      const pluginTab = page.getByTestId('view-plugin');
-      await pluginTab.click();
-      assert.ok(await pluginTab.evaluate(el => document.activeElement === el));
-      await page.keyboard.press('Control+z');
-      await page.waitForFunction(
-        v => (window as any).__kit.doc.value.nodes.knob1.values.value === v,
-        initialValue,
-      );
-      // Undo the whole AI request: the project, the part and the knob go.
-      await page.keyboard.press('Control+z');
-      assert.equal(await snapshot(page), before);
-      // The pod follows the work: the part's file is gone from it too.
-      await waitForPodFile(page, 'src/parts/meter.ts', null);
-      assert.deepEqual(errors, []);
-      assert.deepEqual(h.codex!.violations(), []);
-      await page.close();
-    },
-  );
 
   it(
     'a code part notifies its subscribers for external moves, its own set and setNorm, without repeating the host acknowledgment',
@@ -617,39 +435,6 @@ export default part({ mount(root, kit) {
     );
     await page.close();
   });
-
-  it(
-    'a broken part: the plugin shows its error, the AI sees it in kit_look, fixes the file, and the part runs',
-    { timeout: 300000 },
-    async () => {
-      const { page, errors } = await openKit(h);
-      await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
-      const line = await ask(page, 'fix the broken part');
-      assert.equal(line.status, 'applied', JSON.stringify(line));
-      assert.equal(line.label, 'Fixed the broken part', JSON.stringify(line));
-      const looks = h
-        .codex!.mcpCalls()
-        .filter(c => /Looked at the plugin/.test(c.text))
-        .map(c => c.text);
-      assert.match(
-        looks.at(-2)!,
-        /The code part oops1 fails: mount: Error: oops: the canvas is missing/,
-      );
-      assert.doesNotMatch(looks.at(-1)!, /oops1 fails/);
-      await page.click('[data-testid=ai-show-plugin]');
-      await partReady(page, 'oops1', 60000);
-      const frame = await partFrame(page, 'oops');
-      assert.equal(
-        await frame.evaluate(() => document.getElementById('root')!.textContent),
-        'fixed',
-      );
-      assert.deepEqual(errors, []);
-      await page.close();
-    },
-  );
 
   it(
     'a code part comes back when the dev server starts again (as after an install)',

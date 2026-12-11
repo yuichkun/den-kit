@@ -1,16 +1,13 @@
 // The license notices the desktop app shows under Help → Licenses (desktop/licenses.ts):
 // licenses.html in the app's resources lists den-kit's own license, every npm package
-// the app bundles, the native Codex CLI and Electron, each with its license and notice
+// the app bundles and Electron, each with its license and notice
 // files. The bundlers say which packages are bundled: bundledPackages() for the page
 // and the player (bundled-packages.json in each build) and esbuild's metafile for the
 // main process (scripts/build-desktop.ts).
 //
 // A package that includes no license text gets the standard text of the license its
 // package.json names, from build/licenses (MIT.txt is SPDX's text without its copyright
-// line, which such a package does not give); the build stops for any other license. The
-// Codex CLI's npm package has neither LICENSE nor NOTICE, so build/licenses/codex holds
-// openai/codex's from the tag rust-v<CODEX_NOTICES.version>, and the build stops for
-// another Codex version until they are copied from that version's tag.
+// line, which such a package does not give); the build stops for any other license.
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import type { Metafile } from 'esbuild';
@@ -18,12 +15,6 @@ import type { Plugin } from 'vite-plus';
 
 /** What each Vite build writes next to its files: the folders of the npm packages it bundles. */
 export const BUNDLED_PACKAGES = 'bundled-packages.json';
-
-/** openai/codex's LICENSE and NOTICE, from its tag rust-v<version>. */
-export const CODEX_NOTICES = {
-  version: '0.160.1',
-  files: ['build/licenses/codex/LICENSE', 'build/licenses/codex/NOTICE'],
-};
 
 /** The standard texts of licenses that a package may name without including the text. */
 const STANDARD_TEXTS: Record<string, string> = { MIT: 'build/licenses/MIT.txt' };
@@ -263,22 +254,12 @@ export function desktopLicenses(options: {
   builds: string[];
   /** The packages esbuild bundled into the main process and the preload script. */
   metafiles: Metafile[];
-  /** The staged native Codex CLI: its version, and its folder for each architecture. */
-  codex: { version: string; folders: string[] };
 }): string {
-  const { root, codex } = options;
-  if (codex.version !== CODEX_NOTICES.version)
-    throw new Error(
-      `build/licenses/codex holds the LICENSE and NOTICE of Codex ${CODEX_NOTICES.version}, but den-kit bundles Codex ${codex.version}. Copy both files from https://github.com/openai/codex/tree/rust-v${codex.version} and set CODEX_NOTICES.version in scripts/licenses.ts.`,
-    );
+  const { root } = options;
   const dirs = new Set([
     ...options.builds.flatMap(file => JSON.parse(read(file)) as string[]),
     ...options.metafiles.flatMap(metafile => metafilePackages(metafile, root)),
   ]);
-  // The notices that come with the native CLI, such as its voice libraries'; the same for every architecture.
-  const [packaged, ...others] = codex.folders.map(folder => licenseTexts(folder, true));
-  if (!packaged || others.some(o => JSON.stringify(o) !== JSON.stringify(packaged)))
-    throw new Error('The staged Codex CLIs do not come with the same notices.');
   const pkg = JSON.parse(read(join(root, 'package.json'))) as PackageJson;
   const electron = JSON.parse(
     read(join(root, 'node_modules/electron/package.json')),
@@ -296,24 +277,6 @@ export function desktopLicenses(options: {
     },
     [
       ...[...dirs].map(dir => packageNotice(dir, root)),
-      {
-        name: 'Codex CLI',
-        version: codex.version,
-        license: 'Apache-2.0',
-        note: packaged.length
-          ? 'Notices for the software that comes with the Codex CLI follow its own, each named by its path in den-kit.app/Contents/Resources/codex.'
-          : undefined,
-        links: [
-          { text: 'https://github.com/openai/codex', href: 'https://github.com/openai/codex' },
-        ],
-        texts: [
-          ...CODEX_NOTICES.files.map(file => ({
-            title: file.split('/').at(-1)!,
-            text: read(join(root, file)),
-          })),
-          ...packaged,
-        ],
-      },
       {
         name: 'Electron',
         version: electron.version,

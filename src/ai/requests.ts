@@ -22,7 +22,7 @@ export type RouteKind = 'llm' | 'none';
 /** The most characters a request carries; the prompt fields hold no more, so nothing is cut unseen. */
 export const MAX_REQUEST = 1000;
 
-export const NO_LLM_REASON = 'The AI is not available. Connect ChatGPT to send a request.';
+export const NO_LLM_REASON = 'The AI is not available.';
 
 export interface AgentLane {
   id: string;

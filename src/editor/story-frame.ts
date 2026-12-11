@@ -96,9 +96,9 @@ function storyAI(): AI {
   return {
     state: ref<AIConnection>('online'),
     detail: ref(''),
-    status: ref<AIStatus | null>({ codex: { state: 'ok', plan: 'Plus', images: true } }),
+    status: ref<AIStatus | null>({ state: 'ok', images: true }),
     online: true,
-    codexReady: true,
+    ready: true,
     start() {},
     stop() {},
     retryNow() {},
@@ -108,10 +108,8 @@ function storyAI(): AI {
     conversation: async () => null,
     llmSteer: () => false,
     llmStop: () => false,
-    llmAnswer: () => false,
     llmForget: () => false,
     toolResult: () => false,
-    codexRetry: () => false,
     telemetry() {},
     wording: {
       technical: false,
@@ -120,10 +118,7 @@ function storyAI(): AI {
       stopped: () => unavailable,
       activity: () => null,
       retrying: message => message,
-      skippedQuestion: null,
     },
-    settings: null,
-    account: null,
   };
 }
 

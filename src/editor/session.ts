@@ -226,7 +226,7 @@ export class KitSession {
   readonly keys: KeyNames;
   /** The LLM request history; null when not wired (unit tests). */
   requests: AiRequests | null = null;
-  /** The LLM path (Codex through the bridge); null when not wired. */
+  /** The LLM path (provided by the host); null when not wired. */
   llm: LlmController | null = null;
   /** The pod (BrowserPod): the screen project's workbench for the AI and the person; null when not wired (unit tests). */
   pod: PodSession | null = null;

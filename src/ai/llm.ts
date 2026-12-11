@@ -17,8 +17,7 @@
 // shown only in the panel of the work it is about. A request this page stopped
 // while the bridge could not hear it is stopped there once the page is back; one
 // the bridge lost (it restarted) fails, with what was being added to it, and none
-// of it runs on its own. The runtime never gets to ask the person: questions are
-// answered empty.
+// of it runs on its own.
 //
 // Sub-agents are the runtime's: the request's AI starts them, and den-kit knows
 // them by the runtime's id on their tool calls. A sub-agent says what it will
@@ -80,14 +79,13 @@ export type LlmTransport = Pick<
   | 'llmStart'
   | 'llmSteer'
   | 'llmStop'
-  | 'llmAnswer'
   | 'llmForget'
   | 'toolResult'
   | 'conversation'
   | 'onLlm'
   | 'telemetry'
   | 'status'
-  | 'codexReady'
+  | 'ready'
   | 'online'
   | 'wording'
 >;
@@ -315,10 +313,10 @@ export class LlmController {
   }
 
   get ready() {
-    return this.bridge.codexReady;
+    return this.bridge.ready;
   }
   get off() {
-    const c = this.bridge.status.value?.codex;
+    const c = this.bridge.status.value ?? undefined;
     return !this.bridge.online || !c || c.state === 'off';
   }
   get running() {
@@ -327,7 +325,10 @@ export class LlmController {
 
   /** Why the LLM cannot take a request right now. */
   reason(): string {
-    return this.bridge.wording.unavailable(this.bridge.online, this.bridge.status.value?.codex);
+    return this.bridge.wording.unavailable(
+      this.bridge.online,
+      this.bridge.status.value ?? undefined,
+    );
   }
 
   /** Send a request with its attachments. Always returns its history line. */
@@ -653,7 +654,7 @@ export class LlmController {
     const sub = agent !== turn.lead && agent.id !== 'request';
     return {
       catalog: this.session.catalog,
-      images: !!this.bridge.status.value?.codex.images,
+      images: !!this.bridge.status.value?.images,
       read: () => this.session.doc.value,
       myParts: () => this.session.myParts.value,
       land: (intents, label, seen, reread) => this.land(turn, agent, intents, label, seen, reread),
@@ -1132,17 +1133,10 @@ export class LlmController {
       case 'retrying':
         this.activity(turn, agent, this.bridge.wording.retrying(event.message));
         return;
-      case 'question':
-        // Nobody is asked to choose: an empty answer, and the runtime decides itself.
-        this.bridge.llmAnswer(turn.id, event.question, {});
-        if (this.bridge.wording.skippedQuestion)
-          this.step(turn, agent, this.bridge.wording.skippedQuestion);
-        return;
       case 'usage':
         agent.usage = event.total;
         this.syncLanes(turn);
         return;
-      case 'question.resolved':
       case 'steered':
         return;
       case 'done':

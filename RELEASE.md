@@ -108,7 +108,7 @@ None of this is needed to open or test pull requests.
   `APPLE_KEYCHAIN_PROFILE` with a profile saved by `xcrun notarytool store-credentials`. Without
   them, or for apps that are not signed with a Developer ID, it skips notarization.
 - `vp run desktop:check-artifacts release [--signed | --notarized]` checks the output: both
-  architectures, the update feed, the bundled Codex CLI, and optionally the signature and
+  architectures, the update feed, and optionally the signature and
   notarization.
 - `vp run desktop:check-update` proves the update path end to end. After `vp run desktop:build`, it
   builds the current version and the next two patch versions for this Mac, installs the oldest into a

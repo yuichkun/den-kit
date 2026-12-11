@@ -158,7 +158,7 @@ async function sketchNow() {
   session.inking.value = null;
   preparing.value = true;
   try {
-    return await takeSketch(session, { pictures: !!session.bridge?.status.value?.codex.images });
+    return await takeSketch(session, { pictures: !!session.bridge?.status.value?.images });
   } finally {
     preparing.value = false;
   }
@@ -249,7 +249,7 @@ const meta = (o: Outcome) =>
         .filter(Boolean)
         .join(' · ');
 const routeTitle = (o: Outcome) =>
-  technical && o.route === 'llm' ? 'Answered by the LLM (Codex)' : 'Request duration';
+  technical && o.route === 'llm' ? 'Answered by the LLM' : 'Request duration';
 
 // ---- keys --------------------------------------------------------------------
 const inPrompt = (e: Event) => e.target === input.value;

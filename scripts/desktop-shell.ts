@@ -16,9 +16,6 @@ export async function waitForShell(
     if (matches(info)) return info;
     if (Date.now() >= deadline) {
       const last = {
-        codex: info.codex.state,
-        login: info.login,
-        aiBusy: info.aiBusy,
         update: info.update,
       };
       throw new Error(
