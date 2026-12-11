@@ -112,9 +112,12 @@ export class AiRequests {
       () => session.conversation.value,
       () => void this.readEarlier(),
     );
-    session.bridge?.onStatus(() => {
-      if (this.readFor !== session.conversation.value) void this.readEarlier();
-    });
+    watch(
+      () => session.bridge?.state.value,
+      () => {
+        if (this.readFor !== session.conversation.value) void this.readEarlier();
+      },
+    );
     void this.readEarlier();
     session.onHistory((kind, tx) => {
       // Undoing or redoing a fresh start opens the conversation it left (what was said there shows).
@@ -142,7 +145,13 @@ export class AiRequests {
   private async readEarlier() {
     const thread = this.session.conversation.value;
     const bridge = this.session.bridge;
-    if (!thread || !bridge?.online || this.readFor === thread || this.history.value.length) return;
+    if (
+      !thread ||
+      bridge?.state.value.connection !== 'online' ||
+      this.readFor === thread ||
+      this.history.value.length
+    )
+      return;
     const lines = await bridge.conversation(thread);
     if (this.session.conversation.value !== thread || !lines) return;
     this.readFor = thread;

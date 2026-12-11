@@ -2,6 +2,7 @@
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, waitFor } from 'storybook/test';
+import type { AIAccess, AISettingsInfo, AISettingsControl } from '../host/ai.ts';
 import type { Lifecycle } from '../host/index.ts';
 import Settings from './Settings.vue';
 import { editorParameters, mount, storySession } from './story-frame.ts';
@@ -18,7 +19,11 @@ const lifecycle: Lifecycle = {
 };
 
 /** The Settings dialog with what the host provides. */
-const dialog = (host: { lifecycle: Lifecycle | null }): StoryObj => ({
+const dialog = (host: {
+  lifecycle: Lifecycle | null;
+  access?: AIAccess;
+  settings?: AISettingsControl;
+}): StoryObj => ({
   render: () => {
     // Settings shows the person's choice: the theme picked in the toolbar is kept as it.
     useTheme(theme.value.id, { keep: true });
@@ -56,3 +61,49 @@ type Story = StoryObj;
 export const Theme: Story = dialog({ lifecycle: null });
 
 export const UpdateReady: Story = dialog({ lifecycle });
+
+const choices: AISettingsInfo = {
+  aiBusy: false,
+  settings: { model: 'studio', effort: '', speed: '' },
+  models: [{ id: 'studio', name: 'Studio', isDefault: true, efforts: [], speeds: [] }],
+  runtime: {
+    state: 'ok',
+    model: 'Studio',
+    capabilities: { images: true, subAgents: 4, webSearch: false, conversations: 'kept' },
+    plan: null,
+  },
+};
+const settings: AISettingsControl = { info: async () => choices, save: async () => choices };
+const access: AIAccess = {
+  info: async () => ({
+    ways: [
+      {
+        id: 'plan',
+        kind: 'sign-in',
+        name: 'Studio plan',
+        note: 'Requests use your plan allowance.',
+        usage: true,
+        state: { is: 'on' },
+      },
+      {
+        id: 'key',
+        kind: 'key',
+        name: 'Studio API key',
+        note: 'Enter a key in the app window.',
+        usage: false,
+        state: { is: 'off' },
+      },
+      { id: 'local', kind: 'local', name: 'On this computer', usage: false, state: { is: 'on' } },
+    ],
+    using: 'plan',
+    aiBusy: false,
+  }),
+  turnOn: async () => {},
+  remove: async () => {},
+  use: async () => {},
+  cancel: async () => {},
+  reconnect: async () => {},
+  openUsage: async () => {},
+};
+export const Connections: Story = dialog({ lifecycle, settings, access });
+export const DevelopmentHost: Story = dialog({ lifecycle: null, settings });

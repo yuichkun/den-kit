@@ -2,9 +2,8 @@
 
 den-kit is an app for making instruments and effects. You build the sound by patching
 [den](https://www.npmjs.com/package/@denaudio/den) DSP blocks, build the screen that
-plays it, and play it with your keyboard or a MIDI controller. You make it together with
-an AI that works on the same patch and the same screen, and anything it changes can be
-undone.
+plays it, and play it with your keyboard or a MIDI controller. In the desktop app and
+development editor, choose a starting work or begin with an empty patch.
 
 den-kit gives you good starting points: den blocks that sound good as they are, and
 ready-made UI components that are easy to use and look right together. When those are

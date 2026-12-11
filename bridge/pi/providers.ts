@@ -1,0 +1,172 @@
+// First-party catalogs are fetched only when the host enables a connection.
+// The editor sees the offered models. The runtime receives just the selected connection.
+import { createModels, createProvider, type Provider } from '@earendil-works/pi-ai/models';
+import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
+import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
+import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
+import type { Model } from '@earendil-works/pi-ai';
+import type { AIModel } from '../../src/host/ai.ts';
+
+export type Route = 'plan' | 'openai' | 'anthropic' | 'ollama';
+export interface CatalogItem {
+  id: string;
+  name: string;
+  images: boolean;
+  contextWindow: number;
+}
+export interface Connection {
+  route: Route;
+  catalog: CatalogItem[];
+  credential?: string;
+}
+const local = 'http://127.0.0.1:11434';
+const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object';
+const rows = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.filter(object) : []);
+
+export async function listModels(
+  route: Route,
+  key: string | undefined,
+  signal: AbortSignal,
+  request = fetch,
+): Promise<CatalogItem[]> {
+  async function json(url: string, init: RequestInit = {}) {
+    const response = await request(url, {
+      ...init,
+      redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+    });
+    if (!response.ok) throw Error('Could not verify this connection.');
+    const body: unknown = await response.json();
+    if (!object(body)) throw Error('The model list could not be read.');
+    return body;
+  }
+  if (route === 'ollama') {
+    const { models } = await json(local + '/api/tags');
+    const result: CatalogItem[] = [];
+    for (const row of rows(models)) {
+      if (typeof row.name !== 'string') continue;
+      const show = await json(local + '/api/show', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: row.name }),
+      });
+      if (!Array.isArray(show.capabilities) || !show.capabilities.includes('tools')) continue;
+      const info = object(show.model_info) ? show.model_info : {};
+      const max = info[String(info['general.architecture']) + '.context_length'];
+      result.push({
+        id: row.name,
+        name: row.name,
+        images: show.capabilities.includes('vision'),
+        contextWindow: typeof max === 'number' && max > 0 ? max : 4096,
+      });
+    }
+    return result;
+  }
+  if (!key) throw Error('The connection needs authorization.');
+  const native = route === 'anthropic' ? anthropicProvider() : openaiProvider();
+  const known = new Map(native.getModels().map(model => [model.id, model]));
+  const result: CatalogItem[] = [];
+  let url =
+    route === 'anthropic'
+      ? 'https://api.anthropic.com/v1/models?limit=100'
+      : 'https://api.openai.com/v1/models';
+  const headers: Record<string, string> =
+    route === 'anthropic'
+      ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
+      : { authorization: 'Bearer ' + key };
+  const cursors = new Set<string>();
+  while (url) {
+    const page = await json(url, { headers });
+    for (const row of rows(route === 'plan' ? page.models : page.data)) {
+      if (route === 'plan' && row.visibility !== 'list') continue;
+      const id = route === 'plan' ? row.slug : row.id;
+      if (typeof id !== 'string') continue;
+      const model = known.get(id);
+      if (!model) continue;
+      result.push({
+        id,
+        name: typeof row.display_name === 'string' ? row.display_name : model.name,
+        images: model.input.includes('image'),
+        contextWindow: model.contextWindow,
+      });
+    }
+    url = '';
+    if (
+      route === 'anthropic' &&
+      page.has_more === true &&
+      typeof page.last_id === 'string' &&
+      !cursors.has(page.last_id)
+    ) {
+      cursors.add(page.last_id);
+      url =
+        'https://api.anthropic.com/v1/models?limit=100&after_id=' +
+        encodeURIComponent(page.last_id);
+    }
+  }
+  return result;
+}
+
+export function offeredModels(c: Connection): AIModel[] {
+  const native =
+    c.route === 'ollama'
+      ? []
+      : (c.route === 'anthropic' ? anthropicProvider() : openaiProvider()).getModels();
+  return c.catalog.map((item, index) => {
+    const model = native.find(m => m.id === item.id);
+    return {
+      id: item.id,
+      name: item.name,
+      isDefault: index === 0,
+      speeds: [],
+      efforts: model?.reasoning
+        ? ['low', 'medium', 'high'].filter(
+            level => model.thinkingLevelMap?.[level as 'low' | 'medium' | 'high'] !== null,
+          )
+        : [],
+    };
+  });
+}
+
+export function connectionModels(c: Connection) {
+  const models = createModels({
+    authContext: { env: async () => undefined, fileExists: async () => false },
+  });
+  const auth = {
+    apiKey: {
+      name: 'Selected connection',
+      resolve: async () => ({ auth: { apiKey: c.route === 'ollama' ? 'ollama' : c.credential } }),
+    },
+  };
+  let provider: Provider;
+  if (c.route === 'ollama') {
+    const catalog: Model<'openai-completions'>[] = c.catalog.map(m => ({
+      id: m.id,
+      name: m.name,
+      provider: 'ollama',
+      api: 'openai-completions',
+      baseUrl: local + '/v1',
+      input: m.images ? ['text', 'image'] : ['text'],
+      reasoning: false,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: m.contextWindow,
+      maxTokens: Math.min(m.contextWindow, 4096),
+    }));
+    provider = createProvider({
+      id: 'ollama',
+      baseUrl: local + '/v1',
+      models: catalog,
+      auth,
+      api: openAICompletionsApi(),
+    });
+  } else {
+    if (!c.credential) throw Error('The connection needs authorization.');
+    const native = c.route === 'anthropic' ? anthropicProvider() : openaiProvider();
+    provider = {
+      ...native,
+      auth,
+      getModels: () => native.getModels().filter(m => c.catalog.some(item => item.id === m.id)),
+    };
+  }
+  models.setProvider(provider);
+  return { models, provider: provider.id };
+}

@@ -1,7 +1,5 @@
-// A narrow window, such as a laptop's browser zoomed in: the AI panel folds away and opens
-// over the workspace, the palette keeps its categories and tiles in reach, and the
-// inspector, the plugin and its Edit inspector stay readable. Wide windows stay as they
-// were. Browser zoom is emulated by the CSS size it leaves (1280×720 at 125% is 1024×576).
+// The palette, inspector and plugin controls stay reachable in a narrow window.
+// Browser zoom is emulated by the CSS size it leaves (1280×720 at 125% is 1024×576).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Locator, Page } from 'playwright';

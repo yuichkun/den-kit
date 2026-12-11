@@ -14,6 +14,9 @@ import {
   type ClientMessage,
   type ServerMessage,
 } from './protocol.ts';
+import { EditorTurns } from './turns.ts';
+import type { AgentRuntime } from './runtime.ts';
+import type { AIAccess, RuntimeStatus } from '../src/host/ai.ts';
 import { Telemetry } from './telemetry.ts';
 import type { SandboxServer, SandboxWork } from '../desktop/sandbox.ts';
 
@@ -23,6 +26,8 @@ export const SANDBOX_PATH = '/__kit/sandbox';
 const MAX_TELEMETRY_BYTES = 64 * 1024;
 
 export interface BridgeOptions {
+  runtime?: AgentRuntime;
+  access?: AIAccess;
   port?: number;
   token?: string;
   /** Page origins allowed to connect, e.g. http://127.0.0.1:5180 (both 127.0.0.1 and localhost are added for each port). */
@@ -43,6 +48,7 @@ export interface BridgeOptions {
 }
 
 interface Tab {
+  turns: EditorTurns | null;
   socket: WebSocket;
   id: string;
   tab: string;
@@ -85,10 +91,15 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
   let origins = expandOrigins(options.origins ?? []);
   const tabs = new Set<Tab>();
   let nextTab = 1;
+  const status = (): RuntimeStatus =>
+    options.runtime?.status ?? { state: 'setup', fix: 'Choose an AI connection.' };
 
   const send = (socket: WebSocket, message: ServerMessage) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
   };
+  const unsubscribe = options.runtime?.onStatus(value => {
+    for (const tab of tabs) send(tab.socket, { t: 'status', status: value });
+  });
   const originAllowed = (origin: string | undefined) => !!origin && origins.has(origin);
   /** POST /__kit/sandbox from the development host's page: open or close a work's sandbox origin. */
   function controlSandbox(sandbox: SandboxServer, req: IncomingMessage, res: ServerResponse) {
@@ -199,7 +210,18 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       }
       const parsed = parseClientMessage(data.toString());
       if ('error' in parsed) {
-        send(socket, { t: 'error', message: parsed.error });
+        if (tab && parsed.request)
+          send(socket, {
+            t: 'llm.event',
+            id: parsed.request,
+            event: {
+              kind: 'done',
+              status: 'failed',
+              ms: 0,
+              error: { message: parsed.error, code: 'refused' },
+            },
+          });
+        else send(socket, { t: 'error', message: parsed.error });
         return;
       }
       if (!tab) {
@@ -226,7 +248,12 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
           tabs.delete(previous);
           previous.socket.close(CLOSE.replaced, 'replaced by a newer connection');
         }
-        tab = { socket, id: `t${nextTab++}`, tab: parsed.tab, alive: true };
+        const turns = options.runtime
+          ? new EditorTurns(options.runtime, options.access ?? null, message =>
+              send(socket, message),
+            )
+          : null;
+        tab = { turns, socket, id: `t${nextTab++}`, tab: parsed.tab, alive: true };
         tabs.add(tab);
         socket.on('pong', () => {
           if (tab) tab.alive = true;
@@ -235,6 +262,8 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
           t: 'welcome',
           protocol: PROTOCOL_VERSION,
           bridge: BRIDGE_VERSION,
+          status: status(),
+          running: [],
         });
         return;
       }
@@ -242,7 +271,10 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
     });
     socket.on('close', () => {
       clearTimeout(helloTimer);
-      if (tab) tabs.delete(tab);
+      if (tab) {
+        tab.turns?.close();
+        tabs.delete(tab);
+      }
     });
     socket.on('error', error => log(`socket error: ${error.message}`));
   }
@@ -253,7 +285,7 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
         send(tab.socket, { t: 'error', message: 'already said hello' });
         return;
       case 'status.get':
-        send(tab.socket, { t: 'status', id: message.id, bridge: BRIDGE_VERSION });
+        send(tab.socket, { t: 'status', id: message.id, status: status() });
         return;
       case 'telemetry': {
         const text = JSON.stringify(message.record);
@@ -263,6 +295,30 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
         }
         telemetry?.write('trace', { tab: tab.tab, ...message.record });
         return;
+      }
+      default: {
+        const ref = 'id' in message ? message.id : undefined;
+        const refused = () => {
+          if (message.t === 'llm.start' || message.t === 'llm.steer') {
+            send(tab.socket, {
+              t: 'llm.event',
+              id: message.id,
+              event: {
+                kind: 'done',
+                status: 'failed',
+                ms: 0,
+                error: { message: 'AI is unavailable.', code: 'refused' },
+              },
+            });
+          } else
+            send(tab.socket, {
+              t: 'error',
+              message: 'The AI operation could not be completed.',
+              ref,
+            });
+        };
+        if (tab.turns) void tab.turns.handle(message).catch(refused);
+        else refused();
       }
     }
   }
@@ -304,6 +360,9 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
     tabs: () => [...tabs].map(({ id, tab }) => ({ id, tab })),
     async close() {
       clearInterval(heartbeat);
+      unsubscribe?.();
+      for (const t of tabs) t.turns?.close();
+      await options.runtime?.stop();
       for (const t of tabs) t.socket.terminate();
       tabs.clear();
       wss.close();

@@ -864,10 +864,10 @@ const selectionBox = computed(() => {
           >
             <span>{{ b.name }}</span>
           </div>
-          <InkLayer view="plugin" :width="W" :height="H" />
+          <InkLayer v-if="session.requests" view="plugin" :width="W" :height="H" />
         </template>
       </PluginWindow>
-      <InkToolbar v-if="inking" view="plugin" @underlay="layUnder" />
+      <InkToolbar v-if="session.requests && inking" view="plugin" @underlay="layUnder" />
       <InsertMenu
         v-if="menu"
         :at="{ x: menu.left, y: menu.top }"

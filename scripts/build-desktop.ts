@@ -44,6 +44,31 @@ const preload = await build({
   target: 'node24',
   metafile: true,
 });
+const worker = await build({
+  absWorkingDir: root,
+  entryPoints: [join(root, 'desktop/ai-worker.ts')],
+  outfile: join(app, 'ai-worker.mjs'),
+  platform: 'node',
+  format: 'esm',
+  bundle: true,
+  banner: {
+    js: "import { createRequire as kitCreateRequire } from 'node:module'; const require=kitCreateRequire(import.meta.url);",
+  },
+  external: ['electron'],
+  target: 'node24',
+  metafile: true,
+});
+const keyPreload = await build({
+  absWorkingDir: root,
+  entryPoints: [join(root, 'desktop/key-preload.ts')],
+  outfile: join(app, 'key-preload.cjs'),
+  platform: 'node',
+  format: 'cjs',
+  bundle: true,
+  external: ['electron'],
+  target: 'node24',
+  metafile: true,
+});
 // The builds' package lists are for the license notices, not for the app.
 cpSync(join(root, 'dist'), join(app, 'renderer'), {
   recursive: true,
@@ -81,7 +106,7 @@ writeFileSync(
   desktopLicenses({
     root,
     builds: [join(root, 'dist', BUNDLED_PACKAGES), join(root, 'dist/player', BUNDLED_PACKAGES)],
-    metafiles: [main.metafile, preload.metafile],
+    metafiles: [main.metafile, preload.metafile, worker.metafile, keyPreload.metafile],
   }),
 );
 console.log('Desktop app and notices built.');

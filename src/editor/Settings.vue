@@ -18,8 +18,8 @@ import { THEMES, savedTheme, useTheme } from './theme.ts';
 import { holdKeys } from './keys.ts';
 
 const props = defineProps<{
-  settings: AISettingsControl | null;
-  access: AIAccess | null;
+  settings?: AISettingsControl | null;
+  access?: AIAccess | null;
   lifecycle: Lifecycle | null;
 }>();
 const emit = defineEmits<{ close: [] }>();
@@ -241,28 +241,54 @@ onBeforeUnmount(() => {
       <div v-if="info && (info.access || info.ai || update || info.version)" class="settings-body">
         <template v-if="info.access">
           <h3>AI connections</h3>
-          <section v-for="way in info.access.ways" :key="way.id" class="ai-way" :aria-label="way.name">
+          <section
+            v-for="way in info.access.ways"
+            :key="way.id"
+            class="ai-way"
+            :aria-label="way.name"
+          >
             <strong class="as-written">{{ way.name }}</strong>
             <span v-if="info.access.using === way.id"> · In use</span>
             <p v-if="way.note" class="help">{{ way.note }}</p>
             <p v-if="way.state.is === 'error'" role="alert">{{ way.state.message }}</p>
             <div class="actions">
               <template v-if="way.state.is === 'on'">
-                <button v-if="info.access.using !== way.id" :disabled="busy || aiBusy" @click="changeWay('use', way.id)">Use</button>
-                <button v-if="way.usage" :disabled="busy" @click="changeWay('openUsage', way.id)">Manage usage</button>
-                <button :disabled="busy || aiBusy" @click="changeWay('remove', way.id)">Remove</button>
+                <button
+                  v-if="info.access.using !== way.id"
+                  :disabled="busy || aiBusy"
+                  @click="changeWay('use', way.id)"
+                >
+                  Use
+                </button>
+                <button v-if="way.usage" :disabled="busy" @click="changeWay('openUsage', way.id)">
+                  Manage usage
+                </button>
+                <button :disabled="busy || aiBusy" @click="changeWay('remove', way.id)">
+                  Remove
+                </button>
               </template>
               <template v-else-if="way.state.is === 'turning-on'">
-                <span role="status">{{ way.state.step === 'waiting' ? 'Waiting for setup…' : 'Connecting…' }}</span>
-                <button :disabled="busy || way.state.step === 'canceling'" @click="changeWay('cancel', way.id)">Cancel</button>
+                <span role="status">{{
+                  way.state.step === 'waiting' ? 'Waiting for setup…' : 'Connecting…'
+                }}</span>
+                <button
+                  :disabled="busy || way.state.step === 'canceling'"
+                  @click="changeWay('cancel', way.id)"
+                >
+                  Cancel
+                </button>
               </template>
-              <button v-else :disabled="busy || aiBusy" @click="changeWay('turnOn', way.id)">{{ way.enableLabel ?? 'Turn on' }}</button>
+              <button v-else :disabled="busy || aiBusy" @click="changeWay('turnOn', way.id)">
+                {{ way.enableLabel ?? 'Turn on' }}
+              </button>
             </div>
           </section>
         </template>
         <template v-if="info.ai">
           <h3>AI settings</h3>
-          <p v-if="info.ai.runtime.state === 'ok' && info.ai.runtime.plan" class="help">{{ info.ai.runtime.plan.name }}</p>
+          <p v-if="info.ai.runtime.state === 'ok' && info.ai.runtime.plan" class="help">
+            {{ info.ai.runtime.plan.name }}
+          </p>
           <label
             >Model<select
               v-model="model"
@@ -315,7 +341,6 @@ onBeforeUnmount(() => {
           <p v-if="aiBusy" class="help">
             You can change AI settings when the current request finishes.
           </p>
-
         </template>
         <template v-if="update">
           <h3>Updates</h3>

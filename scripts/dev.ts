@@ -1,6 +1,7 @@
-// `vp run dev`: the local local bridge (127.0.0.1:5181) and the Vite dev server
+// `vp run dev`: the local bridge (127.0.0.1:5181) and the Vite dev server
 // for the editor (127.0.0.1:5180), in one process. The bridge starts first and the
 // page reads its per-launch token from the bridge (GET /__kit/token through Vite).
+import { developmentAI, developmentData } from '../dev/ai.ts';
 import { createServer } from 'vite';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +16,8 @@ loadEnvFile(join(root, '.env'));
 const port = Number(process.env.KIT_PORT ?? 5180);
 const bridgePort = Number(process.env.KIT_BRIDGE_PORT ?? 5181);
 
-const telemetry = new Telemetry(join(root, '.logs'));
+const data = developmentData();
+const telemetry = new Telemetry(join(data, 'logs'));
 /** The development host's sandbox: a browser cannot add the secret header, and its contents stay in the page. */
 const devSandbox = () =>
   new SandboxServer({
@@ -28,6 +30,7 @@ const devSandbox = () =>
 let bridge;
 try {
   bridge = await createBridge({
+    runtime: await developmentAI(process.env, data),
     port: bridgePort,
     token: randomBytes(24).toString('base64url'),
     origins: [`http://127.0.0.1:${port}`],
@@ -59,7 +62,7 @@ try {
   console.log(
     `\n  den-kit  →  ${server.resolvedUrls?.local[0] ?? `http://127.0.0.1:${port}/`}\n  (Chrome recommended; audio must run at 48 kHz)`,
   );
-  console.log(`  local bridge → 127.0.0.1:${bridge.port}  ·  logs .logs`);
+  console.log(`  local bridge → 127.0.0.1:${bridge.port}  ·  logs ${join(data, 'logs')}`);
   // The pod boots in the page (BrowserPod runs in the browser tab); its key goes to the page.
   console.log(
     `  Pod → ${process.env.BROWSERPOD_API_KEY ? `BrowserPod, key ${maskSecret(process.env.BROWSERPOD_API_KEY)} (starts in the page when a work needs it)` : 'off (put BROWSERPOD_API_KEY in .env for project tools)'}`,
