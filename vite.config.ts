@@ -248,7 +248,7 @@ export default defineConfig({
     fs: {
       allow: [kit],
       // Setting deny replaces Vite's defaults. Keep those protections and exclude
-      // local logs and runtime homes left in checkouts from earlier versions.
+      // local logs and runtime homes in the checkout.
       deny: [
         '.env',
         '.env.*',

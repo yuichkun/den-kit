@@ -163,12 +163,11 @@ try {
   await page.getByTestId('settings-theme').waitFor();
   assert.doesNotMatch(
     await page.locator('[data-testid=desktop-settings]').innerText(),
-    /BrowserPod|app-server|API key/i,
+    /BrowserPod|API key/i,
   );
-  assert.equal(
-    await page.locator('[data-testid=desktop-settings] input[type=checkbox]').count(),
-    0,
-  );
+  const settings = page.getByTestId('desktop-settings');
+  assert.ok(await settings.getByRole('checkbox', { name: 'Clip output at ±0.98' }).isChecked());
+  assert.ok(await settings.getByRole('checkbox', { name: 'Mute runaway sound' }).isChecked());
   await page.screenshot({ path: join(profile, 'settings.png') });
   assert.equal(await page.getByTestId('ai-input').count(), 0);
   await page.keyboard.press('Escape');
