@@ -26,7 +26,7 @@ export async function hostRecords(
   prefix: string,
   failed: (key: string) => void = () => undefined,
 ): Promise<HostRecords> {
-  const values = new Map<string, string>();
+  const keptValues = new Map<string, string>();
   // Keys whose record the host has but could not give back; when it could not list them, every key.
   const unread = new Set<string>();
   let listed = true;
@@ -39,7 +39,7 @@ export async function hostRecords(
   for (const key of keys) {
     try {
       const value = await storage.read(key);
-      if (value !== null) values.set(key, value);
+      if (value !== null) keptValues.set(key, value);
     } catch {
       unread.add(key);
     }
@@ -48,7 +48,7 @@ export async function hostRecords(
   // The newest value of each key waits here until it is written; null removes it.
   const pending = new Map<string, string | null>();
   /** The key being written now. */
-  let inFlight: string | undefined;
+  let inFlight: { key: string; value: string | null } | undefined;
   /** How many times each key was changed here: a read that started before a change is older. */
   const changes = new Map<string, number>();
   /** Keys whose last change is not kept: the host refused it, or the key is held. */
@@ -58,13 +58,17 @@ export async function hostRecords(
     writing = writing.then(async () => {
       for (const [key, value] of pending) {
         pending.delete(key);
-        inFlight = key;
+        inFlight = { key, value };
         try {
-          if (value === null) await storage.remove(key);
-          else await storage.write(key, value);
+          if (value === null) {
+            await storage.remove(key);
+            keptValues.delete(key);
+          } else {
+            await storage.write(key, value);
+            keptValues.set(key, value);
+          }
           unkept.delete(key);
         } catch {
-          // The storage keeps the last record it had: say so (the person can export the work).
           unkept.add(key);
           failed(key);
         } finally {
@@ -85,13 +89,15 @@ export async function hostRecords(
     void drain();
   };
   return {
-    getItem: key => values.get(key) ?? null,
+    getItem(key) {
+      if (pending.has(key)) return pending.get(key)!;
+      if (inFlight?.key === key) return inFlight.value;
+      return keptValues.get(key) ?? null;
+    },
     setItem(key, value) {
-      values.set(key, value);
       change(key, value);
     },
     removeItem(key) {
-      values.delete(key);
       change(key, null);
     },
     flush: async () => {
@@ -105,7 +111,7 @@ export async function hostRecords(
       return !unkept.has(key);
     },
     async refresh(key) {
-      if (pending.has(key) || inFlight === key) return;
+      if (pending.has(key) || inFlight?.key === key) return;
       const before = changes.get(key);
       let value: string | null;
       try {
@@ -114,8 +120,8 @@ export async function hostRecords(
         return; // a read that fails says nothing about the record: what was read before stays
       }
       if (changes.get(key) !== before) return; // changed here while it was read: that change stays
-      if (value === null) values.delete(key);
-      else values.set(key, value);
+      if (value === null) keptValues.delete(key);
+      else keptValues.set(key, value);
       // Read now: what is in memory is what the host keeps.
       if (listed && unread.delete(key)) unkept.delete(key);
     },

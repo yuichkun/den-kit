@@ -273,7 +273,7 @@ describe('faces', () => {
     ]);
     // Now they are that part's face: the inspector offers to save changes to it.
     await page.waitForSelector('[data-testid=save-face]:has-text("Save as Nebula\'s face")');
-    assert.equal(await kit(page, k => k.saveToMyParts('nebula').ok), true);
+    assert.equal((await kit(page, k => k.saveToMyParts('nebula'))).ok, true);
     // Out to a file, with the picture inside.
     await page.keyboard.press('Control+Alt+KeyE');
     await page.click('.grid-palette .catgrid button:has-text("My parts")');

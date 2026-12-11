@@ -79,6 +79,29 @@ describe("the editor's records", () => {
     expect(s.data.get('den-kit:work')).toBe('work');
   });
 
+  it('reads the pending value until a write is refused, then the last value the host kept', async () => {
+    const key = 'den-kit:my-parts';
+    const s = storage();
+    const records = await hostRecords(s, 'den-kit:');
+    records.setItem(key, 'first');
+    expect(await records.kept(key)).toBe(true);
+    let reject!: (reason: Error) => void;
+    s.hold(new Promise<void>((_, fail) => (reject = fail)));
+    s.read = async () => {
+      throw new Error('Cannot read');
+    };
+
+    records.setItem(key, 'second');
+    expect(records.getItem(key)).toBe('second');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(records.getItem(key)).toBe('second');
+    reject(new Error('Cannot write'));
+    expect(await records.kept(key)).toBe(false);
+    expect(records.getItem(key)).toBe('first');
+    await records.refresh(key);
+    expect(records.getItem(key)).toBe('first');
+  });
+
   it('reads what the host keeps, and writes each change through', async () => {
     const s = storage({ 'den-kit:autosave': 'saved', 'other:key': 'not ours' });
     const records = await hostRecords(s, 'den-kit:');

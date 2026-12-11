@@ -367,10 +367,6 @@ function putFace() {
 function resetFace() {
   commit([{ op: 'updatePart', part: usedPart.value!.id, face: null }], { label: 'Default face' });
 }
-function saveMine() {
-  const r = session.saveToMyParts(shown.value!.id);
-  session.toast(r.ok ? 'info' : 'warn', r.message);
-}
 function updateMine() {
   const r = session.updateFromMyParts(shown.value!.id);
   session.toast(r.ok ? 'info' : 'warn', r.message);
@@ -501,7 +497,7 @@ function updateMine() {
               ? 'Save what this part is now as a new version in My parts (other patches are offered the update)'
               : 'Keep this part in My parts: every patch can place it from the palette'
           "
-          @click="saveMine"
+          @click="session.saveToMyParts(shown.id)"
         >
           {{
             mine?.entry
