@@ -159,6 +159,49 @@ describe("the work's files", () => {
     expect(totalBytes(files)).toBe(10 + 'export {}'.length);
   });
 
+  it('keeps files in path order at the limit and reports later paths together', () => {
+    const raw = Object.fromEntries(
+      Array.from({ length: WORK_LIMITS.files }, (_, i) => [
+        `src/part-${WORK_LIMITS.files - i}.ts`,
+        { text: '' },
+      ]),
+    );
+    const paths = Object.keys(raw).sort((a, b) => a.localeCompare(b));
+    const report: Issue[] = [];
+    expect(Object.keys(readFiles(raw, report))).toEqual(paths);
+    expect(report).toEqual([]);
+
+    const files = readFiles(
+      { ...raw, 'a.ts': { text: 'a' }, 'src/kit/controls.ts': { text: '' } },
+      report,
+    );
+    expect(Object.keys(files)).toEqual(paths);
+    expect(report).toEqual([
+      {
+        severity: 'warning',
+        code: 'dropped-file',
+        message: `2 files were left out: a work holds at most ${WORK_LIMITS.files} files.`,
+      },
+    ]);
+  });
+
+  it('skips invalid paths when choosing entries and reports broken entries it reads', () => {
+    const raw = Object.fromEntries(
+      Array.from({ length: WORK_LIMITS.files - 1 }, (_, i) => [`src/f${i}.ts`, { text: '' }]),
+    );
+    const report: Issue[] = [];
+    const files = readFiles(
+      { 'src/kit/controls.ts': { text: '' }, 'broken.txt': {}, ...raw, 'a.txt': { text: '' } },
+      report,
+    );
+    expect(files).toEqual(raw);
+    expect(report.map(issue => issue.message)).toEqual([
+      expect.stringMatching(/^src\/kit\/controls\.ts: .*made by den-kit/),
+      expect.stringMatching(/^broken\.txt: its contents are missing/),
+      `1 file was left out: a work holds at most ${WORK_LIMITS.files} files.`,
+    ]);
+  });
+
   it('counts contents once however many paths hold them, as a work file keeps them', () => {
     const report: Issue[] = [];
     const big = {
@@ -171,6 +214,24 @@ describe("the work's files", () => {
     expect(Object.keys(files)).toEqual(paths);
     expect(report).toEqual([]);
     expect(totalBytes(files)).toBe(WORK_LIMITS.fileBytes);
+  });
+
+  it('applies the total byte limit in path order for a work within the file count', () => {
+    const assets = Object.fromEntries(
+      Array.from({ length: WORK_LIMITS.workBytes / WORK_LIMITS.fileBytes }, (_, i) => [
+        `assets/f${i}.bin`,
+        {
+          hash: `sha256-${i.toString(16).padStart(64, '0')}`,
+          type: 'application/octet-stream',
+          bytes: WORK_LIMITS.fileBytes,
+        },
+      ]),
+    );
+    const report: Issue[] = [];
+    expect(readFiles({ 'z.txt': { text: 'z' }, ...assets }, report)).toEqual(assets);
+    expect(report.map(issue => issue.message)).toEqual([
+      expect.stringMatching(/^z\.txt: the work's files may hold at most/),
+    ]);
   });
 
   it("takes a file den-kit ships only at a path on den-kit's own origin, never another host", () => {
