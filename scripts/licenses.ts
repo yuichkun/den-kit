@@ -285,7 +285,8 @@ export function desktopLicenses(options: {
           { text: 'https://www.electronjs.org', href: 'https://www.electronjs.org' },
           {
             text: 'Licenses of Chromium, Node.js and the other software Electron includes',
-            href: 'LICENSES.chromium.html',
+            href:
+              process.platform === 'win32' ? '../LICENSES.chromium.html' : 'LICENSES.chromium.html',
           },
         ],
         texts: [{ title: 'LICENSE', text: read(join(root, 'node_modules/electron/LICENSE')) }],

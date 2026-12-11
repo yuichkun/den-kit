@@ -68,21 +68,21 @@ Keep `.env` and credentials out of version control. The development server
 passes the BrowserPod key to the local page; a regular `vp run build` excludes
 it from the web renderer.
 
-## Build the macOS app
+## Build the desktop app
 
-On macOS, install dependencies and set `BROWSERPOD_API_KEY` in `.env` or the
-build environment, then run:
+Install dependencies on the target OS. On macOS, set `BROWSERPOD_API_KEY` in the
+build environment. Run:
 
 ```sh
 vp run desktop:package
 ```
 
 The bundle is written to `release/mac-arm64/den-kit.app` on Apple silicon or
-`release/mac/den-kit.app` on Intel Macs. The bundle includes the renderer and runs
-without a development server.
+`release/mac/den-kit.app` on Intel Macs. The Windows x64 test app is written to `release/win-unpacked/den-kit.exe`.
+The packaged app includes the renderer and runs without Node.js or a development server.
 
-`vp run desktop:run` opens it with your own den-kit data, in
-`~/Library/Application Support/den-kit/`, and waits until you quit the app. It opens
+`vp run desktop:run` opens it with your own den-kit data, in the
+[desktop profile](usage.md#the-desktop-app), and waits until you quit the app. It opens
 the bundle that is already built, so it can open an old one after you change code;
 `vp run desktop:try` builds the bundle first and then opens it. To try a
 build as a fresh installation instead, give the app a data folder and a free port of
@@ -97,18 +97,18 @@ Applications nor looks for updates. AI agents try the app only this way: they ne
 open, change or delete a person's own den-kit data, and never replace an installed
 den-kit.
 
-The build bundles the BrowserPod key, and it can be extracted from the app. Builders
+The Mac build bundles the BrowserPod key, and it can be extracted from the app. Builders
 must supply a key they are authorized to distribute.
 
-The local packaging command creates an **unsigned, unnotarized** app for your
-Mac's architecture. The packaging scripts build macOS apps only. Signed releases follow
+The local packaging command creates a test app. On Windows, `vp run desktop:dist` builds
+a per-user NSIS test installer with its own install identity and loopback feed. Signed releases follow
 [RELEASE.md](../RELEASE.md).
 `vp run desktop:icons` renders the app icon from the logo again.
 
 ### Reset the app's data
 
 To start your own den-kit over, quit it and run `vp run desktop:clean`.
-This permanently deletes `~/Library/Application Support/den-kit/`, including
+This permanently deletes the [desktop profile](usage.md#the-desktop-app), including
 the autosaved work, imported assets, project
 disks and installed dependencies, settings, and caches. Export any work you want
 to keep first. The command refuses to delete data while den-kit is running.
@@ -195,5 +195,5 @@ runs it on macOS. Browser tests need Chromium; `CHROMIUM_PATH` can select an
 existing installation. Automated regression tests use a local pod substitute. Pod tests execute local commands
 and may download npm dependencies.
 
-After building the macOS bundle, `vp run desktop:check` verifies it with an
+After packaging the desktop app, `vp run desktop:check` verifies it with an
 isolated profile. Its optional `--real` project checks use BrowserPod resources.

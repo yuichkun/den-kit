@@ -1,6 +1,8 @@
 name: CI
 on:
   pull_request:
+  # Run the installer exercise on its own from a branch.
+  workflow_dispatch:
   # The Release workflow reruns every check on the exact merge commit it is about to publish.
   workflow_call:
     inputs:
@@ -15,6 +17,7 @@ permissions:
   contents: read
 jobs:
   verify:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -37,6 +40,7 @@ jobs:
   # Package both Mac architectures without signing, secrets or publication, so packaging problems show up
   # in the pull request instead of in a release.
   desktop-package:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -63,3 +67,20 @@ jobs:
       # The works' sandbox in Electron: what a code part can reach, its frame, WebRTC, DNS prefetching, devices.
       - name: Check the sandbox in Electron
         run: vp run test:desktop
+
+  windows-installer:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run desktop:build
+      - name: Install and update the x64 app from a loopback feed
+        run: npm run desktop:check-update

@@ -122,18 +122,19 @@ async function offerMoveToApplications(): Promise<'moved' | 'declined' | 'not-ne
 }
 
 function setupUpdates(): DesktopUpdates {
-  if (!app.isPackaged || process.platform !== 'darwin')
+  const mac = process.platform === 'darwin';
+  if (!app.isPackaged || (!mac && process.platform !== 'win32'))
     return new DesktopUpdates({ updater: null, native: null });
   const isolated = !!process.env.KIT_DESKTOP_USER_DATA;
   // Isolated update checks may point at a local feed; they never touch the published releases.
   const feed = isolated ? process.env.KIT_DESKTOP_UPDATE_URL : undefined;
   if (isolated && !feed) return new DesktopUpdates({ updater: null, native: null });
-  if (!isolated && !app.isInApplicationsFolder())
+  if (mac && !isolated && !app.isInApplicationsFolder())
     return new DesktopUpdates({ updater: null, native: null, disabled: 'move' });
   if (feed) autoUpdater.setFeedURL({ provider: 'generic', url: feed });
   return new DesktopUpdates({
     updater: autoUpdater,
-    native: squirrel,
+    native: mac ? squirrel : null,
     relaunch: !isolated,
     firstCheckMs: isolated ? 1000 : undefined,
     onChange: status => {
@@ -376,7 +377,10 @@ async function start() {
       window: options => new BrowserWindow(options),
       openExternal: url => void shell.openExternal(url),
     },
-    [licenses, join(resources, 'LICENSES.chromium.html')],
+    [
+      licenses,
+      join(resources, process.platform === 'win32' ? '..' : '.', 'LICENSES.chromium.html'),
+    ],
   );
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
@@ -401,10 +405,15 @@ async function start() {
             click: () => window?.webContents.send('den-kit:open-settings'),
           },
           { type: 'separator' },
-          { role: 'hide' },
-          { role: 'hideOthers' },
-          { role: 'unhide' },
-          { type: 'separator' },
+          // Hiding apps is macOS's own; Windows has no such commands.
+          ...(process.platform === 'darwin'
+            ? ([
+                { role: 'hide' },
+                { role: 'hideOthers' },
+                { role: 'unhide' },
+                { type: 'separator' },
+              ] as const)
+            : []),
           { role: 'quit' },
         ],
       },
@@ -429,7 +438,7 @@ app.on('before-quit', event => {
   event.preventDefault();
   if (quitting) return;
   quitting = true;
-  // A downloaded update is installed by Squirrel.Mac once the app has quit.
+  // The updater installs after a successful quit, once the work is saved.
   void shutdown()
     .then(() => {
       shutdownComplete = true;

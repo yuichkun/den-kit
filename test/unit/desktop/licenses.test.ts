@@ -290,7 +290,7 @@ describe("the desktop app's licenses", () => {
       'MIT text of den-kit',
       'Apache text of den-kit',
       'Electron license',
-      '<a href="LICENSES.chromium.html">',
+      `<a href="${process.platform === 'win32' ? '../' : ''}LICENSES.chromium.html">`,
       'main-pkg license',
       'page-pkg license',
     ])

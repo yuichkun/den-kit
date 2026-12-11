@@ -17,8 +17,8 @@ DAW.
 
 ## Get den-kit
 
-Signed builds for macOS (Apple silicon and Intel) are on
-[GitHub Releases](https://github.com/yuichkun/den-kit/releases).
+Download signed desktop builds from [GitHub Releases](https://github.com/yuichkun/den-kit/releases).
+Choose the `.dmg` for your Mac (Apple silicon or Intel), or the `win-x64.exe` installer for Windows when listed.
 
 ## Documentation
 

@@ -1,9 +1,14 @@
-// Maintainer check on a Mac: an installed older den-kit finds, downloads and installs two newer versions through the
+// Desktop update check: an installed older den-kit finds, downloads and installs two newer versions through the
 // real updater, the first when den-kit quits normally (without reopening it) and the second through Restart now, and
 // keeps the work. It builds all three versions locally and serves them from 127.0.0.1, so no release is published and
 // the person's own den-kit profile is never used. Squirrel.Mac installs only signed updates, so a
-// Developer ID Application identity must be available in the keychain. Run `vp run desktop:build` first.
+// Developer ID Application identity must be available for the Mac check. Windows uses per-user NSIS test packages. Run `vp run desktop:build` first.
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright';
+import { randomUUID } from 'node:crypto';
+import { Arch, build as packageApp, Platform } from 'electron-builder';
+import { packagedLayout } from './desktop-paths.ts';
+import { windowsTestConfig } from './package-desktop.ts';
+import { appDirectory, checkWindowsArtifacts } from './check-desktop-artifacts.ts';
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
@@ -22,22 +27,26 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { parseVersion } from './release-version.ts';
-import { appDirectory } from './check-desktop-artifacts.ts';
 import type { MacArch } from './mac-arch.ts';
 import { waitForShell } from './desktop-shell.ts';
 import { denKitRunning, listProcesses } from './clean-desktop.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const stagedPackage = join(root, '.desktop-build/app/package.json');
-if (process.platform !== 'darwin') throw new Error('The update check runs on macOS.');
+const windows = process.platform === 'win32';
+if (!windows && process.platform !== 'darwin')
+  throw new Error('The update check runs on Windows and macOS.');
 if (!existsSync(stagedPackage)) throw new Error('Run vp run desktop:build first.');
 if (denKitRunning(listProcesses()))
   throw new Error('Quit den-kit first: the update check shares its updater caches.');
-const arch: MacArch = process.arch === 'arm64' ? 'arm64' : 'x64';
+const arch: MacArch = !windows && process.arch === 'arm64' ? 'arm64' : 'x64';
 // electron-updater and Squirrel.Mac keep their state in ~/Library/Caches; remove only what this check creates there.
-const createdCaches = ['den-kit-updater', 'com.escentier.den-kit', 'com.escentier.den-kit.ShipIt']
-  .map(name => join(homedir(), 'Library/Caches', name))
-  .filter(path => !existsSync(path));
+const testName = `den-kit-test-${randomUUID()}`;
+const createdCaches = windows
+  ? [join(process.env.LOCALAPPDATA!, testName + '-updater')]
+  : ['den-kit-updater', 'com.escentier.den-kit', 'com.escentier.den-kit.ShipIt']
+      .map(name => join(homedir(), 'Library/Caches', name))
+      .filter(path => !existsSync(path));
 const staged = readFileSync(stagedPackage, 'utf8');
 const older = JSON.parse(staged).version as string;
 const parts = parseVersion(older);
@@ -57,7 +66,22 @@ const freePort = () =>
       });
   });
 
-function build(version: string, output: string) {
+async function build(version: string, output: string) {
+  if (windows) {
+    const config = windowsTestConfig(testName);
+    await packageApp({
+      targets: Platform.WINDOWS.createTarget('nsis', Arch.x64),
+      config: {
+        extends: './electron-builder.yml',
+        ...config,
+        directories: { output },
+        extraMetadata: { ...config.extraMetadata, version },
+      },
+      publish: 'never',
+    });
+    checkWindowsArtifacts(output, version);
+    return;
+  }
   writeFileSync(stagedPackage, JSON.stringify({ ...JSON.parse(staged), version }, null, 2));
   execFileSync(
     join(root, 'node_modules/.bin/electron-builder'),
@@ -75,12 +99,24 @@ function build(version: string, output: string) {
   );
 }
 const bundleVersion = (app: string) =>
-  execFileSync(
-    '/usr/libexec/PlistBuddy',
-    ['-c', 'Print :CFBundleShortVersionString', join(app, 'Contents/Info.plist')],
-    { encoding: 'utf8' },
-  ).trim();
+  windows
+    ? execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '(Get-Item -LiteralPath $env:CHECK_FILE -ErrorAction SilentlyContinue).VersionInfo.ProductVersion',
+        ],
+        { env: { ...process.env, CHECK_FILE: packagedLayout(app).executable }, encoding: 'utf8' },
+      ).trim()
+    : execFileSync(
+        '/usr/libexec/PlistBuddy',
+        ['-c', 'Print :CFBundleShortVersionString', join(app, 'Contents/Info.plist')],
+        { encoding: 'utf8' },
+      ).trim();
 
+const app = windows ? join(work, 'installed') : join(work, 'installed', 'den-kit.app');
 let server: ReturnType<typeof createHttpServer> | undefined;
 let running: ElectronApplication | undefined;
 const requests: string[] = [];
@@ -89,33 +125,40 @@ const output: string[] = [];
 const step = (text: string) => console.error(`Update check: ${text}`);
 try {
   step(`building ${older}, ${second} and ${third} for ${arch}`);
-  for (const version of [older, second, third]) build(version, join(work, version));
+  for (const version of [older, second, third]) await build(version, join(work, version));
   writeFileSync(stagedPackage, staged);
   const feed = join(work, 'feed');
   const serve = (version: string) => {
     rmSync(feed, { recursive: true, force: true });
     mkdirSync(feed);
-    for (const name of readdirSync(join(work, version)).filter(
-      n => n === 'latest-mac.yml' || /\.zip(\.blockmap)?$/.test(n),
+    for (const name of readdirSync(join(work, version)).filter(n =>
+      windows
+        ? n === 'latest.yml' || /\.exe(\.blockmap)?$/.test(n)
+        : n === 'latest-mac.yml' || /\.zip(\.blockmap)?$/.test(n),
     ))
       copyFileSync(join(work, version, name), join(feed, name));
   };
   // An installed copy outside the build output, as a person would have it (ditto keeps the signature intact).
-  const app = join(work, 'installed', 'den-kit.app');
-  mkdirSync(join(work, 'installed'));
-  execFileSync('ditto', [join(work, older, appDirectory(arch), 'den-kit.app'), app]);
-  for (const bundle of [
-    app,
-    ...[second, third].map(version => join(work, version, appDirectory(arch), 'den-kit.app')),
-  ])
-    execFileSync('codesign', ['--verify', '--deep', '--strict', bundle]);
+  if (windows) {
+    execFileSync(join(work, older, `den-kit-${older}-win-x64.exe`), ['/S', `/D=${app}`], {
+      stdio: 'inherit',
+    });
+  } else {
+    mkdirSync(join(work, 'installed'));
+    execFileSync('ditto', [join(work, older, appDirectory(arch), 'den-kit.app'), app]);
+    for (const bundle of [
+      app,
+      ...[second, third].map(version => join(work, version, appDirectory(arch), 'den-kit.app')),
+    ])
+      execFileSync('codesign', ['--verify', '--deep', '--strict', bundle]);
+  }
   assert.equal(bundleVersion(app), older);
 
   server = createHttpServer((req, res) => {
     const name = decodeURIComponent(new URL(req.url ?? '/', 'http://127.0.0.1').pathname.slice(1));
     requests.push(name);
     const file = resolve(feed, name);
-    if (!file.startsWith(feed + '/') || !existsSync(file)) {
+    if (!name || name !== basename(name) || !existsSync(file)) {
       res.writeHead(404).end();
       return;
     }
@@ -132,7 +175,7 @@ try {
   };
   const launch = async () => {
     const launched = (running = await electron.launch({
-      executablePath: join(app, 'Contents/MacOS/den-kit'),
+      executablePath: packagedLayout(app).executable,
       env,
       timeout: 60000,
     }));
@@ -168,9 +211,9 @@ try {
     assert.equal(
       bundleVersion(app),
       version,
-      `Squirrel.Mac did not install ${version} after den-kit quit.`,
+      `The updater did not install ${version} after den-kit quit.`,
     );
-    execFileSync('codesign', ['--verify', '--deep', '--strict', app]);
+    if (!windows) execFileSync('codesign', ['--verify', '--deep', '--strict', app]);
   };
   const exitOf = (launched: ElectronApplication) =>
     new Promise<void>(done => launched.process().once('exit', () => done()));
@@ -179,10 +222,22 @@ try {
   serve(second);
   step(`installed ${older}; serving ${second} from 127.0.0.1`);
   let { launched, page } = await launch();
-  await page.evaluate(() => {
-    const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit;
-    k.doc.value = { ...k.doc.value, name: 'Update check work' };
-  });
+  // The account and key markers are inert bytes in this check's own profile.
+  const markerDir = join(env.KIT_DESKTOP_USER_DATA, 'update-check-fixtures');
+  mkdirSync(markerDir);
+  for (const name of ['account', 'key']) writeFileSync(join(markerDir, name), `fixture-${name}`);
+  if (await page.getByTestId('start-overlay').isVisible())
+    await page.getByTestId('start-overlay').click();
+  if (await page.getByTestId('start-screen').isVisible())
+    await page.locator('[data-work=bass]').click();
+  await page.getByTestId('patch-name').fill('Update check work');
+  await page.getByTestId('patch-name').press('Tab');
+  await page.getByTestId('desktop-settings-open').click();
+  const theme = page.getByTestId('settings-theme');
+  const selectedTheme = await theme.locator('option:not(:checked)').first().getAttribute('value');
+  assert.ok(selectedTheme);
+  await theme.selectOption(selectedTheme);
+  await page.getByRole('button', { name: 'Close settings' }).click();
   await untilStaged(page, second);
   step(`${second} is staged; quitting den-kit normally`);
   let exited = exitOf(launched);
@@ -197,7 +252,9 @@ try {
   // Squirrel.Mac reopens den-kit only when Restart now asks it to. ps may show the path under /private/var.
   await new Promise(r => setTimeout(r, 10000));
   assert.ok(
-    !listProcesses().includes(`${basename(work)}/installed/den-kit.app/Contents/MacOS/den-kit`),
+    windows
+      ? !denKitRunning(listProcesses())
+      : !listProcesses().includes(`${basename(work)}/installed/den-kit.app/Contents/MacOS/den-kit`),
     'den-kit reopened after an ordinary quit.',
   );
 
@@ -209,12 +266,8 @@ try {
   await untilStaged(page, third);
   step(`${third} is staged; installing with Restart now`);
   exited = exitOf(launched);
-  // The page may close before evaluate returns.
-  await page
-    .evaluate(() => {
-      void window.denKitShell!.installUpdate();
-    })
-    .catch(() => undefined);
+  await page.getByTestId('desktop-update-ready').click();
+  await page.getByTestId('desktop-update-install').click();
   await exited;
   running = undefined;
   await installed(third);
@@ -222,8 +275,12 @@ try {
   step(`installed ${third}; reopening`);
   ({ launched, page } = await launch());
   const after = await appState(page);
+  await page.getByTestId('desktop-settings-open').click();
+  assert.equal(await page.getByTestId('settings-theme').inputValue(), selectedTheme);
   await launched.close();
   running = undefined;
+  for (const name of ['account', 'key'])
+    assert.equal(readFileSync(join(markerDir, name), 'utf8'), `fixture-${name}`);
   assert.deepEqual(after, { version: third, name: 'Update check work' });
   console.log(
     JSON.stringify({
@@ -244,6 +301,9 @@ try {
   await running?.close().catch(() => undefined);
   writeFileSync(stagedPackage, staged);
   server?.close();
+  const uninstaller = join(app, 'Uninstall den-kit.exe');
+  if (windows && existsSync(uninstaller))
+    execFileSync(uninstaller, ['/S', `_?=${app}`], { stdio: 'inherit' });
   for (const path of createdCaches) rmSync(path, { recursive: true, force: true });
   try {
     rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });

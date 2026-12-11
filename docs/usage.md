@@ -1,6 +1,6 @@
 # Using den-kit
 
-den-kit runs as the macOS app or in a current version of Chrome. The Plugin view is an
+den-kit runs as a Windows or macOS app or in a current version of Chrome. The Plugin view is an
 instrument's interface inside den-kit.
 
 Click the start overlay to enable audio and MIDI.
@@ -10,17 +10,17 @@ look. In **Settings** → **Sound**, choose whether to clip output at ±0.98 and
 and reset a patch that produces runaway or invalid audio. Both start on. The choices apply
 across works and are included when you export a playable build.
 
-## The macOS app
+## The desktop app
 
-Use **Settings** (`⌘,`) to adjust appearance and sound.
-BrowserPod is required and configured by the build: app users do not enter a separate key.
+Use **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust appearance and sound.
+Mac builds configure BrowserPod for project tools. The Windows package carries no service key.
 
-The desktop app's interface is in English, and it bundles only English localizations, so menus and dialogs provided by macOS and Chromium
-also appear in English.
+The desktop app's interface is in English, and it bundles only English localizations, so Electron's menus and dialogs also appear in English.
 
+On Windows x64, open the signed installer to install den-kit for your user account.
 Installed from a release, den-kit downloads new versions in the background and installs
 them the next time you quit, or when you choose **Restart now** in Settings. Your work is
-saved first. Updates install only when den-kit is in the Applications folder; anywhere
+saved first. On macOS, updates install only when den-kit is in the Applications folder; anywhere
 else, the app offers to move itself there.
 
 **Help** → **Licenses** shows den-kit's license and the licenses of the software it
@@ -127,8 +127,8 @@ If den-kit's storage has lost the contents of some of a work's files, den-kit na
 them when it opens the work. Those files do not show or play, and an exported work
 file leaves them out and says which; the rest of the work exports as usual.
 
-The macOS app stores its data in
-`~/Library/Application Support/den-kit/`. Its local server uses port `5247`;
+The desktop app stores its data in `%APPDATA%\den-kit` on Windows and
+`~/Library/Application Support/den-kit/` on macOS. Its local server uses port `5247`;
 if another process occupies that port, close it before opening den-kit.
 
 ## Playing a work outside den-kit
@@ -158,7 +158,7 @@ A code part runs in a frame at the work's own address. It reaches nothing else u
 you allow it: a work lists the addresses its code parts need, each with a reason, and **Network and devices for code parts** in the Project tab
 allows them, and the microphone, camera and MIDI, for that work on this computer. What
 you allow is not saved in the work, so a work you receive asks again. A code part makes
-no sound until you click it. While the project tools are not running, the macOS app shows
+no sound until you click it. While the project tools are not running, the desktop app shows
 code parts as den-kit last built them, when the work was exported or imported, if their
 files have not changed since.
 

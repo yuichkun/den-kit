@@ -2,7 +2,7 @@
 
 den-kit follows the release-PR model of [den](https://github.com/yuichkun/den/blob/main/RELEASE.md)
 and [unworklet](https://github.com/yuichkun/unworklet/blob/main/RELEASE.md): you prepare and review a
-release pull request, and merging it builds, signs, notarizes and publishes the macOS app to GitHub
+release pull request, and merging it builds and publishes signed desktop apps to GitHub
 Releases. Ordinary pull requests and merges never publish anything.
 
 ## Prepare a release
@@ -17,8 +17,7 @@ Releases. Ordinary pull requests and merges never publish anything.
    requests merged since then.
 4. Open the pull request with the title `vX.Y.Z — <headline>`. Its description becomes the public
    release notes, so make it the new CHANGELOG section, without the pull request template's sections.
-5. Wait for all checks, including **desktop-package**, which builds unsigned packages for both
-   architectures. Bring the branch up to date with `main` and review again if it changes. Merge only
+5. Wait for all checks, including **desktop-package** for macOS and **windows-installer** for the x64 installer and updates. Bring the branch up to date with `main` and review again if it changes. Merge only
    when the release is ready to publish.
 
 ## What the Release workflow does
@@ -42,10 +41,12 @@ unworklet publish without such secrets, so they run on the pull request event.
    runtime, notarizes the apps with `notarytool` and staples their tickets, and verifies them with
    `codesign`, `stapler` and `spctl`. electron-builder runs `scripts/notarize.ts` after signing each
    app; its own notarization is turned off because it gives up on the first dropped connection while
-   stapling. This is the only job that can read the signing, notarization and BrowserPod secrets, and
-   it cannot write to the repository.
-4. **publish** runs without any of those secrets. It rechecks the source and tags, tags the checked
-   commit, creates a draft release, attaches the `.dmg`, `.zip`, `.blockmap` and `latest-mac.yml`
+   stapling. It cannot write to the repository.
+4. **build-windows** signs the x64 app and its per-user NSIS installer with Azure Artifact Signing in
+   the release environment. It verifies both Authenticode signatures, the publisher recorded in
+   the app, and the size and checksum of the installer in `latest.yml`.
+5. **publish** runs without any of those secrets. It rechecks the source and tags, tags the checked
+   commit, creates a draft release, attaches the `.dmg`, `.zip`, Windows installer, blockmaps, `latest.yml` and `latest-mac.yml`
    files, and then publishes the release as the latest one.
 
 The publish job reads the pull request's title and description through the GitHub API. They become the
@@ -55,9 +56,11 @@ release title and notes as data, never as shell code.
 
 - The app reads `latest-mac.yml` from the latest published release. Each Mac downloads the `.zip` for
   its own architecture.
+- Windows reads `latest.yml`, downloads the NSIS installer, and checks its signature against the
+  publisher recorded in the installed app. Keep the certificate publisher name stable across releases.
 - Prereleases and older versions are never installed.
 
-What people see when an update arrives is in [docs/usage.md](docs/usage.md#the-macos-app).
+What people see when an update arrives is in [docs/usage.md](docs/usage.md#the-desktop-app).
 
 ## One-time maintainer setup
 
@@ -71,7 +74,7 @@ None of this is needed to open or test pull requests.
    key with the Developer role. Download the `.p8` file once and note its Key ID and the Issuer ID.
    An Apple ID with an app-specific password also works; see the optional secrets below.
 3. **BrowserPod key.** Use a BrowserPod key reserved for the distributed app, not a development key;
-   [docs/development.md](docs/development.md#build-the-macos-app) explains why. To replace it,
+   [docs/development.md](docs/development.md#build-the-desktop-app) explains why. To replace it,
    publish a new version with the new key, then revoke the old one once people have updated.
 4. **GitHub environment.** Under Settings → Environments, create `release`, allow deployments only
    from `main` (the Release workflow runs on pushes to `main`), and add these secrets:
@@ -88,7 +91,12 @@ None of this is needed to open or test pull requests.
    To notarize with an Apple ID instead of an API key, set `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`
    and `APPLE_TEAM_ID`, and leave the three `APPLE_API_*` secrets empty.
 
-5. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
+5. **Windows signing.** In the same environment, set `WINDOWS_PUBLISHER_NAME` to the exact verified
+   certificate subject common name. Set `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`,
+   `AZURE_CERTIFICATE_PROFILE`, `AZURE_TENANT_ID` and `AZURE_CLIENT_ID` as variables. Give the
+   signing identity the certificate profile signer role. Store `AZURE_CLIENT_SECRET` as a secret.
+   The publish job requires the signed Windows artifacts. Unsigned installers are for testing only.
+6. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
    requests (Settings → General → Features). Protect `main` with pull requests and the `verify`,
    `desktop-package` and `UI Tests` checks, and make sure tag rules allow the workflow to create
    `v*` tags. A maintainer reviews every release pull request before merging it. The ruleset
@@ -101,20 +109,21 @@ None of this is needed to open or test pull requests.
 
 ## Building and checking locally
 
-- `vp run desktop:dist` builds the `.dmg` and `.zip` packages for both architectures. It signs them
+- `vp run desktop:dist` on macOS builds the `.dmg` and `.zip` packages for both architectures. It signs them
   when a Developer ID Application identity is in your keychain and never publishes. It notarizes and
   staples the signed apps when `APPLE_API_KEY` (the path of the `.p8` file), `APPLE_API_KEY_ID` and
   `APPLE_API_ISSUER` are set, or `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`, or
   `APPLE_KEYCHAIN_PROFILE` with a profile saved by `xcrun notarytool store-credentials`. Without
   them, or for apps that are not signed with a Developer ID, it skips notarization.
+- On Windows, `vp run desktop:dist` builds an x64 NSIS test installer.
 - `vp run desktop:check-artifacts release [--signed | --notarized]` checks the output: both
   architectures, the update feed, and optionally the signature and
   notarization.
 - `vp run desktop:check-update` proves the update path end to end. After `vp run desktop:build`, it
-  builds the current version and the next two patch versions for this Mac, installs the oldest into a
+  builds the current version and the next two patch versions for Windows x64 or this Mac, installs the oldest into a
   temporary folder and serves the others from `127.0.0.1`. It checks that den-kit installs the first
   update when it quits normally without reopening, installs the second through **Restart now**, and
-  keeps the work. It needs a Developer ID Application identity in your keychain, because macOS
+  keeps the work and theme. Windows uses a separate test install identity and cache. The Mac check needs a Developer ID Application identity in your keychain, because macOS
   installs only signed updates. It never touches published releases or your own den-kit data. Quit
   den-kit first: the check uses the same updater caches in `~/Library/Caches` as an installed den-kit,
   and removes the ones it created.

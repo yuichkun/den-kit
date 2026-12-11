@@ -10,9 +10,10 @@ const staging = join(root, '.desktop-build');
 const app = join(staging, 'app');
 const resources = join(staging, 'resources');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const env: NodeJS.ProcessEnv = { ...process.env };
-loadEnvFile(join(root, '.env'), env);
-if (!env.BROWSERPOD_API_KEY?.trim())
+const usesOperatorKey = process.platform !== 'win32';
+const env: NodeJS.ProcessEnv = usesOperatorKey ? { ...process.env } : {};
+if (usesOperatorKey) loadEnvFile(join(root, '.env'), env);
+if (usesOperatorKey && !env.BROWSERPOD_API_KEY?.trim())
   throw new Error(
     'BrowserPod is required. The operator must set BROWSERPOD_API_KEY before building a desktop app; users must not supply their own key.',
   );

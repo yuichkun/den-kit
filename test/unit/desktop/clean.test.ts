@@ -35,6 +35,14 @@ function setup() {
 }
 
 describe('desktop data cleanup', () => {
+  it('uses the roaming profile on Windows and waits for a running app to quit', () => {
+    const { home } = setup();
+    const appData = join(home, 'Roaming');
+    const options = { home, platform: 'win32' as const, appData, processList: () => 'den-kit.exe' };
+    expect(cleanDesktopData({ ...options, dryRun: true }).directory).toBe(join(appData, 'den-kit'));
+    expect(() => cleanDesktopData(options)).toThrow('Quit den-kit');
+  });
+
   it('removes the complete app profile while preserving neighboring app data', () => {
     const options = setup();
     expect(cleanDesktopData(options)).toEqual({ directory: options.directory, removed: true });
