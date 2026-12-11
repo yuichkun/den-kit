@@ -54,19 +54,4 @@ describe('whole characters', () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
-
-  it('the name taken from a request on the start screen keeps whole characters', async () => {
-    const { page, errors } = await openKit(h, { startScreen: true, start: false });
-    await page.waitForSelector('[data-testid=start-screen]');
-    // The 40th place falls inside the emoji.
-    await page.fill(
-      '[data-testid=start-describe]',
-      `${'Buat bunyi gendang yang kuat dan padat '}🥁 dengan reverb`,
-    );
-    await page.click('[data-card=empty]');
-    await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
-    assert.equal(await kit(page, k => k.doc.value.name), 'Buat bunyi gendang yang kuat dan padat ');
-    assert.deepEqual(errors, []);
-    await page.close();
-  });
 });

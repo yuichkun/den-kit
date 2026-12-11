@@ -8,10 +8,6 @@ import type { Locator, Page } from 'playwright';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
-const overlaps = (
-  a: { x: number; y: number; width: number; height: number },
-  b: { x: number; y: number; width: number; height: number },
-) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 /** Nothing covers the middle of the element: a click there reaches it. */
 async function reachable(el: Locator) {
   await el.scrollIntoViewIfNeeded();
@@ -41,7 +37,7 @@ async function categoriesWork(page: Page, label: string) {
 
 let h: Harness;
 before(async () => {
-  h = await startHarness({ codex: true });
+  h = await startHarness();
 });
 after(async () => {
   await h?.close();
@@ -58,7 +54,6 @@ describe('a narrow window', () => {
     it(`${viewport.width}×${viewport.height}: everything stays in reach`, async () => {
       const { page, errors } = await openKit(h, { viewport });
       await waitCompiled(page);
-      // The AI panel is folded; ✦ AI opens it over the right side, ⌘J folds it again.
       assert.equal(await page.locator('[data-testid=ai-dock]').isVisible(), false);
       const workspace = await box(page, '[data-testid=workspace]');
       assert.ok(workspace.width >= 520, JSON.stringify(workspace));
@@ -75,19 +70,6 @@ describe('a narrow window', () => {
         ),
       );
       assert.ok((await box(page, '[data-testid=inspector]')).width >= 240);
-      // The AI panel, over the workspace, readable and ready for a request.
-      await page.click('[data-testid=ai-open]');
-      await page.waitForSelector('[data-testid=ai-dock]', { state: 'visible' });
-      const dock = await box(page, '[data-testid=ai-dock]');
-      assert.ok(dock.width >= 300 && dock.height > viewport.height * 0.8, JSON.stringify(dock));
-      assert.ok(await reachable(page.locator('[data-testid=ai-input]')));
-      assert.equal(
-        (await box(page, '[data-testid=workspace]')).width,
-        workspace.width,
-        'opens over the workspace, which keeps its size',
-      );
-      await page.keyboard.press('Control+j');
-      await page.waitForSelector('[data-testid=ai-dock]', { state: 'hidden' });
       // The plugin is scaled to the workspace, large enough to read, in Play and in Edit
       // (a window 480 high limits it by its height).
       await page.click('[data-testid=view-plugin]');
@@ -103,33 +85,12 @@ describe('a narrow window', () => {
       await page.close();
     });
 
-  it('full screen hides the open panel and shows only the plugin; Esc brings the panel back', async () => {
-    const { page, errors } = await openKit(h, { viewport: { width: 1024, height: 576 } });
-    await waitCompiled(page);
-    await page.click('[data-testid=ai-open]');
-    await page.waitForSelector('[data-testid=ai-dock]', { state: 'visible' });
-    await page.keyboard.press('Escape'); // leave the prompt
-    await page.click('[data-testid=view-plugin]');
-    await page.keyboard.press('Control+Shift+KeyF');
-    await page.waitForSelector('[data-testid=leave-focus]');
-    assert.equal(await page.locator('[data-testid=ai-dock]').isVisible(), false);
-    assert.ok(await reachable(page.locator('[data-testid=leave-focus]')));
-    await page.keyboard.press('Escape');
-    await page.waitForSelector('[data-testid=leave-focus]', { state: 'detached' });
-    await page.waitForSelector('[data-testid=ai-dock]', { state: 'visible' });
-    assert.deepEqual(errors, []);
-    await page.close();
-  });
-
-  it('a dialog opened from the inspector shows above the open panel', async () => {
+  it('keeps the codebox dialog controls reachable', async () => {
     const { page, errors } = await openKit(h, { viewport: { width: 1024, height: 576 } });
     await waitCompiled(page);
     await page.evaluate(
       `window.__kit.commit([{ op: 'addNode', node: { id: 'box1', type: 'kit.codebox', pos: { x: 0, y: 600 } } }])`,
     );
-    await page.click('[data-testid=ai-open]');
-    await page.waitForSelector('[data-testid=ai-dock]', { state: 'visible' });
-    await page.keyboard.press('Escape'); // leave the prompt
     await page.evaluate(`window.__kit.select(['box1'])`);
     await page.locator('[data-testid=inspector] button.primary', { hasText: /code/i }).click();
     await page.waitForSelector('[data-testid=codebox-editor]');
@@ -158,48 +119,4 @@ describe('a narrow window', () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
-});
-
-describe('a wide window', () => {
-  it('1200×800: dragging the panel wider keeps it docked and leaves the workspace its room', async () => {
-    const { page, errors } = await openKit(h, { viewport: { width: 1200, height: 800 } });
-    await waitCompiled(page);
-    const edge = await box(page, '[data-testid=ai-dock] .resizer');
-    await page.mouse.move(edge.x + edge.width / 2, edge.y + 200);
-    await page.mouse.down();
-    await page.mouse.move(edge.x - 200, edge.y + 200, { steps: 10 });
-    await page.mouse.up();
-    assert.ok(await page.locator('[data-testid=ai-dock]').isVisible(), 'still shown');
-    const dock = await box(page, '[data-testid=ai-dock]'),
-      workspace = await box(page, '[data-testid=workspace]');
-    assert.ok(!overlaps(dock, workspace));
-    assert.ok(workspace.width >= 520 - 1, JSON.stringify(workspace));
-    assert.deepEqual(errors, []);
-    await page.close();
-  });
-
-  for (const viewport of [
-    { width: 1440, height: 900 },
-    { width: 1280, height: 720 },
-  ])
-    it(`${viewport.width}×${viewport.height}: the AI panel docks beside the workspace as before`, async () => {
-      const { page, errors } = await openKit(h, { viewport });
-      await waitCompiled(page);
-      const dock = await box(page, '[data-testid=ai-dock]'),
-        workspace = await box(page, '[data-testid=workspace]'),
-        palette = await box(page, '[data-testid=grid-palette]'),
-        cats = await box(page, '[data-testid=grid-palette] .cats');
-      assert.ok(!overlaps(dock, workspace));
-      assert.equal(dock.width, 400);
-      assert.ok(
-        Math.abs(workspace.width - (viewport.width - 270 - 400)) <= 1,
-        JSON.stringify(workspace),
-      );
-      // The categories are a column of 330px beside the tiles.
-      assert.equal(cats.width, 330);
-      assert.equal(cats.height, palette.height - 1);
-      assert.equal(await page.locator('[data-testid=grid-palette].narrow').count(), 0);
-      assert.deepEqual(errors, []);
-      await page.close();
-    });
 });

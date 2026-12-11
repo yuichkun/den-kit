@@ -13,7 +13,7 @@ function setup() {
   roots.push(home);
   const directory = join(home, 'Library', 'Application Support', 'den-kit');
   for (const file of [
-    'codex/auth.json',
+    'storage/work.json',
     'Local Storage/leveldb/patch',
     'IndexedDB/assets',
     'settings.json',
@@ -51,7 +51,7 @@ describe('desktop data cleanup', () => {
     expect(() => cleanDesktopData({ ...options, processList: () => process })).toThrow(
       'Quit den-kit',
     );
-    expect(existsSync(join(options.directory, 'codex/auth.json'))).toBe(true);
+    expect(existsSync(join(options.directory, 'storage/work.json'))).toBe(true);
   });
   it('does not delete anything if process inspection fails', () => {
     const options = setup();

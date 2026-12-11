@@ -31,12 +31,6 @@ describe('update presentation', () => {
   });
 
   it('turns restart failures into a next step', () => {
-    expect(
-      settingsError(
-        new Error('Finish the current AI request before restarting.'),
-        'update-install',
-      ),
-    ).toBe('Wait for the current AI request to finish, then restart.');
     expect(settingsError(new Error('quitAndInstall failed'), 'update-install')).toBe(
       'The update could not be installed now. It installs the next time you quit den-kit.',
     );

@@ -5,7 +5,7 @@ import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts'
 
 let h: Harness;
 before(async () => {
-  h = await startHarness({ codex: true });
+  h = await startHarness({});
 });
 after(async () => {
   await h?.close();
@@ -61,33 +61,6 @@ for (const [name, code, message] of [
     }
   });
 }
-
-it('reports the same syntax error through kit_look', async () => {
-  const { page, source } = await editCanvas();
-  try {
-    await source.fill(broken);
-    await page.getByTestId('canvas-apply').click();
-    await page.keyboard.press('Escape');
-    const visible = await page.getByTestId('plugin-view').getByTestId('canvas-error').innerText();
-    await page.waitForFunction(() => (window as any).__kit.bridge.codexReady);
-    await page.keyboard.press('Control+k');
-    await page.keyboard.type('what do you see?');
-    await page.keyboard.press('Shift+Enter');
-    await page.waitForFunction(
-      () => {
-        const reply = (window as any).__kit.requests.history.value.at(-1);
-        return reply?.text === 'what do you see?' && !reply.live && reply.status !== 'thinking';
-      },
-      null,
-      { timeout: 60000 },
-    );
-    const look = h.codex!.mcpCalls().find(call => call.tool === 'kit_look');
-    assert.ok(look?.text.includes(visible), look?.text);
-    assert.equal(visible, tokenError);
-  } finally {
-    await page.close();
-  }
-});
 
 it('keeps native load and draw errors and draws again after correction', async () => {
   const { page, source, errors } = await editCanvas();

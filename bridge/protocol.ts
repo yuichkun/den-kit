@@ -31,7 +31,7 @@ export { MAX_INSTRUCTIONS, MAX_LLM_IMAGES, MAX_LLM_TEXT, MAX_TOOL_IMAGE, MAX_TOO
 /** The bridge's status message. */
 export type BridgeStatus = RuntimeStatus;
 
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 export const WS_PATH = '/__kit/ws';
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 

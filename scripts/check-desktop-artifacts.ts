@@ -1,12 +1,12 @@
 // Checks electron-builder's macOS output before anything is published: both architectures, the update feed,
-// the bundled Codex CLI, and (with --signed / --notarized) the Developer ID signature and notarization.
+// and (with --signed / --notarized) the Developer ID signature and notarization.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MAC_ARCHES, machoArch, type MacArch } from './codex-native.ts';
+import { MAC_ARCHES, machoArch, type MacArch } from './mac-arch.ts';
 import { describeFailure, withNetworkRetries } from './notarize.ts';
 
 export interface UpdateFile {
@@ -78,11 +78,6 @@ async function checkApp(
     arch,
     `${app} is not a ${arch} app.`,
   );
-  assert.equal(
-    machoArch(join(app, 'Contents/Resources/codex/bin/codex')),
-    arch,
-    `${app} bundles a Codex CLI for the wrong architecture.`,
-  );
   assert.equal(plist(app, 'CFBundleShortVersionString'), version);
   assert.doesNotMatch(
     plist(app, 'NSMicrophoneUsageDescription'),
@@ -116,7 +111,7 @@ async function checkApp(
   );
   // Help → Licenses (scripts/licenses.ts), and Electron's notices that it links to.
   const licenses = readFileSync(join(app, 'Contents/Resources/licenses.html'), 'utf8');
-  for (const name of ['den-kit', 'Codex CLI', 'Electron', 'electron-updater', 'typescript'])
+  for (const name of ['den-kit', 'Electron', 'electron-updater', 'typescript'])
     assert.ok(licenses.includes(`">${name}</a>`), `licenses.html does not list ${name}.`);
   assert.ok(
     existsSync(join(app, 'Contents/Resources/LICENSES.chromium.html')),
@@ -124,25 +119,23 @@ async function checkApp(
   );
   if (!options.signed) return;
   report('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
-  for (const binary of [app, join(app, 'Contents/Resources/codex/bin/codex')]) {
-    const details = report('codesign', ['-dv', '--verbose=4', binary]);
+  const details = report('codesign', ['-dv', '--verbose=4', app]);
+  assert.match(
+    details,
+    /Authority=Developer ID Application: /,
+    `${app} is not signed with a Developer ID Application identity.`,
+  );
+  assert.match(
+    details,
+    /flags=0x10000\(runtime\)/,
+    `${app} is not signed with the hardened runtime.`,
+  );
+  if (options.team)
     assert.match(
       details,
-      /Authority=Developer ID Application: /,
-      `${binary} is not signed with a Developer ID Application identity.`,
+      new RegExp(`TeamIdentifier=${options.team}\\b`),
+      `${app} is signed by another team.`,
     );
-    assert.match(
-      details,
-      /flags=0x10000\(runtime\)/,
-      `${binary} is not signed with the hardened runtime.`,
-    );
-    if (options.team)
-      assert.match(
-        details,
-        new RegExp(`TeamIdentifier=${options.team}\\b`),
-        `${binary} is signed by another team.`,
-      );
-  }
   const entitlements = execFileSync('codesign', ['-d', '--entitlements', '-', '--xml', app], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],

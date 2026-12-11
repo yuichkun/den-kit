@@ -1,7 +1,4 @@
-// Settings, a dialog over the views, holds every key while it is open: the
-// editor's shortcuts behind it (P for the pen, Enter into a part or to the AI
-// prompt, ⌘K) do nothing, and Esc only closes it, with the pen in hand and
-// while an AI request runs, which keeps running.
+// Settings keeps editor shortcuts inside the dialog until it closes.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -13,7 +10,7 @@ const DIALOG = '[role=dialog][aria-modal=true]';
 
 let h: Harness;
 before(async () => {
-  h = await startHarness({ codex: true });
+  h = await startHarness();
 });
 after(async () => {
   await h?.close();
@@ -57,33 +54,6 @@ describe('keys while Settings is open', () => {
     await page.keyboard.press('Escape');
     assert.equal(await dialogOpen(page), false);
     assert.equal((await editor(page)).inking, 'pen');
-    assert.deepEqual(errors, []);
-    await page.close();
-  });
-
-  it('Esc closes it while an AI request runs, and the request keeps running', async () => {
-    const { page, errors } = await openKit(h);
-    await waitCompiled(page);
-    await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-      timeout: 30000,
-    });
-    await page.keyboard.press('ControlOrMeta+k');
-    await page.keyboard.type('slow down please');
-    await page.keyboard.press('Enter');
-    await page.waitForFunction(() => (window as any).__kit.llm.busy.value, null, {
-      timeout: 20000,
-    });
-    await openSettings(page);
-    await page.keyboard.press('Escape');
-    assert.equal(await dialogOpen(page), false);
-    await page.waitForTimeout(500);
-    assert.equal(await kit(page, k => k.llm.busy.value), true);
-    assert.notEqual(await kit(page, k => k.requests.history.value.at(-1).status), 'stopped');
-    // Esc outside Settings still stops it.
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !(window as any).__kit.llm.busy.value, null, {
-      timeout: 30000,
-    });
     assert.deepEqual(errors, []);
     await page.close();
   });

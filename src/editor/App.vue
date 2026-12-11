@@ -131,7 +131,7 @@ watch(aiOver, over => {
   if (over) aiOverOpen.value = false;
 });
 const aiShown = computed({
-  get: () => !focusMode.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
+  get: () => !!session.requests && !focusMode.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
   set: (open: boolean) => {
     if (aiOver.value) aiOverOpen.value = open;
     else aiOpen.value = open;

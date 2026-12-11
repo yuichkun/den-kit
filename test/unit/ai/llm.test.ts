@@ -1,6 +1,6 @@
 // The LLM path in the browser against a scripted bridge: edits land on the live
 // patch step by step and undo together, the user's edits in between stay their
-// own, steer/stop, questions answered for nobody, edits that do not compile,
+// own, steer/stop, edits that do not compile,
 // lost requests, and short prompts using the same LLM path.
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { shallowRef } from 'vue';
@@ -14,8 +14,7 @@ import {
   type LlmInbound,
   type ToolOutput,
 } from '../../../src/host/ai.ts';
-import { developerWording } from '../../../dev/ai-wording.ts';
-import { desktopWording } from '../../../desktop/page/ai-wording.ts';
+import { testWording } from '../../helpers/fake-llm-transport.ts';
 import type { WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { clone, randomId } from '../../../src/work/schema.ts';
@@ -26,16 +25,18 @@ import { testSession } from '../../helpers/test-session.ts';
 
 class FakeTransport {
   online = true;
-  wording: AIWording = developerWording;
+  wording: AIWording = testWording;
   readonly status = shallowRef<AIStatus>({
-    codex: { state: 'ok', images: false, model: 'GPT-6.1-Sol' },
+    state: 'ok',
+    images: false,
+    model: 'test-model',
   });
   sent: Array<Record<string, unknown>> = [];
   results: Array<{ id: string; callId: string; output: ToolOutput }> = [];
   telemetryRecords: Array<Record<string, unknown>> = [];
   private listeners = new Set<(m: LlmInbound) => void>();
-  get codexReady() {
-    return this.online && this.status.value.codex.state === 'ok';
+  get ready() {
+    return this.online && this.status.value.state === 'ok';
   }
   onLlm(l: (m: LlmInbound) => void) {
     this.listeners.add(l);
@@ -69,19 +70,12 @@ class FakeTransport {
     this.sent.push({ t: 'llm.stop', id });
     return this.online;
   }
-  llmAnswer(id: string, question: string, answers: Record<string, string[]>) {
-    this.sent.push({ t: 'llm.answer', id, question, answers });
-    return true;
-  }
   llmForget(thread: string) {
     this.sent.push({ t: 'llm.forget', thread });
     return true;
   }
   toolResult(id: string, callId: string, output: ToolOutput) {
     this.results.push({ id, callId, output });
-    return true;
-  }
-  codexRetry() {
     return true;
   }
   telemetry(record: Record<string, unknown>) {
@@ -176,7 +170,7 @@ describe('a request', () => {
       activity: 'responding…',
       reply: 'Working on the sequencer.',
     });
-    t.done(o.id, 'failed', { code: 'connection-timeout', message: 'ChatGPT could not reconnect.' });
+    t.done(o.id, 'failed', { code: 'connection-timeout', message: 'The AI could not reconnect.' });
     expect(line(o.id)).toMatchObject({ live: false, status: 'failed' });
     expect(llm.busy.value).toBe(false);
     const again = llm.run('try again');
@@ -342,7 +336,7 @@ describe('while it works', () => {
     expect(llm.busy.value).toBe(true);
   });
 
-  it('Esc stops it; what already landed stays and one ⌘Z takes it back; if Codex never confirms, it ends anyway', async () => {
+  it('Esc stops it; what already landed stays and one ⌘Z takes it back; if the runtime never confirms, it ends anyway', async () => {
     const before = snapshot();
     const o = llm.run('wobble');
     await t.call(o.id, 'c1', 'kit_apply_ops', WOBBLE);
@@ -466,7 +460,6 @@ describe('while it works', () => {
     const add = llm.run('and make it darker');
     expect(t.last('llm.steer')).toMatchObject({ id: add.id, target: o.id });
     llm.stop();
-    // The bridge fails an addition the turn never took in, then ends the turn (bridge/codex/client.ts).
     t.done(add.id, 'failed', {
       message: 'That request has already finished.',
       code: 'not-steerable',
@@ -628,32 +621,6 @@ describe('while it works', () => {
     expect(line(p.id).status).toBe('thinking');
   });
 
-  it('Codex questions are never put to the user: answered empty at once, and it goes on', async () => {
-    const o = llm.run('ask me');
-    t.event(o.id, {
-      kind: 'question',
-      question: 'q7',
-      blocking: true,
-      items: [
-        {
-          id: 'size',
-          header: 'Size',
-          question: 'How big?',
-          options: ['Small', 'Large'],
-          other: false,
-        },
-      ],
-    });
-    expect(t.last('llm.answer')).toEqual({
-      t: 'llm.answer',
-      id: o.id,
-      question: 'q7',
-      answers: {},
-    });
-    expect(line(o.id).message).toBeUndefined();
-    expect(line(o.id).steps!.at(-1)).toMatch(/skipped a question/);
-  });
-
   it('a tool call for a request that already ended gets no answer', async () => {
     const o = llm.run('explain');
     t.done(o.id);
@@ -714,7 +681,7 @@ describe('when something does not work', () => {
     t.done(o.id);
   });
 
-  it('an edit that does not compile lands nothing; Codex gets the problem and can fix it', async () => {
+  it('an edit that does not compile lands nothing; the runtime gets the problem and can fix it', async () => {
     compileResult = {
       ok: false,
       message: 'boom',
@@ -738,7 +705,7 @@ describe('when something does not work', () => {
     const o = llm.run('wobble');
     await t.call(o.id, 'c1', 'kit_apply_ops', WOBBLE);
     t.done(o.id, 'failed', {
-      message: 'Your ChatGPT plan’s Codex usage limit is reached.',
+      message: 'The usage limit is reached.',
       fix: 'Wait for the limit to reset.',
       code: 'usageLimitExceeded',
     });
@@ -781,35 +748,6 @@ describe('when something does not work', () => {
     expect(t.sent.filter(m => m.t === 'llm.start').length).toBe(starts);
     expect(llm.running).toBe(false);
   });
-
-  it("the host words what was lost with the request: the desktop app's lines do not name the bridge", () => {
-    t.wording = desktopWording;
-    const o = llm.run('make a pad');
-    const add = llm.run('and make it darker');
-    t.emit({ t: 'welcome', running: [] });
-    for (const id of [o.id, add.id]) {
-      expect(line(id)).toMatchObject({
-        status: 'failed',
-        message: expect.stringMatching(
-          /The AI connection was interrupted\. Try sending your request again/,
-        ),
-      });
-      expect(`${line(id).message} ${line(id).fix ?? ''}`).not.toMatch(/bridge/i);
-    }
-  });
-
-  it('Codex not signed in: the line says what to run', () => {
-    t.status.value = {
-      ...t.status.value,
-      codex: { state: 'login', fix: 'Run `vp run codex:login` once.' },
-    };
-    const o = llm.run('wobble');
-    expect(o).toMatchObject({
-      status: 'failed',
-      message: expect.stringMatching(/not signed in.*codex:login/),
-    });
-    expect(t.sent).toEqual([]);
-  });
 });
 
 describe('the prompt sends every request to the LLM', () => {
@@ -849,11 +787,9 @@ describe('the prompt sends every request to the LLM', () => {
 
   it('an unavailable LLM explains the failure without interpreting the phrase or changing the patch', () => {
     t.status.value = {
-      codex: {
-        state: 'error',
-        detail: 'Codex stopped unexpectedly.',
-        fix: 'Run `vp run doctor`.',
-      },
+      state: 'error',
+      detail: 'Runtime stopped unexpectedly.',
+      fix: 'Run `vp run doctor`.',
     };
     const before = snapshot();
     const undoSteps = session.history.size;
@@ -861,7 +797,7 @@ describe('the prompt sends every request to the LLM', () => {
     expect(o).toMatchObject({
       status: 'failed',
       route: 'llm',
-      message: expect.stringMatching(/not available: Codex stopped unexpectedly.*doctor/),
+      message: expect.stringMatching(/not available: Runtime stopped unexpectedly.*doctor/),
     });
     expect(t.sent).toEqual([]);
     expect(snapshot()).toBe(before);
@@ -874,7 +810,7 @@ describe('the prompt sends every request to the LLM', () => {
     expect(requests.run('undo that')).toMatchObject({
       status: 'failed',
       route: 'llm',
-      message: expect.stringMatching(/Connect ChatGPT/),
+      message: expect.stringMatching(/AI is not available/),
     });
     expect(requests.run('  ')).toMatchObject({ status: 'nothing', route: 'none', text: '' });
     expect(t.sent).toEqual([]);

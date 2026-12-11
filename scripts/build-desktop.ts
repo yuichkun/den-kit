@@ -1,18 +1,14 @@
 import { build } from 'esbuild';
-import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadEnvFile } from '../bridge/env.ts';
-import { isProblem, resolveCodex } from '../bridge/codex/process.ts';
-import { MAC_ARCHES, stageMacCodex } from './codex-native.ts';
 import { BUNDLED_PACKAGES, desktopLicenses } from './licenses.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const staging = join(root, '.desktop-build');
 const app = join(staging, 'app');
 const resources = join(staging, 'resources');
-// One native Codex CLI per architecture; electron-builder copies the matching one into Resources/codex.
-const codex = join(staging, 'codex');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const env: NodeJS.ProcessEnv = { ...process.env };
 loadEnvFile(join(root, '.env'), env);
@@ -72,29 +68,12 @@ writeFileSync(
 // Prevent the packager from walking up to the repository's development node_modules.
 mkdirSync(join(app, 'node_modules'));
 
-// Only operator-controlled service credentials. No ChatGPT login, local config or logs are ever packaged.
 // Shipping the BrowserPod key breaks principle 1 in docs/principles.md.
 writeFileSync(
   join(resources, 'operator.json'),
   JSON.stringify({ browserPodKey: env.BROWSERPOD_API_KEY || undefined }),
   { mode: 0o600 },
 );
-let codexVersion: string | null = null;
-if (process.platform === 'darwin') {
-  // Both Mac architectures ship from one build, so stage both Codex binaries from the locked packages.
-  for (const arch of MAC_ARCHES)
-    codexVersion = await stageMacCodex({ root, arch, destination: join(codex, arch) });
-} else {
-  const command = resolveCodex(root, {});
-  if (isProblem(command)) throw new Error(command.error);
-  // Keep the native CLI's relative layout, including its helper binaries and notices.
-  cpSync(dirname(dirname(command.command)), join(codex, process.arch), { recursive: true });
-  chmodSync(
-    join(codex, process.arch, 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex'),
-    0o755,
-  );
-  codexVersion = command.version;
-}
 // Help → Licenses (scripts/licenses.ts).
 writeFileSync(
   join(resources, 'licenses.html'),
@@ -102,15 +81,6 @@ writeFileSync(
     root,
     builds: [join(root, 'dist', BUNDLED_PACKAGES), join(root, 'dist/player', BUNDLED_PACKAGES)],
     metafiles: [main.metafile, preload.metafile],
-    codex: {
-      version: codexVersion ?? 'unknown',
-      folders:
-        process.platform === 'darwin'
-          ? MAC_ARCHES.map(arch => join(codex, arch))
-          : [join(codex, process.arch)],
-    },
   }),
 );
-console.log(
-  `Desktop built for ${process.platform === 'darwin' ? `macOS ${MAC_ARCHES.join(' and ')}` : `${process.platform}/${process.arch}`}; Codex ${codexVersion ?? 'version unknown'} bundled; BrowserPod configured.`,
-);
+console.log('Desktop app and notices built.');

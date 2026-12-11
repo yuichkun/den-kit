@@ -1095,7 +1095,7 @@ export default {
     await page.close();
   });
 
-  it('a press on a canvas that handles the mouse takes the focus from the AI prompt: the computer keys play after it', async () => {
+  it('pressing an interactive canvas lets the computer keys play', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await page.evaluate(() =>
@@ -1112,9 +1112,6 @@ export default {
     );
     await page.keyboard.press('Control+Alt+KeyE');
     await page.waitForSelector('[data-element=canvas1] .canvas-box[data-interactive]');
-    // A request half typed, then a press on the canvas.
-    await page.click('[data-testid=ai-input]');
-    await page.keyboard.type('rain');
     const b = (await page.locator('[data-element=canvas1] .canvas-box').boundingBox())!;
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await page.mouse.down();
@@ -1123,11 +1120,9 @@ export default {
       await page.evaluate(() => document.activeElement?.getAttribute('data-testid')),
       'plugin-view',
     );
-    // A plays its note instead of going into the prompt, which keeps what was typed.
     await page.keyboard.down('KeyA');
     await page.waitForFunction(() => (window as any).__kit.heldNotes.value.length === 1);
     await page.keyboard.up('KeyA');
-    assert.equal(await page.inputValue('[data-testid=ai-input]'), 'rain');
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -1564,11 +1559,8 @@ export default {
     assert.equal(await focused(), 'et');
     await page.keyboard.press('Space');
     await becomes('et', true);
-    assert.equal(await page.inputValue('[data-testid=ai-input]'), '');
-    // Enter with no control focused still goes to the AI input.
     await page.locator('[data-widget=et] dk-toggle').blur();
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => document.activeElement?.matches('[data-testid=ai-input]'));
     assert.equal(await value('et'), true);
     assert.deepEqual(errors, []);
     await page.close();
@@ -1604,12 +1596,6 @@ export default {
     await page.mouse.click(panel.x + panel.width - 10, panel.y + panel.height - 10);
     assert.deepEqual(await kit(page, k => k.selection.value), []);
     assert.deepEqual(await xs(), [123, 77]);
-    // Writing to the AI, a press picks what the request is about and the prompt keeps the cursor.
-    await page.keyboard.press('Control+k');
-    await page.waitForFunction(() => document.activeElement?.matches('[data-testid=ai-input]'));
-    await page.click('[data-shield=shape1]');
-    assert.deepEqual(await kit(page, k => k.selection.value), ['shape1']);
-    assert.ok(await page.evaluate(() => document.activeElement?.matches('[data-testid=ai-input]')));
     assert.deepEqual(errors, []);
     await page.close();
   });

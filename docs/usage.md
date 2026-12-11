@@ -12,9 +12,7 @@ across works and are included when you export a playable build.
 
 ## The macOS app
 
-Use **Settings** (`⌘,`) in the app to sign in to ChatGPT and choose a model, reasoning
-effort and speed. ChatGPT sign-in is required for AI requests, which use the signed-in
-account's ChatGPT plan. The model and the plan decide which speeds Settings offers.
+Use **Settings** (`⌘,`) to adjust appearance and sound.
 BrowserPod is required and configured by the build: app users do not enter a separate key.
 
 The desktop app's interface is in English, and it bundles only English localizations, so menus and dialogs provided by macOS and Chromium
@@ -22,8 +20,7 @@ also appear in English.
 
 Installed from a release, den-kit downloads new versions in the background and installs
 them the next time you quit, or when you choose **Restart now** in Settings. Your work is
-saved first. The app never restarts on its own and does not offer **Restart now** during
-an AI request. Updates install only when den-kit is in the Applications folder; anywhere
+saved first. Updates install only when den-kit is in the Applications folder; anywhere
 else, the app offers to move itself there.
 
 **Help** → **Licenses** shows den-kit's license and the licenses of the software it
@@ -44,18 +41,6 @@ includes.
    its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
    Use “→ Plugin” in the patch inspector to expose an input as a control.
-5. Type an AI request such as “add reverb” or “make a bass with a
-   neon interface.” Selection attachments and sketches provide context.
-
-Every natural-language request goes through the LLM. You can keep playing and editing
-while AI works. With the AI panel hidden, **✦ AI** shows a spinner until the request
-finishes. With the panel open, `Esc` stops the request and cancels any request waiting
-for it to stop. You can still undo applied changes. One AI request, including the work of
-any sub-agents it starts, normally forms one undo step. Manual edits during that
-request keep their own undo steps. Each work has one
-conversation: when you open the work again, the next request goes on from it. Loading a
-starter or importing a work file over the work starts a new conversation; undoing that goes
-back to the earlier one.
 
 ## Common shortcuts
 
@@ -66,11 +51,10 @@ for `⇧`, as den-kit's screens show there.
 
 | Shortcut                          | Action                                        |
 | --------------------------------- | --------------------------------------------- |
-| `Enter` / `⌘K`                    | Focus the AI input.                           |
 | `⌥⌘E`                             | Switch between Patch and Plugin.              |
 | `⌘E`                              | Switch the Plugin view between Play and Edit. |
 | `⇧⌘F`                             | Toggle the full-screen Plugin view.           |
-| `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo, also in the empty AI input.      |
+| `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo.                                  |
 | `⌥⌘N`                             | Open the start screen for a new work.         |
 | `⌥⌘K` in Plugin Edit mode         | Look the plugin over (✓ Check).               |
 | `⌘A`                              | Select all.                                   |
@@ -81,7 +65,6 @@ for `⇧`, as den-kit's screens show there.
 | `⇧Space` in Plugin Edit mode      | Add a control, decoration, or code part.      |
 | `P` in Patch or Plugin            | Sketch over the view for an AI request.       |
 | `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
-| `⌘J`                              | Show or hide the AI panel.                    |
 
 When a thick cable feeds another stacked module or Splay's **In**, select both ends
 to make a part. If you select just one end, den-kit names the two modules and keeps
@@ -91,9 +74,6 @@ With the sticky note or text tool, click an unsent note or text to edit it, or d
 `Enter` saves the words and `Esc` cancels a correction. While sketching, `⌘Z` takes back the
 last change to the sketch, `Esc` puts the pen down, and the keys that edit the patch or the
 plugin do nothing.
-
-When the window is too narrow to keep the AI panel beside the patch, the panel starts
-hidden, and `⌘J` or **✦ AI** opens it over the right side of the workspace.
 
 ## Sounds from files
 
@@ -175,8 +155,7 @@ Project workspace keeps for each work. The [code-part guide](../pod-template/AGE
 and the [API definitions](../pod-template/src/kit/index.ts) describe how to write one.
 
 A code part runs in a frame at the work's own address. It reaches nothing else unless
-you allow it: a work lists the addresses its code parts need, each with a reason (the
-AI can add to the list), and **Network and devices for code parts** in the Project tab
+you allow it: a work lists the addresses its code parts need, each with a reason, and **Network and devices for code parts** in the Project tab
 allows them, and the microphone, camera and MIDI, for that work on this computer. What
 you allow is not saved in the work, so a work you receive asks again. A code part makes
 no sound until you click it. While the project tools are not running, the macOS app shows
@@ -206,6 +185,4 @@ files have not changed since.
   87 seconds). `bytes()` reads the first 64 KB.
 - An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its
   extension: `キック.wav`, named only in Japanese, becomes `file.wav`.
-- An AI request takes up to 40,000 characters of notes, sticky notes and sketch text
-  together. The longest are cut to fit, and the request says so.
 - Works do not export as DAW plugins.

@@ -56,7 +56,7 @@ if (import.meta.main) {
     );
     if (!args.includes('--dry-run') && result.removed)
       console.log(
-        'ChatGPT sign-in, the autosaved work, conversations, assets, project disks, settings, and caches were removed.',
+        'The autosaved work, conversations, assets, project disks, settings, and caches were removed.',
       );
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

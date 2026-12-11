@@ -1,5 +1,5 @@
 // The desktop app's main process: one window on the app's local server, which
-// serves den-kit's page, runs the AI bridge (with Codex) and the works' sandbox;
+// serves den-kit's page and the works' sandbox;
 // the host interfaces the page asks for over IPC (storage, fetch, the sandbox,
 // settings, updates); the window's rules; the app menu, whose Help → Licenses opens
 // windows of their own (desktop/licenses.ts); and saving before the app quits.
@@ -19,25 +19,19 @@ import {
 import { autoUpdater } from 'electron-updater';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { CodexClient } from '../bridge/codex/client.ts';
-import { CODEX_VERSION } from '../bridge/codex/protocol.ts';
 import { createBridge, type Bridge } from '../bridge/server.ts';
-import type { DesktopInfo, DesktopSettings } from './page/api.ts';
+import type { DesktopInfo } from './page/api.ts';
 import type { PageRect } from '../src/host/index.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
 import { checkPodKey } from './pod-key.ts';
-import { readSettings, writeSettings } from './settings.ts';
-import { aiModels, checkedSettings } from '../bridge/codex/settings.ts';
 import { allowedPermission, workPermission } from './permissions.ts';
 import { FileStorage } from './storage.ts';
 import { FetchRefused, fetchPublic } from './fetch.ts';
 import { SandboxServer, type SandboxWork } from './sandbox.ts';
 import { handleDownload } from './download.ts';
 import { applyWindowRules, AUTOPLAY_POLICY, beforeReady } from './window-rules.ts';
-import { openChatGPTSignIn } from './sign-in.ts';
 import { DesktopUpdates } from './updates.ts';
 import { NoticesWindows } from './licenses.ts';
-import { signInPending } from '../src/editor/settings-presentation.ts';
 
 interface OperatorConfig {
   browserPodKey?: string;
@@ -46,8 +40,6 @@ let window: BrowserWindow | null = null;
 let bridge: Bridge | null = null;
 let storage: FileStorage;
 let sandbox: SandboxServer;
-let codex: CodexClient;
-let settings: DesktopSettings;
 let operator: OperatorConfig = {};
 let updates = new DesktopUpdates({ updater: null, native: null });
 let quitting = false;
@@ -94,14 +86,7 @@ function trusted(event: IpcMainInvokeEvent | IpcMainEvent) {
 function info(): DesktopInfo {
   return {
     version: app.getVersion(),
-    settings: { ...settings },
-    codex: codex.status,
-    aiBusy: codex.busy,
-    chatGPTSignedIn: codex.chatGPTSignedIn,
-    models: aiModels(codex.models),
     podConfigured: !!operator.browserPodKey,
-    login: codex.login.state,
-    loginError: codex.login.error,
     update: updates.status,
   };
 }
@@ -157,7 +142,7 @@ function setupUpdates(): DesktopUpdates {
   });
 }
 
-/** Saves the work while the renderer is alive, then closes Codex and the local listener. */
+/** Saves the work while the renderer is alive, then closes the local listener. */
 async function shutdown() {
   let podFlushError: unknown;
   if (window && !window.isDestroyed()) {
@@ -172,7 +157,6 @@ async function shutdown() {
 }
 
 async function installUpdate() {
-  if (codex.busy) throw new Error('Finish the current AI request before restarting.');
   if (quitting) throw new Error('den-kit is already closing.');
   await updates.install(async () => {
     quitting = true;
@@ -202,36 +186,11 @@ async function start() {
   updates = setupUpdates();
   const data = app.getPath('userData');
   mkdirSync(data, { recursive: true, mode: 0o700 });
-  settings = readSettings(data);
   try {
     operator = JSON.parse(readFileSync(join(resources, 'operator.json'), 'utf8'));
   } catch {
     /* build reports missing operator configuration */
   }
-  const home = join(data, 'codex');
-  const cwd = join(data, 'codex-work');
-  mkdirSync(home, { recursive: true, mode: 0o700 });
-  mkdirSync(cwd, { recursive: true, mode: 0o700 });
-  codex = new CodexClient({
-    kitRoot: root,
-    home: { path: home, isolated: true },
-    workdir: cwd,
-    // Packaged apps carry the CLI for their own architecture; an unpackaged staging run picks the host's.
-    command: {
-      command: join(
-        app.isPackaged ? join(resources, 'codex') : resolve(root, '../codex', process.arch),
-        'bin',
-        process.platform === 'win32' ? 'codex.exe' : 'codex',
-      ),
-      args: [],
-      source: 'kit',
-      version: CODEX_VERSION,
-    },
-    model: settings.model || undefined,
-    effort: settings.effort || undefined,
-    speed: settings.speed || undefined,
-    loginInstruction: 'Open Settings and choose Sign in with ChatGPT.',
-  });
   storage = new FileStorage(join(data, 'storage'));
   sandbox = new SandboxServer({
     port: APP_PORT,
@@ -243,7 +202,6 @@ async function start() {
   bridge = await createBridge({
     port: APP_PORT,
     origins: [APP_ORIGIN],
-    codex,
     // Serve the production renderer, not Vite, and each open work's sandbox origin. The loopback bridge is local to this machine.
     handleHttp: renderer,
     sandbox,
@@ -322,27 +280,6 @@ async function start() {
     else if (r?.op === 'close' && typeof r.work === 'string') sandbox.close(r.work);
     else throw new Error('Unknown sandbox operation.');
   });
-  handle('den-kit:settings', async value => {
-    const next = checkedSettings(value, codex.models);
-    if (codex.busy) throw new Error('Finish the current AI request before changing settings.');
-    if (signInPending(codex.login.state))
-      throw new Error('Complete or cancel ChatGPT sign-in before changing settings.');
-    writeSettings(data, next);
-    settings = next;
-    await codex.configure(next);
-    return info();
-  });
-  handle('den-kit:sign-in', () => openChatGPTSignIn(codex, url => shell.openExternal(url)));
-  handle('den-kit:cancel-sign-in', () => codex.cancelSignIn());
-  handle('den-kit:sign-out', () => codex.signOut());
-  handle('den-kit:reconnect-ai', async () => {
-    if (codex.busy) throw new Error('Finish the current AI request before reconnecting.');
-    if (signInPending(codex.login.state))
-      throw new Error('Complete or cancel ChatGPT sign-in before reconnecting.');
-    await codex.retry();
-    return info();
-  });
-  handle('den-kit:usage', () => shell.openExternal('https://chatgpt.com/codex/settings/usage'));
   handle('den-kit:check-updates', async () => {
     await updates.check();
     return info();
@@ -483,7 +420,6 @@ async function start() {
     ]),
   );
   await window.loadURL(APP_ORIGIN);
-  void codex.start();
   updates.start();
 }
 

@@ -355,7 +355,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .ai-way {
   padding: 8px 0;
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .settings-shade {

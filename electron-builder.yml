@@ -13,9 +13,6 @@ files:
 extraResources:
   - from: .desktop-build/resources
     to: .
-  # scripts/build-desktop.ts stages the native Codex CLI for each architecture.
-  - from: .desktop-build/codex/${arch}
-    to: codex
 asar: true
 npmRebuild: false
 # den-kit's interface is English. Electron's other localizations would make macOS and Chromium show their own

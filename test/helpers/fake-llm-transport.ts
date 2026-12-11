@@ -12,13 +12,25 @@ import type {
   ToolOutput,
   TokenUsage,
 } from '../../src/host/ai.ts';
-import { developerWording } from '../../dev/ai-wording.ts';
+import type { AIWording } from '../../src/host/ai.ts';
+
+export const testWording: AIWording = {
+  technical: true,
+  unavailable: (_online, state) =>
+    `AI not available: ${state?.detail ?? 'offline'} ${state?.fix ?? ''}`,
+  failure: error => ({ message: error?.message ?? 'Request failed', fix: error?.fix }),
+  stopped: error => (error?.message ? `Stopped: ${error.message}` : 'Stopped.'),
+  activity: (what, detail) => [what, detail].filter(Boolean).join(': '),
+  retrying: message => `reconnecting to the model… (${message})`,
+};
 
 export class FakeLlmTransport {
   online = true;
-  readonly wording = developerWording;
+  readonly wording = testWording;
   readonly status = shallowRef<AIStatus>({
-    codex: { state: 'ok', images: false, model: 'GPT-6.1-Sol' },
+    state: 'ok',
+    images: false,
+    model: 'test-model',
   });
   sent: Array<Record<string, unknown>> = [];
   results: Array<{ id: string; callId: string; output: ToolOutput }> = [];
@@ -26,8 +38,8 @@ export class FakeLlmTransport {
   /** What the runtime keeps of each conversation. */
   conversations = new Map<string, ConversationLine[]>();
   private listeners = new Set<(m: LlmInbound) => void>();
-  get codexReady() {
-    return this.online && this.status.value.codex.state === 'ok';
+  get ready() {
+    return this.online && this.status.value.state === 'ok';
   }
   onStatus() {
     return () => {};
@@ -59,19 +71,12 @@ export class FakeLlmTransport {
     this.sent.push({ t: 'llm.stop', id });
     return this.online;
   }
-  llmAnswer(id: string, question: string, answers: Record<string, string[]>) {
-    this.sent.push({ t: 'llm.answer', id, question, answers });
-    return true;
-  }
   llmForget(thread: string) {
     this.sent.push({ t: 'llm.forget', thread });
     return true;
   }
   toolResult(id: string, callId: string, output: ToolOutput) {
     this.results.push({ id, callId, output });
-    return true;
-  }
-  codexRetry() {
     return true;
   }
   telemetry(record: Record<string, unknown>) {

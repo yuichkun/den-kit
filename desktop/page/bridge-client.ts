@@ -1,32 +1,14 @@
-// Page side of the local AI bridge: the AI interface (src/host/ai.ts) for the
-// hosts that run the agent runtime behind a WebSocket bridge (desktop/ and dev/).
-// Keeps one WebSocket open with backoff, forwards LLM events, and degrades to
-// "AI offline" without blocking the editor.
-import { shallowRef, ref } from 'vue';
-import type {
-  AI,
-  AIAccount,
-  AIConnection,
-  AISettings,
-  AISettingsControl,
-  AISettingsInfo,
-  AIWording,
-  ConversationLine,
-  LlmInbound,
-  LlmStartOptions,
-} from '../../src/host/ai.ts';
+// Connects the page to the loopback bridge for telemetry.
+import { ref } from 'vue';
 import {
   CLOSE,
   PROTOCOL_VERSION,
   WS_PATH,
-  type BridgeStatus,
   type ClientMessage,
   type ServerMessage,
-  type ToolOutput,
 } from '../../bridge/protocol.ts';
 
-export type { LlmInbound, LlmStartOptions };
-export type BridgeState = AIConnection;
+type BridgeState = 'disabled' | 'connecting' | 'online' | 'offline' | 'refused';
 
 export interface SocketLike {
   readyState: number;
@@ -39,15 +21,6 @@ export interface SocketLike {
 }
 
 export interface BridgeClientOptions {
-  /** How this host words what happens to requests. */
-  wording: AIWording;
-  /**
-   * Choosing the model, effort and speed in den-kit, when this host offers it: its own way, or 'bridge'
-   * when the bridge lets the page choose them (bridge/server.ts, settingsControl).
-   */
-  settings?: AISettingsControl | 'bridge' | null;
-  /** Signing in in den-kit, when this host offers it. */
-  account?: AIAccount | null;
   /** The bridge's per-launch token (from the host's preload, or fetchBridgeToken); null when no bridge was started. */
   token: string | null;
   url?: string;
@@ -60,10 +33,9 @@ export interface BridgeClientOptions {
 
 const OPEN = 1;
 
-export class BridgeClient implements AI {
+export class BridgeClient {
   readonly state = ref<BridgeState>('disabled');
   readonly detail = ref('');
-  readonly status = shallowRef<BridgeStatus | null>(null);
   readonly stats = { connects: 0, reconnects: 0, sent: 0 };
   private socket: SocketLike | null = null;
   private token: string | null;
@@ -75,31 +47,7 @@ export class BridgeClient implements AI {
   private readonly createSocket: (url: string) => SocketLike;
   private readonly fetchToken: () => Promise<string | null>;
   private readonly backoff: { baseMs: number; maxMs: number };
-  private statusListeners = new Set<(s: BridgeStatus) => void>();
-  private llmListeners = new Set<(m: LlmInbound) => void>();
-  /** Conversation reads waiting for their answer. */
-  private readWaits = new Map<string, (lines: ConversationLine[] | null) => void>();
-  private reads = 0;
-  /** settings.get and settings.save waiting for their answer. */
-  private settingsWaits = new Map<
-    string,
-    { done: (info: AISettingsInfo | null) => void; fail: (error: Error) => void }
-  >();
-  private settingsRequests = 0;
-
-  readonly wording: AIWording;
-  readonly settings: AISettingsControl | null;
-  readonly account: AIAccount | null;
-
   constructor(options: BridgeClientOptions) {
-    this.wording = options.wording;
-    this.settings =
-      options.settings === 'bridge'
-        ? options.token
-          ? this.bridgeSettings()
-          : null
-        : (options.settings ?? null);
-    this.account = options.account ?? null;
     this.token = options.token;
     this.url = options.url ?? defaultUrl();
     this.tab = options.tab ?? Math.random().toString(36).slice(2, 10);
@@ -112,128 +60,12 @@ export class BridgeClient implements AI {
   get online() {
     return this.state.value === 'online';
   }
-  onStatus(listener: (s: BridgeStatus) => void) {
-    this.statusListeners.add(listener);
-    return () => this.statusListeners.delete(listener);
-  }
-  /** Codex is signed in and running. */
-  get codexReady() {
-    return this.online && this.status.value?.codex.state === 'ok';
-  }
-  onLlm(listener: (m: LlmInbound) => void) {
-    this.llmListeners.add(listener);
-    return () => {
-      this.llmListeners.delete(listener);
-    };
-  }
-  // LLM requests: false when the message could not be sent (offline).
-  llmStart(
-    id: string,
-    text: string,
-    instructions: string,
-    thread?: string,
-    options: LlmStartOptions = {},
-  ) {
-    return this.post({
-      t: 'llm.start',
-      id,
-      text,
-      instructions,
-      ...(thread ? { thread } : {}),
-      ...(options.context ? { context: options.context } : {}),
-      ...(options.images?.length ? { images: options.images } : {}),
-    });
-  }
-  llmSteer(id: string, target: string, text: string, options: LlmStartOptions = {}) {
-    return this.post({
-      t: 'llm.steer',
-      id,
-      target,
-      text,
-      ...(options.context ? { context: options.context } : {}),
-      ...(options.images?.length ? { images: options.images } : {}),
-    });
-  }
-  /** What was said in a conversation, read from the runtime (null: offline, or it could not be read). */
-  conversation(thread: string): Promise<ConversationLine[] | null> {
-    const id = `c${++this.reads}`;
-    return new Promise(resolve => {
-      const timer = setTimeout(() => {
-        this.readWaits.delete(id);
-        resolve(null);
-      }, 20_000);
-      this.readWaits.set(id, lines => {
-        clearTimeout(timer);
-        resolve(lines);
-      });
-      if (!this.post({ t: 'llm.conversation', id, thread })) {
-        clearTimeout(timer);
-        this.readWaits.delete(id);
-        resolve(null);
-      }
-    });
-  }
-  /** The AI settings through the bridge: nothing to choose while it is out of reach. */
-  private bridgeSettings(): AISettingsControl {
-    return {
-      info: async () => (this.online ? this.askSettings({ t: 'settings.get' }, 10_000) : null),
-      save: async settings => {
-        const info = await this.askSettings({ t: 'settings.save', settings }, 90_000);
-        if (!info) throw new Error('The AI is off.');
-        return info;
-      },
-    };
-  }
-  private askSettings(
-    message: { t: 'settings.get' } | { t: 'settings.save'; settings: AISettings },
-    timeoutMs: number,
-  ): Promise<AISettingsInfo | null> {
-    const id = `settings-${++this.settingsRequests}`;
-    return new Promise((resolve, reject) => {
-      const settle = () => {
-        clearTimeout(timer);
-        this.settingsWaits.delete(id);
-      };
-      const timer = setTimeout(() => {
-        settle();
-        reject(new Error('The AI bridge did not answer.'));
-      }, timeoutMs);
-      this.settingsWaits.set(id, {
-        done: info => {
-          settle();
-          resolve(info);
-        },
-        fail: error => {
-          settle();
-          reject(error);
-        },
-      });
-      if (!this.post({ ...message, id })) {
-        settle();
-        reject(new Error('The AI bridge is offline.'));
-      }
-    });
-  }
-  llmStop(id: string) {
-    return this.post({ t: 'llm.stop', id });
-  }
-  llmAnswer(id: string, question: string, answers: Record<string, string[]>) {
-    return this.post({ t: 'llm.answer', id, question, answers });
-  }
-  llmForget(thread: string) {
-    return this.post({ t: 'llm.forget', thread });
-  }
-  toolResult(id: string, callId: string, output: ToolOutput) {
-    return this.post({ t: 'tool.result', id, callId, output });
-  }
-  codexRetry() {
-    return this.post({ t: 'codex.retry' });
-  }
 
   start() {
     if (!this.token) {
       this.state.value = 'disabled';
-      this.detail.value = 'AI offline: start the editor with `vp run dev` to enable the AI bridge.';
+      this.detail.value =
+        'Bridge offline: start the editor with `vp run dev` to enable the bridge.';
       return;
     }
     this.stopped = false;
@@ -265,7 +97,7 @@ export class BridgeClient implements AI {
     try {
       socket = this.createSocket(this.url);
     } catch (error) {
-      this.scheduleRetry(`Could not open the AI bridge socket: ${String(error)}`);
+      this.scheduleRetry(`Could not open the bridge socket: ${String(error)}`);
       return;
     }
     this.socket = socket;
@@ -295,32 +127,9 @@ export class BridgeClient implements AI {
           this.stats.connects++;
           this.state.value = 'online';
           this.detail.value = '';
-          this.setStatus(message.status);
-          for (const l of this.llmListeners) l({ t: 'welcome', running: message.running ?? [] });
-          return;
-        case 'status':
-          this.setStatus(message.status);
-          return;
-        case 'llm.event':
-        case 'tool.call':
-          for (const l of this.llmListeners) l(message);
-          return;
-        case 'conversation': {
-          const done = this.readWaits.get(message.id);
-          this.readWaits.delete(message.id);
-          done?.(message.lines);
-          return;
-        }
-        case 'settings':
-          this.settingsWaits.get(message.id)?.done(message.info);
           return;
         case 'error':
-          if (message.ref && this.settingsWaits.has(message.ref))
-            this.settingsWaits.get(message.ref)!.fail(new Error(message.message));
-          else if (message.ref)
-            for (const l of this.llmListeners)
-              l({ t: 'error', message: message.message, ref: message.ref });
-          else if (!welcomed) this.detail.value = message.message;
+          if (!welcomed) this.detail.value = message.message;
           else console.warn(`[den-kit] bridge: ${message.message}`);
           return;
       }
@@ -334,13 +143,13 @@ export class BridgeClient implements AI {
       if (this.stopped) return;
       if (event.code === CLOSE.badOrigin) {
         this.refuse(
-          'AI bridge refused this page (origin). Open the editor at the address `vp run dev` prints.',
+          'bridge refused this page (origin). Open the editor at the address `vp run dev` prints.',
         );
         return;
       }
       if (event.code === CLOSE.protocol) {
         this.refuse(
-          `AI bridge speaks a different protocol${this.detail.value ? ` (${this.detail.value})` : ''}. Reload the page; if it persists, restart \`vp run dev\`.`,
+          `bridge speaks a different protocol${this.detail.value ? ` (${this.detail.value})` : ''}. Reload the page; if it persists, restart \`vp run dev\`.`,
         );
         return;
       }
@@ -350,8 +159,8 @@ export class BridgeClient implements AI {
       }
       this.scheduleRetry(
         welcomed
-          ? 'AI bridge disconnected; reconnecting…'
-          : 'AI offline: the bridge is not running (start the editor with `vp run dev`).',
+          ? 'bridge disconnected; reconnecting…'
+          : 'Bridge offline: the bridge is not running (start the editor with `vp run dev`).',
       );
     };
   }
@@ -361,10 +170,10 @@ export class BridgeClient implements AI {
     if (this.stopped) return;
     if (fresh && fresh !== this.token) {
       this.token = fresh;
-      this.scheduleRetry('AI bridge restarted; reconnecting…', 0);
+      this.scheduleRetry('bridge restarted; reconnecting…', 0);
       return;
     }
-    this.refuse('AI bridge rejected this page’s token. Reload the page.');
+    this.refuse('bridge rejected this page’s token. Reload the page.');
   }
 
   private refuse(message: string) {
@@ -405,11 +214,6 @@ export class BridgeClient implements AI {
     } catch {
       return false;
     }
-  }
-
-  private setStatus(status: BridgeStatus) {
-    this.status.value = status;
-    for (const l of this.statusListeners) l(status);
   }
 }
 

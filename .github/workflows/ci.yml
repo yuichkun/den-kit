@@ -58,7 +58,7 @@ jobs:
         run: |
           vp run desktop:build
           vp exec electron-builder --config electron-builder.yml --mac --publish never -c.mac.identity=null
-      - name: Check both architectures, the update feed and the bundled Codex CLI
+      - name: Check both architectures and the update feed
         run: vp run desktop:check-artifacts release
       # The works' sandbox in Electron: what a code part can reach, its frame, WebRTC, DNS prefetching, devices.
       - name: Check the sandbox in Electron
