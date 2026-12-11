@@ -8,7 +8,15 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  openKit,
+  outputPeak,
+  reloadKit,
+  startAudio,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 
 let h: Harness;
 before(async () => {
@@ -37,6 +45,85 @@ async function settled(page: Page) {
 }
 
 describe('copies (×N)', () => {
+  it('new random spreads differ per knob, survive reopening, and reroll and undo through the inspector', async () => {
+    const { page, errors } = await openKit(h, { startScreen: true, start: false });
+    try {
+      await page.locator('[data-card=bass]').click();
+      await page.getByTestId('start-screen').waitFor({ state: 'detached' });
+      await waitCompiled(page);
+      await select(page, 'filter1');
+      await page.click('[data-testid=stack-section] [data-count="4"]');
+      for (const port of ['cutoff', 'resonance']) {
+        await page.selectOption(`[data-spread-kind=${port}]`, 'random');
+        const amount = page.locator(`[data-spread=${port}] .amount input.num`);
+        await amount.fill('1');
+        await amount.press('Enter');
+      }
+      assert.equal((await settled(page)).status, 'ok');
+      const before = await kit(page, k => ({
+        spreads: k.doc.value.nodes.filter1.spread,
+        values: k.generated.value.values,
+      }));
+      assert.notEqual(before.spreads.cutoff.seed, before.spreads.resonance.seed);
+      const started = await compiles(page);
+      await page.click('[data-reroll=cutoff]');
+      const rerolled = await kit(page, k => k.doc.value.nodes.filter1.spread);
+      assert.notEqual(rerolled.cutoff.seed, before.spreads.cutoff.seed);
+      assert.deepEqual(rerolled.resonance, before.spreads.resonance);
+      await page.keyboard.press('Control+KeyZ');
+      assert.deepEqual(await kit(page, k => k.doc.value.nodes.filter1.spread), before.spreads);
+      assert.equal(await compiles(page), started);
+      await kit(page, k => k.saveNow());
+      await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
+      await reloadKit(page);
+      await startAudio(page);
+      assert.equal((await waitCompiled(page)).status, 'ok');
+      assert.deepEqual(await kit(page, k => k.doc.value.nodes.filter1.spread), before.spreads);
+      assert.deepEqual(await kit(page, k => k.generated.value.values), before.values);
+      await kit(page, k => k.noteOn(45, 100));
+      assert.ok((await outputPeak(page, 400)) > 0.001, 'reopened random copies play');
+      await kit(page, k => k.noteOff(45));
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('nested random copies differ, and the inspector previews the first use copy', async () => {
+    const { page, errors } = await fresh();
+    try {
+      await select(page, 'filter1');
+      await page.click('[data-testid=stack-section] [data-count="4"]');
+      await page.selectOption('[data-spread-kind=cutoff]', 'random');
+      await select(page, 'filter1');
+      await page.keyboard.press('Control+KeyG');
+      await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
+      const use: string = await kit(page, k => k.selection.value[0]);
+      await select(page, use);
+      await page.click('[data-testid=stack-section] [data-count="2"]');
+      assert.equal((await settled(page)).status, 'ok');
+      await page.dblclick(`.vue-flow__node[data-id="${use}"] header`);
+      await select(page, 'filter1');
+      const flat = await kit(page, k => k.validation.value.flat.doc.nodes);
+      const first = [0, 1, 2, 3].map(k => flat[`${use}_0_filter1_${k}`].values.cutoff);
+      const second = [0, 1, 2, 3].map(k => flat[`${use}_1_filter1_${k}`].values.cutoff);
+      assert.notDeepEqual(first, second);
+      const heights = await page
+        .locator('[data-bars=cutoff] rect')
+        .evaluateAll(els => els.map(el => Number(el.getAttribute('height'))));
+      first.forEach((v, k) => {
+        const expected = 24 * Math.min(1, Math.max(0.02, Math.log(v / 20) / Math.log(20000 / 20)));
+        assert.ok(Math.abs(heights[k]! - expected) < 1e-8, `bar ${k} shows the first use copy`);
+      });
+      await kit(page, k => k.noteOn(45, 100));
+      assert.ok((await outputPeak(page, 400)) > 0.001, 'nested random copies play');
+      await kit(page, k => k.noteOff(45));
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('×8 on the oscillator: a badge and a stacked box, a thick cable summed (Σ) into the filter, and it still plays', async () => {
     const { page, errors } = await fresh();
     await select(page, 'osc1');

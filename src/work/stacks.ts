@@ -68,19 +68,20 @@ export function random01(seed: number, path: readonly number[]): number {
   return h / 4294967296;
 }
 
-/** The value copy k of n takes on a knob whose own value is `base`. */
+/** The value copy k of n takes on a knob whose own value is `base`; path includes the enclosing uses' copy numbers. */
 export function spreadValue(
   base: number,
   spread: Spread,
   k: number,
   n: number,
   port: PortDef,
+  path: readonly number[] = [k],
 ): number {
   let v = base;
   switch (spread.kind) {
     case 'range':
     case 'random': {
-      const t = spread.kind === 'range' ? position(k, n) : 2 * random01(spread.seed ?? 1, [k]) - 1;
+      const t = spread.kind === 'range' ? position(k, n) : 2 * random01(spread.seed ?? 1, path) - 1;
       const offset = (spread.amount ?? 0) * t;
       v = port.scale === 'log' && base > 0 ? base * 2 ** offset : base + offset;
       break;
@@ -108,12 +109,13 @@ export function spreadShape(
   n: number,
   port: PortDef,
   base: number,
+  path: readonly number[] = [k],
 ): { scale: number; offset: number } {
   const log = port.scale === 'log';
   switch (spread.kind) {
     case 'range':
     case 'random': {
-      const t = spread.kind === 'range' ? position(k, n) : 2 * random01(spread.seed ?? 1, [k]) - 1;
+      const t = spread.kind === 'range' ? position(k, n) : 2 * random01(spread.seed ?? 1, path) - 1;
       const offset = (spread.amount ?? 0) * t;
       return log ? { scale: 2 ** offset, offset: 0 } : { scale: 1, offset };
     }
@@ -143,8 +145,8 @@ export function spreadReach(port: PortDef): number {
 /** The unit a spread's amount is in on this knob. */
 export const spreadUnit = (port: PortDef) => (port.scale === 'log' ? 'oct' : (port.unit ?? ''));
 
-/** Check a spread (from an edit or a file): a reason when it cannot be used, else the spread as kept (amounts and values pulled into range). */
-export function checkSpread(raw: unknown, port: PortDef): Spread | string {
+/** Check a spread (from an edit or a file): a reason when it cannot be used, else the spread as kept (amounts and values pulled into range). Edits supply the knob's default seed; files use 1 when absent. */
+export function checkSpread(raw: unknown, port: PortDef, defaultSeed = 1): Spread | string {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     return 'a spread is {kind, amount?, seed?, values?}';
   const r = raw as Record<string, unknown>;
@@ -176,7 +178,7 @@ export function checkSpread(raw: unknown, port: PortDef): Spread | string {
   }
   if ((spread.kind === 'range' || spread.kind === 'random') && spread.amount === undefined)
     spread.amount = 0;
-  if (spread.kind === 'random' && spread.seed === undefined) spread.seed = 1;
+  if (spread.kind === 'random' && spread.seed === undefined) spread.seed = defaultSeed;
   if (spread.kind === 'each' && !spread.values) spread.values = [];
   return spread;
 }
