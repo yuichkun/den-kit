@@ -15,6 +15,8 @@ across works and are included when you export a playable build.
 Open **Settings** (`⌘,`) to adjust appearance, sound and AI connections.
 Turn on a connection, then choose **Use** to send your next request through it.
 You can keep several connections enabled. Each remembers its own model settings.
+On supported OpenAI API models, choosing Fast uses a higher-priced processing tier.
+[Fast mode pricing and availability](https://developers.openai.com/api/docs/guides/fast-mode).
 Enter an API key in the separate app window. Choose **Remove** when you finish using
 a connection. With a local model, start Ollama on this computer and install a model
 that supports tools before opening Settings.

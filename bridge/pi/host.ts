@@ -312,7 +312,7 @@ export class RuntimeHost implements AgentRuntime {
         kind: 'done',
         status: 'failed',
         ms: 0,
-        error: { message: 'The request has ended.', code: 'refused' },
+        error: { message: 'Could not add this follow-up.', code: 'refused' },
       }),
     );
   }

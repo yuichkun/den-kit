@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AIAccess } from '../src/host/ai.ts';
 import type { ClientMessage, ServerMessage } from './protocol.ts';
-import type { AgentRuntime, TurnSink } from './runtime.ts';
+import { steerAfterTurn, type AgentRuntime, type TurnSink } from './runtime.ts';
 
 type Request = Exclude<ClientMessage, { t: 'hello' | 'telemetry' | 'status.get' }>;
 
@@ -46,8 +46,9 @@ export class EditorTurns {
     switch (m.t) {
       case 'llm.steer': {
         const target = this.running.get(m.target);
-        if (!target) throw Error('The request has ended.');
-        runtime.steer({ ...m, id: randomUUID(), target }, this.sink(m.id));
+        const sink = this.sink(m.id);
+        if (!target) return steerAfterTurn(sink);
+        runtime.steer({ ...m, id: randomUUID(), target }, sink);
         return;
       }
       case 'llm.stop': {

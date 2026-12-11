@@ -53,6 +53,13 @@ it('round-trips all sixteen tool envelopes between a mock runtime and an inert e
     const internal = starts.mock.calls[0]![0].id;
     expect(internal).not.toBe('score');
     expect(results.mock.calls).toEqual(names.map(name => [internal, name, output]));
+    starts.mock.calls[0]![1].event({ kind: 'done', status: 'completed', ms: 0 });
+    await editor.handle({ t: 'llm.steer', id: 'note', target: 'score', text: 'Keep the bass.' });
+    expect(messages.at(-1)).toMatchObject({
+      t: 'llm.event',
+      id: 'note',
+      event: { kind: 'done', status: 'failed', error: { code: 'not-steerable' } },
+    });
   } finally {
     editor.close();
     await host.stop();

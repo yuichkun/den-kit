@@ -1,3 +1,4 @@
+import { instrumentSession } from '../fakes/instrument-session.ts';
 // Exercise the desktop renderer with a native API stand-in and the real Vue UI.
 // No Electron instance, external account, or BrowserPod service is used here.
 import { after, before, describe, it } from 'node:test';
@@ -15,11 +16,119 @@ const info = (overrides: Partial<DesktopInfo> = {}): DesktopInfo => ({
 
 describe('desktop interface', () => {
   let h: Harness;
+  let fixture: Awaited<ReturnType<typeof instrumentSession>>;
   before(async () => {
-    h = await startHarness();
+    fixture = await instrumentSession();
+    h = await startHarness({
+      runtime: fixture.host,
+      access: fixture.host.access,
+      localBrowser: true,
+    });
   });
   after(async () => {
     await h?.close();
+    await fixture?.close();
+  });
+
+  it('shares the app window only after the eye is enabled and discards a capture stopped in flight', async () => {
+    const { page, errors } = await openKit(h, {
+      path: 'desktop.html',
+      initScript: nativeAPI(h.bridge!.token, info()),
+    });
+    try {
+      const requestsBefore = fixture.requests.length;
+      const sharing = () =>
+        page.evaluate(() => ({
+          state: (window as any).__kit.screen.state.value,
+          source: (window as any).__kit.screen.source,
+          captures: (window as any).__desktopTest.captures.length,
+        }));
+      const tryPicture = () =>
+        page.evaluate(async () => {
+          try {
+            await (window as any).__kit.screen.picture({ x: 0, y: 0, width: 80, height: 60 });
+            return 'captured';
+          } catch (error) {
+            return error instanceof Error ? error.message : String(error);
+          }
+        });
+      assert.deepEqual(await sharing(), { state: 'off', source: null, captures: 0 });
+      assert.equal(
+        await page.locator('[data-testid=ai-screen]').getAttribute('aria-pressed'),
+        'false',
+      );
+      assert.match(await tryPicture(), /not shared/i);
+      assert.equal(
+        (await sharing()).captures,
+        0,
+        'An off screen must not call the native capture API.',
+      );
+
+      await page.click('[data-testid=ai-screen]');
+      assert.equal(
+        await page.locator('[data-testid=ai-screen]').getAttribute('aria-pressed'),
+        'true',
+      );
+      assert.deepEqual(await sharing(), { state: 'on', source: 'shell', captures: 0 });
+      const picture = await page.evaluate(async () => {
+        const image = await (window as any).__kit.screen.picture({
+          x: 0,
+          y: 0,
+          width: 80,
+          height: 60,
+        });
+        return {
+          source: image.source,
+          width: image.width,
+          height: image.height,
+          bytes: image.data.length,
+        };
+      });
+      assert.equal(picture.source, 'shell');
+      assert.equal(picture.width, 80);
+      assert.equal(picture.height, 60);
+      assert.ok(picture.bytes > 0);
+      assert.deepEqual(await page.evaluate(() => (window as any).__desktopTest.captures), [
+        { x: 0, y: 0, width: 80, height: 60 },
+      ]);
+      await page.click('[data-testid=ai-screen]');
+      assert.deepEqual(await sharing(), { state: 'off', source: null, captures: 1 });
+      assert.match(await tryPicture(), /not shared/i);
+      assert.equal((await sharing()).captures, 1);
+
+      await page.click('[data-testid=ai-screen]');
+      await page.evaluate(() => {
+        const fixture = (window as any).__desktopTest;
+        fixture.holdCapture = true;
+        void (window as any).__kit.screen.picture({ x: 0, y: 0, width: 80, height: 60 }).then(
+          () => {
+            fixture.captureResult = 'captured';
+          },
+          (error: unknown) => {
+            fixture.captureResult = error instanceof Error ? error.message : String(error);
+          },
+        );
+      });
+      await page.waitForFunction(
+        () => typeof (window as any).__desktopTest.finishCapture === 'function',
+      );
+      await page.click('[data-testid=ai-screen]');
+      await page.evaluate(() => (window as any).__desktopTest.finishCapture());
+      await page.waitForFunction(() => (window as any).__desktopTest.captureResult !== null);
+      assert.match(
+        await page.evaluate(() => (window as any).__desktopTest.captureResult),
+        /not shared|stopped/i,
+      );
+      assert.deepEqual(await sharing(), { state: 'off', source: null, captures: 2 });
+      assert.equal(
+        fixture.requests.length,
+        requestsBefore,
+        'Toggling screen sharing must not send an AI request.',
+      );
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
   });
 
   it('shows update progress and offers a restart only for a staged update', async () => {

@@ -7,23 +7,31 @@ import { openKit, startHarness, outputPeak, waitCompiled } from './harness.ts';
 import { RuntimeHost } from '../../bridge/pi/host.ts';
 import { ConversationEngine } from '../../bridge/pi/engine.ts';
 import { nativeAPI } from '../helpers/desktop-shell.ts';
-import { musicProvider } from '../fakes/music-provider.ts';
+import { fixtureModel, musicProvider } from '../fakes/music-provider.ts';
 
-test('send a request in the editor and read the reply from its local model fixture', async () => {
+test('development Settings saves model, effort and speed and the next request uses its selected model', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'kit-editor-ai-'));
+  const selected = { ...fixtureModel, id: 'gpt-6.2-astra', reasoning: true };
+  const seen: string[] = [];
   const host = new RuntimeHost({
     initial: {
-      using: 'ollama',
+      using: 'openai',
       enabled: {
-        ollama: {
-          catalog: [{ id: 'studio', name: 'Studio', contextWindow: 32000, images: false }],
+        openai: {
+          catalog: [
+            { id: 'studio', name: 'Studio', contextWindow: 32000, images: false },
+            { id: selected.id, name: 'Astra', contextWindow: 32000, images: false },
+          ],
           settings: { model: 'studio', effort: '', speed: '' },
         },
       },
     },
     engine: () =>
       new ConversationEngine(dir, () =>
-        musicProvider(() => [{ type: 'text', text: 'Try lowering the cutoff.' }]),
+        musicProvider(model => {
+          seen.push(model.id);
+          return [{ type: 'text', text: 'Try lowering the cutoff.' }];
+        }, selected),
       ),
     secret: async () => undefined,
     enable: async () => null,
@@ -33,11 +41,26 @@ test('send a request in the editor and read the reply from its local model fixtu
   const h = await startHarness({ runtime: host, localBrowser: true });
   try {
     const { page } = await openKit(h);
+    await page.getByTestId('desktop-settings-open').click();
+    const model = page.getByTestId('desktop-model');
+    await model.selectOption(selected.id);
+    assert.equal(await page.getByRole('heading', { name: 'AI connections' }).count(), 0);
+    await page.getByTestId('desktop-effort').selectOption('medium');
+    await page.getByTestId('desktop-speed').selectOption('fast');
+    await page.getByTestId('desktop-settings-save').click();
+    await page.getByText('Saved. Your next AI request will use these settings.').waitFor();
+    assert.deepEqual((await host.settings.info())?.settings, {
+      model: selected.id,
+      effort: 'medium',
+      speed: 'fast',
+    });
+    await page.getByRole('button', { name: 'Close settings' }).click();
     if (!(await page.getByTestId('ai-input').isVisible()))
       await page.getByTestId('ai-open').click();
     await page.getByTestId('ai-input').fill('How can I soften the tone?');
     await page.getByTestId('ai-input').press('Enter');
     await page.getByText('Try lowering the cutoff.', { exact: true }).waitFor();
+    assert.deepEqual(seen, [selected.id]);
   } finally {
     await h.close();
     await rm(dir, { recursive: true, force: true });
@@ -59,6 +82,76 @@ test('a host without AI explains the toolbar entry and keeps the manual editor a
     await h.close();
   }
 });
+test('a stopped worker fails its request and Reconnect AI restores the next request in the same editor', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kit-reconnect-'));
+  let signalStart!: () => void;
+  const started = new Promise<void>(resolve => {
+    signalStart = resolve;
+  });
+  let first = true;
+  let worker: ConversationEngine;
+  const host = new RuntimeHost({
+    initial: {
+      using: 'ollama',
+      enabled: {
+        ollama: {
+          catalog: [{ id: 'studio', name: 'Studio', contextWindow: 32000, images: false }],
+          settings: { model: 'studio', effort: '', speed: '' },
+        },
+      },
+    },
+    engine: () => {
+      worker = new ConversationEngine(dir, () =>
+        musicProvider(async (_model, _context, options) => {
+          if (first) {
+            first = false;
+            signalStart();
+            await new Promise<void>(resolve =>
+              options!.signal!.addEventListener('abort', () => resolve(), { once: true }),
+            );
+          }
+          return [{ type: 'text', text: 'The filter is ready.' }];
+        }),
+      );
+      return worker;
+    },
+    secret: async () => undefined,
+    enable: async () => null,
+    usage: async () => {},
+    save: () => {},
+  });
+  const h = await startHarness({ runtime: host, localBrowser: true });
+  try {
+    const { page } = await openKit(h);
+    const input = page.getByTestId('ai-input');
+    if (!(await input.isVisible())) await page.getByTestId('ai-open').click();
+    await input.fill('Check the filter.');
+    await input.press('Enter');
+    await started;
+    host.crashed();
+    await worker!.close();
+    await page.waitForFunction(() =>
+      (
+        window as unknown as { __kit: import('../../src/editor/session.ts').KitSession }
+      ).__kit.requests?.history.value.some(
+        line => line.text === 'Check the filter.' && line.status === 'failed',
+      ),
+    );
+    await page.getByRole('button', { name: 'Reconnect AI', exact: false }).click();
+    await page.waitForFunction(() =>
+      document
+        .querySelector('[data-testid=ai-status] .chip')
+        ?.getAttribute('title')
+        ?.includes('Studio'),
+    );
+    await input.fill('Describe the filter.');
+    await input.press('Enter');
+    await page.getByText('The filter is ready.', { exact: true }).waitFor();
+  } finally {
+    await h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 test('connect and select all four ways from desktop Settings and send a request on each', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'kit-desktop-ai-'));
   const names = {
@@ -74,6 +167,9 @@ test('connect and select all four ways from desktop Settings and send a request 
       catalog: [
         { id: 'studio', name: 'Studio ' + id, images: false, contextWindow: 32000 },
         { id: 'studio-small', name: 'Studio Small', images: false, contextWindow: 16000 },
+        ...(id === 'openai'
+          ? [{ id: 'gpt-6.2-astra', name: 'Astra', images: false, contextWindow: 32000 }]
+          : []),
       ],
       sealed: 'opaque fixture',
     }),
@@ -126,19 +222,27 @@ test('connect and select all four ways from desktop Settings and send a request 
       await row.getByRole('button', { name: 'Remove', exact: true }).waitFor();
       if (id !== 'plan') await row.getByRole('button', { name: 'Use', exact: true }).click();
       await row.getByText('In use', { exact: false }).waitFor();
-      if (id === 'plan') {
+      if (id === 'plan' || id === 'openai') {
         const model = page.getByTestId('desktop-model');
         const save = page.getByTestId('desktop-settings-save');
-        await model.selectOption('studio-small');
+        const alternate = id === 'plan' ? 'studio-small' : 'gpt-6.2-astra';
+        await model.selectOption(alternate);
+        const speed = page.getByTestId('desktop-speed');
+        if (id === 'openai') {
+          await speed.selectOption('fast');
+          await page.getByText('Lower latency at a higher API rate.', { exact: false }).waitFor();
+        }
         await save.click();
         await page.getByText('Saved. Your next AI request will use these settings.').waitFor();
         await page.getByRole('button', { name: 'Close settings' }).click();
         await page.getByTestId('desktop-settings-open').click();
         await page.waitForFunction(
-          () =>
+          selected =>
             document.querySelector<HTMLSelectElement>('[data-testid=desktop-model]')?.value ===
-            'studio-small',
+            selected,
+          alternate,
         );
+        if (id === 'openai') assert.equal(await speed.inputValue(), 'fast');
         await model.selectOption('');
         await save.click();
         await page.getByText('Saved. Your next AI request will use these settings.').waitFor();
@@ -186,9 +290,34 @@ test('connect and select all four ways from desktop Settings and send a request 
       await patchName.fill(manualName);
       await patchName.blur();
       assert.equal(await resonance(), 2);
+      if (id === 'openai') {
+        // The native shell has staged an update while this musical request is running.
+        await page.evaluate(() => {
+          const fixture = (
+            window as unknown as {
+              __desktopTest: { info: import('../../desktop/page/api.ts').DesktopInfo };
+            }
+          ).__desktopTest;
+          fixture.info.update = { state: 'ready', version: '0.2.2' };
+          window.dispatchEvent(new Event('den-kit:update'));
+        });
+        await page.getByTestId('desktop-update-ready').click();
+        await page.getByTestId('desktop-update-install').waitFor();
+        assert.equal(await page.getByTestId('desktop-update-install').isDisabled(), true);
+        assert.equal(await page.getByTestId('desktop-model').isDisabled(), true);
+      }
       finishMusic!();
       finishMusic = undefined;
       await page.getByTestId('ai-stop').waitFor({ state: 'detached' });
+      if (id === 'openai') {
+        await page.waitForFunction(() =>
+          ['desktop-model', 'desktop-update-install'].every(key => {
+            const input = document.querySelector<HTMLInputElement>('[data-testid=' + key + ']');
+            return input && !input.disabled;
+          }),
+        );
+        await page.getByRole('button', { name: 'Close settings' }).click();
+      }
       assert.equal(await patchName.inputValue(), manualName);
       const undo = process.platform === 'darwin' ? 'Meta+z' : 'Control+z';
       await page.keyboard.press(undo);

@@ -2,7 +2,7 @@ import type { DesktopInfo } from '../../desktop/page/api.ts';
 
 export function nativeAPI(token: string, initial: DesktopInfo): string {
   return `(() => {
-    const fixture = window.__desktopTest = { info: ${JSON.stringify(initial)}, calls: [] };
+    const fixture = window.__desktopTest = { info: ${JSON.stringify(initial)}, calls: [], captures: [], holdCapture: false, finishCapture: null, captureResult: null };
     window.denKitShell = {
       runtime: { token: ${JSON.stringify(token)}, apiKey: null },
       info: async () => structuredClone(fixture.info),
@@ -31,6 +31,16 @@ export function nativeAPI(token: string, initial: DesktopInfo): string {
       sandbox: async r => { (fixture.sandbox ??= []).push(r.op); },
       onSandboxRefused: () => () => {},
       fetch: async () => { throw new Error('No network in this test.'); },
+      capturePage: async rect => {
+        fixture.captures.push(structuredClone(rect));
+        const canvas = document.createElement('canvas');
+        canvas.width = rect.width; canvas.height = rect.height;
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#202830'; context.fillRect(0, 0, canvas.width, canvas.height);
+        const image = canvas.toDataURL('image/png');
+        if (fixture.holdCapture) return new Promise(resolve => { fixture.finishCapture = () => resolve(image); });
+        return image;
+      },
     };
   })();`;
 }

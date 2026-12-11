@@ -127,6 +127,18 @@ export async function listModels(
   return result;
 }
 
+// Only offer a paid speed on API-key models listed in the Fast mode guide.
+const fastModels = new Set([
+  'gpt-5.6-sol',
+  'gpt-6.1-sol',
+  'gpt-6.1-terra',
+  'gpt-6.2-astra',
+  'gpt-6.2-sol',
+]);
+export function supportsFastMode(route: Route, model: string) {
+  return route === 'openai' && fastModels.has(model);
+}
+
 export function offeredModels(c: Connection): AIModel[] {
   const native = catalogFor(c.route);
   return c.catalog.map((item, index) => {
@@ -135,7 +147,9 @@ export function offeredModels(c: Connection): AIModel[] {
       id: item.id,
       name: item.name,
       isDefault: index === 0,
-      speeds: [],
+      speeds: supportsFastMode(c.route, item.id)
+        ? [{ id: 'fast', name: 'Fast', description: 'Lower latency at a higher API rate.' }]
+        : [],
       efforts: model?.reasoning
         ? ['low', 'medium', 'high'].filter(
             level => model.thinkingLevelMap?.[level as 'low' | 'medium' | 'high'] !== null,

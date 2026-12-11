@@ -6,6 +6,7 @@ import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { createModels, type Models } from '@earendil-works/pi-ai/models';
 import {
   AssistantEntry,
+  ConversationIdle,
   GenerationTask,
   hook,
   Harness,
@@ -25,12 +26,12 @@ import type {
   ToolOutput,
   LlmStartOptions,
 } from '../../src/host/ai.ts';
-import type { TurnRequest, TurnSink, SteerRequest } from '../runtime.ts';
+import { steerAfterTurn, type TurnRequest, type TurnSink, type SteerRequest } from '../runtime.ts';
 import { MAX_SECTIONS } from './limits.ts';
 import { musicTool, musicalChanges, record } from './music-tools.ts';
 import { watchProgress } from './progress.ts';
 import { sectionTool } from './sections.ts';
-import { connectionModels, type Connection } from './providers.ts';
+import { connectionModels, supportsFastMode, type Connection } from './providers.ts';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const database = 'conversation-v1.sqlite';
@@ -187,6 +188,11 @@ export class ConversationEngine {
       .map(call);
     const music = [...tools, sectionTool(sink, () => turn.stopped)];
     const selected = c.catalog.find(m => m.id === settings.model);
+    const tier = supportsFastMode(c.route, settings.model)
+      ? settings.speed === 'fast'
+        ? 'fast'
+        : 'default'
+      : undefined;
     const search =
       c.route === 'anthropic'
         ? { type: 'web_search_20250305', name: 'web_search', max_uses: 3 }
@@ -195,21 +201,30 @@ export class ConversationEngine {
       defineExtension({
         name: 'den-kit',
         tools: music,
-        hooks: selected?.webSearch
-          ? [
-              hook(GenerationTask, {
-                beforeProviderRequest: ({ payload }) =>
-                  record(payload)
-                    ? {
-                        payload: {
-                          ...payload,
-                          tools: [...(Array.isArray(payload.tools) ? payload.tools : []), search],
-                        },
-                      }
-                    : undefined,
-              }),
-            ]
-          : [],
+        hooks:
+          selected?.webSearch || tier
+            ? [
+                hook(GenerationTask, {
+                  beforeProviderRequest: ({ payload }) =>
+                    record(payload)
+                      ? {
+                          payload: {
+                            ...payload,
+                            ...(tier ? { service_tier: tier } : {}),
+                            ...(selected?.webSearch
+                              ? {
+                                  tools: [
+                                    ...(Array.isArray(payload.tools) ? payload.tools : []),
+                                    search,
+                                  ],
+                                }
+                              : {}),
+                          },
+                        }
+                      : undefined,
+                }),
+              ]
+            : [],
       }),
     );
     const { models, provider } = this.models(c);
@@ -302,17 +317,22 @@ export class ConversationEngine {
   }
   async steer(request: SteerRequest, sink: TurnSink) {
     const turn = this.turns.get(request.target);
-    if (!turn?.root || turn.stopped) throw Error('Request has ended.');
-    await turn.root.submit(
-      {
-        type: 'input',
-        content: contentOf(request),
-        requestId: request.id,
-        whenBusy: 'steer',
-        whenIdle: 'reject',
-      },
-      ctx,
-    );
+    if (!turn?.root || turn.stopped) return steerAfterTurn(sink);
+    try {
+      await turn.root.submit(
+        {
+          type: 'input',
+          content: contentOf(request),
+          requestId: request.id,
+          whenBusy: 'steer',
+          whenIdle: 'reject',
+        },
+        ctx,
+      );
+    } catch (error) {
+      if (error instanceof ConversationIdle || turn.stopped) return steerAfterTurn(sink);
+      throw error;
+    }
     sink.event({ kind: 'steered', target: request.target });
   }
   async stop(id: string) {

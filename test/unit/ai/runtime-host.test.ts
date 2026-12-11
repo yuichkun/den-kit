@@ -70,6 +70,13 @@ describe('the host and durable runtime', () => {
           );
         });
         await done;
+        const late = await new Promise<LlmEvent>(resolve =>
+          host.steer(
+            { id: 'follow-up', target: id, text: 'Keep the bass.' },
+            { event: resolve, call: () => {} },
+          ),
+        );
+        expect(late).toMatchObject({ kind: 'done', error: { code: 'not-steerable' } });
         expect(calls).toEqual(['kit_get_patch']);
         expect(events.at(-1)).toMatchObject({ kind: 'done', status: 'completed' });
         const thread = events.find(e => e.kind === 'thread')!.thread;

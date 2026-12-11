@@ -4,7 +4,7 @@ import { it, expect, vi } from 'vite-plus/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listModels, type Route } from '../../../bridge/pi/providers.ts';
+import { listModels, offeredModels, type Route } from '../../../bridge/pi/providers.ts';
 import { ConversationEngine } from '../../../bridge/pi/engine.ts';
 import type { LlmEvent } from '../../../src/host/ai.ts';
 
@@ -22,7 +22,7 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
   async route => {
     const key = 'fixture-' + route,
       anthropic = route === 'anthropic',
-      id = anthropic ? 'claude-haiku-4-5' : 'gpt-4.1-mini';
+      id = anthropic ? 'claude-haiku-4-5' : 'gpt-6.2-astra';
     const origin = anthropic ? 'https://api.anthropic.com' : 'https://api.openai.com';
     const requests: string[] = [];
     const request = vi.fn<typeof fetch>(async (input, init) => {
@@ -42,6 +42,10 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
       const args = await req.json();
       expect(args.model).toBe(id);
       expect(args.stream).toBe(true);
+      if (route === 'openai') {
+        expect(args.service_tier).toBe('fast');
+        expect(args.tools).toContainEqual({ type: 'web_search' });
+      } else expect(args).not.toHaveProperty('service_tier');
       if (anthropic) {
         expect(url.pathname).toBe('/v1/messages');
         return stream(
@@ -114,6 +118,8 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
     const engine = new ConversationEngine(dir);
     try {
       const catalog = await listModels(route, key, new AbortController().signal, request);
+      const speeds = offeredModels({ route, catalog })[0]!.speeds;
+      expect(speeds.map(s => s.id)).toEqual(route === 'openai' ? ['fast'] : []);
       const events: LlmEvent[] = [];
       await new Promise<void>(resolve =>
         engine.start(
@@ -124,7 +130,7 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
             instructions: 'Describe this sound.',
           },
           { route, catalog, credential: key },
-          { model: id, effort: '', speed: '' },
+          { model: id, effort: '', speed: route === 'openai' ? 'fast' : '' },
           {
             event: e => {
               events.push(e);
