@@ -69,7 +69,7 @@ const BOX = [
     to: { node: 'out1', port: 'left' },
     replace: true,
   },
-];
+] satisfies Intent[];
 
 describe('tool specs', () => {
   it('every tool has a JSON schema object and the instructions mention them; nothing asks the user to choose', () => {
@@ -337,6 +337,33 @@ describe('LlmWorkspace', () => {
     );
     expect(into()).toEqual([]);
   });
+
+  it.each([
+    ['inputs', 'x', /inputs.*(array|list)/i],
+    ['outputs', 'x', /outputs.*(array|list)/i],
+    ['code', {}, /code.*(string|text)/i],
+    ['inputs', undefined, /inputs.*(array|list)/i],
+    ['outputs', undefined, /outputs.*(array|list)/i],
+    ['code', undefined, /code.*(string|text)/i],
+  ] as const)(
+    'refuses a codebox write with %s = %j before compiling',
+    async (field, value, reason) => {
+      const doc = applyIntents(starter('bass', catalog), BOX, catalog).doc;
+      const { ws, state, compiles, landed } = workspace({}, doc);
+      const before = clone(doc);
+      const box = doc.nodes.box1!;
+      const args: Record<string, unknown> = { node: box.id, code: box.code, ...box.ports };
+      if (value === undefined) delete args[field];
+      else args[field] = value;
+
+      const result = await ws.call('kit_write_codebox', args);
+      expect(result.success).toBe(false);
+      expect(result.text).toMatch(reason);
+      expect(compiles).toEqual([]);
+      expect(landed).toEqual([]);
+      expect(state.live).toEqual(before);
+    },
+  );
 
   it('kit_write_codebox needs an existing codebox', async () => {
     const { ws } = workspace();

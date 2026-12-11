@@ -48,6 +48,24 @@ const bad = (intent: unknown) => intent as Intent;
 const REFUSED: Array<[string, Intent, string, string]> = [
   ['group with ids that are not a list', bad({ op: 'group', ids: {} }), 'bad-intent', 'ids'],
   ['group with a number for ids', bad({ op: 'group', ids: 1 }), 'bad-intent', 'ids'],
+  [
+    'updateElement with text for locked',
+    { op: 'updateElement', id: 'title1', set: { locked: 'yes' } },
+    'bad-value',
+    'locked must be true or false',
+  ],
+  [
+    'updateElement with a number for locked',
+    { op: 'updateElement', id: 'title1', set: { locked: 1 } },
+    'bad-value',
+    'locked must be true or false',
+  ],
+  [
+    'updateElement with text for hidden',
+    { op: 'updateElement', id: 'title1', set: { hidden: 'true' } },
+    'bad-value',
+    'hidden must be true or false',
+  ],
   ['setText without text', bad({ op: 'setText', node: 'note1' }), 'bad-intent', 'text'],
   ['setText with an object', bad({ op: 'setText', node: 'note1', text: {} }), 'bad-intent', 'text'],
   ['setText with null', bad({ op: 'setText', node: 'note1', text: null }), 'bad-intent', 'text'],
@@ -170,6 +188,15 @@ describe('what still fits', () => {
     const r = step(base(), { op: 'setText', node: 'note1', text: 'Turn this' }, history);
     expect(r.tx).toBeNull();
     expect(history.canUndo).toBe(false);
+  });
+
+  it('locks and hides an element, then unlocks and shows it', () => {
+    let doc = base();
+    for (const value of [true, false]) {
+      const set = { locked: value, hidden: value };
+      doc = step(doc, { op: 'updateElement', id: 'title1', set }).doc;
+      expect(doc.ui.elements.title1).toMatchObject(set);
+    }
   });
 
   it('null and "" clear a label, a part description and a comment', () => {

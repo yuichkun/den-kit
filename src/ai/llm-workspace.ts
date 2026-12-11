@@ -738,13 +738,15 @@ export class LlmWorkspace {
       };
     if (target.type !== 'kit.codebox')
       return { success: false, text: `"${node}" is a ${target.type}, not a codebox.` };
-    const list = (raw: unknown) => (Array.isArray(raw) ? (raw as Record<string, unknown>[]) : []);
-    const ports = (raw: unknown): PortSpec[] =>
-      list(raw).map(p => ({ id: String(p?.id), type: p?.type === 'gate' ? 'gate' : 'signal' }));
+    if (typeof a.code !== 'string') return { success: false, text: 'code must be a string.' };
+    if (!Array.isArray(a.inputs)) return { success: false, text: 'inputs must be an array.' };
+    if (!Array.isArray(a.outputs)) return { success: false, text: 'outputs must be an array.' };
+    const ports = (list: Record<string, unknown>[]): PortSpec[] =>
+      list.map(p => ({ id: String(p?.id), type: p?.type === 'gate' ? 'gate' : 'signal' }));
     /** `was` on a port renames it: old id → new id. */
-    const renamed = (raw: unknown) =>
+    const renamed = (list: Record<string, unknown>[]) =>
       Object.fromEntries(
-        list(raw)
+        list
           .filter(p => typeof p?.was === 'string' && p.was !== p.id)
           .map(p => [p.was as string, String(p.id)]),
       );
@@ -752,7 +754,7 @@ export class LlmWorkspace {
       {
         op: 'setCode',
         node,
-        code: String(a.code ?? ''),
+        code: a.code,
         ports: { inputs: ports(a.inputs), outputs: ports(a.outputs) },
         renames: { inputs: renamed(a.inputs), outputs: renamed(a.outputs) },
       },
