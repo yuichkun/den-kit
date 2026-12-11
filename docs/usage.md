@@ -13,7 +13,7 @@ across works and are included when you export a playable build.
 ## The desktop app
 
 Use **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust appearance and sound.
-Mac builds configure BrowserPod for project tools. The Windows package carries no service key.
+Mac builds configure BrowserPod for project tools. On Windows, the Project workspace is unavailable. Saved code parts can display their existing build.
 
 The desktop app's interface is in English, and it bundles only English localizations, so Electron's menus and dialogs also appear in English.
 
