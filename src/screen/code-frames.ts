@@ -3,6 +3,7 @@
 // origin cannot be read; the part's page makes the picture itself and sends it).
 // capture.ts draws the picture where the frame is.
 import type { InjectionKey, Ref } from 'vue';
+import type { Size } from '../work/ops.ts';
 
 /** What a code part reported about itself. */
 export interface CodePartReport {
@@ -40,6 +41,20 @@ export interface CodePartSource {
 
 export const POD: InjectionKey<CodePartSource | null> = Symbol('den-kit-pod');
 export const CODE_FRAMES = new WeakMap<HTMLIFrameElement, () => Promise<string | null>>();
+
+/** Data URL budget for a PNG at the kit's rounded canvas size. */
+export function codePictureLimit(size: Size): number {
+  const width = Math.max(1, Math.round(size.width));
+  const height = Math.max(1, Math.round(size.height));
+  const scanlineBytes = (4 * width + 1) * height;
+  // PNG headers, IDAT chunks and compression blocks also take space on large canvases.
+  const overhead = Math.max(1024, Math.ceil(scanlineBytes / 100));
+  return 'data:image/png;base64,'.length + 4 * Math.ceil((scanlineBytes + overhead) / 3);
+}
+
+export function readCodePicture(png: unknown, limit: number): string | null {
+  return typeof png === 'string' && png.length <= limit ? png : null;
+}
 
 /** Font asset families and their current URLs, scoped to this plugin. */
 export const WORK_FONTS: InjectionKey<Readonly<Ref<Record<string, string>>>> = Symbol('work-fonts');

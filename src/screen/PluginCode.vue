@@ -18,7 +18,7 @@ import { COLOR_TOKENS, FONT_TOKENS, tokenVar, type CodeElement } from '../work/u
 import { toUnit } from './format.ts';
 import { PIXEL_RATIO } from './pixel-ratio.ts';
 import { TAP } from './meters.ts';
-import { CODE_FRAMES, POD, WORK_FONTS } from './code-frames.ts';
+import { CODE_FRAMES, POD, WORK_FONTS, codePictureLimit, readCodePicture } from './code-frames.ts';
 import { fontCss, Inliner } from './inline-assets.ts';
 import type { AssetUrl } from './css.ts';
 import type { WidgetSpec } from './spec.ts';
@@ -68,7 +68,7 @@ let raf = 0,
   look: Record<string, string> = {},
   acked = 0,
   pictures = 0;
-const waits = new Map<number, (png: string | null) => void>();
+const waits = new Map<number, (png: unknown) => void>();
 
 const portal = computed(() => pod?.portal.value ?? null);
 const origin = computed(() => {
@@ -258,7 +258,7 @@ function onMessage(e: MessageEvent) {
       const done = waits.get(Number(m.seq));
       if (done) {
         waits.delete(Number(m.seq));
-        done(typeof m.png === 'string' ? m.png : null);
+        done(m.png);
       }
       return;
     }
@@ -312,12 +312,13 @@ function onMessage(e: MessageEvent) {
   }
 }
 
-/** A picture of the part (a PNG data: URL), or null when it cannot give one in time. */
+/** Ask for a picture at the part's current size. Late or oversized replies leave it out. */
 function picture(): Promise<string | null> {
   if (state.value !== 'ready') return Promise.resolve(null);
   const seq = ++pictures;
+  const limit = codePictureLimit(size());
   return new Promise(resolve => {
-    waits.set(seq, resolve);
+    waits.set(seq, png => resolve(readCodePicture(png, limit)));
     post({ type: 'picture', seq });
     setTimeout(() => {
       if (waits.delete(seq)) resolve(null);
