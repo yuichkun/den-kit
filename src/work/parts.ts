@@ -992,31 +992,55 @@ export function scopeHere(
 
 // ---- what one place in the patch looks like ------------------------------
 
+/** Follow exposed parameters up the entered uses. Edits go to the outermost parameter,
+ * even when it inherits its sounding value from further inside. */
+export function resolvePartValue(doc: PatchDocument, path: readonly NodeId[], ref: PortRef) {
+  let target = ref;
+  let value = doc.nodes[ref.node]?.values[ref.port];
+  for (let i = path.length - 1; i >= 0; i--) {
+    const use = doc.nodes[path[i]!];
+    if (!use?.part || doc.nodes[target.node]?.inside !== use.part) break;
+    const param = doc.parts[use.part]?.params.find(
+      p => p.node === target.node && p.port === target.port,
+    );
+    if (!param) break;
+    target = { node: use.id, port: param.id };
+    if (Object.hasOwn(use.values, param.id)) value = use.values[param.id];
+  }
+  return { target, value };
+}
+
+/** A module as it appears in the entered use, with its exposed knobs set to their sounding values. */
+export function nodeInPartView(
+  doc: PatchDocument,
+  path: readonly NodeId[],
+  node: PatchNode,
+): PatchNode {
+  if (!node.inside || !path.length) return node;
+  let values: PatchNode['values'] | undefined;
+  for (const param of doc.parts[node.inside]?.params ?? []) {
+    if (param.node !== node.id) continue;
+    const { value } = resolvePartValue(doc, path, param);
+    if (value !== undefined && value !== node.values[param.port]) {
+      values ??= { ...node.values };
+      values[param.port] = value;
+    }
+  }
+  return values ? { ...node, values } : node;
+}
+
 /**
  * The patch as seen from one place: the main patch (its modules and the
  * parts' uses, not their insides) or the inside of the part entered through
- * `path`, where a knob that is a parameter shows the value of the use it was
- * entered through. Ids are the document's own.
+ * `path`. Ids are the document's own.
  */
 export function partView(doc: PatchDocument, path: readonly NodeId[] = []): PatchDocument {
   const use = path.length ? doc.nodes[path.at(-1)!] : undefined;
   const scope = use?.part;
   if (path.length && (!scope || !doc.parts[scope])) return partView(doc, []);
-  const def = scope ? doc.parts[scope] : undefined;
   const nodes: Record<NodeId, PatchNode> = {};
   for (const n of Object.values(doc.nodes)) {
-    if (n.inside !== scope) continue;
-    const params =
-      def && use ? def.params.filter(p => p.node === n.id && Object.hasOwn(use.values, p.id)) : [];
-    nodes[n.id] = params.length
-      ? {
-          ...n,
-          values: {
-            ...n.values,
-            ...Object.fromEntries(params.map(p => [p.port, use!.values[p.id]!])),
-          },
-        }
-      : n;
+    if (n.inside === scope) nodes[n.id] = nodeInPartView(doc, path, n);
   }
   const edges = Object.fromEntries(
     Object.entries(doc.edges).filter(([, e]) => nodes[e.from.node] && nodes[e.to.node]),
@@ -1024,19 +1048,17 @@ export function partView(doc: PatchDocument, path: readonly NodeId[] = []): Patc
   return { ...doc, nodes, edges };
 }
 
-/** Edits planned on a part's view, as edits of the patch: a knob that is a parameter sets the value of the use it was entered through. */
+/** Edits planned on a part's view, expressed against the document. */
 export function fromPartView<T extends { op: string }>(
   doc: PatchDocument,
   path: readonly NodeId[],
   intents: readonly T[],
 ): T[] {
-  const use = path.length ? doc.nodes[path.at(-1)!] : undefined;
-  const def = use?.part ? doc.parts[use.part] : undefined;
-  if (!use || !def) return [...intents];
+  if (!path.length) return [...intents];
   return intents.map(i => {
     if (i.op !== 'setValue') return i;
-    const v = i as unknown as { node: NodeId; port: PortId };
-    const p = def.params.find(q => q.node === v.node && q.port === v.port);
-    return p ? { ...i, node: use.id, port: p.id } : i;
+    const ref = i as unknown as PortRef;
+    const { target } = resolvePartValue(doc, path, ref);
+    return target === ref ? i : { ...i, ...target };
   });
 }

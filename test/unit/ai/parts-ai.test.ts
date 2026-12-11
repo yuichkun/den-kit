@@ -10,7 +10,7 @@ import { KIT_TOOLS, developerInstructions } from '../../../src/ai/llm-spec.ts';
 import { KitSession } from '../../../src/editor/session.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
-import { fromPartView, partView } from '../../../src/work/parts.ts';
+import { flatten, fromPartView, partView } from '../../../src/work/parts.ts';
 import { partStarter, starter } from '../../../src/work/starters.ts';
 import { validate } from '../../../src/work/validate.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
@@ -109,6 +109,41 @@ describe('part views', () => {
     ]);
     expect(partView(doc, ['gone'])).toEqual(partView(doc, []));
   });
+
+  it.each([
+    ['outer use', 5],
+    ['inner use', 3],
+    ['module', 0.707],
+  ] as const)(
+    'a nested parameter reads from the %s and writes to the outer use',
+    (source, expected) => {
+      const doc = applyIntents(
+        starter('bass', catalog),
+        [
+          { op: 'makePart', ids: ['cut1', 'filter1'], name: 'Tone' },
+          { op: 'setValue', node: 'tone1', port: 'resonance', value: 3 },
+          { op: 'makePart', ids: ['tone1'], name: 'Outer' },
+          { op: 'addParam', part: 'outer', node: 'tone1', port: 'resonance', id: 'q' },
+          { op: 'setValue', node: 'outer1', port: 'q', value: 5 },
+        ],
+        catalog,
+      ).doc;
+      if (source !== 'outer use') delete doc.nodes.outer1!.values.q;
+      if (source === 'module') delete doc.nodes.tone1!.values.resonance;
+      const path = ['outer1', 'tone1'];
+      expect(partView(doc, path).nodes.filter1!.values.resonance).toBe(expected);
+      expect(flatten(doc, catalog).doc.nodes.outer1_tone1_filter1!.values.resonance).toBe(expected);
+
+      const edits = fromPartView<Intent>(doc, path, [
+        { op: 'setValue', node: 'filter1', port: 'resonance', value: 1.5 },
+      ]);
+      expect(edits).toEqual([{ op: 'setValue', node: 'outer1', port: 'q', value: 1.5 }]);
+      const edited = applyIntents(doc, edits, catalog).doc;
+      expect(edited.nodes.outer1!.values.q).toBe(1.5);
+      expect(partView(edited, path).nodes.filter1!.values.resonance).toBe(1.5);
+      expect(flatten(edited, catalog).doc.nodes.outer1_tone1_filter1!.values.resonance).toBe(1.5);
+    },
+  );
 });
 
 describe('the LLM and parts', () => {

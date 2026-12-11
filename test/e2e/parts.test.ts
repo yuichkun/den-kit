@@ -239,6 +239,72 @@ describe('parts', () => {
     await page.close();
   });
 
+  it('the knob and inspector two parts deep show and change the resonance that plays', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => {
+      for (const op of [
+        { op: 'makePart', ids: ['filter1'], name: 'Tone' },
+        { op: 'setValue', node: 'tone1', port: 'resonance', value: 2.25 },
+        { op: 'makePart', ids: ['tone1'], name: 'Layer' },
+        { op: 'addParam', part: 'layer', node: 'tone1', port: 'resonance', id: 'peak' },
+      ]) {
+        const r = k.commit([op]);
+        if (!r.ok) throw r.error;
+      }
+      // An existing work can have the outer parameter without a value on its use.
+      const doc = structuredClone(k.doc.value);
+      delete doc.nodes.layer1.values.peak;
+      k.replace(doc, 'Open nested parts', false);
+    });
+    await page.dblclick('.vue-flow__node[data-id="layer1"] header');
+    await page.dblclick('.vue-flow__node[data-id="tone1"] header');
+    await pick(page, ['filter1']);
+    const knob = page.locator('.vue-flow__node[data-id="filter1"] [data-param=resonance]');
+    const row = page.getByTestId('inspector').locator('.row:has([data-param-toggle=resonance])');
+    const checkShown = async (value: string) => {
+      await knob.hover();
+      assert.equal(await knob.locator('.label').innerText(), value);
+      assert.equal(await row.locator('.value-field').innerText(), value);
+    };
+    const checkAudio = (value: number) =>
+      page.waitForFunction(expected => {
+        const param = (window as any).__kit.engine.current?.node.params
+          .layer1_tone1_filter1_resonance;
+        return param && Math.abs(param.value - expected) < 0.0001;
+      }, value);
+
+    await checkShown('2.25');
+    await checkAudio(2.25);
+    await kit(page, k => {
+      const r = k.commit([{ op: 'setValue', node: 'layer1', port: 'peak', value: 5 }]);
+      if (!r.ok) throw r.error;
+    });
+    await checkAudio(5);
+    await checkShown('5.00');
+
+    await row.locator('.value-field').dblclick();
+    await row.locator('input').fill('1.5');
+    await row.locator('input').press('Enter');
+    await checkShown('1.50');
+    await checkAudio(1.5);
+    assert.equal(await kit(page, k => k.doc.value.nodes.layer1.values.peak), 1.5);
+
+    const box = await settledBox(
+      page,
+      '.vue-flow__node[data-id="filter1"] [data-param=resonance] svg',
+    );
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y - 25, { steps: 4 });
+    await page.mouse.up();
+    const outer = await kit(page, k => k.doc.value.nodes.layer1.values.peak);
+    assert.ok(outer > 1.5);
+    await checkAudio(outer);
+    assert.equal(await kit(page, k => k.doc.value.nodes.tone1.values.resonance), 2.25);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('⇧⌘G on two picked parts unpacks both as one undo step', async () => {
     const { page, errors } = await fresh();
     await pick(page, ['filter1']);

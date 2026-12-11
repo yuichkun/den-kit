@@ -4,7 +4,14 @@
 import { computed, ref, watch } from 'vue';
 import { isParamInput, type ConfigDef, type PortDef } from '../work/catalog.ts';
 import type { ConfigValue } from '../work/schema.ts';
-import { RANGE_UNITS, membersOf, partInterface, scopeHere, usesOf } from '../work/parts.ts';
+import {
+  RANGE_UNITS,
+  membersOf,
+  partInterface,
+  resolvePartValue,
+  scopeHere,
+  usesOf,
+} from '../work/parts.ts';
 import type { PartParam } from '../work/schema.ts';
 import { describeDiff } from '../work/library.ts';
 import { describeFace } from '../work/face.ts';
@@ -259,13 +266,16 @@ const paramOf = (p: PortDef) =>
         q => q.node === node.value!.id && q.port === p.id,
       )
     : undefined;
-const useHere = computed(() => session.partPath.value.at(-1));
-const useValue = (paramId: string) =>
-  useHere.value ? session.doc.value.nodes[useHere.value]?.values[paramId] : undefined;
-const useParamPort = (paramId: string) =>
-  useHere.value
-    ? session.catalog.input(session.doc.value.nodes[useHere.value]!, paramId)
-    : undefined;
+function valueField(p: PortDef) {
+  const doc = session.doc.value;
+  const ref = { node: node.value!.id, port: p.id };
+  const { target, value } = resolvePartValue(doc, session.partPath.value, ref);
+  const port =
+    target.node === ref.node
+      ? p
+      : (session.catalog.input(doc.nodes[target.node]!, target.port) ?? { ...p, id: target.port });
+  return { node: target.node, port, value };
+}
 function toggleParam(p: PortDef) {
   const part = node.value!.inside!;
   const param = paramOf(p);
@@ -663,14 +673,7 @@ function updateMine() {
             </button>
           </template>
           <template v-else-if="isParamInput(p, scope)">
-            <template v-if="paramOf(p) && useHere && useParamPort(paramOf(p)!.id)">
-              <ValueField
-                :node="useHere"
-                :port="useParamPort(paramOf(p)!.id)!"
-                :value="useValue(paramOf(p)!.id)"
-              />
-            </template>
-            <ValueField v-else :node="node.id" :port="p" :value="node.values[p.id]" />
+            <ValueField v-bind="valueField(p)" />
             <button
               v-if="session.catalog.canGlide(node, p)"
               class="small glide"
