@@ -6,6 +6,8 @@ import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { createModels, type Models } from '@earendil-works/pi-ai/models';
 import {
   AssistantEntry,
+  GenerationTask,
+  hook,
   Harness,
   createRegistry,
   defineExtension,
@@ -24,6 +26,10 @@ import type {
   LlmStartOptions,
 } from '../../src/host/ai.ts';
 import type { TurnRequest, TurnSink, SteerRequest } from '../runtime.ts';
+import { MAX_SECTIONS } from './limits.ts';
+import { musicTool, musicalChanges, record } from './music-tools.ts';
+import { watchProgress } from './progress.ts';
+import { sectionTool } from './sections.ts';
 import { connectionModels, type Connection } from './providers.ts';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -42,10 +48,12 @@ function textOf(record: EntryRecord | undefined) {
       : '';
 }
 function contentOf(input: LlmStartOptions & { text: string }) {
-  const text = [input.context, input.text].filter(Boolean).join('\n\n');
+  const text = input.text;
   const content: Array<
     { type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string }
-  > = [{ type: 'text', text }];
+  > = [];
+  if (input.context) content.push({ type: 'text', text: input.context });
+  content.push({ type: 'text', text });
   for (const url of input.images ?? []) {
     const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(url);
     if (match) content.push({ type: 'image', mimeType: match[1], data: match[2] });
@@ -60,34 +68,6 @@ interface Turn {
   calls: Map<string, (output: ToolOutput) => void>;
   finished?: Promise<void>;
 }
-const musicTools = new Set([
-  'kit_get_patch',
-  'kit_list_blocks',
-  'kit_describe_block',
-  'kit_apply_ops',
-  'kit_listen',
-  'kit_get_plugin',
-  'kit_look',
-  'kit_finish',
-  'kit_claim_scope',
-]);
-const record = (op: unknown): op is Record<string, unknown> => !!op && typeof op === 'object';
-const valueChanges = (args: unknown) => {
-  const ops = (args as { ops?: unknown[] } | null)?.ops;
-  return (
-    Array.isArray(ops) &&
-    ops.length > 0 &&
-    ops.every(
-      op =>
-        record(op) &&
-        op.op === 'setValue' &&
-        typeof op.node === 'string' &&
-        typeof op.port === 'string' &&
-        Number.isFinite(op.value),
-    )
-  );
-};
-
 export class ConversationEngine {
   private readonly directory: string;
   private readonly models: (c: Connection) => { models: Models; provider: string };
@@ -165,8 +145,10 @@ export class ConversationEngine {
         parameters: spec.inputSchema,
         execute: async (args, api) => {
           if (turn.stopped) throw Error('Stopped.');
-          if (spec.name === 'kit_apply_ops' && !valueChanges(args))
-            throw Error('This connection can adjust existing musical parameters.');
+          if (spec.name === 'kit_apply_ops' && !musicalChanges(args))
+            throw Error(
+              'This connection can add synthesis nodes, wire them and adjust their parameters.',
+            );
           const key = randomUUID();
           const output = await new Promise<ToolOutput>((resolve, reject) => {
             const timer = setTimeout(
@@ -197,10 +179,36 @@ export class ConversationEngine {
           };
         },
       });
-    const tools = toolsFor({ workspace: false, subAgents: 0 })
-      .filter(s => musicTools.has(s.name))
+    const tools = toolsFor({ workspace: false, subAgents: MAX_SECTIONS })
+      .filter(s => musicTool(s.name))
       .map(call);
-    registry.install(defineExtension({ name: 'den-kit', tools }));
+    const music = [...tools, sectionTool(sink, () => turn.stopped)];
+    const selected = c.catalog.find(m => m.id === settings.model);
+    const search =
+      c.route === 'anthropic'
+        ? { type: 'web_search_20250305', name: 'web_search', max_uses: 3 }
+        : { type: 'web_search' };
+    registry.install(
+      defineExtension({
+        name: 'den-kit',
+        tools: music,
+        hooks: selected?.webSearch
+          ? [
+              hook(GenerationTask, {
+                beforeProviderRequest: ({ payload }) =>
+                  record(payload)
+                    ? {
+                        payload: {
+                          ...payload,
+                          tools: [...(Array.isArray(payload.tools) ? payload.tools : []), search],
+                        },
+                      }
+                    : undefined,
+              }),
+            ]
+          : [],
+      }),
+    );
     const { models, provider } = this.models(c);
     const storage = await openNodeSqliteStorage(join(this.directory, id, database));
     // Withhold providers during recovery, including when aborting a crashed turn.
@@ -213,6 +221,7 @@ export class ConversationEngine {
       await storage.close(ctx);
       throw e;
     });
+    let unwatch: (() => Promise<void>) | undefined;
     try {
       const root = await harness.root(ctx);
       turn.root = root;
@@ -224,13 +233,15 @@ export class ConversationEngine {
           model: { provider, modelId: settings.model },
           thinkingLevel: (settings.effort as 'low' | 'medium' | 'high') || undefined,
           instructions: request.instructions,
-          tools,
+          tools: music,
         },
         ctx,
       );
       if (turn.stopped) return;
       sink.event({ kind: 'thread', thread: id, fresh: !!request.thread && !resume });
       sink.event({ kind: 'started', turn: request.id });
+      unwatch = await watchProgress(root, sink);
+      if (turn.stopped) return;
       const sub = await root.submit(
         { type: 'input', content: contentOf(request), requestId: request.id },
         ctx,
@@ -243,7 +254,33 @@ export class ConversationEngine {
       const line = await root.commit(tx => tx.entry(AssistantEntry, settled.answer), ctx);
       const text = textOf(line);
       if (text) sink.event({ kind: 'message', text });
+      const last = line?.model?.[0];
+      if (last?.role === 'assistant') {
+        const all = await harness.usage(ctx);
+        const totals = { input: 0, cached: 0, output: 0, reasoning: 0, total: 0 };
+        for (const u of Object.values(all.models)) {
+          totals.input += u.input;
+          totals.cached += u.cacheRead;
+          totals.output += u.output;
+          totals.reasoning += u.reasoning ?? 0;
+          totals.total += u.totalTokens;
+        }
+        const u = last.usage;
+        sink.event({
+          kind: 'usage',
+          total: totals,
+          last: {
+            input: u.input,
+            cached: u.cacheRead,
+            output: u.output,
+            reasoning: u.reasoning ?? 0,
+            total: u.totalTokens,
+          },
+          window: selected?.contextWindow ?? null,
+        });
+      }
     } finally {
+      await unwatch?.();
       await harness.close(ctx);
     }
   }
@@ -296,7 +333,11 @@ export class ConversationEngine {
         const page = await root.entries({ order: 'ascending' }, 100, cursor, ctx);
         for (const entry of page.items) {
           if (entry.kind !== 'pi.user' && entry.kind !== 'pi.assistant') continue;
-          const text = textOf(entry);
+          const raw = entry.model?.[0]?.content;
+          const text =
+            entry.kind === 'pi.user' && Array.isArray(raw)
+              ? (raw.filter(block => block.type === 'text').at(-1)?.text ?? '')
+              : textOf(entry);
           if (text) lines.push({ who: entry.kind === 'pi.user' ? 'person' : 'ai', text });
         }
         cursor = page.next;

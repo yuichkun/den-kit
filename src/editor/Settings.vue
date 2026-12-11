@@ -260,6 +260,13 @@ onBeforeUnmount(() => {
                 >
                   Use
                 </button>
+                <button
+                  v-if="way.kind === 'sign-in'"
+                  :disabled="busy || aiBusy"
+                  @click="changeWay('turnOn', way.id)"
+                >
+                  Choose account
+                </button>
                 <button v-if="way.usage" :disabled="busy" @click="changeWay('openUsage', way.id)">
                   Manage usage
                 </button>

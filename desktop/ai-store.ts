@@ -19,12 +19,13 @@ export function writeState(path: string, value: unknown) {
   try {
     writeFileSync(tmp, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
     renameSync(tmp, path);
-  } finally {
+  } catch (error) {
     try {
       unlinkSync(tmp);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    } catch {
+      /* Preserve the original write error. */
     }
+    throw error;
   }
 }
 export function readRoutes(path: string): RouteState {

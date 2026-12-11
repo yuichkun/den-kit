@@ -5,20 +5,44 @@ import type { AI } from '../host/ai.ts';
 const props = defineProps<{ bridge: AI }>();
 const status = computed(() => {
   const state = props.bridge.state.value;
-  if (state.connection === 'connecting') return { text: 'Connecting…', title: 'Connecting to AI', cls: 'wait' };
-  if (state.connection !== 'online') return { text: 'AI offline', title: state.detail, cls: 'error', action: 'restart' };
+  if (state.connection === 'connecting')
+    return { text: 'Connecting…', title: 'Connecting to AI', cls: 'wait' };
+  if (state.connection !== 'online')
+    return { text: 'AI offline', title: state.detail, cls: 'error', action: 'restart' };
   const runtime = state.runtime;
   switch (runtime.state) {
-    case 'starting': return { text: 'AI starting…', title: 'Starting AI', cls: 'wait' };
-    case 'setup': return { text: 'Set up AI', title: runtime.fix, cls: 'wait', action: props.bridge.access ? 'settings' : 'restart' };
-    case 'error': return { text: 'Reconnect AI', title: [runtime.detail, runtime.fix].filter(Boolean).join(' '), cls: 'error', action: 'restart' };
+    case 'starting':
+      return { text: 'AI starting…', title: 'Starting AI', cls: 'wait' };
+    case 'setup':
+      return {
+        text: 'Set up AI',
+        title: runtime.fix,
+        cls: 'wait',
+        action: props.bridge.access ? 'settings' : 'restart',
+      };
+    case 'error':
+      return {
+        text: 'Reconnect AI',
+        title: [runtime.detail, runtime.fix].filter(Boolean).join(' '),
+        cls: 'error',
+        action: 'restart',
+      };
     case 'ok': {
       const usage = runtime.plan?.rateLimit;
       const percent = usage?.usedPercent ?? 0;
       const reset = usage?.resetsAt ? new Date(usage.resetsAt * 1000).toLocaleString() : '';
-      return { text: percent >= 50 ? `AI ${percent}%` : 'AI',
-        title: [runtime.model, runtime.plan?.name, usage ? `${percent}% used` : '', reset ? `Resets ${reset}` : ''].filter(Boolean).join(' · '),
-        cls: percent >= 90 ? 'error' : percent >= 70 ? 'wait' : 'ok' };
+      return {
+        text: percent >= 50 ? `AI ${percent}%` : 'AI',
+        title: [
+          runtime.model,
+          runtime.plan?.name,
+          usage ? `${percent}% used` : '',
+          reset ? `Resets ${reset}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        cls: percent >= 90 ? 'error' : percent >= 70 ? 'wait' : 'ok',
+      };
     }
   }
 });
@@ -29,7 +53,15 @@ function activate() {
 </script>
 <template>
   <span class="ai-status" data-testid="ai-status" :data-state="bridge.state.value.connection">
-    <button v-if="status.action" class="chip clickable" :class="status.cls" :title="status.title" @click="activate">● {{ status.text }}</button>
+    <button
+      v-if="status.action"
+      class="chip clickable"
+      :class="status.cls"
+      :title="status.title"
+      @click="activate"
+    >
+      ● {{ status.text }}
+    </button>
     <span v-else class="chip" :class="status.cls" :title="status.title">● {{ status.text }}</span>
   </span>
 </template>

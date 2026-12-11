@@ -37,6 +37,15 @@ or choose a test input.
 den-kit plays through the output your Mac uses for sound, at your Mac's volume. Choose the output
 device and volume in your Mac's sound settings.
 
+## An AI connection is unavailable
+
+Open **Settings** and check which connection is in use. If sign-in ended, choose the
+account again in the app and finish the consent screen in your browser. **Manage usage**
+opens the plan's usage settings. For an API key, remove the connection and enter the
+replacement in the separate window. For Ollama, start the local server and check that
+the installed model supports tool calls. If the AI process stopped, reopen its connection
+from the AI status control. Your instrument and manual edits stay available.
+
 ## The project tools do not start
 
 Code parts and the terminal in the **Project** tab run on the project tools, which use

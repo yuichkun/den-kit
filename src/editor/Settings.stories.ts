@@ -2,7 +2,7 @@
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, waitFor } from 'storybook/test';
-import type { AIAccess, AISettingsInfo, AISettingsControl } from '../host/ai.ts';
+import type { AIAccess, AISettingsInfo, AISettingsControl, AccessInfo } from '../host/ai.ts';
 import type { Lifecycle } from '../host/index.ts';
 import Settings from './Settings.vue';
 import { editorParameters, mount, storySession } from './story-frame.ts';
@@ -19,15 +19,17 @@ const lifecycle: Lifecycle = {
 };
 
 /** The Settings dialog with what the host provides. */
-const dialog = (host: {
+type DialogHost = {
   lifecycle: Lifecycle | null;
   access?: AIAccess;
   settings?: AISettingsControl;
-}): StoryObj => ({
+};
+const dialog = (host: DialogHost | (() => DialogHost)): StoryObj => ({
   render: () => {
     // Settings shows the person's choice: the theme picked in the toolbar is kept as it.
     useTheme(theme.value.id, { keep: true });
-    return mount(storySession(), () => h(Settings, host));
+    const props = typeof host === 'function' ? host() : host;
+    return mount(storySession(), () => h(Settings, props));
   },
 });
 
@@ -74,8 +76,8 @@ const choices: AISettingsInfo = {
   },
 };
 const settings: AISettingsControl = { info: async () => choices, save: async () => choices };
-const access: AIAccess = {
-  info: async () => ({
+function connections(): DialogHost {
+  const info: AccessInfo = {
     ways: [
       {
         id: 'plan',
@@ -86,10 +88,17 @@ const access: AIAccess = {
         state: { is: 'on' },
       },
       {
-        id: 'key',
+        id: 'first-key',
         kind: 'key',
         name: 'Studio API key',
         note: 'Enter a key in the app window.',
+        usage: false,
+        state: { is: 'off' },
+      },
+      {
+        id: 'second-key',
+        kind: 'key',
+        name: 'Workshop API key',
         usage: false,
         state: { is: 'off' },
       },
@@ -97,13 +106,29 @@ const access: AIAccess = {
     ],
     using: 'plan',
     aiBusy: false,
-  }),
-  turnOn: async () => {},
-  remove: async () => {},
-  use: async () => {},
-  cancel: async () => {},
-  reconnect: async () => {},
-  openUsage: async () => {},
-};
-export const Connections: Story = dialog({ lifecycle, settings, access });
+  };
+  const access: AIAccess = {
+    info: async () => structuredClone(info),
+    turnOn: async id => {
+      info.ways.find(w => w.id === id)!.state = { is: 'on' };
+      info.using ??= id;
+    },
+    remove: async id => {
+      info.ways.find(w => w.id === id)!.state = { is: 'off' };
+      if (info.using === id) info.using = info.ways.find(w => w.state.is === 'on')?.id ?? null;
+    },
+    use: async id => {
+      info.using = id;
+    },
+    cancel: async () => {},
+    reconnect: async () => {},
+    openUsage: async () => {},
+  };
+  return {
+    lifecycle,
+    access,
+    settings: { info: async () => (info.using ? choices : null), save: settings.save },
+  };
+}
+export const Connections: Story = dialog(connections);
 export const DevelopmentHost: Story = dialog({ lifecycle: null, settings });

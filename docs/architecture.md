@@ -195,6 +195,17 @@ the sound to `screen`.
 
 ## AI
 
+A host supplies either an AI interface or a short explanation and a link. The page reads
+its connection state, model capabilities, settings and screen capture from that interface.
+Each state carries the fields that apply to it. A single nullable member represents an
+optional host feature, such as management of connections in Settings.
+
+The desktop main process controls connections and the key window. The authenticated
+editor bridge routes a turn and its tool results to the same editor connection.
+A utility process runs the adapter in `bridge/pi/`. Each conversation has its own
+private SQLite database. The adapter stops interrupted work before submitting a new
+request. Loading history opens the database read-only.
+
 - `ai` holds the request flow (sending, progress, stopping), the context sent with a request
   (the selection, sketches and sticky notes, what the person is looking at, pictures of a
   shared screen), the tools (reading the work, applying operations, listening, looking at
@@ -225,7 +236,7 @@ the sound to `screen`.
 
 | Interface      | What the host provides                                                                                                                                                                                                                             | In the desktop app                                                                                                       |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| AI             | Optional agent interface for requests and tool calls                                                                                                                                                                                               | Not provided                                                                                                             |
+| AI             | Requests, model capabilities, settings and screen capture, or an explanation and link                                                                                                                                                              | Host-managed connections and an isolated agent process                                                                   |
 | Account        | The person's account, apart from AI sign-in: its sign-in state, what is available to the person, and signing in and out                                                                                                                            | Not provided                                                                                                             |
 | Storage        | Work records, the person's saved parts, which conversation belongs to which work, and for each work what the person allowed and the code parts as last built                                                                                       | The app's data folder                                                                                                    |
 | Workspace      | A workspace, or none                                                                                                                                                                                                                               | BrowserPod, with the key bundled in the app, which breaks [principle 1](principles.md#1-hold-no-secret-you-do-not-need)  |

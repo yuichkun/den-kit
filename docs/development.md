@@ -68,6 +68,15 @@ Keep `.env` and credentials out of version control. The development server
 passes the BrowserPod key to the local page; a regular `vp run build` excludes
 it from the web renderer.
 
+## AI configuration
+
+The development host reads `KIT_AI_ROUTE` and `KIT_AI_API_KEY` when it starts.
+Set the route to `openai` or `anthropic` for an API key, or `ollama` for a model
+served at `127.0.0.1:11434`. Only the host reads the key. Settings shows the selected
+route's models. Desktop connection management, including browser sign-in, belongs to the
+app. The development host keeps conversations, model choices and its logs under
+`~/.den-kit/development/`, outside the files served by Vite.
+
 ## Build the macOS app
 
 On macOS, install dependencies and set `BROWSERPOD_API_KEY` in `.env` or the

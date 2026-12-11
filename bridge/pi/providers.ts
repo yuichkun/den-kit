@@ -9,6 +9,7 @@ import type { AIModel } from '../../src/host/ai.ts';
 
 export type Route = 'plan' | 'openai' | 'anthropic' | 'ollama';
 export interface CatalogItem {
+  webSearch?: boolean;
   id: string;
   name: string;
   images: boolean;
@@ -83,7 +84,13 @@ export async function listModels(
       if (typeof id !== 'string') continue;
       const model = known.get(id);
       if (!model) continue;
+      const capabilities = object(row.capabilities) ? row.capabilities : {};
+      const serverTools = object(capabilities.server_tools) ? capabilities.server_tools : {};
+      const search = object(serverTools.web_search)
+        ? serverTools.web_search.supported === true
+        : false;
       result.push({
+        webSearch: route === 'anthropic' ? search : route === 'openai' && id === 'gpt-6.2-astra',
         id,
         name: typeof row.display_name === 'string' ? row.display_name : model.name,
         images: model.input.includes('image'),
