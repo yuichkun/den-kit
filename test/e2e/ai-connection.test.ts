@@ -155,10 +155,25 @@ test('connect and select all four ways from desktop Settings and send a request 
       } finally {
         await page.mouse.up();
       }
+      const patchName = page.getByRole('textbox', { name: 'Patch name' });
+      const originalName = await patchName.inputValue();
+      const manualName = originalName + ' rehearsal';
+      await patchName.fill(manualName);
+      await patchName.blur();
+      assert.equal(await resonance(), 2);
       finishMusic!();
       finishMusic = undefined;
       await page.getByTestId('ai-stop').waitFor({ state: 'detached' });
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+      assert.equal(await patchName.inputValue(), manualName);
+      const undo = process.platform === 'darwin' ? 'Meta+z' : 'Control+z';
+      await page.keyboard.press(undo);
+      await page.waitForFunction(
+        previous =>
+          document.querySelector<HTMLInputElement>('[data-testid=patch-name]')?.value === previous,
+        originalName,
+      );
+      assert.equal(await resonance(), 2);
+      await page.keyboard.press(undo);
       await page.waitForFunction(
         previous =>
           (window as unknown as { __kit: import('../../src/editor/session.ts').KitSession }).__kit

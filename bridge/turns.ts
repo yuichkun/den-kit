@@ -47,7 +47,7 @@ export class EditorTurns {
       case 'llm.steer': {
         const target = this.running.get(m.target);
         if (!target) throw Error('The request has ended.');
-        runtime.steer({ ...m, target }, this.sink(m.id));
+        runtime.steer({ ...m, id: randomUUID(), target }, this.sink(m.id));
         return;
       }
       case 'llm.stop': {

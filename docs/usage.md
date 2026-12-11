@@ -18,6 +18,10 @@ You can keep several connections enabled. Each remembers its own model settings.
 Enter an API key in the separate app window. Choose **Remove** when you finish using
 a connection. With a local model, start Ollama on this computer and install a model
 that supports tools before opening Settings.
+
+AI can change synthesis modules, layer parts and voices, place controls, and check a
+render of the instrument. Use the editor directly for custom code, project files and
+imports from a URL.
 BrowserPod is required and configured by the build: app users do not enter a separate key.
 
 The desktop app's interface is in English, and it bundles only English localizations, so menus and dialogs provided by macOS and Chromium

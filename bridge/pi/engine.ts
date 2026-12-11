@@ -143,14 +143,14 @@ export class ConversationEngine {
         name: spec.name,
         description:
           spec.name === 'kit_apply_ops'
-            ? 'Edit the synthesizer with addNode for synthesis modules, connect, disconnectInput and setValue. Each call is one validated edit.'
+            ? 'Build and wire synthesis modules, group them into parts, stack voices, adjust parameters and arrange controls. The editor validates the entire set of edits before applying it.'
             : spec.description,
         parameters: spec.inputSchema,
         execute: async (args, api) => {
           if (turn.stopped) throw Error('Stopped.');
           if (spec.name === 'kit_apply_ops' && !musicalChanges(args))
             throw Error(
-              'This connection can add synthesis nodes, wire them and adjust their parameters.',
+              'This connection supports synthesis modules, parts, stacks, parameters and control layout.',
             );
           const key = randomUUID();
           const output = await new Promise<ToolOutput>((resolve, reject) => {
@@ -237,7 +237,7 @@ export class ConversationEngine {
           thinkingLevel: (settings.effort as 'low' | 'medium' | 'high') || undefined,
           instructions:
             request.instructions +
-            '\nUse the tools declared on this connection. It supports ordinary synthesis nodes, cables and parameter changes. Project files and custom code are managed in the editor.',
+            '\nUse the tools declared on this connection. It supports synthesis modules, parts, stacks, cables and control layout. Project files and custom code are managed in the editor.',
           tools: music,
           // Leave room for a reply and retain recent musical decisions on smaller local models.
           compaction: selected
