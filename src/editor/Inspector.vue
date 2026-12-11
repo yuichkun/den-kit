@@ -130,10 +130,8 @@ function setConfig(c: ConfigDef, value: ConfigValue | null, id = node.value!.id)
 /** A number typed in a setting's field, saved for the module it was typed for (as a name is).
  * An incomplete number in an initially empty field blurs without a change event. */
 const typedConfig = typed();
-dropWhenChanged(typedConfig, () => [
-  node.value?.id,
-  node.value && JSON.stringify(node.value.config),
-]);
+const savedConfig = computed(() => node.value && JSON.stringify(node.value.config));
+dropWhenChanged(typedConfig, () => [node.value?.id, savedConfig.value]);
 function restoreConfig(c: ConfigDef, e: Event, n = node.value) {
   const field = e.target as HTMLInputElement;
   field.value = String(n?.config[c.id] ?? c.default ?? '');
@@ -620,7 +618,15 @@ function updateMine() {
       </div>
       <div v-if="configDefs.length" class="section">
         <h3>Construction (recompiles)</h3>
-        <div v-for="c in configDefs" v-labelled :key="c.id" class="row" :title="c.doc">
+        <!-- Keep native number drafts through unrelated redraws, such as a recompile finishing. -->
+        <div
+          v-for="c in configDefs"
+          :key="c.id"
+          v-memo="[node.id, savedConfig, c]"
+          v-labelled
+          class="row"
+          :title="c.doc"
+        >
           <label>{{ c.label ?? c.id }}</label>
           <select
             v-if="c.kind === 'enum'"

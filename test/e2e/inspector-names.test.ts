@@ -185,6 +185,9 @@ describe('construction numbers in the patch inspector', () => {
     await initial.press('Escape');
     assert.equal(await initial.inputValue(), '0.5');
     await initial.fill('');
+    // A label edit redraws the inspector while the person is still clearing the number.
+    await kit(page, k => k.commit([{ op: 'setLabel', node: 'knob1', label: 'Sustain' }]));
+    assert.equal(await initial.inputValue(), '');
     await initial.press('Tab');
     assert.equal(await initial.inputValue(), '');
     assert.equal(await initial.evaluate(el => el.matches(':placeholder-shown')), true);
