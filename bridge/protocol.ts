@@ -5,7 +5,8 @@
 import type {
   AISettings,
   AISettingsInfo,
-  AIStatus,
+  AccessInfo,
+  RuntimeStatus,
   ConversationLine,
   LlmEvent,
   ToolOutput,
@@ -19,20 +20,18 @@ import {
 } from '../src/host/ai.ts';
 
 export type {
-  AIStatus,
-  CodexStatus,
+  RuntimeStatus,
   ConversationLine,
   LlmError,
   LlmEvent,
-  LlmQuestion,
   TokenUsage,
   ToolOutput,
 } from '../src/host/ai.ts';
 export { MAX_INSTRUCTIONS, MAX_LLM_IMAGES, MAX_LLM_TEXT, MAX_TOOL_IMAGE, MAX_TOOL_TEXT };
 /** The bridge's status message. */
-export type BridgeStatus = AIStatus;
+export type BridgeStatus = RuntimeStatus;
 
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 export const WS_PATH = '/__kit/ws';
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
@@ -63,6 +62,7 @@ export type ClientMessage =
       context?: string;
       thread?: string;
       instructions: string;
+      workspace: boolean;
       images?: string[];
     }
   /** Read what was said in a conversation (answered with `conversation`). */
@@ -77,11 +77,15 @@ export type ClientMessage =
       images?: string[];
     }
   | { t: 'llm.stop'; id: string }
-  | { t: 'llm.answer'; id: string; question: string; answers: Record<string, string[]> }
   | { t: 'llm.forget'; thread: string }
   | { t: 'tool.result'; id: string; callId: string; output: ToolOutput }
-  /** Restart Codex now (after signing in, or after an error). */
-  | { t: 'codex.retry' }
+  | { t: 'runtime.restart' }
+  | { t: 'access.get' | 'access.reconnect'; id: string }
+  | {
+      t: 'access.turnOn' | 'access.cancel' | 'access.use' | 'access.remove' | 'access.openUsage';
+      id: string;
+      way: string;
+    }
   /**
    * The model, effort and speed, where the bridge lets the page choose them (BridgeOptions.settingsControl):
    * answered with `settings`, or an `error` whose ref is `id`.
@@ -101,6 +105,7 @@ export type ServerMessage =
    */
   | { t: 'tool.call'; id: string; callId: string; tool: string; args: unknown; agent?: string }
   /** A conversation's lines (null: it could not be read). */
+  | { t: 'access'; id: string; info: AccessInfo }
   | { t: 'conversation'; id: string; lines: ConversationLine[] | null }
   /** The AI settings after settings.get or settings.save (null: the AI is off, nothing to choose). */
   | { t: 'settings'; id: string; info: AISettingsInfo | null }
@@ -169,6 +174,7 @@ function parse(data: Record<string, unknown> & { t: string }): ClientMessage | R
         !isId(data.id) ||
         typeof data.text !== 'string' ||
         typeof data.instructions !== 'string' ||
+        typeof data.workspace !== 'boolean' ||
         (data.thread !== undefined && !isId(data.thread))
       )
         return { error: 'bad llm.start' };
@@ -187,6 +193,7 @@ function parse(data: Record<string, unknown> & { t: string }): ClientMessage | R
         text: data.text,
         thread: data.thread as string | undefined,
         instructions: data.instructions,
+        workspace: data.workspace,
         ...(data.context ? { context: data.context as string } : {}),
         ...(pictures?.length ? { images: pictures } : {}),
       };
@@ -220,17 +227,6 @@ function parse(data: Record<string, unknown> & { t: string }): ClientMessage | R
     }
     case 'llm.stop':
       return isId(data.id) ? { t: 'llm.stop', id: data.id } : { error: 'bad llm.stop' };
-    case 'llm.answer': {
-      if (!isId(data.id) || !isId(data.question) || !isObject(data.answers))
-        return { error: 'bad llm.answer' };
-      const answers: Record<string, string[]> = {};
-      for (const [key, value] of Object.entries(data.answers)) {
-        if (!Array.isArray(value) || !value.every(v => typeof v === 'string' && v.length <= 2000))
-          return { error: 'bad llm.answer' };
-        answers[key.slice(0, 200)] = value as string[];
-      }
-      return { t: 'llm.answer', id: data.id, question: data.question, answers };
-    }
     case 'llm.forget':
       return isId(data.thread)
         ? { t: 'llm.forget', thread: data.thread }
@@ -263,13 +259,24 @@ function parse(data: Record<string, unknown> & { t: string }): ClientMessage | R
         },
       };
     }
-    case 'codex.retry':
-      return { t: 'codex.retry' };
+    case 'runtime.restart':
+      return { t: data.t };
+    case 'access.get':
+    case 'access.reconnect':
+      return isId(data.id) ? { t: data.t, id: data.id } : { error: 'Missing access request ID' };
+    case 'access.turnOn':
+    case 'access.cancel':
+    case 'access.use':
+    case 'access.remove':
+    case 'access.openUsage':
+      return isId(data.id) && isId(data.way)
+        ? { t: data.t, id: data.id, way: data.way }
+        : { error: 'Missing access request or way ID' };
     case 'settings.get':
       return isId(data.id) ? { t: 'settings.get', id: data.id } : { error: 'bad settings.get' };
     case 'settings.save': {
       const s = data.settings;
-      // The shape only: the bridge checks the values against what Codex offers (bridge/codex/settings.ts).
+      // The runtime checks choices against the active route’s model list.
       if (
         !isId(data.id) ||
         !isObject(s) ||
