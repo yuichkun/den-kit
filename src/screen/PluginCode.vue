@@ -14,8 +14,10 @@
 // frame to have keyboard focus.
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { typeOfPath } from '../work/files.ts';
+import { cutText } from '../work/text.ts';
 import { COLOR_TOKENS, FONT_TOKENS, tokenVar, type CodeElement } from '../work/ui.ts';
 import { toUnit } from './format.ts';
+import { missingPartError, SCREEN_ERROR_LIMIT } from './diagnostics.ts';
 import { PIXEL_RATIO } from './pixel-ratio.ts';
 import { TAP } from './meters.ts';
 import { CODE_FRAMES, POD, WORK_FONTS, codePictureLimit, readCodePicture } from './code-frames.ts';
@@ -207,9 +209,8 @@ function onMessage(e: MessageEvent) {
       report({ state: 'ready', error: undefined });
       return;
     case 'missing': {
-      const parts = Array.isArray(m.parts) ? (m.parts as string[]) : [];
       state.value = 'missing';
-      error.value = `No part "${props.element.part}" (src/parts/${props.element.part}.ts).${parts.length ? ` Parts: ${parts.join(', ')}.` : ''}`;
+      error.value = missingPartError(props.element.part, m.parts);
       report({ state: 'missing', error: error.value });
       // The page may have loaded just before the part's file reached the dev server: look again shortly.
       if (missingLooks < MISSING_LOOKS && !missingTimer) {
@@ -229,11 +230,10 @@ function onMessage(e: MessageEvent) {
               .find(l => /src\/|:\d+:\d+/.test(l))
               ?.trim()
           : undefined;
-      error.value =
-        `${String(m.message ?? 'Error')}${where ? `\n  at ${where.replace(/^at\s+/, '')}` : ''}`.slice(
-          0,
-          1500,
-        );
+      error.value = cutText(
+        `${String(m.message ?? 'Error')}${where ? `\n  at ${where.replace(/^at\s+/, '')}` : ''}`,
+        SCREEN_ERROR_LIMIT,
+      );
       state.value = 'error';
       report({ state: 'error', error: error.value, log: `error: ${error.value}` });
       return;

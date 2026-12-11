@@ -49,8 +49,10 @@ for (const [name, code, message] of [
       assert.equal(await status.innerText(), message);
       await page.getByTestId('canvas-apply').click();
       await page.keyboard.press('Escape');
+      const plugin = page.getByTestId('plugin-view');
+      assert.equal(await plugin.getByTestId('canvas-error').innerText(), message);
       assert.equal(
-        await page.getByTestId('plugin-view').getByTestId('canvas-error').innerText(),
+        await plugin.locator('[data-canvas-error]').getAttribute('data-canvas-error'),
         message,
       );
       assert.deepEqual(errors, []);

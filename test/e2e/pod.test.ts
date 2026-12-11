@@ -157,6 +157,39 @@ after(async () => {
 });
 
 describe('the pod: a free environment for the AI', () => {
+  it('shows the missing part and its path on the plugin and in the part report', async () => {
+    const { page, errors } = await openKit(h);
+    try {
+      await waitCompiled(page);
+      const placed = await kit(
+        page,
+        k =>
+          k.commit([
+            {
+              op: 'addElement',
+              element: {
+                id: 'readout',
+                kind: 'code',
+                part: 'pad',
+                rect: { x: 20, y: 20, w: 320, h: 60 },
+              },
+            },
+          ]).ok,
+      );
+      assert.equal(placed, true);
+      await page.getByTestId('view-plugin').click();
+      const box = page.locator('[data-element=readout] [data-code-state=missing]');
+      await box.waitFor({ timeout: 120000 });
+      const message = 'No part "pad" (src/parts/pad.ts).';
+      assert.equal(await box.getByTestId('code-status').innerText(), message);
+      assert.equal(await box.getAttribute('data-code-error'), message);
+      assert.equal(await kit(page, k => k.pod.parts.value.readout.error), message);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it(
     'the AI writes a code part with bash, checks it with tsc and ESLint, puts it on the plugin; it reads and moves the knob; one ⌘Z takes it all back',
     { timeout: 420000 },
