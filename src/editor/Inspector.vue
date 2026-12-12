@@ -572,7 +572,9 @@ function updateMine() {
         <h3>{{ usedPart ? 'This use' : 'Module' }}</h3>
         <div class="mname">
           {{ node.label ?? usedPart?.name ?? def.title }}
-          <span class="muted">({{ usedPart ? 'part' : def.title }})</span>
+          <span v-if="usedPart || (node.label && node.label !== def.title)" class="muted"
+            >({{ usedPart ? 'part' : def.title }})</span
+          >
         </div>
         <div class="msub">
           <span class="mono">{{ node.id }}</span
@@ -581,8 +583,6 @@ function updateMine() {
             · inside {{ session.doc.value.parts[node.inside]?.name }}</template
           >
         </div>
-        <div v-if="!usedPart" class="summary">{{ def.summary }}</div>
-        <div v-if="def.doc && !usedPart" class="muted doc">{{ def.doc }}</div>
         <div v-labelled class="row">
           <label>Label</label
           ><input
@@ -605,7 +605,6 @@ function updateMine() {
           <label>Input</label><InputSelect />
         </div>
       </div>
-      <StackSection v-if="stackable(session.catalog, node.type)" :node="node" />
       <div v-if="assetDefs.length" class="section">
         <h3>Files</h3>
         <div v-for="c in assetDefs" v-labelled :key="c.id" class="row" :title="c.doc">
@@ -738,6 +737,12 @@ function updateMine() {
           }}</span>
         </div>
       </div>
+      <StackSection v-if="stackable(session.catalog, node.type)" :node="node" />
+      <div v-if="!usedPart && (def.summary || def.doc)" class="section">
+        <h3>About</h3>
+        <div class="summary">{{ def.summary }}</div>
+        <div v-if="def.doc" class="muted doc">{{ def.doc }}</div>
+      </div>
     </template>
     <div v-else-if="session.selection.value.length > 1" class="section">
       <h3>{{ session.selection.value.length }} modules selected</h3>
@@ -763,6 +768,9 @@ function updateMine() {
 </template>
 
 <style scoped>
+.inspector {
+  overflow-wrap: anywhere;
+}
 .section:first-child > h3,
 .inspector .section.empty {
   padding-right: 30px;
@@ -771,25 +779,21 @@ function updateMine() {
   margin-top: 4px;
   font-size: 12px;
 }
-/* Names are shown as written: a long one with no spaces (a file's name) breaks where it must. */
 .mname {
   font-size: 15px;
   color: var(--text-primary);
-  overflow-wrap: anywhere;
+  font-weight: var(--weight-title);
 }
 .msub {
   color: var(--text-muted);
   font-size: 12px;
-  margin: 2px 0 4px;
-  overflow-wrap: anywhere;
+  margin: 2px 0 8px;
 }
 .mono {
   font-family: var(--font-mono);
 }
 .summary {
-  color: var(--text-muted);
-  font-style: italic;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .small {
   padding: 0 6px;

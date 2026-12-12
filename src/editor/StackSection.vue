@@ -194,18 +194,19 @@ const fmt = (v: number) => {
         data-testid="stack-count"
         @change="typeCount"
       />
-      <span class="quick"
-        ><button
-          v-for="n in QUICK"
-          :key="n"
-          class="small"
-          :class="{ on: count === n }"
-          :data-count="n"
-          @click="setCount(n)"
-        >
-          ×{{ n }}
-        </button></span
+    </div>
+    <div class="quick">
+      <button
+        v-for="n in QUICK"
+        :key="n"
+        class="small"
+        :class="{ on: count === n }"
+        :aria-pressed="count === n"
+        :data-count="n"
+        @click="setCount(n)"
       >
+        ×{{ n }}
+      </button>
     </div>
     <div class="muted small-text" data-testid="stack-cost">
       <template v-if="count > 1"
@@ -325,13 +326,35 @@ const fmt = (v: number) => {
   color: var(--text-on-accent);
 }
 .quick {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 2px;
-  flex-wrap: wrap;
+  margin: 4px 0 8px;
+}
+.quick button {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  font-size: 12px;
+}
+.quick button:not(.on) {
+  background-color: var(--app-field);
+}
+.quick button:hover {
+  box-shadow: inset 0 0 0 1px var(--accent-text);
+}
+.row {
+  column-gap: 3px;
+}
+.row > label {
+  width: var(--name-width);
+}
+.amount > label {
+  width: 56px;
 }
 .row input[type='number'] {
-  width: 52px;
-  flex: none;
+  min-width: 0;
+  flex: 1;
 }
 .row select {
   flex: 1;
@@ -348,8 +371,9 @@ const fmt = (v: number) => {
   flex: 1;
   min-width: 0;
 }
-.amount .num {
+.amount input.num {
   width: 56px;
+  flex: none;
 }
 .bars {
   width: 100%;
