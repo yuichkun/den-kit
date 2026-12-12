@@ -259,11 +259,11 @@ describe('what a sound sub-agent may change', () => {
 describe('what a screen sub-agent may change', () => {
   const doc = base();
   const h = () => hold(doc, { screen: 'all' });
-  it("the look, the brief, decorations, controls' places and styles, new controls wired to the sound", () => {
+  it("the look, decorations, controls' places and styles, new controls wired to the sound", () => {
     const knob = controls(doc)[0]!;
     const after = edit(doc, [
       { op: 'setLook', look: { tokens: { accent: '#3ad1ff' } } },
-      { op: 'setBrief', brief: 'Neon acid box' },
+      { op: 'setStyle', node: knob, style: { tokens: { pointer: '#fbe9dd' } } },
       { op: 'setRect', id: knob, rect: { x: 30, y: 100, w: 90, h: 100 } },
       {
         op: 'addElement',

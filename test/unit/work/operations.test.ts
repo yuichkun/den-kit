@@ -217,10 +217,6 @@ const CASES: Record<Intent['op'], Case> = {
       { op: 'setUnderlay', underlay: { asset: 'assets/none.png', opacity: 0.5, visible: true } },
     ],
   },
-  setBrief: {
-    ok: () => [{ op: 'setBrief', brief: 'A dark bass with one big knob.' }],
-    bad: () => [{ op: 'setBrief', brief: 'x'.repeat(100_000) }],
-  },
   setNetwork: {
     ok: () => [
       {
@@ -329,6 +325,18 @@ describe('every operation type', () => {
       expect(doc).toEqual(before);
     },
   );
+
+  it('rejects setBrief without applying any other edits in the request', () => {
+    const doc = base();
+    const before = structuredClone(doc);
+    expect(() =>
+      apply(doc, [
+        { op: 'setName', name: 'Half done' },
+        { op: 'setBrief', brief: 'A dark bass with one big knob.' } as unknown as Intent,
+      ]),
+    ).toThrow('Unknown op "setBrief"');
+    expect(doc).toEqual(before);
+  });
 
   it('a refused operation in a list takes the whole list back with it', () => {
     const doc = base();

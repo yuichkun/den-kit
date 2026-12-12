@@ -135,7 +135,7 @@ export const KIT_TOOLS: ToolSpec[] = [
       '  {"op":"setLook","look":{"tokens":{"accent":"#ff7a59"},"background":[{"kind":"image","asset":"assets/den-kit/wood.jpg","fit":"cover"}],"skins":{"knob":{"name":"ring"}}}}  (merges)',
       '  {"op":"addElement","element":{"kind":"text","text":"ACID","rect":{"x":24,"y":16,"w":300,"h":48},"textStyle":{"font":"oswald","size":40,"color":"fg"}}} · {"op":"updateElement","id":"text1","set":{"text":"ACID 303"}} · {"op":"removeElement","id":"text1"}',
       '  {"op":"arrange","ids":["shape1"],"to":"back"} · {"op":"group","ids":["text1","shape1"]} · {"op":"setPanelSize","width":720,"height":440}',
-      '  {"op":"wearLook","work":"lofi"}  (put a ready look on the plugin: kit_ui_reference "looks") · {"op":"setBrief","brief":"Warm 70s tape machine: brushed steel, cream type, amber lamps; a row of big knobs over the reels"}  (the design brief) · {"op":"setNetwork","network":[{"origin":"https://api.example.com","reason":"Live weather for the sky display"}]}  (the origins the code parts need; the person allows them, until then they are unreachable)',
+      '  {"op":"wearLook","work":"lofi"}  (put a ready look on the plugin: kit_ui_reference "looks") · {"op":"setNetwork","network":[{"origin":"https://api.example.com","reason":"Live weather for the sky display"}]}  (the origins the code parts need; the person allows them, until then they are unreachable)',
       '  {"op":"addElement","element":{"kind":"code","part":"reels","rect":{"x":0,"y":0,"w":720,"h":200},"props":{"speed":1.5}}}  (a code part: src/parts/reels.ts of the screen project, written with kit_write_file or kit_bash; kit_ui_reference "code")',
       '  Bundled pictures (kit_ui_reference "pictures") are used by id and added to the patch when an edit uses them.',
     ].join('\n'),
@@ -178,7 +178,6 @@ export const KIT_TOOLS: ToolSpec[] = [
                   'setPanelSize',
                   'addAsset',
                   'wearLook',
-                  'setBrief',
                   'setNetwork',
                   'makePart',
                   'unpackPart',
@@ -221,7 +220,6 @@ export const KIT_TOOLS: ToolSpec[] = [
               height: { type: 'number' },
               asset: { type: 'object' },
               work: { type: 'string' },
-              brief: {},
               part: { type: 'string' },
               doc: {},
               labels: { type: 'object' },
@@ -443,7 +441,7 @@ export const KIT_TOOLS: ToolSpec[] = [
 const scopeSchema = {
   type: 'object',
   description:
-    'What you will change. "sound": "all" (the whole patch) or {"parts":["drop"]} (inside those parts) or {"nodes":["filter1","env2"]} (those modules and the ones you add). "screen": "all" (the whole plugin screen: look, brief, size, every control\'s place and style, decorations) or {"elements":["text1","knob3"]} (those controls and decorations and the ones you add) or {"area":{"x":0,"y":0,"w":360,"h":200}} (what lies in that part of the screen and what you add there). "project": "all" (the screen project in the pod: kit_bash, kit_write_file; one holder at a time).',
+    'What you will change. "sound": "all" (the whole patch) or {"parts":["drop"]} (inside those parts) or {"nodes":["filter1","env2"]} (those modules and the ones you add). "screen": "all" (the whole plugin screen: look, size, every control\'s place and style, decorations) or {"elements":["text1","knob3"]} (those controls and decorations and the ones you add) or {"area":{"x":0,"y":0,"w":360,"h":200}} (what lies in that part of the screen and what you add there). "project": "all" (the screen project in the pod: kit_bash, kit_write_file; one holder at a time).',
   properties: { sound: {}, screen: {}, project: { type: 'string', enum: ['all'] } },
   additionalProperties: false,
 };
@@ -522,7 +520,7 @@ const MUSIC_RULES = `- Add only the module types listed below. Use kit_describe_
 - Group independent reads in one response. For a new plugin start with kit_get_patch, kit_get_plugin and kit_describe_block for the modules you expect to need together. Wait for their results before editing.
 - For an effect, reuse the existing Audio In and Out by their IDs in kit_get_patch. Route the intended signal through the effect and use connect with replace:true for occupied destinations. Preserve unrelated cables, controls and manual edits.
 - Make the first edit playable. Wire the sound and add labelled controls in one kit_apply_ops. Set initial values on the module. Each addControl keeps the current value and wires the input automatically. Reuse controls already driving the input.
-- Follow the plugin brief. When designing a new screen, include setBrief with the idea, palette and layout in the first edit. Use setLook for colours and default skins. Keep text readable at 11 px or larger, with even spacing and 16–24 px margins. Use kit_view_picture when the person points to a picture.
+- Use setLook for colours and default skins. Keep text readable at 11 px or larger, with even spacing and 16–24 px margins. Use kit_view_picture when the person points to a picture.
 - After the last sound edit, including knob changes, call kit_listen. Check the edited plugin with kit_look using {}. Use as "seen" only to see the person’s view. When both change, request kit_look and kit_listen together after kit_apply_ops. Read their results and address problems before kit_finish.`;
 
 function baseInstructions(blocks: string, workspace: boolean, music: boolean): string {
@@ -577,7 +575,7 @@ The plugin screen (what the user plays)
 - The plugin is a window of fixed design size that scales to fit. Its controls are widget modules (ui.knob, ui.slider, ui.toggle, ui.button, ui.xy, ui.keyboard, ui.scope, ui.meter) with a "panel" rect; decorations are elements (text, shape, image, svg, led, canvas); the look holds the colour and font tokens, the background and the default skin of each control kind.
 - Read it with kit_get_plugin; edit it with kit_apply_ops (screen edits are checked like any edit and land at once; they never recompile the sound). kit_ui_reference has the skins, fonts, element fields, canvas code and bundled pictures.
 - After screen edits, look with kit_look and fix what it finds before you finish.
-- Designing a screen: start from the design brief (kit_get_plugin shows it; with none yet, write one first with setBrief: the idea, palette, type and layout in 2-4 short lines) and keep to it on later requests. A ready look (wearLook) is a quick start. When the person points at a picture, look at it with kit_view_picture.
+- A ready look (wearLook) is a quick start. When the person points at a picture, look at it with kit_view_picture.
 - What the person changed by hand (kit_get_plugin lists it) stays as they made it unless the request is about it.
 - A control for a module input: addControl (wired, ranged and placed for you). Label every control; keep text at 11 px or more and readable against what is behind it; leave 16-24 px margins; line things up; nothing opaque over a control.
 - Colours: use the tokens (bg, fg, accent, track, knob, pointer, muted, glow) so the screen survives a change of look; fixed colours only for things printed on a picture or a plate.

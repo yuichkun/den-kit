@@ -12,7 +12,6 @@ const rules = [
   'setLook.look.background.layer.expected_object',
   'setLook.look.background.kind.unsupported',
   'setLook.look.background.asset.unsupported',
-  'setBrief.brief.expected_string',
   'addControl.for.expected_port',
   'addControl.extra_field',
   'addElement.element.expected_object',

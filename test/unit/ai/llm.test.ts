@@ -189,7 +189,7 @@ describe('checking music edits', () => {
   it('asks for both missing checks together and only accepts a listen after the last sound edit', async () => {
     const { id } = llm.run('Wobble the cutoff');
     const edit = await t.call(id, 'edit', 'kit_apply_ops', {
-      ops: [...WOBBLE.ops, { op: 'setBrief', brief: 'Warm bass' }],
+      ops: [...WOBBLE.ops, { op: 'setLook', look: { tokens: { accent: '#ff8844' } } }],
     });
     expect(edit.success, edit.text).toBe(true);
     const early = await t.call(id, 'early', 'kit_finish', { summary: 'Too early' });

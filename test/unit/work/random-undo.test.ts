@@ -490,14 +490,12 @@ function randomIntent(
       };
     }
     case 42:
-      return r.chance(0.5)
-        ? { op: 'setBrief', brief: r.chance(0.2) ? null : `brief ${r.int(99)}` }
-        : {
-            op: 'setNetwork',
-            network: r.chance(0.3)
-              ? []
-              : [{ origin: `https://api${r.int(3)}.example.com`, reason: 'data' }],
-          };
+      return {
+        op: 'setNetwork',
+        network: r.chance(0.3)
+          ? []
+          : [{ origin: `https://api${r.int(3)}.example.com`, reason: 'data' }],
+      };
     case 43: {
       const el = r.pick(elements);
       if (!el) return null;

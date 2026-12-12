@@ -138,9 +138,7 @@ export function describeScope(scope: Scope): string {
       `the sound of ${[scope.sound.parts?.length ? `part${scope.sound.parts.length > 1 ? 's' : ''} ${scope.sound.parts.join(', ')}` : '', scope.sound.nodes?.length ? `module${scope.sound.nodes.length > 1 ? 's' : ''} ${scope.sound.nodes.join(', ')}` : ''].filter(Boolean).join(' and ')} (and what it adds)`,
     );
   if (scope.screen === 'all')
-    parts.push(
-      "the plugin screen (look, brief, size, every control's place and style, decorations)",
-    );
+    parts.push("the plugin screen (look, size, every control's place and style, decorations)");
   else if (scope.screen)
     parts.push(
       `on the plugin screen ${[scope.screen.elements?.length ? scope.screen.elements.join(', ') : '', scope.screen.area ? `the area ${rectText(scope.screen.area)}` : ''].filter(Boolean).join(' and ')} (and what it adds there)`,
@@ -247,7 +245,7 @@ export type Change =
   /** The stacking order moved: `ids` explains it, or `alt` does (moving A in front of B is also moving B behind A). */
   | { kind: 'order'; ids: string[]; alt?: string[] }
   | { kind: 'group'; id: string; members: string[] }
-  | { kind: 'ui'; field: 'look' | 'brief' | 'underlay' | 'size' | 'theme' | 'network' }
+  | { kind: 'ui'; field: 'look' | 'underlay' | 'size' | 'theme' | 'network' }
   | { kind: 'assets'; ids: string[] }
   | { kind: 'project'; paths: string[] }
   | { kind: 'name' };
@@ -381,7 +379,6 @@ export function changes(before: PatchDocument, after: PatchDocument, catalog: Ca
     if (!same(a, b)) out.push({ kind: 'group', id, members: [...new Set([...a, ...b])] });
   }
   if (!same(before.ui.look, after.ui.look)) out.push({ kind: 'ui', field: 'look' });
-  if (!same(before.ui.brief, after.ui.brief)) out.push({ kind: 'ui', field: 'brief' });
   if (!same(before.ui.network, after.ui.network)) out.push({ kind: 'ui', field: 'network' });
   if (!same(before.ui.underlay, after.ui.underlay)) out.push({ kind: 'ui', field: 'underlay' });
   if (before.panel.width !== after.panel.width || before.panel.height !== after.panel.height)

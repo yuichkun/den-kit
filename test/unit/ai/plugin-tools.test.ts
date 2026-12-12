@@ -12,6 +12,7 @@ import {
   describePlugin,
   expandOps,
   handEdits,
+  pluginPage,
   uiReference,
   UI_TOPICS,
 } from '../../../src/ai/plugin-tools.ts';
@@ -156,6 +157,16 @@ describe('kit_get_plugin', () => {
     expect(describePlugin(credited, catalog)).toContain(
       `assets/loop.wav (sound: Loop) {"mime": "audio/wav", "bytes": 10, "hash": "${h(3)}", "source": {"title": "Loop", "author": "Someone", "url": "https://example.com/loop", "license": "CC0"}}`,
     );
+  });
+
+  it('reports a plugin without a design brief and marks missing origins as read', () => {
+    const doc = starter('bass', catalog);
+    for (const musicEditsOnly of [false, true]) {
+      const page = pluginPage(doc, catalog, { musicEditsOnly });
+      expect(page.text).not.toMatch(/design brief|setBrief/i);
+      expect(page.covers('ui/network')).toBe(true);
+      expect(page.covers('ui/underlay')).toBe(true);
+    }
   });
 
   it('a plain patch: nothing on the plugin yet, theme tokens, controls kept off the plugin listed', () => {
@@ -305,34 +316,7 @@ describe('kit_apply_ops shorthands', () => {
   });
 });
 
-describe('the design brief, hand edits, ready looks, pictures', () => {
-  it('the brief is part of the patch: set, cleared, undone, saved and loaded', async () => {
-    const { serializeDocument, parseDocument } = await import('../../../src/work/persistence.ts');
-    const { invertAll, applyResolvedOps } = await import('../../../src/work/ops.ts');
-    const doc = starter('bass', catalog);
-    const r = applyIntents(
-      doc,
-      [{ op: 'setBrief', brief: '  Warm tape machine: brushed steel, cream type.  ' }],
-      catalog,
-    );
-    expect(r.doc.ui.brief).toBe('Warm tape machine: brushed steel, cream type.');
-    expect(applyResolvedOps(r.doc, invertAll(r.ops)).ui.brief).toBeUndefined();
-    const loaded = parseDocument(serializeDocument(r.doc), catalog);
-    expect(loaded.ok && loaded.doc.ui.brief).toBe('Warm tape machine: brushed steel, cream type.');
-    expect(
-      applyIntents(r.doc, [{ op: 'setBrief', brief: null }], catalog).doc.ui.brief,
-    ).toBeUndefined();
-    expect(() => applyIntents(doc, [{ op: 'setBrief', brief: 'x'.repeat(2001) }], catalog)).toThrow(
-      /limited to 2000/,
-    );
-    expect(describePlugin(doc, catalog)).toMatch(
-      /No design brief yet: before you design the screen, write one with \{"op":"setBrief"/,
-    );
-    expect(describePlugin(r.doc, catalog)).toMatch(
-      /Design brief \(keep to it; change it with setBrief only when the direction changes\):\nWarm tape machine/,
-    );
-  });
-
+describe('hand edits, ready looks, pictures', () => {
   it("hand edits: what the person changed on the screen since the patch was loaded (not the AI's, not before the load)", () => {
     const doc0 = findWork('breath')!.build(catalog);
     const tx = (
@@ -381,7 +365,7 @@ describe('the design brief, hand edits, ready looks, pictures', () => {
           op: 'addElement',
           element: { id: 'memo1', kind: 'text', text: 'hi', rect: { x: 10, y: 10, w: 50, h: 20 } },
         },
-        { op: 'setBrief', brief: 'Dark sky' },
+        { op: 'setPanelSize', width: 820, height: 540 },
       ],
       c.doc,
     );
@@ -389,7 +373,7 @@ describe('the design brief, hand edits, ready looks, pictures', () => {
       'kbpm (place)',
       'the look (fg token)',
       'memo1 (added it)',
-      'the design brief (text)',
+      'the plugin (size)',
     ]);
     expect(describePlugin(d.doc, catalog, { handEdits: ['kbpm (place)'] })).toContain(
       "Changed by the person's own hand (keep these unless the request is about them): kbpm (place).",
@@ -419,13 +403,14 @@ describe('the design brief, hand edits, ready looks, pictures', () => {
     edit([{ op: 'setRect', id: 'memo1', rect: { x: 200, y: 40, w: 80, h: 20 } }], {
       kind: 'human',
     });
-    edit([{ op: 'setBrief', brief: 'Dark sky' }], ai, 'rq1');
+    edit([{ op: 'setLook', look: { tokens: { bg: '#101828' } } }], ai, 'rq1');
+    expect(doc.ui.look.tokens.bg).toBe('#101828');
     const undone = history.undo(doc);
     if (!undone || !('doc' in undone)) throw new Error('the request was not undone');
     doc = undone.doc;
     // The text stays, as the person moved it: their own change is its place, not that it is there.
     expect(doc.ui.elements.memo1).toBeDefined();
-    expect(doc.ui.brief).toBeUndefined();
+    expect(doc.ui.look.tokens.bg).toBeUndefined();
     expect(handEdits(history.entries(), doc, catalog)).toEqual(['memo1 (place)']);
   });
 

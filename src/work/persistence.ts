@@ -733,8 +733,6 @@ function readUi(
       visible: raw.underlay.visible !== false,
     };
   }
-  if (typeof raw.brief === 'string' && raw.brief.trim())
-    ui.brief = raw.brief.trim().slice(0, LIMITS.brief);
   if (Array.isArray(raw.network)) {
     const network = raw.network
       .filter(isObject)

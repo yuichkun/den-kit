@@ -88,8 +88,6 @@ const checks: Record<string, (op: Edit) => Problem | undefined> = {
     if (!portValue(op.value)) return { rule: 'setValue.value.expected_number_or_boolean' };
   },
   setLook: op => screenLook(op.look),
-  setBrief: op =>
-    typeof op.brief === 'string' ? undefined : { rule: 'setBrief.brief.expected_string' },
   addControl: op =>
     port(op.for)
       ? checkFields(op, ['op', 'for', 'type', 'label', 'panel', 'id'], 'addControl.extra_field')
@@ -232,7 +230,7 @@ const editGuide = [
   controlGuide,
   MUSIC_ELEMENT_GUIDE,
   MUSIC_ARRANGE_EXAMPLE,
-  'setPanel takes node and panel. setRect takes id and rect. setPanelSize takes width and height. setBrief takes brief text. setLook takes look with tokens, background and skins. See kit_ui_reference for details.',
+  'setPanel takes node and panel. setRect takes id and rect. setPanelSize takes width and height. setLook takes look with tokens, background and skins. See kit_ui_reference for details.',
 ].join(' ');
 
 export function musicTools(subAgents: number): ToolSpec[] {

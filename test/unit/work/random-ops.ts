@@ -473,10 +473,6 @@ export const SPECS: Record<Intent['op'], OpSpec> = {
       f('underlay.asset', ids(['assets/kick.wav' /* not a picture */])),
     ],
   },
-  setBrief: {
-    ok: () => ({ op: 'setBrief', brief: 'A dark bass.' }),
-    fields: [f('brief', [...NOT_STRING, undefined, 'x'.repeat(2001), HUGE])],
-  },
   setNetwork: {
     ok: () => ({
       op: 'setNetwork',

@@ -188,8 +188,6 @@ export type Intent =
     }
   | { op: 'removeAsset'; id: string }
   | { op: 'setUnderlay'; underlay: Underlay | null }
-  /** The design brief (null or empty removes it). */
-  | { op: 'setBrief'; brief: string | null }
   /** The origins the code parts need, each with a reason (an empty list removes them). */
   | { op: 'setNetwork'; network: Array<{ origin: string; reason: string }> }
   /** Write files of the screen's web project (text; null deletes one). Paths are relative to the project. */
@@ -265,7 +263,7 @@ type Field =
   | 'count'
   | 'spread'
   | 'stepped';
-type UiField = 'look' | 'order' | 'groups' | 'underlay' | 'brief' | 'network';
+type UiField = 'look' | 'order' | 'groups' | 'underlay' | 'network';
 export interface Size {
   width: number;
   height: number;
@@ -1427,17 +1425,6 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       }
       return;
     }
-    case 'setBrief': {
-      if (intent.brief !== null && typeof intent.brief !== 'string')
-        fail('bad-intent', 'brief is text (or null to remove it).');
-      const text = typeof intent.brief === 'string' ? intent.brief.trim() : '';
-      if (text.length > LIMITS.brief)
-        fail('too-large', `The brief is limited to ${LIMITS.brief} characters.`);
-      const to = text || undefined;
-      if (to === draft.doc.ui.brief) return;
-      draft.apply({ op: 'setUi', field: 'brief', from: draft.doc.ui.brief, to });
-      return;
-    }
     case 'setNetwork': {
       if (!Array.isArray(intent.network))
         fail('bad-intent', 'network is a list of {origin, reason}.');
@@ -1469,7 +1456,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       fail(
         'bad-intent',
         `Unknown op "${(intent as { op?: unknown }).op}".`,
-        'Valid ops: addNode, removeNode, connect, disconnect, disconnectInput, setValue, setConfig, setCode, move, setLabel, setText, setPanel, setName, setTheme, addElement, removeElement, updateElement, setRect, setStyle, arrange, group, ungroup, setLook, setPanelSize, addAsset, updateAsset, replaceAsset, removeAsset, setUnderlay, setBrief, setNetwork, setProjectFiles, makePart, unpackPart, detachPart, updatePart, addParam, removeParam, importPart, replacePart, setCount, setSpread, setGlide.',
+        'Valid ops: addNode, removeNode, connect, disconnect, disconnectInput, setValue, setConfig, setCode, move, setLabel, setText, setPanel, setName, setTheme, addElement, removeElement, updateElement, setRect, setStyle, arrange, group, ungroup, setLook, setPanelSize, addAsset, updateAsset, replaceAsset, removeAsset, setUnderlay, setNetwork, setProjectFiles, makePart, unpackPart, detachPart, updatePart, addParam, removeParam, importPart, replacePart, setCount, setSpread, setGlide.',
       );
   }
 }
@@ -1717,7 +1704,7 @@ export function replaceOps(prev: PatchDocument, next: PatchDocument): ResolvedOp
       from: { width: prev.panel.width, height: prev.panel.height },
       to: { width: next.panel.width, height: next.panel.height },
     });
-  for (const field of ['look', 'order', 'groups', 'underlay', 'brief', 'network'] as const)
+  for (const field of ['look', 'order', 'groups', 'underlay', 'network'] as const)
     if (JSON.stringify(prev.ui[field]) !== JSON.stringify(next.ui[field]))
       ops.push({ op: 'setUi', field, from: prev.ui[field], to: next.ui[field] });
   return ops;

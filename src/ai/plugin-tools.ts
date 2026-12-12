@@ -202,17 +202,11 @@ export function pluginPage(
     lines.push({ text, covers, list });
   add(
     `Plugin ${JSON.stringify(doc.name)}: ${doc.panel.width}×${doc.panel.height} px (design pixels; it scales to the window). Base theme: ${doc.panel.theme}.`,
-    key => key === 'doc/name' || key === 'doc/size' || key === 'doc/theme',
-  );
-  add(
-    doc.ui.brief
-      ? `Design brief (keep to it; change it with setBrief only when the direction changes):\n${doc.ui.brief}`
-      : options.musicEditsOnly
-        ? 'No design brief yet. Include setBrief with the idea, palette, type and layout alongside the first screen edits.'
-        : 'No design brief yet: before you design the screen, write one with {"op":"setBrief","brief":"…"} (the idea, palette, type and layout in 2–4 short lines).',
-    // An origin list or a reference picture that is not there is said by its line not being there.
+    // Missing origins and reference pictures have no line of their own.
     key =>
-      key === 'ui/brief' ||
+      key === 'doc/name' ||
+      key === 'doc/size' ||
+      key === 'doc/theme' ||
       (key === 'ui/network' && !doc.ui.network?.length) ||
       (key === 'ui/underlay' && !doc.ui.underlay),
   );
@@ -900,8 +894,6 @@ export function describeUiOp(op: Intent): string | null {
       return `− asset ${op.id}`;
     case 'setUnderlay':
       return 'reference picture';
-    case 'setBrief':
-      return 'design brief';
     case 'setTheme':
       return `theme ${op.theme}`;
     default:
@@ -973,7 +965,7 @@ export function handEdits(
           )
             note('the look', `${k} skin`);
         if (from.css !== to.css) note('the look', 'css');
-      } else if (op.op === 'setUi' && op.field === 'brief') note('the design brief', 'text');
+      }
     }
   }
   return [...things]

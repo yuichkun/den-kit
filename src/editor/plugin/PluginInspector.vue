@@ -258,14 +258,6 @@ watch(
     cssDraft.value = c ?? '';
   },
 );
-// The design brief: what the screen is going for, kept to by the AI on every request.
-const briefDraft = ref(doc.value.ui.brief ?? '');
-watch(
-  () => doc.value.ui.brief,
-  b => {
-    briefDraft.value = b ?? '';
-  },
-);
 const defaultSkinControl = ref<ControlKind>('knob');
 const KIND_TITLE: Record<string, string> = {
   text: 'Text',
@@ -768,17 +760,6 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
 
     <!-- the plugin itself -->
     <template v-else>
-      <div class="section">
-        <h3>Design brief</h3>
-        <textarea
-          v-model="briefDraft"
-          rows="3"
-          spellcheck="false"
-          placeholder="What the screen is going for: the idea, colours, type, layout. The AI keeps to it."
-          data-testid="design-brief"
-          @change="commit([{ op: 'setBrief', brief: briefDraft.trim() || null }], 'Design brief')"
-        />
-      </div>
       <div class="section">
         <h3>Plugin</h3>
         <div v-labelled class="row">

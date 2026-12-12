@@ -438,8 +438,6 @@ export interface PluginUi {
   groups: Record<string, string[]>;
   /** A reference picture shown under the plugin while editing (never in play). */
   underlay?: Underlay;
-  /** The design brief: the idea, palette, type and layout in a few lines, written by the person or the AI, kept to on later edits. */
-  brief?: string;
   /**
    * The origins the code parts need, each with a reason. The person allows them for the work on their computer
    * (the host keeps that, never the work); until then the code parts cannot reach them.
@@ -479,7 +477,6 @@ export const LIMITS = {
   stops: 16,
   shadows: 6,
   props: 32,
-  brief: 2000,
   network: 20,
   reason: 200,
 } as const;
