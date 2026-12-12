@@ -2,7 +2,8 @@
 // is a ZIP (zip.ts) with `work.json` (the record: the document with its file
 // tree), `contents/<hash>` (the contents of the files that are not text) and,
 // when the work was built, `build/` (the playable build). Reading never trusts
-// the file: sizes are checked before anything is read, every content must hash
+// the file: the built code parts must fit a work's file limits as a set,
+// sizes are checked before contents are copied, every content must hash
 // to its name, and what den-kit reads itself must be what it says; what is
 // broken is dropped and reported, so the work opens without it. Writing leaves
 // out the contents it cannot get and says which files they are: the record
@@ -11,7 +12,7 @@ import type { Catalog } from './catalog.ts';
 import { HASH, WORK_LIMITS, isContent, sha256, sniff, typeOfPath } from './files.ts';
 import type { Issue } from './issues.ts';
 import { parseDocument, serializeDocument } from './persistence.ts';
-import { PLAYABLE_MANIFEST } from './playable.ts';
+import { PARTS_FOLDER, PLAYABLE_MANIFEST } from './playable.ts';
 import type { PatchDocument } from './schema.ts';
 import { ZipError, readZip, writeZip, type ZipEntry } from './zip.ts';
 
@@ -27,6 +28,7 @@ export function workFileName(name: string): string {
 const RECORD = 'work.json';
 const CONTENTS = 'contents/';
 const BUILD = 'build/';
+const BUILT_PARTS = BUILD + PARTS_FOLDER;
 /**
  * work.json holds the document with every text file JSON-escaped (a quote, backslash or line break
  * takes two bytes), so it can take more than the work's files: twice the most those may hold
@@ -90,6 +92,7 @@ export type ReadResult =
 /** Read a work file. A file that is not a work file, or is damaged as a whole, is refused with a reason. */
 export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise<ReadResult> {
   let entries: ZipEntry[];
+  let omittedParts = false;
   try {
     entries = readZip(bytes, {
       maxEntryBytes: WORK_LIMITS.fileBytes,
@@ -97,6 +100,17 @@ export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise
       // The playable build is made from the record and the contents, and may add as much again.
       maxTotalBytes: 2 * (RECORD_BYTES + WORK_LIMITS.workBytes),
       maxEntries: WORK_LIMITS.files * 4,
+      omitFiles(directory) {
+        const parts = directory.filter(entry => entry.path.startsWith(BUILT_PARTS));
+        if (
+          parts.length <= WORK_LIMITS.files &&
+          parts.every(entry => entry.size <= WORK_LIMITS.fileBytes) &&
+          parts.reduce((total, entry) => total + entry.size, 0) <= WORK_LIMITS.workBytes
+        )
+          return;
+        omittedParts = true;
+        return new Set(parts.map(entry => entry.path));
+      },
     });
   } catch (error) {
     if (error instanceof ZipError) return { ok: false, error: error.message };
@@ -122,6 +136,13 @@ export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise
   const parsed = parseDocument(head.document, catalog, 'import');
   if (!parsed.ok) return parsed;
   const report = [...parsed.report];
+  if (omittedParts)
+    report.push({
+      severity: 'warning',
+      code: 'dropped-parts',
+      message:
+        "The built code parts exceed the work's file limits. They will appear when the workspace builds them.",
+    });
   const doc = parsed.doc;
 
   const stored = new Map<string, Uint8Array>();

@@ -1,15 +1,16 @@
 // The work file: what is written comes back as the same work; what is damaged,
 // too large or not what it says is refused or left out with a reason, and the
 // work still opens.
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
 import { documentHash } from '../../../src/work/persistence.ts';
-import { WORK_LIMITS, sha256 } from '../../../src/work/files.ts';
+import * as workFiles from '../../../src/work/files.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { readWorkFile, workFileName, writeWorkFile } from '../../../src/work/work-file.ts';
 import { readZip, writeZip } from '../../../src/work/zip.ts';
 
+const { WORK_LIMITS, sha256 } = workFiles;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2]);
 const limits = { maxEntryBytes: 1e9, maxTotalBytes: 1e9, maxEntries: 1e5 };
 
@@ -78,14 +79,55 @@ describe('the work file', () => {
 
   it('carries the playable build beside the record', async () => {
     const { doc, contents } = await work();
-    const build = { 'index.html': new TextEncoder().encode('<!doctype html>') };
+    const build = {
+      'index.html': new TextEncoder().encode('<!doctype html>'),
+      'parts/meter.js': new TextEncoder().encode('export default 1;'),
+    };
     const read = await readWorkFile(
       (await writeWorkFile(doc, async h => contents.get(h) ?? null, build)).bytes,
       catalog,
     );
     if (!read.ok) throw new Error(read.error);
     expect(read.build).toEqual(build);
+    expect(read.report).toEqual([]);
   });
+
+  it.each(['files', 'fileBytes', 'workBytes'] as const)(
+    'keeps built parts together at the %s limit and reports once above it',
+    async limit => {
+      const doc = starter('bass', catalog);
+      const text = (s: string) => new TextEncoder().encode(s);
+      const build = {
+        'parts/meter.js': text('export default 1;'),
+        'index.html': text('<p>Meter</p>'),
+        'parts/meter.css': text('p { color: red; }'),
+      };
+      const { bytes } = await writeWorkFile(doc, async () => null, build);
+      const sizes = [build['parts/meter.js'].length, build['parts/meter.css'].length];
+      const at = {
+        files: sizes.length,
+        fileBytes: Math.max(...sizes),
+        workBytes: sizes[0]! + sizes[1]!,
+      }[limit];
+      // Keep the exported work intact. Only the numeric limit changes between reads.
+      const normal = WORK_LIMITS;
+      const mock = vi.spyOn(workFiles, 'WORK_LIMITS', 'get');
+      try {
+        for (const value of [at, at - 1]) {
+          mock.mockReturnValue({ ...normal, [limit]: value });
+          const read = await readWorkFile(bytes, catalog);
+          if (!read.ok) throw new Error(read.error);
+          expect(documentHash(read.doc)).toBe(documentHash(doc));
+          expect(read.build).toEqual(value === at ? build : { 'index.html': build['index.html'] });
+          expect(read.report.map(issue => issue.code)).toEqual(
+            value === at ? [] : ['dropped-parts'],
+          );
+        }
+      } finally {
+        mock.mockRestore();
+      }
+    },
+  );
 
   it("a work whose text takes more than one file's limit in the record reads back, and so does its build's record", async () => {
     // JSON writes each backslash as two: 51 MB of them make a record of more than 100 MB.
