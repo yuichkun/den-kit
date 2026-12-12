@@ -2,7 +2,9 @@
 // looks, sized for the plugin and placed where asked. Each becomes ordinary
 // intents, so inserting is one undoable step like any other edit.
 import type { Intent, NewElement } from '../work/ops.ts';
-import type { PatchDocument } from '../work/schema.ts';
+import type { Catalog } from '../work/catalog.ts';
+import { freeSpotNear } from '../work/layout.ts';
+import { nextNodeId, type PatchDocument, type PatchNode } from '../work/schema.ts';
 import { partNames } from '../work/files.ts';
 import type { Rect } from './spec.ts';
 
@@ -109,11 +111,17 @@ const SIZE: Record<string, [number, number]> = {
   meter: [24, 120],
 };
 
+/** Use the same footprint for a control added from the menu or put back on the plugin. */
+export function insertSize(key: string): [number, number] {
+  return SIZE[key] ?? [120, 80];
+}
+
 /** The intents that add `key` centred at `at` (design pixels). `picture` takes the asset id. */
 export function insertIntents(
   key: string,
   at: { x: number; y: number },
   doc: PatchDocument,
+  catalog: Catalog,
   options: {
     asset?: { id: string; width?: number; height?: number };
     bind?: string;
@@ -123,7 +131,7 @@ export function insertIntents(
   } = {},
 ): Intent[] {
   const [w, h] =
-    key === 'picture' && options.asset ? fitPicture(options.asset, doc) : (SIZE[key] ?? [120, 80]);
+    key === 'picture' && options.asset ? fitPicture(options.asset, doc) : insertSize(key);
   const rect: Rect = { x: Math.round(at.x - w / 2), y: Math.round(at.y - h / 2), w, h };
   const controls = Object.values(doc.nodes).filter(
     n =>
@@ -139,14 +147,12 @@ export function insertIntents(
     case 'text':
       return element({ kind: 'text', text: 'Text', textStyle: { size: 20 } });
     case 'value':
-      return bind
-        ? element({
-            kind: 'text',
-            text: '{value}',
-            bind,
-            textStyle: { font: 'valueFont', size: 16 },
-          })
-        : element({ kind: 'text', text: '0.00', textStyle: { font: 'valueFont', size: 16 } });
+      return element({
+        kind: 'text',
+        text: '{value}',
+        bind,
+        textStyle: { font: 'valueFont', size: 16 },
+      });
     case 'rect':
       return element({
         kind: 'shape',
@@ -192,20 +198,19 @@ export function insertIntents(
       ];
     }
     default: {
-      const type = key === 'pads' ? 'ui.keyboard' : `ui.${key}`;
-      const label = INSERTABLES.find(i => i.key === key)?.title ?? key;
-      return [
-        {
-          op: 'addNode',
-          node: {
-            type,
-            label,
-            pos: { x: -320, y: 40 * Object.keys(doc.nodes).length },
-            panel: rect,
-            ...(key === 'pads' ? { style: { skin: { name: 'pads' } } } : {}),
-          },
-        },
-      ];
+      const kind = key === 'pads' ? 'keyboard' : key;
+      const node: PatchNode = {
+        id: nextNodeId(doc, kind),
+        type: `ui.${kind}`,
+        label: INSERTABLES.find(i => i.key === key)?.title ?? key,
+        pos: { x: -320, y: 40 * Object.keys(doc.nodes).length },
+        panel: rect,
+        config: {},
+        values: {},
+      };
+      node.pos = freeSpotNear(doc, catalog, node, node.pos);
+      if (key === 'pads') node.style = { skin: { name: 'pads' } };
+      return [{ op: 'addNode', node }];
     }
   }
 }

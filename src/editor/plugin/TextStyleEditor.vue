@@ -166,24 +166,29 @@ const TOKEN_TITLE: Record<string, string> = {
         <i>I</i></label
       >
     </div>
-    <div v-for="(sh, i) in value?.shadows ?? []" :key="i" class="row nums">
-      <ColorField
-        :value="sh.color"
-        :clearable="false"
-        @update="(c, done) => c && shadow(i, { color: c }, done)"
-      /><NumberField
-        :value="sh.blur"
-        :min="0"
-        :max="200"
-        unit="blur"
-        @update="v => shadow(i, { blur: v ?? 0 })"
-      /><NumberField
-        :value="sh.y"
-        :min="-200"
-        :max="200"
-        unit="y"
-        @update="v => shadow(i, { y: v ?? 0 })"
-      /><button type="button" class="tiny" @click="shadow(i, null)">×</button>
+    <div v-for="(sh, i) in value?.shadows ?? []" :key="i" class="shadow">
+      <div class="row">
+        <ColorField
+          :value="sh.color"
+          :clearable="false"
+          @update="(c, done) => c && shadow(i, { color: c }, done)"
+        /><button type="button" class="tiny" @click="shadow(i, null)">×</button>
+      </div>
+      <div class="row">
+        <NumberField
+          :value="sh.blur"
+          :min="0"
+          :max="200"
+          unit="blur"
+          @update="v => shadow(i, { blur: v ?? 0 })"
+        /><NumberField
+          :value="sh.y"
+          :min="-200"
+          :max="200"
+          unit="y"
+          @update="v => shadow(i, { y: v ?? 0 })"
+        />
+      </div>
     </div>
     <div class="row">
       <button
@@ -212,21 +217,27 @@ const TOKEN_TITLE: Record<string, string> = {
         {{ value?.stroke ? '− Outline' : '+ Outline' }}
       </button>
     </div>
-    <div v-if="value?.stroke" v-labelled class="row">
-      <label>Outline</label
-      ><ColorField
-        :value="value.stroke.color"
-        :clearable="false"
-        @update="(c, done) => c && patch({ stroke: { ...value!.stroke!, color: c } }, done)"
-      /><NumberField
-        :value="value.stroke.width"
-        :min="0"
-        :max="20"
-        :step="0.5"
-        unit="px"
-        @update="v => patch({ stroke: { ...value!.stroke!, width: v ?? 1 } })"
-      />
-    </div>
+    <template v-if="value?.stroke">
+      <div v-labelled class="row">
+        <label>Outline</label
+        ><ColorField
+          :value="value.stroke.color"
+          :clearable="false"
+          @update="(c, done) => c && patch({ stroke: { ...value!.stroke!, color: c } }, done)"
+        />
+      </div>
+      <div v-labelled class="row">
+        <label>Width</label
+        ><NumberField
+          :value="value.stroke.width"
+          :min="0"
+          :max="20"
+          :step="0.5"
+          unit="px"
+          @update="v => patch({ stroke: { ...value!.stroke!, width: v ?? 1 } })"
+        />
+      </div>
+    </template>
   </div>
 </template>
 
@@ -247,8 +258,5 @@ select {
 .tiny {
   padding: 1px 7px;
   font-size: 12px;
-}
-.nums {
-  gap: 4px;
 }
 </style>

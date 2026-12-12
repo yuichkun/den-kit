@@ -75,8 +75,25 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   else delete process.env.KIT_FAKE_POD_URL;
   const server = await createServer({
     root: kitRoot,
+    // Vite inlines source maps in every response. Keep the app's, but don't send a
+    // fresh copy of the dependencies' sources to every isolated browser context.
+    plugins: [
+      {
+        name: 'e2e-skip-dependency-maps',
+        enforce: 'post',
+        transform(code, id) {
+          if (id.includes('/node_modules/')) return { code, map: { mappings: '' } };
+        },
+      },
+    ],
     configFile: `${kitRoot}/vite.config.ts`,
-    server: { port: options.port ?? 0, strictPort: false, host: '127.0.0.1' },
+    server: {
+      port: options.port ?? 0,
+      strictPort: false,
+      host: '127.0.0.1',
+      // Start transforming the page while Chromium launches.
+      warmup: { clientFiles: ['./dev/page.ts'] },
+    },
     logLevel: 'error',
     clearScreen: false,
   });

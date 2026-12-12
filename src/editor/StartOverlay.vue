@@ -43,7 +43,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', key, true));
       <template v-if="state === 'off' || state === 'starting'">
         <h1>{{ state === 'starting' ? 'Starting…' : 'Click anywhere to start' }}</h1>
         <ul class="hints">
-          <li><kbd>Enter</kbd> type a request</li>
+          <li v-if="session.requests"><kbd>Enter</kbd> type a request</li>
           <li><kbd>A</kbd>–<kbd>K</kbd> play</li>
           <li>
             <kbd>{{ keyName('mod+Z') }}</kbd> undo

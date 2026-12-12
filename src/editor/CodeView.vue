@@ -32,7 +32,15 @@ watch(highlighted, async set => {
     pre.value?.querySelector(`[data-line="${first}"]`)?.scrollIntoView({ block: 'center' });
 });
 async function copy() {
-  await navigator.clipboard?.writeText(session.generated.value.source).catch(() => {});
+  try {
+    await navigator.clipboard.writeText(session.generated.value.source);
+  } catch {
+    session.toast(
+      'warn',
+      'Could not copy the generated processor. Select the code and copy it manually.',
+    );
+    return;
+  }
   session.toast('info', 'Copied the generated processor.');
 }
 </script>

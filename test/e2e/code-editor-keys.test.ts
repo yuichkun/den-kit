@@ -1,6 +1,7 @@
 // Tab in den-kit's code editors (a codebox's, a canvas's and the Project tab's)
 // indents as typing would: what is typed right after it lands after the indent,
 // and ⌘Z takes back the indent and what was typed before it, step by step.
+// In Project, leaving the view or creating a file asks before dropping a draft.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Locator, Page } from 'playwright';
@@ -15,6 +16,75 @@ before(async () => {
 });
 after(async () => {
   await h?.close();
+});
+
+it('asks before deleting an empty project file and respects cancellation', async () => {
+  const { page, errors } = await openKit(h);
+  await page.getByTestId('view-project').click();
+  const path = 'src/parts/empty.ts';
+  await page.getByPlaceholder('src/parts/new.ts').fill(path);
+  await page.getByTestId('project-files').getByRole('button', { name: 'New', exact: true }).click();
+  const file = page.locator(`[data-file="${path}"]`);
+  const remove = page
+    .getByTestId('project-view')
+    .getByRole('button', { name: 'Delete', exact: true });
+  for (const accept of [false, true]) {
+    let prompt = '';
+    page.once('dialog', async dialog => {
+      prompt = dialog.message();
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+    });
+    await remove.click();
+    assert.ok(prompt.includes(`Delete ${path}`));
+    assert.equal(await file.count(), accept ? 0 : 1);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+it('asks before losing a project draft to another view or a new file', async () => {
+  const { page, errors } = await openKit(h);
+  await page.getByTestId('view-project').click();
+  const field = page.getByTestId('file-text');
+  const path = 'src/parts/second.ts';
+  const create = page
+    .getByTestId('project-files')
+    .getByRole('button', { name: 'New', exact: true });
+  const file = page.locator(`[data-file="${path}"]`);
+  const prompts: string[] = [];
+  let discard = false;
+  page.on('dialog', async dialog => {
+    prompts.push(dialog.message());
+    if (discard) await dialog.accept();
+    else await dialog.dismiss();
+  });
+  await field.fill('my draft');
+  await page.getByTestId('view-patch').click();
+  assert.equal(await field.inputValue(), 'my draft');
+  await page.keyboard.press('Control+Alt+KeyE');
+  assert.equal(await field.inputValue(), 'my draft');
+  await page.getByPlaceholder('src/parts/new.ts').fill(path);
+  await create.click();
+  assert.equal(await file.count(), 0);
+  assert.equal(await field.inputValue(), 'my draft');
+  assert.equal(prompts.length, 3);
+  assert.ok(prompts.every(message => message.includes('without keeping')));
+  discard = true;
+  await create.click();
+  assert.equal(await file.count(), 1);
+  assert.equal(await field.inputValue(), '');
+  assert.equal(prompts.length, 4);
+  await field.fill('export const value = 1;');
+  await page.getByTestId('file-keep').click();
+  await page.getByTestId('view-patch').click();
+  await page.getByTestId('patch-view').waitFor();
+  assert.equal(prompts.length, 4, 'leaving a kept file needs no confirmation');
+  await page.getByTestId('view-project').click();
+  await file.click();
+  assert.equal(await field.inputValue(), 'export const value = 1;');
+  assert.deepEqual(errors, []);
+  await page.close();
 });
 
 /** Types at the end of the code, indents in the middle of it, types on, then takes it all back. */
@@ -82,4 +152,37 @@ describe('Tab in the code editors', () => {
     assert.deepEqual(errors, []);
     await page.close();
   });
+});
+
+it('reports whether copying the processor actually succeeds', async () => {
+  const { page, errors } = await openKit(h);
+  await waitCompiled(page);
+  await page.getByTestId('view-code').click();
+  const copy = page.getByTestId('code-view').getByRole('button', { name: 'Copy' });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new DOMException('Denied', 'NotAllowedError')) },
+    });
+  });
+  await copy.click();
+  await page.getByTestId('toast').filter({ hasText: 'Could not copy' }).waitFor();
+  assert.equal(await page.getByText('Copied the generated processor.').count(), 0);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          (window as any).copied = text;
+        },
+      },
+    });
+  });
+  await copy.click();
+  await page.getByText('Copied the generated processor.').waitFor();
+  assert.equal(
+    await page.evaluate(() => (window as any).copied),
+    await kit(page, k => k.generated.value.source),
+  );
+  assert.deepEqual(errors, []);
+  await page.close();
 });

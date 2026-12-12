@@ -32,6 +32,7 @@ import {
   unpackPart,
   updatePart,
 } from './part-ops.ts';
+import { faceGroup } from './face.ts';
 import { partInterface } from './parts.ts';
 import {
   MAX_COUNT,
@@ -425,6 +426,18 @@ class Draft {
   apply(op: ResolvedOp) {
     applyResolved(this.doc, op);
     this.ops.push(op);
+    // A face belongs to one use. Release it on removal (including unpack),
+    // and on creation if a saved work has a leftover group for this id.
+    if ((op.op === 'removeNode' || op.op === 'addNode') && op.node.type === 'kit.part') {
+      const id = faceGroup(op.node.id);
+      const from = this.doc.ui.groups;
+      const members = from[id];
+      if (!members) return;
+      const to = { ...from };
+      delete to[id];
+      if (members.length > 1) to[nextNodeId(this.doc, 'group', new Set([op.node.id]))] = members;
+      this.apply({ op: 'setUi', field: 'groups', from, to });
+    }
   }
 }
 

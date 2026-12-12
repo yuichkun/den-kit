@@ -462,6 +462,38 @@ describe('the plugin screen: stacking and groups', () => {
 });
 
 describe('the plugin screen: look, widget styles, size, assets, underlay', () => {
+  it('refuses colour loops in looks and controls, retaining valid references when loading a work', () => {
+    const doc = undoes(base(), {
+      op: 'setLook',
+      look: { tokens: { fg: 'accent', accent: 'pointer', pointer: '#ffcc00' } },
+    }).doc;
+    for (const key of ['fg', 'pointer']) {
+      const tokens = { [key]: 'fg' };
+      expect(failure(() => apply(doc, { op: 'setLook', look: { tokens } })).code).toBe('bad-color');
+    }
+    expect(
+      failure(() =>
+        apply(doc, {
+          op: 'setStyle',
+          node: 'k1',
+          style: { tokens: { fg: 'accent', accent: 'fg' } },
+        }),
+      ).code,
+    ).toBe('bad-color');
+    const raw = JSON.parse(serializeDocument(doc));
+    raw.ui.look.tokens = {
+      fg: 'fg',
+      accent: 'pointer',
+      pointer: 'accent',
+      muted: 'fg',
+      track: '#fff',
+    };
+    const read = parseDocument(JSON.stringify(raw), catalog);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.doc.ui.look.tokens).toEqual({ muted: 'fg', track: '#fff' });
+    expect(read.report.some(issue => issue.message.includes('refers to itself'))).toBe(true);
+  });
+
   it('setLook merges tokens and skins key by key, replaces background and css, and checks everything', () => {
     let doc = base();
     doc = undoes(doc, {

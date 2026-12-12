@@ -204,6 +204,55 @@ describe('putting a face on the plugin', () => {
       revision: 0,
     });
   });
+  it('unpacking keeps the face together without giving it to the next use of the same id', () => {
+    const bass = apply(
+      starter('bass', catalog),
+      { op: 'addNode', node: { id: 'filter2', type: 'den.filter' } },
+      { op: 'makePart', ids: ['filter1'] },
+    );
+    const use = bass.created[1]!;
+    const on = put(bass.doc, use).doc;
+    const members = faceOnPlugin(on, use);
+    const unpack = apply(on, { op: 'unpackPart', node: use });
+    const wire = Object.values(unpack.doc.edges).find(
+      e => e.to.node === 'filter1' && e.to.port === 'resonance',
+    )!;
+    expect(members).toContain(wire.from.node);
+    expect(faceOnPlugin(unpack.doc, use)).toEqual([]);
+    expect(Object.values(unpack.doc.ui.groups)).toContainEqual(members);
+    const undo = applyResolvedOps(unpack.doc, invertAll(unpack.ops), catalog);
+    expect(documentHash(undo)).toEqual(documentHash(on));
+    const redo = applyResolvedOps(undo, unpack.ops, catalog);
+    expect(documentHash(redo)).toEqual(documentHash(unpack.doc));
+
+    const next = apply(redo, { op: 'makePart', ids: ['filter2'] });
+    expect(next.created).toEqual([use]);
+    expect(faceOnPlugin(next.doc, use)).toEqual([]);
+    const placed = put(next.doc, use).doc;
+    expect(faceOnPlugin(placed, use)).not.toContain(wire.from.node);
+    expect(placed.nodes[wire.from.node]).toEqual(redo.nodes[wire.from.node]);
+    expect(placed.edges[wire.id]).toEqual(wire);
+    for (const id of members.filter(id => redo.ui.elements[id]))
+      expect(placed.ui.elements[id]).toEqual(redo.ui.elements[id]);
+    expect(Object.values(placed.edges)).toContainEqual(
+      expect.objectContaining({ to: { node: use, port: 'resonance' } }),
+    );
+  });
+  it('reusing a deleted use id leaves a single decoration on the plugin, independent of the new face', () => {
+    const doc = apply(toned(), {
+      op: 'addElement',
+      element: { kind: 'text', id: 'note1', text: 'Tone', rect: { x: 20, y: 20, w: 60, h: 20 } },
+    }).doc;
+    const on = apply(doc, { op: 'group', ids: ['note1'], id: faceGroup('tone1') }).doc;
+    const removed = apply(on, { op: 'removeNode', id: 'tone1' }).doc;
+    expect(removed.ui.groups).toEqual({});
+    expect(removed.ui.elements.note1).toEqual(on.ui.elements.note1);
+    // A saved work can still have a face group for a use that is gone.
+    const stale = apply(removed, { op: 'group', ids: ['note1'], id: faceGroup('tone1') }).doc;
+    const next = apply(stale, { op: 'makePart', ids: ['osc1'], node: 'tone1' }).doc;
+    expect(faceOnPlugin(next, 'tone1')).toEqual([]);
+    expect(put(next).doc.ui.elements.note1).toEqual(on.ui.elements.note1);
+  });
   it('refuses a node that is not a use, and a use inside a part (controls live in the main patch)', () => {
     const doc = apply(toned(), { op: 'makePart', ids: ['tone1'], name: 'Outer' }).doc;
     expect(failure(() => faceIntents(doc, catalog, 'osc1'))).toBeInstanceOf(FaceError);

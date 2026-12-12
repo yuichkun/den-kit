@@ -701,7 +701,7 @@ export function expandOps(
             style: op.style as never,
             id: typeof op.id === 'string' ? op.id : undefined,
           },
-          { ids },
+          ids,
         );
         ids.add(made.id);
         if (!made.placed)

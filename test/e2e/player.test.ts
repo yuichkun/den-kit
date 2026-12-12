@@ -75,8 +75,11 @@ export default part({ mount(root, kit) {
   });
 } });
 `;
+// Playwright carries a typed array directly. A number[] serializes every byte of the build separately.
+const exportBytes = (page: Page) =>
+  page.evaluate(() => (window as any).__kit.exportWork() as Promise<Uint8Array>);
 /** A work file's entries by path. */
-const entriesOf = (bytes: number[]) =>
+const entriesOf = (bytes: Uint8Array | number[]) =>
   new Map(
     readZip(new Uint8Array(bytes), {
       maxEntryBytes: 100 * 1024 * 1024,
@@ -162,6 +165,28 @@ after(async () => {
 });
 
 describe('the playable build', () => {
+  it('names the download and its contents alike when the work is renamed during export', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const name = page.getByTestId('patch-name');
+    await page.route('**/player/manifest.json', async route => {
+      await name.fill('New title');
+      await name.press('Tab');
+      await route.continue();
+    });
+    await page.getByTestId('patch-menu').click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
+    ]);
+    assert.equal(await name.inputValue(), 'New title');
+    const file = entriesOf(Array.from(readFileSync((await download.path())!)));
+    assert.equal(json(file.get('work.json')).document.name, 'Bass');
+    assert.equal(download.suggestedFilename(), 'Bass.denkit');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it(
     'plays without den-kit from a static server, its code part from another origin; a moved control changes only the player',
     { timeout: 300000 },
@@ -273,17 +298,11 @@ describe('the playable build', () => {
       );
       assert.equal(placed.ok, true, placed.error);
       // The work file carries the playable build: the player, the compiled sound and the built code parts.
-      const bytes = await page.evaluate(async () =>
-        Array.from((await (window as any).__kit.exportWork()) as Uint8Array),
-      );
+      const bytes = await exportBytes(page);
       const build = new Map(
-        readZip(new Uint8Array(bytes), {
-          maxEntryBytes: 100 * 1024 * 1024,
-          maxTotalBytes: 1024 * 1024 * 1024,
-          maxEntries: 10000,
-        })
-          .filter(e => e.path.startsWith('build/'))
-          .map(e => [e.path.slice('build/'.length), e.data] as const),
+        [...entriesOf(bytes)]
+          .filter(([p]) => p.startsWith('build/'))
+          .map(([p, d]) => [p.slice('build/'.length), d] as const),
       );
       for (const file of ['index.html', 'build.json', 'processor.js', 'processor.wasm'])
         assert.ok(build.has(file), `${file} in the build`);
@@ -496,7 +515,7 @@ describe('the playable build', () => {
     ]);
     const file = readFileSync((await download.path())!);
     const build = new Map(
-      [...entriesOf(Array.from(file))]
+      [...entriesOf(file)]
         .filter(([p]) => p.startsWith('build/'))
         .map(([p, d]) => [p.slice('build/'.length), d] as const),
     );
@@ -570,7 +589,7 @@ describe('the playable build', () => {
               )
             )?.id,
           );
-        const bytes = Array.from((await k.exportWork()) as Uint8Array);
+        const bytes = (await k.exportWork()) as Uint8Array;
         return { ids, bytes, toasts: k.toasts.value.map((t: { text: string }) => t.text) };
       }, names);
       assert.deepEqual(
@@ -641,7 +660,7 @@ describe('the playable build', () => {
         k.commit([
           { op: 'setProjectFiles', files: { 'src/parts/meter.ts': `// changed\n${meter}` } },
         ]);
-        const bytes = Array.from((await making) as Uint8Array);
+        const bytes = (await making) as Uint8Array;
         return { name, bytes, toasts: k.toasts.value.map((t: { text: string }) => t.text) };
       });
       const file = entriesOf(exported.bytes);
@@ -672,11 +691,7 @@ describe('the playable build', () => {
         JSON.stringify(exported.toasts),
       );
       // Exported again, with nothing changing meanwhile: the edits are in it, the code parts built from them.
-      const again = entriesOf(
-        await page.evaluate(async () =>
-          Array.from((await (window as any).__kit.exportWork()) as Uint8Array),
-        ),
-      );
+      const again = entriesOf(await exportBytes(page));
       const record2 = json(again.get('work.json')).document;
       assert.equal(record2.name, 'Renamed while exporting');
       assert.match(JSON.stringify(record2), /\/\/ changed/);
@@ -726,13 +741,7 @@ describe('the playable build', () => {
     assert.equal(placed.ok, true, placed.error);
     await waitCompiled(page);
     const build = new Map(
-      [
-        ...entriesOf(
-          await page.evaluate(async () =>
-            Array.from((await (window as any).__kit.exportWork()) as Uint8Array),
-          ),
-        ),
-      ]
+      [...entriesOf(await exportBytes(page))]
         .filter(([p]) => p.startsWith('build/') && !p.startsWith('build/parts/'))
         .map(([p, d]) => [p.slice('build/'.length), d] as const),
     );
@@ -815,13 +824,7 @@ describe('the playable build', () => {
       assert.equal(placed.ok, true, placed.error);
       await waitCompiled(page);
       const build = new Map(
-        [
-          ...entriesOf(
-            await page.evaluate(async () =>
-              Array.from((await (window as any).__kit.exportWork()) as Uint8Array),
-            ),
-          ),
-        ]
+        [...entriesOf(await exportBytes(page))]
           .filter(([p]) => p.startsWith('build/') && !p.startsWith('build/parts/'))
           .map(([p, d]) => [p.slice('build/'.length), d] as const),
       );
@@ -873,11 +876,7 @@ describe('the player page', () => {
   before(async () => {
     const { page } = await openKit(h);
     await waitCompiled(page);
-    const file = entriesOf(
-      await page.evaluate(async () =>
-        Array.from((await (window as any).__kit.exportWork()) as Uint8Array),
-      ),
-    );
+    const file = entriesOf(await exportBytes(page));
     build = new Map(
       [...file]
         .filter(([p]) => p.startsWith('build/'))
@@ -1040,7 +1039,7 @@ describe('the player page', () => {
           await add(new Uint8Array(wav as number[]), 'tone.wav', 'audio/wav'),
           await add(logo as string, 'logo.svg', 'image/svg+xml'),
         ];
-        return { ids, bytes: Array.from((await k.exportWork()) as Uint8Array) };
+        return { ids, bytes: (await k.exportWork()) as Uint8Array };
       },
       [Array.from(wav), LOGO] as const,
     );
@@ -1126,7 +1125,7 @@ describe('the player page', () => {
         ids.push(
           (await k.addAssetFile(new File([logo], `pic${i}.svg`, { type: 'image/svg+xml' })))?.id,
         );
-      return { ids, bytes: Array.from((await k.exportWork()) as Uint8Array) };
+      return { ids, bytes: (await k.exportWork()) as Uint8Array };
     }, LOGO);
     await page.close();
     assert.equal(exported.ids.length, 8);

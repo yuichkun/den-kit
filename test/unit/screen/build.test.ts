@@ -2,9 +2,18 @@ import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { generate } from '../../../src/sound/codegen.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
+import type { PatchNode } from '../../../src/work/schema.ts';
 import { partStarter, starter } from '../../../src/work/starters.ts';
+import { insertIntents } from '../../../src/screen/inserts.ts';
 import { pluginSpec } from '../../../src/screen/build.ts';
+import { moduleBox } from '../../../src/work/layout.ts';
+import { intersects } from '../../../src/screen/edit.ts';
 import { controlFor } from '../../../src/screen/controls.ts';
+
+const box = (node: PatchNode) => {
+  const { width, height } = moduleBox(catalog, node);
+  return { ...node.pos, w: width, h: height };
+};
 
 const knob = (
   id: string,
@@ -33,6 +42,19 @@ const knob = (
 ];
 
 describe('plugin window from a patch', () => {
+  it('keeps a knob clear of a slider on the patch, including after re-adding it', () => {
+    let doc = starter('bass', catalog);
+    const add = (key: string, x: number) => {
+      doc = applyIntents(doc, insertIntents(key, { x, y: 120 }, doc, catalog), catalog).doc;
+    };
+    add('knob', 80);
+    add('slider', 220);
+    expect(intersects(box(doc.nodes.knob1!), box(doc.nodes.slider1!))).toBe(false);
+    doc = applyIntents(doc, [{ op: 'removeNode', id: 'knob1' }], catalog).doc;
+    add('knob', 80);
+    expect(intersects(box(doc.nodes.knob1!), box(doc.nodes.slider1!))).toBe(false);
+  });
+
   it('shows the panel widgets with their values, ranges and probes; widgets off the panel stay off', () => {
     const doc = applyIntents(
       starter('bass', catalog),
@@ -90,6 +112,33 @@ describe('plugin window from a patch', () => {
 });
 
 describe('a control made for an input', () => {
+  it.each([
+    ['percussion', 'pdepth1', 'b', 24],
+    ['bass', 'fdepth1', 'b', 3],
+    ['percussion', 'penv1', 'attack', 0],
+  ] as const)('keeps %s %s.%s at %s outside the dial range', (kind, node, port, value) => {
+    const doc = starter(kind, catalog);
+    const { id, intents } = controlFor(doc, catalog, { node, port });
+    const after = applyIntents(doc, intents, catalog).doc;
+    const knob = after.nodes[id]!;
+    expect(knob.values.value).toBe(value);
+    expect(knob.config.min).toBeLessThanOrEqual(value);
+    expect(knob.config.max).toBeGreaterThanOrEqual(value);
+    if (value === 0) expect(knob.config.scale).toBe('linear');
+  });
+
+  it('puts controls for the same envelope in separate spaces on the patch', () => {
+    let doc = starter('bass', catalog);
+    for (const port of ['attack', 'decay', 'sustain', 'release']) {
+      const { id, intents } = controlFor(doc, catalog, { node: 'fenv1', port });
+      doc = applyIntents(doc, intents, catalog).doc;
+      for (const other of Object.keys(doc.nodes)) {
+        if (other !== id)
+          expect(intersects(box(doc.nodes[id]!), box(doc.nodes[other]!))).toBe(false);
+      }
+    }
+  });
+
   it.each([
     ['cut1', 'hz', 'Cutoff Mod Base'],
     ['sample1', 'gate', 'UPPER gate'],

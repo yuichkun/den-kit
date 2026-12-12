@@ -2,10 +2,11 @@
 // input) whose range, scale, unit, starting value and the value a double-click
 // returns it to come from the input, put in free space on the plugin. The inspector's "→ Plugin" and the LLM's
 // addControl both make controls this way, as ordinary intents.
-import type { Catalog, PortDef } from '../work/catalog.ts';
+import { defaultValue, type Catalog, type PortDef } from '../work/catalog.ts';
 import { portLabel } from '../work/port-label.ts';
-import type { Intent, NewNode } from '../work/ops.ts';
-import type { PatchDocument } from '../work/schema.ts';
+import { freeSpotNear } from '../work/layout.ts';
+import type { Intent } from '../work/ops.ts';
+import type { PatchDocument, PatchNode } from '../work/schema.ts';
 import { CONTROL_SIZE } from '../work/face.ts';
 import { CONTROL_OF } from '../work/skins.ts';
 import type { WidgetStyle } from '../work/ui.ts';
@@ -121,8 +122,8 @@ export function controlFor(
   doc: PatchDocument,
   catalog: Catalog,
   req: ControlRequest,
-  taken: { ids?: ReadonlySet<string>; rects?: readonly Rect[] } = {},
-): { intents: Intent[]; id: string; panel: Rect; placed: boolean } {
+  taken: ReadonlySet<string> = new Set(),
+): { intents: Intent[]; id: string; widget: PatchNode; placed: boolean } {
   const node = doc.nodes[req.node];
   if (!node) throw new ControlError(`No module "${req.node}".`);
   const port = catalog.input(node, req.port);
@@ -155,40 +156,39 @@ export function controlFor(
         : type === 'ui.toggle'
           ? 'toggle'
           : 'button';
-  const id = req.id ?? freshId(doc, prefix, taken.ids);
+  const id = req.id ?? freshId(doc, prefix, taken);
   const [w, h] = CONTROL_SIZE[type];
-  const spot = req.panel ?? freeSpot(doc, catalog, w, h, taken.rects);
+  const spot = req.panel ?? freeSpot(doc, catalog, w, h);
   const panel = spot ?? {
     x: Math.max(0, doc.panel.width - w - 16),
     y: Math.max(0, doc.panel.height - h - 16),
     w,
     h,
   };
-  const current = node.values[req.port];
+  const current = node.values[req.port] ?? defaultValue(port);
   const moduleName =
     node.label ??
     (node.part ? doc.parts[node.part]?.name : undefined) ??
     catalog.get(node.type).title;
-  const widget: NewNode = {
+  const widget: PatchNode = {
     id,
     type,
     label: req.label ?? `${moduleName} ${portLabel(port, 'plugin')}`,
     panel,
+    config: {},
+    values: { value: gate ? Boolean(current) : Number(current) },
     pos: { x: node.pos.x - 220, y: node.pos.y + 40 },
   };
-  if (gate) widget.values = { value: Boolean(current ?? port.default) };
-  else {
+  widget.pos = freeSpotNear(doc, catalog, widget, widget.pos);
+  if (!gate) {
+    // The dial range can be narrower than the input's legal range.
     const config = knobConfig(port);
-    // Wiring a dial must not change a valid value outside its usual display range.
-    const value = Number(current ?? port.default ?? config.min);
-    config.min = Math.min(config.min, value);
-    config.max = Math.max(config.max, value);
+    config.min = Math.min(config.min, Number(current));
+    config.max = Math.max(config.max, Number(current));
     if (config.min <= 0) config.scale = 'linear';
-    widget.config =
-      typeof port.default === 'number'
-        ? { ...config, initial: Math.min(config.max, Math.max(config.min, port.default)) }
-        : config;
-    widget.values = { value };
+    widget.config = config;
+    if (typeof port.default === 'number')
+      widget.config.initial = Math.min(config.max, Math.max(config.min, port.default));
   }
   if (req.style) widget.style = req.style;
   return {
@@ -197,7 +197,7 @@ export function controlFor(
       { op: 'connect', from: { node: id, port: 'out' }, to: { node: req.node, port: req.port } },
     ],
     id,
-    panel,
+    widget,
     placed: !!spot,
   };
 }
