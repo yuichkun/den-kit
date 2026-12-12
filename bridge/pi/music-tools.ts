@@ -2,6 +2,8 @@
 // Project execution and custom code use a separate capability.
 import {
   MUSIC_ARRANGE_EXAMPLE,
+  MUSIC_CONTROL_TARGET,
+  MUSIC_CONTROL_WIRING,
   MUSIC_ELEMENT_GUIDE,
   MUSIC_UI_TOPICS,
   MUSIC_WIRING_GUIDE,
@@ -184,8 +186,11 @@ export function musicalChanges(args: unknown) {
   return !editRefusal(args);
 }
 
-const controlGuide =
-  'addControl wires a free input and inherits its range, unit and current value. Omit range, min, max and unit. Use for:{node, port}, label and optionally id, type (ui.knob, ui.slider, ui.toggle, ui.button) and panel:{x,y,w,h}. Leave panel out for automatic placement.';
+const controlGuide = [
+  MUSIC_CONTROL_TARGET,
+  MUSIC_CONTROL_WIRING,
+  'Other types are ui.slider for numbers and ui.button for gates. Optional id and panel:{x,y,w,h} with automatic placement by default. Omit range, min, max and unit. Values and ranges follow the input.',
+].join(' ');
 
 function editProblem({ rule, extraField }: EditRefusal) {
   const dot = rule.lastIndexOf('.');

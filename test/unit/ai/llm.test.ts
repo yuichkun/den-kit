@@ -154,6 +154,50 @@ const snapshot = () => {
   return JSON.stringify({ ...d, revision: 0, nodes: sort(d.nodes), edges: sort(d.edges) });
 };
 
+describe('checking music edits', () => {
+  beforeEach(() => {
+    const status = t.status.value;
+    if (status.state !== 'ok') throw Error('Expected the fixture connection.');
+    t.status.value = { ...status, capabilities: { ...status.capabilities, musicEditsOnly: true } };
+  });
+
+  it('asks for both missing checks together and only accepts a listen after the last sound edit', async () => {
+    const { id } = llm.run('Wobble the cutoff');
+    const edit = await t.call(id, 'edit', 'kit_apply_ops', {
+      ops: [...WOBBLE.ops, { op: 'setBrief', brief: 'Warm bass' }],
+    });
+    expect(edit.success, edit.text).toBe(true);
+    const early = await t.call(id, 'early', 'kit_finish', { summary: 'Too early' });
+    expect(early.success).toBe(false);
+    expect(early.text).toContain('kit_listen');
+    expect(early.text).toContain('kit_look');
+    expect((await t.call(id, 'audio', 'kit_listen', {})).success).toBe(true);
+    const change = await t.call(id, 'change', 'kit_apply_ops', {
+      ops: [{ op: 'setValue', node: 'lfo2', port: 'rate', value: 7 }],
+    });
+    expect(change.success).toBe(true);
+    expect(change.text).toContain('kit_listen');
+    expect(change.text).not.toContain('sound is unchanged');
+    expect((await t.call(id, 'again', 'kit_finish', {})).success).toBe(false);
+    expect((await t.call(id, 'last', 'kit_listen', {})).success).toBe(true);
+    t.done(id);
+    expect(line(id).note).toBeUndefined();
+  });
+
+  it('marks an applied sound edit as unchecked if the model ends without a listen', async () => {
+    const { id } = llm.run('Wobble the cutoff');
+    expect((await t.call(id, 'edit', 'kit_apply_ops', WOBBLE)).success).toBe(true);
+    t.done(id);
+    expect(line(id)).toMatchObject({ status: 'applied', note: expect.stringMatching(/sound/) });
+    const follow = llm.run('Describe the instrument');
+    expect((await t.call(follow.id, 'reply', 'kit_finish', { summary: 'A bass.' })).success).toBe(
+      true,
+    );
+    t.done(follow.id);
+    expect(line(follow.id).note).toBeUndefined();
+  });
+});
+
 describe('a request', () => {
   it('replaces reconnecting progress when output resumes and clears loading after a failed connection', () => {
     const o = llm.run('make a sequencer');
