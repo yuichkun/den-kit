@@ -134,6 +134,25 @@ describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => 
     expect(mock.runs.at(-1)!.executable).toBe('bash');
     expect(r).toMatchObject({ exitCode: 3, output: 'ready', timedOut: false });
   });
+  it('keeps a fast command’s status when it finishes before the supervisor waits', async () => {
+    const run = mock.run.bind(mock);
+    const delayed = vi.spyOn(mock, 'run').mockImplementation((executable, args, options) => {
+      // Yield until Bash has observed the completed job. Some versions do not mark
+      // the job as notified until "jobs" lists it, so a bare sleep can miss the race.
+      expect(args[1]).toContain('task=$!');
+      args[1] = args[1].replace('task=$!', 'task=$!\nsleep 0.1\njobs >/dev/null');
+      return run(executable, args, options);
+    });
+    try {
+      expect(await host.run('echo ready; exit 3', { cwd: home, timeoutMs: 800 })).toMatchObject({
+        exitCode: 3,
+        output: 'ready',
+        timedOut: false,
+      });
+    } finally {
+      delayed.mockRestore();
+    }
+  });
   it('gives the exit status, the output (both streams) and works in the folder asked', async () => {
     expect(await host.run('echo out; echo err >&2; exit 3', { cwd: home })).toMatchObject({
       exitCode: 3,
@@ -174,6 +193,16 @@ describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => 
       timedOut: false,
       output: 'ready',
     });
+  });
+  it('stops a child that ignores the first timeout signal before releasing its terminal', async () => {
+    // The background job inherits the terminal. If it survives the group kill,
+    // the terminal stays open until it prints the second line and exits.
+    const command = '(trap "" TERM; echo started; sleep 8; echo leaked) & wait';
+    const r = await host.run(command, { cwd: home, timeoutMs: 800 });
+    expect(r).toMatchObject({ timedOut: true, exitCode: null });
+    expect(r.output).toContain('started');
+    expect(r.output).not.toContain('leaked');
+    expect(r.ms).toBeLessThan(6000);
   });
   it('files: written whole (a shorter text leaves no old tail), read back in pieces, folders made, missing files are null', async () => {
     const long = `${'å'.repeat(3000)}\nend\n`;

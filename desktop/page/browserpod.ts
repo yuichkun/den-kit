@@ -7,23 +7,28 @@ import { MAX_OUTPUT, PodUnavailable, cleanOutput, keepEnd } from '../../src/work
 // BrowserPod's timeout can terminate even a short command before it produces
 // output. Let the pod's Bash supervise both jobs and reap them before the
 // terminal is reused. Job control gives the command its own process group.
+// A named wait keeps an already completed command's status. The command
+// cancels the timer, so only a normal exit from sleep means the deadline won.
 const TIMED_COMMAND = `set -m
 sleep "$0" &
 timer=$!
-bash "$@" &
+(
+  set +m
+  bash "$@"
+  status=$?
+  kill "$timer" 2>/dev/null
+  exit "$status"
+) &
 task=$!
-wait -n -p finished "$task" "$timer" 2>/dev/null
-status=$?
-if [ "$finished" = "$timer" ]; then
+if wait "$timer" 2>/dev/null; then
   kill -TERM -- "-$task" 2>/dev/null || kill -TERM "$task" 2>/dev/null
   sleep 2
   kill -KILL -- "-$task" 2>/dev/null || kill -KILL "$task" 2>/dev/null
   wait "$task" 2>/dev/null
   exit 124
 fi
-kill "$timer" 2>/dev/null
-wait "$timer" 2>/dev/null
-exit "$status"`;
+wait "$task" 2>/dev/null
+exit "$?"`;
 
 /**
  * Stop every process in the pod but den-kit's own, then make sure none is left (exit 1 and the
@@ -62,7 +67,7 @@ pass ""
 [ -z "$left" ] || { echo "Still running:$left"; exit 1; }`;
 
 export interface BrowserPodOptions {
-  /** The work the pod is for: its disk is kept in this browser (IndexedDB) under a key of its own, so installed packages survive a reload. */
+  /** The work the pod is for: its disk is kept in this browser under a key of its own, so installed packages survive a reload. */
   work: string;
   log?: (line: string) => void;
 }
@@ -346,7 +351,7 @@ export class BrowserPodHost implements PodHost {
   readonly kind = 'browserpod' as const;
   home = '/home/user';
   /**
-   * BrowserPod keeps its disk in IndexedDB a moment after a write and has no call to
+   * BrowserPod persists its disk a moment after a write and has no call to
    * wait for that: a write made just before quitting was lost, one 0.5 s before kept.
    */
   readonly settleMs = 1000;

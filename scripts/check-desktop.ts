@@ -85,6 +85,18 @@ async function checkProjectTools(page: Page) {
     assert.equal(result.timedOut, false);
     assert.equal(result.exitCode, 0);
     assert.match(result.output, /project-ready/);
+    // The tools can accept commands even when the in-pod Vite build fails.
+    await page.waitForFunction(
+      () => {
+        const parts = (
+          window as unknown as { __kit: import('../src/editor/session.ts').KitSession }
+        ).__kit.codeParts;
+        return !!parts?.source.baseUrl.value && !!parts.built.value?.files['index.html'];
+      },
+      undefined,
+      { timeout: 180_000 },
+    );
+    console.log('Published the starter project from a real BrowserPod build.');
   } catch (cause) {
     const details = await page
       .evaluate(() => {
@@ -124,18 +136,35 @@ async function checkProjectDisk(page: Page) {
       localStorage.getItem('den-kit:project-disk:' + work) ?? '[]',
     );
     const disks = pod?.factory.kind ? (pod.factory.staleDisks?.() ?? []) : [];
-    const root = (await navigator.storage.getDirectory()) as FileSystemDirectoryHandle & {
-      keys(): AsyncIterable<string>;
-    };
+    // Only inspect names in the fresh test profile. Disk formats are runtime-specific.
     const files: string[] = [];
-    for await (const file of root.keys()) files.push(file);
-    const scoped = (items: string[]) =>
-      items
-        .filter(name => name.includes(key) || /browserpod/i.test(name))
-        .map(name => name.replaceAll(work, '<work>').replace(/[A-Za-z0-9_-]{28,}/g, '<id>'));
+    async function list(dir: FileSystemDirectoryHandle, prefix: string, depth: number) {
+      const entries = dir as FileSystemDirectoryHandle & {
+        values(): AsyncIterable<FileSystemHandle>;
+      };
+      for await (const file of entries.values()) {
+        if (files.length >= 50) break;
+        const path = prefix + file.name;
+        files.push(path);
+        if (file.kind === 'directory' && depth < 4)
+          await list(await dir.getDirectoryHandle(file.name), path + '/', depth + 1);
+      }
+    }
+    await list(await navigator.storage.getDirectory(), '', 0);
+    const { usageDetails } = (await navigator.storage.estimate()) as StorageEstimate & {
+      usageDetails?: Record<string, number>;
+    };
+    const describe = (items: string[]) =>
+      items.slice(0, 50).map(name =>
+        name
+          .replaceAll(work, '<work>')
+          .replace(/[a-f0-9]{24,}/gi, '<hash>')
+          .slice(0, 200),
+      );
     return {
-      indexedDB: scoped(names),
-      opfs: scoped(files),
+      indexedDB: describe(names),
+      opfs: describe(files),
+      usageDetails,
       recordedDisks: disks.length,
       ownedDatabases: names.filter(name => name.includes(key)).length,
       recordedDatabases: recorded.length,
@@ -662,6 +691,27 @@ try {
     assert.equal(podDiskCheck.persistent, true);
     assert.equal(podDiskCheck.packagesReused, true);
     console.log(JSON.stringify({ podDiskCheck }));
+    if (checkPod) {
+      const switched = await reopened.evaluate(async marker => {
+        const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
+          .__kit;
+        const first = k.doc.value.id;
+        k.loadStarter('bass');
+        const second = k.doc.value.id;
+        const other = await k.pod!.ensure();
+        const isolated = await other.run('test ! -e .den-kit-electron-check', { cwd: other.home });
+        k.undo();
+        const back = await k.pod!.ensure();
+        const read = await back.run('cat .den-kit-electron-check', { cwd: back.home });
+        return {
+          isolated: first !== second && isolated.exitCode === 0,
+          restored:
+            k.doc.value.id === first && read.exitCode === 0 && read.output.trim() === marker,
+        };
+      }, diskMarker);
+      console.log(JSON.stringify({ switched }));
+      assert.deepEqual(switched, { isolated: true, restored: true });
+    }
   }
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ persistence: 'passed' }));

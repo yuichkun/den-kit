@@ -211,6 +211,7 @@ and may download npm dependencies.
 
 After packaging the desktop app, `vp run desktop:check` verifies it with an
 isolated profile. CI uses `--check-pod` on macOS and Windows to start BrowserPod,
-install dependencies and run a command in the packaged app. Use `--real` for a
-longer exercise including live edits. These checks require access to BrowserPod
+install dependencies, publish a Vite build and run commands in the packaged app.
+The check reopens the app and switches works to verify persistence, isolation and undo.
+Use `--real` for a longer exercise including live edits. These checks require access to BrowserPod
 and the npm registry.
