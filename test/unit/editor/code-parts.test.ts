@@ -5,6 +5,7 @@ import { nextTick, ref } from 'vue';
 import type { Host, Sandbox, Storage } from '../../../src/host/index.ts';
 import { CodeParts } from '../../../src/editor/code-parts.ts';
 import { KitSession } from '../../../src/editor/session.ts';
+import { PARTS_FOLDER } from '../../../src/work/playable.ts';
 import { writeWorkFile } from '../../../src/work/work-file.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
@@ -209,6 +210,41 @@ describe("the editor's code parts", () => {
     again.parts.set({ origin: 'https://api.example.com', on: false });
     await settled();
     expect(again.opened.at(-1)).toMatchObject({ origins: [], devices: ['midi'] });
+  });
+
+  it('shows the imported playable build until the workspace builds the actual sources', async () => {
+    const { session, parts, pod, opened } = setup();
+    session.codeParts = parts;
+    await settled();
+    parts.set({ device: 'camera', on: true });
+    const playable = Object.fromEntries(
+      Object.entries(built()).map(([path, bytes]) => [PARTS_FOLDER + path, bytes]),
+    );
+    const { bytes } = await writeWorkFile(session.doc.value, async () => null, playable);
+    expect(await session.importWork(bytes)).toBe(true);
+    await settled();
+    const imported = session.doc.value.id;
+    expect(imported).not.toBe('work-a');
+    expect(pod.state.value).toBe('idle');
+    expect(parts.source.baseUrl.value).toBe(`http://${imported}.localhost:5247/`);
+    expect(opened.at(-1)).toMatchObject({
+      devices: [],
+      build: {
+        'index.html': { type: 'text/html' },
+        'assets/index-1.js': { type: 'text/javascript' },
+      },
+    });
+    // A supplied build need not match the sources in the same file.
+    const supplied = parts.built.value!.files['index.html']!.hash;
+    Object.assign(pod, {
+      buildParts: async () => ({ 'index.html': new TextEncoder().encode('Local build') }),
+    });
+    pod.state.value = 'ready';
+    await settled();
+    expect(parts.built.value?.from).toBe(parts.builtFrom());
+    const local = opened.at(-1)!.build['index.html']!;
+    expect(local.type).toBe('text/html');
+    expect(local.hash).not.toBe(supplied);
   });
 
   it('never publishes permissions or a cached build to an import claiming the open work’s ID', async () => {

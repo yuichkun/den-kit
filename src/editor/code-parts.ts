@@ -40,7 +40,8 @@ function served(files: Record<string, WorkFile>) {
 
 /** The code parts as last built: what they were built from, and their files as stored contents. */
 interface Built {
-  from: string;
+  /** Null for an imported build whose sources have not been verified locally. */
+  from: string | null;
   files: Record<string, { hash: string; type: string }>;
 }
 const WEB_TYPES: Record<string, string> = {
@@ -57,7 +58,8 @@ const builtType = (path: string) =>
 function parseBuilt(text: string | null): Built | null {
   try {
     const v = JSON.parse(text ?? '') as Partial<Built>;
-    if (typeof v.from !== 'string' || !v.files || typeof v.files !== 'object') return null;
+    if (v.from !== null && typeof v.from !== 'string') return null;
+    if (!v.files || typeof v.files !== 'object') return null;
     const files: Built['files'] = {};
     for (const [path, f] of Object.entries(v.files))
       if (typeof f?.hash === 'string' && typeof f.type === 'string')
@@ -153,7 +155,9 @@ export class CodeParts {
           () => undefined,
         );
       },
-      { immediate: true },
+      // Import calls keep() in the same turn as the work change. Start the
+      // storage read first so it cannot supersede the incoming playable build.
+      { immediate: true, flush: 'sync' },
     );
     const fingerprint = computed(() => this.builtFrom());
     let revision = 0;
@@ -252,12 +256,13 @@ export class CodeParts {
     }
   }
 
-  /** Keep a work's code parts (the open work's) as built from `from`, what builtFrom() said of the files built. */
+  /** Keep a local build with the fingerprint of its sources, or an imported preview with no fingerprint. */
   async keep(
     files: Record<string, Uint8Array>,
-    from: string,
+    from: string | null,
     id = this.session.doc.value.id,
   ): Promise<void> {
+    const snapshot = from ?? this.builtFrom();
     const version = ++this.builtVersion;
     const save = async () => {
       const built: Built = { from, files: await this.storeBuild(files) };
@@ -270,7 +275,7 @@ export class CodeParts {
       if (
         this.session.doc.value.id === id &&
         version === this.builtVersion &&
-        this.builtFrom() === from
+        this.builtFrom() === snapshot
       )
         this.built.value = built;
     };

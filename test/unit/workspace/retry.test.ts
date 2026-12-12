@@ -1,4 +1,4 @@
-import { shallowRef, type Ref } from 'vue';
+import { shallowRef, watch, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
@@ -143,6 +143,56 @@ async function exhaustCrashBudget(h: ReturnType<typeof harness>) {
   }
   expect(h.pod.state.value).toBe('failed');
 }
+
+describe('edits during project startup', () => {
+  it.each(['first start', 'switch', 'retry'])(
+    'writes edits made during installation before reporting ready on %s',
+    async phase => {
+      const h = harness();
+      if (phase === 'first start') pods.push(h.pod);
+      else await boot(h);
+      if (phase === 'retry') await exhaustCrashBudget(h);
+      const doc = h.session.doc as Ref<PatchDocument>;
+      const part = 'src/parts/mine.ts';
+      const path = '/home/test/work/' + part;
+      const initial = textFiles(doc.value.files)[part]!;
+      const changed = 'export default { mount() { console.log("edited"); } };';
+      let finish!: () => void;
+      const install = new Promise<void>(resolve => {
+        finish = resolve;
+      });
+      const run = h.host.run.bind(h.host);
+      h.host.run = async (command, options) => {
+        if (command.includes('npm install')) await install;
+        return run(command, options);
+      };
+      const atReady: Array<string | undefined> = [];
+      const stop = watch(
+        h.pod.state,
+        state => {
+          if (state === 'ready') atReady.push(h.files.get(path));
+        },
+        { flush: 'sync' },
+      );
+      if (phase === 'switch') doc.value = { ...doc.value, id: 'another' };
+      const ready = phase === 'retry' ? h.pod.retry() : h.pod.ensure();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(h.pod.state.value).toBe('installing');
+      doc.value = { ...doc.value, files: { ...doc.value.files, [part]: { text: changed } } };
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(h.files.get(path)).toBe(initial);
+      finish();
+      await vi.advanceTimersByTimeAsync(1000);
+      await ready;
+      stop();
+      expect(atReady).toEqual([changed]);
+      expect(await h.pod.readFile(part)).toBe(changed);
+      doc.value = { ...doc.value, files: { ...doc.value.files, [part]: { text: initial } } };
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await h.pod.readFile(part)).toBe(initial);
+    },
+  );
+});
 
 describe('explicit project preview retry', () => {
   it('repairs a preview after cached ensure has completed and preserves the work and installed disk', async () => {

@@ -317,6 +317,8 @@ export class PodSession {
     await this.builder?.stop();
     await this.flush();
     this.paused = null;
+    this.stopWatch?.();
+    this.stopWatch = null;
     this.host?.dispose?.();
     this.host = null;
     this.booting = null;
@@ -372,13 +374,11 @@ export class PodSession {
       this.crashes = 0;
       this.set('starting', 'Restarting project tools…');
       this.builder = null;
+      this.stopWatch?.();
+      this.stopWatch = null;
+      const written = this.session.doc.value;
       await this.writeAll(false);
-      await this.install(true);
-      await this.ensureBuilder();
-      this.stopWatch ??= watch(
-        () => this.session.doc.value,
-        () => this.scheduleSync(),
-      );
+      await this.finishStartup(written);
       return host;
     });
   }
@@ -421,6 +421,7 @@ export class PodSession {
     const host = this.host;
     this.set('syncing', 'Preparing project files…');
     const synced = performance.now();
+    const written = this.session.doc.value;
     await this.writeAll(true);
     this.repository =
       (await this.system(`[ -d .git ] || ${GIT} init -q`, 'git init')).exitCode === 0;
@@ -431,13 +432,37 @@ export class PodSession {
       'git commit',
     );
     this.timings.value = { ...this.timings.value, syncMs: Math.round(performance.now() - synced) };
+    await this.finishStartup(written);
+    return host;
+  }
+
+  /** A first install can take minutes. Keep writes out of the install and catch up
+   * on edits before "ready" asks for a build of the current document. */
+  private async finishStartup(written: PatchDocument) {
+    if (this.disposed || this.otherWork()) return;
     await this.install(true);
+    if (this.disposed || this.otherWork()) return;
     await this.ensureBuilder();
-    this.stopWatch ??= watch(
+    while (!this.disposed && !this.otherWork() && written !== this.session.doc.value) {
+      written = this.session.doc.value;
+      await this.writeAll(false);
+    }
+    if (this.disposed || this.otherWork()) return;
+    this.stopWatch = watch(
       () => this.session.doc.value,
       () => this.scheduleSync(),
     );
-    return host;
+    this.builderReady();
+  }
+
+  private builderReady() {
+    if (
+      this.stopWatch &&
+      this.state.value === 'starting' &&
+      this.builder?.running &&
+      !this.installFailed
+    )
+      this.set('ready', 'Ready.');
   }
 
   private set(state: PodState, message: string, fix?: string) {
@@ -1278,8 +1303,8 @@ export class PodSession {
     this.installFailed = false;
     this.installedFor = pkg;
     // The builder may have finished restarting before npm returned its result.
-    if ((!paused && ready) || (paused && this.builder?.running && this.state.value === 'starting'))
-      this.set('ready', 'Ready.');
+    if (!paused && ready) this.set('ready', 'Ready.');
+    if (paused) this.builderReady();
   }
 
   /**
@@ -1422,7 +1447,7 @@ export class PodSession {
       ...this.timings.value,
       builderMs: Math.round(performance.now() - started),
     };
-    if (!this.installFailed) this.set('ready', 'Ready.');
+    this.builderReady();
   }
 
   /** Commit the project in the pod (one commit per AI request; nothing to commit is fine). */

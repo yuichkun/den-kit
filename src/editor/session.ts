@@ -2009,7 +2009,7 @@ export class KitSession {
       await this.codeParts
         .keep(
           Object.fromEntries(parts.map(([path, data]) => [path.slice(PARTS_FOLDER.length), data])),
-          this.codeParts.builtFrom(),
+          null,
         )
         .catch((error: unknown) =>
           this.toast(
