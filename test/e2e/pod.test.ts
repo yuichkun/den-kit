@@ -576,7 +576,8 @@ export default part({ mount(root, kit) {
       const guide = readFileSync(join(kitRoot, 'pod-template/AGENTS.md'), 'utf8');
       const example = /```ts\n([\s\S]*?)```/.exec(guide)?.[1];
       assert.ok(example, 'the guide shows a ts example');
-      const { page, errors } = await openKit(h);
+      // The 768px plugin area scales the 640px panel by 1.2 without the AI dock.
+      const { page, errors } = await openKit(h, { viewport: { width: 1040, height: 900 } });
       await waitCompiled(page);
       const created = await page.evaluate(example => {
         const k = (window as any).__kit;
@@ -633,7 +634,7 @@ export default part({ mount(root, kit) {
         true,
       );
       assert.deepEqual(await pixels(), [placed[0], placed[0]]);
-      await page.setViewportSize({ width: 1900, height: 1200 });
+      await page.setViewportSize({ width: 1500, height: 1200 });
       await page.waitForFunction(
         () =>
           document.querySelector('[data-element=example1] iframe')!.getBoundingClientRect().width >
@@ -642,7 +643,7 @@ export default part({ mount(root, kit) {
       const larger = await pixels();
       const cdp = await page.context().newCDPSession(page);
       await cdp.send('Emulation.setDeviceMetricsOverride', {
-        width: 1900,
+        width: 1500,
         height: 1200,
         deviceScaleFactor: 2,
         mobile: false,

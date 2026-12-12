@@ -111,7 +111,8 @@ describe('building the plugin screen by hand', () => {
   });
 
   it('selects and resizes a turned slider in its visible orientation', async () => {
-    const { page, errors } = await openKit(h);
+    // Use a 768px plugin area so the rotated slider lands on the same pixel grid after resizing.
+    const { page, errors } = await openKit(h, { viewport: { width: 1040, height: 900 } });
     await waitCompiled(page);
     await kit(page, k =>
       k.commit([
@@ -1368,7 +1369,8 @@ export default {
   });
 
   it('a canvas draws at the pixels it is shown with: turned, in a larger window, on a denser screen', async () => {
-    const { page, errors } = await openKit(h);
+    // Keep both display densities below the canvas’s 4× backing-store limit.
+    const { page, errors } = await openKit(h, { viewport: { width: 1040, height: 900 } });
     await waitCompiled(page);
     // The code reports its canvas's pixels the way the worker reports an error, so the box shows them.
     const CODE = `export default ctx =>
@@ -1430,11 +1432,11 @@ export default {
       return p.shown;
     };
     const start = await sharp('at the start');
-    await page.setViewportSize({ width: 1900, height: 1200 });
+    await page.setViewportSize({ width: 1500, height: 1200 });
     const larger = await sharp('in a larger window', start[0]! * 1.2);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: 1900,
+      width: 1500,
       height: 1200,
       deviceScaleFactor: 2,
       mobile: false,
@@ -1572,7 +1574,7 @@ export default {
     await page.mouse.move(0, 0);
     await page.keyboard.press('Control+Alt+KeyN');
     await page.waitForSelector('[data-testid=start-screen]');
-    await page.keyboard.press('ArrowDown'); // to the works (the first is picked)
+    assert.equal(await page.locator('.work.current .title').innerText(), 'Contour');
     await page.keyboard.press('Tab'); // to the looks
     await page.keyboard.press('ArrowLeft'); // round to the last work's look: Exhale
     await page.keyboard.press('Enter');

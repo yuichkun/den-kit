@@ -48,7 +48,8 @@ after(async () => {
 
 describe('the patch canvas', () => {
   it('dragging on empty canvas selects what the box touches; the wheel pans; Ctrl + wheel zooms; double click still adds', async () => {
-    const { page, errors } = await openKit(h);
+    // Keep the oscillator in view after panning and zooming on a canvas without the AI dock.
+    const { page, errors } = await openKit(h, { viewport: { width: 1040, height: 900 } });
     await waitCompiled(page);
     const start = await emptyPointNear(page, 'osc1');
     await page.mouse.move(start.x, start.y);
