@@ -128,3 +128,36 @@ describe('Tab in the code editors', () => {
     await page.close();
   });
 });
+
+it('reports whether copying the processor actually succeeds', async () => {
+  const { page, errors } = await openKit(h);
+  await waitCompiled(page);
+  await page.getByTestId('view-code').click();
+  const copy = page.getByTestId('code-view').getByRole('button', { name: 'Copy' });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new DOMException('Denied', 'NotAllowedError')) },
+    });
+  });
+  await copy.click();
+  await page.getByTestId('toast').filter({ hasText: 'Could not copy' }).waitFor();
+  assert.equal(await page.getByText('Copied the generated processor.').count(), 0);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          (window as any).copied = text;
+        },
+      },
+    });
+  });
+  await copy.click();
+  await page.getByText('Copied the generated processor.').waitFor();
+  assert.equal(
+    await page.evaluate(() => (window as any).copied),
+    await kit(page, k => k.generated.value.source),
+  );
+  assert.deepEqual(errors, []);
+  await page.close();
+});

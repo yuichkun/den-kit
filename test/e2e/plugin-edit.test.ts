@@ -1728,6 +1728,43 @@ export default {
     await page.close();
   });
 
+  it('draws the same stroke on horizontal and vertical lines', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const result = await kit(
+      page,
+      k =>
+        k.commit(
+          ['solid', 'dashed', 'dotted'].flatMap((style, i) =>
+            [true, false].map(horizontal => ({
+              op: 'addElement',
+              element: {
+                id: style + (horizontal ? 'H' : 'V'),
+                kind: 'shape',
+                shape: 'line',
+                rect: { x: 32 + i * 140, y: 32, w: horizontal ? 100 : 8, h: horizontal ? 8 : 100 },
+                style: { stroke: { color: '#555555', width: 2, style } },
+              },
+            })),
+          ),
+        ).ok,
+    );
+    assert.equal(result, true);
+    await page.keyboard.press('Control+Alt+KeyE');
+    for (const [style, dash] of [
+      ['solid', 'none'],
+      ['dashed', '6px, 4px'],
+      ['dotted', '1px, 3px'],
+    ]) {
+      for (const direction of ['H', 'V']) {
+        const line = page.locator(`[data-element="${style}${direction}"] line`);
+        assert.equal(await line.evaluate(el => getComputedStyle(el).strokeDasharray), dash);
+      }
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('an empty plugin says how to start in one sentence, on two lines at most', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
@@ -1743,6 +1780,11 @@ export default {
       return text.getBoundingClientRect().height / scale / line;
     });
     assert.ok(lines <= 2.5, `the hint takes ${lines.toFixed(1)} lines`);
+    assert.match(await hint.innerText(), /to edit/);
+    await page.keyboard.press('Control+KeyE');
+    await page.getByTestId('plugin-edit').and(page.locator('.active')).waitFor();
+    assert.doesNotMatch(await hint.innerText(), /to edit/);
+    assert.match(await hint.innerText(), /to add/);
     assert.deepEqual(errors, []);
     await page.close();
   });
