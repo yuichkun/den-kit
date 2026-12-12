@@ -131,14 +131,14 @@ describe("a work's look CSS", () => {
     hits.length = 0;
     const { page } = await openKit(h);
     await waitCompiled(page);
-    const bytes = await page.evaluate(async css => {
+    const bytes = await page.evaluate(css => {
       const k = (window as any).__kit;
       const set = k.commit([{ op: 'setLook', look: { css } }]);
       if (!set.ok) throw new Error(set.error?.message);
-      return Array.from((await k.exportWork()) as Uint8Array);
+      return k.exportWork() as Promise<Uint8Array>;
     }, hostile(outside));
     const build = new Map(
-      readZip(new Uint8Array(bytes), {
+      readZip(bytes, {
         maxEntryBytes: 100 * 1024 * 1024,
         maxTotalBytes: 1024 * 1024 * 1024,
         maxEntries: 10000,

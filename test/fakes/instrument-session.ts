@@ -99,10 +99,14 @@ export async function instrumentSession() {
           const outputs = context.messages
             .slice(context.messages.findLastIndex(m => m.role === 'user') + 1)
             .filter(m => m.role === 'toolResult');
-          const call = (name: string, args: JsonObject = {}) => [
+          const call = (
+            name: string,
+            args: JsonObject = {},
+            id = 'music-' + context.messages.length,
+          ) => [
             {
               type: 'toolCall' as const,
-              id: 'music-' + context.messages.length,
+              id,
               name,
               arguments: args,
             },
@@ -249,8 +253,21 @@ export async function instrumentSession() {
             await pause(1800, undefined, { signal: options?.signal });
             return say('Finished my section.');
           }
-          if (phrase === 'acid team please' && last.toolName === 'den_kit_section')
-            return call('kit_finish', { summary: 'Built an acid bass and a neon screen' });
+          if (phrase === 'acid team please') {
+            // The parent checks the combined instrument after both sections land.
+            if (last.toolName === 'den_kit_section')
+              return [
+                ...call('kit_look', {}, 'section-layout'),
+                ...call('kit_listen', { phrase: 'bass', seconds: 1.5 }, 'section-sound'),
+              ];
+            if (
+              (last.toolName === 'kit_look' || last.toolName === 'kit_listen') &&
+              ['kit_look', 'kit_listen'].every(name =>
+                outputs.some(o => o.toolName === name && !o.isError),
+              )
+            )
+              return call('kit_finish', { summary: 'Built an acid bass and a neon screen' });
+          }
           if (last.toolName === 'kit_look') {
             const image = last.content.find(c => c.type === 'image');
             looks.push({
@@ -277,14 +294,17 @@ export async function instrumentSession() {
             if (last.toolName === 'kit_look') {
               const fixes = correctLayout(result);
               if (fixes.length && outputs.length < 7) return call('kit_apply_ops', { ops: fixes });
+              // Wiring the three knobs changed the sound graph too.
               if (result.includes('found nothing to fix'))
-                return call('kit_finish', {
-                  summary:
-                    'Built a night-drive screen (fixed ' +
-                    correctLayout(looks.at(-2)?.text ?? '').length +
-                    ' issues found by the checks)',
-                });
+                return call('kit_listen', { phrase: 'bass', seconds: 1.5 });
             }
+            if (last.toolName === 'kit_listen')
+              return call('kit_finish', {
+                summary:
+                  'Built a night-drive screen (fixed ' +
+                  correctLayout(looks.at(-2)?.text ?? '').length +
+                  ' issues found by the checks)',
+              });
             return say('Finished the screen.');
           }
           if (phrase === 'make a photo screen' && last.toolName === 'kit_apply_ops')

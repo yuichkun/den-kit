@@ -127,6 +127,7 @@ export class RuntimeHost implements AgentRuntime {
       state: 'ok',
       model: model.name,
       capabilities: {
+        musicEditsOnly: true,
         images: model.images,
         subAgents: MAX_SECTIONS,
         webSearch: model.webSearch === true,

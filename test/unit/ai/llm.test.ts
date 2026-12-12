@@ -126,7 +126,7 @@ const WOBBLE = {
 
 let session: KitSession, requests: AiRequests, t: FakeTransport, llm: LlmController;
 let compileResult: Awaited<ReturnType<WorkspaceDeps['compile']>>;
-function setup(options: { stopGraceMs?: number } = {}) {
+function setup(options: { stopGraceMs?: number; beforeRender?: Promise<void> } = {}) {
   session = testSession();
   session.loadStarter('bass');
   requests = new AiRequests(session);
@@ -137,9 +137,11 @@ function setup(options: { stopGraceMs?: number } = {}) {
     deps: {
       compile: async () => compileResult,
       render: async () => {
+        if (options.beforeRender) await options.beforeRender;
         const s = new Float32Array(9600).map((_, i) => Math.sin(i / 9) * 0.3);
         return { report: analyse([s, s], 48000), renderMs: 5 };
       },
+      look: async () => ({ issues: [], png: null, width: 320, height: 180, ms: 1 }),
     },
   });
   session.llm = llm;
@@ -153,6 +155,73 @@ const snapshot = () => {
     Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
   return JSON.stringify({ ...d, revision: 0, nodes: sort(d.nodes), edges: sort(d.edges) });
 };
+
+describe('checking music edits', () => {
+  it('reports parallel checks once and keeps showing the remaining activity', async () => {
+    let resume!: () => void;
+    setup({
+      beforeRender: new Promise<void>(resolve => {
+        resume = resolve;
+      }),
+    });
+    const { id } = llm.run('Check this instrument');
+    const listen = t.call(id, 'sound', 'kit_listen', {});
+    const look = await t.call(id, 'screen', 'kit_look', {});
+    const activity = line(id).activity;
+    resume();
+    expect((await listen).success).toBe(true);
+    expect(look.success).toBe(true);
+    expect(line(id).steps).toEqual([
+      'looked at the screen (fine)',
+      expect.stringMatching(/^listened /),
+    ]);
+    expect(activity).toBe('listening…');
+    expect(line(id).activity).toBe('thinking…');
+    t.done(id);
+  });
+
+  beforeEach(() => {
+    const status = t.status.value;
+    if (status.state !== 'ok') throw Error('Expected the fixture connection.');
+    t.status.value = { ...status, capabilities: { ...status.capabilities, musicEditsOnly: true } };
+  });
+
+  it('asks for both missing checks together and only accepts a listen after the last sound edit', async () => {
+    const { id } = llm.run('Wobble the cutoff');
+    const edit = await t.call(id, 'edit', 'kit_apply_ops', {
+      ops: [...WOBBLE.ops, { op: 'setBrief', brief: 'Warm bass' }],
+    });
+    expect(edit.success, edit.text).toBe(true);
+    const early = await t.call(id, 'early', 'kit_finish', { summary: 'Too early' });
+    expect(early.success).toBe(false);
+    expect(early.text).toContain('kit_listen');
+    expect(early.text).toContain('kit_look');
+    expect((await t.call(id, 'audio', 'kit_listen', {})).success).toBe(true);
+    const change = await t.call(id, 'change', 'kit_apply_ops', {
+      ops: [{ op: 'setValue', node: 'lfo2', port: 'rate', value: 7 }],
+    });
+    expect(change.success).toBe(true);
+    expect(change.text).toContain('kit_listen');
+    expect(change.text).not.toContain('sound is unchanged');
+    expect((await t.call(id, 'again', 'kit_finish', {})).success).toBe(false);
+    expect((await t.call(id, 'last', 'kit_listen', {})).success).toBe(true);
+    t.done(id);
+    expect(line(id).note).toBeUndefined();
+  });
+
+  it('marks an applied sound edit as unchecked if the model ends without a listen', async () => {
+    const { id } = llm.run('Wobble the cutoff');
+    expect((await t.call(id, 'edit', 'kit_apply_ops', WOBBLE)).success).toBe(true);
+    t.done(id);
+    expect(line(id)).toMatchObject({ status: 'applied', note: expect.stringMatching(/sound/) });
+    const follow = llm.run('Describe the instrument');
+    expect((await t.call(follow.id, 'reply', 'kit_finish', { summary: 'A bass.' })).success).toBe(
+      true,
+    );
+    t.done(follow.id);
+    expect(line(follow.id).note).toBeUndefined();
+  });
+});
 
 describe('a request', () => {
   it('replaces reconnecting progress when output resumes and clears loading after a failed connection', () => {

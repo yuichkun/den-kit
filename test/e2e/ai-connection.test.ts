@@ -78,6 +78,9 @@ test('a host without AI explains the toolbar entry and keeps the manual editor a
     assert.equal(await page.getByTestId('ai-screen').count(), 0);
     await page.keyboard.press('Escape');
     assert.equal(await entrance.isVisible(), false);
+    await page.keyboard.press('p');
+    assert.equal(await page.getByTestId('ink-bar').count(), 0);
+    assert.equal(await page.locator('[data-ink]').count(), 0);
   } finally {
     await h.close();
   }

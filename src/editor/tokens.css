@@ -309,7 +309,7 @@
   --key-label: #71706c;
   --key-down: #1a1a1a;
   --key-down-label: #ffffff;
-  --key-down-black: #ff5c1f;
+  --key-down-black: var(--accent-text);
   --note-body: #050505;
   --note-text: #e8e8e8;
   --note-label: #ff5c1f;

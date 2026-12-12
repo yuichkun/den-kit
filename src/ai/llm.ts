@@ -42,7 +42,7 @@ import type { AI, LlmInbound } from '../host/ai.ts';
 import type { KeyNames } from '../host/keys.ts';
 import { MAX_REQUEST, type AgentLane, type AiRequests, type Outcome } from './requests.ts';
 import { developerInstructions } from './llm-spec.ts';
-import { LlmWorkspace, type WorkspaceDeps } from './llm-workspace.ts';
+import { availableBlocks, LlmWorkspace, type WorkspaceDeps } from './llm-workspace.ts';
 import { handEdits } from './plugin-tools.ts';
 import { describeAttachments } from './attachments.ts';
 import type { Attachment } from './attachments.ts';
@@ -128,6 +128,8 @@ interface Agent {
   ink: string;
   ws: LlmWorkspace;
   calls: Map<string, Promise<ToolOutput>>;
+  activeTools: Map<string, string>;
+  reportedSteps: number;
   started: number;
   firstLanded: number | null;
   ended: number | null;
@@ -473,6 +475,7 @@ export class LlmController {
     if (context.cut) this.step(turn, turn.lead, CUT_STEP);
     this.lastStarted.set(turn.work, Date.now());
     const ctx = {
+      musicEditsOnly: this.musicEditsOnly,
       subAgents: this.runtime?.state === 'ok' ? this.runtime.capabilities.subAgents : 0,
       workspace: !!this.session.pod?.available,
     };
@@ -501,6 +504,8 @@ export class LlmController {
       ...spec,
       ws: null as unknown as LlmWorkspace,
       calls: new Map(),
+      activeTools: new Map(),
+      reportedSteps: 0,
       started: performance.now(),
       firstLanded: null,
       ended: null,
@@ -511,7 +516,7 @@ export class LlmController {
       usage: null,
       owned: new Set<string>(),
     };
-    agent.ws = new LlmWorkspace(this.deps(turn, agent));
+    agent.ws = new LlmWorkspace(this.deps(turn, agent), turn.lead?.ws);
     return agent;
   }
 
@@ -642,11 +647,12 @@ export class LlmController {
     return `The person is inside part "${w.name}" (part ${w.part}, entered through ${w.path.join(' › ')}). The request is about this part unless they clearly say otherwise: add modules with "inside": "${w.part}", show knobs on it with addParam; the parameters of the use they came through are set on ${w.path.at(-1)}. An edit inside changes every use of the part.`;
   }
 
+  private get musicEditsOnly() {
+    return this.runtime?.state === 'ok' && !!this.runtime.capabilities.musicEditsOnly;
+  }
+
   private blocks(): string {
-    // Not what expansion makes (sums of copies and the like): only what can be placed.
-    return this.session.catalog
-      .list()
-      .filter(d => d.kind !== 'comment' && (d.palette !== 'never' || d.kind === 'part'))
+    return availableBlocks(this.session.catalog, this.musicEditsOnly)
       .map(d => `${d.type} — ${d.title} (${d.category}): ${d.summary}`)
       .join('\n');
   }
@@ -656,6 +662,7 @@ export class LlmController {
     const sub = agent !== turn.lead && agent.id !== 'request';
     return {
       catalog: this.session.catalog,
+      musicEditsOnly: this.musicEditsOnly,
       images: this.runtime?.state === 'ok' && this.runtime.capabilities.images,
       read: () => this.session.doc.value,
       myParts: () => this.session.myParts.value,
@@ -996,7 +1003,7 @@ export class LlmController {
   private async toolCall(turn: Turn, agent: Agent, callId: string, tool: string, args: unknown) {
     let pending = agent.calls.get(callId);
     if (!pending) {
-      pending = this.runTool(turn, agent, tool, args);
+      pending = this.runTool(turn, agent, callId, tool, args);
       agent.calls.set(callId, pending);
     }
     let output = await pending;
@@ -1013,15 +1020,20 @@ export class LlmController {
   private async runTool(
     turn: Turn,
     agent: Agent,
+    callId: string,
     tool: string,
     args: unknown,
   ): Promise<ToolOutput> {
     agent.tools++;
-    this.activity(turn, agent, TOOL_ACTIVITY[tool] ?? 'working…');
-    const before = agent.ws.steps.length;
+    const activity = TOOL_ACTIVITY[tool] ?? 'working…';
+    agent.activeTools.set(callId, activity);
+    this.activity(turn, agent, activity);
     const output = await agent.ws.call(tool, args);
+    agent.activeTools.delete(callId);
     if (this.turn !== turn) return output;
-    const added = agent.ws.steps.slice(before);
+    // Parallel checks append to one history. Consume each finished step once.
+    const added = agent.ws.steps.slice(agent.reportedSteps);
+    agent.reportedSteps = agent.ws.steps.length;
     if (agent.ws.screenTouched && !turn.line.screen) this.update(turn, { screen: true });
     const step = added.length
       ? added.join(' · ')
@@ -1034,7 +1046,8 @@ export class LlmController {
     if (tool === 'kit_finish' && agent === turn.lead && agent.ws.summary)
       this.update(turn, { label: agent.ws.summary });
     if (step) this.step(turn, agent, step);
-    this.activity(turn, agent, 'thinking…');
+    if (!turn.stopping)
+      this.activity(turn, agent, [...agent.activeTools.values()].at(-1) ?? 'thinking…');
     return output;
   }
 
@@ -1187,7 +1200,13 @@ export class LlmController {
     this.session.releaseSent(turn.id, status !== 'completed' && !landed);
     this.syncLanes(turn);
     if (status === 'completed')
-      this.close(turn, { status: landed ? 'applied' : 'reply', ms, label });
+      this.close(turn, {
+        status: landed ? 'applied' : 'reply',
+        ms,
+        label,
+        note:
+          kept && turn.lead.ws.needsListen ? 'The AI did not check the final sound.' : undefined,
+      });
     else if (status === 'interrupted')
       this.close(turn, {
         status: 'stopped',

@@ -594,12 +594,12 @@ header {
   display: grid;
   place-items: center;
 }
-.seg button:hover:not(:disabled) {
+.seg button:not(.on):hover:not(:disabled) {
   background: color-mix(in srgb, var(--mod-ink) 10%, transparent);
 }
 .seg button.on {
-  color: var(--mod-value);
-  background: color-mix(in srgb, var(--mod-ink) 12%, transparent);
+  color: var(--mod-fill);
+  background: var(--mod-ink);
 }
 .voicetext {
   color: var(--mod-value);
@@ -621,7 +621,7 @@ header {
   background: color-mix(in srgb, var(--mod-ink) 12%, transparent);
   border: 0;
   clip-path: none;
-  color: var(--mod-soft);
+  color: var(--mod-ink);
   font-size: 10px;
   padding: 1px 5px;
   border-radius: var(--radius-control);

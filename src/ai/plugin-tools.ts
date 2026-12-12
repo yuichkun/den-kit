@@ -6,7 +6,7 @@
 // llm-workspace.ts calls them.
 import type { Catalog } from '../work/catalog.ts';
 import type { Transaction } from '../work/history.ts';
-import { OpError, applyIntents, type Intent } from '../work/ops.ts';
+import { OpError, previewIntents, type Intent } from '../work/ops.ts';
 import { FaceError, faceIntents, screenPartIntents } from '../screen/faces.ts';
 import type { PatchDocument, XY } from '../work/schema.ts';
 import { bundleHash, latest, placedUnchanged, type Library } from '../work/library.ts';
@@ -45,6 +45,12 @@ import { formatValue } from '../screen/format.ts';
 import { CANVAS_CURSORS } from '../screen/canvas-api.ts';
 import { partNames, textFiles, typeOfPath, type ReadAs } from '../work/files.ts';
 import { fieldOf, within, type Line } from './shown.ts';
+import {
+  MUSIC_ARRANGE_EXAMPLE,
+  MUSIC_ELEMENT_GUIDE,
+  MUSIC_UI_TOPICS,
+  musicBackground,
+} from './llm-spec.ts';
 import { oneLine, pageOf, type Page, type Row } from './pages.ts';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
@@ -91,6 +97,7 @@ export function describePlugin(
   return one ? one.map(l => l.text).join('\n') : pluginPage(doc, catalog, options).text;
 }
 interface PluginOptions {
+  musicEditsOnly?: boolean;
   /** One canvas's code. */
   canvas?: string;
   /** One decoration whole, its sources not cut. */
@@ -200,7 +207,9 @@ export function pluginPage(
   add(
     doc.ui.brief
       ? `Design brief (keep to it; change it with setBrief only when the direction changes):\n${doc.ui.brief}`
-      : 'No design brief yet: before you design the screen, write one with {"op":"setBrief","brief":"…"} (the idea, palette, type and layout in 2–4 short lines).',
+      : options.musicEditsOnly
+        ? 'No design brief yet. Include setBrief with the idea, palette, type and layout alongside the first screen edits.'
+        : 'No design brief yet: before you design the screen, write one with {"op":"setBrief","brief":"…"} (the idea, palette, type and layout in 2–4 short lines).',
     // An origin list or a reference picture that is not there is said by its line not being there.
     key =>
       key === 'ui/brief' ||
@@ -311,17 +320,21 @@ export function pluginPage(
   );
   if (off.length) {
     add('');
-    add(`${OFF_PLUGIN} (put one on with setPanel; a canvas can move them with f.set):`);
+    add(
+      `${OFF_PLUGIN} (put one on with setPanel${options.musicEditsOnly ? '' : '; a canvas can move them with f.set'}):`,
+    );
     for (const n of off) entry('off', ` ${widgetLine(doc, catalog, n.id)}`, widgetShown(doc, n.id));
   }
-  const parts = partNames(doc.files);
-  const sources = Object.keys(textFiles(doc.files));
-  add('');
-  add(
-    sources.length
-      ? `Screen project (in the pod; kit_bash, kit_read_file, kit_write_file): ${sources.length} files; code parts it offers: ${parts.length ? parts.map(p => `${p} (src/parts/${p}.ts)`).join(', ') : 'none yet'}.`
-      : "No screen project yet: your first kit_bash or kit_write_file starts one from den-kit's template (Vite + TypeScript; its AGENTS.md explains code parts).",
-  );
+  if (!options.musicEditsOnly) {
+    const parts = partNames(doc.files);
+    const sources = Object.keys(textFiles(doc.files));
+    add('');
+    add(
+      sources.length
+        ? `Screen project (in the pod; kit_bash, kit_read_file, kit_write_file): ${sources.length} files; code parts it offers: ${parts.length ? parts.map(p => `${p} (src/parts/${p}.ts)`).join(', ') : 'none yet'}.`
+        : "No screen project yet: your first kit_bash or kit_write_file starts one from den-kit's template (Vite + TypeScript; its AGENTS.md explains code parts).",
+    );
+  }
   if (options.problems) {
     add('');
     add(options.problems.length ? `${PROBLEMS}:` : 'The checks found no problems.');
@@ -472,11 +485,20 @@ export function uiReference(
   topic: string | undefined,
   control?: string,
   catalog?: Catalog,
+  musicEditsOnly = false,
 ): string {
+  if (musicEditsOnly && (!topic || !MUSIC_UI_TOPICS.includes(topic))) {
+    return [
+      `Plugin design topics: ${MUSIC_UI_TOPICS.join(', ')}.`,
+      uiReference('layout', control, catalog, musicEditsOnly),
+    ].join('\n');
+  }
   switch (topic) {
     case 'look':
       return [
-        'The look: {"op":"setLook","look":{...}} merges into the current look (tokens and skins key by key, null removes one; background and css replace, null removes). "replace":true replaces the whole look.',
+        musicEditsOnly
+          ? 'setLook merges look.tokens and look.skins by key and replaces look.background when provided.'
+          : 'The look: {"op":"setLook","look":{...}} merges into the current look (tokens and skins key by key, null removes one; background and css replace, null removes). "replace":true replaces the whole look.',
         'tokens (the colours and fonts every control and text uses; a colour anywhere may also name a token, e.g. "accent"):',
         ...[...COLOR_TOKENS, ...FONT_TOKENS].map(t => `  ${t}: ${TOKEN_DOC[t]}`),
         `background: a list of fills, bottom first (up to ${LIMITS.fills}):`,
@@ -485,7 +507,9 @@ export function uiReference(
         '  any fill: "opacity":0..1, "blend":"multiply"|"screen"|"overlay"|"soft-light"|…',
         'colours: a token name, #rgb/#rrggbb/#rrggbbaa, rgb()/hsl() or a CSS colour name.',
         `skins: the default skin per control kind, {"knob":{"name":"ring","params":{"thickness":4}}} (kit_ui_reference "skins").`,
-        'css: plugin-wide CSS, scoped to the plugin: style rules, @media, @supports, @container and @keyframes. Only url(asset:ID) loads anything; every other at-rule (@import, @font-face) and every function that loads a file (image-set()) is left out. Use it rarely (the fields above cover most needs).',
+        musicEditsOnly
+          ? ''
+          : 'css: plugin-wide CSS, scoped to the plugin: style rules, @media, @supports, @container and @keyframes. Only url(asset:ID) loads anything; every other at-rule (@import, @font-face) and every function that loads a file (image-set()) is left out. Use it rarely (the fields above cover most needs).',
         `Base themes (setTheme): ${Object.keys(THEME_TOKENS).join(', ')} — the look's tokens sit on top of the theme.`,
       ].join('\n');
     case 'fonts':
@@ -499,8 +523,14 @@ export function uiReference(
           ? [control as ControlKind]
           : CONTROL_KINDS;
       return [
-        'Skins: how a control kind looks. Default per kind in the look (setLook skins), or per control: {"op":"setStyle","node":"knob1","style":{"skin":{"name":"cap","params":{"shape":"chicken"}}}}.',
-        'A widget style is {skin, style (its box: fill, stroke, radius, shadows…), tokens (colour tokens for this control only), textStyle (label and value text)}. setStyle replaces the whole widget style (null removes it).',
+        ...(musicEditsOnly
+          ? [
+              'Set the default skin by control kind using {"op":"setLook","look":{"skins":{"knob":{"name":"ring"}}}}.',
+            ]
+          : [
+              'Skins: how a control kind looks. Default per kind in the look (setLook skins), or per control: {"op":"setStyle","node":"knob1","style":{"skin":{"name":"cap","params":{"shape":"chicken"}}}}.',
+              'A widget style is {skin, style (its box: fill, stroke, radius, shadows…), tokens (colour tokens for this control only), textStyle (label and value text)}. setStyle replaces the whole widget style (null removes it).',
+            ]),
         ...kinds.flatMap(k => [
           `${k} (${Object.entries(CONTROL_OF)
             .filter(([, c]) => c === k)
@@ -514,6 +544,15 @@ export function uiReference(
       ].join('\n');
     }
     case 'elements':
+      if (musicEditsOnly)
+        return [
+          MUSIC_ELEMENT_GUIDE,
+          '{"op":"addElement","element":{"kind":"text","id":"title","text":"ECHO","rect":{"x":24,"y":12,"w":240,"h":48},"textStyle":{"font":"oswald","size":36,"color":"fg"}}}',
+          '{"op":"addElement","element":{"kind":"shape","shape":"line","rect":{"x":24,"y":66,"w":240,"h":1}}}',
+          '{"op":"addElement","element":{"kind":"led","bind":"@level","rect":{"x":280,"y":24,"w":12,"h":12}}}',
+          '{"op":"updateElement","id":"title","set":{"textStyle":{"size":36,"color":"accent"}}}',
+          MUSIC_ARRANGE_EXAMPLE,
+        ].join('\n');
       return [
         'Elements: decorations on the plugin (they never catch the mouse, except a canvas that handles it). Add: {"op":"addElement","element":{"kind":"text",…,"rect":{"x":..,"y":..,"w":..,"h":..}}} (id optional). Change: {"op":"updateElement","id":"text1","set":{field: value}} — a field is replaced whole (send the whole textStyle or style); null removes an optional field. Move or resize anything (an element or a control): {"op":"setRect","id":"..","rect":{...}}.',
         ...ELEMENT_KINDS.map(k => `  ${k}: fields ${ELEMENT_FIELDS(k).join(', ')}`),
@@ -549,14 +588,19 @@ export function uiReference(
       ].join('\n');
     case 'pictures':
       return [
-        'Bundled pictures (use the id in a fill, an image element or a skin param; it is added to the patch when used):',
+        musicEditsOnly
+          ? 'Bundled pictures for setLook background layers:'
+          : 'Bundled pictures (use the id in a fill, an image element or a skin param; it is added to the patch when used):',
         ...Object.values(SHOWCASE_ASSETS)
           .filter(isImageAsset)
+          .filter(a => !musicEditsOnly || musicBackground(a.id))
           .map(
             a =>
               `  ${a.id}: ${PICTURE_DOC[a.id] ?? a.source?.title ?? a.name}${a.width ? ` ${a.width}×${a.height}` : ''}`,
           ),
-        'Pictures the user added are in kit_get_plugin under Assets. kit_import_asset adds one from a public URL.',
+        musicEditsOnly
+          ? ''
+          : 'Pictures the user added are in kit_get_plugin under Assets. kit_import_asset adds one from a public URL.',
       ].join('\n');
     case 'looks':
       return [
@@ -572,7 +616,9 @@ export function uiReference(
         '  Margins of 16–24 px from the plugin edge; line controls up (same y for a row, same size for the same kind) and keep even gaps (12–24 px).',
         '  Sizes that play well: knob 72–110 × 84–124 (with label and value), slider 40–60 × 140–220, switch 80–110 × 40–56, XY pad from 160 × 160.',
         '  Text: labels and values at least 11 px, a title 28–56 px; contrast of at least 4.5:1 with what is behind it (3:1 for large titles).',
-        '  Nothing opaque over a control; a backdrop (a shape behind a row of controls) goes below them in the stack.',
+        musicEditsOnly
+          ? '  Keep controls clear. Separate groups with spacing or a line.'
+          : '  Nothing opaque over a control; a backdrop (a shape behind a row of controls) goes below them in the stack.',
         '  Every control labelled (its own label, or a text next to it); group what belongs together (a panel, a line, spacing).',
         '  Prefer tokens over fixed colours so the screen survives a change of look; use fixed colours for text printed on a picture or a plate.',
         '  Grow the plugin if it is crowded: {"op":"setPanelSize","width":720,"height":440}.',
@@ -616,8 +662,18 @@ export function expandOps(
   const intents: Intent[] = [],
     origin: number[] = [],
     notes: string[] = [];
-  const ids = new Set<string>(),
-    rects: { x: number; y: number; w: number; h: number }[] = [];
+  const ids = new Set<string>();
+  let preview: ReturnType<typeof previewIntents> | undefined;
+  let here = doc;
+  let seen = 0;
+  function workSoFar() {
+    while (seen < intents.length) {
+      preview ??= previewIntents(doc, catalog);
+      here = preview(intents[seen]!, origin[seen]!);
+      seen++;
+    }
+    return here;
+  }
   const added = new Set<string>();
   const addAsset = (id: string, at: number) => {
     if (assetsOf(doc.files)[id] || added.has(id) || !SHOWCASE_ASSETS[id]) return;
@@ -634,7 +690,7 @@ export function expandOps(
       };
       try {
         const made = controlFor(
-          doc,
+          workSoFar(),
           catalog,
           {
             node: String(target.node ?? ''),
@@ -645,10 +701,9 @@ export function expandOps(
             style: op.style as never,
             id: typeof op.id === 'string' ? op.id : undefined,
           },
-          { ids, rects },
+          ids,
         );
         ids.add(made.id);
-        rects.push(made.panel);
         if (!made.placed)
           notes.push(
             `${made.id} went into the bottom-right corner: the plugin has no free space for it (grow it with setPanelSize, or give a panel rect).`,
@@ -671,14 +726,7 @@ export function expandOps(
     }
     if (op.op === 'putFace') {
       // On the patch as the edits before it leave it (a face just changed, a use just placed).
-      let here = doc;
-      if (intents.length) {
-        try {
-          here = applyIntents(doc, intents, catalog).doc;
-        } catch {
-          /* the edit itself will say what is wrong */
-        }
-      }
+      const here = workSoFar();
       try {
         const place =
           op.at && typeof op.at === 'object' ? (op.at as { x: number; y: number }) : undefined;
@@ -703,14 +751,7 @@ export function expandOps(
       return;
     }
     if (op.op === 'makeScreenPart') {
-      let here = doc;
-      if (intents.length) {
-        try {
-          here = applyIntents(doc, intents, catalog).doc;
-        } catch {
-          /* the edit itself will say what is wrong */
-        }
-      }
+      const here = workSoFar();
       try {
         const made = screenPartIntents(
           here,
@@ -753,14 +794,7 @@ export function expandOps(
               .join(', ') || 'none yet'
           } (kit_list_blocks lists them).`,
         );
-      let here = doc;
-      if (intents.length) {
-        try {
-          here = applyIntents(doc, intents, catalog).doc;
-        } catch {
-          /* the edit itself will say what is wrong */
-        }
-      }
+      const here = workSoFar();
       const placed = placedUnchanged(here, entry, context.myParts!);
       if (placed) {
         intents.push({
@@ -958,12 +992,15 @@ export function screenChanged(
     JSON.stringify([before.ui, before.panel]) !== JSON.stringify([after.ui, after.panel])
   )
     return true;
-  const face = (doc: PatchDocument) =>
-    JSON.stringify(
+  const face = (doc: PatchDocument) => {
+    // Losing the last cable leaves a visible control with nothing to play.
+    const wired = new Set(Object.values(doc.edges).map(e => e.from.node));
+    return JSON.stringify(
       Object.values(doc.nodes)
         .filter(n => n.panel && isWidget(doc, catalog, n.id))
-        .map(n => [n.id, n.panel, n.style, n.label, n.config]),
+        .map(n => [n.id, n.panel, n.style, n.label, n.config, wired.has(n.id)]),
     );
+  };
   return face(before) !== face(after);
 }
 

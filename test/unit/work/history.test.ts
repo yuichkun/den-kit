@@ -197,6 +197,47 @@ describe('undo steps', () => {
     expect(value(w.state.doc, 'filter1', 'cutoff')).toBe(1234);
   });
 
+  it.each([
+    { op: 'setValue', node: 'core1', port: 'resonance', value: 5 },
+    { op: 'addNode', node: { id: 'extra', type: 'kit.part', part: 'core' } },
+    { op: 'removeNode', id: 'core1' },
+  ] satisfies Intent[])('keeps a new part and its wiring in order across a manual $op', edit => {
+    const w = work();
+    const request = { group: 'rq1' };
+    w.edit(
+      [
+        {
+          op: 'connect',
+          from: { node: 'filter1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+        },
+      ],
+      PERSON,
+    );
+    const before = w.state.doc;
+    expect(
+      w.edit([{ op: 'makePart', ids: ['osc1', 'filter1'], name: 'Core' }], lead, request).ok,
+    ).toBe(true);
+    const made = w.state.doc;
+    expect(w.edit([edit], PERSON).ok).toBe(true);
+    const adjusted = w.state.doc;
+    // Removing the last use removes the definition too.
+    const next: Intent =
+      edit.op === 'removeNode'
+        ? { op: 'setName', name: 'Edited' }
+        : { op: 'addNode', node: { id: 'core2', type: 'kit.part', part: 'core' } };
+    expect(w.edit([next], lead, request).ok).toBe(true);
+    const after = w.state.doc;
+    for (const expected of [adjusted, made, before]) {
+      expect(w.undo()).toHaveProperty('doc');
+      expect({ ...w.state.doc, revision: expected.revision }).toEqual(expected);
+    }
+    for (const expected of [made, adjusted, after]) {
+      expect(w.redo()).toHaveProperty('doc');
+      expect({ ...w.state.doc, revision: expected.revision }).toEqual(expected);
+    }
+  });
+
   function envelopePart() {
     const w = work();
     w.edit(

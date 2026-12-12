@@ -78,6 +78,7 @@ const svgSrc = computed(() =>
     ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(wholeText(el.value.svg))}`
     : '',
 );
+const horizontal = computed(() => el.value.rect.w >= el.value.rect.h);
 const stroke = computed(() =>
   el.value.style?.stroke
     ? { color: cssColor(el.value.style.stroke.color), width: el.value.style.stroke.width }
@@ -104,11 +105,10 @@ const stroke = computed(() =>
       preserveAspectRatio="none"
     >
       <line
-        v-if="el.rect.w >= el.rect.h"
-        x1="0"
-        :y1="el.rect.h / 2"
-        :x2="el.rect.w"
-        :y2="el.rect.h / 2"
+        :x1="horizontal ? 0 : el.rect.w / 2"
+        :y1="horizontal ? el.rect.h / 2 : 0"
+        :x2="horizontal ? el.rect.w : el.rect.w / 2"
+        :y2="horizontal ? el.rect.h / 2 : el.rect.h"
         :style="{
           stroke: stroke.color,
           strokeWidth: stroke.width,
@@ -119,14 +119,6 @@ const stroke = computed(() =>
                 ? '1 3'
                 : undefined,
         }"
-      />
-      <line
-        v-else
-        :x1="el.rect.w / 2"
-        y1="0"
-        :x2="el.rect.w / 2"
-        :y2="el.rect.h"
-        :style="{ stroke: stroke.color, strokeWidth: stroke.width }"
       />
     </svg>
     <img

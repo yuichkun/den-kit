@@ -4,6 +4,8 @@ import type { Ref } from 'vue';
 import type { ScreenCapture } from './index.ts';
 
 export interface AICapabilities {
+  /** The host offers synthesis modules and built-in controls for edits. */
+  musicEditsOnly?: boolean;
   images: boolean;
   subAgents: number;
   webSearch: boolean;

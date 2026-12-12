@@ -2,11 +2,23 @@
 // A colour: a look token (accent, fg…), #hex, rgb()/hsl() or a CSS name. The
 // swatch opens the system picker; the text takes anything valid; × goes back to
 // the default. Changes go out as you pick (`live`) and when done.
-import { computed, ref, watch } from 'vue';
-import { COLOR_TOKENS, isColor } from '../../work/ui.ts';
+import { computed, ref, useId, watch } from 'vue';
+import { COLOR_TOKENS, colorCycle, isColor, type ColorToken } from '../../work/ui.ts';
 import { composing } from '../keys.ts';
+import { THEME_TOKENS } from '../../work/themes.ts';
+import { useSession } from '../context.ts';
 
-const props = defineProps<{ value?: string; placeholder?: string; clearable?: boolean }>();
+const props = defineProps<{
+  value?: string;
+  placeholder?: string;
+  clearable?: boolean;
+  token?: string;
+  tokens?: Partial<Record<ColorToken, string>>;
+}>();
+const list = useId();
+const choices = computed(() =>
+  COLOR_TOKENS.filter(t => !props.token || !colorCycle(props.tokens ?? {}, props.token, t)),
+);
 const emit = defineEmits<{ (e: 'update', value: string | null, done: boolean): void }>();
 const text = ref(props.value ?? '');
 watch(
@@ -16,17 +28,26 @@ watch(
   },
 );
 const valid = computed(() => !text.value || isColor(text.value));
-/** The system picker needs #rrggbb: tokens and other forms show their resolved colour where possible. */
-const hex = computed(() => {
-  const v = props.value ?? '';
-  if (/^#[0-9a-f]{6}$/i.test(v)) return v;
-  if (/^#[0-9a-f]{3}$/i.test(v)) return `#${Array.from(v.slice(1), c => c + c).join('')}`;
-  if (/^#[0-9a-f]{8}$/i.test(v)) return v.slice(0, 7);
+const session = useSession();
+/** Resolve the work's colour names before passing a CSS colour to the system picker. */
+const swatch = computed(() => {
+  const { panel, ui } = session.doc.value;
+  let color = props.value ?? props.placeholder;
+  // A reference chain can visit each token at most once.
+  for (let i = 0; i <= COLOR_TOKENS.length; i++) {
+    const token = COLOR_TOKENS.find(t => t === color);
+    if (!token) return isColor(color) ? color : '#888888';
+    color = ui.look.tokens[token] ?? THEME_TOKENS[panel.theme][token];
+  }
   return '#888888';
 });
 function commitText() {
   if (!text.value) emit('update', null, true);
-  else if (isColor(text.value)) emit('update', text.value, true);
+  else if (isColor(text.value)) {
+    emit('update', text.value, true);
+    if (props.token && colorCycle(props.tokens ?? {}, props.token, text.value))
+      text.value = props.value ?? '';
+  }
 }
 </script>
 
@@ -35,7 +56,7 @@ function commitText() {
     <input
       class="swatch"
       type="color"
-      :value="hex"
+      :value="swatch"
       :title="value ?? placeholder ?? ''"
       @input="emit('update', ($event.target as HTMLInputElement).value, false)"
       @change="emit('update', ($event.target as HTMLInputElement).value, true)"
@@ -46,7 +67,7 @@ function commitText() {
       :class="{ bad: !valid }"
       type="text"
       :placeholder="placeholder"
-      :list="'dk-color-tokens'"
+      :list="list"
       spellcheck="false"
       :data-committed="value ?? ''"
       @change="commitText"
@@ -61,8 +82,8 @@ function commitText() {
     >
       ×
     </button>
-    <datalist id="dk-color-tokens">
-      <option v-for="t in COLOR_TOKENS" :key="t" :value="t" />
+    <datalist :id="list">
+      <option v-for="t in choices" :key="t" :value="t" />
     </datalist>
   </span>
 </template>

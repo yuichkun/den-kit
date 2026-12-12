@@ -8,7 +8,8 @@ import { LlmController } from '../ai/llm.ts';
 import { PodSession } from '../workspace/pod-session.ts';
 import { defineWidgets } from '../screen/widgets/widgets.ts';
 import App from './App.vue';
-import { KitSession, RECORD_PREFIX } from './session.ts';
+import { claimLock } from './work-lock.ts';
+import { AUTOSAVE_KEY, KitSession, RECORD_PREFIX } from './session.ts';
 import { kitFiles } from '../screen/kit-files.ts';
 import { CodeParts } from './code-parts.ts';
 import { hostRecords } from './records.ts';
@@ -30,13 +31,25 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   useTheme(savedTheme());
   defineWidgets();
   let unsaved = (_key: string) => {};
-  const records = await hostRecords(host.storage, RECORD_PREFIX, key => unsaved(key));
+  // Claim before reading: even two fresh works with different IDs share one record.
+  const release = await claimLock(AUTOSAVE_KEY);
+  const records = release
+    ? await hostRecords(host.storage, RECORD_PREFIX, key => unsaved(key))
+    : null;
   const session = new KitSession({
     host,
     storage: records,
+    deferAutosave: true,
     compileTimeoutMs: options.compileTimeoutMs,
     rotateAfter: options.rotateAfter,
   });
+  const refuse = (message: string) => {
+    release?.();
+    session.refused.value = message;
+    createApp({ render: () => h(App, { session }) }).mount(options.mount);
+    return session;
+  };
+  if (!records) return refuse('den-kit is already open in another window.');
   unsaved = key => session.recordNotSaved(key);
   // Nothing saved yet (the very first launch): open on the start screen.
   const firstRun = !session.restore('bass') && !options.noStart;
@@ -46,10 +59,12 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
       'den-kit could not read some of what it saved, so it leaves that as it was and saves no changes over it. Reopen den-kit to try again.',
     );
   const opened = session.doc.value;
-  void session.lock.claim(opened.id).then(ours => {
-    if (!ours) session.refused.value = opened.name;
-    // Only a window that holds its work sweeps: another one may be keeping contents it has not saved a record of yet.
-    else void sweepContents(host.storage, hash => session.assets.keptThisSession(hash));
+  if (!(await session.lock.claim(opened.id)))
+    return refuse(`“${opened.name}” is open in another den-kit window.`);
+  if (!firstRun) session.beginAutosave();
+  void sweepContents(host.storage, hash => {
+    // An asset imported while the sweep runs may not be in the saved record yet.
+    return session.assets.keptThisSession(hash);
   });
   if (host.ai.kind === 'ai') {
     session.bridge = host.ai;

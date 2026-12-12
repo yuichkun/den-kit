@@ -193,6 +193,14 @@ vp run test:stories
 `vp run build` also builds the player, the page of a playable build, into
 `dist/player/`: exported work files carry it, also from `vp run dev`, and the
 integration and e2e tests need the build.
+
+In CI, nine runners split the e2e files by estimated duration. Each runs one file at a
+time. The estimates in `scripts/e2e-shard.ts` only affect the order and grouping. All
+`test/e2e/*.test.ts` files run, including new ones. To reproduce one shard after building,
+run `node scripts/e2e-shard.ts 1/9` with its shard number. Integration tests run separately
+from the source checks, unit tests and stories. The required `verify` check waits for
+all of these jobs.
+
 Run suites separately with `vp run test:unit`, `vp run test:integration`, and
 `vp run test:e2e`. Unit tests (`test/unit`, a folder per module) cover a module's own
 logic, integration tests run modules together in Node (compiling blocks, the local bridge,
@@ -201,7 +209,10 @@ file with `vp test run <file>`, or `node --test <file>` for an e2e file. `vp run
 ([Storybook](#storybook)). `vp run test:desktop` checks the works' sandbox in Electron
 (what a code part can reach, its frame, WebRTC, DNS prefetching and devices); CI
 runs it on macOS. Browser tests need Chromium; `CHROMIUM_PATH` can select an
-existing installation. Automated regression tests use a local pod substitute. Pod tests execute local commands
+existing installation. On Linux, browser fixtures that require sandboxing prefer the
+installed Google Chrome when no browser path is configured. This lets the sandbox start
+on Ubuntu runners where Playwright’s downloaded headless shell cannot start it.
+Automated regression tests use a local pod substitute. Pod tests execute local commands
 and may download npm dependencies.
 
 After packaging the desktop app, `vp run desktop:check` verifies it with an

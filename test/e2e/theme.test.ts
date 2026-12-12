@@ -3,6 +3,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import { THEME_TOKENS } from '../../src/work/themes.ts';
 import { THEMES } from '../../src/editor/theme.ts';
 import {
   openKit,
@@ -81,6 +82,89 @@ describe("den-kit's theme", () => {
       await page.getByRole('checkbox', { name: 'Clip output at ±0.98' }).isChecked(),
       true,
     );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('keeps the search prompt, typed text and pressed key names legible in every theme', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.keyboard.down('KeyW');
+    await page.keyboard.down('KeyA');
+    const keys = page.getByTestId('keyboard').locator('.on .k');
+    await keys.first().waitFor();
+    for (const { id } of THEMES) {
+      await page.evaluate(theme => (document.documentElement.dataset.theme = theme), id);
+      const search = await page.getByTestId('palette-filter').evaluate(input => {
+        const style = getComputedStyle(input);
+        // A transparent field shows the palette behind it.
+        const fill =
+          style.backgroundColor === 'rgba(0, 0, 0, 0)'
+            ? getComputedStyle(input.closest('[data-testid=grid-palette]')!).backgroundColor
+            : style.backgroundColor;
+        return [getComputedStyle(input, '::placeholder').color, style.color].map(text => ({
+          text,
+          fill,
+        }));
+      });
+      const labels = await keys.evaluateAll(names =>
+        names.map(name => ({
+          text: getComputedStyle(name).color,
+          fill: getComputedStyle(name.parentElement!).backgroundColor,
+        })),
+      );
+      assert.equal(labels.length, 2);
+      for (const { text, fill } of [...search, ...labels]) {
+        const ratio = contrast(rgba(text), rgba(fill));
+        assert.ok(ratio >= 4.5, `${id}: ${text} on ${fill} is ${ratio.toFixed(2)}:1`);
+      }
+    }
+    await page.keyboard.up('KeyA');
+    await page.keyboard.up('KeyW');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('shows the work’s colours and makes room for text effects in the plugin inspector', async () => {
+    const { page, errors } = await openKit(h, { viewport: { width: 1366, height: 768 } });
+    await waitCompiled(page);
+    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('plugin-edit').click();
+    const field = (name: string) =>
+      page
+        .getByTestId('plugin-inspector')
+        .locator('.row')
+        .filter({ has: page.locator(`label:text-is("${name}")`) });
+    const set = async (name: string, color: string) => {
+      const input = field(name).locator('input[type=text]');
+      await input.fill(color);
+      await input.press('Enter');
+    };
+    const swatch = field('fg').locator('input[type=color]');
+    assert.equal(await swatch.inputValue(), THEME_TOKENS.graphite.fg);
+    for (const color of ['red', 'rgb(255, 0, 0)', 'hsl(0, 100%, 50%)', '#f00', '#ff0000']) {
+      await set('fg', color);
+      assert.equal(await swatch.inputValue(), '#ff0000', color);
+    }
+    await set('fg', 'accent');
+    assert.equal(await swatch.inputValue(), THEME_TOKENS.graphite.accent);
+    await set('accent', '#12abcd');
+    assert.equal(await swatch.inputValue(), '#12abcd');
+    await page.getByTestId('plugin-add').click();
+    await page.getByTestId('insert-search').fill('text');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.text-edit');
+    await page.keyboard.press('Control+Enter');
+    const style = page.locator('.text-style');
+    for (const name of ['+ Glow', '+ Outline'])
+      await style.getByRole('button', { name, exact: true }).click();
+    for (const value of ['glow', 'accent']) {
+      const input = style.locator(`input[data-committed="${value}"]`);
+      for (const color of [value, '#ffffff']) {
+        await input.fill(color);
+        assert.ok(await input.evaluate(e => e.scrollWidth <= e.clientWidth), color);
+      }
+    }
     assert.deepEqual(errors, []);
     await page.close();
   });

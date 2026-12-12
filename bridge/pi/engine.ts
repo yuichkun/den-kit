@@ -2,12 +2,14 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
+import { BACKGROUND_CONTEXT as ctx, type Context } from '@earendil-works/chord/context';
 import { createModels, type Models } from '@earendil-works/pi-ai/models';
 import {
   AssistantEntry,
   ConversationIdle,
   GenerationTask,
+  LiveDoc,
+  ToolResultEntry,
   hook,
   Harness,
   createRegistry,
@@ -16,9 +18,10 @@ import {
   type Conversation,
   type Cursor,
   type EntryRecord,
+  type ToolExecutionApi,
 } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
-import { toolsFor, toolDeadlineMs, type ToolSpec } from '../../src/ai/llm-spec.ts';
+import { EDITOR_TOOL_MS, toolDeadlineMs, type ToolSpec } from '../../src/ai/llm-spec.ts';
 import type {
   AISettings,
   ConversationLine,
@@ -28,7 +31,7 @@ import type {
 } from '../../src/host/ai.ts';
 import { steerAfterTurn, type TurnRequest, type TurnSink, type SteerRequest } from '../runtime.ts';
 import { MAX_SECTIONS } from './limits.ts';
-import { musicTool, musicalChanges, record } from './music-tools.ts';
+import { musicTools, editFeedback, editRefusal, record } from './music-tools.ts';
 import { watchProgress } from './progress.ts';
 import { sectionTool } from './sections.ts';
 import { connectionModels, supportsFastMode, type Connection } from './providers.ts';
@@ -60,6 +63,32 @@ function contentOf(input: LlmStartOptions & { text: string }) {
     if (match) content.push({ type: 'image', mimeType: match[1], data: match[2] });
   }
   return content;
+}
+
+// A single response can request edits, both checks and completion in any order.
+// Wait only within this conversation's current round. The two checks can run together.
+async function waitForEdits(tool: string, api: ToolExecutionApi, context: Context) {
+  const finish = tool === 'kit_finish';
+  if (!finish && tool !== 'kit_look' && tool !== 'kit_listen') return;
+  const live = await api.snapshot(LiveDoc, api.conversationId, context);
+  const required = live?.tools?.filter(
+    t =>
+      t.name === 'kit_apply_ops' || (finish && (t.name === 'kit_look' || t.name === 'kit_listen')),
+  );
+  if (!required?.length) return;
+  for (const slot of required) {
+    if (slot.taskId && slot.status !== 'done') await api.waitForTask(slot.taskId, context);
+  }
+  // Even a refused edit can complete its task. Check the result before reading the live patch.
+  const failed = await api.commit(async tx => {
+    const slots = (await tx.doc(LiveDoc, api.conversationId)).tools;
+    for (const slot of required) {
+      const id = slots?.find(t => t.taskId === slot.taskId)?.entry;
+      const message = id && (await tx.entry(ToolResultEntry, id))?.model?.[0];
+      if (message?.role !== 'toolResult' || message.isError) return slot.name;
+    }
+  }, context);
+  if (failed) throw Error(`Skipped ${tool}. Resolve the ${failed} error first.`);
 }
 
 interface Turn {
@@ -142,17 +171,14 @@ export class ConversationEngine {
     const call = (spec: ToolSpec) =>
       defineTool({
         name: spec.name,
-        description:
-          spec.name === 'kit_apply_ops'
-            ? 'Build and wire synthesis modules, group them into parts, stack voices, adjust parameters and arrange controls. The editor validates the entire set of edits before applying it.'
-            : spec.description,
+        description: spec.description,
         parameters: spec.inputSchema,
-        execute: async (args, api) => {
+        execute: async (args, api, context) => {
           if (turn.stopped) throw Error('Stopped.');
-          if (spec.name === 'kit_apply_ops' && !musicalChanges(args))
-            throw Error(
-              'This connection supports synthesis modules, parts, stacks, parameters and control layout.',
-            );
+          await waitForEdits(spec.name, api, context);
+          if (turn.stopped) throw Error('Stopped.');
+          const refusal = spec.name === 'kit_apply_ops' ? editRefusal(args) : undefined;
+          if (refusal) throw Error(editFeedback(refusal));
           const key = randomUUID();
           const output = await new Promise<ToolOutput>((resolve, reject) => {
             const timer = setTimeout(
@@ -160,7 +186,7 @@ export class ConversationEngine {
                 turn.calls.delete(key);
                 reject(Error('The editor did not answer.'));
               },
-              toolDeadlineMs(spec.name, args, 30000),
+              toolDeadlineMs(spec.name, args, EDITOR_TOOL_MS),
             );
             turn.calls.set(key, result => {
               clearTimeout(timer);
@@ -183,9 +209,7 @@ export class ConversationEngine {
           };
         },
       });
-    const tools = toolsFor({ workspace: false, subAgents: MAX_SECTIONS })
-      .filter(s => musicTool(s.name))
-      .map(call);
+    const tools = musicTools(MAX_SECTIONS).map(call);
     const music = [...tools, sectionTool(sink, () => turn.stopped)];
     const selected = c.catalog.find(m => m.id === settings.model);
     const tier = supportsFastMode(c.route, settings.model)
