@@ -78,3 +78,59 @@ it('correlates concurrent tools and records timings without conversation content
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+it('preserves a delayed model observation on its original submission clock', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'kit-model-timing-'));
+  try {
+    const log = AiTimingLog.open(directory, 'recording');
+    const origin = Date.now() - 100;
+    log.renderer({ id: 'one', event: 'submit', ms: 0, originMs: origin, view: 'patch' });
+    const write = log.modelObserver('one')!;
+    log.renderer({ id: 'one', event: 'summary', ms: 80 });
+    log.renderer({ id: 'two', event: 'submit', ms: 0, originMs: origin + 90, view: 'plugin' });
+    write({
+      event: 'model.send',
+      boundary: 'fetch',
+      round: 1,
+      at: origin + 10,
+      model: 'studio',
+      effort: 'medium',
+    });
+    write({
+      event: 'model.toolReady',
+      boundary: 'tool-instruction',
+      round: 1,
+      at: origin + 49,
+      tool: 'mcp__studio__kit_get_patch',
+      instruction: 1,
+    });
+    await log.close();
+    const [name] = await readdir(directory);
+    const data = await readFile(join(directory, name!), 'utf8');
+    const rows = data
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(rows.slice(-2)).toMatchObject([
+      {
+        request: 1,
+        round: 1,
+        event: 'model.send',
+        ms: 10,
+        modelKey: 'da0daaba4b156961',
+        effort: 'medium',
+      },
+      {
+        request: 1,
+        round: 1,
+        event: 'model.toolReady',
+        ms: 49,
+        tool: 'kit_get_patch',
+        instruction: 1,
+      },
+    ]);
+    expect(data).not.toContain('studio');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

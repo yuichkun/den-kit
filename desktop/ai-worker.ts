@@ -6,7 +6,8 @@ const engine = new ConversationEngine(process.argv[2]!);
 const port = process.parentPort;
 const send = (message: WorkerReply) => port.postMessage(message);
 port.on('message', ({ data: m }: { data: WorkerRequest }) => {
-  const sink = (id: string) => ({
+  const sink = (id: string, timing = false): import('../bridge/runtime.ts').TurnSink => ({
+    modelTiming: timing ? mark => send({ t: 'timing', id, mark }) : undefined,
     event: (...args: Parameters<import('../bridge/runtime.ts').TurnSink['event']>) =>
       send({ t: 'event', id, args }),
     call: (...args: Parameters<import('../bridge/runtime.ts').TurnSink['call']>) =>
@@ -15,7 +16,7 @@ port.on('message', ({ data: m }: { data: WorkerRequest }) => {
   async function handle() {
     switch (m.t) {
       case 'start':
-        engine.start(m.request, m.connection, m.settings, sink(m.request.id));
+        engine.start(m.request, m.connection, m.settings, sink(m.request.id, m.timing));
         return;
       case 'steer':
         await engine.steer(m.request, sink(m.request.id));

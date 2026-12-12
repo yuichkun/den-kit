@@ -254,8 +254,11 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
           previous.socket.close(CLOSE.replaced, 'replaced by a newer connection');
         }
         const turns = options.runtime
-          ? new EditorTurns(options.runtime, options.access ?? null, message =>
-              send(socket, message),
+          ? new EditorTurns(
+              options.runtime,
+              options.access ?? null,
+              message => send(socket, message),
+              options.timing,
             )
           : null;
         tab = { turns, socket, id: `t${nextTab++}`, tab: parsed.tab, alive: true };

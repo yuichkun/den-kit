@@ -1,3 +1,4 @@
+import type { ModelTiming } from '../bridge/ai-timing.ts';
 import { utilityProcess } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -13,9 +14,16 @@ type Command =
   | { t: 'history' | 'forget'; thread: string };
 export type WorkerRequest =
   | ({ rpc: string } & Command)
-  | { t: 'start'; request: TurnRequest; connection: Connection; settings: AISettings }
+  | {
+      t: 'start';
+      request: TurnRequest;
+      connection: Connection;
+      settings: AISettings;
+      timing?: boolean;
+    }
   | { t: 'result'; args: Parameters<Engine['result']> };
 export type WorkerReply =
+  | { t: 'timing'; id: string; mark: ModelTiming }
   | { t: 'event'; id: string; args: Parameters<TurnSink['event']> }
   | { t: 'call'; id: string; args: Parameters<TurnSink['call']> }
   | { t: 'answer'; rpc: string; lines: ConversationLine[] | null }
@@ -35,6 +43,10 @@ export function workerEngine(root: string, directory: string, crashed: () => voi
   let closing = false,
     exited = false;
   child.on('message', (m: WorkerReply) => {
+    if (m.t === 'timing') {
+      sinks.get(m.id)?.modelTiming?.(m.mark);
+      return;
+    }
     if (m.t === 'call') {
       sinks.get(m.id)?.call(...m.args);
       return;
@@ -72,7 +84,13 @@ export function workerEngine(root: string, directory: string, crashed: () => voi
   return {
     start: (request, connection, settings, sink) => {
       sinks.set(request.id, sink);
-      child.postMessage({ t: 'start', request, connection, settings } satisfies WorkerRequest);
+      child.postMessage({
+        t: 'start',
+        request,
+        connection,
+        settings,
+        timing: !!sink.modelTiming,
+      } satisfies WorkerRequest);
     },
     steer: async (request, sink) => {
       sinks.set(request.id, sink);

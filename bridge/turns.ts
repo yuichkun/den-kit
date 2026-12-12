@@ -1,5 +1,6 @@
 // One authenticated editor connection. Request IDs on the wire belong to this
 // connection; internal IDs belong to the runtime across all editor windows.
+import type { AiTimingLog } from './ai-timing.ts';
 import { randomUUID } from 'node:crypto';
 import type { AIAccess } from '../src/host/ai.ts';
 import type { ClientMessage, ServerMessage } from './protocol.ts';
@@ -12,16 +13,19 @@ export class EditorTurns {
   private closed = false;
   private readonly runtime: AgentRuntime;
   private readonly access: AIAccess | null;
+  private readonly timing?: AiTimingLog;
   private readonly send: (message: ServerMessage) => void;
 
   constructor(
     runtime: AgentRuntime,
     access: AIAccess | null,
     send: (message: ServerMessage) => void,
+    timing?: AiTimingLog,
   ) {
     this.runtime = runtime;
     this.access = access;
     this.send = send;
+    this.timing = timing;
   }
 
   async handle(m: Request) {
@@ -103,6 +107,7 @@ export class EditorTurns {
 
   private sink(id: string): TurnSink {
     return {
+      modelTiming: this.timing?.modelObserver(id),
       event: (event, agent) => {
         if (event.kind === 'done' && !agent) this.running.delete(id);
         if (event.kind === 'steered') {
