@@ -2,9 +2,16 @@ import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { checkRelease, tagsFromRemote, type ReleaseFacts } from '../../scripts/release-check.ts';
 import { parseVersion, prepareVersion } from '../../scripts/release-version.ts';
-import { planPublish, releaseFiles } from '../../scripts/release-publish.ts';
+import {
+  checkDraftAssets,
+  packageDigest,
+  planPublish,
+  releaseFiles,
+  verifiedAssets,
+} from '../../scripts/release-publish.ts';
 import { packageNames, parseUpdateInfo } from '../../scripts/check-desktop-artifacts.ts';
 import { releasePullRequest, type PullRequestSummary } from '../../scripts/release-pr.ts';
 
@@ -28,6 +35,49 @@ const facts = (overrides: Partial<ReleaseFacts> = {}): ReleaseFacts => ({
 });
 
 describe('release checks', () => {
+  it('checks both builds at the reviewed commit before tagging and publishing', () => {
+    const yaml = createRequire(import.meta.url)('js-yaml');
+    const { jobs } = yaml.load(
+      readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8'),
+    );
+    expect(jobs.verify).toMatchObject({
+      needs: 'validate',
+      uses: './.github/workflows/ci.yml',
+      with: { ref: '${{ github.sha }}' },
+    });
+    for (const job of ['build', 'build-windows']) {
+      expect(jobs[job].needs).toContain('verify');
+      expect(jobs.publish.needs).toContain(job);
+      expect(jobs[job].outputs.digest).toBe('${{ steps.assets.outputs.digest }}');
+    }
+    const mac = jobs.build.steps.map((step: { run?: string }) => step.run).join('\n');
+    expect(mac).toContain('-c.forceCodeSigning=true');
+    expect(mac).toContain('desktop:check-artifacts release --notarized');
+    const installers = jobs['build-windows'].steps.filter(
+      (step: { run?: string }) => step.run === 'node scripts/package-desktop.ts windows-release',
+    );
+    expect(installers).toHaveLength(2);
+    expect(installers[0]).toMatchObject({ if: "vars.WINDOWS_SIGNING != 'azure'" });
+    expect(installers[0].env).toEqual({ WINDOWS_SIGNING: '${{ vars.WINDOWS_SIGNING }}' });
+    expect(installers[1]).toMatchObject({
+      if: "vars.WINDOWS_SIGNING == 'azure'",
+      env: {
+        WINDOWS_SIGNING: '${{ vars.WINDOWS_SIGNING }}',
+        AZURE_CLIENT_SECRET: '${{ secrets.AZURE_CLIENT_SECRET }}',
+      },
+    });
+    expect(jobs['build-windows'].steps).toContainEqual(
+      expect.objectContaining({
+        run: 'npm run desktop:check-artifacts -- release --windows-release',
+        env: expect.objectContaining({ WINDOWS_SIGNING: '${{ vars.WINDOWS_SIGNING }}' }),
+      }),
+    );
+    const publish = jobs.publish.steps.map((step: { run?: string }) => step.run).join('\n');
+    expect(publish).toMatch(
+      /release-assets --verify[\s\S]+git tag [\s\S]+release-publish.ts release-assets/,
+    );
+  });
+
   it('accepts the reviewed release of a newer version', () => {
     expect(checkRelease(facts())).toBe('0.2.0');
     expect(checkRelease(facts({ tags: { 'v0.2.0': 'a'.repeat(40) } }))).toBe('0.2.0');
@@ -118,6 +168,36 @@ describe('release publication', () => {
     ]);
   });
 
+  it('binds both verified builds to one complete release before tagging', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'release-assets-'));
+    roots.push(dir);
+    const version = '0.2.0';
+    const names = [
+      'latest-mac.yml',
+      ...packageNames(version),
+      'den-kit-0.2.0-x64.zip.blockmap',
+      'den-kit-0.2.0-arm64.zip.blockmap',
+      'latest.yml',
+      'den-kit-0.2.0-win-x64.exe',
+      'den-kit-0.2.0-win-x64.exe.blockmap',
+    ];
+    for (const name of names) writeFileSync(join(dir, name), name);
+    const mac = packageDigest(dir, version, 'mac').digest;
+    const win = packageDigest(dir, version, 'win').digest;
+    const verify = () => verifiedAssets(dir, version, mac, win);
+    expect(verify()).toEqual(names.sort().map(name => join(dir, name)));
+    expect(() => verifiedAssets(dir, version, mac)).toThrow('verified build');
+    for (const name of names) {
+      writeFileSync(join(dir, name), 'modified');
+      expect(verify).toThrow('verified build');
+      rmSync(join(dir, name));
+      expect(verify).toThrow();
+      writeFileSync(join(dir, name), name);
+    }
+    writeFileSync(join(dir, 'den-kit-0.1.0-win-x64.exe'), 'old');
+    expect(verify).toThrow('Unexpected files');
+  });
+
   it('creates a draft, attaches every file and then publishes', () => {
     expect(planPublish('v0.2.0', null, files)).toEqual([
       { kind: 'create' },
@@ -130,6 +210,26 @@ describe('release publication', () => {
     expect(
       planPublish('v0.2.0', { isDraft: true, assets: ['den-kit-0.2.0-arm64.zip'] }, files),
     ).toEqual([{ kind: 'upload', files }, { kind: 'publish' }]);
+  });
+
+  it.each(['den-kit-0.1.0-win-x64.exe', 'setup-helper.exe', 'notes.txt'])(
+    'stops before uploading when the draft has an unverified attachment named %s',
+    extra => {
+      const draft = { isDraft: true, assets: ['latest-mac.yml', extra] };
+      expect(() => planPublish('v0.2.0', draft, files)).toThrow(
+        `Unexpected assets on the v0.2.0 draft: ${extra}`,
+      );
+    },
+  );
+
+  it('requires the exact set of verified names on the draft after uploading', () => {
+    const names = files.map(file => file.slice('assets/'.length)).reverse();
+    const check = (assets: string[], isDraft = true) =>
+      checkDraftAssets('v0.2.0', { isDraft, assets }, files, 'before-publish');
+    expect(() => check(names)).not.toThrow();
+    expect(() => check([...names, 'old.exe'])).toThrow('Unexpected assets');
+    expect(() => check(names.slice(1))).toThrow('Missing assets');
+    expect(() => check(names, false)).toThrow('no longer a draft');
   });
 
   it('leaves a complete published release alone and refuses to patch an incomplete one', () => {

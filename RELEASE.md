@@ -2,8 +2,10 @@
 
 den-kit follows the release-PR model of [den](https://github.com/yuichkun/den/blob/main/RELEASE.md)
 and [unworklet](https://github.com/yuichkun/unworklet/blob/main/RELEASE.md): you prepare and review a
-release pull request, and merging it builds and publishes signed desktop apps to GitHub
-Releases. Ordinary pull requests and merges never publish anything.
+release pull request, and merging it publishes both apps to one GitHub Release.
+Mac builds are signed and notarized. The Windows x64 installer is unsigned by default, so Windows
+may warn that the publisher is unknown. Mention this in the release notes for unsigned builds.
+Ordinary pull requests and merges never publish anything.
 
 ## Prepare a release
 
@@ -42,12 +44,14 @@ unworklet publish without such secrets, so they run on the pull request event.
    `codesign`, `stapler` and `spctl`. electron-builder runs `scripts/notarize.ts` after signing each
    app; its own notarization is turned off because it gives up on the first dropped connection while
    stapling. It cannot write to the repository.
-4. **build-windows** signs the x64 app and its per-user NSIS installer with Azure Artifact Signing in
-   the release environment. It verifies both Authenticode signatures, the publisher recorded in
-   the app, and the size and checksum of the installer in `latest.yml`.
-5. **publish** runs without any of those secrets. It rechecks the source and tags, tags the checked
-   commit, creates a draft release, attaches the `.dmg`, `.zip`, Windows installer, blockmaps, `latest.yml` and `latest-mac.yml`
-   files, and then publishes the release as the latest one.
+4. **build-windows** packages the x64 app as a per-user NSIS installer. It checks the production
+   identity and GitHub feed, the version, file size, SHA-512 and blockmap. When Azure signing is
+   enabled, it also verifies the publisher and the Authenticode signatures of both the app and
+   the installer. Any failure stops the release.
+5. **publish** runs without signing secrets. It rechecks the source and tags and matches the
+   downloaded files against the digests of both builds before tagging the commit. It attaches
+   both Mac architectures' DMGs, ZIPs and ZIP blockmaps, the Windows installer and its blockmap,
+   `latest.yml` and `latest-mac.yml` to a draft and publishes it as the latest release.
 
 The publish job reads the pull request's title and description through the GitHub API. They become the
 release title and notes as data, never as shell code.
@@ -56,8 +60,10 @@ release title and notes as data, never as shell code.
 
 - The app reads `latest-mac.yml` from the latest published release. Each Mac downloads the `.zip` for
   its own architecture.
-- Windows reads `latest.yml`, downloads the NSIS installer, and checks its signature against the
-  publisher recorded in the installed app. Keep the certificate publisher name stable across releases.
+- Windows reads `latest.yml` from the same GitHub Release and verifies the installer's checksum.
+  Unsigned installations rely on GitHub and the feed for integrity. They can update to the first
+  signed release. Once a signed version is installed, updates require its certificate publisher.
+  Keep signing enabled and the publisher name stable from that release on.
 - Prereleases and older versions are never installed.
 
 What people see when an update arrives is in [docs/usage.md](docs/usage.md#the-desktop-app).
@@ -91,14 +97,15 @@ None of this is needed to open or test pull requests.
    To notarize with an Apple ID instead of an API key, set `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`
    and `APPLE_TEAM_ID`, and leave the three `APPLE_API_*` secrets empty.
 
-5. **Windows signing.** In the same environment, set `WINDOWS_PUBLISHER_NAME` to the exact verified
-   certificate subject common name. Set `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`,
-   `AZURE_CERTIFICATE_PROFILE`, `AZURE_TENANT_ID` and `AZURE_CLIENT_ID` as variables. Give the
-   signing identity the certificate profile signer role. Store `AZURE_CLIENT_SECRET` as a secret.
-   The publish job requires the signed Windows artifacts. Unsigned installers are for testing only.
+5. **Optional Windows signing.** Leave `WINDOWS_SIGNING` unset or set it to `unsigned` to release
+   without Azure. To enable signing, grant the signing identity the certificate profile signer role.
+   Set the `release` environment variables `WINDOWS_PUBLISHER_NAME` (the verified certificate subject
+   common name), `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_CERTIFICATE_PROFILE`,
+   `AZURE_TENANT_ID` and `AZURE_CLIENT_ID`. Store `AZURE_CLIENT_SECRET` as a secret. Set the variable
+   `WINDOWS_SIGNING` to `azure`. Missing settings or a failed signature stop both apps from publishing.
 6. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
    requests (Settings → General → Features). Protect `main` with pull requests and the `verify`,
-   `desktop-package` and `UI Tests` checks, and make sure tag rules allow the workflow to create
+   `desktop-package`, `windows-installer` and `UI Tests` checks, and make sure tag rules allow the workflow to create
    `v*` tags. A maintainer reviews every release pull request before merging it. The ruleset
    requires no approvals, because GitHub does not let authors approve their own pull requests. Who
    merges is set in [AGENTS.md](AGENTS.md#pull-requests), not by the ruleset.
@@ -115,18 +122,19 @@ None of this is needed to open or test pull requests.
   `APPLE_API_ISSUER` are set, or `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`, or
   `APPLE_KEYCHAIN_PROFILE` with a profile saved by `xcrun notarytool store-credentials`. Without
   them, or for apps that are not signed with a Developer ID, it skips notarization.
-- On Windows, `vp run desktop:dist` builds an x64 NSIS test installer.
-- `vp run desktop:check-artifacts release [--signed | --notarized]` checks the output: both
-  architectures, the update feed, and optionally the signature and
-  notarization.
-- `vp run desktop:check-update` proves the update path end to end. After `vp run desktop:build`, it
-  builds the current version and the next two patch versions for Windows x64 or this Mac, installs the oldest into a
-  temporary folder and serves the others from `127.0.0.1`. It checks that den-kit installs the first
-  update when it quits normally without reopening, installs the second through **Restart now**, and
-  keeps the work and theme. Windows uses a separate test install identity and cache. The Mac check needs a Developer ID Application identity in your keychain, because macOS
-  installs only signed updates. It never touches published releases or your own den-kit data. Quit
-  den-kit first: the check uses the same updater caches in `~/Library/Caches` as an installed den-kit,
-  and removes the ones it created.
+- On Windows, `vp run desktop:dist` builds an isolated test installer with a loopback update feed.
+  For the production installer, run `vp run desktop:build`, `node scripts/package-desktop.ts windows-release`
+  and `vp run desktop:check-artifacts release --windows-release`. Keep the same signing settings
+  for packaging and verification. These commands run locally without publishing.
+- On macOS, `vp run desktop:check-artifacts release [--signed | --notarized]` checks both
+  architectures and the update feed, and optionally the signatures and notarization.
+- After `vp run desktop:build`, quit den-kit and run `vp run desktop:check-update`. It serves local
+  builds on `127.0.0.1` and installs updates on ordinary quit and through **Restart now**. It checks
+  the work, theme and connection file in an isolated profile. Windows uses its own test identity and cache.
+  The third Windows build requires a test publisher for updates and must reject the fourth unsigned
+  installer. Test the transition with a real signed installer when a certificate is available.
+  The Mac check needs a Developer ID Application identity and shares updater caches with the
+  installed app. It removes only caches it created.
 
 ## Failure and retry
 
@@ -135,8 +143,9 @@ to publish is canceled when another one queues behind it.
 
 Fix the cause of a failure and rerun the failed Release workflow. It keeps a tag only if it points at
 the same commit, completes an unfinished draft by replacing all of its files, and leaves a complete
-published release unchanged. A published release cannot be changed, so a release that was published
-with a problem needs a new version.
+published release unchanged. If the draft contains unexpected attachments, review them and
+remove any that do not belong to this release before retrying. Published releases are immutable,
+so a release with a problem needs a new version.
 
 Stapling a ticket and `stapler validate` both fetch the ticket from Apple's ticket service. When the
 connection drops (stapler exits with code 68 or reports an `NSURLErrorDomain` error), the **build**

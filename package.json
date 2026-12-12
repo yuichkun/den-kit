@@ -73,6 +73,8 @@
     "ws": "8.22.0"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
+    "@noble/hashes": "1.8.0",
     "@storybook/addon-a11y": "10.6.3",
     "@storybook/addon-docs": "10.6.3",
     "@storybook/addon-mcp": "10.6.3",

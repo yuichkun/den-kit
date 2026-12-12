@@ -28,7 +28,10 @@ Mac builds configure BrowserPod for project tools. On Windows, the Project works
 
 The desktop app's interface is in English, and it bundles only English localizations, so Electron's menus and dialogs also appear in English.
 
-On Windows x64, open the signed installer to install den-kit for your user account.
+On Windows x64, download the `win-x64.exe` installer from
+[GitHub Releases](https://github.com/yuichkun/den-kit/releases) to install den-kit for your user account.
+The installer is unsigned, so Windows may warn you about an unknown publisher.
+
 Installed from a release, den-kit downloads new versions in the background and installs
 them the next time you quit, or when you choose **Restart now** in Settings. Your work is
 saved first. On macOS, updates install only when den-kit is in the Applications folder; anywhere

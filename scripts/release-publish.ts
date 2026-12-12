@@ -1,9 +1,11 @@
-// Publishes the signed desktop packages as a GitHub Release. Safe to re-run: a draft is completed, a published
+// Publishes the verified desktop packages as a GitHub Release. Safe to re-run: a draft is completed, a published
 // release is only verified. Assets go to a draft first because published releases are immutable.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { MAC_ARCHES } from './mac-arch.ts';
 
 export interface ExistingRelease {
   isDraft: boolean;
@@ -26,6 +28,61 @@ export function releaseFiles(names: string[]): string[] {
     .sort();
 }
 
+// Verify exactly what each read-only job checked before the publishing job creates a tag.
+export function packageDigest(dir: string, version: string, platform: 'mac' | 'win') {
+  const prefix = `den-kit-${version}-`;
+  const names =
+    platform === 'win'
+      ? ['latest.yml', prefix + 'win-x64.exe', prefix + 'win-x64.exe.blockmap']
+      : [
+          'latest-mac.yml',
+          ...MAC_ARCHES.flatMap(arch =>
+            ['.dmg', '.zip', '.zip.blockmap'].map(suffix => prefix + arch + suffix),
+          ),
+        ];
+  const digest = createHash('sha512');
+  for (const name of names) {
+    const bytes = readFileSync(join(dir, name));
+    if (!bytes.length) throw new Error(`${name} is empty.`);
+    digest.update(name).update(createHash('sha512').update(bytes).digest());
+  }
+  return { digest: digest.digest('hex'), names };
+}
+
+export function verifiedAssets(dir: string, version: string, mac?: string, win?: string) {
+  const macAssets = packageDigest(dir, version, 'mac');
+  const windowsAssets = packageDigest(dir, version, 'win');
+  if (macAssets.digest !== mac || windowsAssets.digest !== win)
+    throw new Error('Release assets differ from the verified build outputs.');
+  const expected = [...macAssets.names, ...windowsAssets.names].sort();
+  const files = releaseFiles(readdirSync(dir));
+  if (files.length !== expected.length || files.some((file, index) => file !== expected[index]))
+    throw new Error('Unexpected files in the release assets.');
+  return files.map(name => join(dir, name));
+}
+
+// --clobber replaces matching names only. A partial draft can be resumed, but
+// every attachment must belong to the verified build before it becomes public.
+export function checkDraftAssets(
+  tag: string,
+  draft: ExistingRelease,
+  files: string[],
+  stage: 'before-upload' | 'before-publish',
+) {
+  if (!draft.isDraft) throw new Error(`${tag} is no longer a draft.`);
+  const expected = new Set(files.map(file => basename(file)));
+  const unexpected = draft.assets.filter(name => !expected.has(name));
+  if (unexpected.length)
+    throw new Error(
+      `Unexpected assets on the ${tag} draft: ${unexpected.join(', ')}. Review the draft before retrying.`,
+    );
+  if (stage === 'before-publish') {
+    const missing = [...expected].filter(name => !draft.assets.includes(name));
+    if (missing.length)
+      throw new Error(`Missing assets on the ${tag} draft: ${missing.join(', ')}.`);
+  }
+}
+
 export function planPublish(
   tag: string,
   existing: ExistingRelease | null,
@@ -33,6 +90,7 @@ export function planPublish(
 ): PublishStep[] {
   if (!existing) return [{ kind: 'create' }, { kind: 'upload', files }, { kind: 'publish' }];
   if (existing.isDraft) {
+    checkDraftAssets(tag, existing, files, 'before-upload');
     // Replace every asset: an earlier attempt may have uploaded packages from a different build, and
     // the update feeds must describe the packages beside them.
     return [{ kind: 'upload', files }, { kind: 'publish' }];
@@ -47,21 +105,24 @@ export function planPublish(
 
 function main() {
   const dir = process.argv[2];
-  const { VERSION = '', PR = '' } = process.env;
-  if (!dir || !/^\d+\.\d+\.\d+$/.test(VERSION) || !/^\d+$/.test(PR))
-    throw new Error(
-      'Usage: VERSION=X.Y.Z PR=<release pull request> node scripts/release-publish.ts <assets-directory>',
+  const { VERSION = '', PR = '', MAC_DIGEST, WINDOWS_DIGEST, GITHUB_OUTPUT } = process.env;
+  if (process.argv[3] === '--digest') {
+    const platform = process.argv[4];
+    if (!dir || (platform !== 'win' && platform !== 'mac')) throw Error('Choose mac or win.');
+    const { version } = JSON.parse(
+      readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
     );
+    const { digest } = packageDigest(dir, version, platform);
+    if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `digest=${digest}\n`);
+    console.log(digest);
+    return;
+  }
+  if (!dir || !/^\d+\.\d+\.\d+$/.test(VERSION))
+    throw Error('A version and assets directory are required.');
+  const files = verifiedAssets(dir, VERSION, MAC_DIGEST, WINDOWS_DIGEST);
+  if (process.argv[3] === '--verify') return;
+  if (process.argv[3] || !/^\d+$/.test(PR)) throw Error('Expected a release pull request number.');
   const tag = `v${VERSION}`;
-  const files = releaseFiles(readdirSync(dir)).map(name => join(dir, name));
-  for (const name of [
-    'latest-mac.yml',
-    'latest.yml',
-    `den-kit-${VERSION}-win-x64.exe`,
-    `den-kit-${VERSION}-win-x64.exe.blockmap`,
-  ])
-    if (!files.includes(join(dir, name)))
-      throw new Error(`${name} is missing from the release assets.`);
   const gh = (...args: string[]) =>
     execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
   // The release pull request's title and description become the release title and notes. They are read as data.
@@ -69,13 +130,16 @@ function main() {
     title: string;
     body: string;
   };
-  let existing: ExistingRelease | null = null;
-  try {
+  const readRelease = (): ExistingRelease => {
     const found = JSON.parse(gh('release', 'view', tag, '--json', 'isDraft,assets')) as {
       isDraft: boolean;
       assets: { name: string }[];
     };
-    existing = { isDraft: found.isDraft, assets: found.assets.map(asset => asset.name) };
+    return { isDraft: found.isDraft, assets: found.assets.map(asset => asset.name) };
+  };
+  let existing: ExistingRelease | null = null;
+  try {
+    existing = readRelease();
   } catch {
     existing = null;
   }
@@ -96,7 +160,10 @@ function main() {
       );
     }
     if (step.kind === 'upload') gh('release', 'upload', tag, ...step.files, '--clobber');
-    if (step.kind === 'publish') gh('release', 'edit', tag, '--draft=false', '--latest');
+    if (step.kind === 'publish') {
+      checkDraftAssets(tag, readRelease(), files, 'before-publish');
+      gh('release', 'edit', tag, '--draft=false', '--latest');
+    }
   }
   console.log(`${tag} is published with ${files.length} files.`);
 }

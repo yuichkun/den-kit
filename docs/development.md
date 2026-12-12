@@ -110,7 +110,7 @@ The Mac build bundles the BrowserPod key, and it can be extracted from the app. 
 must supply a key they are authorized to distribute.
 
 The local packaging command creates a test app. On Windows, `vp run desktop:dist` builds
-a per-user NSIS test installer with its own install identity and loopback feed. Signed releases follow
+a per-user NSIS test installer with its own install identity and loopback feed. Desktop releases follow
 [RELEASE.md](../RELEASE.md).
 `vp run desktop:icons` renders the app icon from the logo again.
 
