@@ -97,6 +97,8 @@ const rendererEvents = new Set([
   'dispatch',
   'validation',
   'compile',
+  'plugin.check',
+  'finish.check',
   'edit.applied',
   'frame.node',
   'frame.control',

@@ -219,6 +219,8 @@ The summary separates the first visible request row, first meaningful progress, 
 
 For a matched run, open Settings in each build. Select the same connection, an explicit model offered in both lists and the same explicit Reasoning effort (for example Medium). Choose Standard wherever Speed is shown. Save and start a fresh conversation. Compare `modelKey` and `effort` on the first `model.send` in both files. The key is a fingerprint of the model ID requested by the client. Default values or different keys leave the comparison uncontrolled.
 
+A finished plugin design inspection records its duration as `plugin.check` during a normal look or `finish.check` during completion. These times are already included in tool time. The result of the enclosing tool shows whether the call succeeded. A view of the patch alone does not inspect the plugin design.
+
 Schema 5 records model timings per request and round, including tool outcomes. Read the source timestamp `ms` relative to submission. Native trace batches can append rows after the summary. Let the turn finish and quit normally.
 
 | Event                    | Milestone                                                                                                                                                                                                                                        |

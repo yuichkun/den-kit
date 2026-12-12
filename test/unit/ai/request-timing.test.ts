@@ -41,6 +41,8 @@ it('correlates concurrent tools and records timings without conversation content
       log.sent({ t: 'llm.event', id, agent: callId, event: { kind: 'delta', text: content } });
     }
     log.renderer({ id, event: 'validation', ms: 8, durationMs: 3 });
+    log.renderer({ id, event: 'plugin.check', ms: 15, durationMs: 4, text: content });
+    log.renderer({ id, event: 'finish.check', ms: 30, durationMs: 6, text: content });
     log.renderer({ id, event: 'frame.feedback', ms: 4 });
     log.renderer({ id, event: 'frame.control', ms: 10 });
     log.renderer({ id, event: 'complete', ms: 40, status: 'applied' });
@@ -72,7 +74,7 @@ it('correlates concurrent tools and records timings without conversation content
       unfinishedTools: 0,
       firstControlMs: 10,
       firstNodeMs: null,
-      phaseMs: { validation: 3 },
+      phaseMs: { validation: 3, 'plugin.check': 4, 'finish.check': 6 },
     });
     expect(rows.at(-1).toolOccupiedMs).toBeLessThanOrEqual(rows.at(-1).toolMs.kit_get_patch);
   } finally {

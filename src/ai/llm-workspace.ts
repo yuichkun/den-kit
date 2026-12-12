@@ -78,7 +78,7 @@ export function availableBlocks(catalog: Catalog, musicEditsOnly = false) {
 
 export interface WorkspaceDeps {
   musicEditsOnly?: boolean;
-  phase?(name: 'validation'): (() => void) | undefined;
+  phase?(name: 'validation' | 'plugin.check' | 'finish.check'): (() => void) | undefined;
   catalog: Catalog;
   /** Compile a generated program; resolves with problems instead of throwing. */
   compile(
@@ -194,8 +194,9 @@ export class LlmWorkspace {
   landed = 0;
   /** Short human-readable steps for the request's line in the history. */
   readonly steps: string[] = [];
-  /** The screen changed since the model last looked at it (kit_finish asks it to look first, once). */
+  /** The plugin changed since its last design check. Seeing the patch is a separate operation. */
   private unseen = false;
+  private finishCheck?: Promise<ToolOutput>;
   /** The last playable sound edit that the lead still needs to hear. */
   private unheard?: number;
   get needsListen() {
@@ -333,7 +334,24 @@ export class LlmWorkspace {
               text: `The sound changed. Call ${checks} on the live patch, check the results and fix any problems before kit_finish. If a check is unavailable, stop retrying and reply directly about the missing check without calling kit_finish again.`,
             };
           }
-          if (this.unseen && !this.remindedToLook) {
+          if (this.unseen && this.deps.musicEditsOnly && !this.lead) {
+            // Finish can inspect the design locally, even when the model only viewed the patch.
+            this.finishCheck ??= this.look(true)
+              .catch(() => ({
+                success: false,
+                text: 'The plugin inspection failed. Try kit_look with {}. If it is unavailable, explain the missing check directly without repeating kit_finish.',
+              }))
+              .finally(() => {
+                this.finishCheck = undefined;
+              });
+            const checked = await this.finishCheck;
+            if (!checked.success) return checked;
+            if (this.unseen || this.needsListen || this.deps.working?.().length)
+              return {
+                success: false,
+                text: 'Work is still changing. Wait and check the latest edits before finishing.',
+              };
+          } else if (this.unseen && !this.remindedToLook) {
             this.remindedToLook = true;
             return {
               success: false,
@@ -945,6 +963,11 @@ export class LlmWorkspace {
     if (screenChanged(before, doc, catalog)) {
       this.unseen = true;
       this.screenTouched = true;
+      if (this.deps.musicEditsOnly) {
+        const lead = this.lead ?? this;
+        lead.unseen = true;
+        lead.summary = null;
+      }
     }
     if (checkSound) {
       // Section edits belong to the same instrument. The lead checks the combined sound.
@@ -993,22 +1016,35 @@ export class LlmWorkspace {
     };
   }
 
-  private async look(): Promise<ToolOutput> {
+  private async look(finishing = false): Promise<ToolOutput> {
     const doc = this.deps.read();
-    const seen = await this.deps.look(doc, this.deps.images);
-    this.unseen = false;
+    const picture = !finishing && this.deps.images;
+    const endCheck = this.deps.phase?.(finishing ? 'finish.check' : 'plugin.check');
+    const seen = await this.deps.look(doc, picture);
+    endCheck?.();
+    if (this.deps.musicEditsOnly && this.deps.read() !== doc)
+      return {
+        success: false,
+        text: 'The patch changed during the check. Call kit_look on the latest design.',
+      };
     const errors = seen.issues.filter(i => i.severity === 'error').length;
     this.steps.push(
       `looked at the screen (${seen.issues.length ? `${seen.issues.length} to fix` : 'fine'})`,
     );
-    const head = `Looked at the plugin (${doc.panel.width}×${doc.panel.height}).${this.deps.images && seen.png ? ' The picture is attached.' : ''}`;
+    const head = `Looked at the plugin (${doc.panel.width}×${doc.panel.height}).${picture && seen.png ? ' The picture is attached.' : ''}`;
     const body = seen.issues.length
       ? `${seen.issues.length} thing${seen.issues.length === 1 ? '' : 's'} to fix${errors ? ` (${errors} serious)` : ''}:\n${seen.issues.map(i => `- ${formatPluginIssue(i)}`).join('\n')}`
       : 'The checks found nothing to fix (overlaps, edges, text that does not fit, contrast, labels, wiring, pictures, canvases).';
+    if (finishing && seen.issues.length)
+      return {
+        success: false,
+        text: `${body}\nReview the design with kit_look using {} before kit_finish. Fix issues caused by your edit and preserve intentional or unrelated work.`,
+      };
+    this.unseen = false;
     return {
       success: true,
       text: `${head}\n${body}`,
-      imageDataUrl: this.deps.images && seen.png ? pngDataUrl(seen.png) : undefined,
+      imageDataUrl: picture && seen.png ? pngDataUrl(seen.png) : undefined,
     };
   }
 

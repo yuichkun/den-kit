@@ -7,7 +7,7 @@ export function enableRequestTiming() {
   timingEnabled = true;
 }
 
-export type TimingPhase = 'validation' | 'compile';
+export type TimingPhase = 'validation' | 'compile' | 'plugin.check' | 'finish.check';
 type Send = (row: Record<string, unknown>) => void;
 
 export class RequestTiming {
