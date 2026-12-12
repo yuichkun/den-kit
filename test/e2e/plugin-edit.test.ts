@@ -79,6 +79,54 @@ async function pluginEdit(page: Page) {
 }
 
 describe('building the plugin screen by hand', () => {
+  it('fits a switch back onto a small panel using the size of a switch', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        { op: 'setPanelSize', width: 128, height: 80 },
+        { op: 'addNode', node: { id: 'toggle1', label: 'Mute', type: 'ui.toggle' } },
+      ]),
+    );
+    await pluginEdit(page);
+    await page.getByRole('button', { name: '+ Mute', exact: true }).click();
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.toggle1.panel), {
+      x: 16,
+      y: 16,
+      w: 90,
+      h: 44,
+    });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('returns a removed control to the first free space without covering another control', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k => k.select(['fenv1']));
+    for (const port of ['attack', 'decay', 'sustain', 'release'])
+      await page.click(`[data-expose=${port}]`);
+    await pluginEdit(page);
+    const panels = () =>
+      kit(page, k => ['knob1', 'knob2', 'knob3', 'knob4'].map(id => k.doc.value.nodes[id].panel));
+    const before = await panels();
+    await page.click('[data-shield=knob1]');
+    await page.keyboard.press('Delete');
+    await page.getByRole('button', { name: '+ Filter Env Attack', exact: true }).click();
+    assert.deepEqual(await panels(), before);
+
+    // When all remaining space is taken, leave the control off the plugin.
+    await page.click('[data-shield=knob4]');
+    await page.keyboard.press('Delete');
+    await kit(page, k => k.commit([{ op: 'setPanelSize', width: 308, height: 128 }]));
+    const full = await panels();
+    await page.getByRole('button', { name: '+ Filter Env Release', exact: true }).click();
+    await page.waitForSelector('[data-testid=toast]:has-text("no free space")');
+    assert.deepEqual(await panels(), full);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('adds, edits, aligns, groups, stacks and copies from the keyboard; every step undoes', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
