@@ -79,6 +79,43 @@ const undoes = (doc: PatchDocument, ...intents: Intent[]) => {
 };
 
 describe('the plugin screen: decorations', () => {
+  it('keeps adjusted box effects and custom shadows across saves, ignoring unknown presets', () => {
+    const custom = { x: 2, y: 1, blur: 8, spread: -1, color: 'fg', inset: true };
+    const shadows = [
+      custom,
+      { ...custom, preset: 'shadow', x: 0, y: 0 },
+      { ...custom, preset: 'glow', x: 3, color: 'accent', inset: false },
+    ] as const;
+    const { doc } = undoes(base(), {
+      op: 'setStyle',
+      node: 'k1',
+      style: { style: { shadows: [...shadows] } },
+    });
+    const file = JSON.parse(serializeDocument(doc));
+    file.nodes.k1.style.style.shadows.push({ ...custom, preset: 'engrave' });
+    const loaded = parseDocument(JSON.stringify(file), catalog);
+    if (!loaded.ok) throw new Error(loaded.error);
+    expect(loaded.report).toEqual([]);
+    const saved = JSON.parse(serializeDocument(loaded.doc));
+    expect(saved.nodes.k1.style.style.shadows).toStrictEqual([...shadows, custom]);
+  });
+
+  it('keeps the names of adjusted text effects alongside custom shadows across saves', () => {
+    const shadows = [
+      { x: 2, y: 1, blur: 8, color: 'fg' },
+      { preset: 'glow', x: 3, y: -2, blur: 4, color: 'accent' },
+      { preset: 'engrave', x: 0, y: 2, blur: 3, color: 'bg' },
+    ] as const;
+    const { doc } = undoes(base(), {
+      op: 'setStyle',
+      node: 'k1',
+      style: { textStyle: { shadows: [...shadows] } },
+    });
+    const loaded = parseDocument(serializeDocument(doc), catalog);
+    if (!loaded.ok) throw new Error(loaded.error);
+    expect(loaded.doc.nodes.k1?.style?.textStyle?.shadows).toEqual(shadows);
+  });
+
   it('adds text, shapes, pictures, SVG, LEDs and canvases on top, each undoable', () => {
     let doc = base();
     const r = undoes(
