@@ -520,7 +520,7 @@ const MUSIC_RULES = `- Add only the module types listed below. Use kit_describe_
 - For an effect, reuse the existing Audio In and Out by their IDs in kit_get_patch. Route the intended signal through the effect and use connect with replace:true for occupied destinations. Preserve unrelated cables, controls and manual edits.
 - Make the first edit playable. Wire the sound and add labelled controls in one kit_apply_ops. Set initial values on the module. Each addControl inherits the input's range and wires it automatically. Reuse controls already driving the input.
 - Follow the plugin brief. When designing a new screen, include setBrief with the idea, palette and layout in the first edit. Use setLook for colours and default skins. Keep text readable at 11 px or larger, with even spacing and 16–24 px margins. Use kit_view_picture when the person points to a picture.
-- After the last sound edit, including knob changes, call kit_listen. Check the edited screen with kit_look. When both change, request kit_look and kit_listen together after kit_apply_ops. Read their results and address problems before kit_finish.`;
+- After the last sound edit, including knob changes, call kit_listen. Check the edited plugin with kit_look using {}. Use as "seen" only to see the person’s view. When both change, request kit_look and kit_listen together after kit_apply_ops. Read their results and address problems before kit_finish.`;
 
 function baseInstructions(blocks: string, workspace: boolean, music: boolean): string {
   return `You edit a modular synthesizer patch in den-kit, a Bitwig-Grid-like environment whose patch compiles to an AudioWorklet. The user plays it live while you work.

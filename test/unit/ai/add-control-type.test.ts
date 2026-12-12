@@ -308,3 +308,113 @@ it('leaves a sound check valid after panel, title, rejected and unchanged edits'
   expect((await ws.call('kit_look', {})).success).toBe(true);
   expect((await ws.call('kit_finish', {})).success).toBe(true);
 });
+
+describe('finishing a plugin', () => {
+  const finish = { summary: 'Updated the plugin.' };
+  const edit = (ws: LlmWorkspace, brief = 'Warm echoes') =>
+    ws.call('kit_apply_ops', { ops: [{ op: 'setBrief', brief }] });
+  const clean: WorkspaceDeps['look'] = async () => ({
+    issues: [],
+    png: null,
+    width: 0,
+    height: 0,
+    ms: 1,
+  });
+
+  it('checks the design once even if the model only asked what the person sees', async () => {
+    const { ws, deps } = workspace(true);
+    const pictures: boolean[] = [];
+    deps.images = true;
+    deps.look = async (doc, picture) => {
+      pictures.push(picture);
+      return clean(doc, picture);
+    };
+    deps.seen = async () => ({ looking: 'patch', text: 'Patch view' });
+    expect((await edit(ws)).success).toBe(true);
+    expect((await ws.call('kit_look', { as: 'seen', view: 'patch' })).success).toBe(true);
+    expect(pictures).toEqual([]);
+    const result = await ws.call('kit_finish', finish);
+    expect(result.success, result.text).toBe(true);
+    expect(ws.summary).toBe(finish.summary);
+    expect(pictures).toEqual([false]);
+    expect((await edit(ws, 'Short echoes')).success).toBe(true);
+    expect((await ws.call('kit_look', {})).success).toBe(true);
+    expect((await ws.call('kit_finish', finish)).success).toBe(true);
+    expect(pictures).toEqual([false, true]);
+  });
+
+  it('reports measured issues and failed renders without accepting a summary', async () => {
+    const { ws, deps } = workspace(true);
+    await edit(ws);
+    deps.look = async (doc, picture) => ({
+      ...(await clean(doc, picture)),
+      issues: [
+        { code: 'contrast', severity: 'warn', ids: ['title'], message: 'Title is too faint.' },
+      ],
+    });
+    const result = await ws.call('kit_finish', finish);
+    expect(result.success).toBe(false);
+    expect(result.text).toContain('Title is too faint.');
+    expect(result.text).toContain('kit_look');
+    expect(ws.summary).toBeNull();
+    deps.look = async () => {
+      throw Error('Render unavailable.');
+    };
+    const failed = await ws.call('kit_finish', finish);
+    expect(failed.success).toBe(false);
+    expect(failed.text).toContain('without repeating kit_finish');
+    expect(ws.summary).toBeNull();
+    deps.look = clean;
+    await edit(ws, 'Bright echoes');
+    expect((await ws.call('kit_finish', finish)).success).toBe(true);
+  });
+
+  it('rejects a stale result when a section edits the design during inspection', async () => {
+    const { ws, deps } = workspace(true);
+    const section = new LlmWorkspace(deps, ws);
+    await edit(section);
+    let runs = 0;
+    deps.look = async (doc, picture) => {
+      runs++;
+      if (runs === 1) await edit(section, 'New panel');
+      return clean(doc, picture);
+    };
+    expect((await ws.call('kit_finish', finish)).success).toBe(false);
+    expect(ws.summary).toBeNull();
+    expect((await ws.call('kit_finish', finish)).success).toBe(true);
+    expect(runs).toBe(2);
+  });
+
+  it('shares a draw between concurrent finishes and checks for new work before accepting', async () => {
+    const { ws, deps } = workspace(true);
+    await edit(ws);
+    let busy = false,
+      runs = 0;
+    deps.working = () => (busy ? ['Layout'] : []);
+    deps.look = async (doc, picture) => {
+      runs++;
+      await Promise.resolve();
+      busy = true;
+      return clean(doc, picture);
+    };
+    const results = await Promise.all([
+      ws.call('kit_finish', finish),
+      ws.call('kit_finish', finish),
+    ]);
+    expect(results.map(result => result.success)).toEqual([false, false]);
+    expect(ws.summary).toBeNull();
+    expect(runs).toBe(1);
+    busy = false;
+    expect((await ws.call('kit_finish', finish)).success).toBe(true);
+  });
+
+  it('keeps the existing reminder outside music-only requests', async () => {
+    const { ws, deps } = workspace();
+    deps.look = async () => {
+      throw Error('Unexpected check');
+    };
+    await edit(ws);
+    expect((await ws.call('kit_finish', finish)).text).toContain('Call kit_look');
+    expect((await ws.call('kit_finish', finish)).success).toBe(true);
+  });
+});
