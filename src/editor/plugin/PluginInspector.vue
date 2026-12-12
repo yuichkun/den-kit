@@ -21,6 +21,7 @@ import {
   isFontAsset,
   isImageAsset,
   withGroups,
+  type TokenName,
   type ElementStyle,
   type Fill,
   type TextStyle,
@@ -259,6 +260,20 @@ watch(
   },
 );
 const defaultSkinControl = ref<ControlKind>('knob');
+const TOKEN_LABEL: Record<TokenName, string> = {
+  bg: 'Background',
+  fg: 'Foreground',
+  accent: 'Accent',
+  track: 'Track',
+  knob: 'Knob',
+  pointer: 'Pointer',
+  muted: 'Muted',
+  glow: 'Glow',
+  font: 'Text',
+  labelFont: 'Labels',
+  valueFont: 'Values',
+};
+const WIDGET_COLOURS = ['accent', 'track', 'knob', 'pointer', 'fg'] as const;
 const KIND_TITLE: Record<string, string> = {
   text: 'Text',
   shape: 'Shape',
@@ -616,19 +631,14 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
       </div>
       <div class="section">
         <h3>Colours</h3>
-        <div
-          v-for="t in ['accent', 'track', 'knob', 'pointer', 'fg']"
-          v-labelled
-          :key="t"
-          class="row"
-          :title="TOKEN_DOC[t as never]"
-        >
-          <label>{{ t }}</label
+        <div v-for="t in WIDGET_COLOURS" v-labelled :key="t" class="row" :title="TOKEN_DOC[t]">
+          <label>{{ TOKEN_LABEL[t] }}</label
           ><ColorField
             :token="t"
+            clearable
             :tokens="node.style?.tokens"
-            :value="node.style?.tokens?.[t as never]"
-            placeholder="from the look"
+            :value="node.style?.tokens?.[t]"
+            :placeholder="look.tokens[t] ?? THEME_TOKENS[doc.panel.theme][t]"
             @update="(c, done) => widgetToken(t, c, done)"
           />
         </div>
@@ -784,20 +794,32 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             <option v-for="t in THEMES" :key="t" :value="t">{{ t }}</option>
           </select>
         </div>
-        <div class="sub">Colours</div>
-        <div v-for="t in COLOR_TOKENS" v-labelled :key="t" class="row" :title="TOKEN_DOC[t]">
-          <label>{{ t }}</label
+      </div>
+      <div class="section">
+        <h3>Colours</h3>
+        <div
+          v-for="t in COLOR_TOKENS"
+          v-labelled
+          :key="t"
+          class="row"
+          :title="TOKEN_DOC[t]"
+          :data-look-color="t"
+        >
+          <label>{{ TOKEN_LABEL[t] }}</label
           ><ColorField
             :token="t"
+            clearable
             :tokens="look.tokens"
             :value="look.tokens[t]"
             :placeholder="THEME_TOKENS[doc.panel.theme][t]"
             @update="(c, done) => lookTokens(t, c, done)"
           />
         </div>
-        <div class="sub">Fonts</div>
+      </div>
+      <div class="section">
+        <h3>Fonts</h3>
         <div v-for="t in FONT_TOKENS" v-labelled :key="t" class="row" :title="TOKEN_DOC[t]">
-          <label>{{ t }}</label
+          <label>{{ TOKEN_LABEL[t] }}</label
           ><select
             :value="look.tokens[t] ?? ''"
             :data-token="t"

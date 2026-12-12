@@ -3,6 +3,8 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import { COLOR_TOKENS } from '../../src/work/ui.ts';
+import { THEMES } from '../../src/editor/theme.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -106,16 +108,16 @@ it('offers colour references that leave the look free of cycles', async () => {
   const field = (name: string) => page.getByRole('combobox', { name, exact: true });
   const choices = (name: string) =>
     field(name).evaluate((el: HTMLInputElement) => [...el.list!.options].map(o => o.value));
-  assert.equal((await choices('fg')).includes('fg'), false);
-  assert.ok((await choices('fg')).includes('accent'));
-  await field('fg').fill('accent');
-  await field('fg').blur();
-  assert.equal((await choices('accent')).includes('fg'), false);
-  assert.ok((await choices('accent')).includes('bg'));
-  await field('fg').fill('fg');
-  await field('fg').blur();
+  assert.equal((await choices('Foreground')).includes('fg'), false);
+  assert.ok((await choices('Foreground')).includes('accent'));
+  await field('Foreground').fill('accent');
+  await field('Foreground').blur();
+  assert.equal((await choices('Accent')).includes('fg'), false);
+  assert.ok((await choices('Accent')).includes('bg'));
+  await field('Foreground').fill('fg');
+  await field('Foreground').blur();
   await page.getByTestId('toast').filter({ hasText: 'refers to itself' }).waitFor();
-  assert.equal(await field('fg').inputValue(), 'accent');
+  assert.equal(await field('Foreground').inputValue(), 'accent');
   assert.deepEqual(errors, []);
   await page.close();
 });
@@ -134,6 +136,43 @@ async function narrowInspector() {
 }
 
 describe('plugin inspector at minimum width', () => {
+  it('keeps all eight colour fields aligned when editing and clearing an override', async () => {
+    const { page, errors, inspector } = await narrowInspector();
+    const rows = inspector.locator('[data-look-color]');
+    assert.deepEqual(
+      await rows.evaluateAll(all => all.map(r => r.getAttribute('data-look-color'))),
+      COLOR_TOKENS,
+    );
+    const glow = inspector.locator('[data-look-color=glow]');
+    const input = glow.locator('input[type=text]');
+    await input.fill('#ffaa00');
+    await input.press('Enter');
+    assert.equal(await glow.locator('input[type=color]').inputValue(), '#ffaa00');
+    for (const { id } of THEMES) {
+      await page.evaluate(t => (document.documentElement.dataset.theme = t), id);
+      await page.evaluate(() => document.fonts.ready);
+      const boxes = await rows.locator('input[type=text]').evaluateAll(fields =>
+        fields.map(field => {
+          const { x, width } = field.getBoundingClientRect();
+          return { x, width };
+        }),
+      );
+      assert.equal(boxes.length, COLOR_TOKENS.length);
+      for (const box of boxes) assert.deepEqual(box, boxes[0], id);
+      assert.ok(await input.evaluate(el => el.scrollWidth <= el.clientWidth), id);
+      assert.ok(await inspector.evaluate(el => el.scrollWidth <= el.clientWidth), id);
+    }
+    await glow.getByTitle('Back to the default').click();
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await inspector.getByTestId('design-brief').count(), 0);
+    await page.getByTestId('plugin-add').click();
+    await page.locator('[data-insert=knob]').click();
+    await page.evaluate(() => (window as any).__kit.select([]));
+    assert.equal(await input.inputValue(), '');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('pairs X with Y and width with height in the same place for controls and shapes', async () => {
     const { page, errors, inspector } = await narrowInspector();
     const fields = async () => {
@@ -157,6 +196,32 @@ describe('plugin inspector at minimum width', () => {
     await page.locator('[data-insert=rect]').click();
     assert.deepEqual(await fields(), knob);
     assert.ok(await inspector.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('shows inherited colours, follows local references and restores the inherited swatch', async () => {
+    const { page, errors, inspector } = await narrowInspector();
+    const row = (name: string) =>
+      inspector.locator('.row').filter({ has: page.getByRole('combobox', { name, exact: true }) });
+    const set = async (name: string, value: string) => {
+      const input = row(name).locator('input[type=text]');
+      await input.fill(value);
+      await input.press('Enter');
+    };
+    const swatch = row('Accent').locator('input[type=color]');
+    await set('Accent', '#abbccd');
+    await page.getByTestId('plugin-add').click();
+    await page.locator('[data-insert=knob]').click();
+    const input = row('Accent').locator('input[type=text]');
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await input.getAttribute('placeholder'), '#abbccd');
+    assert.equal(await swatch.inputValue(), '#abbccd');
+    await set('Accent', 'track');
+    await set('Track', '#123456');
+    assert.equal(await swatch.inputValue(), '#123456');
+    await row('Accent').getByTitle('Back to the default').click();
+    assert.equal(await swatch.inputValue(), '#abbccd');
     assert.deepEqual(errors, []);
     await page.close();
   });
