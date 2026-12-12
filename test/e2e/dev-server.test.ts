@@ -1,5 +1,4 @@
-// The development server (`vp run dev`; the harness serves the same Vite config) and Codex's home, .codex-home in
-// the repository: what Codex writes there, tsconfig.json files among it, leaves the open page as it is.
+// Local tool data does not trigger a Vite page reload.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,12 +16,11 @@ after(async () => {
 
 describe('the development server', () => {
   it(
-    'leaves the page as it is when Codex writes a tsconfig.json in its home',
+    'leaves the page as it is when a local tool writes a tsconfig.json in its home',
     { timeout: 120000 },
     async () => {
       const name = `e2e-${process.pid}-${Date.now()}`;
-      // Only these two folders are made and removed: .codex-home may hold a developer's Codex sign-in.
-      const plugin = join(kitRoot, '.codex-home', name);
+      const plugin = join(kitRoot, '.fixture-home', name);
       const probe = join(kitRoot, '.logs', name);
       const seen: string[] = [];
       const see = (_event: string, file: string) => seen.push(file);
@@ -43,7 +41,7 @@ describe('the development server', () => {
         });
         mkdirSync(probe, { recursive: true });
         await looked();
-        // As Codex does when it starts: a plugin's folder with a tsconfig.json, which it may write again.
+        // As a local tool does when it starts: a plugin's folder with a tsconfig.json, which it may write again.
         mkdirSync(plugin, { recursive: true });
         writeFileSync(join(plugin, 'tsconfig.json'), '{}');
         await looked();

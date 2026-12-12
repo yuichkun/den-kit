@@ -10,7 +10,8 @@ const LIMIT = 300;
 
 let h: Harness;
 before(async () => {
-  h = await startHarness({ bridge: false });
+  // Show the sketch tools without connecting a model.
+  h = await startHarness({ localBrowser: true });
 });
 after(async () => {
   await h?.close();

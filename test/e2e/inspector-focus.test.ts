@@ -205,20 +205,38 @@ describe('keys after choosing an inspector value', () => {
     await page.close();
   });
 
-  it('leaves a toolbar select focused in Plugin Play mode', async () => {
+  it('leaves a toolbar select focused in Plugin Play mode and plays S without changing it', async () => {
     const { page, errors } = await patch();
     await page.keyboard.press('ControlOrMeta+Alt+KeyE');
-    await choose(page, '[data-testid=plugin-theme]', 'paper');
-    assert.ok(await focused(page, '[data-testid=plugin-theme]'));
+    async function playAfterChoice(selector: string, value: string) {
+      await choose(page, selector, value);
+      assert.ok(await focused(page, selector));
+      const revision = await kit(page, k => k.doc.value.revision);
+      await page.keyboard.down('s');
+      assert.deepEqual(await kit(page, k => k.heldNotes.value), [50]);
+      await page.keyboard.up('s');
+      assert.deepEqual(await kit(page, k => k.heldNotes.value), []);
+      assert.equal(await page.inputValue(selector), value);
+      assert.equal(await kit(page, k => k.doc.value.revision), revision);
+    }
+    await playAfterChoice('[data-testid=plugin-theme]', 'paper');
     assert.equal(await kit(page, k => k.doc.value.panel.theme), 'paper');
+    await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+    await page.locator('[data-work=tapeecho]').click();
+    await page.getByTestId('start-screen').waitFor({ state: 'detached' });
+    await page.keyboard.press('ControlOrMeta+Alt+KeyE');
+    await playAfterChoice('[data-testid=test-signal]', 'drums');
+    assert.equal(await kit(page, k => k.input.value), 'drums');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await kit(page, k => k.input.value), 'chords');
     assert.deepEqual(errors, []);
     await page.close();
   });
 });
 
 describe('navigation from inspector controls', () => {
-  async function bass() {
-    const { page } = await openKit(h, { startScreen: true, start: false });
+  async function bass(host = h) {
+    const { page } = await openKit(host, { startScreen: true, start: false });
     await page.locator('[data-card=bass]').click();
     assert.equal((await waitCompiled(page)).status, 'ok');
     return page;
@@ -268,8 +286,11 @@ describe('navigation from inspector controls', () => {
     await page.close();
   });
 
-  it('tabs between inspector buttons with the sketch pen selected', async () => {
-    const page = await bass();
+  it('tabs between inspector buttons with the sketch pen selected', async t => {
+    // Sketching is available on hosts that offer requests, even before setup.
+    const host = await startHarness({ localBrowser: true });
+    t.after(() => host.close());
+    const page = await bass(host);
     await editAttack(page);
     await page.keyboard.press('p');
     await page.getByTestId('ink-bar').waitFor();

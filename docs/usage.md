@@ -1,6 +1,6 @@
 # Using den-kit
 
-den-kit runs as the macOS app or in a current version of Chrome. The Plugin view is an
+den-kit runs as a Windows or macOS app or in a current version of Chrome. The Plugin view is an
 instrument's interface inside den-kit.
 
 Click the start overlay to enable audio and MIDI.
@@ -10,20 +10,27 @@ look. In **Settings** → **Sound**, choose whether to clip output at ±0.98 and
 and reset a patch that produces runaway or invalid audio. Both start on. The choices apply
 across works and are included when you export a playable build.
 
-## The macOS app
+## The desktop app
 
-Use **Settings** (`⌘,`) in the app to sign in to ChatGPT and choose a model, reasoning
-effort and speed. ChatGPT sign-in is required for AI requests, which use the signed-in
-account's ChatGPT plan. The model and the plan decide which speeds Settings offers.
-Project tools use BrowserPod without an account or key. On first use, the runtime loads from BrowserPod.
+Open **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust appearance, sound and AI connections.
+Turn on a connection, then choose **Use** to send your next request through it.
+You can keep several connections enabled. Each remembers its own model settings.
+On supported OpenAI API models, choosing Fast uses a higher-priced processing tier.
+[Fast mode pricing and availability](https://developers.openai.com/api/docs/guides/fast-mode).
+Enter an API key in the separate app window. Choose **Remove** when you finish using
+a connection. With a local model, start Ollama on this computer and install a model
+that supports tools before opening Settings.
 
-The desktop app's interface is in English, and it bundles only English localizations, so menus and dialogs provided by macOS and Chromium
-also appear in English.
+AI can change synthesis modules, layer parts and voices, place controls, and check a
+render of the instrument. Use the editor directly for custom code, project files and
+imports from a URL.
 
+The desktop app's interface is in English, and it bundles only English localizations, so Electron's menus and dialogs also appear in English.
+
+On Windows x64, open the signed installer to install den-kit for your user account.
 Installed from a release, den-kit downloads new versions in the background and installs
 them the next time you quit, or when you choose **Restart now** in Settings. Your work is
-saved first. The app never restarts on its own and does not offer **Restart now** during
-an AI request. Updates install only when den-kit is in the Applications folder; anywhere
+saved first. On macOS, updates install only when den-kit is in the Applications folder; anywhere
 else, the app offers to move itself there.
 
 **Help** → **Licenses** shows den-kit's license and the licenses of the software it
@@ -31,7 +38,10 @@ includes.
 
 ## The browser editor
 
-Open the editor in a recent Chromium browser. Work is saved in this browser profile. Export a work from the Patch menu to move it to another device. The public browser editor includes the Project tab and runs without AI.
+Open the editor in a recent Chromium browser. Work is saved in this browser profile.
+Export a work from the Patch menu to move it to another device. The public browser
+editor includes the Project tab and runs without AI. The local development editor
+can use an [AI connection configured at startup](development.md#ai-configuration).
 
 ## Basic workflow
 
@@ -43,38 +53,27 @@ Open the editor in a recent Chromium browser. Work is saved in this browser prof
    its value jump immediately. For a part parameter, set glide on the module inside the part.
    Turn **fade** off on **Voice In** to retrigger sounding voices immediately.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
-   keys. `Z` and `X` change octaves; `⌘.` stops all sound. A MIDI controller that goes
+   keys. `Z` and `X` change octaves. `⌘.` stops all sound even in Settings and on the
+   start screen. A MIDI controller that goes
    away lets go of the notes it held. Its All Notes Off lets go of every held note, and
    its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
    Use “→ Plugin” in the patch inspector to expose an input as a control.
-5. Type an AI request such as “add reverb” or “make a bass with a
-   neon interface.” Selection attachments and sketches provide context.
-
-Every natural-language request goes through the LLM. You can keep playing and editing
-while AI works. With the AI panel hidden, **✦ AI** shows a spinner until the request
-finishes. With the panel open, `Esc` stops the request and cancels any request waiting
-for it to stop. You can still undo applied changes. One AI request, including the work of
-any sub-agents it starts, normally forms one undo step. Manual edits during that
-request keep their own undo steps. Each work has one
-conversation: when you open the work again, the next request goes on from it. Loading a
-starter or importing a work file over the work starts a new conversation; undoing that goes
-back to the earlier one.
 
 ## Common shortcuts
 
 These shortcuts apply outside text inputs. In either inspector, `Tab` and `Shift+Tab`
 move between controls, and arrow keys stay with the focused control. The shortcuts below use
 macOS key names. On Windows and Linux, press `Ctrl` for `⌘`, `Alt` for `⌥` and `Shift`
-for `⇧`, as den-kit's screens show there.
+for `⇧`, as den-kit's screens show there. Full screen stays in Play. Leave full
+screen with `Esc` or `⇧⌘F` before switching views with `⌥⌘E` or editing with `⌘E`.
 
 | Shortcut                          | Action                                        |
 | --------------------------------- | --------------------------------------------- |
-| `Enter` / `⌘K`                    | Focus the AI input.                           |
 | `⌥⌘E`                             | Switch between Patch and Plugin.              |
 | `⌘E`                              | Switch the Plugin view between Play and Edit. |
 | `⇧⌘F`                             | Toggle the full-screen Plugin view.           |
-| `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo, also in the empty AI input.      |
+| `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo.                                  |
 | `⌥⌘N`                             | Open the start screen for a new work.         |
 | `⌥⌘K` in Plugin Edit mode         | Look the plugin over (✓ Check).               |
 | `⌘A`                              | Select all.                                   |
@@ -85,7 +84,6 @@ for `⇧`, as den-kit's screens show there.
 | `⇧Space` in Plugin Edit mode      | Add a control, decoration, or code part.      |
 | `P` in Patch or Plugin            | Sketch over the view for an AI request.       |
 | `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
-| `⌘J`                              | Show or hide the AI panel.                    |
 
 When a thick cable feeds another stacked module or Splay's **In**, select both ends
 to make a part. If you select just one end, den-kit names the two modules and keeps
@@ -95,9 +93,6 @@ With the sticky note or text tool, click an unsent note or text to edit it, or d
 `Enter` saves the words and `Esc` cancels a correction. While sketching, `⌘Z` takes back the
 last change to the sketch, `Esc` puts the pen down, and the keys that edit the patch or the
 plugin do nothing.
-
-When the window is too narrow to keep the AI panel beside the patch, the panel starts
-hidden, and `⌘J` or **✦ AI** opens it over the right side of the workspace.
 
 ## Sounds from files
 
@@ -131,8 +126,9 @@ inspector sets how many rows and steps the module has. Pressing a step does not 
 
 ## Saving and backups
 
-den-kit keeps one work locally and autosaves it with its assets. Starting a work on the
-start screen, or importing a work file, replaces it: export it first to keep it. Use the
+den-kit keeps one work locally and autosaves it with its assets. On first launch, saving
+starts when you choose a work or dismiss the start screen. Starting another work or
+importing a work file replaces the current work. Export it first to keep it. Use the
 **Patch** menu to export a work file (`.denkit`) or import one. A work file carries the
 work and the contents of its files, so it opens on another computer; use it for backups.
 It also carries the work's playable build when den-kit can make one. A file may hold at
@@ -151,8 +147,8 @@ If den-kit's storage has lost the contents of some of a work's files, den-kit na
 them when it opens the work. Those files do not show or play, and an exported work
 file leaves them out and says which; the rest of the work exports as usual.
 
-The macOS app stores its data in
-`~/Library/Application Support/den-kit/`. Its local server uses port `5247`;
+The desktop app stores its data in `%APPDATA%\den-kit` on Windows and
+`~/Library/Application Support/den-kit/` on macOS. Its local server uses port `5247`;
 if another process occupies that port, close it before opening den-kit.
 
 ## Playing a work outside den-kit
@@ -178,10 +174,14 @@ A code part is part of the plugin screen written in code, in the web project tha
 Project workspace keeps for each work. The [code-part guide](../pod-template/AGENTS.md)
 and the [API definitions](../pod-template/src/kit/index.ts) describe how to write one.
 
+Project tools run in BrowserPod without an account or key. On first use, den-kit
+downloads the runtime and installs the project's packages.
+
 Each work displays its code parts from its own address. **Network and devices for code parts**
 in the Project tab controls the addresses a part may request and its microphone, camera and
 MIDI permissions. These choices stay on this computer. New works, starters and imports begin
 with fresh permissions. Undo returns to the previous work and its permissions.
+Click a code part to let it play sound.
 
 Saving a source file or keeping a terminal edit rebuilds the preview. While the project
 tools are stopped, the editor can display the last successful build.
@@ -189,7 +189,9 @@ tools are stopped, the editor can display the last successful build.
 ## Known limitations
 
 - BrowserPod needs recent WebAssembly features.
-- Each work opens in one window at a time and has its own project disk.
+- Only one window or tab can use the same autosave at a time. To switch tabs,
+  close the first one and reload the other.
+- Each work has its own project disk.
 - The project tools reach the internet only while den-kit installs the packages
   in `package.json`; commands in the project have no network. While den-kit
   installs, everything running in the project stops, and the code parts' preview
@@ -207,6 +209,4 @@ tools are stopped, the editor can display the last successful build.
   87 seconds). `bytes()` reads the first 64 KB.
 - An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its
   extension: `キック.wav`, named only in Japanese, becomes `file.wav`.
-- An AI request takes up to 40,000 characters of notes, sticky notes and sketch text
-  together. The longest are cut to fit, and the request says so.
 - Works do not export as DAW plugins.

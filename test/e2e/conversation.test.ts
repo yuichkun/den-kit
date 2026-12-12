@@ -1,3 +1,4 @@
+import { instrumentSession } from '../fakes/instrument-session.ts';
 // In the browser: the patch canvas behaves like a drawing app (drag on
 // empty space selects, scrolling pans, a pinch or ⌘/Ctrl + wheel zooms); what
 // is selected rides along with an AI request as chips (× leaves one out); the
@@ -43,11 +44,14 @@ async function emptyPointNear(
 }
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 describe('the patch canvas', () => {
@@ -132,9 +136,16 @@ describe('attachments and the conversation', () => {
   it('a request sent after scrolling up to read earlier lines shows in the panel', async () => {
     const { page, errors } = await openKit(h, { viewport: { width: 1280, height: 720 } });
     await waitCompiled(page);
-    await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-      timeout: 30000,
-    });
+    await page.waitForFunction(
+      () => {
+        const state = (window as any).__kit.bridge.state.value;
+        return state.connection === 'online' && state.runtime.state === 'ok';
+      },
+      null,
+      {
+        timeout: 30000,
+      },
+    );
     const ask = async (text: string) => {
       await page.keyboard.press('Control+k');
       await page.keyboard.type(text);
@@ -168,9 +179,16 @@ describe('attachments and the conversation', () => {
   it('a request of several lines shows them as it went to the AI', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
-    await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-      timeout: 30000,
-    });
+    await page.waitForFunction(
+      () => {
+        const state = (window as any).__kit.bridge.state.value;
+        return state.connection === 'online' && state.runtime.state === 'ok';
+      },
+      null,
+      {
+        timeout: 30000,
+      },
+    );
     await page.fill('[data-testid=ai-input]', 'line A\nline B\n\nline C');
     await page.press('[data-testid=ai-input]', 'Enter');
     await page.waitForFunction(
@@ -178,10 +196,7 @@ describe('attachments and the conversation', () => {
       null,
       { timeout: 30000 },
     );
-    const start = h.codex!.sent('turn/start').at(-1) as {
-      params: { input: Array<{ type: string; text?: string }> };
-    };
-    assert.equal(start.params.input.at(-1)!.text, 'line A\nline B\n\nline C');
+    assert.equal(fixture.inputs.at(-1)!.at(-1)!.text, 'line A\nline B\n\nline C');
     assert.equal(
       await page.locator('[data-testid=ai-result] .ask').innerText(),
       'line A\nline B\n\nline C',
@@ -199,6 +214,7 @@ describe('attachments and the conversation', () => {
     await page.waitForFunction(
       () => (window as any).__kit.requests.history.value.at(-1)?.status === 'applied',
     );
+    const firstThread = await kit(page, k => k.conversation.value);
     await page.keyboard.press('Control+k');
     await page.keyboard.type('more');
     await page.keyboard.press('Enter');
@@ -210,22 +226,11 @@ describe('attachments and the conversation', () => {
       await kit(page, k => k.requests.history.value.map((o: { route: string }) => o.route)),
       ['llm', 'llm'],
     );
-    const followUp = String(
-      h
-        .codex!.records()
-        .filter(r => r.scenario === 'parameter-edit')
-        .at(-1)!.text,
-    );
-    assert.match(followUp, /more$/);
-    const starts = h.codex!.sent('turn/start').slice(-2) as Array<{ params: { threadId: string } }>;
-    assert.equal(
-      starts[1]!.params.threadId,
-      starts[0]!.params.threadId,
-      'a follow-up continues the same LLM conversation',
-    );
+    assert.match(fixture.requests.at(-1)!, /more$/);
     assert.equal(await kit(page, k => k.doc.value.nodes.aenv1.values.release), 1.2);
     const thread = await kit(page, k => k.conversation.value);
-    assert.equal(thread, starts[0]!.params.threadId, "den-kit keeps the runtime's id, by work");
+    assert.ok(firstThread);
+    assert.equal(thread, firstThread, "den-kit keeps the runtime's id, by work");
     // Reload (keep the storage this time): the work comes back with its conversation, read from the runtime.
     await page.evaluate(() => {
       (window as any).__kit.saveNow();
@@ -255,8 +260,11 @@ describe('attachments and the conversation', () => {
       const o = (window as any).__kit.requests.history.value.at(-1);
       return o?.text === 'longer release' && o.status === 'applied';
     });
-    const after = h.codex!.sent('turn/start').at(-1) as { params: { threadId: string } };
-    assert.equal(after.params.threadId, thread, 'after a reload, the conversation goes on');
+    assert.equal(
+      await kit(page, k => k.conversation.value),
+      thread,
+      'after a reload, the conversation goes on',
+    );
     // Another work: its own conversation (none yet); what was said about the other one is not shown.
     await page.keyboard.press('Control+Alt+KeyN');
     await page.waitForSelector('[data-testid=start-screen]');

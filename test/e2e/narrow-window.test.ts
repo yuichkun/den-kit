@@ -2,6 +2,7 @@
 // over the workspace, the palette keeps its categories and tiles in reach, and the
 // inspector, the plugin and its Edit inspector stay readable. Wide windows stay as they
 // were. Browser zoom is emulated by the CSS size it leaves (1280×720 at 125% is 1024×576).
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Locator, Page } from 'playwright';
@@ -40,11 +41,14 @@ async function categoriesWork(page: Page, label: string) {
 }
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 const NARROW = [

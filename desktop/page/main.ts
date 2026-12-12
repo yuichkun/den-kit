@@ -1,26 +1,18 @@
 import { framedWorkspace } from '../../web/framed-workspace.ts';
 // The desktop app's page: den-kit in the app's window. The preload bridge
-// (desktop/preload.ts) gives the page the local AI bridge's token, the BrowserPod
-// key of this build and the app's own services (ChatGPT sign-in, updates,
+// (desktop/preload.ts) gives the page the local bridge token and the app's own services (updates,
 // pictures of the window, storage in the app's data folder, the works' sandbox
 // origins, files from URLs); this file turns them into the Host (src/host) and
 // starts the editor.
 import type { Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
-import type {
-  AIAccount,
-  AIAccountInfo,
-  AISettingsControl,
-  AISettingsInfo,
-} from '../../src/host/ai.ts';
 import { startEditor } from '../../src/editor/start.ts';
+import { editorAI } from './ai.ts';
 import { BridgeClient } from './bridge-client.ts';
 import { desktopStorage } from './storage.ts';
 import { desktopSandbox } from './sandbox.ts';
-import { desktopWording } from './ai-wording.ts';
 import { windowCapture } from './window-capture.ts';
 import { browserKeys } from './keys.ts';
 import { desktopProjectError } from './project-errors.ts';
-import type { DesktopInfo } from './api.ts';
 
 // A service worker another app left on this address would keep the page from being cross-origin isolated (see browserpod.ts).
 if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator)
@@ -30,31 +22,6 @@ const shell = window.denKitShell!;
 const listen = (event: string, listener: () => void) => {
   window.addEventListener(event, listener);
   return () => window.removeEventListener(event, listener);
-};
-const settingsInfo = (info: DesktopInfo): AISettingsInfo => ({
-  settings: info.settings,
-  models: info.models,
-  codex: info.codex,
-  aiBusy: info.aiBusy,
-});
-const settings: AISettingsControl = {
-  info: async () => settingsInfo(await shell.info()),
-  save: async choice => settingsInfo(await shell.saveSettings(choice)),
-};
-const accountInfo = (info: DesktopInfo): AIAccountInfo => ({
-  codex: info.codex,
-  aiBusy: info.aiBusy,
-  signedIn: info.chatGPTSignedIn,
-  login: info.login,
-  loginError: info.loginError,
-});
-const account: AIAccount = {
-  info: async () => accountInfo(await shell.info()),
-  signIn: () => shell.signIn(),
-  cancelSignIn: () => shell.cancelSignIn(),
-  signOut: () => shell.signOut(),
-  reconnect: async () => accountInfo(await shell.reconnectAI()),
-  openUsage: () => shell.openUsage(),
 };
 const quitTasks = new Set<() => Promise<void>>();
 const lifecycle: Lifecycle = {
@@ -80,14 +47,21 @@ const lifecycle: Lifecycle = {
     for (const task of quitTasks) await task();
   };
 const workspace: PodFactory = { ...framedWorkspace, explain: desktopProjectError };
+const bridge = new BridgeClient({ token: shell.runtime.token });
+bridge.start();
 const host: Host = {
   storage: desktopStorage(shell),
-  ai: new BridgeClient({ token: shell.runtime.token, wording: desktopWording, settings, account }),
+  ai: editorAI(
+    bridge,
+    windowCapture(rect => shell.capturePage(rect)),
+    true,
+    false,
+  ),
+  telemetry: record => bridge.telemetry(record),
   account: null,
   workspace,
   sandbox: desktopSandbox(shell),
   fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },
-  screenCapture: windowCapture(rect => shell.capturePage(rect)),
   audio: null,
   consent: null,
   lifecycle,

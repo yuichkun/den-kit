@@ -1,12 +1,8 @@
-// The LLM path in the browser: the prompt → bridge → (fake) Codex → kit_* tools
-// run in this page against the live patch (real compile and offline render
-// workers): each edit that checks out lands at once, the whole request is one
-// ⌘Z. Steer, stop, questions nobody is asked, the user's edits in between, a
-// codebox the LLM fixes, sign-in and crash states.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import type { Page } from 'playwright';
-import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
@@ -31,9 +27,16 @@ const lineFor = async (page: Page, text: string) =>
 
 async function ready(page: Page) {
   await waitCompiled(page);
-  await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-    timeout: 30000,
-  });
+  await page.waitForFunction(
+    () => {
+      const state = (window as any).__kit.bridge.state.value;
+      return state.connection === 'online' && state.runtime.state === 'ok';
+    },
+    null,
+    {
+      timeout: 30000,
+    },
+  );
 }
 /** Type into the prompt; Enter and Shift+Enter both send to the LLM. */
 async function prompt(page: Page, text: string, toLlm = false) {
@@ -56,21 +59,24 @@ async function settled(page: Page, text: string, timeout = 90000) {
 }
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
-describe('LLM path (fake Codex, real tools in the browser)', () => {
+describe('musical requests through the editor', () => {
   it(
     'Shift+Enter: the LLM edits the live patch while it works, listens (spectrogram); one ⌘Z undoes the request',
     { timeout: 180000 },
     async () => {
       const { page, errors } = await openKit(h);
       await ready(page);
-      assert.match((await page.textContent('[data-testid=ai-status-codex]')) ?? '', /● AI$/);
+      assert.match((await page.textContent('[data-testid=ai-status]')) ?? '', /● AI$/);
       const before = await kit(page, k => JSON.stringify(Object.keys(k.doc.value.nodes).sort()));
       // Record, for every LLM step that lands, whether its request was still running.
       await kit(page, k => {
@@ -104,10 +110,10 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
       );
       assert.equal((await waitCompiled(page)).status, 'ok');
       // The render ran in the browser worker: real metrics and a PNG went back to the model.
-      const listen = h.codex!.mcpCalls().find(c => c.text.includes('peak'))!;
+      const listen = fixture.spectra.at(-1)!;
       assert.deepEqual(listen.types, ['text', 'image']);
-      assert.equal(listen.images[0]!.mimeType, 'image/png');
-      assert.match(listen.images[0]!.prefix, /^iVBORw0KGgo/);
+      assert.equal(listen.mime, 'image/png');
+      assert.match(listen.prefix, /^iVBORw0KGgo/);
       // ⌘Z right after sending, with the focus still in the (empty) prompt, takes the whole LLM edit back.
       const nodes = () => kit(page, k => JSON.stringify(Object.keys(k.doc.value.nodes).sort()));
       const after = await nodes();
@@ -132,59 +138,7 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
       await page.keyboard.press('Control+z');
       assert.equal(await nodes(), before);
       assert.deepEqual(errors, []);
-      assert.deepEqual(h.codex!.violations(), []);
-      await page.close();
-    },
-  );
-
-  it(
-    'a codebox request goes to the LLM by itself; its compile error comes back with the line; the fixed code plays',
-    { timeout: 180000 },
-    async () => {
-      const { page, errors } = await openKit(h);
-      await ready(page);
-      await prompt(page, 'write a bitcrusher in a codebox');
-      const line = await settled(page, 'write a bitcrusher in a codebox');
-      assert.equal(line.route, 'llm');
-      assert.equal(line.status, 'applied', JSON.stringify(line));
-      const broken = h.codex!.mcpCalls().find(c => c.text.includes('would not compile'));
-      assert.ok(broken, 'the compile error went back to the model');
-      assert.match(broken.text, /crush1/);
-      assert.match(broken.text, /Nothing was applied/);
-      assert.match(await kit(page, k => k.doc.value.nodes.crush1.code), /floor\(\)/);
-      assert.equal((await waitCompiled(page)).status, 'ok');
-      await kit(page, k => k.noteOn(45, 100));
-      assert.ok((await outputPeak(page, 400)) > 0.001, 'the crushed bass sounds');
-      await kit(page, k => k.noteOff(45));
-      assert.deepEqual(errors, []);
-      await page.close();
-    },
-  );
-
-  it(
-    'a Codex question is never put to you: it is answered empty and the request goes on',
-    { timeout: 120000 },
-    async () => {
-      const { page, errors } = await openKit(h);
-      await ready(page);
-      await prompt(page, 'ask me with codex', true);
-      const line = await settled(page, 'ask me with codex', 30000);
-      assert.equal(line.status, 'reply', JSON.stringify(line));
-      assert.match(line.reply, /You chose nothing/);
-      assert.ok(
-        line.steps.some((s: string) => /skipped a question/.test(s)),
-        line.steps.join(' | '),
-      );
-      assert.equal(
-        await page
-          .locator(
-            '[data-testid=ai-panel] button:not([data-testid=ai-close]):not([data-testid=ai-mic]):not([data-testid=ai-screen]):not([data-testid=ai-pen])',
-          )
-          .count(),
-        0,
-        'nothing to pick',
-      );
-      assert.deepEqual(errors, []);
+      assert.deepEqual(fixture.errors, []);
       await page.close();
     },
   );
@@ -352,27 +306,6 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
   );
 
   it(
-    'a Codex crash fails the request clearly; Codex restarts and the next request works',
-    { timeout: 120000 },
-    async () => {
-      const { page, errors } = await openKit(h);
-      await ready(page);
-      await prompt(page, 'crash now', true);
-      const line = await settled(page, 'crash now', 30000);
-      assert.equal(line.status, 'failed');
-      assert.match(line.message, /stopped unexpectedly/);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
-      await prompt(page, 'explain this patch', true);
-      const next = await settled(page, 'explain this patch', 30000);
-      assert.equal(next.status, 'reply');
-      assert.match(next.reply, /oscillator/);
-      assert.deepEqual(errors, []);
-      await page.close();
-    },
-  );
-  it(
     'a request’s running time counts from when it was sent, however long the panel sat idle',
     { timeout: 120000 },
     async () => {
@@ -395,41 +328,6 @@ describe('LLM path (fake Codex, real tools in the browser)', () => {
         .map(m => (m[2] === 's' ? Number(m[1]) : Number(m[1]) / 1000));
       assert.ok(seconds.length > 0, `no running time was shown: ${JSON.stringify(shown)}`);
       assert.ok(Math.max(...seconds) < 3, `the running time started late: ${shown.join(', ')}`);
-      assert.deepEqual(errors, []);
-      await page.close();
-    },
-  );
-});
-
-describe('LLM path, not signed in', () => {
-  let s: Harness;
-  before(async () => {
-    s = await startHarness({ codex: { signedIn: false } });
-  });
-  after(async () => {
-    await s?.close();
-  });
-
-  it(
-    'the status and the request say how to sign in; signing in is picked up without a restart',
-    { timeout: 120000 },
-    async () => {
-      const { page, errors } = await openKit(s);
-      await waitCompiled(page);
-      await page.waitForFunction(
-        () => (window as any).__kit.bridge.status.value?.codex.state === 'login',
-        null,
-        { timeout: 30000 },
-      );
-      assert.match((await page.textContent('[data-testid=ai-status-codex]')) ?? '', /sign in/);
-      await prompt(page, 'write a bitcrusher in a codebox');
-      const line = await settled(page, 'write a bitcrusher in a codebox', 15000);
-      assert.equal(line.status, 'failed');
-      assert.match(line.message, /not signed in.*codex:login/);
-      s.codex!.signIn();
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
       assert.deepEqual(errors, []);
       await page.close();
     },

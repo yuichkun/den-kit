@@ -7,13 +7,12 @@
 import { computed, ref } from 'vue';
 import {
   assetFontFamily,
-  assetUses,
   isFontAsset,
   isImageAsset,
   type AssetMeta,
-  type WidgetStyle,
   assetsOf,
 } from '../../work/ui.ts';
+import { workAssetUses } from '../../work/asset-uses.ts';
 import { splitFileName } from '../../work/files.ts';
 import { placePicture } from '../../screen/edit.ts';
 import { useSession } from '../context.ts';
@@ -30,12 +29,7 @@ const asset = computed(() =>
 const name = computed(() =>
   asset.value ? splitFileName(asset.value.name, asset.value.mime) : { stem: '', ext: '' },
 );
-const uses = computed(() =>
-  assetUses(
-    doc.value.ui,
-    Object.values(doc.value.nodes).map(n => [n.id, n.style] as [string, WidgetStyle | undefined]),
-  ),
-);
+const uses = computed(() => workAssetUses(doc.value));
 const input = ref<HTMLInputElement | null>(null);
 const over = ref(false);
 

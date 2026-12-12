@@ -2,6 +2,7 @@
 // and half of a character already in a work (a lone surrogate, as works saved
 // before kept) does not stop the plugin from being looked over, by the AI's
 // look or by ✓ Check.
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -11,11 +12,14 @@ const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ bridge: false });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 describe('whole characters', () => {

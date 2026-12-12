@@ -2,9 +2,10 @@
 // browser sends (with the start options: den-kit's notes, pictures) and plays
 // what the runtime would send back (events, tool calls, sub-agents) for any
 // request id. Conversations it "keeps" are read back from `conversations`.
-import { shallowRef } from 'vue';
+import { computed, shallowRef } from 'vue';
 import type {
-  AIStatus,
+  AIState,
+  RuntimeStatus,
   ConversationLine,
   LlmEvent,
   LlmInbound,
@@ -12,22 +13,50 @@ import type {
   ToolOutput,
   TokenUsage,
 } from '../../src/host/ai.ts';
-import { developerWording } from '../../web/ai-wording.ts';
+import type { AIWording } from '../../src/host/ai.ts';
 
-export class FakeLlmTransport {
-  online = true;
-  readonly wording = developerWording;
-  readonly status = shallowRef<AIStatus>({
-    codex: { state: 'ok', images: false, model: 'GPT-6.1-Sol' },
+export const testWording: AIWording = {
+  technical: true,
+  unavailable: state =>
+    state.connection === 'online' && state.runtime.state === 'error'
+      ? `AI not available: ${state.runtime.detail} ${state.runtime.fix ?? ''}`
+      : 'AI not available: offline',
+  failure: error => ({ message: error?.message ?? 'Request failed', fix: error?.fix }),
+  stopped: () => 'Stopped.',
+  activity: (what, detail) => [what, detail].filter(Boolean).join(': '),
+  retrying: message => `reconnecting to the model… (${message})`,
+};
+
+export class FakeConnection {
+  private readonly connected = shallowRef(true);
+  readonly status = shallowRef<RuntimeStatus>({
+    state: 'ok',
+    model: 'test-model',
+    plan: null,
+    capabilities: { images: true, subAgents: 4, webSearch: false, conversations: 'kept' },
   });
+  readonly state = computed<AIState>(() =>
+    this.connected.value
+      ? { connection: 'online', runtime: this.status.value }
+      : { connection: 'offline', detail: 'Disconnected.' },
+  );
+  get online() {
+    return this.connected.value;
+  }
+  set online(online: boolean) {
+    this.connected.value = online;
+  }
+}
+export class FakeLlmTransport extends FakeConnection {
+  readonly wording = testWording;
   sent: Array<Record<string, unknown>> = [];
   results: Array<{ id: string; callId: string; output: ToolOutput }> = [];
   telemetryRecords: Array<Record<string, unknown>> = [];
   /** What the runtime keeps of each conversation. */
   conversations = new Map<string, ConversationLine[]>();
   private listeners = new Set<(m: LlmInbound) => void>();
-  get codexReady() {
-    return this.online && this.status.value.codex.state === 'ok';
+  get ready() {
+    return this.online && this.status.value.state === 'ok';
   }
   onStatus() {
     return () => {};
@@ -59,19 +88,12 @@ export class FakeLlmTransport {
     this.sent.push({ t: 'llm.stop', id });
     return this.online;
   }
-  llmAnswer(id: string, question: string, answers: Record<string, string[]>) {
-    this.sent.push({ t: 'llm.answer', id, question, answers });
-    return true;
-  }
   llmForget(thread: string) {
     this.sent.push({ t: 'llm.forget', thread });
     return true;
   }
   toolResult(id: string, callId: string, output: ToolOutput) {
     this.results.push({ id, callId, output });
-    return true;
-  }
-  codexRetry() {
     return true;
   }
   telemetry(record: Record<string, unknown>) {
@@ -99,7 +121,12 @@ export class FakeLlmTransport {
     status: 'completed' | 'interrupted' | 'failed' = 'completed',
     error?: { message: string; fix?: string; code?: string },
   ) {
-    this.event(id, { kind: 'done', status, ...(error ? { error } : {}), ms: 10 });
+    this.event(
+      id,
+      status === 'failed'
+        ? { kind: 'done', status, error: error ?? { message: 'Request failed' }, ms: 10 }
+        : { kind: 'done', status, ms: 10 },
+    );
   }
   usage(id: string, input: number, output: number, cached = 0) {
     const u = (i: number, o: number, c: number): TokenUsage => ({

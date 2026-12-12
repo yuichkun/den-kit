@@ -253,21 +253,25 @@ export default defineConfig(({ mode }) => ({
     cors: false,
     fs: {
       allow: [kit],
+      // Setting deny replaces Vite's defaults. Keep those protections and exclude
+      // local logs and runtime homes in the checkout.
       deny: [
         '.env',
         '.env.*',
-        '*.{crt,pem}',
+        '*.{crt,pem,key,p12,pfx,cer,der}',
+        '.npmrc',
+        '.yarnrc.yml',
         '**/.git/**',
-        '**/.codex-home/**',
         '**/.logs/**',
         '**/.desktop-build/**',
         '**/release/**',
         '**/.claude/**',
+        '**/.den-kit/**',
+        '**/.*-home/**',
       ],
     },
-    // Codex's home (bridge/codex/process.ts): the plugins Codex writes there hold tsconfig.json files, and Vite
-    // reloads every open page when a tsconfig.json it watches changes. Nothing den-kit serves comes from there.
-    watch: { ignored: ['**/.codex-home/**'] },
+    // Local tool data can contain project configs that would trigger an editor reload.
+    watch: { ignored: ['**/.*-home/**'] },
     proxy: {
       '/__kit/ws': { target: `ws://127.0.0.1:${bridgePort}`, ws: true },
       '/__kit/token': { target: `http://127.0.0.1:${bridgePort}` },

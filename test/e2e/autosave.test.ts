@@ -1,4 +1,4 @@
-// A code part keeps moving a control while the person edits. Read the host's
+// Only one window saves the work, even before a starter is chosen. Read the host's
 // stored record before pagehide, which would otherwise hide a missed autosave.
 import { after, before, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,6 +10,40 @@ before(async () => {
 });
 after(async () => {
   await h?.close();
+});
+
+it('two simultaneous first launches share one autosave and leave it empty until a work opens', async () => {
+  const context = await h.browser.newContext();
+  try {
+    const pages = await Promise.all([context.newPage(), context.newPage()]);
+    await Promise.all(
+      pages.map(async page => {
+        await page.goto(h.url);
+        await page.locator('[data-testid=start-screen], [data-testid=work-refused]').waitFor();
+      }),
+    );
+    const [a, b] = pages;
+    const [owner, refused] = (await a.getByTestId('start-screen').isVisible()) ? [a, b] : [b, a];
+    assert.ok(await owner.getByTestId('start-screen').isVisible());
+    assert.ok(await refused.getByTestId('work-refused').isVisible());
+    assert.doesNotMatch(await refused.getByTestId('work-refused').innerText(), /Bass/);
+    assert.equal(await refused.getByTestId('patch-name').count(), 0);
+    await owner.waitForTimeout(500);
+    assert.equal(
+      await owner.evaluate(() => (window as any).__kit.host.storage.read('den-kit:editor:work')),
+      null,
+    );
+    await owner.close();
+    await refused.reload();
+    const start = refused.getByTestId('start-screen');
+    await start.getByRole('button', { name: 'Pad', exact: true }).click();
+    await start.waitFor({ state: 'detached' });
+    await refused.reload();
+    await refused.getByTestId('start-screen').waitFor({ state: 'detached' });
+    assert.equal(await refused.getByTestId('patch-name').inputValue(), 'Pad');
+  } finally {
+    await context.close();
+  }
 });
 
 it(

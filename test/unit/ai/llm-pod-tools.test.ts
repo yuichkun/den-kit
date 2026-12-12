@@ -77,7 +77,7 @@ function fakePod(
     },
     projectDir: () => '/home/user/work',
     parts: () => state.parts,
-    status: () => ({ state: 'ready', message: 'Ready.', portal: 'http://127.0.0.1:1/' }),
+    status: () => ({ state: 'ready', message: 'Ready.' }),
   };
   return { pod, state };
 }
@@ -123,7 +123,7 @@ describe('pod tools: specs and instructions', () => {
   it('the tools exist and the instructions tell the model it has a shell and files in the pod', () => {
     for (const name of ['kit_bash', 'kit_read_file', 'kit_write_file'])
       expect(KIT_TOOL_NAMES.has(name)).toBe(true);
-    const text = developerInstructions('…');
+    const text = developerInstructions('…', { workspace: true, subAgents: 4 });
     expect(text).not.toMatch(/cannot run shell commands/);
     expect(text).toMatch(/kit_bash runs commands there/);
     expect(text).toMatch(/AGENTS\.md/);

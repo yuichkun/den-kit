@@ -1,92 +1,68 @@
 <script setup lang="ts">
-// The AI's status in the AI panel's header: signed in, starting, needing sign-in or
-// broken, as the host words it, and usage when it runs high.
 import { computed } from 'vue';
 import type { AI } from '../host/ai.ts';
 
 const props = defineProps<{ bridge: AI }>();
-const b = props.bridge;
-// The host words the status for the people who use it (src/host/ai.ts).
-const technical = b.wording.technical;
-const bridgeTitle = computed(() =>
-  !technical
-    ? 'The AI connection was lost. Click to reconnect.'
-    : b.state.value === 'online'
-      ? 'AI bridge connected'
-      : b.detail.value || 'AI offline',
-);
-// The LLM (Codex): signed in, starting, needs sign-in, or broken; usage when it gets high.
-const codex = computed(() => {
-  const c = b.status.value?.codex;
-  if (b.state.value !== 'online' || !c) return null;
-  const why = technical ? [c.detail, c.fix].filter(Boolean).join('\n') : '';
-  if (c.state === 'off')
-    return {
-      cls: 'off',
-      text: 'AI unavailable',
-      title: why || 'AI is unavailable. Click to reconnect.',
-      retry: true,
-    };
-  if (c.state === 'starting')
-    return {
-      cls: 'wait',
-      text: 'AI starting…',
-      title: technical ? (c.detail ?? 'Starting AI…') : 'AI is starting. Try again in a moment.',
-    };
-  if (c.state === 'login')
-    return {
-      cls: 'wait',
-      text: 'ChatGPT: sign in',
-      title: why || 'Open Settings to sign in with ChatGPT.',
-      retry: true,
-    };
-  if (c.state === 'error')
-    return {
-      cls: 'error',
-      text: 'AI disconnected',
-      title: technical ? `${why}\n(click to retry)` : 'AI could not connect. Click to reconnect.',
-      retry: true,
-    };
-  const usage = c.rateLimit?.usedPercent ?? 0;
-  const resets = c.rateLimit?.resetsAt
-    ? ` · resets ${new Date(c.rateLimit.resetsAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-    : '';
-  return {
-    cls: usage >= 90 ? 'error' : usage >= 70 ? 'wait' : 'ok',
-    text: usage >= 50 ? `AI ${usage}%` : 'AI',
-    title: `${c.model ?? 'ChatGPT'}${c.plan ? ` · ChatGPT ${c.plan}` : ''}${c.rateLimit ? ` · ${usage}% of the usage window used${resets}` : ''}`,
-  };
-});
-function retryCodex() {
-  if (b.account && b.status.value?.codex.state === 'login') {
-    window.dispatchEvent(new Event('den-kit:open-settings'));
-    return;
+const status = computed(() => {
+  const state = props.bridge.state.value;
+  if (state.connection === 'connecting')
+    return { text: 'Connecting…', title: 'Connecting to AI', cls: 'wait' };
+  if (state.connection !== 'online')
+    return { text: 'AI offline', title: state.detail, cls: 'error', action: 'restart' };
+  const runtime = state.runtime;
+  switch (runtime.state) {
+    case 'starting':
+      return { text: 'AI starting…', title: 'Starting AI', cls: 'wait' };
+    case 'setup':
+      return {
+        text: 'Set up AI',
+        title: runtime.fix,
+        cls: 'wait',
+        action: props.bridge.access ? 'settings' : 'restart',
+      };
+    case 'error':
+      return {
+        text: 'Reconnect AI',
+        title: [runtime.detail, runtime.fix].filter(Boolean).join(' '),
+        cls: 'error',
+        action: 'restart',
+      };
+    case 'ok': {
+      const usage = runtime.plan?.rateLimit;
+      const percent = usage?.usedPercent ?? 0;
+      const reset = usage?.resetsAt ? new Date(usage.resetsAt * 1000).toLocaleString() : '';
+      return {
+        text: percent >= 50 ? `AI ${percent}%` : 'AI',
+        title: [
+          runtime.model,
+          runtime.plan?.name,
+          usage ? `${percent}% used` : '',
+          reset ? `Resets ${reset}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        cls: percent >= 90 ? 'error' : percent >= 70 ? 'wait' : 'ok',
+      };
+    }
   }
-  if (codex.value && 'retry' in codex.value) b.codexRetry();
+});
+function activate() {
+  if (status.value.action === 'settings') window.dispatchEvent(new Event('den-kit:open-settings'));
+  else props.bridge.restart();
 }
 </script>
-
 <template>
-  <span class="ai-status" data-testid="ai-status" :data-state="b.state.value">
-    <span
-      v-if="b.state.value !== 'online'"
-      class="chip off"
-      :title="bridgeTitle"
-      @click="b.retryNow()"
-      >● AI offline</span
+  <span class="ai-status" data-testid="ai-status" :data-state="bridge.state.value.connection">
+    <button
+      v-if="status.action"
+      class="chip clickable"
+      :class="status.cls"
+      :title="status.title"
+      @click="activate"
     >
-    <template v-else>
-      <span
-        v-if="codex"
-        class="chip"
-        :class="[codex.cls, { clickable: 'retry' in codex }]"
-        :title="codex.title"
-        data-testid="ai-status-codex"
-        :data-state="b.status.value?.codex.state"
-        @click="retryCodex"
-        >● {{ codex.text }}</span
-      >
-    </template>
+      ● {{ status.text }}
+    </button>
+    <span v-else class="chip" :class="status.cls" :title="status.title">● {{ status.text }}</span>
   </span>
 </template>
 

@@ -4,7 +4,8 @@
 // patch keys (⌘A, nudge, duplicate, redo, fit, zoom), the plugin view that scales to
 // its window (Patch ⇄ Plugin, Play ⇄ Edit, full screen), the computer keys (octaves,
 // ⌘. stops every note) and the start screen that appears only when asked for. Fake
-// Codex only.
+// the model only.
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -51,11 +52,14 @@ const KNOBS = `k => {
 }`;
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 describe('the AI panel', () => {
@@ -125,9 +129,16 @@ describe('the AI panel', () => {
   it('requests go to the LLM without choosing a route; the keys play and hand edits land while it works; Esc stops it; no buttons to pick', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
-    await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-      timeout: 30000,
-    });
+    await page.waitForFunction(
+      () => {
+        const state = (window as any).__kit.bridge.state.value;
+        return state.connection === 'online' && state.runtime.state === 'ok';
+      },
+      null,
+      {
+        timeout: 30000,
+      },
+    );
     await page.keyboard.press('Control+k');
     await page.keyboard.type('make it pop somehow');
     await page.keyboard.press('Enter');
@@ -236,6 +247,25 @@ describe('patch keys', () => {
 });
 
 describe('the plugin view', () => {
+  it('stays in Play on view shortcuts in full screen', async () => {
+    const { page, errors } = await openKit(h);
+    await page.keyboard.press('Control+Shift+KeyF');
+    await page.getByTestId('leave-focus').waitFor();
+    for (const shortcut of ['Control+KeyE', 'Control+Alt+KeyE']) {
+      await page.keyboard.press(shortcut);
+      assert.ok(await page.locator('[data-testid=plugin-view] .stage:not(.editing)').isVisible());
+      assert.ok(await page.getByTestId('leave-focus').isVisible());
+    }
+    await page.keyboard.press('Control+Alt+KeyN');
+    await page.locator('[data-work=acid]').click();
+    await page.getByTestId('start-screen').waitFor({ state: 'detached' });
+    assert.ok(await page.locator('[data-testid=plugin-view] .stage:not(.editing)').isVisible());
+    await page.keyboard.press('Escape');
+    await page.getByTestId('patch-view').waitFor();
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   for (const origin of ['Patch', 'Edit', 'Play']) {
     it(`returns to ${origin} after toggling full screen twice`, async () => {
       const { page } = await openKit(h);
@@ -336,6 +366,38 @@ describe('the plugin view', () => {
 });
 
 describe('widgets under the mouse', () => {
+  it('matches the printed letters to playable MIDI notes at both octave limits', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const keyboard = page.getByTestId('keyboard');
+    for (const [key, presses, start] of [
+      ['z', 4, 0],
+      ['x', 9, 108],
+    ] as const) {
+      for (let i = 0; i < presses; i++) await page.keyboard.press(key);
+      const notes = await keyboard
+        .locator('[data-note]')
+        .evaluateAll(keys => keys.map(el => Number(el.getAttribute('data-note'))));
+      assert.ok(notes.every(n => n >= 0 && n <= 127));
+      for (const [offset, letter] of [...'awsedftgyhujk'].entries()) {
+        const note = start + offset;
+        const label = keyboard.locator(`[data-note="${note}"] .k`);
+        assert.equal(await label.textContent(), letter.toUpperCase());
+        await page.keyboard.down(letter);
+        assert.deepEqual(await kit(page, k => k.heldNotes.value), [note]);
+        await page.keyboard.up(letter);
+        const bounds = (await label.boundingBox())!;
+        await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+        await page.mouse.down();
+        assert.deepEqual(await kit(page, k => k.heldNotes.value), [note]);
+        await page.mouse.up();
+        assert.deepEqual(await kit(page, k => k.heldNotes.value), []);
+      }
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a knob drag ends on release (two drags are two undo steps); a key played with the mouse stops on release; Z and X move the octave, ⌘. stops every note', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
@@ -516,12 +578,12 @@ describe('the start screen', () => {
     assert.ok(await page.isVisible('[data-testid=start-limit]'));
     await page.fill('[data-testid=start-describe]', '');
     assert.equal(await page.locator('[data-testid=start-limit]').count(), 0);
-    const requestsBefore = h.codex!.sent('turn/start').length;
+    const requestsBefore = fixture.requests.length;
     await page.keyboard.type('build a bass');
     await page.keyboard.press('Enter');
     const line = await settled(page, 'build a bass');
     assert.equal(line.route, 'llm');
-    assert.equal(h.codex!.sent('turn/start').length, requestsBefore + 1);
+    assert.equal(fixture.requests.length, requestsBefore + 1);
     assert.equal(line.status, 'applied', JSON.stringify(line));
     assert.ok(
       await kit(page, k =>

@@ -14,14 +14,7 @@ import { attachmentsOf, type Attachment } from '../ai/attachments.ts';
 import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
 import { useKeys, useSession } from './context.ts';
-import {
-  codeEditorOpen,
-  dialogOpen,
-  heldByPen,
-  inspectorNavigation,
-  offerEnter,
-  startScreenOpen,
-} from './keys.ts';
+import { offerEnter, startScreenOpen } from './keys.ts';
 import { sketchSummary, type SketchView } from '../ai/sketch.ts';
 import { takeSketch } from './sketch-send.ts';
 
@@ -132,7 +125,17 @@ async function send(value: string) {
   pinned = true; // a request sent ends the reading: its line shows
   let attached = attachments.value.length ? attachments.value.map(a => ({ ...a })) : undefined;
   leftOut.value = []; // left out of that request only
+  // Undoing a starter can change the conversation while its picture is drawn, even with the same work id.
+  const epoch = session.loadEpoch.value;
   const taken = sketched ? await sketchNow() : null;
+  if (session.loadEpoch.value !== epoch) {
+    if (!text.value) {
+      text.value = value;
+      resize();
+    }
+    session.toast('info', 'The work changed while preparing the sketch. The request was not sent.');
+    return;
+  }
   if (!taken) {
     if (!request) return;
     requests.run(request, { via: 'typed', attached });
@@ -158,7 +161,13 @@ async function sketchNow() {
   session.inking.value = null;
   preparing.value = true;
   try {
-    return await takeSketch(session, { pictures: !!session.bridge?.status.value?.codex.images });
+    const state = session.bridge?.state.value;
+    return await takeSketch(session, {
+      pictures:
+        state?.connection === 'online' &&
+        state.runtime.state === 'ok' &&
+        state.runtime.capabilities.images,
+    });
   } finally {
     preparing.value = false;
   }
@@ -249,7 +258,7 @@ const meta = (o: Outcome) =>
         .filter(Boolean)
         .join(' · ');
 const routeTitle = (o: Outcome) =>
-  technical && o.route === 'llm' ? 'Answered by the LLM (Codex)' : 'Request duration';
+  technical && o.route === 'llm' ? 'Answered by the LLM' : 'Request duration';
 
 // ---- keys --------------------------------------------------------------------
 const inPrompt = (e: Event) => e.target === input.value;
@@ -266,51 +275,6 @@ function keydown(e: KeyboardEvent) {
   if (mod && !e.altKey && e.code === 'KeyK') {
     e.preventDefault();
     focus();
-    return;
-  }
-  // Drawing: Esc puts the pen down (before anything else it would do); ⌘Z and ⇧⌘Z (or ⌘Y) take back and do again
-  // changes to the sketch, not edits; the editing keys are held back. A dialog or a code editor over the views keeps
-  // all of them, and on a view the pen does not draw on (the code, the project) they are that view's.
-  if (
-    session.inking.value &&
-    inkView.value &&
-    !inOtherField(e) &&
-    !dialogOpen() &&
-    !codeEditorOpen()
-  ) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      session.inking.value = null;
-      return;
-    }
-    if (mod && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY') && !inPrompt(e)) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (e.code === 'KeyZ' && !e.shiftKey) session.undoMark(inkView.value);
-      else session.redoMark(inkView.value);
-      return;
-    }
-    // The keys that edit the patch or the plugin do nothing: the pen only draws.
-    if (!inPrompt(e) && !inspectorNavigation(e) && heldByPen(e)) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      return;
-    }
-  }
-  // P picks up the pen over the patch or the plugin (or puts it down).
-  if (
-    e.code === 'KeyP' &&
-    !mod &&
-    !e.altKey &&
-    !e.shiftKey &&
-    !e.repeat &&
-    !inPrompt(e) &&
-    !inOtherField(e) &&
-    (inking.value || inkView.value)
-  ) {
-    e.preventDefault();
-    togglePen();
     return;
   }
   if (e.key === 'Escape' && props.shown && !inOtherField(e) && llm?.busy.value) {

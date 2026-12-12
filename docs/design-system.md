@@ -82,6 +82,8 @@ data. Who pays for a service and whose account or key it uses, the plumbing betw
 and its services, and switches that compare implementations stay off them. A technical
 detail that is needed goes in the developer docs or in a section labeled Diagnostics, and
 a failure tells the person what they can do, not how to set up a development environment.
+Where the person chooses or sets up how the AI is reached and paid for, Settings names
+those ways, in the host's words.
 A shortcut is named with the host's names of the keys (`useKeys` in
 [context.ts](../src/editor/context.ts)), never written as ⌘ or Ctrl, so each person sees
 their own keyboard's names.

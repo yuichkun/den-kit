@@ -1,21 +1,11 @@
 // The preload bridge between the desktop app's main process and its page
 // (desktop/preload.ts): what the page may ask the main process for.
 import type { PageRect, UpdateStatus } from '../../src/host/index.ts';
-import type { AIModel, AISettings, CodexStatus } from '../../src/host/ai.ts';
 
 export type { UpdateStatus };
-export type DesktopSettings = AISettings;
-export type DesktopModel = AIModel;
 export interface DesktopInfo {
   version: string;
-  settings: DesktopSettings;
-  models: DesktopModel[];
-  codex: CodexStatus;
-  aiBusy: boolean;
-  chatGPTSignedIn: boolean;
   podConfigured: boolean;
-  login: 'idle' | 'starting' | 'waiting' | 'checking' | 'canceling' | 'complete' | 'error';
-  loginError?: string;
   update: UpdateStatus;
 }
 export interface DesktopRuntime {
@@ -25,12 +15,6 @@ export interface DesktopAPI {
   runtime: DesktopRuntime;
   capturePage(rect: PageRect): Promise<string>;
   info(): Promise<DesktopInfo>;
-  saveSettings(settings: DesktopSettings): Promise<DesktopInfo>;
-  signIn(): Promise<void>;
-  cancelSignIn(): Promise<void>;
-  signOut(): Promise<void>;
-  reconnectAI(): Promise<DesktopInfo>;
-  openUsage(): Promise<void>;
   checkForUpdates(): Promise<DesktopInfo>;
   /** Saves the work, then quits and installs the downloaded update. */
   installUpdate(): Promise<void>;
@@ -38,7 +22,7 @@ export interface DesktopAPI {
   storage(request: StorageRequest): Promise<unknown>;
   /** A file from a public URL (desktop/fetch.ts). */
   fetch(url: string, maxBytes: number): Promise<{ bytes: Uint8Array; type: string; url: string }>;
-  /** Open or close a work's sandbox origin (desktop/sandbox.ts). */
+  /** Open or close a work's sandbox origin (sandbox/desktop.ts). */
   sandbox(request: SandboxRequest): Promise<void>;
   /** A work's code part tried to reach something it may not. */
   onSandboxRefused(

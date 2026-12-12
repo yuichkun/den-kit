@@ -50,7 +50,9 @@ describe('faces and the LLM', () => {
     expect(apply.description).toContain('"op":"putFace"');
     expect(apply.description).toMatch(/"face":\{"width"/);
     expect(JSON.stringify(apply.inputSchema)).toContain('putFace');
-    expect(developerInstructions('')).toMatch(/A part can have a face/);
+    expect(developerInstructions('', { workspace: true, subAgents: 4 })).toMatch(
+      /A part can have a face/,
+    );
     expect(apply.description).toContain('"op":"makeScreenPart"');
     expect(JSON.stringify(apply.inputSchema)).toContain('makeScreenPart');
   });

@@ -5,7 +5,7 @@ release/
 .env
 .env.*
 !.env.example
-.codex-home/
+.*-home/
 .logs/
 test-results/
 .DS_Store

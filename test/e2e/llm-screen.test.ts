@@ -4,6 +4,7 @@
 // again — and the person sees it land on the plugin; one ⌘Z takes it all back.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import type { Page } from 'playwright';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
@@ -11,11 +12,14 @@ const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 describe('the LLM builds the plugin screen', () => {
@@ -25,9 +29,16 @@ describe('the LLM builds the plugin screen', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
+      await page.waitForFunction(
+        () => {
+          const s = (window as any).__kit.bridge.state.value;
+          return s.connection === 'online' && s.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
       const before = await kit(page, k =>
         JSON.stringify({
           ui: k.doc.value.ui,
@@ -52,6 +63,7 @@ describe('the LLM builds the plugin screen', () => {
       });
       assert.equal(line.status, 'applied', JSON.stringify(line));
       assert.equal(line.label, 'Built a night-drive screen (fixed 2 issues found by the checks)');
+      assert.equal(line.steps.filter((s: string) => s.startsWith('listened (')).length, 1);
       assert.equal(line.screen, true);
       assert.ok(
         line.steps.some((s: string) => /^looked at the screen \(\d+ to fix\)$/.test(s)),
@@ -77,14 +89,14 @@ describe('the LLM builds the plugin screen', () => {
           `${knob} → ${target}`,
         );
       // The model saw the problems, and a picture of the screen.
-      const looks = h.codex!.mcpCalls().filter(c => /Looked at the plugin/.test(c.text));
+      const looks = fixture.looks.filter(c => /Looked at the plugin/.test(c.text));
       assert.equal(looks.length, 2);
       assert.match(looks[0]!.text, /overlap/);
       assert.match(looks[0]!.text, /text2 .*hard to read/);
       assert.match(looks[1]!.text, /found nothing to fix/);
       assert.deepEqual(looks[0]!.types, ['text', 'image']);
-      assert.equal(looks[0]!.images[0]!.mimeType, 'image/png');
-      assert.match(looks[0]!.images[0]!.prefix, /^iVBORw0KGgo/);
+      assert.equal(looks[0]!.mime, 'image/png');
+      assert.match(looks[0]!.prefix!, /^iVBORw0KGgo/);
       // The panel offers to show the plugin; it shows the new screen.
       await page.click('[data-testid=ai-show-plugin]');
       await page.waitForSelector('[data-testid=plugin-view] [data-element=text1]');
@@ -104,7 +116,7 @@ describe('the LLM builds the plugin screen', () => {
         before,
       );
       assert.deepEqual(errors, []);
-      assert.deepEqual(h.codex!.violations(), []);
+      assert.deepEqual(fixture.errors, []);
       await page.close();
     },
   );
@@ -161,10 +173,17 @@ describe('the LLM builds the plugin screen', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
-      const from = h.codex!.mcpCalls().length;
+      await page.waitForFunction(
+        () => {
+          const s = (window as any).__kit.bridge.state.value;
+          return s.connection === 'online' && s.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
+      const from = fixture.looks.length;
       await page.keyboard.press('Control+k');
       await page.keyboard.type('make a photo screen');
       await page.keyboard.press('Enter');
@@ -176,15 +195,12 @@ describe('the LLM builds the plugin screen', () => {
         null,
         { timeout: 90000 },
       );
-      const look = h
-        .codex!.mcpCalls()
-        .slice(from)
-        .find(c => c.tool === 'kit_look');
+      const look = fixture.looks.slice(from).at(-1);
       assert.ok(look, 'kit_look was called');
       assert.match(look.text, /^Looked at the plugin \(1200×1200\)\. The picture is attached\./);
       assert.doesNotMatch(look.text, /too large/);
       assert.deepEqual(look.types, ['text', 'image'], look.text);
-      assert.equal(look.images[0]!.mimeType, 'image/png');
+      assert.equal(look.mime, 'image/png');
       // At its full 1200 px the PNG of this photo is too large for the bridge (2,000,000 characters).
       const full = await kit(page, async k => (await k.look({ picture: true })).png.length);
       assert.ok(Math.ceil(full / 3) * 4 > 2_000_000, `${full} bytes`);

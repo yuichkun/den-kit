@@ -129,7 +129,7 @@ export interface HistoryListener {
 
 /** The editor's own records in the host's storage (the work, the person's parts, the stylus setting). */
 export const RECORD_PREFIX = 'den-kit:editor:';
-const AUTOSAVE_KEY = `${RECORD_PREFIX}work`;
+export const AUTOSAVE_KEY = `${RECORD_PREFIX}work`;
 /** Which conversation (the runtime's id) is a work's: the host keeps that, never what was said. */
 const CONVERSATION_KEY = 'den-kit:conversation:';
 /** How far below the one before each next Sampler of one drop lands: clear of it, on the patch's grid. */
@@ -166,7 +166,7 @@ export class KitSession {
   readonly history = markRaw(new History());
   /** The open work is this window's alone (another window holding it is refused). */
   readonly lock = new WorkLock();
-  /** Set when the work this window would open is open in another window: the window shows that instead, and saves nothing. */
+  /** Why this window cannot open the editor. A refused window saves nothing. */
   readonly refused = ref<string | null>(null);
   readonly historyVersion = ref(0);
   /** My parts, as last read from storage. */
@@ -226,7 +226,7 @@ export class KitSession {
   readonly keys: KeyNames;
   /** The LLM request history; null when not wired (unit tests). */
   requests: AiRequests | null = null;
-  /** The LLM path (Codex through the bridge); null when not wired. */
+  /** The LLM path (provided by the host); null when not wired. */
   llm: LlmController | null = null;
   /** The pod (BrowserPod): the screen project's workbench for the AI and the person; null when not wired (unit tests). */
   pod: PodSession | null = null;
@@ -276,6 +276,7 @@ export class KitSession {
   private marksBack = new Map<string, Mark[]>();
   private compileSerial = 0;
   private compileTimer: ReturnType<typeof setTimeout> | null = null;
+  private autosaveHeld: boolean;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private saveMaxTimer: ReturnType<typeof setTimeout> | null = null;
   private toastSerial = 0;
@@ -284,6 +285,7 @@ export class KitSession {
   constructor(
     options: {
       storage?: StorageLike | null;
+      deferAutosave?: boolean;
       createWorker?: () => Worker;
       engine?: AudioEngine;
       compileTimeoutMs?: number;
@@ -293,8 +295,11 @@ export class KitSession {
     } = {},
   ) {
     this.host = options.host ?? null;
+    this.autosaveHeld = !!options.deferAutosave;
     this.keys = this.host?.keys ?? macKeys;
-    this.screen = markRaw(new ScreenShare(this.host?.screenCapture ?? null));
+    this.screen = markRaw(
+      new ScreenShare(this.host?.ai?.kind === 'ai' ? this.host.ai.screenCapture : null),
+    );
     this.storage = options.storage === undefined ? safeStorage() : options.storage;
     this.assets = markRaw(options.assets ?? new AssetStore(this.host?.storage ?? null));
     this.engine = markRaw(
@@ -427,15 +432,13 @@ export class KitSession {
     this.edgeSelection.value = [];
     this.partPath.value = [];
     this.solo.value = null;
-    // Marks were about the patch that was there.
-    this.sketch.value = { plugin: [], patch: [] };
-    this.sentMarks.value = {};
-    this.markSteps.value = {};
-    this.inking.value = null;
-    this.loadEpoch.value++;
+    this.patchReplaced();
     this.afterChange(true);
-    // A work opened brings back the sound ⌘. stopped, also when its sound compiles to the same patch.
-    if (this.soundStopped.value) this.engine.resume();
+    // Reopening the same sound needs no swap. Otherwise drop the stopped work before the next one loads.
+    if (this.soundStopped.value) {
+      if (this.engine.currentHash === this.generated.value.hash) this.engine.resume();
+      else this.engine.unload();
+    }
   }
 
   // ---- My parts: saved parts every patch can place -----------------------------------------
@@ -840,6 +843,14 @@ export class KitSession {
   }
 
   // ---- the sketch ----
+  /** A replacement, including undo or redo, leaves the old patch's marks and pending edits behind. */
+  private patchReplaced() {
+    this.sketch.value = { plugin: [], patch: [] };
+    this.sentMarks.value = {};
+    this.markSteps.value = {};
+    this.inking.value = null;
+    this.loadEpoch.value++;
+  }
   /** The first stroke a stylus draws by itself says so (someone using a pen as their mouse may not want it). */
   stylusNoticed() {
     if (this.stylusTold) return;
@@ -1117,10 +1128,10 @@ export class KitSession {
       return null;
     }
     this.doc.value = this.otherSide(r.tx, r.doc);
-    this.pruneSelection();
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
-    if (r.tx.replaced) this.loadEpoch.value++;
+    this.pruneSelection();
+    if (r.tx.replaced) this.patchReplaced();
     this.marksAgain(r.tx, true);
     if (r.kept.length)
       this.toast(
@@ -1134,10 +1145,10 @@ export class KitSession {
     const r = this.history.redo(this.doc.value, { catalog });
     if (r) {
       this.doc.value = this.otherSide(r.tx, r.doc);
-      this.pruneSelection();
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
-      if (r.tx.replaced) this.loadEpoch.value++;
+      this.pruneSelection();
+      if (r.tx.replaced) this.patchReplaced();
       this.marksAgain(r.tx, false);
       for (const l of this.historyListeners) l('redo', r.tx);
     }
@@ -1145,10 +1156,15 @@ export class KitSession {
   }
   private pruneSelection() {
     const { nodes, ui, edges } = this.doc.value;
+    const here = (id: string) => Object.hasOwn(nodes, id) && nodes[id]!.inside === this.scope.value;
     this.selection.value = this.selection.value.filter(
-      id => Object.hasOwn(nodes, id) || Object.hasOwn(ui.elements, id),
+      id =>
+        Object.hasOwn(ui.elements, id) ||
+        (this.seeing.value.view === 'plugin' ? Object.hasOwn(nodes, id) : here(id)),
     );
-    this.edgeSelection.value = this.edgeSelection.value.filter(id => Object.hasOwn(edges, id));
+    this.edgeSelection.value = this.edgeSelection.value.filter(
+      id => Object.hasOwn(edges, id) && here(edges[id]!.from.node),
+    );
   }
   /**
    * Undoing or redoing a fresh start opens the work on its other side again, with that work's own id (and so
@@ -1168,7 +1184,8 @@ export class KitSession {
    */
   private opened(id: string, name: string) {
     void this.lock.claim(id).then(ours => {
-      if (!ours && this.doc.value.id === id) this.refused.value = name;
+      if (!ours && this.doc.value.id === id)
+        this.refused.value = `“${name}” is open in another den-kit window.`;
     });
     this.conversation.value = this.conversations.get(id) ?? null;
     if (!this.conversations.has(id)) void this.readConversation(id);
@@ -1815,6 +1832,7 @@ export class KitSession {
     at: XY,
     inside?: string,
   ): Promise<string[]> {
+    const epoch = this.loadEpoch.value;
     const kept: Array<{ meta: AssetMeta; name: string; label: string }> = [];
     for (const file of files) {
       const name = file.name ?? 'file';
@@ -1830,6 +1848,10 @@ export class KitSession {
         kept.push({ meta, name, label: name.trim().replace(/\.[^.]+$/, '') || meta.name });
       } catch (error) {
         this.toast('warn', error instanceof Error ? error.message : String(error));
+      }
+      if (this.loadEpoch.value !== epoch) {
+        this.toast('info', 'The work changed. Drop the sound files again to add them here.');
+        return [];
       }
     }
     if (!kept.length) return [];
@@ -1863,7 +1885,7 @@ export class KitSession {
       return [];
     }
     await this.syncAssets();
-    return r.created;
+    return this.loadEpoch.value === epoch ? r.created : [];
   }
 
   /**
@@ -1899,8 +1921,14 @@ export class KitSession {
         : 'den-kit could not save your changes; export the work to keep it.';
     this.toast('warn', message, key);
   }
+  /** Start saving once the work is ours and the first start screen has closed. */
+  beginAutosave({ immediate = false }: { immediate?: boolean } = {}) {
+    this.autosaveHeld = false;
+    if (immediate) this.saveNow();
+    else this.scheduleSave();
+  }
   private scheduleSave() {
-    if (!this.storage || this.refused.value) return;
+    if (this.autosaveHeld || !this.storage || this.refused.value) return;
     if (this.saveTimer) clearTimeout(this.saveTimer);
     // Coalesce a drag's moves, but keep saving while changes continue.
     this.saveTimer = setTimeout(() => this.saveNow(), 250);
@@ -1916,7 +1944,7 @@ export class KitSession {
       this.saveMaxTimer = null;
     }
     if (this.refused.value || !this.storage) return;
-    if (this.unreadHeld) return;
+    if (this.autosaveHeld || this.unreadHeld) return;
     try {
       this.storage.setItem(AUTOSAVE_KEY, JSON.stringify(makeSaveRecord(this.doc.value)));
     } catch {

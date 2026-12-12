@@ -56,7 +56,9 @@ function workspace(library: Library) {
 
 describe('My parts and the LLM', () => {
   it('the rules and the tools mention My parts; the block list shows them with their ports', async () => {
-    expect(developerInstructions('')).toMatch(/My parts are the person's own saved parts/);
+    expect(developerInstructions('', { workspace: true, subAgents: 4 })).toMatch(
+      /My parts are the person's own saved parts/,
+    );
     const apply = KIT_TOOLS.find(t => t.name === 'kit_apply_ops')!;
     expect(apply.description).toContain('"op":"placeMyPart"');
     expect(JSON.stringify(apply.inputSchema)).toContain('placeMyPart');

@@ -1,6 +1,8 @@
 name: CI
 on:
   pull_request:
+  # Run the installer exercise on its own from a branch.
+  workflow_dispatch:
   # The Release workflow reruns every check on the exact merge commit it is about to publish.
   workflow_call:
     inputs:
@@ -14,8 +16,14 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  verify:
+  suites:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Separate runners keep the browser and audio tests serial on each machine.
+        suite: [checks, integration, 1/9, 2/9, 3/9, 4/9, 5/9, 6/9, 7/9, 8/9, 9/9]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,15 +36,45 @@ jobs:
       # vp comes from the lockfile like every other dependency, not from an outside install script.
       - run: npm ci
       - run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
-      - run: vp check
-      - run: vp exec playwright install --with-deps chromium
-      - run: vp run build
-      - run: vp run test
-      - run: vp run test:stories
+      - if: matrix.suite != 'integration'
+        run: vp exec playwright install --with-deps --only-shell chromium
+      - name: Check source, types, unit tests and stories
+        if: matrix.suite == 'checks'
+        run: |
+          vp check
+          vp run build
+          vp run test:unit
+          vp run test:stories
+      # The checks runner already type-checks this commit. Build just the files needed here.
+      - name: Run integration tests
+        if: matrix.suite == 'integration'
+        run: |
+          vp build
+          vp build --config vite.player.config.ts
+          vp run test:integration
+      - name: Run browser tests
+        if: contains(matrix.suite, '/')
+        env:
+          SHARD: ${{ matrix.suite }}
+        run: |
+          vp build --config vite.player.config.ts
+          node scripts/e2e-shard.ts "$SHARD"
+
+  # Branch protection requires this name. A failed or cancelled suite must fail the check.
+  verify:
+    needs: suites
+    if: always() && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.suites.result }}
+        run: test "$RESULT" = success
 
   # Package both Mac architectures without signing, secrets or publication, so packaging problems show up
   # in the pull request instead of in a release.
   desktop-package:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -56,8 +94,29 @@ jobs:
         run: |
           vp run desktop:build
           vp exec electron-builder --config electron-builder.yml --mac --publish never -c.mac.identity=null
-      - name: Check both architectures, the update feed and the bundled Codex CLI
+      - name: Check both architectures and the update feed
         run: vp run desktop:check-artifacts release
       # The works' sandbox in Electron: what a code part can reach, its frame, WebRTC, DNS prefetching, devices.
       - name: Check the sandbox in Electron
         run: vp run test:desktop
+
+  windows-installer:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run build:renderer
+      - run: node scripts/build-desktop.ts
+      - name: Install and update the x64 app from a loopback feed
+        run: npm run desktop:check-update
+      - name: Type-check the desktop build
+        if: ${{ !cancelled() }}
+        run: npm run typecheck

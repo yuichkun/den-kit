@@ -144,12 +144,13 @@ it('combines a short burst of moves while a press is being handled', async () =>
         },
       };`,
     );
-    const box = (await canvas.boundingBox())!;
     let handled = 0;
     page.on('console', msg => {
       if (msg.text() === 'drag move') handled++;
     });
-    await page.mouse.move(box.x + 10, box.y + 10);
+    // Play changes the toolbar height. Wait for the canvas to settle under the pointer.
+    await canvas.hover({ position: { x: 10, y: 10 } });
+    const box = (await canvas.boundingBox())!;
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 10 });
     await page.mouse.up();

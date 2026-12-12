@@ -45,8 +45,12 @@ function text(path: string): string {
   if (isGenerated(path)) return kit[path] ?? '';
   return (project.value?.files ?? templateFiles())[path] ?? '';
 }
+function canLeave() {
+  return !dirty.value || confirm(`Leave ${current.value} without keeping your changes?`);
+}
+defineExpose({ canLeave });
 function select(path: string) {
-  if (dirty.value && !confirm(`Leave ${current.value} without keeping your changes?`)) return;
+  if (!canLeave()) return;
   current.value = path;
   draft.value = text(path);
 }
@@ -92,6 +96,7 @@ function create() {
     select(path);
     return;
   }
+  if (!canLeave()) return;
   const r = session.commit(
     [{ op: 'setProjectFiles', files: withTemplate(session.doc.value.files, { [path]: '' }) }],
     { label: `New file ${path}` },
@@ -103,7 +108,7 @@ function create() {
   }
 }
 function remove() {
-  if (readOnly.value || !project.value?.files[current.value]) return;
+  if (readOnly.value || project.value?.files[current.value] === undefined) return;
   if (!confirm(`Delete ${current.value} from the work? (${keyName('mod+Z')} brings it back.)`))
     return;
   session.commit([{ op: 'setProjectFiles', files: { [current.value]: null } }], {
@@ -209,7 +214,7 @@ async function runCheck() {
   });
   const text = check.summary(pod.kind);
   pod.note(text.split('\n')[0]!);
-  session.bridge?.telemetry({
+  session.host?.telemetry?.({
     kind: 'pod-check',
     pod: pod.kind,
     ok: check.ok,

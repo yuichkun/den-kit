@@ -1272,22 +1272,17 @@ describe('patch editor', () => {
     // Edit layout: drag the widget.
     await page.click('[data-testid=plugin-edit]');
     const cell = page.locator(`[data-widget="${knobId}"]`);
+    const panelRect = () =>
+      page.evaluate(id => (window as any).__kit.doc.value.nodes[id].panel, knobId);
+    const original = await panelRect();
     const cb = (await cell.boundingBox())!;
+    const scale = cb.width / original.w;
     await dragBetween(page, { x: cb.x + 10, y: cb.y + 10 }, { x: cb.x + 130, y: cb.y + 50 });
-    const rect = await kit(
-      page,
-      k => Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').panel,
-    );
-    assert.ok(rect.x >= 100, JSON.stringify(rect));
+    const moved = await panelRect();
+    assert.ok(Math.abs(moved.x - original.x - 120 / scale) <= 1, JSON.stringify(moved));
+    assert.ok(Math.abs(moved.y - original.y - 40 / scale) <= 1, JSON.stringify(moved));
     await page.keyboard.press('Control+z');
-    assert.ok(
-      (
-        await kit(
-          page,
-          k => Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').panel,
-        )
-      ).x < 100,
-    );
+    assert.deepEqual(await panelRect(), original);
     await page.close();
   });
 
@@ -1681,7 +1676,7 @@ describe('patch editor', () => {
         /not a den-kit work file/.test(t.text),
       ),
     );
-    const exported: number[] = await kit(page, async k => Array.from(await k.exportWork()));
+    const exported: Uint8Array = await kit(page, k => k.exportWork());
     await kit(page, k => k.loadStarter('chorus'));
     await page.setInputFiles('[data-testid=import-file]', {
       name: 'bass.denkit',
@@ -1700,7 +1695,7 @@ describe('patch editor', () => {
   });
   it('an import that fails says why, and the same file can be chosen again', async () => {
     const { page } = await fresh();
-    const exported: number[] = await kit(page, async k => Array.from(await k.exportWork()));
+    const exported: Uint8Array = await kit(page, k => k.exportWork());
     await kit(page, k => k.loadStarter('chorus'));
     const file = {
       name: 'bass.denkit',
@@ -1736,6 +1731,8 @@ describe('patch editor', () => {
     const context = await h.browser.newContext();
     const a = await context.newPage();
     await a.goto(h.url);
+    await a.getByTestId('start-screen').waitFor();
+    await a.keyboard.press('Escape');
     await waitCompiled(a);
     assert.equal(await kit(a, k => k.commit([{ op: 'setName', name: 'from a' }]).ok), true);
     await kit(a, k => k.saveNow());
@@ -1744,7 +1741,7 @@ describe('patch editor', () => {
     await b.waitForSelector('[data-testid=work-refused]');
     assert.match(
       (await b.textContent('[data-testid=work-refused]')) ?? '',
-      /“from a” is open in another den-kit window/,
+      /den-kit is already open in another window/,
     );
     // The first window keeps the work; the second wrote nothing over it.
     assert.equal(await kit(a, k => k.commit([{ op: 'setName', name: 'still a' }]).ok), true);

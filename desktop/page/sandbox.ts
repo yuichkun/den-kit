@@ -1,10 +1,10 @@
 // The Sandbox interface (src/host) in the desktop app's page: each work's origin is
-// the app's local server under the work's own host name (desktop/sandbox.ts), on
+// the app's local server under the work's own host name (sandbox/desktop.ts), on
 // the port the page itself comes from.
 import type { Sandbox } from '../../src/host/index.ts';
 import type { DesktopAPI } from './api.ts';
 
-/** Where a work's files are served under its origin (desktop/sandbox.ts FILES_PATH). */
+/** Where a work's files are served under its origin (sandbox/desktop.ts FILES_PATH). */
 const FILES_PATH = '/__den-kit/files/';
 
 export function desktopSandbox(shell: Pick<DesktopAPI, 'sandbox' | 'onSandboxRefused'>): Sandbox {

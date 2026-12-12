@@ -1,17 +1,13 @@
 import { build } from 'esbuild';
-import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isProblem, resolveCodex } from '../bridge/codex/process.ts';
-import { MAC_ARCHES, stageMacCodex } from './codex-native.ts';
 import { BUNDLED_PACKAGES, desktopLicenses } from './licenses.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const staging = join(root, '.desktop-build');
 const app = join(staging, 'app');
 const resources = join(staging, 'resources');
-// One native Codex CLI per architecture; electron-builder copies the matching one into Resources/codex.
-const codex = join(staging, 'codex');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 rmSync(staging, { recursive: true, force: true });
 mkdirSync(app, { recursive: true });
@@ -33,6 +29,31 @@ const preload = await build({
   absWorkingDir: root,
   entryPoints: [join(root, 'desktop/preload.ts')],
   outfile: join(app, 'preload.cjs'),
+  platform: 'node',
+  format: 'cjs',
+  bundle: true,
+  external: ['electron'],
+  target: 'node24',
+  metafile: true,
+});
+const worker = await build({
+  absWorkingDir: root,
+  entryPoints: [join(root, 'desktop/ai-worker.ts')],
+  outfile: join(app, 'ai-worker.mjs'),
+  platform: 'node',
+  format: 'esm',
+  bundle: true,
+  banner: {
+    js: "import { createRequire as kitCreateRequire } from 'node:module'; const require=kitCreateRequire(import.meta.url);",
+  },
+  external: ['electron'],
+  target: 'node24',
+  metafile: true,
+});
+const keyPreload = await build({
+  absWorkingDir: root,
+  entryPoints: [join(root, 'desktop/key-preload.ts')],
+  outfile: join(app, 'key-preload.cjs'),
   platform: 'node',
   format: 'cjs',
   bundle: true,
@@ -65,38 +86,13 @@ writeFileSync(
 // Prevent the packager from walking up to the repository's development node_modules.
 mkdirSync(join(app, 'node_modules'));
 
-let codexVersion: string | null = null;
-if (process.platform === 'darwin') {
-  // Both Mac architectures ship from one build, so stage both Codex binaries from the locked packages.
-  for (const arch of MAC_ARCHES)
-    codexVersion = await stageMacCodex({ root, arch, destination: join(codex, arch) });
-} else {
-  const command = resolveCodex(root, {});
-  if (isProblem(command)) throw new Error(command.error);
-  // Keep the native CLI's relative layout, including its helper binaries and notices.
-  cpSync(dirname(dirname(command.command)), join(codex, process.arch), { recursive: true });
-  chmodSync(
-    join(codex, process.arch, 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex'),
-    0o755,
-  );
-  codexVersion = command.version;
-}
 // Help → Licenses (scripts/licenses.ts).
 writeFileSync(
   join(resources, 'licenses.html'),
   desktopLicenses({
     root,
     builds: [join(root, 'dist', BUNDLED_PACKAGES), join(root, 'dist/player', BUNDLED_PACKAGES)],
-    metafiles: [main.metafile, preload.metafile],
-    codex: {
-      version: codexVersion ?? 'unknown',
-      folders:
-        process.platform === 'darwin'
-          ? MAC_ARCHES.map(arch => join(codex, arch))
-          : [join(codex, process.arch)],
-    },
+    metafiles: [main.metafile, preload.metafile, worker.metafile, keyPreload.metafile],
   }),
 );
-console.log(
-  `Desktop built for ${process.platform === 'darwin' ? `macOS ${MAC_ARCHES.join(' and ')}` : `${process.platform}/${process.arch}`}; Codex ${codexVersion ?? 'version unknown'} bundled; BrowserPod configured.`,
-);
+console.log('Desktop app and notices built.');

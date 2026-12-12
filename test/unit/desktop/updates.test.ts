@@ -7,7 +7,7 @@ import {
 } from '../../../desktop/updates.ts';
 import type { UpdateStatus } from '../../../desktop/page/api.ts';
 
-function fakes() {
+function fakes(platform: 'mac' | 'windows' = 'mac', relaunch = true) {
   const handlers = new Map<string, (value?: unknown) => void>();
   const native = new Map<string, () => void>();
   const updater: AppUpdaterLike & { emit(event: string, value?: unknown): void } = {
@@ -41,7 +41,8 @@ function fakes() {
   const changes: UpdateStatus[] = [];
   const updates = new DesktopUpdates({
     updater,
-    native: { on: (event, listener) => native.set(event, listener) },
+    native: platform === 'mac' ? { on: (event, listener) => native.set(event, listener) } : null,
+    relaunch,
     timers,
     onChange: status => changes.push(status),
   });
@@ -73,6 +74,24 @@ describe('desktop updates', () => {
     scheduled[0]!.run();
     expect(updater.checkForUpdates).toHaveBeenCalledOnce();
   });
+
+  it.each([true, false])(
+    'stages a Windows download and restarts only on request (relaunch %s)',
+    async relaunch => {
+      const { updater, updates } = fakes('windows', relaunch);
+      updates.start();
+      expect(updates.status.state).toBe('idle');
+      expect(updater.autoInstallOnAppQuit).toBe(true);
+      updater.emit('error', new Error('read-only volume'));
+      expect(updates.status).toEqual({ state: 'error', message: UPDATE_CHECK_FAILED });
+      updater.emit('update-available', { version: '1.2.3' });
+      updater.emit('update-downloaded', { version: '1.2.3' });
+      expect(updates.status).toEqual({ state: 'ready', version: '1.2.3' });
+      expect(updater.quitAndInstall).not.toHaveBeenCalled();
+      await updates.install(async () => {});
+      expect(updater.quitAndInstall).toHaveBeenCalledWith(true, relaunch);
+    },
+  );
 
   it('offers a restart only after Squirrel has staged the downloaded update', async () => {
     const { updater, updates, changes, staged } = fakes();

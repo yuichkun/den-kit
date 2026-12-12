@@ -5,9 +5,9 @@ import workspace from 'virtual:kit-workspace';
 import { browserFetch } from './fetch.ts';
 import type { Host } from '../src/host/index.ts';
 import { startEditor } from '../src/editor/start.ts';
+import { editorAI } from '../desktop/page/ai.ts';
 import { BridgeClient, fetchBridgeToken } from '../desktop/page/bridge-client.ts';
 import { browserStorage } from '../desktop/page/storage.ts';
-import { developerWording } from './ai-wording.ts';
 import { tabCapture } from './tab-capture.ts';
 import { browserKeys } from '../desktop/page/keys.ts';
 import { browserSandbox } from './sandbox.ts';
@@ -21,19 +21,20 @@ const number = (key: string) =>
   query.has(key) && Number.isFinite(Number(query.get(key))) ? Number(query.get(key)) : undefined;
 // The bridge's token comes from the page's server by fetch(), not from a module that any script here could import.
 const bridgeToken = bridgeConfig.bridge ? await fetchBridgeToken().catch(() => null) : null;
+const bridge = bridgeConfig.bridge ? new BridgeClient({ token: bridgeToken }) : null;
+bridge?.start();
 const storage = browserStorage();
 void navigator.storage?.persist?.().catch(() => false);
 const host: Host = {
+  telemetry: record => bridge?.telemetry(record),
   storage,
-  // Without a token (no bridge was started) the AI says it is offline and the editor works on.
-  // Settings chooses the model, effort and speed through the bridge (scripts/dev.ts lets it).
-  ai: bridgeConfig.bridge
-    ? new BridgeClient({
-        token: bridgeToken,
-        wording: developerWording,
-        settings: 'bridge',
-      })
-    : null,
+  ai: bridge
+    ? editorAI(bridge, tabCapture(), false, true)
+    : {
+        kind: 'none',
+        message: 'Use the den-kit app to make music with AI.',
+        link: { label: 'Get the app', url: 'https://github.com/yuichkun/den-kit/releases/latest' },
+      },
   account: null,
   workspace,
   sandbox: browserSandbox(
@@ -42,7 +43,6 @@ const host: Host = {
   ),
   fetch: browserFetch,
 
-  screenCapture: tabCapture(),
   audio,
   consent: null,
   lifecycle: null,

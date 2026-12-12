@@ -2,6 +2,7 @@
 // sound goes on; Enter / double-click go inside, breadcrumbs and Esc come out;
 // a knob of the part (◆) turned inside sets the use we came through, without
 // recompiling; edits inside reach every use; ⇧⌘G and ⌘Z put things back.
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -9,7 +10,7 @@ import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from '.
 
 let h: Harness;
 before(async () => {
-  h = await startHarness({ bridge: false });
+  h = await startHarness({ bridge: false, localBrowser: true });
 });
 after(async () => {
   await h?.close();
@@ -463,8 +464,12 @@ describe('parts', () => {
   });
 
   it('the start screen starts from an empty part, opened from the inside; what was typed is asked there', async t => {
-    const withAI = await startHarness({ codex: true });
-    t.after(() => withAI.close());
+    const fixture = await instrumentSession();
+    const withAI = await startHarness({ runtime: fixture.host, localBrowser: true });
+    t.after(async () => {
+      await withAI.close();
+      await fixture.close();
+    });
     const { page, errors } = await openKit(withAI, { startScreen: true, start: false });
     await page.waitForFunction(() => (window as any).__kit.llm.ready);
     await page.waitForSelector('[data-testid=start-screen]');

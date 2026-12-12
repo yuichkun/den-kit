@@ -135,7 +135,22 @@ export function resizeBy(
   dy: number,
   keepRatio = false,
   min = 4,
+  degrees = 0,
 ): Rect {
+  if (degrees) {
+    // Resize in local axes, then turn the centre's displacement back into panel coordinates.
+    const a = (degrees * Math.PI) / 180,
+      c = Math.cos(a),
+      s = Math.sin(a);
+    const box = resizeBy(r, handle, c * dx + s * dy, c * dy - s * dx, keepRatio, min);
+    const x = box.x - r.x + (box.w - r.w) / 2,
+      y = box.y - r.y + (box.h - r.h) / 2;
+    return {
+      ...box,
+      x: Math.round(box.x - x + c * x - s * y),
+      y: Math.round(box.y - y + s * x + c * y),
+    };
+  }
   let { x, y, w, h } = r;
   if (handle.includes('e')) w = r.w + dx;
   if (handle.includes('w')) {
@@ -169,6 +184,23 @@ export function resizeBy(
 
 export const intersects = (a: Rect, b: Rect) =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/* Check both pairs of axes: the corners of a rotated item's bounding box can be empty. */
+export function marqueeHit(box: Rect, item: Rect, degrees = 0): boolean {
+  if (!degrees) return intersects(box, item);
+  const a = (degrees * Math.PI) / 180,
+    c = Math.cos(a),
+    s = Math.sin(a);
+  const x = box.x + box.w / 2 - item.x - item.w / 2;
+  const y = box.y + box.h / 2 - item.y - item.h / 2;
+  const span = (w: number, h: number) => Math.abs(c) * w + Math.abs(s) * h;
+  return (
+    2 * Math.abs(x) < box.w + span(item.w, item.h) &&
+    2 * Math.abs(y) < box.h + span(item.h, item.w) &&
+    2 * Math.abs(c * x + s * y) < item.w + span(box.w, box.h) &&
+    2 * Math.abs(c * y - s * x) < item.h + span(box.h, box.w)
+  );
+}
 
 /** Fit a picture of natural size (w × h) into at most `max` of the plugin, centred on (cx, cy). */
 export function placePicture(

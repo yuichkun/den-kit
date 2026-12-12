@@ -46,6 +46,7 @@ describe('importing a work file', () => {
     const here = session(memoryStorage());
     here.restore('bass');
     const id = here.doc.value.id;
+    here.keepConversation('original');
     // The file says it is the work open here.
     const file = (await writeWorkFile({ ...from.doc.value, id }, async () => null)).bytes;
     const claims: string[] = [];
@@ -57,11 +58,18 @@ describe('importing a work file', () => {
     expect(here.doc.value.name).toBe('Elsewhere');
     const opened = here.doc.value.id;
     expect([opened === id, opened === from.doc.value.id]).toEqual([false, false]);
+    expect(here.conversation.value).toBeNull();
+    here.keepConversation('imported');
     // This window holds the opened work now, and the work before again when the import is undone.
     expect(claims).toEqual([opened]);
     here.undo();
     expect([here.doc.value.id, here.doc.value.name]).toEqual([id, 'Bass']);
+    expect(here.conversation.value).toBe('original');
     expect(claims).toEqual([opened, id]);
+    here.redo();
+    expect([here.doc.value.id, here.doc.value.name]).toEqual([opened, 'Elsewhere']);
+    expect(here.conversation.value).toBe('imported');
+    expect(claims).toEqual([opened, id, opened]);
   });
   it('of a work like the open one is still one step: undo goes back to the work before', async () => {
     const here = session(memoryStorage());
@@ -90,7 +98,7 @@ describe('importing a work file', () => {
     here.lock.claim = async () => false;
     here.undo();
     await new Promise(r => setTimeout(r, 0));
-    expect(here.refused.value).toBe('Bass');
+    expect(here.refused.value).toBe('“Bass” is open in another den-kit window.');
     here.saveNow();
     expect(storage.getItem(`${RECORD_PREFIX}work`)).toBe(saved);
   });

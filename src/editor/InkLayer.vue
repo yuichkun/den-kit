@@ -7,6 +7,14 @@
 // drawing). A stylus draws on touch; otherwise pick a tool
 // (the ✎ in the AI panel, or P). Sent marks stay, dimmed, while the AI works.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import {
+  codeEditorOpen,
+  composing,
+  dialogOpen,
+  heldByPen,
+  inspectorNavigation,
+  startScreenOpen,
+} from './keys.ts';
 import { useSession } from './context.ts';
 import type { Mark, Point, SketchView } from '../ai/sketch.ts';
 
@@ -238,8 +246,34 @@ function textKey(e: KeyboardEvent) {
     else finishText();
   }
 }
-onMounted(() => window.addEventListener('pointerdown', stylus, true));
+// The same sketch shortcuts work with or without an AI panel.
+function penKey(e: KeyboardEvent) {
+  if (!here.value || composing(e) || startScreenOpen() || dialogOpen() || codeEditorOpen()) return;
+  const target = e.target instanceof Element ? e.target : null;
+  const prompt = target?.matches('[data-testid=ai-input]');
+  if (!prompt && target?.closest('input, textarea, select, [role=listbox], [contenteditable]'))
+    return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.code === 'KeyP' && !mod && !e.altKey && !e.shiftKey && !e.repeat && !prompt) {
+    session.inking.value = tool.value ? null : 'pen';
+  } else if (tool.value && e.key === 'Escape') {
+    session.inking.value = null;
+  } else if (tool.value && !prompt && mod && !e.altKey && ['KeyZ', 'KeyY'].includes(e.code)) {
+    if (e.code === 'KeyZ' && !e.shiftKey) session.undoMark(props.view);
+    else session.redoMark(props.view);
+  } else if (!tool.value || prompt || inspectorNavigation(e) || !heldByPen(e)) {
+    return;
+  }
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', penKey, true);
+  window.addEventListener('pointerdown', stylus, true);
+});
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', penKey, true);
   window.removeEventListener('pointerdown', stylus, true);
   end();
 });

@@ -1,10 +1,9 @@
+import { FakeConnection } from '../../helpers/fake-llm-transport.ts';
 // Part views and LLM tools preserve scoped parameters and edits.
 import { describe, expect, it } from 'vite-plus/test';
-import { shallowRef } from 'vue';
 import { AiRequests } from '../../../src/ai/requests.ts';
 import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
-import type { LlmInbound } from '../../../desktop/page/bridge-client.ts';
-import type { BridgeStatus, LlmEvent } from '../../../bridge/protocol.ts';
+import type { LlmEvent, LlmInbound } from '../../../src/host/ai.ts';
 import { LlmWorkspace, type WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { KIT_TOOLS, developerInstructions } from '../../../src/ai/llm-spec.ts';
 import { KitSession } from '../../../src/editor/session.ts';
@@ -29,12 +28,10 @@ const makeSession = () =>
       }) as never,
     engine: { setParam() {}, setAssets() {}, unload() {}, running: false } as never,
   });
-class FakeTransport {
-  online = true;
-  readonly status = shallowRef<BridgeStatus>({ codex: { state: 'ok', images: false, model: 'm' } });
+class FakeTransport extends FakeConnection {
   sent: Array<Record<string, unknown>> = [];
   private listeners = new Set<(m: LlmInbound) => void>();
-  get codexReady() {
+  get ready() {
     return this.online;
   }
   onLlm(l: (m: LlmInbound) => void) {
@@ -60,9 +57,6 @@ class FakeTransport {
     return true;
   }
   llmStop() {
-    return true;
-  }
-  llmAnswer() {
     return true;
   }
   llmForget() {
@@ -160,7 +154,7 @@ describe('the LLM and parts', () => {
       expect(apply.description).toContain(`"op":"${op}"`);
       expect(JSON.stringify(apply.inputSchema)).toContain(op);
     }
-    const rules = developerInstructions('');
+    const rules = developerInstructions('', { workspace: true, subAgents: 4 });
     expect(rules).toMatch(/build small, listen, then reuse/);
     expect(rules).toMatch(/inside a part \(a \[den-kit\] note says which\)/);
   });

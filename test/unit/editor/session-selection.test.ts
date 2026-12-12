@@ -37,3 +37,22 @@ for (const direction of ['undo', 'redo'] as const) {
     expect(session.edgeSelection.value).toEqual([keptCable]);
   });
 }
+
+it('drops modules and cables that redo moves inside a part, keeping the visible selection', () => {
+  const session = testSession();
+  session.loadStarter('bass');
+  const cable = Object.values(session.doc.value.edges).find(e => e.from.node === 'osc1')!;
+  expect(session.commit([{ op: 'makePart', ids: ['osc1', 'filter1'], name: 'Tone' }]).ok).toBe(
+    true,
+  );
+  expect(session.enterPart('tone1')).toBe(true);
+  session.select(['filter1']);
+  session.selectEdges([cable.id]);
+  expect(session.undo()).toBeTruthy();
+  expect(session.selection.value).toEqual(['filter1']);
+  expect(session.edgeSelection.value).toEqual([cable.id]);
+  session.select(['filter1', 'gain1']);
+  expect(session.redo()).toBeTruthy();
+  expect(session.selection.value).toEqual(['gain1']);
+  expect(session.edgeSelection.value).toEqual([]);
+});

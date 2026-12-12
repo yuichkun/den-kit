@@ -1,12 +1,12 @@
-// Checks electron-builder's macOS output before anything is published: both architectures, the update feed,
-// the bundled Codex CLI, and (with --signed / --notarized) the Developer ID signature and notarization.
+// Checks the packages and their update feed before publication. Signed release builds also verify the OS signatures.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MAC_ARCHES, machoArch, type MacArch } from './codex-native.ts';
+import { MAC_ARCHES, machoArch, type MacArch } from './mac-arch.ts';
 import { describeFailure, withNetworkRetries } from './notarize.ts';
 
 export interface UpdateFile {
@@ -19,11 +19,11 @@ export interface UpdateInfo {
   files: UpdateFile[];
 }
 
-/** Reads the subset of latest-mac.yml written by electron-builder that the updater depends on. */
+/** Reads the subset of update metadata written by electron-builder that the updater depends on. */
 export function parseUpdateInfo(text: string): UpdateInfo {
   const info: UpdateInfo = { version: '', files: [] };
   let inFiles = false;
-  for (const line of text.split('\n')) {
+  for (const line of text.split(/\r?\n/)) {
     const top = /^(\w+):\s*(.*)$/.exec(line);
     if (top) {
       inFiles = top[1] === 'files';
@@ -78,11 +78,6 @@ async function checkApp(
     arch,
     `${app} is not a ${arch} app.`,
   );
-  assert.equal(
-    machoArch(join(app, 'Contents/Resources/codex/bin/codex')),
-    arch,
-    `${app} bundles a Codex CLI for the wrong architecture.`,
-  );
   assert.equal(plist(app, 'CFBundleShortVersionString'), version);
   assert.doesNotMatch(
     plist(app, 'NSMicrophoneUsageDescription'),
@@ -111,7 +106,7 @@ async function checkApp(
   assert.match(feed, /repo: den-kit/);
   // Help → Licenses (scripts/licenses.ts), and Electron's notices that it links to.
   const licenses = readFileSync(join(app, 'Contents/Resources/licenses.html'), 'utf8');
-  for (const name of ['den-kit', 'Codex CLI', 'Electron', 'electron-updater', 'typescript'])
+  for (const name of ['den-kit', 'Electron', 'electron-updater', 'typescript'])
     assert.ok(licenses.includes(`">${name}</a>`), `licenses.html does not list ${name}.`);
   assert.ok(
     existsSync(join(app, 'Contents/Resources/LICENSES.chromium.html')),
@@ -119,25 +114,23 @@ async function checkApp(
   );
   if (!options.signed) return;
   report('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
-  for (const binary of [app, join(app, 'Contents/Resources/codex/bin/codex')]) {
-    const details = report('codesign', ['-dv', '--verbose=4', binary]);
+  const details = report('codesign', ['-dv', '--verbose=4', app]);
+  assert.match(
+    details,
+    /Authority=Developer ID Application: /,
+    `${app} is not signed with a Developer ID Application identity.`,
+  );
+  assert.match(
+    details,
+    /flags=0x10000\(runtime\)/,
+    `${app} is not signed with the hardened runtime.`,
+  );
+  if (options.team)
     assert.match(
       details,
-      /Authority=Developer ID Application: /,
-      `${binary} is not signed with a Developer ID Application identity.`,
+      new RegExp(`TeamIdentifier=${options.team}\\b`),
+      `${app} is signed by another team.`,
     );
-    assert.match(
-      details,
-      /flags=0x10000\(runtime\)/,
-      `${binary} is not signed with the hardened runtime.`,
-    );
-    if (options.team)
-      assert.match(
-        details,
-        new RegExp(`TeamIdentifier=${options.team}\\b`),
-        `${binary} is signed by another team.`,
-      );
-  }
   const entitlements = execFileSync('codesign', ['-d', '--entitlements', '-', '--xml', app], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
@@ -161,6 +154,69 @@ async function checkApp(
   );
 }
 
+function verifyFeedFiles(dir: string, info: UpdateInfo) {
+  for (const file of info.files) {
+    const path = join(dir, file.url);
+    assert.ok(existsSync(path), `${file.url} from the update feed is missing.`);
+    assert.equal(
+      statSync(path).size,
+      file.size,
+      `${file.url} does not match its size in the update feed.`,
+    );
+    assert.equal(
+      createHash('sha512').update(readFileSync(path)).digest('base64'),
+      file.sha512,
+      `${file.url} does not match its checksum in the update feed.`,
+    );
+  }
+}
+
+export function checkWindowsArtifacts(dir: string, version: string, publisher?: string) {
+  const exe = `den-kit-${version}-win-x64.exe`;
+  const info = parseUpdateInfo(readFileSync(join(dir, 'latest.yml'), 'utf8'));
+  assert.equal(info.version, version);
+  assert.deepEqual(
+    info.files.map(file => file.url),
+    [exe],
+  );
+  verifyFeedFiles(dir, info);
+  assert.ok(statSync(join(dir, exe + '.blockmap')).size > 0);
+  const app = join(dir, 'win-unpacked');
+  const resources = join(app, 'resources');
+  const binary = join(app, 'den-kit.exe');
+  assert.ok(statSync(binary).size > 0);
+  assert.ok(statSync(join(app, 'LICENSES.chromium.html')).size > 0);
+  assert.match(
+    readFileSync(join(resources, 'licenses.html'), 'utf8'),
+    /href="\.\.\/LICENSES\.chromium\.html"/,
+  );
+  assert.ok(!existsSync(join(resources, 'codex')), 'The installer must not bundle the native CLI.');
+  const yaml = createRequire(import.meta.url)('js-yaml');
+  const config = yaml.load(readFileSync(join(resources, 'app-update.yml'), 'utf8'));
+
+  if (publisher) {
+    assert.equal(config.provider, 'github');
+    assert.equal(config.owner, 'yuichkun');
+    assert.equal(config.repo, 'den-kit');
+    assert.deepEqual(config.publisherName, [publisher]);
+    for (const path of [binary, join(dir, exe)]) {
+      execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "$ErrorActionPreference='Stop'; $sig=Get-AuthenticodeSignature -LiteralPath $env:CHECK_FILE; if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName',$false) -cne $env:CHECK_PUBLISHER) { throw 'Invalid signature or unexpected publisher.' }",
+        ],
+        { env: { ...process.env, CHECK_FILE: path, CHECK_PUBLISHER: publisher }, stdio: 'inherit' },
+      );
+    }
+  } else {
+    assert.equal(config.provider, 'generic');
+    assert.equal(config.url, 'http://127.0.0.1:9/');
+  }
+}
+
 export async function checkArtifacts(
   dir: string,
   options: { signed: boolean; notarized: boolean; team?: string; version: string },
@@ -178,20 +234,7 @@ export async function checkArtifacts(
     zips.sort(),
     'latest-mac.yml must list the zip of each architecture.',
   );
-  for (const file of info.files) {
-    const path = join(dir, file.url);
-    assert.ok(existsSync(path), `${file.url} from latest-mac.yml is missing.`);
-    assert.equal(
-      statSync(path).size,
-      file.size,
-      `${file.url} does not match its size in latest-mac.yml.`,
-    );
-    assert.equal(
-      createHash('sha512').update(readFileSync(path)).digest('base64'),
-      file.sha512,
-      `${file.url} does not match its checksum in latest-mac.yml.`,
-    );
-  }
+  verifyFeedFiles(dir, info);
   for (const arch of MAC_ARCHES)
     await checkApp(join(dir, appDirectory(arch), 'den-kit.app'), arch, options.version, options);
 }
@@ -204,15 +247,25 @@ if (import.meta.main) {
     const root = fileURLToPath(new URL('..', import.meta.url));
     const version = JSON.parse(readFileSync(join(root, '.desktop-build/app/package.json'), 'utf8'))
       .version as string;
-    await checkArtifacts(dir, {
-      signed: args.includes('--signed') || args.includes('--notarized'),
-      notarized: args.includes('--notarized'),
-      team,
-      version,
-    });
-    console.log(
-      `den-kit ${version} packages for ${MAC_ARCHES.join(' and ')} passed${args.includes('--notarized') ? ' signing and notarization' : args.includes('--signed') ? ' signing' : ''} checks.`,
-    );
+    if (process.platform === 'win32') {
+      const signed = args.includes('--signed');
+      const publisher = process.env.WINDOWS_PUBLISHER_NAME?.trim();
+      if (signed && !publisher) throw new Error('Signed checks require WINDOWS_PUBLISHER_NAME.');
+      checkWindowsArtifacts(dir, version, signed ? publisher : undefined);
+      console.log(
+        `den-kit ${version} Windows x64 installer and update feed passed${signed ? ' signing' : ''} checks.`,
+      );
+    } else {
+      await checkArtifacts(dir, {
+        signed: args.includes('--signed') || args.includes('--notarized'),
+        notarized: args.includes('--notarized'),
+        team,
+        version,
+      });
+      console.log(
+        `den-kit ${version} packages for ${MAC_ARCHES.join(' and ')} passed${args.includes('--notarized') ? ' signing and notarization' : args.includes('--signed') ? ' signing' : ''} checks.`,
+      );
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

@@ -214,11 +214,22 @@ input[type='range'] {
 .toolbar .name {
   width: 170px;
 }
-/* In a window under 960 px wide the name gives way, so that the toolbar keeps to one line where
-   the keys are named Ctrl, Alt and Shift (the AI button's Ctrl+J is longer than ⌘J). */
-@media (max-width: 960px) {
+/* Keep the toolbar on one line with longer labels and the Ctrl+J shortcut. */
+@media (max-width: 1024px) {
+  .toolbar {
+    gap: 6px;
+    padding-inline: 8px;
+  }
   .toolbar .name {
-    width: 120px;
+    width: 100px;
+  }
+  .toolbar .tabs button,
+  .toolbar > button,
+  .toolbar .patch-menu > button {
+    padding-inline: 5px;
+  }
+  .toolbar .status {
+    padding-inline: 2px;
   }
 }
 .toolbar b {

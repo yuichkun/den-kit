@@ -1,57 +1,31 @@
-// Real production renderer + bundled native Codex in Electron; no Vite and no global Codex.
+// Exercise the packaged renderer and desktop shell with a fresh profile.
 import { _electron as electron } from 'playwright';
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { packagedMacApp } from './desktop-paths.ts';
-import { waitForShell } from './desktop-shell.ts';
+import { packagedApp as defaultPackagedApp, packagedLayout } from './desktop-paths.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const appIndex = process.argv.indexOf('--app');
 const appPath = appIndex < 0 ? undefined : process.argv[appIndex + 1];
 if (
   appIndex >= 0 &&
-  (!appPath ||
-    appPath.startsWith('--') ||
-    !existsSync(join(resolve(appPath), 'Contents/MacOS/den-kit')))
+  (!appPath || appPath.startsWith('--') || !existsSync(packagedLayout(resolve(appPath)).executable))
 )
-  throw new Error('--app requires the path of a built den-kit.app bundle.');
-const packagedApp = appPath ? resolve(appPath) : packagedMacApp(root);
+  throw new Error(
+    '--app requires the path of a built den-kit.app bundle, or of the unpacked app folder on Windows.',
+  );
+const packagedApp = appPath ? packagedLayout(resolve(appPath)) : defaultPackagedApp(root);
 const profile = mkdtempSync(join(tmpdir(), 'den-kit-electron-check-'));
 const real = process.argv.includes('--real');
 const packaged = process.argv.includes('--packaged') || !!appPath;
 const quick = process.argv.includes('--quick');
-const skipAI = process.argv.includes('--skip-ai');
-const aiPod = process.argv.includes('--ai-pod');
-const imageIndex = process.argv.indexOf('--image');
-const imagePath = imageIndex < 0 ? null : process.argv[imageIndex + 1];
-if (imageIndex >= 0 && (!real || !imagePath || !existsSync(imagePath)))
-  throw new Error(
-    '--image requires --real and the path of a PNG explicitly approved for sending to ChatGPT.',
-  );
-if (aiPod && (!real || quick)) throw new Error('--ai-pod requires --real without --quick.');
-let imageCheck: { sha256: string; bytes: number; reply: string; ms: number } | undefined;
-let aiPodCheck: { status: string; reply?: string; ms: number; checks: string[] } | undefined;
 let podDiskCheck: { persistent: boolean; rebootMs: number; packagesReused: boolean } | undefined;
 const diskMarker = randomUUID();
-if (real && existsSync(join(root, '.codex-home/auth.json'))) {
-  mkdirSync(join(profile, 'codex'), { mode: 0o700 });
-  copyFileSync(join(root, '.codex-home/auth.json'), join(profile, 'codex/auth.json'));
-  chmodSync(join(profile, 'codex/auth.json'), 0o600);
-}
 // Keep one isolated origin across restarts without claiming the installed app's port.
 const checkPort = await new Promise<number>((resolvePort, reject) => {
   const server = createServer();
@@ -63,7 +37,7 @@ const checkPort = await new Promise<number>((resolvePort, reject) => {
 });
 const launch = () =>
   electron.launch({
-    ...(packaged ? { executablePath: join(packagedApp, 'Contents/MacOS/den-kit') } : {}),
+    ...(packaged ? { executablePath: packagedApp.executable } : {}),
     args: [
       ...(packaged ? [] : [join(root, '.desktop-build/app')]),
       '--use-fake-device-for-media-stream',
@@ -87,41 +61,7 @@ const partFrame = (page: import('playwright').Page, part: string) =>
     );
 /** Every step fails with what it waited for instead of waiting forever. */
 const STEP_TIMEOUT = 180000;
-/** Send a request in the page and wait for it to end; its line in the history. */
-async function askAI(page: import('playwright').Page, request: string, timeout: number) {
-  const id = await page.evaluate(
-    text =>
-      (
-        window as unknown as { __kit: import('../src/editor/session.ts').KitSession }
-      ).__kit.requests!.run(text).id,
-    request,
-  );
-  await page.waitForFunction(
-    id => {
-      const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-        .__kit;
-      return k.requests!.history.value.some(
-        o => o.id === id && !o.live && !['thinking', 'working'].includes(o.status),
-      );
-    },
-    id,
-    { timeout },
-  );
-  return page.evaluate(id => {
-    const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit;
-    const o = k.requests!.history.value.find(o => o.id === id)!;
-    return {
-      status: o.status,
-      reply: o.reply,
-      agents: o.agents?.map(a => ({ name: a.name, status: a.status, scope: a.scope })),
-      ms: o.ms,
-    };
-  }, id);
-}
-let app = await launch().catch(error => {
-  rmSync(join(profile, 'codex/auth.json'), { force: true });
-  throw error;
-});
+let app = await launch();
 const errors: string[] = [];
 app.process().stderr?.on('data', data => {
   const line = String(data);
@@ -134,7 +74,6 @@ try {
   await page.waitForFunction(() => !!(window as unknown as { __kit?: unknown }).__kit, undefined, {
     timeout: 60000,
   });
-  await waitForShell(page, info => ['login', 'ok', 'error'].includes(info.codex.state));
   assert.deepEqual(
     await page.evaluate(() => {
       const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
@@ -151,17 +90,12 @@ try {
       isolated: crossOriginIsolated,
       secure: isSecureContext,
       node: typeof (window as unknown as { require?: unknown }).require,
-      codex: info.codex.state,
-      models: info.models.length,
       podConfigured: info.podConfigured,
       speechRecognition: typeof (window as unknown as { webkitSpeechRecognition?: unknown })
         .webkitSpeechRecognition,
     };
   });
   console.log(JSON.stringify({ profile, facts }));
-  console.log(
-    JSON.stringify({ account: (await page.evaluate(() => window.denKitShell!.info())).codex }),
-  );
   assert.equal(facts.origin, `http://127.0.0.1:${checkPort}`);
   assert.equal(facts.isolated, true);
   assert.equal(facts.secure, true);
@@ -186,6 +120,12 @@ try {
     false,
     'The ordinary app menu must not expose developer tools.',
   );
+  if (process.platform !== 'darwin')
+    assert.deepEqual(
+      menuRoles.filter(role => ['hide', 'hideothers', 'unhide'].includes(role.toLowerCase())),
+      [],
+      'Hiding apps is a macOS command.',
+    );
   // Help → Licenses shows the app's licenses.html in a window of its own.
   await app.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()
@@ -213,280 +153,15 @@ try {
   if (await page.locator('[data-testid=start-overlay]').count())
     await page.click('[data-testid=start-overlay]');
   await page.click('[data-testid=desktop-settings-open]');
-  await page.waitForSelector('[data-testid=desktop-account], [data-testid=desktop-sign-in]');
-  assert.doesNotMatch(
-    await page.locator('[data-testid=desktop-settings]').innerText(),
-    /BrowserPod|Escentier|Codex is|Starting Codex|app-server|codex:login|\bLLM\b|copy the conversation|fork|API key/i,
-  );
-  assert.equal(
-    await page.locator('[data-testid=desktop-settings] input[type=checkbox]').count(),
-    0,
-  );
+  await page.getByTestId('settings-theme').waitFor();
+  const settings = page.getByTestId('desktop-settings');
+  await settings.getByRole('heading', { name: 'AI connections' }).waitFor();
+  assert.doesNotMatch(await settings.innerText(), /BrowserPod/i);
+  assert.ok(await settings.getByRole('region', { name: 'OpenAI API key' }).isVisible());
+  assert.ok(await settings.getByRole('checkbox', { name: 'Clip output at ±0.98' }).isChecked());
+  assert.ok(await settings.getByRole('checkbox', { name: 'Mute runaway sound' }).isChecked());
   await page.screenshot({ path: join(profile, 'settings.png') });
-  if (!real) {
-    assert.match(await page.locator('[data-testid=desktop-account]').innerText(), /Not signed in/);
-    assert.equal(await page.locator('[data-testid=desktop-sign-out]').count(), 0);
-    // Exercise the real native OAuth start/cancel without opening or submitting an external browser form.
-    await app.evaluate(({ shell }) => {
-      shell.openExternal = async (url: string) => {
-        (globalThis as unknown as { signInHost: string }).signInHost = new URL(url).hostname;
-      };
-    });
-    await page.click('[data-testid=desktop-sign-in]');
-    await page.getByRole('button', { name: 'Cancel sign-in' }).waitFor();
-    assert.equal(
-      await app.evaluate(() => (globalThis as unknown as { signInHost: string }).signInHost),
-      'auth.openai.com',
-    );
-    await page.getByRole('button', { name: 'Cancel sign-in' }).click();
-    // Cancellation settles asynchronously and may restart Codex: wait until sign-in is offered again.
-    await page.locator('[data-testid=desktop-sign-in]').waitFor({ timeout: 60000 });
-    await waitForShell(page, info => info.login === 'idle' && info.codex.state === 'login', {
-      timeout: 30000,
-    });
-    console.log(JSON.stringify({ nativeSignIn: 'started and canceled' }));
-  }
-  // Seed a previously saved setting, then save the settings through the UI.
-  await page.evaluate(() =>
-    window.denKitShell!.saveSettings({ model: '', effort: 'low', speed: '' }),
-  );
-  await page.getByRole('button', { name: 'Close settings' }).click();
-  await page.click('[data-testid=desktop-settings-open]');
-  await waitForShell(page, info => !info.aiBusy);
-  await page.waitForFunction(
-    () =>
-      !(document.querySelector('[data-testid=desktop-settings-save]') as HTMLButtonElement)
-        ?.disabled,
-  );
-  await page.click('[data-testid=desktop-settings-save]');
-  await page.waitForFunction(() =>
-    document
-      .querySelector('[data-testid=desktop-settings] .actions [role=status]')
-      ?.textContent?.includes('Saved'),
-  );
-  assert.equal((await page.evaluate(() => window.denKitShell!.info())).settings.effort, 'low');
-  await page.getByRole('button', { name: 'Close settings' }).click();
-  const offCapture = () =>
-    page.evaluate(async () => {
-      const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-        .__kit;
-      try {
-        await k.screen.picture({ x: 0, y: 0, width: 400, height: 300 });
-        return 'captured';
-      } catch (error) {
-        return error instanceof Error ? error.message : String(error);
-      }
-    });
-  assert.match(await offCapture(), /not shared/i);
-  const historyBeforeCapture = await page.evaluate(
-    () =>
-      (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit
-        .requests!.history.value.length,
-  );
-  await page.click('[data-testid=ai-screen]');
-  assert.equal(await page.locator('[data-testid=ai-screen]').getAttribute('aria-pressed'), 'true');
-  const picture = await page.evaluate(async () => {
-    const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit;
-    const image = await k.screen.picture({ x: 0, y: 0, width: 400, height: 300 });
-    return {
-      source: image.source,
-      width: image.width,
-      height: image.height,
-      bytes: image.data.length,
-      density: devicePixelRatio,
-    };
-  });
-  // The window's own pixels: twice the area's size on a high-density screen.
-  assert.equal(picture.source, 'shell');
-  assert.equal(picture.width, Math.round(400 * picture.density));
-  assert.equal(picture.height, Math.round(300 * picture.density));
-  assert.ok(picture.bytes > 0);
-  await page.click('[data-testid=ai-screen]');
-  assert.equal(await page.locator('[data-testid=ai-screen]').getAttribute('aria-pressed'), 'false');
-  assert.deepEqual(
-    await page.evaluate(() => {
-      const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-        .__kit;
-      return {
-        state: k.screen.state.value,
-        source: k.screen.source,
-        requests: k.requests!.history.value.length,
-      };
-    }),
-    { state: 'off', source: null, requests: historyBeforeCapture },
-  );
-  assert.match(await offCapture(), /not shared/i);
-  console.log(
-    JSON.stringify({ capturePage: picture, sharing: 'explicitly enabled and stopped', errors }),
-  );
-  assert.equal(await page.locator('[data-testid=ai-mic]').count(), 0);
-  assert.equal(await page.locator('[data-testid=ai-voice-lang]').count(), 0);
-  assert.equal(
-    await page.locator('[data-testid=ai-input]').getAttribute('placeholder'),
-    'Ask anything',
-  );
-  const voice = 'voice input controls are absent in the desktop app';
-  console.log(JSON.stringify({ voice }));
-  if (imagePath) {
-    const png = readFileSync(imagePath);
-    assert.equal(
-      png.subarray(0, 8).toString('hex'),
-      '89504e470d0a1a0a',
-      'The approved image must be a PNG.',
-    );
-    await page.waitForFunction(
-      () =>
-        (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.llm!
-          .ready,
-    );
-    const before = await page.evaluate(() =>
-      JSON.stringify(
-        (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.doc
-          .value,
-      ),
-    );
-    const requestId = await page.evaluate(
-      image => {
-        const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-          .__kit;
-        return k.requests!.run(
-          'Read the attached test screenshot. What number is displayed on the small rectangular light-grey button in the plugin canvas? Answer only with the number. Use the supplied image; do not inspect or edit the current work or delegate.',
-          {
-            sketch: {
-              parts: [
-                {
-                  view: 'plugin',
-                  marks: 0,
-                  text: 'Attached screenshot from an isolated Electron test profile.',
-                  image,
-                },
-              ],
-            },
-          },
-        ).id;
-      },
-      `data:image/png;base64,${png.toString('base64')}`,
-    );
-    await page.waitForFunction(
-      id => {
-        const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-          .__kit;
-        return k.requests!.history.value.some(
-          o => o.id === id && !o.live && !['thinking', 'working'].includes(o.status),
-        );
-      },
-      requestId,
-      { timeout: 180000 },
-    );
-    const result = await page.evaluate(id => {
-      const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-        .__kit;
-      const o = k.requests!.history.value.find(o => o.id === id)!;
-      return {
-        status: o.status,
-        reply: o.reply ?? '',
-        ms: o.ms,
-        document: JSON.stringify(k.doc.value),
-      };
-    }, requestId);
-    assert.notEqual(result.status, 'failed');
-    assert.match(result.reply, /^200[.\s]*$/);
-    assert.equal(result.document, before, 'Reading an image must not edit the work.');
-    imageCheck = {
-      sha256: createHash('sha256').update(png).digest('hex'),
-      bytes: png.length,
-      reply: result.reply,
-      ms: result.ms,
-    };
-    console.log(JSON.stringify({ imageCheck }));
-  }
-  if (real && !skipAI) {
-    await waitForShell(page, info => info.codex.state === 'ok');
-    await page.waitForFunction(
-      () =>
-        (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.llm!
-          .ready,
-    );
-    const before = await page.evaluate(() =>
-      Object.keys(
-        (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.doc
-          .value.nodes,
-      ),
-    );
-    const requestId = await page.evaluate(() => {
-      const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-        .__kit;
-      return k.requests!.run('Add one comment: Electron verified.').id;
-    });
-    await page.waitForFunction(
-      id => {
-        const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-          .__kit;
-        return k.requests!.history.value.some(
-          o => o.id === id && !o.live && !['thinking', 'working'].includes(o.status),
-        );
-      },
-      requestId,
-      { timeout: 120000 },
-    );
-    const edit = await page.evaluate(id => {
-      const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-        .__kit;
-      return {
-        outcome: k.requests!.history.value.find(o => o.id === id),
-        nodes: Object.values(k.doc.value.nodes).filter(n => n.type === 'kit.comment'),
-      };
-    }, requestId);
-    console.log(JSON.stringify({ aiEdit: edit }));
-    assert.ok(edit.nodes.some(n => JSON.stringify(n).includes('Electron verified')));
-    await page.evaluate(() =>
-      (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.undo(),
-    );
-    assert.deepEqual(
-      await page.evaluate(() =>
-        Object.keys(
-          (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.doc
-            .value.nodes,
-        ),
-      ),
-      before,
-    );
-    console.log(JSON.stringify({ aiUndo: 'passed' }));
-    // Sub-agents, asked for: two work at once, each in its scope; one undo takes the request back.
-    const shape = () =>
-      page.evaluate(() => {
-        const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-          .__kit;
-        return JSON.stringify({
-          nodes: Object.keys(k.doc.value.nodes).sort(),
-          elements: Object.keys(k.doc.value.ui.elements).sort(),
-        });
-      });
-    const beforeTeam = await shape();
-    const team = await askAI(
-      page,
-      'Use two sub-agents that work at the same time: one adds a slow LFO that moves the filter cutoff (the sound only), the other adds a title text "AGENTS" at the top of the plugin screen (the screen only). Wait for both, then finish.',
-      600000,
-    );
-    console.log(JSON.stringify({ aiSubAgents: team }));
-    assert.equal(team.status, 'applied', JSON.stringify(team));
-    assert.ok(
-      (team.agents ?? []).filter(a => a.status === 'done').length >= 2,
-      'two sub-agents worked and finished',
-    );
-    await page.evaluate(() =>
-      (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.undo(),
-    );
-    assert.equal(await shape(), beforeTeam, 'one undo takes the whole request back');
-    // A URL pasted into a request: the AI reads it (web search on Codex's side).
-    const url = await askAI(
-      page,
-      'What is the title of the page at https://example.com ? Answer with the title only, and change nothing.',
-      180000,
-    );
-    console.log(JSON.stringify({ aiUrl: url }));
-    assert.match(url.reply ?? '', /Example Domain/i);
-  }
+  await page.keyboard.press('Escape');
   if (real && !quick) {
     await page.keyboard.press('Escape');
     if (await page.locator('[data-testid=start-overlay]').count())
@@ -523,8 +198,12 @@ try {
     );
     assert.equal(await page.locator('[data-testid=pod-check]').isVisible(), false);
     assert.doesNotMatch(
-      await page.locator('[data-testid=project-view] .head').innerText(),
+      await page.getByTestId('pod-message').innerText(),
       /BrowserPod|Escentier|API key|npm install|dev server/,
+    );
+    assert.equal(
+      await page.getByRole('link', { name: 'Powered by BrowserPod' }).getAttribute('href'),
+      'https://browserpod.io/',
     );
     await page.locator('[data-testid=project-diagnostics] summary').click();
     await page.click('[data-testid=pod-check]');
@@ -567,8 +246,8 @@ try {
       const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
         .__kit;
       const pod = k.pod!;
-      const current = (pod as unknown as { dev: import('../src/host/workspace.ts').PodProcess })
-        .dev;
+      const current = (pod as unknown as { builder: import('../src/host/workspace.ts').PodProcess })
+        .builder;
       if (!current.running)
         throw new Error('The recovery check requires a running isolated preview.');
       const host = await pod.ensure();
@@ -688,7 +367,7 @@ try {
         ).find(n => n.type === 'ui.knob')!.id,
     );
     await page.click('[data-testid=view-plugin]');
-    await page.keyboard.press('Meta+KeyE');
+    await page.keyboard.press('ControlOrMeta+KeyE');
     await page.keyboard.press('Shift+Space');
     await page.waitForSelector('[data-testid=insert-menu]');
     await page.keyboard.type('code part');
@@ -750,85 +429,6 @@ try {
     );
     console.log(JSON.stringify({ codePartKnob: 'both directions passed' }));
     await page.screenshot({ path: join(profile, 'pod-check.png') });
-    if (aiPod) {
-      const beforeNodes = await page.evaluate(() =>
-        JSON.stringify(
-          (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.doc
-            .value.nodes,
-        ),
-      );
-      const requestId = await page.evaluate(knob => {
-        const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-          .__kit;
-        return k.requests!.run(
-          `Create one code part named electron-check beside the existing wave part. Its only button has id electron-ai-button, displays AI pod followed by the current value of knob ${knob}, and on click sets that knob to 750. Use the pod tools, run TypeScript, ESLint and the production build and fix errors. Add it at x360 y180 width180 height60. Do not change other files, elements or the sound, and do not delegate. Finish once it is live.`,
-        ).id;
-      }, knob);
-      await page.waitForFunction(
-        id => {
-          const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-            .__kit;
-          return k.requests!.history.value.some(
-            o => o.id === id && !o.live && !['thinking', 'working'].includes(o.status),
-          );
-        },
-        requestId,
-        { timeout: 300000 },
-      );
-      const made = await page.evaluate(id => {
-        const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-          .__kit;
-        const o = k.requests!.history.value.find(o => o.id === id)!;
-        return {
-          status: o.status,
-          reply: o.reply,
-          ms: o.ms,
-          nodes: JSON.stringify(k.doc.value.nodes),
-          part: Object.values(k.doc.value.ui.elements).find(
-            e => e.kind === 'code' && e.part === 'electron-check',
-          ),
-          file: !!k.doc.value.files['src/parts/electron-check.ts'],
-          checks: k
-            .pod!.log.value.filter(l => l.who === 'ai' && l.exitCode === 0)
-            .map(l => l.command),
-        };
-      }, requestId);
-      assert.equal(made.status, 'applied');
-      assert.equal(made.nodes, beforeNodes);
-      assert.ok(made.file);
-      assert.ok(made.part);
-      for (const task of ['check', 'lint', 'build'])
-        assert.ok(
-          made.checks.some(c => c.includes(`npm run ${task}`)),
-          `AI must run npm run ${task} successfully.`,
-        );
-      await page.waitForSelector(`[data-element=${made.part.id}] [data-code-state=ready]`, {
-        timeout: 60000,
-      });
-      const aiFrame = partFrame(page, 'electron-check')!;
-      assert.ok(aiFrame);
-      await aiFrame.waitForFunction(() =>
-        /AI pod.*200/.test(document.getElementById('electron-ai-button')?.textContent ?? ''),
-      );
-      await aiFrame.click('#electron-ai-button');
-      await page.waitForFunction(
-        knob =>
-          Number(
-            (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit
-              .doc.value.nodes[knob]!.values.value,
-          ) === 750,
-        knob,
-      );
-      await aiFrame.waitForFunction(() =>
-        /AI pod.*750/.test(document.getElementById('electron-ai-button')?.textContent ?? ''),
-      );
-      await frame.waitForFunction(
-        () => document.getElementById('desktop-knob')?.textContent === '750',
-      );
-      aiPodCheck = { status: made.status, reply: made.reply, ms: made.ms, checks: made.checks };
-      console.log(JSON.stringify({ aiPodCheck, codePartClick: 'passed' }));
-      await page.screenshot({ path: join(profile, 'ai-pod-check.png') });
-    }
     const markerWritten = await page.evaluate(async marker => {
       const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
         .__kit;
@@ -858,23 +458,6 @@ try {
     );
   });
   assert.ok(asset);
-  // den-kit keeps only which conversation is the work's (the runtime keeps what was said). With the
-  // real AI it is the conversation of the requests above; otherwise one is set here.
-  const realConversation = real && !skipAI;
-  const conversation = await page.evaluate(
-    async seed => {
-      const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
-        .__kit;
-      if (seed) k.keepConversation(seed);
-      const thread = k.conversation.value;
-      const key = `den-kit:conversation:${k.doc.value.id}`;
-      while ((await k.host!.storage.read(key)) !== thread)
-        await new Promise(r => setTimeout(r, 20));
-      return thread;
-    },
-    realConversation ? null : 'native-close-check',
-  );
-  assert.ok(conversation, 'the work has a conversation');
   const saved = await page.evaluate(() => {
     const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit;
     k.doc.value = { ...k.doc.value, name: 'Electron persistence check' };
@@ -890,46 +473,14 @@ try {
   const reopened = await app.firstWindow();
   reopened.setDefaultTimeout(STEP_TIMEOUT);
   await reopened.waitForFunction(() => !!(window as unknown as { __kit?: unknown }).__kit);
-  // The work's conversation is read from the host's storage once the work is open.
-  await reopened
-    .waitForFunction(
-      () =>
-        (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit
-          .conversation.value !== null,
-      null,
-      { timeout: 10000 },
-    )
-    .catch(() => {});
   const restored = await reopened.evaluate(async () => {
     const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit;
     return {
-      settings: (await window.denKitShell!.info()).settings,
       doc: k.doc.value,
-      conversation: k.conversation.value,
     };
   });
-  assert.equal(restored.settings.effort, 'low');
   assert.equal(restored.doc.name, 'Electron persistence check');
   assert.equal(restored.doc.id, saved);
-  assert.equal(restored.conversation, conversation);
-  if (realConversation) {
-    // After the restart the conversation goes on: what was said shows, and the AI remembers it.
-    await reopened.waitForFunction(
-      () =>
-        (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit
-          .requests!.earlier.value.length > 0,
-      null,
-      { timeout: 120000 },
-    );
-    await waitForShell(reopened, info => info.codex.state === 'ok');
-    const followUp = await askAI(
-      reopened,
-      'Earlier in this conversation you added a title text to the plugin. What did it say? Answer with that text only, and change nothing.',
-      180000,
-    );
-    console.log(JSON.stringify({ aiResumed: followUp }));
-    assert.match(followUp.reply ?? '', /AGENTS/);
-  }
   assert.ok(restored.doc.files[asset.id]);
   assert.ok(
     await reopened.evaluate(async id => {
@@ -974,9 +525,6 @@ try {
       {
         facts,
         podKeyMatchesBundle: true,
-        voice,
-        imageCheck,
-        aiPodCheck,
         podDiskCheck,
         persistence: true,
         real,
@@ -988,9 +536,5 @@ try {
     ),
   );
 } finally {
-  try {
-    await app.close();
-  } finally {
-    rmSync(join(profile, 'codex/auth.json'), { force: true });
-  }
+  await app.close();
 }
