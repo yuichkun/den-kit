@@ -100,13 +100,21 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   await server.listen();
   const url = server.resolvedUrls!.local[0]!;
   bridge?.setOrigins([new URL(url).origin]);
-  const browser = await chromium.launch({
-    executablePath: chromiumPath(),
-    ...(options.localBrowser ? { chromiumSandbox: true } : {}),
-    args: options.localBrowser
-      ? ['--autoplay-policy=no-user-gesture-required']
-      : ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'],
-  });
+  let browser: Browser;
+  try {
+    browser = await chromium.launch({
+      executablePath: chromiumPath(),
+      ...(options.localBrowser ? { chromiumSandbox: true } : {}),
+      args: options.localBrowser
+        ? ['--autoplay-policy=no-user-gesture-required']
+        : ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'],
+    });
+  } catch (error) {
+    // A failed launch leaves no harness for the caller to close. Release the
+    // listening servers so the test runner can report the original error.
+    await Promise.allSettled([server.close(), bridge?.close(), pod?.close()]);
+    throw error;
+  }
   // close() uses the fields, so a test that replaces h.bridge (restart) still cleans up the live one.
   const h: Harness = {
     server,
