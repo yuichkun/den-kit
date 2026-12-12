@@ -78,11 +78,13 @@ import {
  * sub-agent an event is about or that made a call (none: the request's own AI).
  */
 export interface TurnSink {
+  observeTurn?(id: string): void;
   event(event: LlmEvent, agent?: string): void;
   toolCall(call: { callId: string; tool: string; args: unknown; agent?: string }): void;
 }
 
 export interface CodexClientOptions {
+  timingEndpoint?: string;
   kitRoot: string;
   env?: NodeJS.ProcessEnv;
   /** The binary to run (tests: the fake app-server); default: resolveCodex(). */
@@ -877,6 +879,7 @@ export class CodexClient {
       // The MCP token lives only in Codex's environment (its config names the variable).
       const mcp = this.options.mcp;
       proc = spawnAppServer(command, {
+        timingEndpoint: this.options.timingEndpoint,
         home: this.home.path,
         cwd: this.workdir,
         env: mcp
@@ -1371,6 +1374,7 @@ export class CodexClient {
         );
         if (turn.done) return;
         turn.turnId ??= r.turn.id;
+        sink.observeTurn?.(turn.turnId);
         sink.event({ kind: 'started', turn: turn.turnId });
         this.record('turn', { key: turn.key, thread: thread.id, turn: turn.turnId });
         if (turn.stopRequested) this.interrupt(turn);
@@ -1843,6 +1847,7 @@ export class CodexClient {
         const id = (p as unknown as TurnNotification).turn?.id;
         if (!id) return;
         agent.turnId = id;
+        turn.sink.observeTurn?.(id);
         agent.begun = true;
         // Esc before the sub-agent started: stop it now.
         if (turn.stopRequested) this.interruptAgent(agent);
@@ -1988,6 +1993,7 @@ export class CodexClient {
         if (!t || !n.turn?.id) return;
         t.turnId ??= n.turn.id;
         if (n.turn.id !== t.turnId) return;
+        t.sink.observeTurn?.(t.turnId);
         t.begun = true;
         // Esc before Codex started the turn: interrupt it now.
         if (t.stopRequested) this.interrupt(t);

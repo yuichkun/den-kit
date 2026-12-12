@@ -18,6 +18,7 @@
 //
 // The agent runtime reaches den-kit's tools through the MCP server at /mcp
 // (bridge/mcp.ts), with its own per-launch token.
+import type { CodexModelTiming } from './codex/model-timing.ts';
 import type { AiTimingLog } from './ai-timing.ts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -45,6 +46,7 @@ const MAX_TELEMETRY_BYTES = 64 * 1024;
 
 export interface BridgeOptions {
   timing?: AiTimingLog;
+  modelTraces?: CodexModelTiming;
   port?: number;
   token?: string;
   /** Page origins allowed to connect, e.g. http://127.0.0.1:5180 (both 127.0.0.1 and localhost are added for each port). */
@@ -180,6 +182,7 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
   function sinkFor(tabName: string, id: string): TurnSink {
     const key = keyOf(tabName, id);
     return {
+      observeTurn: options.modelTraces?.bind(options.timing?.modelObserver(id)),
       event: (event, agent) => {
         if (event.kind === 'thread' && !agent) {
           add(threads, tabName, event.thread);
@@ -660,6 +663,7 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       away.clear();
       unsubscribeCodex?.();
       await codex?.stop();
+      await options.modelTraces?.close();
       for (const t of tabs) t.socket.terminate();
       tabs.clear();
       wss.close();

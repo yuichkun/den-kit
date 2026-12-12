@@ -128,12 +128,26 @@ export interface AppServerProcess {
 /** Start `codex app-server` on stdio. */
 export function spawnAppServer(
   command: CodexCommand,
-  options: { home: string; cwd: string; env?: NodeJS.ProcessEnv },
+  options: { home: string; cwd: string; env?: NodeJS.ProcessEnv; timingEndpoint?: string },
 ): AppServerProcess {
   mkdirSync(options.home, { recursive: true });
-  const child = spawn(command.command, [...command.args, 'app-server'], {
+  const args = [...command.args, 'app-server'];
+  const env = codexEnv(options.home, options.env);
+  if (options.timingEndpoint) {
+    args.push(
+      '-c',
+      'otel.trace_exporter={otlp-http={endpoint=' +
+        JSON.stringify(options.timingEndpoint) +
+        ',protocol="json"}}',
+    );
+    env.OTEL_BSP_SCHEDULE_DELAY = '500';
+    // The loopback exporter must stay local even when the provider uses an HTTP proxy.
+    const local = [env.no_proxy ?? env.NO_PROXY, '127.0.0.1'].filter(Boolean).join(',');
+    env.no_proxy = env.NO_PROXY = local;
+  }
+  const child = spawn(command.command, args, {
     cwd: options.cwd,
-    env: codexEnv(options.home, options.env),
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });

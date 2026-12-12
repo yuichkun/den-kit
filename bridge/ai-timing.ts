@@ -1,9 +1,34 @@
 // Opt-in JSONL diagnostics for the local desktop. No message bodies or runtime identifiers go on disk.
 import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { KIT_TOOL_NAMES } from '../src/ai/llm-spec.ts';
 import type { ClientMessage, ServerMessage } from './protocol.ts';
+
+export interface ModelTiming {
+  round: number;
+  at: number;
+  event:
+    | 'model.send'
+    | 'model.headers'
+    | 'model.firstResponse'
+    | 'model.firstStreamEvent'
+    | 'model.firstOutput'
+    | 'model.toolReady';
+  boundary:
+    | 'fetch'
+    | 'transport-dispatch'
+    | 'headers'
+    | 'stream-event'
+    | 'native-stream-event'
+    | 'output-item'
+    | 'tool-instruction';
+  model?: string;
+  effort?: string;
+  tool?: string;
+  instruction?: number;
+}
+export type ModelObserver = (mark: ModelTiming) => void;
 
 interface ToolTime {
   number: number;
@@ -68,7 +93,7 @@ export class AiTimingLog {
     const revision = process.env.KIT_AI_TIMING_REVISION ?? '';
     file.write(
       JSON.stringify({
-        schema: 1,
+        schema: 2,
         variant,
         base: base ?? null,
         build: /^[0-9a-f]{40}$/.test(revision) ? revision : null,
@@ -79,9 +104,41 @@ export class AiTimingLog {
     return new AiTimingLog(file);
   }
 
-  private row(r: RequestTime, event: string, at: number, fields: Record<string, unknown> = {}) {
+  private row(
+    r: Pick<RequestTime, 'number'>,
+    event: string,
+    at: number,
+    fields: Record<string, unknown> = {},
+  ) {
     if (!this.file.destroyed)
       this.file.write(JSON.stringify({ request: r.number, event, ms: at, ...fields }) + '\n');
+  }
+
+  // Native traces may arrive after the UI summary. Capture only the recording coordinates.
+  modelObserver(id: string): ModelObserver | undefined {
+    const request = this.requests.get(id);
+    if (!request) return;
+    const { number, origin } = request;
+    return mark => {
+      if (!Number.isSafeInteger(mark.round) || mark.round < 1 || !ms(mark.at)) return;
+      const tool = mark.tool?.split('__').at(-1);
+      this.row({ number }, mark.event, Math.max(0, Math.round(mark.at - origin)), {
+        round: mark.round,
+        boundary: mark.boundary,
+        ...(mark.model && {
+          modelKey: createHash('sha256').update(mark.model).digest('hex').slice(0, 16),
+        }),
+        ...(mark.effort !== undefined && {
+          effort: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(mark.effort)
+            ? mark.effort
+            : 'default',
+        }),
+        ...(mark.instruction !== undefined && {
+          instruction: mark.instruction,
+          tool: tool && KIT_TOOL_NAMES.has(tool) ? tool : 'other',
+        }),
+      });
+    };
   }
 
   renderer(m: Record<string, unknown>) {

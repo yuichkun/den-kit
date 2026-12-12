@@ -1,3 +1,4 @@
+import { openCodexModelTiming } from '../bridge/codex/model-timing.ts';
 // The desktop app's main process: one window on the app's local server, which
 // serves den-kit's page, runs the AI bridge (with Codex) and the works' sandbox;
 // the host interfaces the page asks for over IPC (storage, fetch, the sandbox,
@@ -213,7 +214,17 @@ async function start() {
   const cwd = join(data, 'codex-work');
   mkdirSync(home, { recursive: true, mode: 0o700 });
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  const timing =
+    process.env.KIT_AI_TIMING === '1'
+      ? AiTimingLog.open(
+          join(data, 'logs', 'ai-timing'),
+          'main',
+          '3308332740fd367e6ff9a47fd61acfb3c6840331',
+        )
+      : undefined;
+  const modelTraces = timing ? await openCodexModelTiming() : undefined;
   codex = new CodexClient({
+    timingEndpoint: modelTraces?.endpoint,
     kitRoot: root,
     home: { path: home, isolated: true },
     workdir: cwd,
@@ -241,16 +252,9 @@ async function start() {
       window?.webContents.send('den-kit:sandbox-refused', { work, ...report }),
   });
   const renderer = rendererServer(join(root, 'renderer'));
-  const timing =
-    process.env.KIT_AI_TIMING === '1'
-      ? AiTimingLog.open(
-          join(data, 'logs', 'ai-timing'),
-          'main',
-          '3308332740fd367e6ff9a47fd61acfb3c6840331',
-        )
-      : undefined;
   bridge = await createBridge({
     timing,
+    modelTraces,
     port: APP_PORT,
     origins: [APP_ORIGIN],
     codex,
