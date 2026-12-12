@@ -1279,17 +1279,17 @@ export class PodSession {
    * the project builder starts again after.
    */
   private async alone<T>(install: () => Promise<T>): Promise<T> {
-    const dev = this.builder?.running ? this.builder : null;
-    if (dev) {
-      this.paused = dev;
-      await dev.stop();
+    const builder = this.builder?.running ? this.builder : null;
+    if (builder) {
+      this.paused = builder;
+      await builder.stop();
     }
     try {
       // When that cannot be made sure, nothing is installed and the network stays closed.
       await this.host!.stopAll();
       return await install();
     } finally {
-      if (dev) {
+      if (builder) {
         this.paused = null;
         await this.ensureBuilder();
       }

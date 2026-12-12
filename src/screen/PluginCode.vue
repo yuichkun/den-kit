@@ -63,7 +63,7 @@ let hello = 0,
   reloadTimer: ReturnType<typeof setTimeout> | null = null,
   missingTimer: ReturnType<typeof setTimeout> | null = null,
   missingLooks = 0;
-/** A part reported missing may only not have reached the dev server yet: it is looked for again this many times. */
+/** A saved build may still be waiting for the new part. Limit how often we look again. */
 const MISSING_LOOKS = 5;
 let raf = 0,
   lookAt = 0,
@@ -212,7 +212,7 @@ function onMessage(e: MessageEvent) {
       state.value = 'missing';
       error.value = missingPartError(props.element.part, m.parts);
       report({ state: 'missing', error: error.value });
-      // The page may have loaded just before the part's file reached the dev server: look again shortly.
+      // The page may have loaded just before a new build was published.
       if (missingLooks < MISSING_LOOKS && !missingTimer) {
         missingLooks++;
         missingTimer = setTimeout(() => {
@@ -428,7 +428,7 @@ watch(
   () => JSON.stringify(controls().ranges),
   () => post({ type: 'controls', ranges: controls().ranges }),
 );
-// The project changed: the dev server reloads the page itself when its live reload works; if it did not, den-kit does.
+// If the frame has not announced itself since the host published the build, reload it.
 watch(
   () => pod?.reloads.value,
   () => {

@@ -1,6 +1,6 @@
 // The pod session against the test pod (this machine's bash, git, Node and npm,
 // behind the same interface as BrowserPod): the screen project's whole loop with
-// the real tools — npm install, the Vite dev server, TypeScript, ESLint, git —
+// the real tools — npm install, the Vite build, TypeScript, ESLint, git —
 // and the document staying the record (changes read back, undo written in).
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -309,7 +309,7 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     expect(
       (await pod.bash('test -d node_modules/is-number && echo yes', { who: 'den-kit' })).output,
     ).toContain('yes');
-    // Nothing else ran while the pod reached the network: the dev server stopped for the install and started again.
+    // Nothing else ran while the pod reached the network: the project builder stopped for the install and started again.
     const installs = fake.runs.filter(r => r.script.includes('npm install --ignore-scripts'));
     expect(installs.at(-1)!.alongside).toEqual([]);
     const restarted = Date.now() + 60_000;
@@ -986,7 +986,7 @@ describe("each work's pod (test pod)", () => {
           )
         ).output,
       ).toContain('gone');
-      // den-kit's install ran with nothing else running (the AI's own try above ran beside the dev server, offline).
+      // den-kit's install ran with nothing else running (the AI's own try above ran beside the project builder, offline).
       const ourInstall = fake.runs.find(
         r => r.script.includes('--ignore-scripts') && r.script.includes('--no-save is-number'),
       );

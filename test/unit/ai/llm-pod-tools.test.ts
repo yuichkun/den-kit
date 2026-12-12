@@ -10,7 +10,12 @@ import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import { LlmWorkspace, type PodAccess, type WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
-import { KIT_TOOL_NAMES, developerInstructions, toolDeadlineMs } from '../../../src/ai/llm-spec.ts';
+import {
+  KIT_TOOLS,
+  KIT_TOOL_NAMES,
+  developerInstructions,
+  toolDeadlineMs,
+} from '../../../src/ai/llm-spec.ts';
 import { describePlugin, uiReference } from '../../../src/ai/plugin-tools.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
 import type { PartReport } from '../../../src/workspace/pod-session.ts';
@@ -123,6 +128,9 @@ describe('pod tools: specs and instructions', () => {
   it('the tools exist and the instructions tell the model it has a shell and files in the pod', () => {
     for (const name of ['kit_bash', 'kit_read_file', 'kit_write_file'])
       expect(KIT_TOOL_NAMES.has(name)).toBe(true);
+    expect(KIT_TOOLS.find(t => t.name === 'kit_bash')?.description).toMatch(
+      /den-kit rebuilds code parts when their files change/,
+    );
     const text = developerInstructions('…', { workspace: true, subAgents: 4 });
     expect(text).not.toMatch(/cannot run shell commands/);
     expect(text).toMatch(/kit_bash runs commands there/);

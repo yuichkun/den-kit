@@ -299,7 +299,7 @@ export default defineConfig(({ mode }) => ({
     target: 'es2022',
     chunkSizeWarningLimit: 20000,
     reportCompressedSize: false,
-    // The desktop app's page; index.html is the development host, served by `vp run dev` only.
+    // The browser and desktop builds have separate entry points.
     outDir: mode === 'web' ? 'dist-web' : 'dist',
     rolldownOptions: {
       input: mode === 'web' ? join(kit, 'index.html') : { desktop: join(kit, 'desktop.html') },
