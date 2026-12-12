@@ -42,6 +42,7 @@ import {
   clone,
   edgesInto,
   edgesOf,
+  isControlOutput,
   nextEdgeId,
   nextNodeId,
   own,
@@ -131,6 +132,7 @@ export type Intent =
       to: PortRef;
       id?: EdgeId;
       /** Replace an existing cable into `to`. */ replace?: boolean;
+      inspectorControl?: true;
     }
   | { op: 'disconnect'; id: EdgeId }
   | { op: 'disconnectInput'; to: PortRef }
@@ -881,14 +883,18 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         );
       const id = intent.id ?? nextEdgeId(draft.doc);
       if (draft.doc.edges[id]) fail('duplicate-id', `Edge id "${id}" already exists.`);
-      draft.apply({
-        op: 'addEdge',
-        edge: {
-          id,
-          from: { node: from.node, port: from.port },
-          to: { node: to.node, port: to.port },
-        },
-      });
+      const edge: PatchEdge = {
+        id,
+        from: { node: from.node, port: from.port },
+        to: { node: to.node, port: to.port },
+      };
+      if (
+        intent.inspectorControl === true &&
+        isControlOutput(source, from.port) &&
+        draft.ops.some(op => op.op === 'addNode' && op.node.id === source.id)
+      )
+        edge.inspectorControl = true;
+      draft.apply({ op: 'addEdge', edge });
       return;
     }
     case 'disconnect': {
@@ -1757,7 +1763,7 @@ function movePorts(draft: Draft, id: NodeId, renames: RenamePairs) {
     draft.apply({
       op: 'addEdge',
       edge: {
-        id: edge.id,
+        ...edge,
         from:
           edge.from.node === id
             ? { node: id, port: outs.get(edge.from.port) ?? edge.from.port }

@@ -12,6 +12,7 @@ import {
   PATCH_VERSION,
   PORT_ID_PATTERN,
   THEMES,
+  isControlOutput,
   nextNodeId,
   type PartDef,
   type PartParam,
@@ -472,6 +473,8 @@ export function parseDocument(
       from: { node: from, port: fromPort },
       to: { node: to, port: toPort },
     };
+    if (raw.inspectorControl === true && isControlOutput(source, fromPort))
+      edge.inspectorControl = true;
     doc.edges[id] = edge;
   }
   if (isObject(data.panel) && (data.version as number) >= 2) {

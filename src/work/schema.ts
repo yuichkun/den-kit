@@ -155,6 +155,12 @@ export interface PatchEdge {
   id: EdgeId;
   from: PortRef;
   to: PortRef;
+  /** The inspector made the source control for this input together with the cable. */
+  inspectorControl?: true;
+}
+
+export function isControlOutput(source: PatchNode, port: PortId): boolean {
+  return port === 'out' && (source.type === 'ui.knob' || source.type === 'ui.toggle');
 }
 
 export const THEMES = ['graphite', 'paper', 'neon', 'studio'] as const;

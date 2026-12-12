@@ -1,16 +1,24 @@
 // A control on the plugin for a module input: a knob (or a switch for an on/off
 // input) whose range, scale, unit, starting value and the value a double-click
-// returns it to come from the input, put in free space on the plugin. The inspector's "→ Plugin" and the LLM's
-// addControl both make controls this way, as ordinary intents.
-import { defaultValue, type Catalog, type PortDef } from '../work/catalog.ts';
+// returns it to come from the input, put in free space on the plugin. The inspector's
+// Plugin column and the AI's addControl both use ordinary intents.
+import { defaultValue, isParamInput, type Catalog, type PortDef } from '../work/catalog.ts';
 import { portLabel } from '../work/port-label.ts';
 import { freeSpotNear } from '../work/layout.ts';
 import type { Intent } from '../work/ops.ts';
-import type { PatchDocument, PatchNode } from '../work/schema.ts';
+import {
+  edgesOf,
+  isControlOutput,
+  type PatchDocument,
+  type PatchEdge,
+  type PatchNode,
+} from '../work/schema.ts';
+import { isText } from '../work/files.ts';
 import { CONTROL_SIZE } from '../work/face.ts';
 import { CONTROL_OF } from '../work/skins.ts';
-import type { WidgetStyle } from '../work/ui.ts';
+import { groupOf, type WidgetStyle } from '../work/ui.ts';
 import { intersects } from './edit.ts';
+import { CANVAS_TEMPLATE } from './inserts.ts';
 import type { Rect } from './spec.ts';
 
 export type ControlType = 'ui.knob' | 'ui.slider' | 'ui.toggle' | 'ui.button';
@@ -48,6 +56,8 @@ export function knobConfig(port: PortDef): {
 export interface ControlRequest {
   node: string;
   port: string;
+  /** The inspector's + and × are paired on this cable. */
+  fromInspector?: true;
   /** Knob by default (a switch for an on/off input). */
   type?: ControlType;
   label?: string;
@@ -194,10 +204,54 @@ export function controlFor(
   return {
     intents: [
       { op: 'addNode', node: widget },
-      { op: 'connect', from: { node: id, port: 'out' }, to: { node: req.node, port: req.port } },
+      {
+        op: 'connect',
+        from: { node: id, port: 'out' },
+        to: { node: req.node, port: req.port },
+        ...(req.fromInspector && { inspectorControl: true }),
+      },
     ],
     id,
     widget,
     placed: !!spot,
   };
+}
+
+/** Only a control still dedicated to the input can go with its cable. */
+export function removableControl(doc: PatchDocument, catalog: Catalog, cable: PatchEdge): boolean {
+  if (cable.inspectorControl !== true || doc.edges[cable.id] !== cable) return false;
+  const id = cable.from.node;
+  const source = doc.nodes[id];
+  const target = doc.nodes[cable.to.node];
+  const input = target && catalog.input(target, cable.to.port);
+  if (
+    !source?.panel ||
+    source.inside ||
+    !isControlOutput(source, cable.from.port) ||
+    !input ||
+    input.hidden ||
+    !isParamInput(input, 'global') ||
+    (source.type === 'ui.toggle') !== (input.type === 'gate') ||
+    edgesOf(doc, id).length !== 1 ||
+    groupOf(doc.ui, id)
+  )
+    return false;
+  const reference = new RegExp(`\\b${id}\\b`);
+  if (doc.ui.look.css && reference.test(doc.ui.look.css)) return false;
+  for (const el of Object.values(doc.ui.elements)) {
+    if ((el.kind === 'text' || el.kind === 'led') && el.bind?.split('.')[0] === id) return false;
+    // The canvas template mentions knob1 only in its example comments.
+    if (el.kind === 'canvas' && el.code !== CANVAS_TEMPLATE && reference.test(el.code))
+      return false;
+    if (
+      (el.kind === 'canvas' || el.kind === 'code') &&
+      Object.entries(el.props).some(
+        ([k, v]) => k === id || (typeof v === 'string' && reference.test(v)),
+      )
+    )
+      return false;
+  }
+  return !Object.entries(doc.files).some(
+    ([path, file]) => path.startsWith('src/') && isText(file) && reference.test(file.text),
+  );
 }
