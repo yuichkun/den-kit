@@ -87,7 +87,12 @@ import {
 import CompilerWorker from '../sound/compile/compiler.worker.ts?worker';
 import { AssetStore, assetName } from '../work/asset-store.ts';
 import { SOUND_FORMATS, WORK_LIMITS, isContent, isOtherSound, typeOfPath } from '../work/files.ts';
-import { readWorkFile, writeWorkFile, type PlayableBuild } from '../work/work-file.ts';
+import {
+  readWorkFile,
+  writeAutosaveCopy,
+  writeWorkFile,
+  type PlayableBuild,
+} from '../work/work-file.ts';
 import { buildPlayable } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
 import { lookAt, type LookResult } from '../screen/look.ts';
@@ -130,6 +135,7 @@ export interface HistoryListener {
 /** The editor's own records in the host's storage (the work, the person's parts, the stylus setting). */
 export const RECORD_PREFIX = 'den-kit:editor:';
 export const AUTOSAVE_KEY = `${RECORD_PREFIX}work`;
+const COPY_PREFIX = `${AUTOSAVE_KEY}:broken:`;
 /** Which conversation (the runtime's id) is a work's: the host keeps that, never what was said. */
 const CONVERSATION_KEY = 'den-kit:conversation:';
 /** How far below the one before each next Sampler of one drop lands: clear of it, on the patch's grid. */
@@ -151,6 +157,8 @@ type MarkStep =
 const MARK_STEPS = 100;
 
 export interface StorageLike {
+  /** Names of the records read at startup. */
+  recordKeys?(): string[];
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
@@ -343,8 +351,17 @@ export class KitSession {
   }
 
   // ---- Document lifecycle ----------------------------------------------------
+  readonly autosaveCopies = shallowRef<{ taken: number; raw: string }[]>([]);
   /** Load the autosave (or a starter) at startup. True when an autosave was restored. */
   restore(fallback: StarterId = 'bass'): boolean {
+    const copies = [];
+    for (const key of this.storage?.recordKeys?.() ?? []) {
+      if (!key.startsWith(COPY_PREFIX)) continue;
+      const taken = Number(key.slice(COPY_PREFIX.length));
+      const raw = this.storage?.getItem(key);
+      if (raw && Number.isFinite(new Date(taken).getTime())) copies.push({ taken, raw });
+    }
+    this.autosaveCopies.value = copies.sort((a, b) => b.taken - a.taken);
     const raw = this.storage?.getItem(AUTOSAVE_KEY);
     if (raw) {
       let record: unknown = null;
@@ -363,7 +380,11 @@ export class KitSession {
       // Keep the broken record for recovery and tell the user. Nothing is saved over it until its copy is kept, and
       // nothing ever is when the copy cannot be kept.
       this.unreadHeld = true;
-      const copy = `${AUTOSAVE_KEY}:broken:${Date.now()}`;
+      let taken = Date.now();
+      while (this.storage?.getItem(COPY_PREFIX + taken) != null) taken++;
+      const copy = COPY_PREFIX + taken;
+      // Even if storage is full, the person can export the original during this session.
+      this.autosaveCopies.value = [{ taken, raw }, ...copies];
       let kept: Promise<boolean>;
       try {
         this.storage?.setItem(copy, raw);
@@ -375,14 +396,14 @@ export class KitSession {
         if (!ok) {
           this.toast(
             'error',
-            `Autosave could not be read (${read.error}), and den-kit could not keep a copy of it, so it saves nothing over it. Export this work to keep it.`,
+            `Autosave could not be read (${read.error}), and den-kit could not keep a copy of it, so it saves nothing over it. Export this work to keep it. Use Patch → Export autosave copy to save the original.`,
           );
           return;
         }
         this.unreadHeld = false;
         this.toast(
           'warn',
-          `Autosave could not be read (${read.error}); a copy was kept and a starter patch was loaded.`,
+          `Autosave could not be read. A starter patch was loaded. Use Patch → Export autosave copy to save the original. ${read.error}`,
         );
         this.scheduleSave();
       });
@@ -2003,6 +2024,29 @@ export class KitSession {
         'warn',
         `The playable build leaves out ${listPaths(buildOnly)}: ${buildOnly.length === 1 ? 'it' : 'they'} could not be read (export again).`,
       );
+    return written.bytes;
+  }
+  /** Download only. Importing the copy later goes through all the usual work file checks. */
+  async exportAutosaveCopy(raw: string) {
+    const written = await writeAutosaveCopy(raw, hash => this.assets.bytes(hash).catch(() => null));
+    if (!written) {
+      this.toast(
+        'warn',
+        'The autosave is too damaged to make a work file. The original record is saved as text for manual recovery.',
+      );
+      return null;
+    }
+    if (written.missing.length)
+      this.toast('warn', `The copy lacks the contents of ${listPaths(written.missing)}.`);
+    if (written.incomplete)
+      this.toast(
+        'warn',
+        'Some file entries in the autosave were unreadable. Their contents could not be included.',
+      );
+    this.toast(
+      'info',
+      'Check the copy with Patch → Import in a compatible version of den-kit. Export your current work first.',
+    );
     return written.bytes;
   }
   /** Open a work file in place of this work (one undo step); false when it is refused. */

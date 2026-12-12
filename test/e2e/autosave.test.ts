@@ -2,6 +2,11 @@
 // stored record before pagehide, which would otherwise hide a missed autosave.
 import { after, before, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { catalog } from '../../src/sound/blocks/index.ts';
+import { makeSaveRecord } from '../../src/work/persistence.ts';
+import { starter } from '../../src/work/starters.ts';
+import { readWorkFile } from '../../src/work/work-file.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -162,3 +167,46 @@ export default part({ mount(root, kit) {
     await page.close();
   },
 );
+
+it('exports autosave copies after a restart without replacing the current patch', async () => {
+  const saved = makeSaveRecord(starter('pad', catalog));
+  const broken = JSON.stringify({ ...saved, checksum: 'wrong' });
+  const key = 'den-kit:editor:work';
+  const { page, errors } = await openKit(h, {
+    clearStorage: false,
+    initScript: `if (!sessionStorage.seeded) {
+      sessionStorage.seeded = 'true';
+      localStorage.setItem('${key}', ${JSON.stringify(broken)});
+      localStorage.setItem('${key}:broken:1234', 'torn record');
+    }`,
+  });
+  try {
+    const copies = page.getByTestId('export-autosave');
+    await page.getByTestId('patch-menu').click();
+    await copies.nth(1).waitFor();
+    const download = async (index: number) => {
+      const [file] = await Promise.all([page.waitForEvent('download'), copies.nth(index).click()]);
+      return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) };
+    };
+    const text = await download(1);
+    assert.equal(text.name, 'Autosave-1234.txt');
+    assert.equal(text.bytes.toString(), 'torn record');
+    await page.waitForFunction(async key => {
+      const value = await (window as any).__kit.host.storage.read(key);
+      return value && JSON.parse(value).checksum !== 'wrong';
+    }, key);
+    await page.reload();
+    await page.getByTestId('start-overlay').click();
+    await page.getByTestId('patch-menu').click();
+    assert.equal(await copies.count(), 2);
+    const work = await download(0);
+    assert.match(work.name, /^Autosave-\d+\.denkit$/);
+    const result = await readWorkFile(work.bytes, catalog);
+    if (!result.ok) throw new Error(result.error);
+    assert.equal(result.doc.name, 'Pad');
+    assert.equal(await page.getByTestId('patch-name').inputValue(), 'Bass');
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});

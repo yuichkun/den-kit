@@ -89,6 +89,7 @@ export async function hostRecords(
     void drain();
   };
   return {
+    recordKeys: () => [...keptValues.keys()],
     getItem(key) {
       if (pending.has(key)) return pending.get(key)!;
       if (inFlight?.key === key) return inFlight.value;

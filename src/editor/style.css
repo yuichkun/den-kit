@@ -394,6 +394,8 @@ input[type='range'] {
   left: 0;
   z-index: 60;
   min-width: 220px;
+  max-height: 70vh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   padding: 6px;
@@ -403,6 +405,7 @@ input[type='range'] {
   box-shadow: var(--shadow-menu);
 }
 .patch-menu .menu button {
+  flex-shrink: 0;
   text-align: left;
   background: transparent;
   border-color: transparent;

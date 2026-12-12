@@ -7,7 +7,12 @@ import { applyIntents } from '../../../src/work/ops.ts';
 import { documentHash } from '../../../src/work/persistence.ts';
 import { WORK_LIMITS, sha256 } from '../../../src/work/files.ts';
 import { starter } from '../../../src/work/starters.ts';
-import { readWorkFile, workFileName, writeWorkFile } from '../../../src/work/work-file.ts';
+import {
+  readWorkFile,
+  workFileName,
+  writeAutosaveCopy,
+  writeWorkFile,
+} from '../../../src/work/work-file.ts';
 import { readZip, writeZip } from '../../../src/work/zip.ts';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2]);
@@ -194,5 +199,62 @@ describe('the work file', () => {
     expect(
       await readWorkFile(writeZip([{ path: 'other.json', data: new Uint8Array() }]), catalog),
     ).toEqual({ ok: false, error: expect.stringMatching(/no work\.json/) });
+  });
+});
+
+describe('exporting a damaged autosave', () => {
+  const raw = (doc: unknown) => JSON.stringify({ text: JSON.stringify(doc), checksum: 'broken' });
+  it('keeps the original document, even from another version, and includes local assets without a build', async () => {
+    const { doc, hash, contents } = await work();
+    const future = { ...doc, version: doc.version + 1, detail: 'keep this' };
+    const copy = await writeAutosaveCopy(raw(future), async h => contents.get(h) ?? null);
+    expect(copy?.incomplete).toBe(false);
+    expect(copy?.missing).toEqual([]);
+    const entries = readZip(copy!.bytes, limits);
+    expect(entries.map(e => e.path)).toEqual(['work.json', `contents/${hash}`]);
+    expect(JSON.parse(new TextDecoder().decode(entries[0]!.data)).document).toEqual(future);
+    expect(entries[1]!.data).toEqual(PNG);
+    expect(await readWorkFile(copy!.bytes, catalog)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('newer den-kit'),
+    });
+  });
+
+  it('can be imported explicitly with a bad checksum and reports missing files without reading arbitrary paths', async () => {
+    const { doc, hash } = await work();
+    const files = { ...doc.files, bad: { hash: 'bad', type: 'image/png', bytes: 1 } };
+    const reads: string[] = [];
+    const copy = await writeAutosaveCopy(raw({ ...doc, files }), async id => {
+      reads.push(id);
+      return null;
+    });
+    expect(reads).toEqual([hash]);
+    expect(copy?.incomplete).toBe(true);
+    expect(copy?.missing).toEqual(['assets/dot.png']);
+    const opened = await readWorkFile(copy!.bytes, catalog);
+    if (!opened.ok) throw new Error(opened.error);
+    expect(opened.doc.name).toBe(doc.name);
+    expect(opened.doc.files['src/parts/meter.ts']).toEqual(doc.files['src/parts/meter.ts']);
+    expect(opened.doc.files['assets/dot.png']).toBeUndefined();
+  });
+
+  it('keeps a valid file when a damaged entry names the same contents with the wrong size', async () => {
+    const { doc, contents, hash } = await work();
+    const files = { ...doc.files, 'assets/a.png': { ...doc.files['assets/dot.png'], bytes: 1 } };
+    const copy = await writeAutosaveCopy(
+      raw({ ...doc, files }),
+      async h => contents.get(h) ?? null,
+    );
+    expect(copy?.missing).toEqual(['assets/a.png']);
+    const read = await readWorkFile(copy!.bytes, catalog);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.contents.get(hash)).toEqual(PNG);
+    expect(read.doc.files['assets/dot.png']).toEqual(doc.files['assets/dot.png']);
+    expect(read.doc.files['assets/a.png']).toBeUndefined();
+  });
+
+  it('leaves malformed records for text recovery', async () => {
+    for (const value of ['{', '{}', '{"text":"x"}', raw({ name: 'lost' })])
+      expect(await writeAutosaveCopy(value, async () => null)).toBeNull();
   });
 });

@@ -60,7 +60,7 @@ describe('a saved work that cannot be read when the editor opens', () => {
     expect(copies.map(([, value]) => value)).toEqual([UNREADABLE]);
     expect(JSON.parse(s.data.get(WORK)!).text).toContain('"name": "Bass"');
     expect(kit.toasts.value.map(t => t.text)).toEqual([
-      'Autosave could not be read (Autosave checksum mismatch (corrupted write).); a copy was kept and a starter patch was loaded.',
+      'Autosave could not be read. A starter patch was loaded. Use Patch → Export autosave copy to save the original. Autosave checksum mismatch (corrupted write).',
     ]);
   });
 
@@ -76,7 +76,10 @@ describe('a saved work that cannot be read when the editor opens', () => {
     expect(s.data.get(WORK)).toBe(UNREADABLE);
     expect([...s.data.keys()]).toEqual([WORK]);
     expect(kit.toasts.value.map(t => t.text)).toEqual([
-      'Autosave could not be read (Autosave checksum mismatch (corrupted write).), and den-kit could not keep a copy of it, so it saves nothing over it. Export this work to keep it.',
+      'Autosave could not be read (Autosave checksum mismatch (corrupted write).), and den-kit could not keep a copy of it, so it saves nothing over it. Export this work to keep it. Use Patch → Export autosave copy to save the original.',
     ]);
+    expect(kit.autosaveCopies.value.map(copy => copy.raw)).toEqual([UNREADABLE]);
+    expect(await kit.exportAutosaveCopy(UNREADABLE)).toBeNull();
+    expect(kit.toasts.value.at(-1)?.text).toContain('as text');
   });
 });
