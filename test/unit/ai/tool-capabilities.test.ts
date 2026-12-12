@@ -5,7 +5,7 @@ import {
   KIT_TOOLS,
   MUSIC_UI_TOPICS,
 } from '../../../src/ai/llm-spec.ts';
-import { musicTools } from '../../../bridge/pi/music-tools.ts';
+import { editFeedback, editRefusal, musicTools } from '../../../bridge/pi/music-tools.ts';
 import { uiReference } from '../../../src/ai/plugin-tools.ts';
 import { EditorTurns } from '../../../bridge/turns.ts';
 import { RuntimeHost, emptyRoutes } from '../../../bridge/pi/host.ts';
@@ -104,4 +104,40 @@ it('keeps model guidance and tool declarations aligned with music edits', () => 
   });
   expect(JSON.stringify(toolsFor(ctx))).toBe(full);
   expect(developerInstructions('All', ctx)).toContain('wearLook');
+});
+
+it('gives the model the same decoration rules before edits and in the plugin reference', () => {
+  const apply = musicTools(0).find(tool => tool.name === 'kit_apply_ops')!;
+  const reference = uiReference('elements', undefined, undefined, true);
+  expect(apply.description).toContain(reference.split('\n')[0]);
+  expect(apply.description).toContain('textStyle.color');
+  expect(apply.description).toContain('shape "line"');
+  expect(apply.description).toContain('Omit fill, color, stroke and style directly on element');
+  expect(uiReference(undefined, undefined, undefined, true)).not.toContain('a shape behind');
+  expect(uiReference('elements')).toContain('style.stroke');
+});
+
+it('identifies the first rejected edit and gives the model a correction without quoting values', () => {
+  const valid = { op: 'setName', name: 'Example title' };
+  for (const [element, problem] of [
+    [{ kind: 'shape', fill: 'orange' }, 'element.fill'],
+    [{ kind: 'text', color: 'orange' }, 'element.color'],
+    [{ kind: 'shape', style: { fill: 'orange' } }, 'element.style'],
+    [{ kind: 'divider' }, 'element.kind'],
+    [{ kind: 'shape', tint: 'orange' }, 'unsupported field'],
+  ] as const) {
+    const ops = [valid, { op: 'addElement', element }, valid];
+    const message = editFeedback(editRefusal({ ops })!);
+    expect(message).toContain('No changes applied');
+    expect(message).toContain('Edit #2 of 3');
+    expect(message).toContain(problem);
+    expect(message).toContain('textStyle.color');
+    expect(message).toContain('resend the complete batch');
+    expect(message).not.toMatch(/orange|Example title|tint/);
+  }
+  const edit = { op: 'updateElement', id: 'title', set: { color: 'orange' } };
+  expect(editFeedback(editRefusal({ ops: [edit] })!)).toContain('updateElement.set.color');
+  const empty = editFeedback(editRefusal({ ops: [] })!);
+  expect(empty).toContain('at least one operation');
+  expect(empty).not.toContain('Edit #');
 });

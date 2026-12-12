@@ -176,3 +176,28 @@ it('wires a stereo effect, controls and a plugin look on the first edit', async 
       .map(e => e.from.node),
   ).toEqual(['echo', 'echo']);
 });
+
+it('applies every music decoration example in the editor as one transaction', async () => {
+  const { ws, state, landed } = workspace(true);
+  const reference = await ws.call('kit_ui_reference', { topic: 'elements' });
+  expect(reference.success).toBe(true);
+  const ops = reference.text
+    .split('\n')
+    .filter(line => line.startsWith('{'))
+    .map(line => JSON.parse(line));
+  expect(musicalChanges({ ops })).toBe(true);
+  const result = await ws.call('kit_apply_ops', { ops });
+  expect(result.success, result.text).toBe(true);
+  expect(landed).toHaveLength(1);
+  expect(Object.values(state.live.ui.elements)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: 'text',
+        text: 'ECHO',
+        textStyle: { size: 36, color: 'accent' },
+      }),
+      expect.objectContaining({ kind: 'shape', shape: 'line' }),
+      expect.objectContaining({ kind: 'led', bind: '@level' }),
+    ]),
+  );
+});

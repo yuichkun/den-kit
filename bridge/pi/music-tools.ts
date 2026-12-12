@@ -1,6 +1,12 @@
 // The model can inspect the instrument and edit ordinary synthesis nodes.
 // Project execution and custom code use a separate capability.
-import { MUSIC_UI_TOPICS, synthesisNodes, toolsFor, type ToolSpec } from '../../src/ai/llm-spec.ts';
+import {
+  MUSIC_ELEMENT_GUIDE,
+  MUSIC_UI_TOPICS,
+  synthesisNodes,
+  toolsFor,
+  type ToolSpec,
+} from '../../src/ai/llm-spec.ts';
 import { knownField, type EditRefusal, type EditRule } from '../edit-refusal.ts';
 import { denBlocks } from '../../src/sound/blocks/den.ts';
 import { checkConfigValue } from '../../src/work/catalog.ts';
@@ -176,11 +182,44 @@ export function musicalChanges(args: unknown) {
   return !editRefusal(args);
 }
 
+function editProblem({ rule, extraField }: EditRefusal) {
+  const dot = rule.lastIndexOf('.');
+  const field = rule
+    .slice(0, dot)
+    .replace('config.delay_length', 'config.maxDelaySeconds')
+    .replace('config.stereo_phase', 'config.stereoPhaseCycles');
+  const check = rule.slice(dot + 1);
+  if (check === 'extra_field') {
+    const name = extraField && knownField(extraField);
+    return name && name !== 'other'
+      ? `${field}.${name} is unsupported.`
+      : `${field} has an unsupported field.`;
+  }
+  if (check === 'expected_port') return `${field} needs {node, port}.`;
+  if (check.startsWith('expected_'))
+    return `${field} requires a value of type ${check.slice(9).replaceAll('_', ' ')}.`;
+  if (check === 'empty') return 'Include at least one operation in ops.';
+  if (check === 'invalid_value')
+    return `Invalid value for ${field}. Check kit_describe_block for the allowed settings.`;
+  return `Unsupported value for ${field}.`;
+}
+
+export function editFeedback(refusal: EditRefusal) {
+  const { index, count, rule } = refusal;
+  const location = index ? `Edit #${index} of ${count} failed. ` : '';
+  const guide =
+    rule.startsWith('addElement.') || rule.startsWith('updateElement.')
+      ? MUSIC_ELEMENT_GUIDE
+      : 'Check the supported operations in kit_apply_ops. Use addControl for input controls and setLook for default skins.';
+  return `No changes applied. ${location}${editProblem(refusal)} ${guide} Correct all occurrences and resend the complete batch.`;
+}
+
 const editGuide = [
   'One ops array is applied in order, checked and committed as a whole. Choose new ids so later edits can refer to them in this call.',
   'addNode takes node {id, type, label?, values?}. Use numbers or booleans for input values. Only den.delayFx takes config on creation. Use setConfig only for waveform, with a value from kit_describe_block.',
   'connect takes from and to {node, port}, with replace:true to swap an existing cable. setValue takes node, port and value.',
   'addControl takes for:{node, port}, label and optionally id, type (ui.knob, ui.slider, ui.toggle, ui.button) and panel:{x,y,w,h}. Leave panel out for automatic placement.',
+  MUSIC_ELEMENT_GUIDE,
   'setPanel takes node and panel. setRect takes id and rect. setPanelSize takes width and height. setBrief takes brief text. setLook takes look with tokens, background and skins. See kit_ui_reference for details.',
 ].join(' ');
 

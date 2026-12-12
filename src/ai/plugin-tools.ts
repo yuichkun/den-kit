@@ -45,7 +45,7 @@ import { formatValue } from '../screen/format.ts';
 import { CANVAS_CURSORS } from '../screen/canvas-api.ts';
 import { partNames, textFiles, typeOfPath, type ReadAs } from '../work/files.ts';
 import { fieldOf, within, type Line } from './shown.ts';
-import { MUSIC_UI_TOPICS } from './llm-spec.ts';
+import { MUSIC_ELEMENT_GUIDE, MUSIC_UI_TOPICS } from './llm-spec.ts';
 import { oneLine, pageOf, type Page, type Row } from './pages.ts';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
@@ -483,9 +483,10 @@ export function uiReference(
   musicEditsOnly = false,
 ): string {
   if (musicEditsOnly && (!topic || !MUSIC_UI_TOPICS.includes(topic))) {
-    return [`Plugin design topics: ${MUSIC_UI_TOPICS.join(', ')}.`, uiReference('layout')].join(
-      '\n',
-    );
+    return [
+      `Plugin design topics: ${MUSIC_UI_TOPICS.join(', ')}.`,
+      uiReference('layout', control, catalog, musicEditsOnly),
+    ].join('\n');
   }
   switch (topic) {
     case 'look':
@@ -540,9 +541,11 @@ export function uiReference(
     case 'elements':
       if (musicEditsOnly)
         return [
-          'Use addElement with element {kind, id?, rect:{x,y,w,h}} and the fields for its kind. Use updateElement with id and set containing only rect, label or textStyle.',
-          'Text example: {"op":"addElement","element":{"kind":"text","text":"ECHO","rect":{"x":24,"y":12,"w":240,"h":48},"textStyle":{"font":"oswald","size":36,"color":"fg"}}}.',
-          'Use kind "shape" with shape "rect" or "ellipse", or "led" with bind set to a control id or "@level".',
+          MUSIC_ELEMENT_GUIDE,
+          '{"op":"addElement","element":{"kind":"text","id":"title","text":"ECHO","rect":{"x":24,"y":12,"w":240,"h":48},"textStyle":{"font":"oswald","size":36,"color":"fg"}}}',
+          '{"op":"addElement","element":{"kind":"shape","shape":"line","rect":{"x":24,"y":66,"w":240,"h":1}}}',
+          '{"op":"addElement","element":{"kind":"led","bind":"@level","rect":{"x":280,"y":24,"w":12,"h":12}}}',
+          '{"op":"updateElement","id":"title","set":{"textStyle":{"size":36,"color":"accent"}}}',
         ].join('\n');
       return [
         'Elements: decorations on the plugin (they never catch the mouse, except a canvas that handles it). Add: {"op":"addElement","element":{"kind":"text",…,"rect":{"x":..,"y":..,"w":..,"h":..}}} (id optional). Change: {"op":"updateElement","id":"text1","set":{field: value}} — a field is replaced whole (send the whole textStyle or style); null removes an optional field. Move or resize anything (an element or a control): {"op":"setRect","id":"..","rect":{...}}.',
@@ -606,7 +609,9 @@ export function uiReference(
         '  Margins of 16–24 px from the plugin edge; line controls up (same y for a row, same size for the same kind) and keep even gaps (12–24 px).',
         '  Sizes that play well: knob 72–110 × 84–124 (with label and value), slider 40–60 × 140–220, switch 80–110 × 40–56, XY pad from 160 × 160.',
         '  Text: labels and values at least 11 px, a title 28–56 px; contrast of at least 4.5:1 with what is behind it (3:1 for large titles).',
-        '  Nothing opaque over a control; a backdrop (a shape behind a row of controls) goes below them in the stack.',
+        musicEditsOnly
+          ? '  Keep controls clear. Separate groups with spacing or a line.'
+          : '  Nothing opaque over a control; a backdrop (a shape behind a row of controls) goes below them in the stack.',
         '  Every control labelled (its own label, or a text next to it); group what belongs together (a panel, a line, spacing).',
         '  Prefer tokens over fixed colours so the screen survives a change of look; use fixed colours for text printed on a picture or a plate.',
         '  Grow the plugin if it is crowded: {"op":"setPanelSize","width":720,"height":440}.',
