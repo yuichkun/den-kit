@@ -1,8 +1,5 @@
-// The sketch as a picture. For the AI: the marks drawn over the view they
-// were made on, numbered as on screen — the plugin re-drawn at its design size,
-// the patch as the person sees it (a shared screen) or drawn plainly (modules as
-// named boxes, cables as lines). Alone, without numbers: a picture to lay under
-// the plugin and build on.
+// Numbered marks over the view sent to the AI. The plugin is drawn at its
+// design size. The patch shows the shared screen or a diagram of the modules and cables.
 import { MAX_TOOL_IMAGE } from '../host/ai.ts';
 import { markBox, type Box, type Mark, type Point, type Target } from '../ai/sketch.ts';
 
@@ -53,13 +50,7 @@ export function badgeAt(m: Mark): Point {
   return m.points?.[0] ?? [0, 0];
 }
 
-/** Draw marks on a picture. */
-export function drawMarks(
-  ctx: Ctx,
-  marks: readonly Mark[],
-  at: Placement,
-  options: { numbers?: boolean } = {},
-) {
+function drawMarks(ctx: Ctx, marks: readonly Mark[], at: Placement) {
   const P = ([x, y]: Point): Point => [(x - at.ox) * at.k, (y - at.oy) * at.k];
   const line = Math.max(2, 3 * at.k);
   for (const m of marks) {
@@ -137,23 +128,21 @@ export function drawMarks(
       });
     }
     ctx.restore();
-    if (options.numbers) {
-      const [x, y] = P(badgeAt(m));
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(x, y, 11, 0, Math.PI * 2);
-      ctx.fillStyle = m.color;
-      ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = '#000';
-      ctx.stroke();
-      ctx.fillStyle = '#000';
-      ctx.font = '700 13px Lato, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(m.n), x, y + 0.5);
-      ctx.restore();
-    }
+    const [x, y] = P(badgeAt(m));
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, 11, 0, Math.PI * 2);
+    ctx.fillStyle = m.color;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#000';
+    ctx.stroke();
+    ctx.fillStyle = '#000';
+    ctx.font = '700 13px Lato, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(m.n), x, y + 0.5);
+    ctx.restore();
   }
 }
 
@@ -208,18 +197,8 @@ export async function pluginPicture(
       bitmap.close();
     }
   }
-  drawMarks(ctx, marks, { ox: 0, oy: 0, k: width / design.width }, { numbers: true });
+  drawMarks(ctx, marks, { ox: 0, oy: 0, k: width / design.width });
   return { ...(await encode(canvas)), how: 'redrawn' };
-}
-
-/** The sketch alone at the plugin's design size, on nothing: a picture to lay under the plugin. */
-export async function underlayPicture(
-  design: { width: number; height: number },
-  marks: readonly Mark[],
-): Promise<Blob> {
-  const canvas = new OffscreenCanvas(design.width, design.height);
-  drawMarks(canvas.getContext('2d')!, marks, { ox: 0, oy: 0, k: 1 });
-  return canvas.convertToBlob({ type: 'image/png' });
 }
 
 /** Where everything is, so the picture holds the modules and the marks with a margin around. */
@@ -308,6 +287,6 @@ export async function patchSchematic(
       .forEach((l, i) => ctx.fillText(l, x + 6, y + 6 + i * size * 1.3));
     ctx.restore();
   }
-  drawMarks(ctx, marks, at, { numbers: true });
+  drawMarks(ctx, marks, at);
   return { ...(await encode(canvas)), how: 'schematic' };
 }

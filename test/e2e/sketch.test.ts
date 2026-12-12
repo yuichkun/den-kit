@@ -4,9 +4,7 @@
 // marks wait, dimmed, while it works and go when it is done. ⌘Z while drawing
 // takes back a mark, not an edit; Esc puts the pen down; a stylus draws where
 // it touches nothing. On the patch, a box around a module attaches that module
-// to an LLM request; an arrow goes with the patch drawn plainly. A sketch
-// can also be laid under the plugin as a picture to build on, and one ⌘Z
-// takes that back, marks and all.
+// to an LLM request; an arrow goes with the patch drawn plainly.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { instrumentSession } from '../fakes/instrument-session.ts';
@@ -775,12 +773,14 @@ describe('sketching for the AI', () => {
   );
 
   it(
-    'a sketch laid under the plugin becomes the reference picture to build on',
+    'drawing, undoing and redoing a plugin sketch leave the work intact and the sketch ready to send',
     { timeout: 120000 },
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
       await page.click('[data-testid=view-plugin]');
+      await page.click('[data-testid=plugin-edit]');
+      const before = await kit(page, k => k.doc.value);
       const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
       await panel.waitFor();
       await page.keyboard.press('p');
@@ -790,36 +790,17 @@ describe('sketching for the AI', () => {
         [b.x + b.width / 2, b.y + b.height / 2],
         [b.x + b.width - 40, b.y + 60],
       ]);
-      await page.click('[data-testid=ink-underlay]');
-      await page.waitForSelector('[data-testid=underlay]');
-      assert.equal(await page.locator('[data-testid=plugin-edit]').getAttribute('class'), 'active');
-      assert.equal(await marks(page, 'plugin').count(), 0);
-      assert.equal(await page.locator('[data-testid=ink-bar]').count(), 0);
-      const underlay = await kit(page, k => ({
-        u: k.doc.value.ui.underlay,
-        name:
-          k.doc.value.files[k.doc.value.ui.underlay?.asset] &&
-          k.doc.value.ui.underlay?.asset.split('/').at(-1),
-      }));
-      assert.deepEqual(
-        [underlay.u.visible, underlay.u.opacity, underlay.name],
-        [true, 0.6, 'sketch.png'],
-      );
-      // One ⌘Z takes it all back: the picture, its file, and the marks it was drawn from.
-      const files = () =>
-        kit(page, k =>
-          Object.keys(k.doc.value.files).filter((f: string) => f.startsWith('assets/')),
-        );
-      await page.keyboard.press('Control+z');
-      await page.waitForSelector('[data-testid=underlay]', { state: 'detached' });
-      assert.equal(await kit(page, k => k.doc.value.ui.underlay ?? null), null);
-      assert.deepEqual(await files(), []);
+      assert.equal(await page.getByRole('button', { name: 'Lay under' }).count(), 0);
       assert.equal(await marks(page, 'plugin').count(), 1);
-      // ⇧⌘Z lays it under again, the marks rubbed out with it.
-      await page.keyboard.press('Control+Shift+z');
-      await page.waitForSelector('[data-testid=underlay]');
+      await page.keyboard.press('Control+z');
       assert.equal(await marks(page, 'plugin').count(), 0);
-      assert.deepEqual(await files(), [underlay.u.asset]);
+      await page.keyboard.press('Control+Shift+z');
+      assert.equal(await marks(page, 'plugin').count(), 1);
+      await page.getByTestId('ink-done').click();
+      assert.equal(await page.getByTestId('ink-bar').count(), 0);
+      assert.equal(await kit(page, k => k.unsentMarks('plugin').length), 1);
+      assert.equal(await page.getByTestId('ai-sketch-chip').count(), 1);
+      assert.deepEqual(await kit(page, k => k.doc.value), before);
       assert.deepEqual(errors, []);
       await page.close();
     },

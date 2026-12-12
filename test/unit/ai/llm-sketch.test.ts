@@ -129,7 +129,7 @@ describe('the sketch keeps its own undo history', () => {
       false,
     ]);
     expect(here()).toEqual([0, 1, 3]);
-    // Rubbing out without the person (a request done, Lay under) is not a step.
+    // Clearing the sketch after a request is not a step.
     session.clearSketch('plugin');
     expect(session.undoMark('plugin')).toBe(false);
     expect(session.doc.value.revision).toBe(revision);

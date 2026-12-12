@@ -49,7 +49,6 @@ import {
 import { controlWriter } from './play.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
-import { underlayPicture } from './sketch-picture.ts';
 
 const props = defineProps<{ edit: boolean; focus?: boolean }>();
 const emit = defineEmits<{
@@ -672,19 +671,6 @@ function onEnter(e: KeyboardEvent): boolean {
 const releaseEnter = claimEnter(onEnter);
 /** Drawing on the plugin: the pen is in hand while the person looks at the plugin. */
 const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'plugin');
-/** Lay the sketch under the plugin, a picture to build on (it shows while editing), and rub the marks out. */
-async function layUnder() {
-  const marks = session.marksHere('plugin');
-  if (!marks.length) return;
-  const png = await underlayPicture({ width: W.value, height: H.value }, marks);
-  if (!(await session.laySketchUnder(png))) return;
-  session.inking.value = null;
-  emit('update:edit', true);
-  session.toast(
-    'info',
-    `The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ${keyName('mod+Z')} takes it back, marks and all).`,
-  );
-}
 /** What the person sees of the plugin: its scale on screen. */
 const viewDetails = () => {
   const panel = stageEl.value?.querySelector('[data-testid=panel]');
@@ -907,7 +893,7 @@ const selectionBox = computed(() => {
           <InkLayer v-if="session.requests" view="plugin" :width="W" :height="H" />
         </template>
       </PluginWindow>
-      <InkToolbar v-if="session.requests && inking" view="plugin" @underlay="layUnder" />
+      <InkToolbar v-if="session.requests && inking" view="plugin" />
       <InsertMenu
         v-if="menu"
         :at="{ x: menu.left, y: menu.top }"
