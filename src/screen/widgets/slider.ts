@@ -3,7 +3,7 @@
 // Skins: bar (a filled bar), fader (a slot with a desk fader cap and scale marks),
 // image (your track picture with your thumb picture sliding along it).
 import { Slider, listen } from '../../behaviors/index.ts';
-import { BASE_CSS, DkElement, col, formatValue, safeUrl, toUnit } from './base.ts';
+import { BASE_CSS, DkElement, INSIDE_VALUE, col, formatValue, safeUrl, toUnit } from './base.ts';
 
 export class DkSlider extends DkElement {
   static observedAttributes = [
@@ -69,12 +69,14 @@ export class DkSlider extends DkElement {
           ? this.p(params, 'thumbSize', 0.2)
           : 0;
     const ticks = kind === 'fader' ? this.p(params, 'ticks', 9) : 0;
-    const track =
+    const inside = params.value === 'inside' ? INSIDE_VALUE : '';
+    const body =
       kind === 'image'
-        ? `<div class="track" part="track">${safeUrl(params.track) ? `<img class="trackimg" src="${safeUrl(params.track)}" alt="" draggable="false">` : ''}<div class="thumb">${safeUrl(params.thumb) ? `<img src="${safeUrl(params.thumb)}" alt="" draggable="false">` : ''}</div></div>`
+        ? `${safeUrl(params.track) ? `<img class="trackimg" src="${safeUrl(params.track)}" alt="" draggable="false">` : ''}<div class="thumb">${safeUrl(params.thumb) ? `<img src="${safeUrl(params.thumb)}" alt="" draggable="false">` : ''}</div>`
         : kind === 'fader'
-          ? `<div class="track fader" part="track"><div class="ticks">${Array.from({ length: ticks }, () => '<i></i>').join('')}</div><div class="slot"></div><div class="thumb cap"><b></b></div></div>`
-          : '<div class="track bar" part="track"><div class="fill"></div></div>';
+          ? `<div class="ticks">${Array.from({ length: ticks }, () => '<i></i>').join('')}</div><div class="slot"></div><div class="thumb cap"><b></b></div>`
+          : '<div class="fill"></div>';
+    const track = `<div class="track ${kind}" part="track">${body}${inside}</div>`;
     this.root.innerHTML = `<style>${BASE_CSS}
       .wrap{display:flex;flex-direction:column;height:100%;gap:3px;align-items:stretch}
       .track{position:relative;flex:1;min-height:8px;cursor:pointer}
@@ -216,6 +218,12 @@ export class DkSlider extends DkElement {
     const text = formatValue(this.value, this.getAttribute('unit') ?? '');
     const value = this.$<HTMLElement>('.value');
     if (value) {
+      // Put the number on the free end of the track so it cannot hide the thumb.
+      if (value.classList.contains('inside') && thumb) {
+        const x = v ? '50%' : u < 0.5 ? '100%' : '0%';
+        const y = v ? (u < 0.5 ? '0%' : '100%') : '50%';
+        Object.assign(value.style, { left: x, top: y, transform: `translate(-${x}, -${y})` });
+      }
       if (value.textContent?.length !== text.length) {
         value.textContent = text;
         this.fit(value);

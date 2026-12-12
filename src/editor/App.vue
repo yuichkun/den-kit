@@ -4,7 +4,7 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch, watchEffect } from 'vue';
 import { SESSION } from './context.ts';
 import { POD } from '../screen/code-frames.ts';
-import { KitSession, MY_PARTS_KEY } from './session.ts';
+import { KitSession, MY_PARTS_KEY, type AutosaveCopy } from './session.ts';
 import { workFileName } from '../work/work-file.ts';
 import type { ColourPreview } from './plugin/colour-preview.ts';
 import { COST_LIMITS, formatCpu } from '../work/cost.ts';
@@ -25,7 +25,7 @@ import { codeEditorOpen, composing } from './keys.ts';
 
 const props = defineProps<{
   session: KitSession;
-  /** Nothing was saved yet: open on the start screen. */ firstRun?: boolean;
+  /** No work could be restored: open on the start screen. */ firstRun?: boolean;
 }>();
 const session = props.session;
 /** Names a shortcut with the host's names of the keys (src/host/keys.ts). */
@@ -70,6 +70,11 @@ if (props.firstRun)
   watch(starting, () => session.beginAutosave({ immediate: true }), { once: true });
 // The start screen says it replaces the patch, except on the first launch, before anything was made.
 const newAsked = ref(false);
+// The first start screen keeps the recovery notice in view. Don't repeat it as a toast.
+const recovery = computed(() => (props.firstRun ? session.autosaveRecovery.value : null));
+const toasts = computed(() =>
+  session.toasts.value.filter(t => !recovery.value || t.recordKey !== recovery.value.key),
+);
 // What the host lets the person manage here: the AI's settings and account, and updates.
 const hostAI = session.host?.ai;
 const aiSettings = hostAI?.kind === 'ai' ? hostAI.settings : null;
@@ -490,7 +495,31 @@ async function exportPatch() {
     session.toast('error', error instanceof Error ? error.message : String(error));
     return;
   }
-  const blob = new Blob([bytes as BlobPart], { type: 'application/zip' });
+  download(filename, bytes);
+}
+const copying = ref(false);
+async function exportCopy({ raw, taken }: AutosaveCopy) {
+  if (copying.value) return;
+  copying.value = true;
+  menu.value = false;
+  try {
+    const bytes = await session.exportAutosaveCopy(raw);
+    const name = `Autosave-${taken}`;
+    if (bytes) download(workFileName(name), bytes);
+    else download(name + '.txt', raw);
+  } catch (error) {
+    session.toast(
+      'error',
+      `Could not export the autosave: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  } finally {
+    copying.value = false;
+  }
+}
+function download(filename: string, data: string | Uint8Array) {
+  const blob = new Blob([data as BlobPart], {
+    type: typeof data === 'string' ? 'text/plain' : 'application/zip',
+  });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = filename;
@@ -556,6 +585,19 @@ async function importPatch(e: Event) {
             <span class="menu-note">Replaces the current patch</span>
           </button>
           <button @click="exportPatch">Export</button>
+          <template v-if="session.autosaveCopies.value.length">
+            <hr />
+            <span class="menu-head">Export autosave copy</span>
+            <button
+              v-for="copy in session.autosaveCopies.value"
+              :key="copy.taken"
+              :disabled="copying"
+              data-testid="export-autosave"
+              @click="exportCopy(copy)"
+            >
+              {{ new Date(copy.taken).toLocaleString() }}
+            </button>
+          </template>
         </div>
         <input
           ref="fileInput"
@@ -793,14 +835,8 @@ async function importPatch(e: Event) {
       :id="editingCanvas"
       @close="editingCanvas = null"
     />
-    <div class="toasts">
-      <div
-        v-for="t in session.toasts.value"
-        :key="t.id"
-        class="toast"
-        :class="t.kind"
-        data-testid="toast"
-      >
+    <div class="toasts" :class="{ recovering: starting && !newAsked && recovery }">
+      <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind" data-testid="toast">
         {{ t.text }}
       </div>
     </div>
@@ -808,6 +844,8 @@ async function importPatch(e: Event) {
     <StartScreen
       v-if="starting"
       :replaces="newAsked"
+      :copying="copying"
+      @export-copy="exportCopy"
       @close="started"
       @dismiss="starting = false"
       @settings="openSettings"

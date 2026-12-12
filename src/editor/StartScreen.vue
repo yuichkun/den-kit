@@ -13,16 +13,19 @@ import { SHOW_CANVAS_ERRORS } from '../screen/canvas-runtime.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import { WORKS, type Work } from '../screen/showcase/index.ts';
 import { useSession } from './context.ts';
+import type { AutosaveCopy } from './session.ts';
 import { MAX_REQUEST, NO_LLM_REASON } from '../ai/requests.ts';
 import { cutText } from '../work/text.ts';
 
-defineProps<{ replaces?: boolean }>();
+const props = defineProps<{ replaces?: boolean; copying?: boolean }>();
 const emit = defineEmits<{
   (e: 'close', asked: boolean): void;
   (e: 'dismiss'): void;
   (e: 'settings'): void;
+  (e: 'exportCopy', copy: AutosaveCopy): void;
 }>();
 const session = useSession();
+const recovery = computed(() => (props.replaces ? null : session.autosaveRecovery.value));
 provide(SHOW_CANVAS_ERRORS, false);
 // Settings open from here when the host lets the person manage the AI account in den-kit.
 const hasSettings =
@@ -34,11 +37,12 @@ const SOUNDS: Record<StarterId, string> = {
   chorus: 'Chorus',
   rhythmic: 'Rhythmic delay',
 };
-type Section = 'describe' | 'works' | 'looks' | 'sounds';
+type Section = 'describe' | 'works' | 'looks' | 'sounds' | 'recovery';
 const order: Section[] = session.requests
   ? ['describe', 'works', 'looks', 'sounds']
   : ['works', 'looks', 'sounds'];
 const section = ref<Section>(order[0]!);
+if (recovery.value) order.push('recovery');
 const starting = ref(false);
 const progress = ref('');
 const failure = ref('');
@@ -132,6 +136,10 @@ function start(
   emit('close', false);
 }
 function enter() {
+  if (section.value === 'recovery') {
+    if (recovery.value) emit('exportCopy', recovery.value.copy);
+    return;
+  }
   if (section.value === 'describe' && text.value.trim()) return start('describe');
   if (section.value === 'sounds') return start('sound', { sound: sounds.value[sound.value]!.id });
   return start('work', { work: WORKS[work.value], look: chosenLook.value });
@@ -167,7 +175,7 @@ function key(e: KeyboardEvent) {
     e.preventDefault();
     const i = order.indexOf(section.value);
     focusSection(order[(i + (e.shiftKey ? -1 : 1) + order.length) % order.length]!);
-  } else if (typingText) return;
+  } else if (typingText || section.value === 'recovery') return;
   else if (e.key === 'ArrowDown') {
     if (section.value === 'describe') {
       e.preventDefault();
@@ -219,11 +227,12 @@ const KEYS_ON: Record<Section, string> = {
   works: '.work.current',
   looks: '.row.looks .chip.on',
   sounds: '.row.sounds .chip.on',
+  recovery: '.recovery button',
 };
 watch([work, look, sound, section], () => {
   void nextTick(() => {
     const current = sheet.value?.querySelector<HTMLElement>(KEYS_ON[section.value]);
-    if (!session.requests) current?.focus({ preventScroll: true });
+    if (!session.requests || section.value === 'recovery') current?.focus({ preventScroll: true });
     current?.scrollIntoView({ block: 'nearest' });
   });
 });
@@ -248,6 +257,27 @@ onBeforeUnmount(() => {
         Settings
       </button>
       <h1>What do you want to make?</h1>
+      <div v-if="recovery" class="recovery" data-testid="autosave-recovery">
+        <div role="status">
+          <strong>den-kit couldn’t open your autosave.</strong>
+          <span v-if="recovery.status === 'failed'">
+            Autosave is off because den-kit couldn’t keep a copy. Use Patch → Export to keep new
+            work.
+          </span>
+          <span v-else-if="recovery.status === 'kept'">
+            You can also download it later from Patch → Export autosave copy.
+          </span>
+          <span v-else>Keeping a copy before saving new work…</span>
+        </div>
+        <button
+          type="button"
+          :disabled="copying"
+          @focus="section = 'recovery'"
+          @click="emit('exportCopy', recovery.copy)"
+        >
+          {{ copying ? 'Preparing copy…' : 'Download autosave copy' }}
+        </button>
+      </div>
       <p v-if="replaces" class="hint replaces" data-testid="start-replaces">
         Starting replaces the current patch.
       </p>
@@ -293,7 +323,7 @@ onBeforeUnmount(() => {
           type="button"
           class="work as-written"
           :class="{
-            current: i === work && section !== 'describe' && section !== 'sounds',
+            current: i === work && (section === 'works' || section === 'looks'),
             picked: i === work,
           }"
           role="option"
@@ -413,8 +443,27 @@ onBeforeUnmount(() => {
   letter-spacing: 0.08em;
   margin-bottom: 12px;
 }
+.recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  background: var(--app-chrome);
+  border-left: 3px solid var(--state-warn);
+  border-radius: var(--radius-panel);
+}
+.recovery strong {
+  display: block;
+  margin-bottom: 3px;
+}
 .start-settings {
   float: right;
+}
+.recovery button,
+.start-settings {
   color: var(--text-primary);
   border: 1px solid var(--line-subtle);
   background: var(--app-chrome);
