@@ -205,10 +205,13 @@ vp run test:stories
 `vp run build` also builds the player, the page of a playable build, into
 `dist/player/`: exported work files carry it, also from `vp run dev`, and the
 integration and e2e tests need the build.
-In CI, five runners split the e2e files with Node’s `--test-shard`. Each runs one file at a
-time. A separate runner runs the unit, integration and Storybook tests. The required
-`verify` check waits for all six runners. To reproduce one shard after building, run
-`node --test --test-concurrency=1 --test-shard=1/5 test/e2e/*.test.ts` with its shard number.
+
+In CI, nine runners split the e2e files by estimated duration. Each runs one file at a
+time. The estimates in `scripts/e2e-shard.ts` only affect the order and grouping. All
+`test/e2e/*.test.ts` files run, including new ones. To reproduce one shard after building,
+run `node scripts/e2e-shard.ts 1/9` with its shard number. Integration tests run separately
+from the source checks, unit tests and stories. The required `verify` check waits for
+all of these jobs.
 
 Run suites separately with `vp run test:unit`, `vp run test:integration`, and
 `vp run test:e2e`. Unit tests (`test/unit`, a folder per module) cover a module's own

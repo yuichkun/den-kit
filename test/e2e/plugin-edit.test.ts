@@ -472,10 +472,10 @@ describe('building the plugin screen by hand', () => {
       'Own work',
     );
     // The work file carries the bytes; a fresh page (its own storage) imports them back.
-    const file: number[] = await kit(page, async k => Array.from(await k.exportWork()));
+    const file: Uint8Array = await kit(page, k => k.exportWork());
     const { page: other } = await openKit(h);
     assert.equal(
-      await other.evaluate(bytes => (window as any).__kit.importWork(new Uint8Array(bytes)), file),
+      await other.evaluate(bytes => (window as any).__kit.importWork(bytes), file),
       true,
     );
     await other.keyboard.press('Control+Alt+KeyE');
