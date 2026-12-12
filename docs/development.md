@@ -209,7 +209,10 @@ file with `vp test run <file>`, or `node --test <file>` for an e2e file. `vp run
 ([Storybook](#storybook)). `vp run test:desktop` checks the works' sandbox in Electron
 (what a code part can reach, its frame, WebRTC, DNS prefetching and devices); CI
 runs it on macOS. Browser tests need Chromium; `CHROMIUM_PATH` can select an
-existing installation. Automated regression tests use a local pod substitute. Pod tests execute local commands
+existing installation. On Linux, browser fixtures that require sandboxing prefer the
+installed Google Chrome when no browser path is configured. This lets the sandbox start
+on Ubuntu runners where Playwright’s downloaded headless shell cannot start it.
+Automated regression tests use a local pod substitute. Pod tests execute local commands
 and may download npm dependencies.
 
 After building the macOS bundle, `vp run desktop:check` verifies it with an

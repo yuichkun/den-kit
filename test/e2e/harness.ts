@@ -100,10 +100,18 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
   await server.listen();
   const url = server.resolvedUrls!.local[0]!;
   bridge?.setOrigins([new URL(url).origin]);
+  // Ubuntu's installed Chrome can start its sandbox where the downloaded
+  // headless shell cannot. Keep explicit browser paths and sandboxing intact.
+  const executablePath = chromiumPath();
+  const systemChrome =
+    options.localBrowser &&
+    !executablePath &&
+    process.platform === 'linux' &&
+    existsSync('/opt/google/chrome/chrome');
   let browser: Browser;
   try {
     browser = await chromium.launch({
-      executablePath: chromiumPath(),
+      ...(systemChrome ? { channel: 'chrome' } : { executablePath }),
       ...(options.localBrowser ? { chromiumSandbox: true } : {}),
       args: options.localBrowser
         ? ['--autoplay-policy=no-user-gesture-required']
