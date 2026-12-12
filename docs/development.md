@@ -2,12 +2,10 @@
 
 ## Run from source
 
-Use **Node.js 24.11 or a later 24 release**, the [Vite+](https://viteplus.dev/guide/)
-command `vp`, and a **BrowserPod API key** for
-the required workspace. Dependencies are installed from npm; you do not need a
-separate checkout or build of den. Use `vp` instead of npm, pnpm, yarn and npx in this
-repository: `vp install`, `vp run <script>`, `vp exec <tool>`. CI installs with `npm ci`
-only to get `vp` itself.
+Use **Node.js 24.11 or a later 24 release** and the [Vite+](https://viteplus.dev/guide/)
+command `vp`. The dependencies include den from npm, so there is no separate checkout
+or build of den. Use `vp install`, `vp run <script>` and `vp exec <tool>` instead of
+npm, pnpm, yarn and npx in this repository. CI uses `npm ci` only to get `vp` itself.
 
 ```sh
 git clone https://github.com/yuichkun/den-kit.git
@@ -15,14 +13,7 @@ cd den-kit
 vp install --frozen-lockfile
 ```
 
-For source development, create a key in the
-[BrowserPod console](https://console.browserpod.io/) and put it in `.env`:
-
-```dotenv
-BROWSERPOD_API_KEY=your_browserpod_key
-```
-
-Check the environment and start the editor:
+Check the environment and start the editor.
 
 ```sh
 vp run doctor
@@ -32,9 +23,8 @@ vp run dev
 Open [http://127.0.0.1:5180/](http://127.0.0.1:5180/).
 [Using den-kit](usage.md) covers the supported browser and the basic workflow.
 
-The development host keeps works in the browser's storage, and starts the project tools,
-which use BrowserPod, when configured. For manual patch editing without project tools, run
-`BROWSERPOD_API_KEY= vp run dev` in a fresh browser profile.
+The development host saves works in this browser profile. To edit patches without
+project tools, run `KIT_POD_OFF=1 vp run dev` and open it in a fresh browser profile.
 
 The version at the bottom of Settings identifies the Git commit used for the build.
 Refresh the development page after switching branches. Rebuild a desktop app to pick up
@@ -44,8 +34,8 @@ Development settings in a local `.env` file:
 
 | Variable          | Purpose                                                 |
 | ----------------- | ------------------------------------------------------- |
-| `KIT_PORT`        | Editor port; defaults to `5180`.                        |
-| `KIT_BRIDGE_PORT` | Local local bridge port; defaults to `5181`.            |
+| `KIT_PORT`        | Editor port (default `5180`).                           |
+| `KIT_BRIDGE_PORT` | Local bridge port (default `5181`).                     |
 | `KIT_HOST_AUDIO`  | A module whose audio the sound runs inside (see below). |
 
 `KIT_HOST_AUDIO` names a module whose default export is a `HostAudio`
@@ -58,23 +48,27 @@ event. The development server bundles it once, with what it imports; restart
 
 Code parts and the Project workspace use
 [BrowserPod](https://browserpod.io/), which runs a Linux environment in the
-browser. Source development uses the key configured above.
+browser. Each work uses a separate project disk. The page downloads BrowserPod's runtime
+on first use. Project commands run offline, and den-kit opens registry access for package
+installation.
 
-The Project tab shows startup progress and provides a terminal, source editor,
-and checks. First startup includes package installation and requires network
-access.
+The Project tab shows startup progress and provides a terminal, source editor
+and checks. First startup includes package installation and requires internet access.
 
-Code parts load from each work's own address on the local bridge's port
-(`http://<work id>.localhost:5181`), and show only while the project runs; the
-header of `dev/sandbox.ts` says why.
+The development server serves the browser editor on 127.0.0.1 and built code parts on a
+random `*.localhost` origin for each work and page.
 
-Keep `.env` and credentials out of version control. The development server
-passes the BrowserPod key to the local page; a regular `vp run build` excludes
-it from the web renderer.
+### Browser build
+
+Run `vp run web:build` to build the browser editor and player into `dist-web/`.
+Apply the isolation and worker policies in `dist-web/_headers` when serving the files.
+This static build uses IndexedDB, requests persistent storage and has no AI connection
+or server for code part previews. Use `vp run dev` to preview code parts locally.
+The browser passes work assets directly to the frame on request.
 
 ## AI configuration
 
-The development host reads `KIT_AI_ROUTE` and `KIT_AI_API_KEY` when it starts.
+AI is optional. The development host reads `KIT_AI_ROUTE` and `KIT_AI_API_KEY` at startup.
 Set the route to `openai` or `anthropic` for an API key, or `ollama` for a model
 served at `127.0.0.1:11434`. Only the host reads the key. Settings shows the selected
 route's models. Desktop connection management, including browser sign-in, belongs to the
@@ -83,8 +77,7 @@ app. The development host keeps conversations, model choices and its logs under
 
 ## Build the desktop app
 
-Install dependencies on the target OS. On macOS, set `BROWSERPOD_API_KEY` in the
-build environment. Run:
+Install dependencies on the target OS and run the packaging command.
 
 ```sh
 vp run desktop:package
@@ -109,9 +102,6 @@ The app then keeps everything in that folder, and neither offers to move itself 
 Applications nor looks for updates. AI agents try the app only this way: they never
 open, change or delete a person's own den-kit data, and never replace an installed
 den-kit.
-
-The Mac build bundles the BrowserPod key, and it can be extracted from the app. Builders
-must supply a key they are authorized to distribute.
 
 The local packaging command creates a test app. On Windows, `vp run desktop:dist` builds
 a per-user NSIS test installer with its own install identity and loopback feed. Desktop releases follow
@@ -216,8 +206,12 @@ runs it on macOS. Browser tests need Chromium; `CHROMIUM_PATH` can select an
 existing installation. On Linux, browser fixtures that require sandboxing prefer the
 installed Google Chrome when no browser path is configured. This lets the sandbox start
 on Ubuntu runners where Playwright’s downloaded headless shell cannot start it.
-Automated regression tests use a local pod substitute. Pod tests execute local commands
+The browser regression suite uses a local pod substitute. Pod tests execute local commands
 and may download npm dependencies.
 
 After packaging the desktop app, `vp run desktop:check` verifies it with an
-isolated profile. Its optional `--real` project checks use BrowserPod resources.
+isolated profile. CI uses `--check-pod` on macOS and Windows to start BrowserPod,
+install dependencies, publish a Vite build and run commands in the packaged app.
+The check reopens the app and switches works to verify persistence, isolation and undo.
+Use `--real` for a longer exercise including live edits. These checks require access to BrowserPod
+and the npm registry.

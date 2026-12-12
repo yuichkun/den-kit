@@ -189,7 +189,6 @@ test('choosing an account keeps its supported preferences and a saved connection
       path: 'desktop.html',
       initScript: nativeAPI(h.bridge!.token, {
         version: '0.2.1',
-        podConfigured: false,
         update: { state: 'off' },
       }),
     });
@@ -277,7 +276,6 @@ test('connect and select all four ways from desktop Settings and send a request 
       path: 'desktop.html',
       initScript: nativeAPI(h.bridge!.token, {
         version: '0.2.1',
-        podConfigured: false,
         update: { state: 'off' },
       }),
     });

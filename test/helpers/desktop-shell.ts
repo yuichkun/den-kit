@@ -8,7 +8,7 @@ export function nativeAPI(
   return `(() => {
     const fixture = window.__desktopTest = { info: ${JSON.stringify(initial)}, calls: [], captures: [], holdCapture: false, finishCapture: null, captureResult: null };
     window.denKitShell = {
-      runtime: { token: ${JSON.stringify(token)}, apiKey: null, build: ${JSON.stringify({ version: initial.version, commit })} },
+      runtime: { token: ${JSON.stringify(token)}, build: ${JSON.stringify({ version: initial.version, commit })} },
       info: async () => structuredClone(fixture.info),
       checkForUpdates: async () => {
         fixture.calls.push('checkForUpdates');

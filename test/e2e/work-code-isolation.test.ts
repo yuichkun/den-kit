@@ -1,4 +1,4 @@
-// What code in a work reaches where it runs on den-kit's own origin: a canvas's drawing
+// A code part stays on its isolated origin. On den-kit's own origin, a canvas's drawing
 // code in its worker and a codebox's code in the compile worker reach no storage, no
 // network and not the AI bridge (src/work/lockdown.ts, src/screen/canvas-policy.ts,
 // src/sound/compile/worker-policy.ts), and no module the page's server serves holds the
@@ -129,6 +129,130 @@ const SHUT = {
 };
 
 describe('code in a work', () => {
+  it('does not deliver a pending asset read to a new work reusing the same element', async () => {
+    const { page, errors } = await openKit(h);
+    try {
+      await waitCompiled(page);
+      await page.evaluate(async () => {
+        const k = window.__kit;
+        const asset = await k.addAssetFile(new File(['private'], 'old.bin'));
+        if (!asset) throw Error('Missing fixture asset');
+        const url = k.assetUrls.value[asset.id];
+        const fetch = window.fetch.bind(window);
+        window.fetch = async (...args) => {
+          const response = await fetch(...args);
+          if (args[0] === url) {
+            const bytes = await response.arrayBuffer();
+            response.arrayBuffer = () =>
+              new Promise(resolve => {
+                document.addEventListener('release-asset', () => resolve(bytes), { once: true });
+                document.body.dataset.reading = 'yes';
+              });
+          }
+          return response;
+        };
+        const result = k.commit([
+          {
+            op: 'addElement',
+            element: {
+              id: 'reader1',
+              kind: 'code',
+              part: 'reader',
+              rect: { x: 0, y: 0, w: 100, h: 80 },
+              props: {},
+            },
+          },
+        ]);
+        if (!result.ok) throw Error(result.error.message);
+        await k.codeParts!.keep(
+          {
+            'index.html': new TextEncoder().encode('<p>First work</p>'),
+          },
+          k.codeParts!.builtFrom(),
+        );
+      });
+      await page.getByTestId('view-plugin').click();
+      const part = page.frameLocator('[data-element=reader1] iframe');
+      await part.getByText('First work').evaluate(() => {
+        parent.postMessage({ denkit: 1, type: 'hello' }, '*');
+        parent.postMessage({ denkit: 1, type: 'asset', id: 'assets/old.bin', req: 1 }, '*');
+      });
+      await page.waitForSelector('body[data-reading=yes]');
+      await page.evaluate(async () => {
+        const k = window.__kit;
+        k.replace({ ...k.doc.value, files: {} }, 'New work');
+        await k.codeParts!.keep(
+          {
+            'index.html': new TextEncoder().encode('<p>Second work</p>'),
+          },
+          k.codeParts!.builtFrom(),
+        );
+      });
+      await part.getByText('Second work').evaluate(() => {
+        addEventListener('message', event => {
+          if (event.data.type === 'asset') document.body.dataset.leaked = 'yes';
+          if (event.data.type === 'init') document.body.dataset.ready = 'yes';
+          if (event.data === 'finish') document.body.dataset.finished = 'yes';
+        });
+        parent.postMessage({ denkit: 1, type: 'hello' }, '*');
+      });
+      await part.locator('body[data-ready=yes]').waitFor();
+      await page.evaluate(() => document.dispatchEvent(new Event('release-asset')));
+      // A message posted after the read settles arrives after any asset reply.
+      await page
+        .locator('[data-element=reader1] iframe')
+        .evaluate(el => (el as HTMLIFrameElement).contentWindow!.postMessage('finish', '*'));
+      assert.equal(await part.locator('body[data-finished=yes]').getAttribute('data-leaked'), null);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('keeps a code part in its work frame when it tries to navigate to another site', async () => {
+    const { page } = await openKit(h);
+    const path = '/outside-frame';
+    try {
+      const origin = await page.evaluate(async () => {
+        const { host, assets } = window.__kit;
+        const sandbox = host!.sandbox!;
+        const hash = await assets.put(new TextEncoder().encode('<p>Local code part</p>'));
+        const work = 'frame-navigation';
+        await sandbox.open(work, {
+          origins: [],
+          devices: [],
+          files: {},
+          build: { 'index.html': { hash, type: 'text/html' } },
+        });
+        const iframe = document.createElement('iframe');
+        iframe.id = 'local-part';
+        iframe.sandbox.add('allow-scripts', 'allow-same-origin');
+        iframe.src = sandbox.origin(work);
+        document.addEventListener('securitypolicyviolation', event => {
+          if (event.effectiveDirective === 'frame-src') iframe.dataset.blocked = event.blockedURI;
+        });
+        document.body.append(iframe);
+        return sandbox.origin(work);
+      });
+      const part = page.frameLocator('#local-part').getByText('Local code part');
+      await part.waitFor();
+      assert.notEqual(origin, new URL(page.url()).origin);
+      const destination = 'http://' + at;
+      await part.evaluate(
+        (el, url) => el.ownerDocument.defaultView!.location.assign(url),
+        destination + path,
+      );
+      await page.waitForFunction(
+        url => document.getElementById('local-part')?.dataset.blocked?.startsWith(url),
+        destination,
+        { timeout: 10000 },
+      );
+      assert.ok(!reached.includes(path));
+    } finally {
+      await page.close();
+    }
+  });
+
   it("a canvas's drawing code reaches no storage, no network and not the AI bridge, and still draws", async () => {
     const { page } = await openKit(h);
     await keepSecret(page);
@@ -245,7 +369,11 @@ throw new Error('reach ' + JSON.stringify(r));`;
       ),
       fetched: (await (await fetch('/__kit/token')).json()).token,
     }));
-    assert.deepEqual(seen.module, { bridge: true, port: h.bridge!.port });
+    assert.deepEqual(seen.module, {
+      bridge: true,
+      port: h.bridge!.port,
+      workOrigin: 'http://{label}.localhost:{port}',
+    });
     assert.equal(seen.json, 'refused');
     assert.equal(seen.fetched, h.bridge!.token);
     await page.close();

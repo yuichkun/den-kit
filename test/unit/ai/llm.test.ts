@@ -465,33 +465,40 @@ describe('while it works', () => {
     });
   });
 
-  it('loading another patch stops it, and nothing more lands on the new patch', async () => {
-    const o = llm.run('wobble');
-    session.loadStarter('pad');
-    expect(t.last('llm.stop')).toEqual({ t: 'llm.stop', id: o.id });
-    const r = await t.call(o.id, 'c1', 'kit_apply_ops', WOBBLE);
+  async function expectStoppedAfterSwitch(id: string) {
+    expect(t.last('llm.stop')).toEqual({ t: 'llm.stop', id });
+    expect(requests.history.value).toEqual([]);
+    const r = await t.call(id, 'c1', 'kit_apply_ops', WOBBLE);
     expect(r.success).toBe(false);
     expect(session.doc.value.nodes.lfo2).toBeUndefined();
-    t.done(o.id, 'interrupted');
-    expect(line(o.id)).toMatchObject({
+    t.done(id, 'interrupted');
+    expect(llm.running).toBe(false);
+    // The stop belongs to the previous work, so check its recorded outcome outside the open panel.
+    const record = t.telemetryRecords.find(entry => entry.kind === 'llm' && entry.id === id);
+    expect(record).toMatchObject({
       status: 'stopped',
       message: 'A different patch was loaded, so it stopped.',
     });
+    expect(requests.history.value).toEqual([]);
+    expect(requests.outcome.value).toBeNull();
+  }
+
+  it('loading another patch stops it, and nothing more lands on the new patch', async () => {
+    const o = llm.run('wobble');
+    t.event(o.id, { kind: 'thread', thread: 'bass-thread', fresh: false });
+    session.loadStarter('pad');
+    await expectStoppedAfterSwitch(o.id);
+    expect(session.conversation.value).toBeNull();
   });
 
   it('undoing a load stops it, and nothing more lands on the patch that comes back', async () => {
+    session.keepConversation('bass-thread');
     session.loadStarter('pad');
     const o = llm.run('wobble');
+    t.event(o.id, { kind: 'thread', thread: 'pad-thread', fresh: false });
     session.undo();
-    expect(t.last('llm.stop')).toEqual({ t: 'llm.stop', id: o.id });
-    const r = await t.call(o.id, 'c1', 'kit_apply_ops', WOBBLE);
-    expect(r.success).toBe(false);
-    expect(session.doc.value.nodes.lfo2).toBeUndefined();
-    t.done(o.id, 'interrupted');
-    expect(line(o.id)).toMatchObject({
-      status: 'stopped',
-      message: 'A different patch was loaded, so it stopped.',
-    });
+    await expectStoppedAfterSwitch(o.id);
+    expect(session.conversation.value).toBe('bass-thread');
   });
 
   it('opening another work stops it; that work shows none of it, and what waited for it does not run', async () => {

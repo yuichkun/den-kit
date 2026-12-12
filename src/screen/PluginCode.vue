@@ -48,6 +48,8 @@ const workFonts = inject(WORK_FONTS, null);
 // A family stays installed in this frame until its file changes or the frame reloads.
 const sentFonts = new Map<string, string | undefined>();
 let lookRevision = 0;
+// A reused iframe can name a different work by the time an asset has been read.
+let loadRevision = 0;
 let needsInit = false;
 let acceptsFonts = false;
 const box = ref<HTMLElement | null>(null);
@@ -63,7 +65,7 @@ let hello = 0,
   reloadTimer: ReturnType<typeof setTimeout> | null = null,
   missingTimer: ReturnType<typeof setTimeout> | null = null,
   missingLooks = 0;
-/** A part reported missing may only not have reached the dev server yet: it is looked for again this many times. */
+/** A saved build may still be waiting for the new part. Limit how often we look again. */
 const MISSING_LOOKS = 5;
 let raf = 0,
   lookAt = 0,
@@ -72,17 +74,17 @@ let raf = 0,
   pictures = 0;
 const waits = new Map<number, (png: unknown) => void>();
 
-const portal = computed(() => pod?.portal.value ?? null);
+const baseUrl = computed(() => pod?.baseUrl.value ?? null);
 const origin = computed(() => {
   try {
-    return portal.value ? new URL(portal.value).origin : null;
+    return baseUrl.value ? new URL(baseUrl.value).origin : null;
   } catch {
     return null;
   }
 });
 const src = computed(() => {
-  if (!portal.value) return null;
-  const u = new URL(portal.value);
+  if (!baseUrl.value) return null;
+  const u = new URL(baseUrl.value);
   u.searchParams.set('part', props.element.part);
   u.searchParams.set('el', props.element.id);
   u.searchParams.set('host', location.origin);
@@ -184,6 +186,7 @@ function onMessage(e: MessageEvent) {
   if (!m || m.denkit !== 1) return;
   switch (m.type) {
     case 'hello': {
+      loadRevision++;
       hello = Date.now();
       acked = 0;
       interactive.value = m.interactive !== false;
@@ -212,7 +215,7 @@ function onMessage(e: MessageEvent) {
       state.value = 'missing';
       error.value = missingPartError(props.element.part, m.parts);
       report({ state: 'missing', error: error.value });
-      // The page may have loaded just before the part's file reached the dev server: look again shortly.
+      // The page may have loaded just before a new build was published.
       if (missingLooks < MISSING_LOOKS && !missingTimer) {
         missingLooks++;
         missingTimer = setTimeout(() => {
@@ -301,12 +304,16 @@ function onMessage(e: MessageEvent) {
         post({ type: 'asset', req, bytes: null });
         return;
       }
+      const revision = loadRevision;
       void fetch(url)
         .then(async r => {
           const bytes = await r.arrayBuffer();
+          if (revision !== loadRevision) return;
           post({ type: 'asset', req, bytes, mime: r.headers.get('content-type') ?? '' }, [bytes]);
         })
-        .catch(() => post({ type: 'asset', req, bytes: null }));
+        .catch(() => {
+          if (revision === loadRevision) post({ type: 'asset', req, bytes: null });
+        });
       return;
     }
   }
@@ -360,9 +367,10 @@ function load() {
   const f = frame.value,
     s = src.value;
   if (!f) return;
+  loadRevision++;
   lookRevision++;
   if (!s) {
-    // Nothing serves the part now (no workspace, or its last build is not of these files): its page goes.
+    // The host has no build for this work yet.
     if (f.getAttribute('src') && f.getAttribute('src') !== 'about:blank') {
       f.src = 'about:blank';
       hello = 0;
@@ -388,6 +396,7 @@ onMounted(() => {
   else if (pod?.available && !props.preview) pod.ensure().catch(() => undefined);
 });
 onBeforeUnmount(() => {
+  loadRevision++;
   lookRevision++;
   cancelAnimationFrame(raf);
   window.removeEventListener('message', onMessage);
@@ -408,7 +417,7 @@ if (workFonts)
 watch(
   () => pod?.state.value,
   s => {
-    if (!portal.value && state.value !== 'off')
+    if (!baseUrl.value && state.value !== 'off')
       state.value = s === 'unavailable' ? 'off' : 'waiting';
   },
 );
@@ -428,7 +437,7 @@ watch(
   () => JSON.stringify(controls().ranges),
   () => post({ type: 'controls', ranges: controls().ranges }),
 );
-// The project changed: the dev server reloads the page itself when its live reload works; if it did not, den-kit does.
+// If the frame has not announced itself since the host published the build, reload it.
 watch(
   () => pod?.reloads.value,
   () => {

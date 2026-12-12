@@ -208,7 +208,8 @@ export interface AI {
   ): boolean;
   llmSteer(id: string, target: string, text: string, options?: LlmStartOptions): boolean;
   llmStop(id: string): boolean;
-  llmForget(thread: string): boolean;
+  /** Resolves once the runtime no longer has the conversation. */
+  llmForget(thread: string): Promise<void>;
   conversation(thread: string): Promise<ConversationLine[] | null>;
   toolResult(id: string, callId: string, output: ToolOutput): boolean;
   telemetry(record: Record<string, unknown>): void;

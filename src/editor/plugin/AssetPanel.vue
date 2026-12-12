@@ -3,7 +3,7 @@
 // plugin), or add pictures and fonts with the button; each keeps where it came
 // from and its licence, and is renamed without its extension (which says what
 // the file is). A picture can go on the plugin or become its background.
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   assetFontFamily,
   isFontAsset,
@@ -31,6 +31,11 @@ const name = computed(() =>
 const uses = computed(() => workAssetUses(doc.value));
 const input = ref<HTMLInputElement | null>(null);
 const over = ref(false);
+const address = ref('');
+const importing = ref(false);
+watch(session.loadEpoch, () => {
+  address.value = '';
+});
 
 function commit(...args: Parameters<typeof session.commit>) {
   const r = session.commit(...args);
@@ -41,6 +46,27 @@ async function addFiles(files: FileList | File[] | null) {
   for (const file of Array.from(files ?? [])) {
     const meta = await session.addAssetFile(file);
     if (meta) current.value = meta.id;
+  }
+}
+async function importUrl() {
+  if (importing.value || !address.value.trim()) return;
+  const epoch = session.loadEpoch.value;
+  importing.value = true;
+  try {
+    // A download address can contain credentials. Keep only the file, as for a drop.
+    const { asset } = await session.importFromUrl(address.value.trim());
+    if (epoch !== session.loadEpoch.value) return;
+    const meta = session.assets.place(asset, asset.name, path => !!doc.value.files[path]);
+    const result = commit([{ op: 'addAsset', asset: meta }], { label: `Add ${meta.name}` });
+    if (!result.ok) return;
+    current.value = meta.id;
+    address.value = '';
+    await session.syncAssets();
+  } catch {
+    if (epoch === session.loadEpoch.value)
+      session.toast('warn', 'Could not import this file. Check the URL or drop the file here.');
+  } finally {
+    importing.value = false;
   }
 }
 function drop(e: DragEvent) {
@@ -187,6 +213,22 @@ function usedBy(a: AssetMeta) {
     <div v-if="!assets.length" class="hint">
       Drop pictures (PNG, JPEG, WebP, SVG) or fonts here or on the plugin.
     </div>
+    <form v-if="session.host?.fetch" class="row" @submit.prevent="importUrl">
+      <input
+        v-model="address"
+        type="text"
+        inputmode="url"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label="Asset URL"
+        placeholder="https://…"
+        :disabled="importing"
+        @keydown.stop
+      />
+      <button type="submit" class="tiny" :disabled="importing || !address.trim()">
+        {{ importing ? 'Importing…' : 'Import URL' }}
+      </button>
+    </form>
     <div v-if="asset" class="detail" data-testid="asset-detail">
       <div v-labelled class="row">
         <label>Name</label

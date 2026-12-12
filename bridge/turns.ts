@@ -65,7 +65,9 @@ export class EditorTurns {
         this.send({ t: 'conversation', id: m.id, lines: await runtime.conversation(m.thread) });
         return;
       case 'llm.forget':
-        return runtime.forget(m.thread);
+        await runtime.forget(m.thread);
+        if (m.id) this.send({ t: 'forgotten', id: m.id });
+        return;
       case 'runtime.restart':
         return runtime.restart();
       case 'settings.get':

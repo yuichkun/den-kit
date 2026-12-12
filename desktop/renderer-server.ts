@@ -79,7 +79,7 @@ export function rendererServer(root: string) {
         'content-length': size,
         'cross-origin-opener-policy': 'same-origin',
         'cross-origin-embedder-policy': 'require-corp',
-        // Frames come only from the works' sandbox origins (desktop/sandbox.ts); the
+        // Frames come only from the works' sandbox origins (sandbox/desktop.ts); the
         // workers that run code in a work have their own policies.
         'content-security-policy': isCompileWorkerScript(name)
           ? compileWorkerPolicy(APP_ORIGIN, WORKER_SCRIPTS.build)

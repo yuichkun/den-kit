@@ -1,14 +1,13 @@
-// The pod check: what working in the pod feels like, measured — the pod
-// starting (and npm install, the dev server), the usual tools, TypeScript,
-// ESLint, an install by den-kit, no network outside it, a build, git, a code part
-// loading from the dev server, and an edit reaching it. Run from the Project view (Run diagnostics). It changes nothing in the work: the
-// part it loads is a scratch file of the pod's own (CHECK_PART), removed after.
+// Project diagnostics use the current work and its installed tools.
 import { ref } from 'vue';
 import type { PodSession } from './pod-session.ts';
 import type { PodRunResult } from '../host/workspace.ts';
+import type { PatchDocument } from '../work/schema.ts';
 
-export const CHECK_PART = '_den-kit-check';
-export const CHECK_FILE = `src/parts/${CHECK_PART}.ts`;
+type Preview = (
+  files: Record<string, Uint8Array>,
+  display: (origin: string) => Promise<void>,
+) => Promise<void>;
 
 export interface CheckStep {
   id: string;
@@ -19,20 +18,17 @@ export interface CheckStep {
 }
 
 const STEPS: Array<Pick<CheckStep, 'id' | 'title'>> = [
-  { id: 'boot', title: 'Start the pod (boot, write the project, npm install, dev server)' },
-  { id: 'tools', title: 'bash, git, Node, npm' },
+  { id: 'boot', title: 'Start the project tools' },
+  { id: 'tools', title: 'Check bash, Git, Node and npm' },
   { id: 'check', title: 'TypeScript (npm run check)' },
   { id: 'lint', title: 'ESLint (npm run lint)' },
-  { id: 'install', title: 'den-kit installs a package (npm install, not kept)' },
+  { id: 'install', title: 'Install a temporary npm package' },
   { id: 'offline', title: 'No network outside installs (github.com cannot be reached)' },
-  { id: 'build', title: 'Build (npm run build)' },
-  { id: 'git', title: 'git (status, log)' },
-  { id: 'part', title: 'A code part loads from the dev server' },
-  { id: 'edit', title: 'An edit reaches the part' },
+  { id: 'build', title: 'Build the current project' },
+  { id: 'git', title: 'Git status and log' },
+  { id: 'part', title: 'Load a code part from a build' },
+  { id: 'edit', title: 'Check that a code edit reaches the part' },
 ];
-
-const part = (word: string) =>
-  `import { part } from '../kit';\n\n// den-kit's pod check (a scratch part; removed after the check).\nexport default part({ mount(root) { root.textContent = '${word}'; console.log('den-kit check: ${word}'); } });\n`;
 
 export class PodCheck {
   readonly steps = ref<CheckStep[]>(STEPS.map(s => ({ ...s, state: 'waiting' })));
@@ -40,14 +36,17 @@ export class PodCheck {
   readonly at = ref<number | null>(null);
   readonly totalMs = ref(0);
 
+  private sameWork = () => true;
+
   private set(id: string, patch: Partial<CheckStep>) {
     this.steps.value = this.steps.value.map(s => (s.id === id ? { ...s, ...patch } : s));
   }
 
   /** Run every step (a failed one does not stop the rest, unless the pod did not start). */
-  /** `frames`: where code parts' frames load from (the host's sandbox), when not straight from the dev server. */
-  async run(pod: PodSession, frames?: () => string | null): Promise<CheckStep[]> {
+  async run(pod: PodSession, current: () => PatchDocument, preview: Preview): Promise<CheckStep[]> {
     if (this.running.value) return this.steps.value;
+    const doc = current();
+    this.sameWork = () => current().id === doc.id;
     this.running.value = true;
     this.steps.value = STEPS.map(s => ({ ...s, state: 'waiting' }));
     const started = performance.now();
@@ -61,7 +60,7 @@ export class PodCheck {
           t.bootMs !== undefined && `boot ${secs(t.bootMs)}`,
           t.syncMs !== undefined && `write ${secs(t.syncMs)}`,
           t.installMs !== undefined && `npm install ${secs(t.installMs)}`,
-          t.devMs !== undefined && `dev server ${secs(t.devMs)}`,
+          t.builderMs !== undefined && `builder ${secs(t.builderMs)}`,
         ]
           .filter(Boolean)
           .join(' · ');
@@ -74,31 +73,30 @@ export class PodCheck {
       await this.command(
         pod,
         'tools',
-        'bash --version | head -1; git --version; node --version; npm --version; uname -sm',
+        'set -o pipefail; bash --version | head -1 && git --version && node --version && npm --version && uname -sm',
         r => r.output.split('\n').filter(Boolean).join(' · '),
       );
       await this.command(pod, 'check', 'npm run check', () => 'no errors');
       await this.command(pod, 'lint', 'npm run lint', () => 'no problems');
       await this.step('install', async () => {
-        const r = await pod.installPackages('is-number@7.0.0');
-        const there = await pod.bash('test -d node_modules/is-number && echo installed', {
-          who: 'den-kit',
-        });
-        if (r.exitCode !== 0 || there.exitCode !== 0)
-          throw new Error(`exit ${r.exitCode}: ${r.output.slice(-400)}`);
-        return r.output
-          .split('\n')
-          .filter(l => /added|up to date/.test(l))
-          .join(' · ');
+        const result = await pod.installPackages('is-number@7.0.0', 'is-number');
+        if (result.exitCode !== 0)
+          throw new Error(`exit ${result.exitCode}: ${result.output.slice(-400)}`);
+        return 'Installed is-number outside the project.';
       });
-      // curl when the pod has it, and Node's fetch: neither may get through.
+      // The network can refuse a request with an error or its own marked response.
+      // An actual server returning 403 would still mean a request got through.
       await this.command(
         pod,
         'offline',
         [
           'fail=0',
-          "if command -v curl >/dev/null; then if curl -sS -m 15 -o /dev/null https://github.com; then echo 'curl reached github.com'; fail=1; else echo 'curl: no network'; fi; fi",
-          `if node -e "fetch('https://github.com',{signal:AbortSignal.timeout(15000)}).then(()=>process.exit(1),()=>process.exit(0))"; then echo 'node: no network'; else echo 'node reached github.com'; fail=1; fi`,
+          'if command -v curl >/dev/null; then',
+          '  if headers=$(curl -sS -m 15 -o /dev/null -D - https://github.com) && ! { grep -iq "^HTTP/[^ ]* 403" <<<"$headers" && grep -iq "^x-den-kit-network: blocked" <<<"$headers"; }; then',
+          "    echo 'curl reached github.com'; fail=1",
+          "  else echo 'curl: no network'; fi",
+          'fi',
+          `if node -e "fetch('https://github.com',{signal:AbortSignal.timeout(15000)}).then(r=>process.exit(r.status===403 && r.headers.get('x-den-kit-network')==='blocked' ? 0 : 1),()=>process.exit(0))"; then echo 'node: no network'; else echo 'node reached github.com'; fail=1; fi`,
           'exit $fail',
         ].join('\n'),
         r =>
@@ -107,27 +105,37 @@ export class PodCheck {
             .filter(l => /no network/.test(l))
             .join(' · '),
       );
-      await this.command(pod, 'build', 'npm run build', r =>
-        r.output
-          .split('\n')
-          .filter(l => /built in|dist\//.test(l))
-          .slice(-2)
-          .join(' · '),
-      );
-      await this.command(
-        pod,
-        'git',
-        'git status --short | wc -l | tr -d " "; git log --oneline | head -1',
-        r => {
-          const [n, last] = r.output.split('\n');
-          return `${n} changed file(s) · last commit: ${last ?? '—'}`;
-        },
-      );
-      await this.partSteps(pod, frames);
+      const build = async (scratch?: { name: string; text: string }) => {
+        const result = await pod.buildParts(doc, scratch);
+        if (result === 'changed') throw new Error('Project files changed. Run diagnostics again.');
+        if (!result || !Object.hasOwn(result, 'index.html'))
+          throw new Error('The current project could not be built. Check its terminal output.');
+        return result;
+      };
+      await this.step('build', async () => {
+        const files = await build();
+        return `Built ${Object.keys(files).length} files.`;
+      });
+      await this.command(pod, 'git', 'git status --short && git log -1 --oneline', r => {
+        const lines = r.output.trimEnd().split('\n');
+        const last = lines.pop();
+        return `${lines.length} changed file(s) · last commit: ${last || '—'}`;
+      });
+      const name = `_den-kit-check-${crypto.randomUUID()}`;
+      const show = async (word: string) => {
+        const text = `import { part } from '../kit';\nexport default part({ mount(root) { root.textContent = '${word}'; console.log('den-kit check: ${word}'); } });\n`;
+        const files = await build({ name, text });
+        await preview(files, origin => displayPart(origin, name, word));
+        return `The part displayed “${word}”.`;
+      };
+      if (await this.step('part', () => show('first')))
+        await this.step('edit', () => show('second'));
+      else this.set('edit', { state: 'skipped' });
     } finally {
       this.totalMs.value = Math.round(performance.now() - started);
       this.at.value = Date.now();
       this.running.value = false;
+      this.sameWork = () => true;
     }
     return this.steps.value;
   }
@@ -137,6 +145,10 @@ export class PodCheck {
   }
 
   private async step(id: string, work: () => Promise<string>): Promise<boolean> {
+    if (!this.sameWork()) {
+      this.set(id, { state: 'skipped', detail: 'Another work is open.' });
+      return false;
+    }
     this.set(id, { state: 'running' });
     const t0 = performance.now();
     try {
@@ -168,109 +180,6 @@ export class PodCheck {
     });
   }
 
-  /** Load a scratch part from the dev server in a hidden frame, then change it and wait for the change to show. */
-  private async partSteps(pod: PodSession, frames?: () => string | null) {
-    // The dev server starts again after an install: wait until its pages load, from the sandbox
-    // when there is one (it serves the dev server a moment after the dev server has an address).
-    const address = () => (frames ? frames() : pod.portal.value);
-    const deadline = Date.now() + 60_000;
-    while (!address() && Date.now() < deadline) await new Promise(r => setTimeout(r, 200));
-    const portal = address();
-    if (!portal) {
-      this.set('part', { state: 'failed', detail: 'The dev server has no address.' });
-      this.set('edit', { state: 'skipped' });
-      return;
-    }
-    await pod.writeFile(CHECK_FILE, part('first'));
-    const frame = document.createElement('iframe');
-    frame.setAttribute('credentialless', '');
-    frame.setAttribute('aria-hidden', 'true');
-    frame.style.cssText =
-      'position:fixed;left:-4000px;top:0;width:200px;height:100px;border:0;visibility:hidden';
-    const origin = new URL(portal).origin;
-    const url = new URL(portal);
-    url.searchParams.set('part', CHECK_PART);
-    url.searchParams.set('el', 'check');
-    url.searchParams.set('host', location.origin);
-    let onMessage: ((m: Record<string, unknown>) => void) | null = null;
-    const listener = (e: MessageEvent) => {
-      if (e.source === frame.contentWindow && e.origin === origin && e.data?.denkit === 1)
-        onMessage?.(e.data as Record<string, unknown>);
-    };
-    window.addEventListener('message', listener);
-    /** True when the page next says it is ready showing `word` (after hello → init); false after `ms` or an error. */
-    const ready = (ms: number, word: string) =>
-      new Promise<boolean>(resolve => {
-        let shows = false;
-        const timer = setTimeout(() => {
-          onMessage = null;
-          resolve(false);
-        }, ms);
-        onMessage = m => {
-          if (m.type === 'hello') {
-            shows = false;
-            frame.contentWindow?.postMessage(
-              {
-                denkit: 1,
-                type: 'init',
-                props: {},
-                look: {},
-                size: { width: 200, height: 100 },
-                mode: 'edit',
-                ranges: {},
-                values: {},
-                norms: {},
-              },
-              origin,
-            );
-          } else if (m.type === 'log' && String(m.text) === `den-kit check: ${word}`) shows = true;
-          // Ready with an older version (served before the change was seen): wait for the next load.
-          else if (m.type === 'ready' && shows) {
-            clearTimeout(timer);
-            onMessage = null;
-            resolve(true);
-          } else if (m.type === 'error' || m.type === 'missing') {
-            clearTimeout(timer);
-            onMessage = null;
-            resolve(false);
-          }
-        };
-      });
-    try {
-      document.body.appendChild(frame);
-      const first = this.step('part', async () => {
-        const shown = ready(60_000, 'first');
-        frame.src = url.href;
-        if (!(await shown)) throw new Error('The part did not get ready within 60 s.');
-        return `loaded and drawing (${new URL(portal).host})`;
-      });
-      if (!(await first)) {
-        this.set('edit', { state: 'skipped' });
-        return;
-      }
-      await this.step('edit', async () => {
-        // (A pod's file times count whole seconds: a change in the same second as the file's last write can go
-        // unnoticed by the dev server. An edit comes later than that; so does this one.)
-        await new Promise(r => setTimeout(r, 1100));
-        // The dev server reloads the page by itself when its live reload reaches it; if not, den-kit reloads parts itself.
-        const shown = ready(8000, 'second');
-        await pod.writeFile(CHECK_FILE, part('second'));
-        if (await shown) return 'the dev server reloaded the part by itself';
-        const again = ready(30_000, 'second');
-        frame.src = `${url.href}&r=${Date.now()}`;
-        if (!(await again))
-          throw new Error(
-            'The part still shows its old version after a reload: the dev server did not see the change.',
-          );
-        return 'live reload did not reach the part; reloading it (as den-kit does) showed the change';
-      });
-    } finally {
-      window.removeEventListener('message', listener);
-      frame.remove();
-      await pod.bash(`rm -f ${CHECK_FILE}`, { who: 'den-kit' }).catch(() => undefined);
-    }
-  }
-
   /** The results as text (for the log and for pasting into a report). */
   summary(kind: string | null): string {
     const lines = this.steps.value.map(
@@ -283,3 +192,54 @@ export class PodCheck {
 
 export const secs = (ms: number) =>
   ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+
+/** Wait for the same mount handshake as an ordinary part and the word from this exact build. */
+async function displayPart(origin: string, name: string, word: string) {
+  const frame = document.createElement('iframe');
+  frame.setAttribute('credentialless', '');
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText =
+    'position:fixed;left:-4000px;top:0;width:200px;height:100px;visibility:hidden';
+  const url = new URL(origin);
+  url.searchParams.set('part', name);
+  url.searchParams.set('el', 'check');
+  url.searchParams.set('host', location.origin);
+  const listening = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  await new Promise<void>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('The part did not load within 60 s.')), 60_000);
+    let shown = false;
+    const listener = (e: MessageEvent) => {
+      if (e.source !== frame.contentWindow || e.origin !== origin || e.data?.denkit !== 1) return;
+      const m = e.data;
+      if (m.type === 'hello') {
+        shown = false;
+        frame.contentWindow?.postMessage(
+          {
+            denkit: 1,
+            type: 'init',
+            size: { width: 200, height: 100 },
+            mode: 'edit',
+            props: {},
+            look: {},
+            ranges: {},
+            values: {},
+            norms: {},
+          },
+          origin,
+        );
+      } else if (m.type === 'log' && m.text === `den-kit check: ${word}`) shown = true;
+      else if (m.type === 'ready' && shown) resolve();
+      else if (m.type === 'error' || m.type === 'missing' || m.type === 'ready')
+        reject(new Error(m.message ?? 'The part did not show the expected text.'));
+    };
+    window.addEventListener('message', listener, { signal: listening.signal });
+    frame.src = url.href;
+    document.body.append(frame);
+  }).finally(() => {
+    clearTimeout(timer);
+    listening.abort();
+    frame.remove();
+  });
+}

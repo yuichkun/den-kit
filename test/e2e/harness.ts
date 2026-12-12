@@ -13,7 +13,6 @@ import {
 import { createBridge, type Bridge } from '../../bridge/server.ts';
 import type { AIAccess } from '../../src/host/ai.ts';
 import type { AgentRuntime } from '../../bridge/runtime.ts';
-import { SandboxServer } from '../../desktop/sandbox.ts';
 import { startFakePod, type FakePod } from '../fakes/pod/fake-pod.ts';
 
 export const kitRoot = fileURLToPath(new URL('../..', import.meta.url));
@@ -43,7 +42,7 @@ export interface HarnessOptions {
   access?: AIAccess;
   /** Use the browser sandbox and allow only loopback network access in this fixture. */
   localBrowser?: boolean;
-  /** A pod for the screen project: the test stand-in (this machine's bash and npm), never BrowserPod. Off: no pod (as without a key). */
+  /** A pod for the screen project: the test stand-in (this machine's bash and npm), never BrowserPod. Off: no pod. */
   pod?: boolean;
 }
 
@@ -54,22 +53,14 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
     bridge = await createBridge({
       runtime: options.runtime,
       access: options.access,
-      // As in `vp run dev`: code parts load from each work's own origin on the bridge's port.
-      sandbox: new SandboxServer({
-        port: 0,
-        requireSecret: false,
-        content: () => null,
-        refused: () => undefined,
-      }),
-      sandboxControl: true,
     });
     process.env.KIT_BRIDGE_TOKEN = bridge.token;
     process.env.KIT_BRIDGE_PORT = String(bridge.port);
   } else {
     delete process.env.KIT_BRIDGE_TOKEN;
   }
-  // The page learns the pod's address through virtual:kit-pod when Vite loads it; BrowserPod is never used in tests.
-  delete process.env.BROWSERPOD_API_KEY;
+  // The page learns the pod's address through virtual:kit-workspace when Vite loads it.
+  process.env.KIT_POD_OFF = '1';
   const pod = options.pod ? await startFakePod() : null;
   if (pod) process.env.KIT_FAKE_POD_URL = pod.url;
   else delete process.env.KIT_FAKE_POD_URL;
@@ -92,7 +83,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
       strictPort: false,
       host: '127.0.0.1',
       // Start transforming the page while Chromium launches.
-      warmup: { clientFiles: ['./dev/page.ts'] },
+      warmup: { clientFiles: ['./web/page.ts'] },
     },
     logLevel: 'error',
     clearScreen: false,
@@ -203,7 +194,7 @@ export async function openKit(
   if (options.clearStorage !== false)
     await page.addInitScript(() => {
       try {
-        if (!sessionStorage.getItem('kit-e2e-keep')) {
+        if (window === window.top && !sessionStorage.getItem('kit-e2e-keep')) {
           localStorage.clear();
           // The host's records (desktop/page/storage.ts): den-kit opens them once this is done.
           indexedDB.deleteDatabase('den-kit-records');

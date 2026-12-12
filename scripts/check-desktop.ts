@@ -1,6 +1,6 @@
 // Exercise the packaged renderer and desktop shell with a fresh profile.
-import { _electron as electron } from 'playwright';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { _electron as electron, type Page } from 'playwright';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
@@ -22,18 +22,10 @@ if (
 const packagedApp = appPath ? packagedLayout(resolve(appPath)) : defaultPackagedApp(root);
 const profile = mkdtempSync(join(tmpdir(), 'den-kit-electron-check-'));
 const real = process.argv.includes('--real');
+const checkPod = process.argv.includes('--check-pod');
 const packaged = process.argv.includes('--packaged') || !!appPath;
 const quick = process.argv.includes('--quick');
-const operator = JSON.parse(
-  readFileSync(
-    packaged
-      ? join(packagedApp.resources, 'operator.json')
-      : join(root, '.desktop-build/resources/operator.json'),
-    'utf8',
-  ),
-);
-if (real && !quick && !operator.browserPodKey)
-  throw new Error('This build has no live Project workspace for the --real check.');
+const liveProject = checkPod || (real && !quick);
 let podDiskCheck: { persistent: boolean; rebootMs: number; packagesReused: boolean } | undefined;
 const diskMarker = randomUUID();
 // Keep one isolated origin across restarts without claiming the installed app's port.
@@ -61,6 +53,128 @@ const launch = () =>
     },
     timeout: 60000,
   });
+
+/** Exercise the actual project disk, dependency installation and command channel on a fresh profile. */
+async function checkProjectTools(page: Page) {
+  console.log('Starting BrowserPod and installing the starter project dependencies…');
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const result = await Promise.race([
+      page.evaluate(async () => {
+        const { pod } = (
+          window as unknown as { __kit: import('../src/editor/session.ts').KitSession }
+        ).__kit;
+        if (!pod) throw Error('The editor did not attach the project tools.');
+        const host = await pod.ensure();
+        const command = await pod.bash(
+          'bash --version && node --version && npm --version && git --version && test -f node_modules/vite/package.json && echo project-ready',
+          { who: 'den-kit', timeoutMs: 60_000 },
+        );
+        return { host: host.kind, state: pod.state.value, ...command };
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(Error('BrowserPod did not finish within 18 minutes.')),
+          18 * 60_000,
+        );
+      }),
+    ]);
+    console.log(JSON.stringify({ projectTools: result }));
+    assert.equal(result.host, 'browserpod');
+    assert.equal(result.state, 'ready');
+    assert.equal(result.timedOut, false);
+    assert.equal(result.exitCode, 0);
+    assert.match(result.output, /project-ready/);
+    // The tools can accept commands even when the in-pod Vite build fails.
+    await page.waitForFunction(
+      () => {
+        const parts = (
+          window as unknown as { __kit: import('../src/editor/session.ts').KitSession }
+        ).__kit.codeParts;
+        return !!parts?.source.baseUrl.value && !!parts.built.value?.files['index.html'];
+      },
+      undefined,
+      { timeout: 180_000 },
+    );
+    console.log('Published the starter project from a real BrowserPod build.');
+  } catch (cause) {
+    const details = await page
+      .evaluate(() => {
+        const { pod } = (
+          window as unknown as { __kit: import('../src/editor/session.ts').KitSession }
+        ).__kit;
+        return {
+          state: pod?.state.value,
+          message: pod?.message.value,
+          fix: pod?.fix.value,
+          log: pod?.log.value
+            .slice(-3)
+            .map(({ command, output }) => ({ command, output: output.slice(-1000) })),
+        };
+      })
+      .catch(() => 'The app stopped responding.');
+    console.error(JSON.stringify({ projectToolsFailure: details }));
+    await checkProjectDisk(page).catch(error => console.error(String(error)));
+    throw Error(
+      'BrowserPod failed in the packaged app. Check the runtime download, npm registry access and project log above.',
+      { cause },
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Compare the real runtime's disk with the editor's ownership record in this fresh profile.
+async function checkProjectDisk(page: Page, discarded?: string) {
+  const disk = await page.evaluate(async discarded => {
+    const { doc, pod } = (
+      window as unknown as { __kit: import('../src/editor/session.ts').KitSession }
+    ).__kit;
+    const work = doc.value.id;
+    const key = 'den-kit-work-' + work;
+    const record: { files: string[]; databases: string[] } | null = JSON.parse(
+      localStorage.getItem('den-kit:project-disk:' + work) ?? 'null',
+    );
+    const disks = pod?.factory.kind ? (pod.factory.staleDisks?.() ?? []) : [];
+    const databases = (await indexedDB.databases()).flatMap(({ name }) => (name ? [name] : []));
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('cheerpos').catch(error => {
+      if (error.name === 'NotFoundError') return null;
+      throw error;
+    });
+    const files: string[] = [];
+    if (dir) {
+      const entries = dir as FileSystemDirectoryHandle & {
+        values(): AsyncIterable<FileSystemHandle>;
+      };
+      for await (const entry of entries.values()) {
+        if (entry.kind === 'file') files.push(entry.name);
+      }
+    }
+    const ownFiles = files.filter(name => name.startsWith(key + '-'));
+    const ownDatabases = databases.filter(name => name.includes(key));
+    const same = (a: string[], b: string[]) =>
+      a.length === b.length && a.every(name => b.includes(name));
+    return {
+      files: ownFiles.length,
+      databases: ownDatabases.length,
+      recorded:
+        disks.includes(work) &&
+        !!record &&
+        same(ownFiles, record.files) &&
+        same(ownDatabases, record.databases),
+      discarded: discarded
+        ? !disks.includes(discarded) &&
+          ![...files, ...databases].some(name => name.includes('den-kit-work-' + discarded))
+        : undefined,
+    };
+  }, discarded);
+  console.log(JSON.stringify({ projectDisk: disk }));
+  assert.ok(disk.files + disk.databases > 0, 'The project disk could not be identified.');
+  assert.ok(disk.recorded, 'The recorded project disk does not match BrowserPod storage.');
+  if (discarded) assert.equal(disk.discarded, true, 'The unused project disk was not removed.');
+}
+
 /** A code part's frame: from its work's own origin (the sandbox), showing `part`. */
 const partFrame = (page: import('playwright').Page, part: string) =>
   page
@@ -81,6 +195,23 @@ try {
   let page = await app.firstWindow();
   page.setDefaultTimeout(STEP_TIMEOUT);
   page.on('pageerror', error => errors.push(error.message));
+  if (liveProject) {
+    const networkFailure = (url: string, failure: number | string | undefined) => {
+      const { hostname } = new URL(url);
+      if (hostname.endsWith('.browserpod.io') || hostname === 'registry.npmjs.org')
+        console.error(JSON.stringify({ hostname, failure }));
+    };
+    page.on('requestfailed', request =>
+      networkFailure(request.url(), request.failure()?.errorText),
+    );
+    page.on('response', response => {
+      if (response.status() >= 400) networkFailure(response.url(), response.status());
+    });
+    page.on('console', message => {
+      if (message.text().startsWith('[den-kit] Project tools:'))
+        console.error(message.text().slice(0, 1000));
+    });
+  }
   await page.waitForFunction(() => !!(window as unknown as { __kit?: unknown }).__kit, undefined, {
     timeout: 60000,
   });
@@ -93,41 +224,33 @@ try {
     { state: 'off', source: null },
   );
   await page.waitForTimeout(3000);
-  const facts = await page.evaluate(async () => {
-    const info = await window.denKitShell!.info();
+  const facts = await page.evaluate(() => {
+    const kit = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
+      .__kit;
     return {
       origin: location.origin,
       isolated: crossOriginIsolated,
       secure: isSecureContext,
       node: typeof (window as unknown as { require?: unknown }).require,
-      podConfigured: info.podConfigured,
+      workspace: kit.pod?.kind,
+      runtimeFields: Object.keys(window.denKitShell!.runtime).sort(),
       speechRecognition: typeof (window as unknown as { webkitSpeechRecognition?: unknown })
         .webkitSpeechRecognition,
     };
   });
-  console.log(JSON.stringify({ profile, facts }));
+  console.log(JSON.stringify({ facts }));
   assert.equal(facts.origin, `http://127.0.0.1:${checkPort}`);
   assert.equal(facts.isolated, true);
   assert.equal(facts.secure, true);
   assert.equal(facts.node, 'undefined');
-  assert.equal(facts.podConfigured, Boolean(operator.browserPodKey));
-  assert.equal(
-    await page.evaluate(
-      key => window.denKitShell!.runtime.apiKey === key,
-      operator.browserPodKey ?? null,
-    ),
-    true,
-  );
-  console.log(JSON.stringify({ podKeyMatchesBundle: true }));
-  console.log(
-    JSON.stringify(
-      await app.evaluate(({ app }) => ({
-        packaged: app.isPackaged,
-        data: app.getPath('userData'),
-        version: app.getVersion(),
-      })),
-    ),
-  );
+  assert.equal(facts.workspace, 'browserpod');
+  assert.deepEqual(facts.runtimeFields, ['build', 'token']);
+  const bundle = await app.evaluate(({ app }) => ({
+    packaged: app.isPackaged,
+    version: app.getVersion(),
+  }));
+  assert.equal(bundle.packaged, packaged);
+  console.log(JSON.stringify(bundle));
   const menuRoles = await app.evaluate(({ Menu }) => {
     const roles = (items: Electron.MenuItem[]): string[] =>
       items.flatMap(item => [item.role ?? '', ...roles(item.submenu?.items ?? [])]);
@@ -189,6 +312,7 @@ try {
   assert.ok(await settings.getByRole('checkbox', { name: 'Mute runaway sound' }).isChecked());
   await page.screenshot({ path: join(profile, 'settings.png') });
   await page.keyboard.press('Escape');
+  if (checkPod) await checkProjectTools(page);
   if (real && !quick) {
     await page.keyboard.press('Escape');
     if (await page.locator('[data-testid=start-overlay]').count())
@@ -225,12 +349,17 @@ try {
     );
     assert.equal(await page.locator('[data-testid=pod-check]').isVisible(), false);
     assert.doesNotMatch(
-      await page.locator('[data-testid=project-view] .head').innerText(),
+      await page.getByTestId('pod-message').innerText(),
       /BrowserPod|Escentier|API key|npm install|dev server/,
+    );
+    assert.equal(
+      await page.getByRole('link', { name: 'Powered by BrowserPod' }).getAttribute('href'),
+      'https://browserpod.io/',
     );
     await page.locator('[data-testid=project-diagnostics] summary').click();
     await page.click('[data-testid=pod-check]');
-    for (let i = 0; i < 40; i++) {
+    const deadline = Date.now() + 20 * 60_000;
+    while (Date.now() < deadline) {
       await page.waitForTimeout(5000);
       const progress = await page.evaluate(() => {
         const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
@@ -265,12 +394,29 @@ try {
         }),
       );
     assert.match(check, /Every step passed/);
+    const passed = await page
+      .getByTestId('pod-check-panel')
+      .locator('.step.ok')
+      .evaluateAll(steps => steps.map(step => step.getAttribute('data-step')));
+    for (const id of [
+      'boot',
+      'tools',
+      'check',
+      'lint',
+      'install',
+      'offline',
+      'build',
+      'git',
+      'part',
+      'edit',
+    ])
+      assert.ok(passed.includes(id), `Missing successful project check: ${id}`);
     const previewBeforeReopen = await page.evaluate(async marker => {
       const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
         .__kit;
       const pod = k.pod!;
-      const current = (pod as unknown as { dev: import('../src/host/workspace.ts').PodProcess })
-        .dev;
+      const current = (pod as unknown as { builder: import('../src/host/workspace.ts').PodProcess })
+        .builder;
       if (!current.running)
         throw new Error('The recovery check requires a running isolated preview.');
       const host = await pod.ensure();
@@ -452,6 +598,8 @@ try {
     );
     console.log(JSON.stringify({ codePartKnob: 'both directions passed' }));
     await page.screenshot({ path: join(profile, 'pod-check.png') });
+  }
+  if (liveProject) {
     const markerWritten = await page.evaluate(async marker => {
       const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
         .__kit;
@@ -521,7 +669,7 @@ try {
       )?.startsWith('data:image/svg+xml');
     }, asset.id),
   );
-  if (real && !quick) {
+  if (liveProject) {
     podDiskCheck = await reopened.evaluate(async marker => {
       const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
         .__kit;
@@ -536,9 +684,58 @@ try {
         ),
       };
     }, diskMarker);
+    await checkProjectDisk(reopened);
     assert.equal(podDiskCheck.persistent, true);
     assert.equal(podDiskCheck.packagesReused, true);
     console.log(JSON.stringify({ podDiskCheck }));
+    if (checkPod) {
+      const switched = await reopened.evaluate(async marker => {
+        const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
+          .__kit;
+        const first = k.doc.value.id;
+        k.loadStarter('bass');
+        const second = k.doc.value.id;
+        const other = await k.pod!.ensure();
+        const isolated = await other.run('test ! -e .den-kit-electron-check', { cwd: other.home });
+        k.undo();
+        const back = await k.pod!.ensure();
+        const read = await back.run('cat .den-kit-electron-check', { cwd: back.home });
+        return {
+          second,
+          isolated: first !== second && isolated.exitCode === 0,
+          restored:
+            k.doc.value.id === first && read.exitCode === 0 && read.output.trim() === marker,
+        };
+      }, diskMarker);
+      const { second, ...result } = switched;
+      console.log(JSON.stringify({ switched: result }));
+      assert.deepEqual(result, { isolated: true, restored: true });
+      // The second disk must exist while redo is possible. Only the next launch may remove it.
+      assert.ok(
+        await reopened.evaluate(id => localStorage.getItem('den-kit:project-disk:' + id), second),
+      );
+      const quit = app.waitForEvent('close');
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+      await quit;
+      app = await launch();
+      const clean = await app.firstWindow();
+      await clean.waitForFunction(
+        id =>
+          !!(window as unknown as { __kit?: unknown }).__kit &&
+          !localStorage.getItem('den-kit:project-disk:' + id),
+        second,
+        { timeout: STEP_TIMEOUT },
+      );
+      const kept = await clean.evaluate(async marker => {
+        const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
+          .__kit;
+        const host = await k.pod!.ensure();
+        const read = await host.run('cat .den-kit-electron-check', { cwd: host.home });
+        return { id: k.doc.value.id, marker: read.exitCode === 0 && read.output.trim() === marker };
+      }, diskMarker);
+      assert.deepEqual(kept, { id: saved, marker: true });
+      await checkProjectDisk(clean, second);
+    }
   }
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ persistence: 'passed' }));
@@ -547,7 +744,7 @@ try {
     JSON.stringify(
       {
         facts,
-        podKeyMatchesBundle: true,
+        checkPod,
         podDiskCheck,
         persistence: true,
         real,

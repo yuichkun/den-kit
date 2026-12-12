@@ -1,10 +1,10 @@
-import { shallowRef, type Ref } from 'vue';
+import { shallowRef, watch, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
 import type { PatchDocument } from '../../../src/work/schema.ts';
-import type { PodHost, PodProcess, Portal } from '../../../src/host/workspace.ts';
-import { DEV_PORT, PodSession, type WorkspaceSession } from '../../../src/workspace/pod-session.ts';
+import type { PodHost, PodProcess } from '../../../src/host/workspace.ts';
+import { PodSession, type WorkspaceSession } from '../../../src/workspace/pod-session.ts';
 import { templateFiles } from '../../../src/workspace/template.ts';
 import { textFiles } from '../../../src/work/files.ts';
 import { kitFiles } from '../../../src/screen/kit-files.ts';
@@ -50,7 +50,6 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
   ]);
   const starts: PreviewProcess[] = [];
   const commands: Array<{ script: string; cwd?: string }> = [];
-  const portalListeners = new Set<(portal: Portal) => void>();
   let next = initial;
   let installationFails = false;
   let stopFails = false;
@@ -83,14 +82,10 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
         ms: 1,
       };
     },
-    start() {
+    start(_name, _script, options) {
       const process = new PreviewProcess();
       starts.push(process);
-      if (next === 'ready')
-        queueMicrotask(() => {
-          for (const listener of portalListeners)
-            listener({ port: DEV_PORT, url: `https://preview.example.test/${starts.length}/` });
-        });
+      if (next === 'ready') queueMicrotask(() => options?.onOutput?.('Project builder ready.\n'));
       return process;
     },
     async writeFile(path, content) {
@@ -98,12 +93,6 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
     },
     async readFile(path) {
       return files.get(path) ?? null;
-    },
-    onPortal(listener) {
-      portalListeners.add(listener);
-      return () => {
-        portalListeners.delete(listener);
-      };
     },
     dispose() {
       for (const process of starts) process.crash();
@@ -155,7 +144,82 @@ async function exhaustCrashBudget(h: ReturnType<typeof harness>) {
   expect(h.pod.state.value).toBe('failed');
 }
 
+describe('edits during project startup', () => {
+  it.each(['first start', 'switch', 'retry'])(
+    'writes edits made during installation before reporting ready on %s',
+    async phase => {
+      const h = harness();
+      if (phase === 'first start') pods.push(h.pod);
+      else await boot(h);
+      if (phase === 'retry') await exhaustCrashBudget(h);
+      const doc = h.session.doc as Ref<PatchDocument>;
+      const part = 'src/parts/mine.ts';
+      const path = '/home/test/work/' + part;
+      const initial = textFiles(doc.value.files)[part]!;
+      const changed = 'export default { mount() { console.log("edited"); } };';
+      let finish!: () => void;
+      const install = new Promise<void>(resolve => {
+        finish = resolve;
+      });
+      const run = h.host.run.bind(h.host);
+      h.host.run = async (command, options) => {
+        if (command.includes('npm install')) await install;
+        return run(command, options);
+      };
+      const atReady: Array<string | undefined> = [];
+      const stop = watch(
+        h.pod.state,
+        state => {
+          if (state === 'ready') atReady.push(h.files.get(path));
+        },
+        { flush: 'sync' },
+      );
+      if (phase === 'switch') doc.value = { ...doc.value, id: 'another' };
+      const ready = phase === 'retry' ? h.pod.retry() : h.pod.ensure();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(h.pod.state.value).toBe('installing');
+      doc.value = { ...doc.value, files: { ...doc.value.files, [part]: { text: changed } } };
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(h.files.get(path)).toBe(initial);
+      finish();
+      await vi.advanceTimersByTimeAsync(1000);
+      await ready;
+      stop();
+      expect(atReady).toEqual([changed]);
+      expect(await h.pod.readFile(part)).toBe(changed);
+      doc.value = { ...doc.value, files: { ...doc.value.files, [part]: { text: initial } } };
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await h.pod.readFile(part)).toBe(initial);
+    },
+  );
+});
+
 describe('explicit project preview retry', () => {
+  it('reports an unwritable builder and recovers on the same project disk', async () => {
+    const h = harness();
+    const write = h.host.writeFile.bind(h.host);
+    h.host.writeFile = async (path, content) => {
+      if (path.endsWith('/.den-kit-builder.mjs')) throw new Error('No space left on disk');
+      await write(path, content);
+    };
+    await boot(h);
+    expect(h.pod.state.value).toBe('failed');
+    expect(h.pod.retryable).toBe(true);
+    expect(h.pod.message.value).toMatch(/builder could not start/i);
+    expect(h.pod.fix.value).toMatch(/terminal/i);
+    expect(h.pod.log.value.at(-1)?.command).toContain('No space left on disk');
+    expect(h.starts).toHaveLength(0);
+    await expect(h.pod.buildParts(h.session.doc.value)).rejects.toThrow(/builder could not start/i);
+    h.host.writeFile = write;
+    const ready = h.pod.retry();
+    await vi.advanceTimersByTimeAsync(1000);
+    await ready;
+    expect(h.pod.state.value).toBe('ready');
+    expect(h.pod.retryable).toBe(false);
+    expect(h.create).toHaveBeenCalledTimes(1);
+    expect(h.starts).toHaveLength(1);
+  });
+
   it('repairs a preview after cached ensure has completed and preserves the work and installed disk', async () => {
     const h = harness();
     await boot(h);

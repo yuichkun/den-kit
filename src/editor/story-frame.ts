@@ -120,7 +120,9 @@ function storyAI(): AI {
     conversation: async () => null,
     llmSteer: () => false,
     llmStop: () => false,
-    llmForget: () => false,
+    llmForget: async () => {
+      throw Error(unavailable);
+    },
     toolResult: () => false,
     telemetry() {},
     wording: {
@@ -150,7 +152,8 @@ export function storySession(doc: PatchDocument = starter('bass', catalog)): Kit
     createWorker: () => silentCompiler() as unknown as Worker,
     engine: silentEngine(),
   });
-  session.replace(doc, 'Story', false);
+  // Keep the session's own work ID so stories using the same starter do not contend for its lock.
+  session.replace({ ...doc, id: session.doc.value.id }, 'Story', false);
   return session;
 }
 
@@ -171,7 +174,7 @@ export async function patchDrawn(canvas: HTMLElement) {
 }
 
 /** Mounts its Vue tree while it is in the page, so a story that goes away unmounts its part. */
-class StoryPart extends HTMLElement {
+export class StoryPart extends HTMLElement {
   session: KitSession | null = null;
   view: (() => VNode) | null = null;
   private app: App | null = null;

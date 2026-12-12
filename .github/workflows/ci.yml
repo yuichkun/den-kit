@@ -43,6 +43,7 @@ jobs:
         run: |
           vp check
           vp run build
+          vp run web:build
           vp run test:unit
           vp run test:stories
       # The checks runner already type-checks this commit. Build just the files needed here.
@@ -76,7 +77,7 @@ jobs:
   desktop-package:
     if: github.event_name != 'workflow_dispatch'
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,8 +91,6 @@ jobs:
       - run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Build unsigned packages for Apple silicon and Intel
         env:
-          # A placeholder: this build is never distributed and must not receive the operator's key.
-          BROWSERPOD_API_KEY: ci-placeholder-not-a-browserpod-key
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           vp run desktop:build
@@ -103,10 +102,13 @@ jobs:
       # The works' sandbox in Electron: what a code part can reach, its frame, WebRTC, DNS prefetching, devices.
       - name: Check the sandbox in Electron
         run: vp run test:desktop
+      - name: Start BrowserPod in the packaged Mac app and run the project tools
+        timeout-minutes: 24
+        run: npm run desktop:check -- --check-pod
 
   windows-installer:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,10 +127,11 @@ jobs:
         run: npm run desktop:check-artifacts -- release --windows-release
       - name: Check the Windows release file set
         run: node scripts/release-publish.ts release --digest win
-      - name: Exercise the packaged app
-        run: npm run desktop:check -- --app release/win-unpacked
       - name: Install and update an isolated copy from a loopback feed
         run: npm run desktop:check-update
+      - name: Start BrowserPod in the packaged Windows app and run the project tools
+        timeout-minutes: 24
+        run: npm run desktop:check -- --app release/win-unpacked --check-pod
       - name: Type-check the desktop build
         if: ${{ !cancelled() }}
         run: npm run typecheck

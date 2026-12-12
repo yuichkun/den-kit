@@ -196,7 +196,7 @@ const timings = computed(() => {
     t.bootMs !== undefined && `boot ${secs(t.bootMs)}`,
     t.syncMs !== undefined && `write ${secs(t.syncMs)}`,
     t.installMs !== undefined && `npm install ${secs(t.installMs)}`,
-    t.devMs !== undefined && `dev server ${secs(t.devMs)}`,
+    t.builderMs !== undefined && `build process ${secs(t.builderMs)}`,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -208,7 +208,14 @@ function start() {
 }
 async function runCheck() {
   if (!pod) return;
-  await check.run(pod, () => session.codeParts?.source.portal.value ?? null);
+  await check.run(
+    pod,
+    () => session.doc.value,
+    async (files, display) => {
+      if (!session.codeParts) throw new Error('Code parts are unavailable.');
+      await session.codeParts.previewCheck(files, display);
+    },
+  );
   const text = check.summary(pod.kind);
   pod.note(text.split('\n')[0]!);
   session.host?.telemetry?.({
@@ -253,6 +260,9 @@ export function podCheck(): PodCheck {
       <span class="message" data-testid="pod-message">{{ pod?.message.value }}</span>
       <span v-if="pod?.fix.value" class="fix" data-testid="pod-fix">{{ pod.fix.value }}</span>
       <span class="spacer" />
+      <a href="https://browserpod.io/" class="small" target="_blank" rel="noreferrer"
+        >Powered by BrowserPod</a
+      >
       <button
         v-if="
           pod?.available &&
@@ -347,11 +357,6 @@ export function podCheck(): PodCheck {
             work.
           </p>
           <p v-if="timings" class="muted small">{{ timings }}</p>
-          <p v-if="pod?.portal.value">
-            <a class="small" :href="pod.portal.value" target="_blank" rel="noreferrer"
-              >Project preview endpoint ↗</a
-            >
-          </p>
           <button
             v-if="pod?.available"
             class="small"
@@ -436,6 +441,9 @@ export function podCheck(): PodCheck {
   grid-template-rows: auto minmax(0, 1fr) auto 38%;
   background: var(--app-chrome);
   color: var(--text-primary);
+}
+.head a {
+  color: var(--accent-text);
 }
 .head {
   display: flex;

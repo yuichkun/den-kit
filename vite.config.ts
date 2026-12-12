@@ -1,3 +1,4 @@
+import { browserServing } from './web/vite-host.ts';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 import type { Plugin } from 'vite-plus';
 import vue from '@vitejs/plugin-vue';
@@ -202,11 +203,14 @@ function kitVirtual(): Plugin {
       // Whether scripts/dev.ts (or the e2e harness) started the bridge, and its port. Not its token: any script on
       // this origin can import this module, so the page reads the token with fetch() (bridge/server.ts, TOKEN_PATH).
       if (id === '\0virtual:kit-bridge')
-        return `export default ${JSON.stringify({ bridge: !!process.env.KIT_BRIDGE_TOKEN, port: bridgePort })};`;
-      // The pod (BrowserPod) boots in the page, so its key goes to the page (.env, read by scripts/dev.ts) — only
-      // from the dev server: a build never carries it. KIT_FAKE_POD_URL is set only by the e2e harness (a test stand-in).
-      if (id === '\0virtual:kit-pod')
-        return `export default ${JSON.stringify(serving ? { apiKey: process.env.BROWSERPOD_API_KEY || null, fakeUrl: process.env.KIT_FAKE_POD_URL || null } : { apiKey: null, fakeUrl: null })};`;
+        return `export default ${JSON.stringify({ bridge: serving && !!process.env.KIT_BRIDGE_TOKEN, port: bridgePort, workOrigin: serving ? 'http://{label}.localhost:{port}' : null })};`;
+      if (id === '\0virtual:kit-workspace') {
+        if (serving && process.env.KIT_FAKE_POD_URL)
+          return `import {connectFakePod} from '/test/fakes/pod/client.ts'; export default {kind:'fake',create:work=>connectFakePod(${JSON.stringify(process.env.KIT_FAKE_POD_URL)},work)};`;
+        if (serving && process.env.KIT_POD_OFF === '1')
+          return "export default {kind:null,reason:'Project tools are off.',fix:'Open den-kit with project tools enabled.'};";
+        return "export {framedWorkspace as default} from '/web/framed-workspace.ts';";
+      }
       // The audio the development host's sound runs inside (src/host, HostAudio): the default export of the module
       // KIT_HOST_AUDIO names, bundled with what it imports so that it can live anywhere on the developer's computer.
       // Only from the dev server, which bundles it once: a build never carries it.
@@ -244,10 +248,11 @@ const ISOLATION = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
 };
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   root: kit,
   plugins: lazyPlugins(() => [
     kitVirtual(),
+    browserServing(),
     builtPlayer(),
     workerPolicies(),
     vue({ template: { compilerOptions: { isCustomElement: tag => tag.startsWith('dk-') } } }),
@@ -261,6 +266,7 @@ export default defineConfig({
     host: '127.0.0.1',
     // Cross-origin isolation: the pod (BrowserPod) needs SharedArrayBuffer.
     headers: ISOLATION,
+    cors: false,
     fs: {
       allow: [kit],
       // Setting deny replaces Vite's defaults. Keep those protections and exclude
@@ -273,6 +279,9 @@ export default defineConfig({
         '.yarnrc.yml',
         '**/.git/**',
         '**/.logs/**',
+        '**/.desktop-build/**',
+        '**/release/**',
+        '**/.claude/**',
         '**/.den-kit/**',
         '**/.*-home/**',
       ],
@@ -282,7 +291,6 @@ export default defineConfig({
     proxy: {
       '/__kit/ws': { target: `ws://127.0.0.1:${bridgePort}`, ws: true },
       '/__kit/token': { target: `http://127.0.0.1:${bridgePort}` },
-      '/__kit/sandbox': { target: `http://127.0.0.1:${bridgePort}` },
     },
   },
   // Pre-bundle up front so the first visit does not trigger a reload.
@@ -307,8 +315,11 @@ export default defineConfig({
     target: 'es2022',
     chunkSizeWarningLimit: 20000,
     reportCompressedSize: false,
-    // The desktop app's page; index.html is the development host, served by `vp run dev` only.
-    rolldownOptions: { input: { desktop: join(kit, 'desktop.html') } },
+    // The browser and desktop builds have separate entry points.
+    outDir: mode === 'web' ? 'dist-web' : 'dist',
+    rolldownOptions: {
+      input: mode === 'web' ? join(kit, 'index.html') : { desktop: join(kit, 'desktop.html') },
+    },
   },
   test: {
     projects: [
@@ -387,4 +398,4 @@ export default defineConfig({
       { files: ['pod-template/**'], rules: { 'vite-plus/prefer-vite-plus-imports': 'off' } },
     ],
   },
-});
+}));

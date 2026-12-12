@@ -1,11 +1,4 @@
-// Where the open work's code parts run, and what they may use. Their frames load
-// from the work's own origin, the host's sandbox, once it serves what they load,
-// with the origins and devices the person allowed for that work: it passes requests
-// through to the workspace's dev server while that runs, and otherwise serves the
-// code parts as last built (when the work was exported or imported), if that build
-// was made from the files the work has now. A host without a sandbox cannot isolate
-// code parts, so they do not run there. What the person allowed, and the last build,
-// are kept in the host's storage by work (docs/architecture.md, "Code in a work").
+// The host serves the last successful build on this work’s origin. Builds and permissions are stored by work ID.
 import { computed, ref, shallowRef, watch } from 'vue';
 import type { Allowed, Device, Host } from '../host/index.ts';
 import type { CodePartSource } from '../screen/code-frames.ts';
@@ -37,7 +30,7 @@ function parse(text: string | null): Allowed {
   }
 }
 
-/** The work's files the sandbox serves by path (stored contents; sources come from the dev server). */
+/** The work's files the sandbox serves by path (stored contents). */
 function served(files: Record<string, WorkFile>) {
   const out: Record<string, { hash: string; type: string }> = {};
   for (const [path, f] of Object.entries(files))
@@ -47,7 +40,8 @@ function served(files: Record<string, WorkFile>) {
 
 /** The code parts as last built: what they were built from, and their files as stored contents. */
 interface Built {
-  from: string;
+  /** Null for an imported build whose sources have not been verified locally. */
+  from: string | null;
   files: Record<string, { hash: string; type: string }>;
 }
 const WEB_TYPES: Record<string, string> = {
@@ -64,7 +58,8 @@ const builtType = (path: string) =>
 function parseBuilt(text: string | null): Built | null {
   try {
     const v = JSON.parse(text ?? '') as Partial<Built>;
-    if (typeof v.from !== 'string' || !v.files || typeof v.files !== 'object') return null;
+    if (v.from !== null && typeof v.from !== 'string') return null;
+    if (!v.files || typeof v.files !== 'object') return null;
     const files: Built['files'] = {};
     for (const [path, f] of Object.entries(v.files))
       if (typeof f?.hash === 'string' && typeof f.type === 'string')
@@ -87,10 +82,11 @@ export class CodeParts {
   private readonly session: KitSession;
   private readonly pod: PodSession;
   private readonly host: Host;
-  /** Times the frames switched between the dev server and the build (same address: they load again). */
+  /** A new published build or permissions change requires fresh frames. */
   private readonly switches = ref(0);
   /** Bumped when the build is read or kept, so an older read does not land over a newer build. */
   private builtVersion = 0;
+  private writes = Promise.resolve();
 
   constructor(session: KitSession, pod: PodSession, host: Host) {
     this.session = session;
@@ -98,29 +94,29 @@ export class CodeParts {
     this.host = host;
     const sandbox = host.sandbox;
     const work = () => session.doc.value.id;
-    // The build serves while there is no dev server, and only when made from what the work has now.
-    const fromBuild = computed(
-      () =>
-        !!sandbox?.servesContents &&
-        !pod.portal.value &&
-        !!this.built.value &&
-        this.built.value.from === this.builtFrom(),
-    );
-    // What the sandbox said it serves (it is told asynchronously): a frame that loaded before would get what it served before.
-    const told = shallowRef<{ work: string; devServer: string | null; build: boolean } | null>(
-      null,
-    );
+    const fromBuild = computed(() => !!sandbox && !!this.built.value);
+    // A source-only edit can produce identical build files. Match the host's
+    // published settings, including the work, instead of the JS object's identity.
+    const publication = computed(() => {
+      const id = work();
+      const { origins, devices } = this.allowed.value;
+      const settings = {
+        origins,
+        devices,
+        files: served(session.doc.value.files),
+        build: this.built.value?.files ?? {},
+      };
+      return { id, settings, key: JSON.stringify([id, settings]) };
+    });
+    const published = ref<string | null>(null);
     this.source = {
       get available() {
         return !!sandbox && (pod.available || fromBuild.value);
       },
-      portal: computed(() => {
-        const t = told.value;
-        const serves =
-          !!t &&
-          t.work === work() &&
-          (pod.portal.value ? t.devServer === pod.portal.value : fromBuild.value && t.build);
-        return sandbox && serves ? `${sandbox.origin(work())}/` : null;
+      baseUrl: computed(() => {
+        return sandbox && this.built.value && published.value === publication.value.key
+          ? `${sandbox.origin(work())}/`
+          : null;
       }),
       state: pod.state,
       // Without a pod, what to set up first; with one, why its parts still do not run here.
@@ -129,7 +125,7 @@ export class CodeParts {
           ? 'this den-kit cannot keep code parts apart from it'
           : pod.message.value,
       ),
-      reloads: computed(() => pod.reloads.value + this.switches.value),
+      reloads: computed(() => this.switches.value),
       devices: computed(() => this.allowed.value.devices),
       ensure: () => pod.ensure(),
       report: (element, patch) => pod.report(element, patch),
@@ -159,46 +155,59 @@ export class CodeParts {
           () => undefined,
         );
       },
-      { immediate: true },
+      // Import calls keep() in the same turn as the work change. Start the
+      // storage read first so it cannot supersede the incoming playable build.
+      { immediate: true, flush: 'sync' },
     );
+    const fingerprint = computed(() => this.builtFrom());
+    let revision = 0;
     watch(
-      () => (pod.portal.value ? 'dev server' : fromBuild.value ? 'build' : null),
-      (now, before) => {
-        if (now && before && now !== before) this.switches.value++;
+      () => [pod.state.value, work(), fingerprint.value] as const,
+      async ([state, id, from]) => {
+        const current = ++revision;
+        if (!sandbox || state !== 'ready' || this.built.value?.from === from) return;
+        const doc = session.doc.value;
+        try {
+          const files = await pod.buildParts(doc);
+          if (
+            files &&
+            files !== 'changed' &&
+            current === revision &&
+            id === work() &&
+            fingerprint.value === from
+          )
+            await this.keep(files, from, id);
+        } catch (error) {
+          if (id === work()) pod.note(String(error));
+        }
       },
+      { immediate: true, flush: 'post' },
     );
     if (!sandbox) return;
-    let open: string | null = null,
-      sent = '';
+    let open: string | null = null;
+    let sent: typeof publication.value | null = null;
     watch(
-      () =>
-        [
-          work(),
-          pod.portal.value,
-          this.allowed.value,
-          served(session.doc.value.files),
-          // Only a build of the files the work has now: an older one would run old code.
-          sandbox.servesContents && fromBuild.value ? (this.built.value?.files ?? {}) : {},
-        ] as const,
-      ([id, devServer, allowed, files, build]) => {
+      publication,
+      request => {
+        const { id, settings, key } = request;
+        if (sent?.key === key) return;
         if (open && open !== id) sandbox.close(open);
-        const settings = {
-          devServer,
-          origins: allowed.origins,
-          devices: allowed.devices,
-          files,
-          build,
-        };
-        const key = JSON.stringify([id, settings]);
-        if (open === id && key === sent) return;
         open = id;
-        sent = key;
+        sent = request;
+        published.value = null;
         sandbox.open(id, settings).then(
           () => {
-            if (sent === key)
-              told.value = { work: id, devServer, build: Object.keys(build).length > 0 };
+            if (sent === request) {
+              published.value = key;
+              this.switches.value++;
+            }
           },
-          () => undefined,
+          error => {
+            if (sent === request) {
+              sent = null;
+              pod.note(String(error));
+            }
+          },
         );
       },
       { immediate: true },
@@ -222,20 +231,57 @@ export class CodeParts {
     );
   }
 
-  /** Keep a work's code parts (the open work's) as built from `from`, what builtFrom() said of the files built. */
+  private async storeBuild(files: Record<string, Uint8Array>): Promise<Built['files']> {
+    const stored: Built['files'] = {};
+    for (const [path, bytes] of Object.entries(files))
+      stored[path] = { hash: await this.session.assets.put(bytes), type: builtType(path) };
+    return stored;
+  }
+
+  /** The diagnostics frame gets a separate origin with no permissions. Never publish a
+   * diagnostic build as the work's last good build, even temporarily. */
+  async previewCheck(
+    files: Record<string, Uint8Array>,
+    display: (origin: string) => Promise<void>,
+  ) {
+    const sandbox = this.host.sandbox;
+    if (!sandbox) throw new Error('This host cannot display code parts.');
+    const id = crypto.randomUUID();
+    const build = await this.storeBuild(files);
+    try {
+      await sandbox.open(id, { build, files: {}, origins: [], devices: [] });
+      await display(sandbox.origin(id));
+    } finally {
+      sandbox.close(id);
+    }
+  }
+
+  /** Keep a local build with the fingerprint of its sources, or an imported preview with no fingerprint. */
   async keep(
     files: Record<string, Uint8Array>,
-    from: string,
+    from: string | null,
     id = this.session.doc.value.id,
   ): Promise<void> {
-    this.builtVersion++;
-    const built: Built = { from, files: {} };
-    for (const [path, bytes] of Object.entries(files))
-      built.files[path] = { hash: await this.session.assets.put(bytes), type: builtType(path) };
-    await this.host.storage
-      .write(`${BUILT_KEY}${id}`, JSON.stringify(built))
-      .catch(() => undefined);
-    if (this.session.doc.value.id === id) this.built.value = built;
+    const snapshot = from ?? this.builtFrom();
+    const version = ++this.builtVersion;
+    const save = async () => {
+      const built: Built = { from, files: await this.storeBuild(files) };
+      try {
+        await this.host.storage.write(BUILT_KEY + id, JSON.stringify(built));
+      } catch {
+        if (this.session.doc.value.id === id)
+          this.pod.note('The build is available in this window, but could not be saved.');
+      }
+      if (
+        this.session.doc.value.id === id &&
+        version === this.builtVersion &&
+        this.builtFrom() === snapshot
+      )
+        this.built.value = built;
+    };
+    const write = this.writes.then(save);
+    this.writes = write.catch(() => undefined);
+    return write;
   }
 
   /** Allow or stop allowing an origin, or a device, for the open work. */

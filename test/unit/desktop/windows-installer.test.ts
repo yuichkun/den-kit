@@ -37,7 +37,6 @@ async function fixture(test = false) {
   dirs.push(dir);
   const resources = join(dir, 'win-unpacked/resources');
   mkdirSync(resources, { recursive: true });
-  writeFileSync(join(resources, 'operator.json'), '{}');
   const source = join(dir, 'app');
   mkdirSync(source);
   const name = test ? 'den-kit-test' : 'den-kit';
@@ -128,7 +127,7 @@ it('rejects operator credentials in a Windows package', async () => {
     join(dir, 'win-unpacked/resources/operator.json'),
     JSON.stringify({ browserPodKey: 'fixture' }),
   );
-  expect(() => checkWindowsArtifacts(dir, version, unsigned)).toThrow('empty operator');
+  expect(() => checkWindowsArtifacts(dir, version, unsigned)).toThrow('operator.json');
 });
 
 it('keeps test metadata and local or substituted feeds out of both production modes', async () => {

@@ -1,8 +1,8 @@
 # Troubleshooting
 
-What to try when den-kit makes no sound, does not connect to ChatGPT, cannot start its project
-tools, or cannot save or update. This page is for the desktop app; running den-kit from source
-is covered in [development.md](development.md).
+What to try when den-kit makes no sound, cannot connect to an AI service, cannot start
+its project tools, or cannot save or update. See [Development](development.md) for
+instructions on running den-kit from source.
 
 ## No sound
 
@@ -39,8 +39,11 @@ Choose the output device and volume in your computer's sound settings.
 
 ## An AI connection is unavailable
 
-Open **Settings** and check which connection is in use. If sign-in ended, choose the
-account again in the app and finish the consent screen in your browser. **Manage usage**
+The static browser build runs without AI. For the local development editor, check
+the [AI configuration](development.md#ai-configuration) and restart the host after edits.
+
+In the desktop app, open **Settings** and check which connection is in use. If sign-in
+ended, choose the account again and finish the consent screen in your browser. **Manage usage**
 opens the plan's usage settings. For an API key, remove the connection and enter the
 replacement in the separate window. For Ollama, start the local server and check that
 the installed model supports tool calls. If the AI process stopped, reopen its connection
@@ -57,13 +60,9 @@ BrowserPod. They start by themselves when a code part needs them, and the top of
   installs the project's packages, and it needs an internet connection.
 - **Needs attention** or **Unavailable**: do what the tab says next to the message.
   **Retry project tools** tries again; it does not change your work.
-- **This version of den-kit can no longer start project tools**: update den-kit
-  ([den-kit does not update](#den-kit-does-not-update) says how).
 
-The rest of den-kit works without the project tools, and
-[Custom code parts](usage.md#custom-code-parts) says how code parts show then. When the tab
-says the project tools belong to the work that started them, see
-[Known limitations](usage.md#known-limitations).
+The first start needs a connection to BrowserPod and the npm registry. The last successful
+build can still appear while the tools are stopped. See [Custom code parts](usage.md#custom-code-parts).
 
 ## den-kit cannot save
 

@@ -5,10 +5,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
-import { createServer as createHttpServer } from 'node:http';
-import { WebSocket, WebSocketServer } from 'ws';
-import { SandboxServer } from '../../desktop/sandbox.ts';
 import { BRIDGE_VERSION, createBridge, type Bridge } from '../../bridge/server.ts';
+import type { AgentRuntime } from '../../bridge/runtime.ts';
 import { Telemetry } from '../../bridge/telemetry.ts';
 import { CLOSE, PROTOCOL_VERSION, WS_PATH, type ServerMessage } from '../../bridge/protocol.ts';
 import { connect, type TestSocket } from '../helpers/ws-client.ts';
@@ -161,6 +159,26 @@ describe('messages', () => {
     s.ws.close();
   });
 
+  it('acknowledges forgetting a conversation only after the runtime finishes', async () => {
+    let finish!: () => void;
+    const forgotten = new Promise<void>(resolve => (finish = resolve));
+    const runtime = {
+      onStatus: () => () => {},
+      stop: async () => {},
+      forget: async (thread: string) => {
+        if (thread !== 'old') throw Error('Conversation is busy');
+        await forgotten;
+      },
+    } as unknown as AgentRuntime;
+    const s = await hello(await bridge({ runtime }));
+    s.send({ t: 'llm.forget', thread: 'old', id: 'delete' });
+    s.send({ t: 'llm.forget', thread: 'busy', id: 'blocked' });
+    expect(await s.next()).toMatchObject({ t: 'error', ref: 'blocked' });
+    finish();
+    expect(await s.next()).toEqual({ t: 'forgotten', id: 'delete' });
+    s.ws.close();
+  });
+
   it('writes local telemetry as JSONL without the bridge token and refuses oversized records', async () => {
     const b = await bridge({ token: 'private-bridge-token' });
     const s = await hello(b);
@@ -241,37 +259,28 @@ describe('the same tab on a new socket', () => {
   });
 });
 
-describe('closing', () => {
-  it("closes while a code part's live reload passes through its sandbox", async () => {
-    // A dev server that keeps its live-reload WebSocket open.
-    const dev = createHttpServer();
-    const wss = new WebSocketServer({ server: dev });
-    wss.on('connection', ws => ws.send('hello'));
-    await new Promise<void>(r => dev.listen(0, '127.0.0.1', r));
-    const sandbox = new SandboxServer({
-      port: 0,
-      requireSecret: false,
-      content: () => null,
-      refused: () => undefined,
+describe('shutdown', () => {
+  it('closes a connected editor and an unfinished HTTP response', async () => {
+    const b = await createBridge({
+      origins: [ORIGIN],
+      handleHttp(_req, res) {
+        res.writeHead(200);
+        res.write('partial');
+      },
     });
-    const b = await createBridge({ origins: [ORIGIN], sandbox });
-    sandbox.open('work-a', {
-      portal: `http://127.0.0.1:${(dev.address() as { port: number }).port}`,
-      origins: [],
-      devices: [],
-      files: {},
-    });
-    const ws = new WebSocket(`ws://127.0.0.1:${b.port}/`, {
-      headers: { host: `work-a.localhost:${b.port}` },
-    });
-    await new Promise((resolve, reject) => {
-      ws.once('message', resolve);
-      ws.once('error', reject);
-    });
-    const ended = new Promise(resolve => ws.once('close', resolve));
-    await b.close();
-    await ended;
-    wss.close();
-    dev.close();
+    let closing: Promise<void> | undefined;
+    try {
+      const tab = await hello(b);
+      const response = await fetch(`http://127.0.0.1:${b.port}/pending`);
+      const reader = response.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe('partial');
+      closing = b.close();
+      await closing;
+      await tab.closed;
+      await expect(reader.read()).rejects.toThrow();
+      expect(b.tabs()).toEqual([]);
+    } finally {
+      await (closing ?? b.close());
+    }
   });
 });
