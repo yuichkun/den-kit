@@ -263,6 +263,50 @@ it('previews palette references without selecting or changing the work', async (
   await page.close();
 });
 
+it('draws the same text effects on a control label and its value', async () => {
+  const { page, errors } = await openKit(h);
+  await waitCompiled(page);
+  await edit(page);
+  await page.getByTestId('plugin-add').click();
+  await page.locator('[data-insert=knob]').click();
+  await page.evaluate(() => {
+    const k = (window as any).__kit;
+    const textStyle = {
+      shadows: [{ x: 0, y: 0, blur: 10, color: 'glow' }],
+      stroke: { color: 'accent', width: 1.5 },
+    };
+    k.commit([{ op: 'setStyle', node: k.selection.value[0], style: { textStyle } }]);
+    k.select([]);
+  });
+  const effects = () =>
+    page.locator('dk-knob .label, dk-knob .value').evaluateAll(els =>
+      els.map(el => {
+        const style = getComputedStyle(el);
+        return {
+          width: style.webkitTextStrokeWidth,
+          colour: style.webkitTextStrokeColor,
+          shadow: style.textShadow,
+        };
+      }),
+    );
+  const [label, value] = await effects();
+  assert.equal(label!.width, '1.5px');
+  assert.notEqual(label!.shadow, 'none');
+  assert.deepEqual(value, label);
+  await page.locator('[data-look-color=glow]').hover();
+  const [glow, glowValue] = await effects();
+  assert.notEqual(glow!.shadow, label!.shadow);
+  assert.equal(glow!.colour, label!.colour);
+  assert.deepEqual(glowValue, glow);
+  await page.locator('[data-look-color=accent]').hover();
+  const [stroke, strokeValue] = await effects();
+  assert.equal(stroke!.shadow, label!.shadow);
+  assert.notEqual(stroke!.colour, label!.colour);
+  assert.deepEqual(strokeValue, stroke);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 async function narrowInspector() {
   const { page, errors } = await openKit(h, {
     clearStorage: false,
