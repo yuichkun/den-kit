@@ -19,6 +19,7 @@ export interface DesktopInfo {
   update: UpdateStatus;
 }
 export interface DesktopRuntime {
+  aiTiming?: boolean;
   token: string;
   apiKey: string | null;
 }

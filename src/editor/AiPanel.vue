@@ -123,6 +123,7 @@ const preparing = ref(false);
 async function send(value: string) {
   // The marks of the request being sent are taken once its sketch is drawn: until then Enter waits, and what is typed stays.
   if (preparing.value) return;
+  const submittedAt = performance.now();
   const request = value.trim();
   text.value = ''; // the request moves to the history; the prompt is ready for the next one
   resize();
@@ -135,7 +136,7 @@ async function send(value: string) {
   const taken = sketched ? await sketchNow() : null;
   if (!taken) {
     if (!request) return;
-    requests.run(request, { via: 'typed', attached });
+    requests.run(request, { via: 'typed', attached, submittedAt });
     return;
   }
   const words = request || SKETCH_REQUEST;
@@ -148,6 +149,7 @@ async function send(value: string) {
     return attached;
   };
   requests.run(words, {
+    submittedAt,
     via: 'typed',
     attached: along(taken.pointing ?? taken.about),
     sketch: taken.sketch,
@@ -490,6 +492,7 @@ defineExpose({ focus });
         ]"
         :data-status="o.status"
         :data-route="o.route"
+        :data-request-id="o.id"
         :data-testid="
           o.id === latestId ? 'ai-result' : o.route === 'llm' ? 'ai-llm-line' : undefined
         "

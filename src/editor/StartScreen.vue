@@ -78,6 +78,7 @@ async function start(
   options: { work?: Work; look?: Work; sound?: StarterId | 'empty' | 'part' } = {},
 ) {
   if (session.importing.value) return;
+  const submittedAt = performance.now();
   const request = text.value.trim();
   const part = kind === 'sound' && options.sound === 'part';
   const asked = (kind === 'describe' || part) && !!request;
@@ -105,7 +106,7 @@ async function start(
     session.replace(emptyStarter(session.catalog, name), 'New patch');
   else session.replace(emptyDocument(name), 'New patch');
   emit('close', asked);
-  if (asked) await session.requests?.run(request, { via: 'typed' });
+  if (asked) await session.requests?.run(request, { via: 'typed', submittedAt });
 }
 function enter() {
   if (section.value === 'describe' && text.value.trim()) return start('describe');

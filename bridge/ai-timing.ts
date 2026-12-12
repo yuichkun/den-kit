@@ -1,0 +1,234 @@
+// Opt-in JSONL diagnostics for the local desktop. No message bodies or runtime identifiers go on disk.
+import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { KIT_TOOL_NAMES } from '../src/ai/llm-spec.ts';
+import type { ClientMessage, ServerMessage } from './protocol.ts';
+
+interface ToolTime {
+  number: number;
+  name: string;
+  start: number;
+  lane: string;
+}
+interface RequestTime {
+  number: number;
+  origin: number;
+  first: Map<string, number>;
+  tools: Map<string, ToolTime>;
+  calls: number;
+  failures: number;
+  retries: number;
+  occupiedFrom: number;
+  occupiedMs: number;
+  toolMs: Map<string, number>;
+  waiting: Map<string, { at: number; call: number }>;
+  lastToolEnd?: number;
+  phases: Map<string, number>;
+}
+const rendererEvents = new Set([
+  'dispatch',
+  'validation',
+  'compile',
+  'edit.applied',
+  'frame.node',
+  'frame.control',
+  'frame.feedback',
+  'frame.complete',
+  'frame.progress',
+  'frame.text',
+  'complete',
+  'summary',
+]);
+const ms = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+const now = () => performance.timeOrigin + performance.now();
+
+export class AiTimingLog {
+  private requests = new Map<string, RequestTime>();
+  private serial = 0;
+  private readonly file: WriteStream;
+  private constructor(file: WriteStream) {
+    this.file = file;
+  }
+
+  static open(directory: string, variant: string, base?: string) {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const path = join(
+      directory,
+      variant +
+        '-' +
+        new Date().toISOString().replaceAll(':', '-') +
+        '-' +
+        randomUUID().slice(0, 8) +
+        '.jsonl',
+    );
+    const file = createWriteStream(path, { flags: 'wx', mode: 0o600 });
+    file.on('error', error => console.error('AI timing log write failed:', error.message));
+    file.once('open', () => console.info('AI timing log:', path));
+    const revision = process.env.KIT_AI_TIMING_REVISION ?? '';
+    file.write(
+      JSON.stringify({
+        schema: 1,
+        variant,
+        base: base ?? null,
+        build: /^[0-9a-f]{40}$/.test(revision) ? revision : null,
+        unit: 'ms',
+        startedAt: new Date().toISOString(),
+      }) + '\n',
+    );
+    return new AiTimingLog(file);
+  }
+
+  private row(r: RequestTime, event: string, at: number, fields: Record<string, unknown> = {}) {
+    if (!this.file.destroyed)
+      this.file.write(JSON.stringify({ request: r.number, event, ms: at, ...fields }) + '\n');
+  }
+
+  renderer(m: Record<string, unknown>) {
+    if (typeof m.id !== 'string' || typeof m.event !== 'string' || !ms(m.ms)) return;
+    if (m.event === 'submit') {
+      if (!ms(m.originMs) || Math.abs(now() - m.originMs) > 86_400_000 || this.requests.has(m.id))
+        return;
+      if (this.requests.size >= 128) this.requests.delete(this.requests.keys().next().value!);
+      const r: RequestTime = {
+        number: ++this.serial,
+        origin: m.originMs,
+        first: new Map(),
+        tools: new Map(),
+        calls: 0,
+        failures: 0,
+        retries: 0,
+        occupiedFrom: 0,
+        occupiedMs: 0,
+        toolMs: new Map(),
+        waiting: new Map(),
+        phases: new Map(),
+      };
+      this.requests.set(m.id, r);
+      this.row(r, 'submit', 0, {
+        at: new Date(m.originMs).toISOString(),
+        view: m.view === 'patch' || m.view === 'plugin' ? m.view : 'other',
+      });
+      return;
+    }
+    const r = this.requests.get(m.id);
+    if (!r || !rendererEvents.has(m.event)) return;
+    if (m.event === 'summary') {
+      const totalMs = r.first.get('complete') ?? m.ms;
+      const occupiedMs = r.occupiedMs + (r.tools.size ? Math.max(0, totalMs - r.occupiedFrom) : 0);
+      this.row(r, 'summary', m.ms, {
+        totalMs,
+        dispatchMs: r.first.get('dispatch') ?? null,
+        hostReceivedMs: r.first.get('host.received') ?? null,
+        firstRuntimeEventMs: r.first.get('runtime.first') ?? null,
+        firstRuntimeTextMs: r.first.get('runtime.text') ?? null,
+        afterLastToolMs: r.lastToolEnd === undefined ? null : Math.max(0, totalMs - r.lastToolEnd),
+        phaseMs: Object.fromEntries(r.phases),
+        firstFeedbackMs: r.first.get('frame.feedback') ?? null,
+        completionFrameMs: r.first.get('frame.complete') ?? null,
+        firstProgressMs: r.first.get('frame.progress') ?? null,
+        firstTextMs: r.first.get('frame.text') ?? null,
+        firstNodeMs: r.first.get('frame.node') ?? null,
+        firstControlMs: r.first.get('frame.control') ?? null,
+        toolCalls: r.calls,
+        toolFailures: r.failures,
+        runtimeRetries: r.retries,
+        toolMs: Object.fromEntries(r.toolMs),
+        toolOccupiedMs: occupiedMs,
+        outsideToolsMs: Math.max(0, totalMs - occupiedMs),
+        unfinishedTools: r.tools.size,
+      });
+      this.requests.delete(m.id);
+      return;
+    }
+    if (!r.first.has(m.event)) r.first.set(m.event, m.ms);
+    if (ms(m.durationMs)) r.phases.set(m.event, (r.phases.get(m.event) ?? 0) + m.durationMs);
+    this.row(r, m.event, m.ms, {
+      ...(ms(m.durationMs) && { durationMs: m.durationMs }),
+      ...(typeof m.status === 'string' &&
+        ['applied', 'reply', 'stopped', 'failed'].includes(m.status) && { status: m.status }),
+    });
+  }
+
+  received(m: ClientMessage) {
+    if (m.t !== 'llm.start' && m.t !== 'tool.result') return;
+    const r = this.requests.get(m.id);
+    if (!r) return;
+    const at = Math.max(0, Math.round(now() - r.origin));
+    if (m.t === 'llm.start') {
+      r.first.set('host.received', at);
+      this.row(r, 'host.received', at);
+      return;
+    }
+    const t = r.tools.get(m.callId);
+    if (!t) return;
+    r.tools.delete(m.callId);
+    if (!r.tools.size) r.occupiedMs += at - r.occupiedFrom;
+    const durationMs = at - t.start;
+    r.toolMs.set(t.name, (r.toolMs.get(t.name) ?? 0) + durationMs);
+    if (!m.output.success) r.failures++;
+    r.lastToolEnd = at;
+    r.waiting.set(t.lane, { at, call: t.number });
+    this.row(r, 'tool.result', at, {
+      call: t.number,
+      tool: t.name,
+      durationMs,
+      ok: m.output.success,
+    });
+  }
+
+  sent(m: ServerMessage) {
+    if (m.t !== 'tool.call' && m.t !== 'llm.event') return;
+    const r = this.requests.get(m.id);
+    if (!r) return;
+    const at = Math.max(0, Math.round(now() - r.origin));
+    const lane = m.agent ?? '';
+    if (!r.first.has('runtime.first')) {
+      r.first.set('runtime.first', at);
+      this.row(r, 'runtime.first', at);
+    }
+    const next = r.waiting.get(lane);
+    if (
+      next !== undefined &&
+      (m.t === 'tool.call' || ['delta', 'message', 'done'].includes(m.event.kind))
+    ) {
+      this.row(r, 'runtime.afterTool', at, {
+        afterCall: next.call,
+        next: m.t === 'tool.call' ? 'tool.call' : m.event.kind,
+        durationMs: at - next.at,
+      });
+      r.waiting.delete(lane);
+    }
+    if (m.t === 'tool.call') {
+      if (r.tools.has(m.callId)) return;
+      const t = {
+        number: ++r.calls,
+        name: KIT_TOOL_NAMES.has(m.tool) ? m.tool : 'other',
+        start: at,
+        lane,
+      };
+      if (!r.tools.size) r.occupiedFrom = at;
+      r.tools.set(m.callId, t);
+      this.row(r, 'tool.call', at, { call: t.number, tool: t.name });
+    } else if (m.event.kind === 'retrying') {
+      r.retries++;
+      this.row(r, 'runtime.retry', at);
+    } else if (m.event.kind === 'started' || m.event.kind === 'done') {
+      this.row(r, 'runtime.' + m.event.kind, at, { subagent: !!m.agent });
+    } else if (
+      (m.event.kind === 'delta' || m.event.kind === 'message') &&
+      !r.first.has('runtime.text')
+    ) {
+      r.first.set('runtime.text', at);
+      this.row(r, 'runtime.text', at, { subagent: !!m.agent });
+    }
+  }
+
+  close() {
+    return new Promise<void>(resolve => {
+      if (this.file.closed) return resolve();
+      this.file.once('close', resolve);
+      this.file.end();
+    });
+  }
+}

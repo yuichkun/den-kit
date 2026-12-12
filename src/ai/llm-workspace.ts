@@ -58,6 +58,7 @@ import { projectPath } from '../workspace/pod-io.ts';
 export type { ToolOutput };
 
 export interface WorkspaceDeps {
+  phase?(name: 'validation'): (() => void) | undefined;
   catalog: Catalog;
   /** Compile a generated program; resolves with problems instead of throwing. */
   compile(
@@ -812,10 +813,12 @@ export class LlmWorkspace {
       this.refused++;
       return reject(held);
     }
+    const endValidation = this.deps.phase?.('validation');
     const was = validate(before, catalog).issues,
       found = validate(doc, catalog).issues;
     const existing = new Set(was.filter(i => i.severity === 'error').map(issueKey));
     const problems = found.filter(i => i.severity === 'error' && !existing.has(issueKey(i)));
+    endValidation?.();
     const warned = new Set(was.map(warningKey));
     const warnings = found.filter(i => i.severity === 'warning' && !warned.has(warningKey(i)));
     if (problems.length)

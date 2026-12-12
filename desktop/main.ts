@@ -3,6 +3,7 @@
 // the host interfaces the page asks for over IPC (storage, fetch, the sandbox,
 // settings, updates); the window's rules; the app menu, whose Help → Licenses opens
 // windows of their own (desktop/licenses.ts); and saving before the app quits.
+import { AiTimingLog } from '../bridge/ai-timing.ts';
 import {
   app,
   autoUpdater as squirrel,
@@ -240,7 +241,16 @@ async function start() {
       window?.webContents.send('den-kit:sandbox-refused', { work, ...report }),
   });
   const renderer = rendererServer(join(root, 'renderer'));
+  const timing =
+    process.env.KIT_AI_TIMING === '1'
+      ? AiTimingLog.open(
+          join(data, 'logs', 'ai-timing'),
+          'main',
+          '3308332740fd367e6ff9a47fd61acfb3c6840331',
+        )
+      : undefined;
   bridge = await createBridge({
+    timing,
     port: APP_PORT,
     origins: [APP_ORIGIN],
     codex,
@@ -252,7 +262,11 @@ async function start() {
   ipcMain.on('den-kit:runtime', event => {
     try {
       trusted(event);
-      event.returnValue = { token: bridge!.token, apiKey: operator.browserPodKey ?? null };
+      event.returnValue = {
+        token: bridge!.token,
+        apiKey: operator.browserPodKey ?? null,
+        aiTiming: !!timing,
+      };
     } catch {
       event.returnValue = null;
     }

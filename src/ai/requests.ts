@@ -175,7 +175,12 @@ export class AiRequests {
 
   run(
     raw: string,
-    options: { via?: 'typed' | 'voice'; attached?: Attachment[]; sketch?: SentSketch } = {},
+    options: {
+      submittedAt?: number;
+      via?: 'typed' | 'voice';
+      attached?: Attachment[];
+      sketch?: SentSketch;
+    } = {},
   ): Outcome {
     const text = raw.trim().slice(0, MAX_REQUEST);
     if (text && this.session.llm) return this.session.llm.run(text, options);

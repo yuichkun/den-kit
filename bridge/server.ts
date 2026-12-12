@@ -18,6 +18,7 @@
 //
 // The agent runtime reaches den-kit's tools through the MCP server at /mcp
 // (bridge/mcp.ts), with its own per-launch token.
+import type { AiTimingLog } from './ai-timing.ts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -43,6 +44,7 @@ export const SANDBOX_PATH = '/__kit/sandbox';
 const MAX_TELEMETRY_BYTES = 64 * 1024;
 
 export interface BridgeOptions {
+  timing?: AiTimingLog;
   port?: number;
   token?: string;
   /** Page origins allowed to connect, e.g. http://127.0.0.1:5180 (both 127.0.0.1 and localhost are added for each port). */
@@ -123,7 +125,10 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
     codex: codex ? codex.status : { state: 'off', detail: 'dev was started with KIT_CODEX=off.' },
   });
   const send = (socket: WebSocket, message: ServerMessage) => {
-    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
+    if (socket.readyState === socket.OPEN) {
+      options.timing?.sent(message);
+      socket.send(JSON.stringify(message));
+    }
   };
   const broadcastStatus = () => {
     const s = status();
@@ -453,6 +458,7 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
   }
 
   function handle(tab: Tab, message: ClientMessage) {
+    options.timing?.received(message);
     switch (message.t) {
       case 'hello':
         send(tab.socket, { t: 'error', message: 'already said hello' });
@@ -464,6 +470,10 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
         const text = JSON.stringify(message.record);
         if (text.length > MAX_TELEMETRY_BYTES) {
           send(tab.socket, { t: 'error', message: 'telemetry record too large' });
+          return;
+        }
+        if (message.record.kind === 'ai-timing') {
+          options.timing?.renderer(message.record);
           return;
         }
         telemetry?.write('trace', { tab: tab.tab, ...message.record });
@@ -657,6 +667,7 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       options.sandbox?.closeConnections();
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
+      await options.timing?.close();
     },
   };
 }
