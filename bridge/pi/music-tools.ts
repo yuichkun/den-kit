@@ -4,6 +4,7 @@ import {
   MUSIC_ARRANGE_EXAMPLE,
   MUSIC_ELEMENT_GUIDE,
   MUSIC_UI_TOPICS,
+  MUSIC_WIRING_GUIDE,
   synthesisNodes,
   toolsFor,
   type ToolSpec,
@@ -183,6 +184,9 @@ export function musicalChanges(args: unknown) {
   return !editRefusal(args);
 }
 
+const controlGuide =
+  'addControl wires a free input and inherits its range, unit and current value. Omit range, min, max and unit. Use for:{node, port}, label and optionally id, type (ui.knob, ui.slider, ui.toggle, ui.button) and panel:{x,y,w,h}. Leave panel out for automatic placement.';
+
 function editProblem({ rule, extraField }: EditRefusal) {
   const dot = rule.lastIndexOf('.');
   const field = rule
@@ -211,15 +215,18 @@ export function editFeedback(refusal: EditRefusal) {
   const guide =
     rule.startsWith('addElement.') || rule.startsWith('updateElement.')
       ? MUSIC_ELEMENT_GUIDE
-      : 'Check the supported operations in kit_apply_ops. Use addControl for input controls and setLook for default skins.';
+      : rule.startsWith('addControl.')
+        ? controlGuide
+        : 'Check the supported operations in kit_apply_ops. Use addControl for input controls and setLook for default skins.';
   return `No changes applied. ${location}${editProblem(refusal)} ${guide} Correct all occurrences and resend the complete batch.`;
 }
 
 const editGuide = [
   'One ops array is applied in order, checked and committed as a whole. Choose new ids so later edits can refer to them in this call.',
   'addNode takes node {id, type, label?, values?}. Use numbers or booleans for input values. Only den.delayFx takes config on creation. Use setConfig only for waveform, with a value from kit_describe_block.',
-  'connect takes from and to {node, port}, with replace:true to swap an existing cable. setValue takes node, port and value.',
-  'addControl takes for:{node, port}, label and optionally id, type (ui.knob, ui.slider, ui.toggle, ui.button) and panel:{x,y,w,h}. Leave panel out for automatic placement.',
+  'connect takes from and to {node, port}. setValue takes node, port and value.',
+  MUSIC_WIRING_GUIDE,
+  controlGuide,
   MUSIC_ELEMENT_GUIDE,
   MUSIC_ARRANGE_EXAMPLE,
   'setPanel takes node and panel. setRect takes id and rect. setPanelSize takes width and height. setBrief takes brief text. setLook takes look with tokens, background and skins. See kit_ui_reference for details.',
@@ -249,6 +256,7 @@ export function musicTools(subAgents: number): ToolSpec[] {
           };
           const fields = ops.items.properties;
           fields.op = { type: 'string', enum: Object.keys(checks) };
+          fields.range = { type: 'object', description: 'Only for addParam. Omit on addControl.' };
           for (const field of ['text', 'style', 'asset', 'work', 'labels', 'ranges', 'at', 'face'])
             delete fields[field];
           return { ...tool, description: editGuide, inputSchema };

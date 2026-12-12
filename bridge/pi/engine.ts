@@ -3,12 +3,14 @@ import { observeModelRequests } from './model-timing.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdir, lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
+import { BACKGROUND_CONTEXT as ctx, type Context } from '@earendil-works/chord/context';
 import { createModels, type Models } from '@earendil-works/pi-ai/models';
 import {
   AssistantEntry,
   ConversationIdle,
   GenerationTask,
+  LiveDoc,
+  ToolResultEntry,
   hook,
   Harness,
   createRegistry,
@@ -17,6 +19,7 @@ import {
   type Conversation,
   type Cursor,
   type EntryRecord,
+  type ToolExecutionApi,
 } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { toolDeadlineMs, type ToolSpec } from '../../src/ai/llm-spec.ts';
@@ -61,6 +64,32 @@ function contentOf(input: LlmStartOptions & { text: string }) {
     if (match) content.push({ type: 'image', mimeType: match[1], data: match[2] });
   }
   return content;
+}
+
+// A single response can request edits, both checks and completion in any order.
+// Wait only within this conversation's current round. The two checks can run together.
+async function waitForEdits(tool: string, api: ToolExecutionApi, context: Context) {
+  const finish = tool === 'kit_finish';
+  if (!finish && tool !== 'kit_look' && tool !== 'kit_listen') return;
+  const live = await api.snapshot(LiveDoc, api.conversationId, context);
+  const required = live?.tools?.filter(
+    t =>
+      t.name === 'kit_apply_ops' || (finish && (t.name === 'kit_look' || t.name === 'kit_listen')),
+  );
+  if (!required?.length) return;
+  for (const slot of required) {
+    if (slot.taskId && slot.status !== 'done') await api.waitForTask(slot.taskId, context);
+  }
+  // Even a refused edit can complete its task. Check the result before reading the live patch.
+  const failed = await api.commit(async tx => {
+    const slots = (await tx.doc(LiveDoc, api.conversationId)).tools;
+    for (const slot of required) {
+      const id = slots?.find(t => t.taskId === slot.taskId)?.entry;
+      const message = id && (await tx.entry(ToolResultEntry, id))?.model?.[0];
+      if (message?.role !== 'toolResult' || message.isError) return slot.name;
+    }
+  }, context);
+  if (failed) throw Error(`Skipped ${tool}. Resolve the ${failed} error first.`);
 }
 
 interface Turn {
@@ -145,7 +174,9 @@ export class ConversationEngine {
         name: spec.name,
         description: spec.description,
         parameters: spec.inputSchema,
-        execute: async (args, api) => {
+        execute: async (args, api, context) => {
+          if (turn.stopped) throw Error('Stopped.');
+          await waitForEdits(spec.name, api, context);
           if (turn.stopped) throw Error('Stopped.');
           const refusal = spec.name === 'kit_apply_ops' ? editRefusal(args) : undefined;
           if (refusal) {

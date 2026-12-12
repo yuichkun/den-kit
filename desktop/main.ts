@@ -207,7 +207,7 @@ async function start() {
       ? AiTimingLog.open(
           join(data, 'logs', 'ai-timing'),
           'delay-batching-v2',
-          'a77ae9a48c86c32cb47b27ca6aca2877c910fe66',
+          '684f788217d32aa5d211ee2f2b340b564251af1a',
         )
       : undefined;
   bridge = await createBridge({

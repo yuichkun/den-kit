@@ -222,3 +222,27 @@ it('reports original edit positions for both control preview and final trial fai
   }
   expect(landed).toHaveLength(0);
 });
+
+it('guides a music edit back to the live patch when a cable or module assumption is wrong', async () => {
+  const { ws, landed, state } = workspace(true);
+  const before = state.live;
+  const duplicate = await ws.call('kit_apply_ops', {
+    ops: [{ op: 'addNode', node: { id: 'secondout', type: 'kit.out' } }],
+  });
+  expect(duplicate.success).toBe(false);
+  expect(duplicate.text).toContain('reuse the existing module');
+  const missing = await ws.call('kit_apply_ops', {
+    ops: [{ op: 'disconnect', id: 'oldCable' }],
+  });
+  expect(missing.success).toBe(false);
+  expect(missing.text).toContain('disconnectInput');
+  const occupied = await ws.call('kit_apply_ops', {
+    ops: [
+      { op: 'connect', from: { node: 'in1', port: 'right' }, to: { node: 'out1', port: 'left' } },
+    ],
+  });
+  expect(occupied.success).toBe(false);
+  expect(occupied.text).toContain('replace:true');
+  expect(landed).toEqual([]);
+  expect(state.live).toBe(before);
+});

@@ -44,6 +44,8 @@ export const synthesisNodes = new Set([
   'kit.voiceMix',
 ]);
 export const MUSIC_UI_TOPICS = ['look', 'fonts', 'skins', 'elements', 'pictures', 'layout'];
+export const MUSIC_WIRING_GUIDE =
+  'To reroute a cable, set replace:true alongside from and to on connect. To leave an input empty use disconnectInput with to:{node, port}. Never guess cable IDs.';
 export const MUSIC_ARRANGE_EXAMPLE = '{"op":"arrange","ids":["title"],"to":"front"}';
 export const MUSIC_ELEMENT_GUIDE = [
   'addElement takes element {kind, rect:{x,y,w,h}, id?} plus only the fields for its kind.',
@@ -507,7 +509,7 @@ function agentRules(music: boolean) {
 
 Sub-agents
 - You can start sub-agents (other agents with the same tools) for parts of a request that are substantial and independent once the names they share are fixed: the sound and the screen of a new plugin, two separate sections of a screen${music ? '' : ', a code part beside den-kit controls'}. Do small edits, and work where every step depends on the last, yourself.
-- Fix the seam before you split: the controls both sides use (addControl, with labels and ranges), the signals a display shows, the names of parts. Land them first with kit_apply_ops.
+- Before you split the work, use kit_apply_ops to set up shared controls (addControl with labels, ranges inherited from inputs), signals for displays and part names.
 - Tell each sub-agent its goal, why, what it may change, and when it is done; it starts with kit_claim_scope and its scope. Scopes of agents working at the same time must not overlap, and while a sub-agent works nobody else changes its scope.${music ? '' : ' The screen project has one holder at a time.'}
 - If you are a sub-agent: call kit_claim_scope before your first edit, change only your scope, keep the names others rely on (do not remove, rename or rewire what existed when you started), and end with a short report of what you changed and what you need.
 - When they are done, look (kit_look) and listen (kit_listen) once over the whole, then kit_finish. Sub-agents included, the request is one undo step for the person.`;
@@ -515,9 +517,10 @@ Sub-agents
 
 const MUSIC_RULES = `- Add only the module types listed below. Use kit_describe_block for their exact ports and ranges. Use kit.part for an existing part, makePart to group modules, addParam to expose an input and setCount with setSpread for copies. Edits inside a part affect every use. Keep controls in the main patch.
 - Group independent reads in one response. For a new plugin start with kit_get_patch, kit_get_plugin and kit_describe_block for the modules you expect to need together. Wait for their results before editing.
-- Make the first edit playable. Reuse the existing inputs and outputs, wire the sound and add its labelled controls in the same kit_apply_ops. Use replace:true on occupied inputs. Keep changes to the screen relevant to the request and preserve manual edits.
+- For an effect, reuse the existing Audio In and Out by their IDs in kit_get_patch. Route the intended signal through the effect and use connect with replace:true for occupied destinations. Preserve unrelated cables, controls and manual edits.
+- Make the first edit playable. Wire the sound and add labelled controls in one kit_apply_ops. Set initial values on the module. Each addControl inherits the input's range and wires it automatically. Reuse controls already driving the input.
 - Follow the plugin brief. When designing a new screen, include setBrief with the idea, palette and layout in the first edit. Use setLook for colours and default skins. Keep text readable at 11 px or larger, with even spacing and 16–24 px margins. Use kit_view_picture when the person points to a picture.
-- After screen edits check kit_look. When both screen and sound changed, request kit_look and kit_listen together. Address problems before kit_finish.`;
+- Check the edited screen with kit_look. When both screen and sound change, request kit_look and kit_listen together after kit_apply_ops. Read their results and address problems before kit_finish.`;
 
 function baseInstructions(blocks: string, workspace: boolean, music: boolean): string {
   return `You edit a modular synthesizer patch in den-kit, a Bitwig-Grid-like environment whose patch compiles to an AudioWorklet. The user plays it live while you work.
