@@ -750,7 +750,12 @@ function updateMine() {
     <div v-else-if="!shown" class="section empty">
       <div class="muted">Select a module to see all of its settings.</div>
     </div>
-    <div v-if="issues.length" class="section">
+    <!-- Keep a delay warning in view while the person turns a knob above it. -->
+    <div
+      v-if="issues.length"
+      class="section"
+      :class="{ 'timing-warning': issues.length === 1 && issues[0]?.code === 'delay-timing' }"
+    >
       <h3>Issues</h3>
       <div v-for="(i, k) in issues" :key="k" class="issue" :class="i.severity">
         <span class="sev">{{ i.severity }}</span
@@ -763,6 +768,23 @@ function updateMine() {
 </template>
 
 <style scoped>
+@media (min-height: 560px) {
+  .timing-warning {
+    position: sticky;
+    bottom: 0;
+    background: var(--app-chrome);
+    border-top: 1px solid var(--line-strong);
+    overflow-wrap: anywhere;
+    max-height: 25vh;
+    overflow-y: auto;
+  }
+  .timing-warning .issue {
+    display: block;
+  }
+  .timing-warning .sev {
+    margin-right: 6px;
+  }
+}
 .doc {
   margin-top: 4px;
   font-size: 12px;

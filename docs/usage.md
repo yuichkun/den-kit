@@ -103,8 +103,10 @@ Drop audio files (WAV, MP3, OGG, FLAC or M4A) on the patch: each becomes an asse
 work and a **Sampler** module that plays it, named after the file, where you dropped it.
 `⌘Z` takes back the whole drop. A Sampler from the palette plays the asset you choose
 under **Files** in the inspector. The Sampler plays the file each time its gate opens (in a
-voice, on each note), or loops it while the gate is open. A file that arrives while the
-gate is open, as when the work opens or you choose another file, plays from its start.
+voice, on each note), or loops it while the gate is open. When the gate closes, the
+sound fades out over **Release (ms)**, 5 ms by default. Set it to 0 for an immediate stop.
+If you connect **done** on Voice Mix, that signal decides when the voice ends.
+A file that arrives while the gate is open plays from its start.
 **L** and **R** carry the file's two channels, and **Mono** their mean. A Sampler holds as
 much of a file as the file has: choosing another file recompiles only when it is longer
 than what the Sampler holds now (at least about 1.4 seconds). A codebox reads assets with

@@ -128,6 +128,87 @@ describe('a sampler plays an audio asset', () => {
     expect(out[start + 4100]).toBe(0);
   });
 
+  const off = 1024;
+  async function released(sampleRate: number, extra: Intent[]) {
+    // A steady sound isolates the fade on the left. Velocity on the right
+    // stays high until Voice Mix frees the voice at a render block boundary.
+    const data = new Float32Array(4096).fill(0.5);
+    const doc = applyIntents(
+      await samplerWork(),
+      [
+        { op: 'addNode', node: { id: 'monitor', type: 'kit.voiceMix' } },
+        wire('voice1.velocity', 'monitor.in'),
+        wire('monitor.out', 'out1.right'),
+        ...extra,
+      ],
+      catalog,
+    ).doc;
+    const g = generate(doc, catalog);
+    expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
+    const { processor } = evaluate(g.source, registry);
+    const result = await renderOffline(processor, {
+      sampleRate,
+      duration: 0.05,
+      params: params(g.values),
+      messages: [
+        { name: 'kitAsset0', payload: { data, offset: 0 }, atQuantum: 0 },
+        { name: 'kitAsset1', payload: { data, offset: 0 }, atQuantum: 0 },
+      ],
+      events: [
+        {
+          name: 'midi',
+          atSample: 0,
+          payload: { type: 'noteOn', note: 60, velocity: 127, channel: 0 },
+        },
+        {
+          name: 'midi',
+          atSample: off,
+          payload: { type: 'noteOff', note: 60, velocity: 0, channel: 0 },
+        },
+      ],
+    });
+    const out = result.outputs.main![0]!;
+    const voice = result.outputs.main![1]!;
+    expect(out[off - 1]).toBe(0.5);
+    expect(voice[off - 1]).toBe(1);
+    return { out, voice };
+  }
+
+  it('fades over the full release on note-off and frees the voice, including when looping', async () => {
+    for (const [sampleRate, ms] of [
+      [48000, undefined],
+      [44100, 10],
+      [48000, 0],
+    ] as const) {
+      const { out, voice } = await released(
+        sampleRate,
+        ms === undefined
+          ? []
+          : [
+              { op: 'setConfig', node: 'sampler1', key: 'releaseMs', value: ms },
+              { op: 'setConfig', node: 'sampler1', key: 'loop', value: true },
+              wire('voice1.gate', 'sampler1.gate'),
+            ],
+      );
+      const frames = Math.round(((ms ?? 5) * sampleRate) / 1000);
+      for (let k = 0; k < frames; k++)
+        expect(out[off + k]).toBeCloseTo(0.5 * (1 - (k + 1) / frames), 6);
+      expect(out.subarray(off + frames).every(s => s === 0)).toBe(true);
+      expect(voice[off + frames + 128]).toBe(0);
+    }
+  });
+
+  it('respects a wired done and never holds the voice open for a separately gated loop', async () => {
+    const wired = await released(48000, [wire('voice1.velocity', 'mix1.done')]);
+    expect(wired.voice[off + 128]).toBe(0);
+    const held = await released(48000, [
+      { op: 'setConfig', node: 'sampler1', key: 'loop', value: true },
+      { op: 'addNode', node: { id: 'hold', type: 'ui.toggle', values: { value: true } } },
+      wire('hold.out', 'sampler1.gate'),
+    ]);
+    expect(held.voice[off + 128]).toBe(0);
+  });
+
   it('left and right play the two channels of the sound, and out their mean', async () => {
     const left = ramp(4000, 0.25, 0.75);
     const right = ramp(4000, 0.2, 0.1);
