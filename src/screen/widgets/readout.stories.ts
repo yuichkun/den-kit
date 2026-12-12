@@ -70,8 +70,9 @@ export const Inside: StoryObj = {
           face.getBoundingClientRect().width,
         );
       }
-      control.setAttribute('value', '-6');
-      await expect(value.textContent).toBe('-6.00 dB');
+      control.setAttribute('value', '-0.125');
+      await expect(value.textContent).toBe('-0.125 dB');
+      await expect(value.scrollWidth).toBeLessThanOrEqual(value.clientWidth + 1);
       control.setAttribute('value', '-12');
     }
   },

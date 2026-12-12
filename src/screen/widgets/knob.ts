@@ -86,7 +86,7 @@ export class DkKnob extends DkElement {
       .dial{position:relative;flex:1 1 auto;min-height:20px;width:100%;display:flex;align-items:center;justify-content:center;cursor:ns-resize}
       .dial-svg{width:100%;height:100%;overflow:visible}
       .dial:has(.value){container-type:size}
-      .dial-svg + .value{max-width:29cqmin;font-size:9.5cqmin;line-height:1.1;max-height:2.2em;white-space:normal;padding:0;background:none;color:var(--dk-value-color,var(--dk-pointer,#111))}
+      .dial-svg + .value{max-width:31.5cqmin;font-size:9.5cqmin;line-height:1;max-height:2em;white-space:normal;padding:0;background:none;color:var(--dk-value-color,var(--dk-pointer,#111))}
       text.inside{font-family:var(--dk-value-font,var(--dk-font,system-ui));font-variant-numeric:tabular-nums}
       .imgs{position:relative;height:100%;aspect-ratio:1;max-width:100%}
       .imgs img{position:absolute;inset:0;margin:auto;width:calc(var(--size,1)*100%);height:calc(var(--size,1)*100%);object-fit:contain;pointer-events:none;-webkit-user-drag:none}
@@ -156,7 +156,7 @@ export class DkKnob extends DkElement {
     // Reserve the centre for two lines (value and unit), clear of the rotating pointer.
     // A solid cap behind them keeps the pointer ink readable even on a shaded face.
     const center = inside
-      ? `<circle class="face" cx="20" cy="20" r="9" style="fill:${col(P('cap', 'knob'))}"/>`
+      ? `<circle class="face" cx="20" cy="20" r="9.25" style="fill:${col(P('cap', 'knob'))}"/>`
       : '';
     if (skin === 'cap') {
       const ticks = P('ticks', 11),
