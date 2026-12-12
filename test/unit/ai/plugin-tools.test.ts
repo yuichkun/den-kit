@@ -5,6 +5,8 @@ import { assetsOf } from '../../../src/work/ui.ts';
 import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
+import { parameters } from '../../../src/work/parameters.ts';
+import { controlsSource } from '../../../src/workspace/template.ts';
 import { applyIntents, OpError, type Intent } from '../../../src/work/ops.ts';
 import { History, commit, type Author, type Transaction } from '../../../src/work/history.ts';
 import type { PatchDocument } from '../../../src/work/schema.ts';
@@ -13,6 +15,7 @@ import {
   expandOps,
   handEdits,
   pluginPage,
+  screenChanged,
   uiReference,
   UI_TOPICS,
 } from '../../../src/ai/plugin-tools.ts';
@@ -144,8 +147,9 @@ describe('kit_get_plugin', () => {
 
   it('reports a plugin without a design brief and marks missing origins as read', () => {
     const doc = starter('bass', catalog);
-    for (const musicEditsOnly of [false, true]) {
-      const page = pluginPage(doc, catalog, { musicEditsOnly });
+    for (const project of [false, true]) {
+      const page = pluginPage(doc, catalog, { project });
+      expect(page.text.includes('No screen project yet')).toBe(project);
       expect(page.text).not.toMatch(/design brief|setBrief/i);
       expect(page.covers('ui/network')).toBe(true);
       expect(page.covers('ui/underlay')).toBe(false);
@@ -184,6 +188,41 @@ describe('kit_get_plugin', () => {
       ' - text1 is hard to read',
     );
   });
+});
+
+it('tracks generated control definitions for code parts regardless of patch order', () => {
+  const patch = applyIntents(
+    starter('bass', catalog),
+    [
+      { op: 'addNode', node: { type: 'ui.slider', id: 'level' } },
+      { op: 'addNode', node: { type: 'ui.toggle', id: 'active' } },
+    ],
+    catalog,
+  ).doc;
+  const range: Intent = { op: 'setConfig', node: 'level', key: 'max', value: 10 };
+  expect(screenChanged(patch, applyIntents(patch, [range], catalog).doc, catalog)).toBe(false);
+  const doc = applyIntents(
+    patch,
+    [
+      {
+        op: 'addElement',
+        element: { kind: 'code', part: 'meter', rect: { x: 0, y: 0, w: 100, h: 100 } },
+      },
+    ],
+    catalog,
+  ).doc;
+  const source = (work: PatchDocument) => controlsSource(parameters(work, catalog));
+  const edits: Intent[] = [
+    range,
+    { op: 'setValue', node: 'level', port: 'value', value: 0.5 },
+    { op: 'removeNode', id: 'active' },
+    { op: 'addNode', node: { type: 'ui.xy', id: 'pad' } },
+  ];
+  for (const next of [
+    { ...doc, nodes: Object.fromEntries(Object.entries(doc.nodes).reverse()) },
+    ...edits.map(edit => applyIntents(doc, [edit], catalog).doc),
+  ])
+    expect(screenChanged(doc, next, catalog)).toBe(source(doc) !== source(next));
 });
 
 describe('kit_ui_reference', () => {

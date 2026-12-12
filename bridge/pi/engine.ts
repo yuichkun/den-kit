@@ -2,7 +2,9 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { BACKGROUND_CONTEXT as ctx, type Context } from '@earendil-works/chord/context';
+import type { ModelThinkingLevel } from '@earendil-works/pi-ai';
 import { createModels, type Models } from '@earendil-works/pi-ai/models';
 import {
   AssistantEntry,
@@ -10,6 +12,7 @@ import {
   GenerationTask,
   LiveDoc,
   ToolResultEntry,
+  UsageDoc,
   hook,
   Harness,
   createRegistry,
@@ -17,24 +20,27 @@ import {
   defineTool,
   type Conversation,
   type Cursor,
-  type EntryRecord,
+  type HarnessOptions,
+  type Submission,
   type ToolExecutionApi,
 } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
-import { EDITOR_TOOL_MS, toolDeadlineMs, type ToolSpec } from '../../src/ai/llm-spec.ts';
+import { EDITOR_TOOL_MS, toolsFor, toolDeadlineMs, type ToolSpec } from '../../src/ai/llm-spec.ts';
 import type {
   AISettings,
   ConversationLine,
-  LlmEvent,
+  PlanLimit,
   ToolOutput,
   LlmStartOptions,
 } from '../../src/host/ai.ts';
 import { steerAfterTurn, type TurnRequest, type TurnSink, type SteerRequest } from '../runtime.ts';
 import { MAX_SECTIONS } from './limits.ts';
-import { musicTools, editFeedback, editRefusal, record } from './music-tools.ts';
+import { editFeedback, editRefusal, record } from './music-tools.ts';
 import { watchProgress } from './progress.ts';
+import { reportReply, textOf } from './reply.ts';
 import { sectionTool } from './sections.ts';
 import { connectionModels, supportsFastMode, type Connection } from './providers.ts';
+import { requestFailure } from './request-failure.ts';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const database = 'conversation-v1.sqlite';
@@ -43,13 +49,31 @@ const noAuth = () =>
 function missing(e: unknown) {
   return (e as NodeJS.ErrnoException)?.code === 'ENOENT';
 }
-function textOf(record: EntryRecord | undefined) {
-  const content = record?.model?.[0]?.content;
-  return typeof content === 'string'
-    ? content
-    : Array.isArray(content)
-      ? content.flatMap(x => (x.type === 'text' ? [x.text] : [])).join('')
-      : '';
+async function openThread(path: string, options: HarnessOptions, existing: boolean) {
+  if (existing) {
+    // The storage adapter creates its schema even in a blank or unrelated SQLite file.
+    // Check for a saved conversation before giving the adapter write access.
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      if (!db.prepare('SELECT 1 FROM conversations LIMIT 1').get())
+        throw Error('Empty conversation.');
+    } finally {
+      db.close();
+    }
+  }
+  const storage = await openNodeSqliteStorage(path);
+  const harness = await Harness.open(storage, options, ctx).catch(async error => {
+    await storage.close(ctx);
+    throw error;
+  });
+  try {
+    const root = await harness.root(ctx);
+    if (existing && !options.readOnly) await root.abort(ctx);
+    return { harness, root };
+  } catch (error) {
+    await harness.close(ctx);
+    throw error;
+  }
 }
 function contentOf(input: LlmStartOptions & { text: string }) {
   const text = input.text;
@@ -65,15 +89,23 @@ function contentOf(input: LlmStartOptions & { text: string }) {
   return content;
 }
 
-// A single response can request edits, both checks and completion in any order.
-// Wait only within this conversation's current round. The two checks can run together.
+// A response can request edits, checks and completion in any order. Only
+// wait within this conversation's current round. Checks can run together.
+const checks = new Set(['kit_look', 'kit_listen', 'kit_view_picture']);
 async function waitForEdits(tool: string, api: ToolExecutionApi, context: Context) {
   const finish = tool === 'kit_finish';
-  if (!finish && tool !== 'kit_look' && tool !== 'kit_listen') return;
+  if (!finish && !checks.has(tool)) return;
   const live = await api.snapshot(LiveDoc, api.conversationId, context);
   const required = live?.tools?.filter(
     t =>
-      t.name === 'kit_apply_ops' || (finish && (t.name === 'kit_look' || t.name === 'kit_listen')),
+      [
+        'kit_apply_ops',
+        'kit_write_codebox',
+        'kit_import_asset',
+        'kit_write_file',
+        'kit_bash',
+      ].includes(t.name) ||
+      (finish && checks.has(t.name)),
   );
   if (!required?.length) return;
   for (const slot of required) {
@@ -91,16 +123,24 @@ async function waitForEdits(tool: string, api: ToolExecutionApi, context: Contex
   if (failed) throw Error(`Skipped ${tool}. Resolve the ${failed} error first.`);
 }
 
-interface Turn {
+class Turn {
+  rateLimit?: PlanLimit;
   root?: Conversation;
   thread?: string;
-  stopped: boolean;
-  calls: Map<string, (output: ToolOutput) => void>;
+  /** Only a directory created for a new work that has not opened yet. */
+  provisional?: string;
+  stopped = false;
+  readonly calls = new Map<string, (output: ToolOutput) => void>();
   finished?: Promise<void>;
+  admitted!: (root?: Conversation) => void;
+  readonly ready = new Promise<Conversation | undefined>(resolve => {
+    this.admitted = resolve;
+  });
+  readonly steers: Promise<Submission | undefined>[] = [];
 }
 export class ConversationEngine {
   private readonly directory: string;
-  private readonly models: (c: Connection) => { models: Models; provider: string };
+  private readonly models: typeof connectionModels;
   private readonly turns = new Map<string, Turn>();
   private readonly held = new Set<string>();
   constructor(directory: string, models = connectionModels) {
@@ -110,7 +150,7 @@ export class ConversationEngine {
 
   start(request: TurnRequest, connection: Connection, settings: AISettings, sink: TurnSink) {
     if (this.turns.has(request.id)) throw Error('Request already started.');
-    const turn: Turn = { stopped: false, calls: new Map() };
+    const turn = new Turn();
     this.turns.set(request.id, turn);
     const start = Date.now();
     turn.finished = this.run(request, connection, settings, sink, turn)
@@ -120,28 +160,35 @@ export class ConversationEngine {
             kind: 'done',
             status: turn.stopped ? 'interrupted' : 'completed',
             ms: Date.now() - start,
-          }) as LlmEvent,
-        () =>
+          }) as const,
+        error =>
           turn.stopped
             ? ({ kind: 'done', status: 'interrupted', ms: Date.now() - start } as const)
             : ({
                 kind: 'done',
                 status: 'failed',
                 ms: Date.now() - start,
-                error: {
-                  message: 'The request could not finish.',
-                  fix: 'Check the connection in Settings and try again.',
-                },
+                error: requestFailure(error, connection.route),
               } as const),
       )
-      .then(event => {
+      .then(async event => {
+        turn.admitted(); // Release follow-ups if startup failed or was stopped.
+        if (turn.provisional) {
+          // No editor can resume this abandoned draft. Keep the provider error
+          // actionable even if the filesystem will not release the database.
+          await rm(join(this.directory, turn.provisional), {
+            recursive: true,
+            force: true,
+            maxRetries: 3,
+          }).catch(() => {});
+        }
         this.turns.delete(request.id);
         if (turn.thread) this.held.delete(turn.thread);
-        sink.event(event);
+        sink.event(turn.rateLimit ? { ...event, rateLimit: turn.rateLimit } : event);
       });
   }
 
-  private async exists(id: string) {
+  private async exists(id: string, operation: 'open' | 'forget') {
     if (!uuid.test(id)) return false;
     try {
       return (
@@ -149,7 +196,9 @@ export class ConversationEngine {
         (await lstat(join(this.directory, id, database))).isFile()
       );
     } catch (e) {
-      if (missing(e)) return false;
+      // Unreadable metadata can start a fresh conversation. A failed
+      // deletion must still be reported to the caller.
+      if (operation === 'open' || missing(e)) return false;
       throw e;
     }
   }
@@ -160,34 +209,39 @@ export class ConversationEngine {
     sink: TurnSink,
     turn: Turn,
   ) {
+    if (request.newWork && request.thread) throw Error('A new work needs a new conversation.');
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const resume = request.thread && (await this.exists(request.thread));
-    const id = resume ? request.thread! : randomUUID();
-    if (this.held.has(id)) throw Error('Conversation is busy.');
-    this.held.add(id);
-    turn.thread = id;
-    if (!resume) await mkdir(join(this.directory, id), { mode: 0o700 });
     const registry = createRegistry();
+    const announce = () => {
+      if (!turn.thread || turn.stopped) return;
+      turn.provisional = undefined;
+      sink.event({
+        kind: 'thread',
+        thread: turn.thread,
+        fresh: !!request.thread && turn.thread !== request.thread,
+      });
+      sink.event({ kind: 'started', turn: request.id });
+    };
     const call = (spec: ToolSpec) =>
       defineTool({
         name: spec.name,
         description: spec.description,
         parameters: spec.inputSchema,
         execute: async (args, api, context) => {
-          if (turn.stopped) throw Error('Stopped.');
+          // A recovered tool from an interrupted request must never reach the editor.
+          if (!turn.root || turn.stopped) throw Error('Stopped.');
           await waitForEdits(spec.name, api, context);
           if (turn.stopped) throw Error('Stopped.');
           const refusal = spec.name === 'kit_apply_ops' ? editRefusal(args) : undefined;
           if (refusal) throw Error(editFeedback(refusal));
           const key = randomUUID();
           const output = await new Promise<ToolOutput>((resolve, reject) => {
-            const timer = setTimeout(
-              () => {
-                turn.calls.delete(key);
-                reject(Error('The editor did not answer.'));
-              },
-              toolDeadlineMs(spec.name, args, EDITOR_TOOL_MS),
-            );
+            const timeout = toolDeadlineMs(spec.name, args, EDITOR_TOOL_MS);
+            const deadline = Date.now() + timeout;
+            const timer = setTimeout(() => {
+              turn.calls.delete(key);
+              reject(Error('The editor did not answer.'));
+            }, timeout);
             turn.calls.set(key, result => {
               clearTimeout(timer);
               turn.calls.delete(key);
@@ -198,6 +252,7 @@ export class ConversationEngine {
               spec.name,
               args,
               api.conversationId === turn.root?.id ? undefined : String(api.conversationId),
+              deadline,
             );
           });
           if (!output.success) throw Error(output.text);
@@ -209,14 +264,17 @@ export class ConversationEngine {
           };
         },
       });
-    const tools = musicTools(MAX_SECTIONS).map(call);
-    const music = [...tools, sectionTool(sink, () => turn.stopped)];
+    const tools = toolsFor({ workspace: request.workspace, subAgents: MAX_SECTIONS }).map(call);
+    const music = [...tools, sectionTool(sink, () => !turn.root || turn.stopped)];
     const selected = c.catalog.find(m => m.id === settings.model);
-    const tier = supportsFastMode(c.route, settings.model)
-      ? settings.speed === 'fast'
-        ? 'fast'
-        : 'default'
-      : undefined;
+    const tier =
+      selected && supportsFastMode(c.route, selected)
+        ? settings.speed === 'fast'
+          ? 'fast'
+          : c.route === 'openai'
+            ? 'default'
+            : undefined
+        : undefined;
     const search =
       c.route === 'anthropic'
         ? { type: 'web_search_20250305', name: 'web_search', max_uses: 3 }
@@ -225,58 +283,74 @@ export class ConversationEngine {
       defineExtension({
         name: 'den-kit',
         tools: music,
-        hooks:
-          selected?.webSearch || tier
-            ? [
-                hook(GenerationTask, {
-                  beforeProviderRequest: ({ payload }) =>
-                    record(payload)
-                      ? {
-                          payload: {
-                            ...payload,
-                            ...(tier ? { service_tier: tier } : {}),
-                            ...(selected?.webSearch
-                              ? {
-                                  tools: [
-                                    ...(Array.isArray(payload.tools) ? payload.tools : []),
-                                    search,
-                                  ],
-                                }
-                              : {}),
-                          },
-                        }
-                      : undefined,
-                }),
-              ]
-            : [],
+        hooks: [
+          hook(GenerationTask, {
+            beforeProviderRequest: ({ payload }) => {
+              if ((!selected?.webSearch && !tier) || !record(payload)) return;
+              return {
+                payload: {
+                  ...payload,
+                  ...(tier ? { service_tier: tier } : {}),
+                  ...(selected?.webSearch
+                    ? { tools: [...(Array.isArray(payload.tools) ? payload.tools : []), search] }
+                    : {}),
+                },
+              };
+            },
+            afterResponse: message => {
+              // A provider may echo a rejected key. Remove it before Pi records the error.
+              if (message.errorMessage && c.credential)
+                message.errorMessage = message.errorMessage.replaceAll(c.credential, '[redacted]');
+              // Pi can retry a failed or partial stream. Open a new work only on a
+              // successful response, before the first tool can read or edit the work.
+              if (turn.provisional && ['stop', 'length', 'toolUse'].includes(message.stopReason))
+                announce();
+            },
+          }),
+        ],
       }),
     );
-    const { models, provider } = this.models(c);
-    const storage = await openNodeSqliteStorage(join(this.directory, id, database));
+    const { models, provider } = this.models(c, limit => {
+      turn.rateLimit = limit;
+    });
     // Withhold providers during recovery, including when aborting a crashed turn.
     let active = noAuth() as Models;
-    const harness = await Harness.open(
-      storage,
-      { models: () => active, registry, identity: { attribution: null } },
-      ctx,
-    ).catch(async e => {
-      await storage.close(ctx);
-      throw e;
-    });
+    const options = { models: () => active, registry, identity: { attribution: null } };
+    const resume = request.thread && (await this.exists(request.thread, 'open'));
+    let id = resume ? request.thread! : randomUUID();
+    if (this.held.has(id)) throw Error('Conversation is busy.');
+    this.held.add(id);
+    turn.thread = id;
+    let opened;
+    if (resume) {
+      try {
+        opened = await openThread(join(this.directory, id, database), options, true);
+      } catch {
+        // Only opening an old conversation can fall back. Never repeat a model request or edit.
+        if (turn.stopped) return;
+        this.held.delete(id);
+        id = randomUUID();
+        this.held.add(id);
+        turn.thread = id;
+      }
+    }
+    if (!opened) {
+      await mkdir(join(this.directory, id), { mode: 0o700 });
+      if (request.newWork) turn.provisional = id;
+      opened = await openThread(join(this.directory, id, database), options, false);
+    }
+    const { harness, root } = opened;
     let unwatch: (() => Promise<void>) | undefined;
     try {
-      const root = await harness.root(ctx);
       turn.root = root;
-      if (resume) await root.abort(ctx);
       if (turn.stopped) return;
       active = models;
       await root.configure(
         {
           model: { provider, modelId: settings.model },
-          thinkingLevel: (settings.effort as 'low' | 'medium' | 'high') || undefined,
-          instructions:
-            request.instructions +
-            '\nUse the tools declared on this connection. It supports synthesis modules, parts, stacks, cables and control layout. Project files and custom code are managed in the editor.',
+          // null clears the persisted override when the user chooses the model default.
+          thinkingLevel: (settings.effort as ModelThinkingLevel) || null,
+          instructions: request.instructions,
           tools: music,
           // Leave room for a reply and retain recent musical decisions on smaller local models.
           compaction: selected
@@ -290,47 +364,33 @@ export class ConversationEngine {
         ctx,
       );
       if (turn.stopped) return;
-      sink.event({ kind: 'thread', thread: id, fresh: !!request.thread && !resume });
-      sink.event({ kind: 'started', turn: request.id });
+      if (!request.newWork) announce();
       unwatch = await watchProgress(root, sink);
       if (turn.stopped) return;
       const sub = await root.submit(
         { type: 'input', content: contentOf(request), requestId: request.id },
         ctx,
       );
+      turn.admitted(root);
       if (turn.stopped) await root.abort(ctx);
-      const settled = await sub.wait(ctx);
+      let settled = await sub.wait(ctx);
+      // A steer at a final-answer boundary can start another Pi run. Keep the same editor
+      // request and Undo group open until the last admitted input has an answer.
+      for (const pending of turn.steers) {
+        const follow = await pending;
+        if (follow && !turn.stopped) settled = await follow.wait(ctx);
+      }
       if (turn.stopped) return;
       if (settled.type !== 'input' || settled.status !== 'done')
-        throw Error('The model did not answer.');
-      const line = await root.commit(tx => tx.entry(AssistantEntry, settled.answer), ctx);
-      const text = textOf(line);
-      if (text) sink.event({ kind: 'message', text });
-      const last = line?.model?.[0];
-      if (last?.role === 'assistant') {
-        const all = await harness.usage(ctx);
-        const totals = { input: 0, cached: 0, output: 0, reasoning: 0, total: 0 };
-        for (const u of Object.values(all.models)) {
-          totals.input += u.input;
-          totals.cached += u.cacheRead;
-          totals.output += u.output;
-          totals.reasoning += u.reasoning ?? 0;
-          totals.total += u.totalTokens;
-        }
-        const u = last.usage;
-        sink.event({
-          kind: 'usage',
-          total: totals,
-          last: {
-            input: u.input,
-            cached: u.cacheRead,
-            output: u.output,
-            reasoning: u.reasoning ?? 0,
-            total: u.totalTokens,
-          },
-          window: selected?.contextWindow ?? null,
-        });
-      }
+        throw Error(typeof settled.detail === 'string' ? settled.detail : 'Model request failed.');
+      const { answer } = settled;
+      const line = await root.commit(tx => tx.entry(AssistantEntry, answer), ctx);
+      reportReply(
+        sink,
+        line,
+        await harness.snapshot(UsageDoc, root.id, ctx),
+        selected?.contextWindow ?? null,
+      );
     } finally {
       await unwatch?.();
       await harness.close(ctx);
@@ -341,9 +401,10 @@ export class ConversationEngine {
   }
   async steer(request: SteerRequest, sink: TurnSink) {
     const turn = this.turns.get(request.target);
-    if (!turn?.root || turn.stopped) return steerAfterTurn(sink);
-    try {
-      await turn.root.submit(
+    if (!turn || turn.stopped) return steerAfterTurn(sink);
+    const pending = turn.ready.then(root => {
+      if (!root || turn.stopped) throw Error('The request could not take this follow-up.');
+      return root.submit(
         {
           type: 'input',
           content: contentOf(request),
@@ -353,6 +414,10 @@ export class ConversationEngine {
         },
         ctx,
       );
+    });
+    turn.steers.push(pending.catch(() => undefined));
+    try {
+      await pending;
     } catch (error) {
       if (error instanceof ConversationIdle || turn.stopped) return steerAfterTurn(sink);
       throw error;
@@ -372,18 +437,15 @@ export class ConversationEngine {
     await Promise.all([...this.turns.keys()].map(id => this.stop(id)));
   }
   async conversation(id: string): Promise<ConversationLine[] | null> {
-    if (!(await this.exists(id))) return null;
-    const storage = await openNodeSqliteStorage(join(this.directory, id, database));
-    const harness = await Harness.open(
-      storage,
+    if (!(await this.exists(id, 'open'))) return null;
+    const opened = await openThread(
+      join(this.directory, id, database),
       { models: noAuth(), registry: createRegistry(), readOnly: true },
-      ctx,
-    ).catch(async e => {
-      await storage.close(ctx);
-      throw e;
-    });
+      true,
+    ).catch(() => null);
+    if (!opened) return null;
+    const { harness, root } = opened;
     try {
-      const root = await harness.root(ctx);
       const lines: ConversationLine[] = [];
       let cursor: Cursor | undefined;
       do {
@@ -405,7 +467,7 @@ export class ConversationEngine {
     }
   }
   async forget(id: string) {
-    if (!(await this.exists(id))) return;
+    if (!(await this.exists(id, 'forget'))) return;
     if (this.held.has(id)) throw Error('Conversation is busy.');
     this.held.add(id);
     try {

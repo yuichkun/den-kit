@@ -36,8 +36,10 @@ unworklet publish without such secrets, so they run on the pull request event.
 1. **validate** finds the release pull request, then checks that the merge commit's tree equals the
    reviewed pull request head, that the commit belongs to `main`, that the versions and changelog
    match the branch, that an existing tag points to the same commit, and that no newer release exists.
-2. **verify** runs the complete CI workflow, including unsigned packaging, on that exact commit with
-   read-only permissions.
+2. **verify** runs CI on that exact commit with read-only permissions. The unsigned Mac package
+   and an isolated Windows installation must start BrowserPod, build and edit a project, and play
+   the delay with its interactive Three.js screen. This needs network access for the runtime and
+   npm packages. The test model runs locally.
 3. **build** runs on macOS in the `release` environment. It builds den-kit for Apple silicon and
    Intel, signs every executable with the Developer ID Application certificate and the hardened
    runtime, notarizes the apps with `notarytool` and staples their tickets, and verifies them with
@@ -126,11 +128,21 @@ None of this is needed to open or test pull requests.
   architectures and the update feed, and optionally the signatures and notarization.
 - After `vp run desktop:build`, quit den-kit and run `vp run desktop:check-update`. It serves local
   builds on `127.0.0.1` and installs updates on ordinary quit and through **Restart now**. It checks
-  the work, theme and connection file in an isolated profile. Windows uses its own test identity and cache.
+  the complete instrument, theme, model settings and connection files in an isolated profile.
+  Windows uses its own test identity and cache. It also checks that credentials encrypted with
+  Windows secure storage can be decrypted after each update. All credentials are synthetic.
   The third Windows build requires a test publisher for updates and must reject the fourth unsigned
   installer. Test the transition with a real signed installer when a certificate is available.
   The Mac check needs a Developer ID Application identity and shares updater caches with the
   installed app. It removes only caches it created.
+
+### Checking project tools
+
+Every pull request runs BrowserPod in the packaged Mac and Windows apps, installs project
+dependencies, builds the starter project and verifies that the project disk survives a restart.
+Run **CI** manually with **live** enabled to also run project diagnostics and the AI delay
+scenario in the packaged Mac app and the installed Windows app. These checks run automatically
+before signing and publishing a release.
 
 ## Failure and retry
 

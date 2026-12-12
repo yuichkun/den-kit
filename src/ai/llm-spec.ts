@@ -25,27 +25,6 @@ const rect = {
   additionalProperties: false,
 };
 
-export const synthesisNodes = new Set([
-  'den.delayFx',
-  'den.envelope',
-  'den.filter',
-  'den.lfo',
-  'den.oscillator',
-  'kit.add',
-  'kit.audioIn',
-  'kit.cutoffMod',
-  'kit.gain',
-  'kit.mul',
-  'kit.out',
-  'kit.pitchMod',
-  'kit.part',
-  'kit.tremolo',
-  'kit.voiceIn',
-  'kit.voiceMix',
-]);
-export const MUSIC_UI_TOPICS = ['look', 'fonts', 'skins', 'elements', 'pictures', 'layout'];
-export const musicBackground = (asset: string) =>
-  /^assets\/den-kit\/[a-z0-9_-]+\.(?:png|jpg|webp)$/i.test(asset);
 export const MUSIC_WIRING_GUIDE =
   'To reroute a cable, set replace:true on connect, e.g. {"op":"connect","from":{"node":"echo","port":"left"},"to":{"node":"out1","port":"left"},"replace":true}. Use actual IDs from kit_get_patch. To leave an input empty use disconnectInput with to:{node, port}. Never guess cable IDs.';
 export const MUSIC_CONTROL_WIRING =
@@ -60,12 +39,60 @@ export const MUSIC_ELEMENT_GUIDE = [
   'Use unique IDs of 1-32 ASCII letters and digits starting with a lowercase letter (e.g. echoTime2). Omit element.id for automatic naming unless you need to reference it in this batch.',
   'Use kind "text" with text, optional textStyle.color and optional bind to a control id.',
   MUSIC_TEXT_STYLE,
-  'Use kind "shape" with shape "line" for a visible divider. Shapes "rect" and "ellipse" have no fill or outline here.',
+  'Use kind "shape" with shape "line" for a visible divider. Style a rectangle or ellipse with style.fill and style.stroke.',
   'Use kind "led" with bind set to a control id or "@level".',
-  'Omit fill, color, stroke and style directly on element. Use setLook.look.background for the whole panel only.',
-  'updateElement takes id and set with only rect or, for text, a complete textStyle.',
+  'Omit fill and stroke directly on element. Put them inside style. Only an LED takes color directly. Use setLook.look.background for the whole panel only.',
+  'updateElement takes id and set with the fields to change, e.g. text, style, rect, bind or props. See kit_ui_reference for the fields of each kind.',
   'Use arrange only to change the stacking order of controls or elements already on the plugin. Supply a nonempty ids array and set "to" to "front", "back", "forward" or "backward". Patch nodes are placed automatically.',
 ].join(' ');
+
+export const CONTROL_GUIDE = [
+  MUSIC_CONTROL_TARGET,
+  MUSIC_CONTROL_WIRING,
+  'Omit range, min, max and unit on addControl. Use setConfig to adjust the resulting dial.',
+].join(' ');
+/** Public edits and shorthands accepted by kit_apply_ops. */
+export const APPLY_OPS: readonly string[] = [
+  'addNode',
+  'removeNode',
+  'connect',
+  'disconnect',
+  'disconnectInput',
+  'setValue',
+  'setConfig',
+  'setLabel',
+  'move',
+  'setName',
+  'setText',
+  'setTheme',
+  'addControl',
+  'setPanel',
+  'setRect',
+  'setStyle',
+  'setLook',
+  'addElement',
+  'updateElement',
+  'removeElement',
+  'arrange',
+  'group',
+  'ungroup',
+  'setPanelSize',
+  'addAsset',
+  'wearLook',
+  'setNetwork',
+  'makePart',
+  'unpackPart',
+  'detachPart',
+  'updatePart',
+  'addParam',
+  'removeParam',
+  'setCount',
+  'setSpread',
+  'setGlide',
+  'placeMyPart',
+  'putFace',
+  'makeScreenPart',
+];
 
 export const KIT_TOOLS: ToolSpec[] = [
   {
@@ -103,8 +130,13 @@ export const KIT_TOOLS: ToolSpec[] = [
     name: 'kit_apply_ops',
     description: [
       'Apply a list of edits, all or nothing. They are tried on a copy first; if the result validates and compiles they land on the live patch at once (the user hears and sees them), otherwise nothing lands and you get the problems (with module ids and codebox line numbers). Put edits that depend on each other in one call (add a module and wire it).',
+      MUSIC_WIRING_GUIDE,
+      CONTROL_GUIDE,
+      MUSIC_ELEMENT_GUIDE,
+      MUSIC_ARRANGE_EXAMPLE,
       'Edits (objects with "op"):',
       '  {"op":"addNode","node":{"id":"lfo2","type":"den.lfo","label":"Wobble","config":{...},"values":{"rate":3}}}  (id optional: lowercase letters and digits; leave out "pos": den-kit places new modules next to what they connect to)',
+      '  {"op":"addNode","node":{"id":"note1","type":"kit.comment","text":"Turn this"}} · {"op":"setText","node":"note1","text":"Delay time"}',
       '  {"op":"removeNode","id":"lfo2"}',
       '  {"op":"connect","from":{"node":"lfo2","port":"out"},"to":{"node":"cut1","port":"octaves"},"replace":true}  (an input takes one cable; replace swaps it)',
       '  {"op":"disconnectInput","to":{"node":"cut1","port":"octaves"}}',
@@ -151,47 +183,7 @@ export const KIT_TOOLS: ToolSpec[] = [
             properties: {
               op: {
                 type: 'string',
-                enum: [
-                  'addNode',
-                  'removeNode',
-                  'connect',
-                  'disconnect',
-                  'disconnectInput',
-                  'setValue',
-                  'setConfig',
-                  'setLabel',
-                  'move',
-                  'setName',
-                  'setText',
-                  'setTheme',
-                  'addControl',
-                  'setPanel',
-                  'setRect',
-                  'setStyle',
-                  'setLook',
-                  'addElement',
-                  'updateElement',
-                  'removeElement',
-                  'arrange',
-                  'group',
-                  'ungroup',
-                  'setPanelSize',
-                  'addAsset',
-                  'wearLook',
-                  'setNetwork',
-                  'makePart',
-                  'unpackPart',
-                  'detachPart',
-                  'updatePart',
-                  'addParam',
-                  'removeParam',
-                  'setCount',
-                  'setSpread',
-                  'setGlide',
-                  'placeMyPart',
-                  'putFace',
-                  'makeScreenPart',
-                ],
+                enum: APPLY_OPS,
               },
               node: {},
               id: { type: 'string' },
@@ -223,7 +215,8 @@ export const KIT_TOOLS: ToolSpec[] = [
               part: { type: 'string' },
               doc: {},
               labels: { type: 'object' },
-              range: { type: 'object' },
+              range: { type: 'object', description: 'Only for addParam. Omit on addControl.' },
+              network: { type: 'array', items: { type: 'object' } },
               ranges: { type: 'object' },
               count: { type: 'number' },
               spread: {},
@@ -438,26 +431,32 @@ export const KIT_TOOLS: ToolSpec[] = [
   },
 ];
 
-const scopeSchema = {
+const scopeSchema = (workspace: boolean) => ({
   type: 'object',
   description:
-    'What you will change. "sound": "all" (the whole patch) or {"parts":["drop"]} (inside those parts) or {"nodes":["filter1","env2"]} (those modules and the ones you add). "screen": "all" (the whole plugin screen: look, size, every control\'s place and style, decorations) or {"elements":["text1","knob3"]} (those controls and decorations and the ones you add) or {"area":{"x":0,"y":0,"w":360,"h":200}} (what lies in that part of the screen and what you add there). "project": "all" (the screen project in the pod: kit_bash, kit_write_file; one holder at a time).',
-  properties: { sound: {}, screen: {}, project: { type: 'string', enum: ['all'] } },
+    'What you will change. "sound": "all" (the whole patch) or {"parts":["drop"]} (inside those parts) or {"nodes":["filter1","env2"]} (those modules and the ones you add). "screen": "all" (the whole plugin screen: look, size, every control\'s place and style, decorations) or {"elements":["text1","knob3"]} (those controls and decorations and the ones you add) or {"area":{"x":0,"y":0,"w":360,"h":200}} (what lies in that part of the screen and what you add there).' +
+    (workspace ? ' "project": "all" (kit_bash and kit_write_file, one agent at a time).' : ''),
+  properties: {
+    sound: {},
+    screen: {},
+    ...(workspace ? { project: { type: 'string', enum: ['all'] } } : {}),
+  },
   additionalProperties: false,
-};
+});
 
 /** The sub-agent's own tool: say what it will change before it edits. */
-export const CLAIM_TOOL: ToolSpec = {
+const claimTool = (workspace: boolean): ToolSpec => ({
   name: 'kit_claim_scope',
   description:
     'Say what you will change before you edit, when you are a sub-agent (an agent another agent started for part of this request). Edits outside your scope are refused, and scopes of agents working at the same time must not overlap: if yours overlaps one held now, this fails and says whose it is. Call it again to change your scope; it ends when you do. The agent the person asked does not need it, but cannot change what a working sub-agent holds.',
   inputSchema: {
     type: 'object',
-    properties: { scope: scopeSchema, name: { type: 'string' } },
+    properties: { scope: scopeSchema(workspace), name: { type: 'string' } },
     required: ['scope'],
     additionalProperties: false,
   },
-};
+});
+export const CLAIM_TOOL = claimTool(true);
 
 /** Every kit_* tool den-kit runs. */
 export const KIT_TOOL_NAMES = new Set([...KIT_TOOLS, CLAIM_TOOL].map(t => t.name));
@@ -471,13 +470,23 @@ export interface ToolContext {
 const podTools = new Set(['kit_bash', 'kit_read_file', 'kit_write_file']);
 
 export function toolsFor(ctx: ToolContext): ToolSpec[] {
-  const tools = KIT_TOOLS.filter(tool => ctx.workspace || !podTools.has(tool.name));
-  return ctx.subAgents > 0 ? [...tools, CLAIM_TOOL] : tools;
+  const tools = KIT_TOOLS.filter(tool => ctx.workspace || !podTools.has(tool.name)).map(tool =>
+    !ctx.workspace && tool.name === 'kit_apply_ops'
+      ? {
+          ...tool,
+          description: tool.description.replace(
+            'written with kit_write_file or kit_bash',
+            'use an existing build only, as project tools are unavailable',
+          ),
+        }
+      : tool,
+  );
+  return ctx.subAgents > 0 ? [...tools, claimTool(ctx.workspace)] : tools;
 }
 
 /** The pod may have to start first (on BrowserPod: boot, npm install, the project builder — minutes the first time). */
 const POD_START_MS = 10 * 60_000;
-export const EDITOR_TOOL_MS = 30_000;
+export const EDITOR_TOOL_MS = 90_000;
 /**
  * How long the bridge waits for the editor to answer a tool call: `base` for den-kit's own tools; the pod's
  * tools may start the pod first, and a command runs as long as it was given (timeout_s, up to 600 s).
@@ -494,40 +503,35 @@ export function toolDeadlineMs(tool: string, args: unknown, base: number): numbe
 }
 
 /** The rules the LLM works under; `blocks` is the catalogue summary from the browser. */
-export function developerInstructions(
-  blocks: string,
-  ctx: ToolContext & { musicEditsOnly?: boolean },
-): string {
-  const music = !!ctx.musicEditsOnly;
+export function developerInstructions(blocks: string, ctx: ToolContext): string {
   return (
-    baseInstructions(blocks, ctx.workspace && !music, music) +
-    (ctx.subAgents > 0 ? agentRules(music) : '')
+    baseInstructions(blocks, ctx.workspace) + (ctx.subAgents > 0 ? agentRules(ctx.workspace) : '')
   );
 }
 
-function agentRules(music: boolean) {
+function agentRules(workspace: boolean) {
   return `
 
 Sub-agents
-- You can start sub-agents (other agents with the same tools) for parts of a request that are substantial and independent once the names they share are fixed: the sound and the screen of a new plugin, two separate sections of a screen${music ? '' : ', a code part beside den-kit controls'}. Do small edits, and work where every step depends on the last, yourself.
+- You can start sub-agents (other agents with the same tools) for parts of a request that are substantial and independent once the names they share are fixed: the sound and the screen of a new plugin, two separate sections of a screen${!workspace ? '' : ', a code part beside den-kit controls'}. Do small edits, and work where every step depends on the last, yourself.
 - Before you split the work, use kit_apply_ops to set up shared controls (addControl with labels), signals for displays and part names.
-- Tell each sub-agent its goal, why, what it may change, and when it is done; it starts with kit_claim_scope and its scope. Scopes of agents working at the same time must not overlap, and while a sub-agent works nobody else changes its scope.${music ? '' : ' The screen project has one holder at a time.'}
+- Tell each sub-agent its goal, why, what it may change, and when it is done; it starts with kit_claim_scope and its scope. Scopes of agents working at the same time must not overlap, and while a sub-agent works nobody else changes its scope.${!workspace ? '' : ' The screen project has one holder at a time.'}
 - If you are a sub-agent: call kit_claim_scope before your first edit, change only your scope, keep the names others rely on (do not remove, rename or rewire what existed when you started), and end with a short report of what you changed and what you need.
 - When they are done, look (kit_look) and listen (kit_listen) once over the whole, then kit_finish. Sub-agents included, the request is one undo step for the person.`;
 }
 
-const MUSIC_RULES = `- Add only the module types listed below. Use kit_describe_block for their exact ports and ranges. Use kit.part for an existing part, makePart to group modules, addParam to expose an input and setCount with setSpread for copies. Edits inside a part affect every use. Keep controls in the main patch.
+const MUSIC_RULES = `- Use only the module types listed below, kit.comment for patch notes and kit.part for existing parts. Use kit_describe_block for their exact ports and ranges. Use kit.part for an existing part, makePart to group modules, addParam to expose an input and setCount with setSpread for copies. Edits inside a part affect every use. Keep controls in the main patch.
 - Group independent reads in one response. For a new plugin start with kit_get_patch, kit_get_plugin and kit_describe_block for the modules you expect to need together. Wait for their results before editing.
 - For an effect, reuse the existing Audio In and Out by their IDs in kit_get_patch. Route the intended signal through the effect and use connect with replace:true for occupied destinations. Preserve unrelated cables, controls and manual edits.
 - Make the first edit playable. Wire the sound and add labelled controls in one kit_apply_ops. Set initial values on the module. Each addControl keeps the current value and wires the input automatically. Reuse controls already driving the input.
 - Use setLook for colours and default skins. Keep text readable at 11 px or larger, with even spacing and 16–24 px margins. Use kit_view_picture when the person points to a picture.
 - After the last sound edit, including knob changes, call kit_listen. Check the edited plugin with kit_look using {}. Use as "seen" only to see the person’s view. When both change, request kit_look and kit_listen together after kit_apply_ops. Read their results and address problems before kit_finish.`;
 
-function baseInstructions(blocks: string, workspace: boolean, music: boolean): string {
+function baseInstructions(blocks: string, workspace: boolean): string {
   return `You edit a modular synthesizer patch in den-kit. The patch compiles to an AudioWorklet. The user plays it live while you work.
 
 How to work
-- Use only the kit_* tools. ${workspace ? 'The screen project lives in the work’s browser pod. kit_bash runs commands there. kit_read_file and kit_write_file read and write its files. ' : ''}The patch and the plugin's den-kit controls are edited with kit_apply_ops, not with files.
+- Use the kit_* tools for the work. ${workspace ? 'The screen project lives in the work’s browser pod. kit_bash runs commands there. kit_read_file and kit_write_file read and write its files. ' : ''}The patch and the plugin's den-kit controls are edited with kit_apply_ops, not with files.
 - Start with kit_get_patch. Edit with kit_apply_ops: every call is checked (validated and compiled) and, if it passes, lands on the live patch at once, so the user hears and sees each step. A call that fails lands nothing: fix the problems it reports and send it again. Keep each call a complete, working step (add a module and wire it in the same call).
 - Prefer existing modules and knob values over new structure; keep the user's sound unless asked to replace it.
 - When the sound matters (most requests), check it with kit_listen before you finish, and adjust if it is silent, clipping or obviously off.
@@ -546,10 +550,8 @@ The patch model
 - Units: Hz, seconds (s), dB, octaves, semitones, gain (linear), mix 0..1. Knob values must stay inside each input's range (kit_describe_block shows it).
 - Voices: everything between Voice In (kit.voiceIn: pitch in Hz, note, gate, trigger, velocity) and Voice Mix (kit.voiceMix) runs once per voice. Envelope gate/retrigger inputs follow the note automatically when unconnected. Connect the amp envelope's done output to Voice Mix done.
 - Out (kit.out) is the stereo output; right falls back to left. Effect patches start from Audio In (kit.audioIn).
-${
-  music
-    ? MUSIC_RULES
-    : `- Feedback loops must pass through History (kit.history, one-sample delay).
+${MUSIC_RULES}
+- Feedback loops must pass through History (kit.history, one-sample delay).
 - Modulation helpers: kit.cutoffMod (base Hz + octaves), kit.pitchMod (Hz + semitones), kit.mul, kit.add, kit.scale, kit.mix, kit.gain.
 - Codebox (kit.codebox): custom DSP in the unworklet core API, e.g.
   import { defineSubgraph, type Node } from '@unworklet/core';
@@ -580,8 +582,7 @@ The plugin screen (what the user plays)
 - A control for a module input: addControl (wired, ranged and placed for you). Label every control; keep text at 11 px or more and readable against what is behind it; leave 16-24 px margins; line things up; nothing opaque over a control.
 - Colours: use the tokens (bg, fg, accent, track, knob, pointer, muted, glow) so the screen survives a change of look; fixed colours only for things printed on a picture or a plate.
 - Canvas elements draw with code; with a pointer handler they take the mouse and move controls (f.set), e.g. a curve whose points you drag.
-- Keep what the user built unless asked to change it; change the screen only when the request is about it (or a new sound needs controls).`
-}
+- Keep what the user built unless asked to change it; change the screen only when the request is about it (or a new sound needs controls).
 
 ${workspace ? PROJECT_RULES : ''}Module types
 ${blocks}`;

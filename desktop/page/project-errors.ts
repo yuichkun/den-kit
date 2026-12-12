@@ -8,7 +8,7 @@ class ProjectToolsUnavailable extends PodUnavailable {}
 export function desktopProjectError(error: unknown): PodUnavailable {
   if (error instanceof ProjectToolsUnavailable) return error;
   const detail = error instanceof Error ? error.message : String(error);
-  console.warn('[den-kit] Project tools:', detail);
+  console.warn('[den-kit] Project tools failed to start.');
   if (
     /device already opened|disk.*open.*another|another den-kit tab|work is open in another window/i.test(
       detail,

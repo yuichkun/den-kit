@@ -1049,13 +1049,22 @@ describe("each work's pod (test pod)", () => {
   it('opens a fresh pod on the other work’s disk when switching works in one window', async () => {
     const kit = session(starter('bass', catalog));
     const work = kit.doc.value.id;
+    const asked: string[] = [];
     const pod = new PodSession(
       kit,
-      { kind: 'fake', create: id => connectFakePod(fake.url, id) },
+      {
+        kind: 'fake',
+        create: id => {
+          asked.push(id);
+          return connectFakePod(fake.url, id);
+        },
+      },
       kitFiles(),
     );
     try {
-      const first = await pod.ensure();
+      const firstHost = await pod.ensure();
+      await pod.writeFile('.first-work', 'private');
+      expect(await pod.readFile('.first-work')).toBe('private');
       const other = { ...starter('bass', catalog), id: 'another-work' };
       kit.doc.value = applyIntents(
         other,
@@ -1067,11 +1076,15 @@ describe("each work's pod (test pod)", () => {
         ],
         catalog,
       ).doc;
-      expect(await pod.ensure()).not.toBe(first);
+      const nextHost = await pod.ensure();
+      expect(nextHost).not.toBe(firstHost);
+      expect(asked).toEqual([work, other.id]);
       expect(pod.state.value).toBe('ready');
       expect(readFileSync(join(fake.homeOf(other.id), 'work', 'src/parts/other.ts'), 'utf8')).toBe(
         starterPart('other'),
       );
+      expect(existsSync(join(fake.homeOf(other.id), 'work', '.first-work'))).toBe(false);
+      await settle(500);
       expect(existsSync(join(fake.homeOf(work), 'work', 'src/parts/other.ts'))).toBe(false);
     } finally {
       pod.dispose();

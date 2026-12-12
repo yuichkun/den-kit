@@ -79,6 +79,7 @@ export type LlmTransport = Pick<
   | 'llmStart'
   | 'llmSteer'
   | 'llmStop'
+  | 'llmForget'
   | 'toolResult'
   | 'conversation'
   | 'onLlm'
@@ -145,6 +146,14 @@ interface Agent {
   error?: string;
 }
 
+interface NewWork {
+  open: () => void;
+  failed: (message: string) => void;
+  progress?: (message: string) => void;
+  thread?: string;
+  opening?: boolean;
+}
+
 interface Turn {
   /** The request's id (its line in the history). */
   id: string;
@@ -153,6 +162,8 @@ interface Turn {
   epoch: number;
   /** The work it is about. */
   work: string;
+  /** Keep the previous work open until the runtime accepts this new request. */
+  newWork?: NewWork;
   /** The AI the person asked. */
   lead: Agent;
   /** Sub-agents, by the runtime's id for them. */
@@ -289,7 +300,7 @@ export class LlmController {
         () => session.loadEpoch.value,
         () => {
           const turn = this.turn;
-          if (!turn) return;
+          if (!turn || turn.newWork?.opening) return;
           // What waited for the request was about the old work too.
           if (session.doc.value.id !== turn.work) {
             this.steering.clear();
@@ -330,6 +341,23 @@ export class LlmController {
     return this.bridge.wording.unavailable(this.bridge.state.value);
   }
 
+  startWork(text: string, where: Outcome['where'], pending: NewWork) {
+    if (this.turn) return pending.failed('Finish the current request first.');
+    if (!this.ready) return pending.failed(this.reason());
+    this.start(
+      {
+        id: randomId('rq'),
+        text: text.trim().slice(0, MAX_REQUEST),
+        via: 'typed',
+        status: 'thinking',
+        route: 'llm',
+        ms: 0,
+        where,
+      },
+      pending,
+    );
+  }
+
   /** Send a request with its attachments. Always returns its history line. */
   run(
     text: string,
@@ -362,7 +390,7 @@ export class LlmController {
 
   /** Send a prompt with its attachments and sketch; null when the LLM is not available. */
   take(line: Outcome): Outcome | null {
-    if (!line.text || !this.ready) return null;
+    if (!line.text || !this.ready || this.turn?.newWork) return null;
     if (this.turn && !this.turn.stopping) return this.steer(line);
     if (this.turn) {
       const waiting = {
@@ -430,7 +458,7 @@ export class LlmController {
     return [turn.lead, ...turn.agents.values()];
   }
 
-  private start(line: Outcome): Outcome {
+  private start(line: Outcome, newWork?: NewWork): Outcome {
     const started = performance.now();
     const work = this.session.doc.value.id;
     const turn: Turn = {
@@ -438,6 +466,7 @@ export class LlmController {
       started,
       epoch: this.session.loadEpoch.value,
       work,
+      newWork,
       line: {
         ...line,
         status: 'thinking',
@@ -462,19 +491,23 @@ export class LlmController {
     });
     this.turn = turn;
     this.busy.value = true;
-    this.requests.upsert(turn.line);
+    this.show(turn);
     this.send(turn, line);
     return turn.line;
   }
 
   /** Send the request in the work's conversation (the runtime opens it again by its id). */
   private send(turn: Turn, line: Outcome) {
-    const thread = this.session.conversation.value;
-    const context = fitNotes(this.context(line, !!thread, turn.work));
+    const thread = turn.newWork ? null : this.session.conversation.value;
+    // The previous patch, its conversation, selections and edits stay out of a new request.
+    const context = fitNotes(
+      turn.newWork
+        ? '[den-kit] Start a new patch.' + (line.where ? ' ' + this.whereText(line) : '')
+        : this.context(line, !!thread, turn.work),
+    );
     if (context.cut) this.step(turn, turn.lead, CUT_STEP);
-    this.lastStarted.set(turn.work, Date.now());
+    if (!turn.newWork) this.lastStarted.set(turn.work, Date.now());
     const ctx = {
-      musicEditsOnly: this.musicEditsOnly,
       subAgents: this.runtime?.state === 'ok' ? this.runtime.capabilities.subAgents : 0,
       workspace: !!this.session.pod?.available,
     };
@@ -484,7 +517,12 @@ export class LlmController {
       // Instructions are sent every time: a new conversation starts with them.
       developerInstructions(this.blocks(), ctx),
       thread ?? undefined,
-      { context: context.text, images: imagesOf(line.sketch?.parts), workspace: ctx.workspace },
+      {
+        context: context.text,
+        images: imagesOf(line.sketch?.parts),
+        workspace: ctx.workspace,
+        ...(turn.newWork ? { newWork: true } : {}),
+      },
     );
     if (!sent)
       this.finish(turn, {
@@ -646,12 +684,8 @@ export class LlmController {
     return `The person is inside part "${w.name}" (part ${w.part}, entered through ${w.path.join(' › ')}). The request is about this part unless they clearly say otherwise: add modules with "inside": "${w.part}", show knobs on it with addParam; the parameters of the use they came through are set on ${w.path.at(-1)}. An edit inside changes every use of the part.`;
   }
 
-  private get musicEditsOnly() {
-    return this.runtime?.state === 'ok' && !!this.runtime.capabilities.musicEditsOnly;
-  }
-
   private blocks(): string {
-    return availableBlocks(this.session.catalog, this.musicEditsOnly)
+    return availableBlocks(this.session.catalog)
       .map(d => `${d.type} — ${d.title} (${d.category}): ${d.summary}`)
       .join('\n');
   }
@@ -661,7 +695,7 @@ export class LlmController {
     const sub = agent !== turn.lead && agent.id !== 'request';
     return {
       catalog: this.session.catalog,
-      musicEditsOnly: this.musicEditsOnly,
+      verifyEdits: this.runtime?.state === 'ok' && this.runtime.capabilities.verifyEdits,
       images: this.runtime?.state === 'ok' && this.runtime.capabilities.images,
       read: () => this.session.doc.value,
       myParts: () => this.session.myParts.value,
@@ -933,6 +967,13 @@ export class LlmController {
     }
     if (m.t === 'tool.call') {
       if (turn && m.id === turn.id) {
+        if (turn.newWork) {
+          this.bridge.toolResult(turn.id, m.callId, {
+            success: false,
+            text: 'The new work is not open.',
+          });
+          return;
+        }
         const agent = m.agent ? this.subAgent(turn, m.agent) : turn.lead;
         void this.toolCall(turn, agent, m.callId, m.tool, m.args);
       }
@@ -1104,6 +1145,10 @@ export class LlmController {
     switch (event.kind) {
       case 'thread':
         if (lead) {
+          if (turn.newWork) {
+            turn.newWork.thread = event.thread;
+            return;
+          }
           // A request about a patch that was replaced since (or brought back by an undo) leaves the conversation alone.
           if (
             this.session.doc.value.id === turn.work &&
@@ -1121,6 +1166,17 @@ export class LlmController {
       case 'agent':
         return;
       case 'started':
+        if (turn.newWork && lead) {
+          if (turn.stopping) return;
+          turn.newWork.opening = true;
+          turn.newWork.open();
+          turn.work = this.session.doc.value.id;
+          turn.epoch = this.session.loadEpoch.value;
+          if (turn.newWork.thread) this.session.keepConversation(turn.newWork.thread);
+          turn.newWork = undefined;
+          agent.ws = new LlmWorkspace(this.deps(turn, agent));
+          this.lastStarted.set(turn.work, Date.now());
+        }
         this.activity(turn, agent, 'thinking…');
         return;
       case 'delta':
@@ -1170,6 +1226,10 @@ export class LlmController {
 
   private finish(turn: Turn, done: Extract<LlmEvent, { kind: 'done' }>) {
     if (this.turn !== turn) return;
+    // Stop can cross a successful first reply in transit. No work opened for
+    // that conversation, so release it once the runtime has finished.
+    if (turn.newWork?.thread && turn.newWork.thread !== this.session.conversation.value)
+      void this.bridge.llmForget(turn.newWork.thread).catch(() => undefined);
     if (turn.stopping) for (const line of this.steering.values()) this.notAdded(line);
     // Sub-agents end with the request.
     for (const agent of turn.agents.values())
@@ -1274,6 +1334,7 @@ export class LlmController {
 
   private activity(turn: Turn, agent: Agent, text: string) {
     if (agent === turn.lead) {
+      if (!turn.stopping) turn.newWork?.progress?.(text);
       this.update(turn, { activity: text });
       return;
     }
@@ -1321,6 +1382,14 @@ export class LlmController {
 
   /** The request's line, in the panel of the work it is about (another work's panel does not show it). */
   private show(turn: Turn) {
+    if (turn.newWork) {
+      if (!turn.line.live)
+        turn.newWork.failed(
+          [turn.line.message, turn.line.fix].filter(Boolean).join(' ') ||
+            'The request did not start. Try again.',
+        );
+      return;
+    }
     if (this.session.doc.value.id === turn.work) this.requests.upsert(turn.line);
   }
 }

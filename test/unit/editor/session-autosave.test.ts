@@ -1,10 +1,13 @@
 // Autosave keeps a moving work periodically and coalesces edits that settle sooner.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { KitSession, RECORD_PREFIX } from '../../../src/editor/session.ts';
+import type { Host } from '../../../src/host/index.ts';
+import { starter } from '../../../src/work/starters.ts';
 
-function session(deferAutosave = false) {
+function session(deferAutosave = false, host?: Host) {
   const setItem = vi.fn<(key: string, value: string) => void>();
   const kit = new KitSession({
+    host,
     deferAutosave,
     storage: { getItem: () => null, setItem, removeItem() {} },
     createWorker: () =>
@@ -29,9 +32,31 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('autosave', () => {
+  it('isolates independent copies of a starter and refuses a conflicting hosted work', async () => {
+    const request = vi.fn(async (_name: string, _options: unknown, grant: (lock: null) => void) =>
+      grant(null),
+    );
+    vi.stubGlobal('navigator', { locks: { request } });
+    const a = session(),
+      b = session();
+    const shared = session(false, { storage: { read: async () => null } } as unknown as Host);
+    const work = starter('bass', a.kit.catalog);
+    for (const { kit } of [a, b, shared]) kit.replace(work, 'Bass', false);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]![0]).toBe(`den-kit:work:${work.id}`);
+    expect(shared.kit.refused.value).toBe('“Bass” is open in another den-kit window.');
+    expect(shared.setItem).not.toHaveBeenCalled();
+    for (const copy of [a, b]) {
+      expect(copy.kit.refused.value).toBeNull();
+      expect(copy.savedName()).toBe('Bass');
+    }
+  });
+
   it('keeps the first choice immediately and still coalesces later edits', () => {
     const { kit, edit, setItem, savedName } = session(true);
     edit('Bass');

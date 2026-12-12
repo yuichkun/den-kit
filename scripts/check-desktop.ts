@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { readPublishedPart } from './desktop-shell.ts';
 import { packagedApp as defaultPackagedApp, packagedLayout } from './desktop-paths.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -20,11 +21,14 @@ if (
     '--app requires the path of a built den-kit.app bundle, or of the unpacked app folder on Windows.',
   );
 const packagedApp = appPath ? packagedLayout(resolve(appPath)) : defaultPackagedApp(root);
-const profile = mkdtempSync(join(tmpdir(), 'den-kit-electron-check-'));
 const real = process.argv.includes('--real');
 const checkPod = process.argv.includes('--check-pod');
+const delay = process.argv.includes('--delay');
 const packaged = process.argv.includes('--packaged') || !!appPath;
 const quick = process.argv.includes('--quick');
+if (delay && (!real || quick || checkPod))
+  throw Error('--delay requires --real without --quick or --check-pod.');
+const profile = mkdtempSync(join(tmpdir(), 'den-kit-electron-check-'));
 const liveProject = checkPod || (real && !quick);
 let podDiskCheck: { persistent: boolean; rebootMs: number; packagesReused: boolean } | undefined;
 const diskMarker = randomUUID();
@@ -175,14 +179,32 @@ async function checkProjectDisk(page: Page, discarded?: string) {
   if (discarded) assert.equal(disk.discarded, true, 'The unused project disk was not removed.');
 }
 
-/** A code part's frame: from its work's own origin (the sandbox), showing `part`. */
-const partFrame = (page: import('playwright').Page, part: string) =>
-  page
-    .frames()
-    .find(
-      f =>
-        /^http:\/\/[a-z0-9-]+\.localhost:\d+\//.test(f.url()) && f.url().includes(`part=${part}`),
-    );
+// Electron may keep an isolated work frame in another renderer process.
+// Find the exact work frame through Electron and verify its own origin and
+// privileges. Click through the main page, as a person does.
+async function inspectPart(
+  element: string,
+  part: string,
+  ready: (result: { shape: string | null; value: string | null; mode: string | null }) => boolean,
+) {
+  const end = Date.now() + STEP_TIMEOUT;
+  let seen: unknown;
+  do {
+    const result = await app.evaluate(readPublishedPart, {
+      element,
+      part,
+      port: checkPort,
+      deadline: end,
+    });
+    if (result) {
+      assert.deepEqual([result.node, result.shell], ['undefined', 'undefined']);
+      if (ready(result)) return result;
+      seen = result;
+    }
+    await new Promise(resolve => setTimeout(resolve, 200));
+  } while (Date.now() < end);
+  throw Error(`No matching preview for ${element} (${part}). Last state: ${JSON.stringify(seen)}`);
+}
 /** Every step fails with what it waited for instead of waiting forever. */
 const STEP_TIMEOUT = 180000;
 let app = await launch();
@@ -191,7 +213,22 @@ app.process().stderr?.on('data', data => {
   const line = String(data);
   if (/Uncaught|ERR_FAILED/.test(line)) errors.push(line.slice(0, 1000));
 });
-try {
+async function reopen() {
+  await app.close();
+  app = await launch();
+  app.process().stderr?.on('data', data => {
+    const line = String(data);
+    if (/Uncaught|ERR_FAILED/.test(line)) errors.push(line.slice(0, 1000));
+  });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(STEP_TIMEOUT);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.waitForFunction(() => !!(window as unknown as { __kit?: unknown }).__kit, undefined, {
+    timeout: 60000,
+  });
+  return page;
+}
+async function checkDesktop() {
   let page = await app.firstWindow();
   page.setDefaultTimeout(STEP_TIMEOUT);
   page.on('pageerror', error => errors.push(error.message));
@@ -311,6 +348,33 @@ try {
   assert.ok(await settings.getByRole('checkbox', { name: 'Clip output at ±0.98' }).isChecked());
   assert.ok(await settings.getByRole('checkbox', { name: 'Mute runaway sound' }).isChecked());
   await page.screenshot({ path: join(profile, 'settings.png') });
+  if (delay) {
+    // Only the provider is local and scripted. The packaged app runs its own project tools.
+    const { startDelayModel } = await import('../test/fakes/delay.ts');
+    const { checkDelay } = await import('../test/e2e/delay.ts');
+    const provider = await startDelayModel();
+    try {
+      const region = settings.getByRole('region', { name: 'Ollama' });
+      await region.getByRole('button', { name: 'Turn on' }).click();
+      await region.getByText('In use', { exact: false }).waitFor();
+      await page.keyboard.press('Escape');
+      if (!(await page.getByTestId('start-screen').isVisible()))
+        await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+      await page.locator('[data-card=empty]').click();
+      await checkDelay(page, {
+        reopen,
+        readFrame: async previous => {
+          const result = await inspectPart('echo1', 'echo', p => !!p.shape && p.shape !== previous);
+          return result.shape!;
+        },
+      });
+      assert.deepEqual(errors, []);
+      console.log('Verified the delay, Three.js scene, gestures, undo, a cold start and repair.');
+    } finally {
+      await provider.close();
+    }
+    return;
+  }
   await page.keyboard.press('Escape');
   if (checkPod) await checkProjectTools(page);
   if (real && !quick) {
@@ -348,13 +412,12 @@ try {
       null,
     );
     assert.equal(await page.locator('[data-testid=pod-check]').isVisible(), false);
+    const projectHeader = page.locator('[data-testid=project-view] .head');
+    const credit = projectHeader.getByRole('link', { name: 'Powered by BrowserPod', exact: true });
+    assert.equal(await credit.getAttribute('href'), 'https://browserpod.io/');
     assert.doesNotMatch(
-      await page.getByTestId('pod-message').innerText(),
+      (await projectHeader.innerText()).replace('Powered by BrowserPod', ''),
       /BrowserPod|Escentier|API key|npm install|dev server/,
-    );
-    assert.equal(
-      await page.getByRole('link', { name: 'Powered by BrowserPod' }).getAttribute('href'),
-      'https://browserpod.io/',
     );
     await page.locator('[data-testid=project-diagnostics] summary').click();
     await page.click('[data-testid=pod-check]');
@@ -417,7 +480,7 @@ try {
       const pod = k.pod!;
       const current = (pod as unknown as { builder: import('../src/host/workspace.ts').PodProcess })
         .builder;
-      if (!current.running)
+      if (!current?.running || pod.kind !== 'browserpod')
         throw new Error('The recovery check requires a running isolated preview.');
       const host = await pod.ensure();
       // Close immediately after a fresh write so the app's actual shutdown must flush the disk.
@@ -447,20 +510,7 @@ try {
       await page.locator('[data-testid=pod-fix]').innerText(),
       /Close and reopen den-kit/,
     );
-    await app.close();
-    app = await launch();
-    app.process().stderr?.on('data', data => {
-      const line = String(data);
-      if (/Uncaught|ERR_FAILED/.test(line)) errors.push(line.slice(0, 1000));
-    });
-    page = await app.firstWindow();
-    page.setDefaultTimeout(STEP_TIMEOUT);
-    page.on('pageerror', error => errors.push(error.message));
-    await page.waitForFunction(
-      () => !!(window as unknown as { __kit?: unknown }).__kit,
-      undefined,
-      { timeout: 60000 },
-    );
+    page = await reopen();
     assert.deepEqual(
       await page.evaluate(() => {
         const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
@@ -521,6 +571,16 @@ try {
           'reopened the isolated app; work and installed packages were preserved, and screen sharing stayed off',
       }),
     );
+    await page.getByTestId('view-project').click();
+    const command = page.getByTestId('pod-command');
+    await command.fill('echo ready > terminal-check.txt && cat terminal-check.txt');
+    await command.press('Enter');
+    await page.waitForFunction(() => {
+      const file = window.__kit.doc.value.files?.['terminal-check.txt'];
+      return file && 'text' in file && file.text === 'ready\n';
+    });
+    await page.locator('[data-file="terminal-check.txt"]').click();
+    assert.equal(await page.getByTestId('file-text').inputValue(), 'ready\n');
     await page.click('[data-testid=view-patch]');
     await page.evaluate(() =>
       (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.select([
@@ -552,15 +612,10 @@ try {
     await page.waitForSelector(`[data-element=${partId}] [data-code-state=ready]`, {
       timeout: 60000,
     });
-    const frame = partFrame(page, 'wave')!;
-    assert.ok(frame);
-    const powers = await frame.evaluate(() => ({
-      node: typeof (window as unknown as { require?: unknown }).require,
-      shell: typeof window.denKitShell,
-    }));
-    assert.deepEqual(powers, { node: 'undefined', shell: 'undefined' });
-    console.log(JSON.stringify({ codePart: 'ready', iframeIsolation: powers }));
-    const code = `import { part } from '../kit';\nexport default part({mount(root, kit){const button = root.appendChild(document.createElement('button')); button.id = 'desktop-knob'; button.onclick = () => kit.set('${knob}', 200); const update = () => {button.dataset.mode = kit.mode; button.textContent = String(kit.value('${knob}'));}; update(); const value = kit.on('${knob}', update); const mode = kit.onMode(update); return () => {value(); mode();};}});\n`;
+    await inspectPart(partId, 'wave', () => true);
+    console.log(JSON.stringify({ codePart: 'ready', iframeIsolation: 'passed' }));
+    const previous = await page.locator(`[data-element=${partId}] iframe`).elementHandle();
+    const code = `import { part } from '../kit';\nexport default part({mount(root, kit){const button = root.appendChild(document.createElement('button')); button.id = 'desktop-knob'; button.style.cssText = 'position:absolute;inset:0;width:100%;height:100%'; button.onclick = () => kit.set('${knob}', 200); const update = () => {button.dataset.mode = kit.mode; button.textContent = String(kit.value('${knob}'));}; update(); const value = kit.on('${knob}', update); const mode = kit.onMode(update); return () => {value(); mode();};}});\n`;
     await page.evaluate(async code => {
       const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
         .__kit;
@@ -569,20 +624,20 @@ try {
       );
       if (result.result.exitCode !== 0) throw new Error('Code part edit failed.');
     }, code);
-    await frame.waitForSelector('#desktop-knob');
+    await page.waitForFunction(old => !old.isConnected, previous);
+    await previous.dispose();
+    await page.waitForSelector(`[data-element=${partId}] [data-code-state=ready]`);
+    console.log(JSON.stringify({ codePart: 'rebuilt', oldFrame: 'removed' }));
+    await inspectPart(partId, 'wave', p => p.value !== null);
     await page.evaluate(knob => {
       const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
         .__kit;
       k.commit([{ op: 'setValue', node: knob, port: 'value', value: 600 }]);
     }, knob);
-    await frame.waitForFunction(
-      () => document.getElementById('desktop-knob')?.textContent === '600',
-    );
+    await inspectPart(partId, 'wave', p => p.value === '600');
     await page.click('[data-testid=plugin-play]');
-    await frame.waitForFunction(
-      () => document.getElementById('desktop-knob')?.dataset.mode === 'play',
-    );
-    await frame.click('#desktop-knob');
+    await inspectPart(partId, 'wave', p => p.mode === 'play');
+    await page.locator(`[data-element=${partId}] iframe`).click();
     await page.waitForFunction(
       knob =>
         Math.abs(
@@ -593,9 +648,7 @@ try {
         ) < 0.01,
       knob,
     );
-    await frame.waitForFunction(
-      () => document.getElementById('desktop-knob')?.textContent === '200',
-    );
+    await inspectPart(partId, 'wave', p => p.value === '200');
     console.log(JSON.stringify({ codePartKnob: 'both directions passed' }));
     await page.screenshot({ path: join(profile, 'pod-check.png') });
   }
@@ -755,6 +808,10 @@ try {
       2,
     ),
   );
+}
+
+try {
+  await checkDesktop();
 } finally {
   await app.close();
 }

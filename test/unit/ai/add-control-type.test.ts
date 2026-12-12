@@ -12,12 +12,12 @@ import { checkPlugin } from '../../../src/screen/checks.ts';
 import { intersects } from '../../../src/screen/edit.ts';
 import { moduleBox } from '../../../src/work/layout.ts';
 
-function workspace(musicEditsOnly = false) {
+function workspace(verifyEdits = false) {
   const landed: Intent[][] = [];
-  const state = { live: musicEditsOnly ? emptyStarter(catalog) : starter('bass', catalog) };
+  const state = { live: verifyEdits ? emptyStarter(catalog) : starter('bass', catalog) };
   const deps: WorkspaceDeps = {
     catalog,
-    musicEditsOnly,
+    verifyEdits,
     images: false,
     read: () => state.live,
     land: intents => {
@@ -161,7 +161,8 @@ it('wires a stereo effect, controls and a plugin look on the first edit', async 
   expect(plugin.text).not.toContain('kit_bash');
   expect(delay.text).toContain('feedback');
   expect(blocks.text).toContain('den.delayFx');
-  expect(blocks.text).not.toContain('den.pingPongDelay');
+  expect(blocks.text).toContain('den.pingPongDelay');
+  expect(blocks.text).toContain('den.algorithmicReverb');
   const batch = {
     ops: [
       {
@@ -380,13 +381,13 @@ it('does not accept inspections after the editor reply deadline', async () => {
   const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
   try {
     const pending = ws.call('kit_listen', {});
-    clock.mockReturnValue(32_000);
+    clock.mockReturnValue(92_000);
     await pending;
     expect(ws.needsListen).toBe(true);
     expect((await ws.call('kit_listen', {})).success).toBe(true);
     deps.look = async () => {
-      clock.mockReturnValue(64_000);
-      return { issues: [], png: null, width: 0, height: 0, ms: 32_000 };
+      clock.mockReturnValue(184_000);
+      return { issues: [], png: null, width: 0, height: 0, ms: 92_000 };
     };
     expect((await ws.call('kit_finish', { summary: 'Echo' })).success).toBe(false);
     expect(ws.summary).toBeNull();

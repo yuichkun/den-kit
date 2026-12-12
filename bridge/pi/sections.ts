@@ -1,8 +1,9 @@
 // Each musical section is a task-owned conversation. Cancelling the parent
 // cancels its sections through the durable harness's ownership relation.
-import { defineTool, AssistantEntry } from '@earendil-works/pi-durable';
+import { defineTool, AssistantEntry, UsageDoc } from '@earendil-works/pi-durable';
 import type { TurnSink } from '../runtime.ts';
 import { MAX_SECTIONS } from './limits.ts';
+import { reportReply } from './reply.ts';
 export function sectionTool(sink: TurnSink, stopped: () => boolean) {
   let count = 0;
   return defineTool({
@@ -44,10 +45,13 @@ export function sectionTool(sink: TurnSink, stopped: () => boolean) {
         ).wait(context);
         if (result.type !== 'input' || result.status !== 'done') throw Error('The section ended.');
         const answer = await api.commit(tx => tx.entry(AssistantEntry, result.answer), context);
-        const content = answer?.model?.[0]?.content;
-        const text = Array.isArray(content)
-          ? content.flatMap(x => (x.type === 'text' ? [x.text] : [])).join('')
-          : '';
+        const text = reportReply(
+          sink,
+          answer,
+          await api.snapshot(UsageDoc, id, context),
+          null,
+          agent,
+        );
         status = 'completed';
         return { output: [{ type: 'text', text }] };
       } finally {

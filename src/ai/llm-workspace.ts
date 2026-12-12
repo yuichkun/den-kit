@@ -8,7 +8,7 @@
 // runs), and what changes nothing does not count as landed. The controller
 // (src/ai/llm.ts) makes the steps of one request one undo step.
 import { assetsOf, type AssetMeta } from '../work/ui.ts';
-import type { Catalog, PortDef } from '../work/catalog.ts';
+import type { Catalog, NodeDef, PortDef } from '../work/catalog.ts';
 import { currentAssets, generate, type Generated } from '../sound/codegen.ts';
 import {
   ASSET_CHUNKS_IN_FLIGHT,
@@ -27,12 +27,11 @@ import { validate } from '../work/validate.ts';
 import {
   EDITOR_TOOL_MS,
   KIT_TOOL_NAMES,
-  KIT_TOOLS,
+  APPLY_OPS,
   MUSIC_CONTROL_TARGET,
   MUSIC_CONTROL_WIRING,
   MUSIC_TEXT_STYLE,
   MUSIC_WIRING_GUIDE,
-  synthesisNodes,
 } from './llm-spec.ts';
 import { latest, type Library } from '../work/library.ts';
 import { placeNewNodes } from '../work/layout.ts';
@@ -65,19 +64,16 @@ import { projectPath } from '../workspace/pod-io.ts';
 
 export type { ToolOutput };
 
-export function availableBlocks(catalog: Catalog, musicEditsOnly = false) {
-  return catalog
-    .list()
-    .filter(
-      d =>
-        d.kind !== 'comment' &&
-        (d.palette !== 'never' || d.kind === 'part') &&
-        (!musicEditsOnly || synthesisNodes.has(d.type)),
-    );
+// Parts are placed by definition. Comments are patch notes, outside the
+// module list. Other hidden nodes are internal to stack expansion.
+const editableBlock = (d: NodeDef) =>
+  d.palette !== 'never' || d.kind === 'part' || d.kind === 'comment';
+export function availableBlocks(catalog: Catalog) {
+  return catalog.list().filter(d => d.kind !== 'comment' && editableBlock(d));
 }
 
 export interface WorkspaceDeps {
-  musicEditsOnly?: boolean;
+  verifyEdits?: boolean;
   catalog: Catalog;
   /** Compile a generated program; resolves with problems instead of throwing. */
   compile(
@@ -231,7 +227,7 @@ export class LlmWorkspace {
 
   async call(tool: string, args: unknown): Promise<ToolOutput> {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
-    const deadline = this.deps.musicEditsOnly ? performance.now() + EDITOR_TOOL_MS : Infinity;
+    const deadline = this.deps.verifyEdits ? performance.now() + EDITOR_TOOL_MS : Infinity;
     try {
       switch (tool) {
         case 'kit_get_patch':
@@ -269,7 +265,7 @@ export class LlmWorkspace {
           }
           // The listing, a page of it when it is long: a page counts as read what it shows.
           const listed = pluginPage(doc, this.deps.catalog, {
-            musicEditsOnly: this.deps.musicEditsOnly,
+            project: !!this.deps.pod && !this.deps.pod.unavailable(),
             problems: checkPlugin(doc, this.deps.catalog).map(formatPluginIssue),
             handEdits: this.deps.handEdits?.(),
             parts: this.deps.pod?.parts(),
@@ -298,7 +294,7 @@ export class LlmWorkspace {
               typeof a.topic === 'string' ? a.topic : undefined,
               typeof a.control === 'string' ? a.control : undefined,
               this.deps.catalog,
-              this.deps.musicEditsOnly,
+              !!this.deps.pod && !this.deps.pod.unavailable(),
             ),
           };
         case 'kit_view_picture':
@@ -336,7 +332,7 @@ export class LlmWorkspace {
               text: `The sound changed. Call ${checks} on the live patch, check the results and fix any problems before kit_finish. If a check is unavailable, stop retrying and reply directly about the missing check without calling kit_finish again.`,
             };
           }
-          if (this.unseen && this.deps.musicEditsOnly && !this.lead) {
+          if (this.unseen && this.deps.verifyEdits && !this.lead) {
             // Finish can inspect the design locally, even when the model only viewed the patch.
             this.finishCheck ??= this.look(deadline, true)
               .catch(() => ({
@@ -580,14 +576,14 @@ export class LlmWorkspace {
   }
 
   private listBlocks(category?: string): ToolOutput {
-    const available = availableBlocks(this.deps.catalog, this.deps.musicEditsOnly);
+    const available = availableBlocks(this.deps.catalog);
     const list = available.filter(d => !category || d.category === category);
     if (!list.length)
       return {
         success: false,
         text: `No module types in category "${category}". Categories: ${[...new Set(available.map(d => d.category))].join(', ')}.`,
       };
-    const mine = this.deps.musicEditsOnly ? [] : Object.values(this.deps.myParts?.().parts ?? {});
+    const mine = Object.values(this.deps.myParts?.().parts ?? {});
     const shelf =
       !category && mine.length
         ? `\n\nMy parts (the person's saved parts; place one with {"op":"placeMyPart","id":"<id>"}; it comes in with one use, and its definition is then a part of this patch):\n${mine
@@ -610,9 +606,8 @@ export class LlmWorkspace {
   private describeBlock(type: string): ToolOutput {
     const { catalog } = this.deps;
     const def = catalog.find(type);
-    if (!def) {
-      const near = catalog
-        .list()
+    if (!def || !editableBlock(def)) {
+      const near = availableBlocks(catalog)
         .filter(
           d =>
             d.type.includes(type.replace(/^\w+\./, '')) ||
@@ -691,11 +686,8 @@ export class LlmWorkspace {
     const { catalog } = this.deps;
     const before = this.deps.read();
     const refuse = (error: OpError, at: number) => {
-      // An op that does not exist: name the ops this tool takes, not the edits they become (ops.ts).
-      let hint = error.hint?.startsWith('Valid ops:')
-        ? `Valid ops: ${APPLY_OPS.join(', ')}.`
-        : error.hint;
-      if (this.deps.musicEditsOnly) {
+      let hint = error.hint;
+      if (this.deps.verifyEdits) {
         const op = ops[at]?.op;
         if (error.code === 'singleton')
           hint = 'Use kit_get_patch and reuse the existing module by its ID.';
@@ -716,6 +708,27 @@ export class LlmWorkspace {
     };
     let expanded, trial;
     try {
+      // Check only what the model asked for. Public operations can expand to
+      // private editor intents, e.g. placeMyPart becomes importPart.
+      for (const [index, op] of ops.entries()) {
+        if (!APPLY_OPS.includes(op?.op))
+          throw new OpError(
+            `Unknown op "${op?.op}".`,
+            index,
+            'bad-intent',
+            `Valid ops: ${APPLY_OPS.join(', ')}.`,
+          );
+        if (op.op === 'addNode') {
+          const def = catalog.find(op.node?.type);
+          if (def && !editableBlock(def))
+            throw new OpError(
+              `${def.type} is an internal module.`,
+              index,
+              'unknown-type',
+              'Use kit_list_blocks for available types.',
+            );
+        }
+      }
       expanded = expandOps(before, catalog, ops, { myParts: this.deps.myParts?.() });
       trial = applyIntents(before, expanded.intents, catalog);
     } catch (error) {
@@ -754,7 +767,7 @@ export class LlmWorkspace {
       [...intents, ...moves],
       what,
       `${ops.length} edit${ops.length === 1 ? '' : 's'}${trial.created.length ? ` (new ids: ${trial.created.join(', ')})` : ''}${notes}`,
-      this.deps.musicEditsOnly &&
+      this.deps.verifyEdits &&
         trial.ops.some(
           op =>
             isStructural(op) ||
@@ -853,6 +866,7 @@ export class LlmWorkspace {
       intents,
       `wrote codebox ${node}`,
       'the code',
+      this.deps.verifyEdits,
     );
     // A port that is gone takes its cables with it: say which, so a silent patch has a reason.
     const dropped = droppedCables(before, trial.doc, node);
@@ -948,15 +962,7 @@ export class LlmWorkspace {
       return { success: true, text: 'Nothing changed: the work already is like that.' };
     }
     this.landed++;
-    if (screenChanged(before, doc, catalog)) {
-      this.unseen = true;
-      this.screenTouched = true;
-      if (this.deps.musicEditsOnly) {
-        const lead = this.lead ?? this;
-        lead.unseen = true;
-        lead.summary = null;
-      }
-    }
+    if (screenChanged(before, doc, catalog)) this.screenEdited();
     if (checkSound) {
       // Section edits belong to the same instrument. The lead checks the combined sound.
       const lead = this.lead ?? this;
@@ -975,6 +981,16 @@ export class LlmWorkspace {
   }
 
   // ---- looking ---------------------------------------------------------------------------
+  private screenEdited() {
+    this.unseen = true;
+    this.screenTouched = true;
+    if (this.deps.verifyEdits) {
+      const lead = this.lead ?? this;
+      lead.unseen = true;
+      lead.summary = null;
+    }
+  }
+
   private async viewPicture(id: string): Promise<ToolOutput> {
     const doc = this.deps.read();
     const asset = assetsOf(doc.files)[id] ?? SHOWCASE_ASSETS[id];
@@ -1010,7 +1026,7 @@ export class LlmWorkspace {
     const seen = await this.deps.look(doc, picture);
     if (performance.now() >= deadline)
       return { success: false, text: 'The plugin check timed out.' };
-    if (this.deps.musicEditsOnly && this.deps.read() !== doc)
+    if (this.deps.verifyEdits && this.deps.read() !== doc)
       return {
         success: false,
         text: 'The patch changed during the check. Call kit_look on the latest design.',
@@ -1122,12 +1138,13 @@ export class LlmWorkspace {
         );
       else if (moved) {
         this.landed++;
-        this.screenTouched = true;
+        // A code part can change through dependencies or assets too. The lead
+        // checks the combined screen even if a sub-agent edited only files.
+        this.screenEdited();
         this.projectTouched = true;
         this.steps.push(
           `kept ${paths.length === 1 ? paths[0] : `${paths.length} files`} in the work ✓`,
         );
-        if (paths.some(p => p.startsWith('src/'))) this.unseen = true;
         lines.push(
           `Kept in the work: ${list.slice(0, 30).join(', ')}${list.length > 30 ? `, and ${list.length - 30} more` : ''}.`,
         );
@@ -1535,12 +1552,6 @@ function sameSound(doc: PatchDocument, live: PatchDocument, original: Generated,
 const LISTEN_RATE = 48000;
 /** The most of a project file one kit_read_file shows. */
 const MAX_FILE_SHOWN = 60000;
-/** The ops kit_apply_ops takes, as its schema lists them (the shorthands included). */
-const APPLY_OPS = (
-  KIT_TOOLS.find(t => t.name === 'kit_apply_ops')!.inputSchema as {
-    properties: { ops: { items: { properties: { op: { enum: string[] } } } } };
-  }
-).properties.ops.items.properties.op.enum;
 
 /** `doc` with the intents applied; null when they no longer apply (landing them then says why). */
 function appliedTo(doc: PatchDocument, intents: Intent[], catalog: Catalog): PatchDocument | null {
