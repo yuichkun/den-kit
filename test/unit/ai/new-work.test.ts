@@ -57,10 +57,15 @@ it('opens only an accepted new work and keeps the previous conversation, tools a
   expect(requests.history.value.map(line => line.id)).toEqual([accepted]);
   expect(transport.last('llm.stop', accepted)).toBeUndefined();
   transport.done(accepted);
+  // The bridge can go offline after the interrupted turn. Cleanup must not
+  // break the editor's new work or leave the request pending.
+  const cleanup = vi.spyOn(transport, 'llmForget').mockRejectedValueOnce(new Error('Offline'));
   const replaced = submit();
   session.loadStarter('chorus');
   transport.event(replaced, { kind: 'started', turn: replaced });
   transport.done(replaced, 'interrupted');
+  expect(cleanup).toHaveBeenCalledWith('new-thread');
+  expect(llm.busy.value).toBe(false);
   expect(session.doc.value.name).toBe('Chorus');
   expect(failures).toHaveLength(2);
   llm.dispose();

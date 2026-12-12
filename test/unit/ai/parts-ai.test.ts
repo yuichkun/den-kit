@@ -60,7 +60,7 @@ class FakeTransport extends FakeConnection {
     return true;
   }
   llmForget() {
-    return true;
+    return Promise.resolve();
   }
   toolResult() {
     return true;

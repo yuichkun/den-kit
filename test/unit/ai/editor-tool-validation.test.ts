@@ -69,6 +69,49 @@ it('rejects a failed codebox compile, then requires a new listen after the repai
   expect((await finish()).success).toBe(true);
 });
 
+it('checks a code part again after a hidden control or a project asset changes', async () => {
+  const checked: number[] = [];
+  const { call, edit, read } = editor({
+    look: async doc => {
+      checked.push(doc.revision);
+      return { issues: [], png: null, width: 100, height: 100, ms: 1 };
+    },
+    importFile: async url => ({
+      url,
+      asset: {
+        id: 'assets/cover.png',
+        name: 'cover.png',
+        mime: 'image/png',
+        bytes: 1200,
+        hash: 'sha256-' + 'a'.repeat(64),
+      },
+    }),
+  });
+  const finish = async () => {
+    const result = await call('kit_finish', { summary: 'Checked the screen.' });
+    expect(result.success, result.text).toBe(true);
+  };
+  const setup = await edit(
+    { op: 'addNode', node: { id: 'dial', type: 'ui.knob' } },
+    {
+      op: 'addElement',
+      element: { kind: 'code', part: 'meter', rect: { x: 0, y: 0, w: 100, h: 100 } },
+    },
+  );
+  expect(setup.nodes.dial.panel).toBeUndefined();
+  await finish();
+  const renamed = await edit({ op: 'setLabel', node: 'dial', label: 'Gain' });
+  await finish();
+  const imported = await call('kit_import_asset', { url: 'https://example.com/cover.png' });
+  expect(imported.success, imported.text).toBe(true);
+  const withAsset = read();
+  await finish();
+  // Moving the node only on the patch changes neither the control definition nor the files.
+  await edit({ op: 'move', node: 'dial', pos: { x: 20, y: 80 } });
+  await finish();
+  expect(checked).toEqual([setup.revision, renamed.revision, withAsset.revision]);
+});
+
 it('can place a saved part, detach a copy, style its face and stack the original', async () => {
   const source = await editor().edit(
     { op: 'addNode', node: { id: 'amp', type: 'kit.gain' } },

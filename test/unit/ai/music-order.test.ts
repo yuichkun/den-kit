@@ -86,6 +86,38 @@ it('waits for the edit, lets both checks run together and finishes after both', 
   expect(status).toBe('completed');
 });
 
+it.each([true, false])(
+  'waits for the imported picture and its inspection before finishing (readable: %s)',
+  async readable => {
+    const asset: ToolCall = {
+      type: 'toolCall',
+      name: 'kit_import_asset',
+      id: 'import',
+      arguments: { url: 'https://example.org/cover.png', name: 'cover.png' },
+    };
+    const picture: ToolCall = {
+      type: 'toolCall',
+      name: 'kit_view_picture',
+      id: 'picture',
+      arguments: { id: 'assets/cover.png' },
+    };
+    const result = await runRound([picture, finish, asset], async (calls, reply) => {
+      await expect.poll(() => calls).toContain('kit_import_asset');
+      expect(calls).toEqual(['kit_import_asset']);
+      reply('kit_import_asset');
+      await expect.poll(() => calls).toContain('kit_view_picture');
+      expect(calls).toEqual(['kit_import_asset', 'kit_view_picture']);
+      reply('kit_view_picture', readable);
+      if (readable) {
+        await expect.poll(() => calls.at(-1)).toBe('kit_finish');
+        reply('kit_finish');
+      }
+    });
+    expect(result.status).toBe('completed');
+    expect(result.calls.includes('kit_finish')).toBe(readable);
+  },
+);
+
 it('skips dependent checks and completion when the edit was declined', async () => {
   const result = await runRound([edit, listen, look, finish], async (calls, reply) => {
     await expect.poll(() => calls).toContain('kit_apply_ops');
