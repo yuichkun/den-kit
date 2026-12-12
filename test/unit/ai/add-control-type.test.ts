@@ -189,6 +189,7 @@ it('applies every music decoration example in the editor as one transaction', as
   const result = await ws.call('kit_apply_ops', { ops });
   expect(result.success, result.text).toBe(true);
   expect(landed).toHaveLength(1);
+  expect(state.live.ui.order.at(-1)).toBe('title');
   expect(Object.values(state.live.ui.elements)).toEqual(
     expect.arrayContaining([
       expect.objectContaining({

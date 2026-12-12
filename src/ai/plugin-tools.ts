@@ -45,7 +45,7 @@ import { formatValue } from '../screen/format.ts';
 import { CANVAS_CURSORS } from '../screen/canvas-api.ts';
 import { partNames, textFiles, typeOfPath, type ReadAs } from '../work/files.ts';
 import { fieldOf, within, type Line } from './shown.ts';
-import { MUSIC_ELEMENT_GUIDE, MUSIC_UI_TOPICS } from './llm-spec.ts';
+import { MUSIC_ARRANGE_EXAMPLE, MUSIC_ELEMENT_GUIDE, MUSIC_UI_TOPICS } from './llm-spec.ts';
 import { oneLine, pageOf, type Page, type Row } from './pages.ts';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
@@ -546,6 +546,7 @@ export function uiReference(
           '{"op":"addElement","element":{"kind":"shape","shape":"line","rect":{"x":24,"y":66,"w":240,"h":1}}}',
           '{"op":"addElement","element":{"kind":"led","bind":"@level","rect":{"x":280,"y":24,"w":12,"h":12}}}',
           '{"op":"updateElement","id":"title","set":{"textStyle":{"size":36,"color":"accent"}}}',
+          MUSIC_ARRANGE_EXAMPLE,
         ].join('\n');
       return [
         'Elements: decorations on the plugin (they never catch the mouse, except a canvas that handles it). Add: {"op":"addElement","element":{"kind":"text",…,"rect":{"x":..,"y":..,"w":..,"h":..}}} (id optional). Change: {"op":"updateElement","id":"text1","set":{field: value}} — a field is replaced whole (send the whole textStyle or style); null removes an optional field. Move or resize anything (an element or a control): {"op":"setRect","id":"..","rect":{...}}.',
