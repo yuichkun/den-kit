@@ -114,6 +114,7 @@ async function checkProjectTools(page: Page) {
       })
       .catch(() => 'The app stopped responding.');
     console.error(JSON.stringify({ projectToolsFailure: details }));
+    await checkProjectDisk(page).catch(error => console.error(String(error)));
     throw Error(
       'BrowserPod failed in the packaged app. Check the runtime download, npm registry access and project log above.',
       { cause },

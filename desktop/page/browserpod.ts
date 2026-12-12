@@ -7,18 +7,19 @@ import { MAX_OUTPUT, PodUnavailable, cleanOutput, keepEnd } from '../../src/work
 // BrowserPod's timeout can terminate even a short command before it produces
 // output. Let the pod's Bash supervise both jobs and reap them before the
 // terminal is reused. Job control gives the command its own process group.
+// Start an executable for each job so the background command does not
+// depend on forking a running shell inside the WebAssembly runtime.
 // A named wait keeps an already completed command's status. The command
 // cancels the timer, so only a normal exit from sleep means the deadline won.
 const TIMED_COMMAND = `set -m
 sleep "$0" &
 timer=$!
-(
-  set +m
+bash -c '
   bash "$@"
   status=$?
-  kill "$timer" 2>/dev/null
+  kill "$0" 2>/dev/null
   exit "$status"
-) &
+' "$timer" "$@" &
 task=$!
 if wait "$timer" 2>/dev/null; then
   kill -TERM -- "-$task" 2>/dev/null || kill -TERM "$task" 2>/dev/null
@@ -324,6 +325,7 @@ export async function bootBrowserPod(options: BrowserPodOptions): Promise<PodHos
     installing?.abort();
     installing = open ? new AbortController() : undefined;
   });
+  options.log?.('Preparing the project terminal…');
   await host.init();
   return host;
 }
