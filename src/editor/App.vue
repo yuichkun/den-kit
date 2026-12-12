@@ -4,7 +4,7 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch, watchEffect } from 'vue';
 import { SESSION } from './context.ts';
 import { POD } from '../screen/code-frames.ts';
-import { KitSession, MY_PARTS_KEY } from './session.ts';
+import { KitSession, MY_PARTS_KEY, type AutosaveCopy } from './session.ts';
 import { workFileName } from '../work/work-file.ts';
 import type { ColourPreview } from './plugin/colour-preview.ts';
 import { COST_LIMITS, formatCpu } from '../work/cost.ts';
@@ -25,7 +25,7 @@ import { codeEditorOpen, composing } from './keys.ts';
 
 const props = defineProps<{
   session: KitSession;
-  /** Nothing was saved yet: open on the start screen. */ firstRun?: boolean;
+  /** No work could be restored: open on the start screen. */ firstRun?: boolean;
 }>();
 const session = props.session;
 /** Names a shortcut with the host's names of the keys (src/host/keys.ts). */
@@ -70,6 +70,11 @@ if (props.firstRun)
   watch(starting, () => session.beginAutosave({ immediate: true }), { once: true });
 // The start screen says it replaces the patch, except on the first launch, before anything was made.
 const newAsked = ref(false);
+// The first start screen keeps the recovery notice in view. Don't repeat it as a toast.
+const recovery = computed(() => (props.firstRun ? session.autosaveRecovery.value : null));
+const toasts = computed(() =>
+  session.toasts.value.filter(t => !recovery.value || t.recordKey !== recovery.value.key),
+);
 // What the host lets the person manage here: the AI's settings and account, and updates.
 const hostAI = session.host?.ai;
 const aiSettings = hostAI?.kind === 'ai' ? hostAI.settings : null;
@@ -493,7 +498,7 @@ async function exportPatch() {
   download(filename, bytes);
 }
 const copying = ref(false);
-async function exportCopy({ raw, taken }: { raw: string; taken: number }) {
+async function exportCopy({ raw, taken }: AutosaveCopy) {
   if (copying.value) return;
   copying.value = true;
   menu.value = false;
@@ -830,14 +835,8 @@ async function importPatch(e: Event) {
       :id="editingCanvas"
       @close="editingCanvas = null"
     />
-    <div class="toasts">
-      <div
-        v-for="t in session.toasts.value"
-        :key="t.id"
-        class="toast"
-        :class="t.kind"
-        data-testid="toast"
-      >
+    <div class="toasts" :class="{ recovering: starting && !newAsked && recovery }">
+      <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind" data-testid="toast">
         {{ t.text }}
       </div>
     </div>
@@ -845,6 +844,8 @@ async function importPatch(e: Event) {
     <StartScreen
       v-if="starting"
       :replaces="newAsked"
+      :copying="copying"
+      @export-copy="exportCopy"
       @close="started"
       @dismiss="starting = false"
       @settings="openSettings"

@@ -1,5 +1,5 @@
 // startEditor, which a host calls with what it provides (src/host). It opens the
-// last work, or the start screen on the very first launch, mounts den-kit's
+// last work, or the start screen if none could be restored, mounts den-kit's
 // screens, and saves the record before the host quits.
 import { createApp, h } from 'vue';
 import type { Host } from '../host/index.ts';
@@ -51,7 +51,7 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   };
   if (!records) return refuse('den-kit is already open in another window.');
   unsaved = key => session.recordNotSaved(key);
-  // Nothing saved yet (the very first launch): open on the start screen.
+  // The start screen also offers recovery when the saved work could not be read.
   const restored = session.restore('bass');
   const firstRun = !restored && !options.noStart;
   if (records.unread())

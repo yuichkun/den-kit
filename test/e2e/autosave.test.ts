@@ -168,6 +168,80 @@ export default part({ mount(root, kit) {
   },
 );
 
+it('offers the unreadable autosave on the first start screen until a work is chosen', async () => {
+  const broken = JSON.stringify({ ...makeSaveRecord(starter('pad', catalog)), checksum: 'wrong' });
+  const key = 'den-kit:editor:work';
+  const { page, errors } = await openKit(h, {
+    start: false,
+    startScreen: true,
+    clearStorage: false,
+    initScript: `localStorage.setItem('${key}', ${JSON.stringify(broken)});
+      localStorage.setItem('${key}:broken:1234', 'older record');`,
+  });
+  try {
+    const start = page.getByTestId('start-screen');
+    const notice = start.getByTestId('autosave-recovery');
+    await notice.getByText(/Patch → Export autosave copy/).waitFor({ timeout: 5000 });
+    // The start screen can stay open longer than the warning toast.
+    await page.waitForFunction(() => (window as any).__kit.toasts.value.length === 0);
+    const button = notice.getByRole('button', { name: 'Download autosave copy' });
+    const [file] = await Promise.all([page.waitForEvent('download'), button.click()]);
+    assert.match(file.suggestedFilename(), /^Autosave-\d+\.denkit$/);
+    const result = await readWorkFile(await readFile(await file.path()), catalog);
+    if (!result.ok) throw new Error(result.error);
+    assert.equal(result.doc.name, 'Pad');
+    assert.ok(await start.isVisible());
+    assert.equal(await page.evaluate(k => (window as any).__kit.host.storage.read(k), key), broken);
+    await start.getByRole('button', { name: 'Bass', exact: true }).click();
+    await page.getByTestId('patch-menu').click();
+    await page.getByTestId('menu-new').click();
+    await start.getByTestId('start-replaces').waitFor();
+    assert.equal(await notice.count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
+it('offers the original on the start screen even when its backup cannot be saved', async () => {
+  const { page, errors } = await openKit(h, {
+    start: false,
+    startScreen: true,
+    clearStorage: false,
+    initScript: `localStorage.setItem('den-kit:editor:work', 'torn record');
+      Object.defineProperty(window, 'indexedDB', { value: null });
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key.startsWith('den-kit:editor:work:broken:')) throw new Error('Quota exceeded');
+        write.call(this, key, value);
+      };`,
+  });
+  try {
+    const start = page.getByTestId('start-screen');
+    const notice = start.getByTestId('autosave-recovery');
+    await notice.getByText(/Autosave is off/).waitFor({ timeout: 5000 });
+    assert.match(await notice.innerText(), /Export/);
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(
+      await notice.getByRole('button').evaluate(button => button === document.activeElement),
+    );
+    const [file] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+    assert.match(file.suggestedFilename(), /^Autosave-\d+\.txt$/);
+    assert.equal(await readFile(await file.path(), 'utf8'), 'torn record');
+    await page.getByTestId('toast').filter({ hasText: 'as text' }).waitFor();
+    assert.ok(await start.isVisible());
+    await start.getByRole('button', { name: 'Bass', exact: true }).click();
+    await start.waitFor({ state: 'detached' });
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem('den-kit:editor:work')),
+      'torn record',
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
 it('exports autosave copies after a restart without replacing the current patch', async () => {
   const saved = makeSaveRecord(starter('pad', catalog));
   const broken = JSON.stringify({ ...saved, checksum: 'wrong' });

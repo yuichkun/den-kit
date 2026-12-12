@@ -178,8 +178,12 @@ work and the contents of its files, so it opens on another computer; use it for 
 It also carries the work's playable build when den-kit can make one. A file may hold at
 most 100 MB (a text file 1 MB), and a work at most 2,000 files and 500 MB together.
 
-If den-kit cannot open the autosave, choose a date under **Patch → Export autosave copy**.
-This leaves the current patch alone. Save your current work before importing the copy.
+If den-kit cannot open the autosave, choose **Download autosave copy** on the start
+screen. You can also choose a date under **Patch → Export autosave copy**. Downloading
+leaves the current patch alone. If den-kit cannot keep a copy locally, it leaves the
+original untouched and turns off autosave. Use **Patch → Export** to keep new work.
+
+Export your current work before importing a copy.
 The copy carries the original patch and available files, without a playable build. It may
 need the version of den-kit that saved it. If the record is too damaged to identify a
 patch, you can save the original text for manual recovery.
