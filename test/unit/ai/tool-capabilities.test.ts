@@ -23,9 +23,9 @@ it('preserves all sixteen declarations and selects their schemas and instruction
   expect(local).toContain('kit_get_patch');
   const groups = ['kit_bash', 'kit_read_file', 'kit_write_file', 'kit_claim_scope'];
   for (const name of groups) expect(local).not.toContain(name);
-  expect(developerInstructions('Oscillator', { workspace: false, subAgents: 0 })).not.toContain(
-    'Sub-agents\n',
-  );
+  const instructions = developerInstructions('Oscillator', { workspace: false, subAgents: 0 });
+  expect(instructions).not.toContain('Sub-agents\n');
+  expect(instructions).not.toMatch(/kit_bash|kit_read_file|kit_write_file/);
 });
 
 it('round-trips all sixteen tool envelopes between a mock runtime and an inert editor', async () => {

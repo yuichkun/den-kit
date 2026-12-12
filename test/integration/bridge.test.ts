@@ -115,12 +115,18 @@ describe('connection policy', () => {
 });
 
 describe('messages', () => {
-  it('welcomes a page with the bridge and protocol versions', async () => {
+  it('welcomes a page with the bridge and protocol versions and the initial runtime state', async () => {
     const b = await bridge();
     const s = await connect(wsUrl(b), ORIGIN);
     s.send({ t: 'hello', protocol: PROTOCOL_VERSION, token: b.token, tab: 't' });
     const welcome = (await s.next()) as Extract<ServerMessage, { t: 'welcome' }>;
-    expect(welcome).toEqual({ t: 'welcome', protocol: PROTOCOL_VERSION, bridge: BRIDGE_VERSION });
+    expect(welcome).toEqual({
+      t: 'welcome',
+      protocol: PROTOCOL_VERSION,
+      bridge: BRIDGE_VERSION,
+      status: { state: 'setup', fix: 'Choose an AI connection.' },
+      running: [],
+    });
     s.ws.close();
   });
 
