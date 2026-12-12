@@ -2,7 +2,7 @@
 // back to front. build.ts makes it from the patch; PluginWindow.vue draws it.
 // Types only (and the widget type list): no DOM, no Vue.
 import type { ControlKind, Skin } from '../work/skins.ts';
-import type { AssetMeta, Fill, UiElement, Underlay, WidgetStyle } from '../work/ui.ts';
+import type { AssetMeta, Fill, UiElement, WidgetStyle } from '../work/ui.ts';
 import type { NodeId } from '../work/schema.ts';
 
 /** Which node outputs the meters and scopes read, in the order the sound probes them. */
@@ -73,6 +73,5 @@ export interface PluginSpec {
   /** Every widget node, on the plugin or not (text and lamps can show any of them). */
   controls: Record<string, WidgetSpec>;
   groups: Record<string, string[]>;
-  underlay?: Underlay;
   assets: Record<string, AssetMeta>;
 }

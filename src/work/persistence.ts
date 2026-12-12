@@ -720,19 +720,6 @@ function readUi(
         });
     }
   }
-  if (
-    isObject(raw.underlay) &&
-    typeof raw.underlay.asset === 'string' &&
-    assetsOf(doc.files)[raw.underlay.asset]
-  ) {
-    ui.underlay = {
-      asset: raw.underlay.asset,
-      opacity: finite(raw.underlay.opacity)
-        ? Math.min(1, Math.max(0.05, raw.underlay.opacity))
-        : 0.4,
-      visible: raw.underlay.visible !== false,
-    };
-  }
   if (Array.isArray(raw.network)) {
     const network = raw.network
       .filter(isObject)

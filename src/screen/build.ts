@@ -124,7 +124,6 @@ export function pluginSpec(doc: PatchDocument, catalog: Catalog, generated: Prob
     widgets: placed.map(n => controls[n.id]!),
     controls,
     groups: doc.ui.groups,
-    underlay: doc.ui.underlay,
     assets: assetsOf(doc.files),
   };
 }

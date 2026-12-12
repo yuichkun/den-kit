@@ -202,13 +202,12 @@ export function pluginPage(
     lines.push({ text, covers, list });
   add(
     `Plugin ${JSON.stringify(doc.name)}: ${doc.panel.width}×${doc.panel.height} px (design pixels; it scales to the window). Base theme: ${doc.panel.theme}.`,
-    // Missing origins and reference pictures have no line of their own.
+    // An absent origin list has no line of its own.
     key =>
       key === 'doc/name' ||
       key === 'doc/size' ||
       key === 'doc/theme' ||
-      (key === 'ui/network' && !doc.ui.network?.length) ||
-      (key === 'ui/underlay' && !doc.ui.underlay),
+      (key === 'ui/network' && !doc.ui.network?.length),
   );
   if (doc.ui.network?.length)
     add(
@@ -228,11 +227,6 @@ export function pluginPage(
       `Changed by the person's own hand (keep these unless the request is about them${kept < all.length ? `; the ${kept} newest of ${all.length}` : ''}): ${all.slice(-kept).join('; ')}.`,
     );
   }
-  if (doc.ui.underlay)
-    add(
-      `Reference picture laid under the editor: ${doc.ui.underlay.asset}, opacity ${doc.ui.underlay.opacity}${doc.ui.underlay.visible ? '' : ', hidden'} (the person's guide for the layout; look at it with kit_view_picture).`,
-      key => key === 'ui/underlay',
-    );
   const token = (t: TokenName) => `${t} ${look.tokens[t] ?? `${base[t]} (theme)`}`;
   add(`Look tokens: ${COLOR_TOKENS.map(token).join(', ')}.`);
   add(`Look fonts: ${FONT_TOKENS.map(token).join(', ')}.`);
@@ -892,8 +886,6 @@ export function describeUiOp(op: Intent): string | null {
       return `+ picture ${op.asset.id}`;
     case 'removeAsset':
       return `− asset ${op.id}`;
-    case 'setUnderlay':
-      return 'reference picture';
     case 'setTheme':
       return `theme ${op.theme}`;
     default:

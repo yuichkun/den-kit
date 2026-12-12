@@ -65,9 +65,10 @@ const CASES: Array<[string, (id: string) => Intent, string, string?]> = [
     'unknown-asset',
   ],
   [
-    'setUnderlay',
-    id => ({ op: 'setUnderlay', underlay: { asset: id, opacity: 0.5, visible: true } }),
-    'unknown-asset',
+    'a picture used for the background',
+    id => ({ op: 'setLook', look: { background: [{ kind: 'image', asset: id, fit: 'cover' }] } }),
+    'bad-asset',
+    'must be the path of an asset',
   ],
   ['updatePart', id => ({ op: 'updatePart', part: id, name: 'x' }), 'unknown-part'],
   ['unpackPart', id => ({ op: 'unpackPart', node: id }), 'unknown-node'],

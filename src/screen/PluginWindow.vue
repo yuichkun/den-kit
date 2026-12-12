@@ -27,7 +27,7 @@ const props = defineProps<{
   analyser?: (probe: number) => AnalyserNode | null;
   /** Asset id → URL (pictures and fonts not loaded yet are left out). */
   assetUrls?: Readonly<Record<string, string>>;
-  /** Editing: the reference picture (underlay) shows under the plugin. */
+  /** Keep out-of-bounds items visible while editing. */
   editing?: boolean;
   /** A small look at the plugin (start screen): nothing reacts to the mouse. */
   preview?: boolean;
@@ -76,11 +76,6 @@ const css = computed(() =>
   props.spec.css
     ? lookCss(props.spec.css, { root: `[data-plugin-root="${scopeId}"]`, prefix: scopeId }, url)
     : '',
-);
-const underlay = computed(() =>
-  props.editing && props.spec.underlay?.visible
-    ? { src: url(props.spec.underlay.asset), opacity: props.spec.underlay.opacity }
-    : null,
 );
 
 const text = (w: WidgetSpec, key: string) => {
@@ -180,15 +175,6 @@ watch(
       :data-scale="scale.toFixed(3)"
     >
       <div v-for="(f, i) in background" :key="`bg${i}`" class="fill" :style="f!" />
-      <img
-        v-if="underlay?.src"
-        class="underlay"
-        :src="underlay.src"
-        :style="{ opacity: underlay.opacity }"
-        alt=""
-        draggable="false"
-        data-testid="underlay"
-      />
       <template v-for="item in spec.items" :key="item.id">
         <div
           v-if="item.kind === 'widget'"
@@ -324,14 +310,6 @@ watch(
   inset: 0;
   pointer-events: none;
   border-radius: inherit;
-}
-.underlay {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  pointer-events: none;
 }
 .cell {
   position: absolute;

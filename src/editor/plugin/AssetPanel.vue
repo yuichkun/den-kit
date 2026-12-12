@@ -2,8 +2,7 @@
 // The patch's assets: pictures, fonts and sounds. Drop files here (or on the
 // plugin), or add pictures and fonts with the button; each keeps where it came
 // from and its licence, and is renamed without its extension (which says what
-// the file is). A picture can go on the plugin, become the background or
-// the reference picture under it.
+// the file is). A picture can go on the plugin or become its background.
 import { computed, ref } from 'vue';
 import {
   assetFontFamily,
@@ -75,10 +74,6 @@ const background = (a: AssetMeta) =>
     [{ op: 'setLook', look: { background: [{ kind: 'image', asset: a.id, fit: 'cover' }] } }],
     { label: `Background: ${a.name}` },
   );
-const underlay = (a: AssetMeta) =>
-  commit([{ op: 'setUnderlay', underlay: { asset: a.id, opacity: 0.4, visible: true } }], {
-    label: `Reference picture: ${a.name}`,
-  });
 function source(key: 'title' | 'author' | 'url' | 'license', value: string) {
   if (!asset.value) return;
   const next = { ...asset.value.source, [key]: value || undefined };
@@ -220,15 +215,7 @@ function remove(a: AssetMeta) {
       </div>
       <div v-if="isImageAsset(asset)" class="row actions">
         <button type="button" class="tiny" @click="insert(asset)">On the plugin</button
-        ><button type="button" class="tiny" @click="background(asset)">Background</button
-        ><button
-          type="button"
-          class="tiny"
-          title="A reference picture under the plugin while editing"
-          @click="underlay(asset)"
-        >
-          Reference
-        </button>
+        ><button type="button" class="tiny" @click="background(asset)">Background</button>
       </div>
       <div class="row actions">
         <button

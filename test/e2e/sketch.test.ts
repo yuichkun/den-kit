@@ -780,6 +780,9 @@ describe('sketching for the AI', () => {
       await waitCompiled(page);
       await page.click('[data-testid=view-plugin]');
       await page.click('[data-testid=plugin-edit]');
+      const inspector = page.getByTestId('plugin-inspector');
+      await inspector.waitFor();
+      assert.equal(await inspector.getByText('Reference picture', { exact: true }).count(), 0);
       const before = await kit(page, k => k.doc.value);
       const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
       await panel.waitFor();

@@ -6,7 +6,7 @@
 import type { Catalog } from '../../work/catalog.ts';
 import type { Intent } from '../../work/ops.ts';
 import type { PatchDocument } from '../../work/schema.ts';
-import { assetUses, type WidgetStyle, assetsOf } from '../../work/ui.ts';
+import { assetUses, assetsOf } from '../../work/ui.ts';
 import { acid } from './acid.ts';
 import { breath } from './breath.ts';
 import { duck } from './duck.ts';
@@ -127,10 +127,7 @@ export const findWork = (id: string) => WORKS.find(w => w.id === id);
  */
 export function lookIntents(doc: PatchDocument, source: PatchDocument): Intent[] {
   const look = source.ui.look;
-  const used = assetUses(
-    { ...source.ui, elements: {}, underlay: undefined },
-    [] as Array<[string, WidgetStyle | undefined]>,
-  );
+  const used = assetUses({ ...source.ui, elements: {} }, []);
   const assets = [...used.keys()]
     .map(id => assetsOf(source.files)[id])
     .filter(a => a && !assetsOf(doc.files)[a.id]);

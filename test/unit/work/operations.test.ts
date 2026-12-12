@@ -209,14 +209,6 @@ const CASES: Record<Intent['op'], Case> = {
     ok: () => [{ op: 'removeAsset', id: 'assets/dot.png' }],
     bad: () => [{ op: 'removeAsset', id: 'assets/none.png' }],
   },
-  setUnderlay: {
-    ok: () => [
-      { op: 'setUnderlay', underlay: { asset: 'assets/dot.png', opacity: 0.5, visible: true } },
-    ],
-    bad: () => [
-      { op: 'setUnderlay', underlay: { asset: 'assets/none.png', opacity: 0.5, visible: true } },
-    ],
-  },
   setNetwork: {
     ok: () => [
       {

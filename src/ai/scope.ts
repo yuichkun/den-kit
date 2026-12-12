@@ -245,7 +245,7 @@ export type Change =
   /** The stacking order moved: `ids` explains it, or `alt` does (moving A in front of B is also moving B behind A). */
   | { kind: 'order'; ids: string[]; alt?: string[] }
   | { kind: 'group'; id: string; members: string[] }
-  | { kind: 'ui'; field: 'look' | 'underlay' | 'size' | 'theme' | 'network' }
+  | { kind: 'ui'; field: 'look' | 'size' | 'theme' | 'network' }
   | { kind: 'assets'; ids: string[] }
   | { kind: 'project'; paths: string[] }
   | { kind: 'name' };
@@ -380,7 +380,6 @@ export function changes(before: PatchDocument, after: PatchDocument, catalog: Ca
   }
   if (!same(before.ui.look, after.ui.look)) out.push({ kind: 'ui', field: 'look' });
   if (!same(before.ui.network, after.ui.network)) out.push({ kind: 'ui', field: 'network' });
-  if (!same(before.ui.underlay, after.ui.underlay)) out.push({ kind: 'ui', field: 'underlay' });
   if (before.panel.width !== after.panel.width || before.panel.height !== after.panel.height)
     out.push({ kind: 'ui', field: 'size' });
   if (before.panel.theme !== after.panel.theme) out.push({ kind: 'ui', field: 'theme' });

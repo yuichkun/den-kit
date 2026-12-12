@@ -386,8 +386,10 @@ function randomIntent(
     case 31: {
       const a = r.pick(assets(doc, 'image'));
       return {
-        op: 'setUnderlay',
-        underlay: a && r.chance(0.8) ? { asset: a, opacity: 0.5, visible: true } : null,
+        op: 'setLook',
+        look: {
+          background: a && r.chance(0.8) ? [{ kind: 'image', asset: a, fit: 'cover' }] : null,
+        },
       };
     }
     case 32: {

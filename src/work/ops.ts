@@ -103,7 +103,6 @@ import {
   type Look,
   type PluginUi,
   type UiElement,
-  type Underlay,
   type WidgetStyle,
 } from './ui.ts';
 import { cutText } from './text.ts';
@@ -187,7 +186,6 @@ export type Intent =
       contents: { hash: string; bytes: number; width?: number; height?: number };
     }
   | { op: 'removeAsset'; id: string }
-  | { op: 'setUnderlay'; underlay: Underlay | null }
   /** The origins the code parts need, each with a reason (an empty list removes them). */
   | { op: 'setNetwork'; network: Array<{ origin: string; reason: string }> }
   /** Write files of the screen's web project (text; null deletes one). Paths are relative to the project. */
@@ -263,7 +261,7 @@ type Field =
   | 'count'
   | 'spread'
   | 'stepped';
-type UiField = 'look' | 'order' | 'groups' | 'underlay' | 'network';
+type UiField = 'look' | 'order' | 'groups' | 'network';
 export interface Size {
   width: number;
   height: number;
@@ -448,7 +446,7 @@ export function previewIntents(base: PatchDocument, catalog: Catalog) {
   };
 }
 
-/** A document whose records can be written without touching `base` (look, order, groups and underlay are replaced whole, never mutated). */
+/** A document whose records can be written without touching `base` (look, order, groups and network are replaced whole, never mutated). */
 function shallowCopy(base: PatchDocument): PatchDocument {
   return {
     ...base,
@@ -1312,26 +1310,6 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       });
       return;
     }
-    case 'setUnderlay': {
-      let to: Underlay | undefined;
-      if (intent.underlay !== null) {
-        const u = intent.underlay;
-        if (!u || typeof u !== 'object')
-          fail('bad-intent', 'underlay is {asset, opacity, visible} or null.');
-        const asset = own(assetsOf(draft.doc.files), u.asset);
-        if (!asset) fail('unknown-asset', `No asset "${u.asset}".`);
-        if (!asset!.mime.startsWith('image/'))
-          fail('bad-asset', `Asset "${u.asset}" is not a picture.`);
-        to = {
-          asset: u.asset,
-          opacity: finite(u.opacity) ? Math.min(1, Math.max(0.05, u.opacity)) : 0.4,
-          visible: u.visible !== false,
-        };
-      }
-      if (JSON.stringify(to) === JSON.stringify(draft.doc.ui.underlay)) return;
-      draft.apply({ op: 'setUi', field: 'underlay', from: draft.doc.ui.underlay, to });
-      return;
-    }
     case 'makePart':
       return makePart(draft, intent, created);
     case 'unpackPart':
@@ -1456,7 +1434,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       fail(
         'bad-intent',
         `Unknown op "${(intent as { op?: unknown }).op}".`,
-        'Valid ops: addNode, removeNode, connect, disconnect, disconnectInput, setValue, setConfig, setCode, move, setLabel, setText, setPanel, setName, setTheme, addElement, removeElement, updateElement, setRect, setStyle, arrange, group, ungroup, setLook, setPanelSize, addAsset, updateAsset, replaceAsset, removeAsset, setUnderlay, setNetwork, setProjectFiles, makePart, unpackPart, detachPart, updatePart, addParam, removeParam, importPart, replacePart, setCount, setSpread, setGlide.',
+        'Valid ops: addNode, removeNode, connect, disconnect, disconnectInput, setValue, setConfig, setCode, move, setLabel, setText, setPanel, setName, setTheme, addElement, removeElement, updateElement, setRect, setStyle, arrange, group, ungroup, setLook, setPanelSize, addAsset, updateAsset, replaceAsset, removeAsset, setNetwork, setProjectFiles, makePart, unpackPart, detachPart, updatePart, addParam, removeParam, importPart, replacePart, setCount, setSpread, setGlide.',
       );
   }
 }
@@ -1704,7 +1682,7 @@ export function replaceOps(prev: PatchDocument, next: PatchDocument): ResolvedOp
       from: { width: prev.panel.width, height: prev.panel.height },
       to: { width: next.panel.width, height: next.panel.height },
     });
-  for (const field of ['look', 'order', 'groups', 'underlay', 'network'] as const)
+  for (const field of ['look', 'order', 'groups', 'network'] as const)
     if (JSON.stringify(prev.ui[field]) !== JSON.stringify(next.ui[field]))
       ops.push({ op: 'setUi', field, from: prev.ui[field], to: next.ui[field] });
   return ops;
@@ -1952,7 +1930,7 @@ function defaultStem(type: string): string {
 
 const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
-/** Point every reference to an asset at its new path: the look, decorations, widget styles, the underlay, part faces, node settings and what codeboxes read. */
+/** Point every reference to an asset at its new path: the look, decorations, widget styles, part faces, node settings and what codeboxes read. */
 function moveAssetRefs(draft: Draft, asset: AssetMeta, to: string) {
   const from = asset.id;
   const move = <T>(value: T): T => {
@@ -1992,10 +1970,6 @@ function moveAssetRefs(draft: Draft, asset: AssetMeta, to: string) {
     if (css !== look.css) look = { ...look, css };
   }
   if (look !== before) draft.apply({ op: 'setUi', field: 'look', from: before, to: look });
-  const underlay = draft.doc.ui.underlay;
-  const moved = move(underlay);
-  if (moved !== underlay)
-    draft.apply({ op: 'setUi', field: 'underlay', from: underlay, to: moved });
   for (const el of Object.values(draft.doc.ui.elements))
     for (const [field, before] of Object.entries(el)) {
       const after = move(before);

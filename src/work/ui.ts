@@ -1,12 +1,11 @@
 // The plugin's own screen beyond the widget nodes: its look (colours, fonts,
 // background, control skins, CSS), the decorations that live only on the plugin
 // (text, shapes, images, SVG, LEDs, canvases, code parts), their stacking order and
-// groups, the reference picture laid under the editor, and the assets (pictures,
-// fonts) all of these use. Pure data and checks: ops.ts edits it, persistence.ts
-// loads it, the plugin renderer draws it. Every value that reaches CSS passes a
-// check here first (colours, numbers, asset references), and the look's CSS is
-// written out again by css.ts, so a patch file or an AI edit cannot smuggle
-// anything into the page.
+// groups, and the assets (pictures, fonts) all of these use. Pure data and
+// checks: ops.ts edits it, persistence.ts loads it, the plugin renderer draws it.
+// Every value that reaches CSS passes a check here first (colours, numbers,
+// asset references), and the look's CSS is written out again by css.ts, so a
+// patch file or an AI edit cannot smuggle anything into the page.
 import { cssUrls, scopedCss } from './css.ts';
 import type { Catalog } from './catalog.ts';
 import type { PatchDocument } from './schema.ts';
@@ -424,11 +423,6 @@ export interface Look {
   /** Plugin-wide CSS, scoped to the plugin. Only url(asset:PATH) may load anything. */
   css?: string;
 }
-export interface Underlay {
-  asset: string;
-  opacity: number;
-  visible: boolean;
-}
 export interface PluginUi {
   look: Look;
   elements: Record<string, UiElement>;
@@ -436,8 +430,6 @@ export interface PluginUi {
   order: string[];
   /** Group id → members (element or widget node ids). An id belongs to one group at most. */
   groups: Record<string, string[]>;
-  /** A reference picture shown under the plugin while editing (never in play). */
-  underlay?: Underlay;
   /**
    * The origins the code parts need, each with a reason. The person allows them for the work on their computer
    * (the host keeps that, never the work); until then the code parts cannot reach them.
@@ -1114,7 +1106,7 @@ export function withGroups(ui: PluginUi, ids: readonly string[]): string[] {
   }
   return [...out];
 }
-/** Every asset id the plugin uses (look, elements, widget styles, underlay). */
+/** Every asset id the plugin uses (look, elements, widget styles). */
 export function assetUses(
   ui: PluginUi,
   widgetStyles: ReadonlyArray<[string, WidgetStyle | undefined]>,
@@ -1151,7 +1143,6 @@ export function assetUses(
     if (el.kind === 'text') text(el.textStyle, el.id);
   }
   for (const [id, style] of widgetStyles) for (const asset of styleAssets(style)) add(asset, id);
-  if (ui.underlay) add(ui.underlay.asset, 'underlay');
   return uses;
 }
 /** The assets a control's style shows: pictures in its fills, its font, its skin's pictures. */

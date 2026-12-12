@@ -336,7 +336,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_view_picture',
     description:
-      'Look at a picture: one the person added (a reference photo, a sketch, the picture laid under the editor) or a bundled one, with its main colours (and the picture itself when your model accepts images). Use it when the person points at a picture ("like this photo", "follow my sketch").',
+      'Look at a picture from the work’s assets or a bundled one, with its main colours (and the picture itself when your model accepts images). Use it when the person points at a picture ("like this photo", "follow my sketch").',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' } },

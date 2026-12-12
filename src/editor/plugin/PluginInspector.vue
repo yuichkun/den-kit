@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The sidebar while editing the plugin: what is selected (place and size, its
 // look, text, binding, code), or with nothing selected the plugin itself (size,
-// theme, colours and fonts, background, default skins, CSS, reference picture);
-// then the assets and the layers.
+// theme, background, colours, fonts, default skins and CSS). Assets and layers
+// are available for every selection.
 import { computed, ref, watch } from 'vue';
 import { THEMES, type PanelRect } from '../../work/schema.ts';
 import {
@@ -884,81 +884,6 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           data-testid="look-css"
           @change="commit([{ op: 'setLook', look: { css: cssDraft || null } }], 'CSS')"
         />
-      </div>
-      <div class="section">
-        <h3>Reference picture</h3>
-        <div v-labelled class="row">
-          <label>Picture</label
-          ><select
-            :value="doc.ui.underlay?.asset ?? ''"
-            data-testid="underlay-asset"
-            @change="
-              commit(
-                [
-                  {
-                    op: 'setUnderlay',
-                    underlay: ($event.target as HTMLSelectElement).value
-                      ? {
-                          asset: ($event.target as HTMLSelectElement).value,
-                          opacity: doc.ui.underlay?.opacity ?? 0.4,
-                          visible: true,
-                        }
-                      : null,
-                  },
-                ],
-                'Reference picture',
-              )
-            "
-          >
-            <option value="">none</option>
-            <option v-for="a in pictures" :key="a.id" :value="a.id">{{ a.name }}</option>
-          </select>
-        </div>
-        <div v-if="doc.ui.underlay" v-labelled class="row">
-          <label>Opacity</label
-          ><input
-            type="range"
-            min="0.05"
-            max="1"
-            step="0.05"
-            :value="doc.ui.underlay.opacity"
-            @change="
-              commit(
-                [
-                  {
-                    op: 'setUnderlay',
-                    underlay: {
-                      ...doc.ui.underlay!,
-                      opacity: Number(($event.target as HTMLInputElement).value),
-                    },
-                  },
-                ],
-                'Reference picture',
-              )
-            "
-          /><label class="check"
-            ><input
-              type="checkbox"
-              :checked="doc.ui.underlay.visible"
-              @change="
-                commit(
-                  [
-                    {
-                      op: 'setUnderlay',
-                      underlay: {
-                        ...doc.ui.underlay!,
-                        visible: ($event.target as HTMLInputElement).checked,
-                      },
-                    },
-                  ],
-                  'Reference picture',
-                )
-              "
-            />
-            show</label
-          >
-        </div>
-        <div class="muted small">Shown under the plugin while you edit, never while playing.</div>
       </div>
     </template>
 
