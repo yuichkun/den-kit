@@ -92,7 +92,7 @@ describe('release checks', () => {
     expect(jobs.verify).toMatchObject({
       needs: 'validate',
       uses: './.github/workflows/ci.yml',
-      with: { ref: '${{ github.sha }}' },
+      with: { ref: '${{ github.sha }}', live: true },
     });
     for (const job of ['build', 'build-windows']) {
       expect(jobs[job].needs).toContain('verify');
@@ -124,6 +124,28 @@ describe('release checks', () => {
     const publish = jobs.publish.steps.map((step: { run?: string }) => step.run).join('\n');
     expect(publish).toMatch(
       /release-assets --verify[\s\S]+git tag [\s\S]+release-publish.ts release-assets/,
+    );
+  });
+
+  it('runs project diagnostics and the AI delay scenario on both platforms for releases', () => {
+    const yaml = createRequire(import.meta.url)('js-yaml');
+    const ci = yaml.load(
+      readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8'),
+    );
+    expect(ci.on.workflow_call.inputs.live).toMatchObject({ type: 'boolean', required: true });
+    expect(ci.on.workflow_dispatch.inputs.live).toMatchObject({ type: 'boolean', default: false });
+    const mac = ci.jobs['desktop-package'].steps.find(
+      (step: { if?: string }) => step.if === 'inputs.live',
+    );
+    expect(mac.run.trim().split('\n')).toEqual([
+      'npm run desktop:check -- --real',
+      'npm run desktop:check -- --real --delay',
+    ]);
+    expect(mac['continue-on-error']).toBeUndefined();
+    const windows = ci.jobs['windows-installer'];
+    expect(windows.env.KIT_DESKTOP_LIVE).toBe('${{ inputs.live }}');
+    expect(windows.steps).toContainEqual(
+      expect.objectContaining({ run: 'npm run desktop:check-update' }),
     );
   });
 

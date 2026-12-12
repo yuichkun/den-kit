@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { RuntimeHost } from '../../bridge/pi/host.ts';
 import { ConversationEngine } from '../../bridge/pi/engine.ts';
 import { nightScreen, correctLayout, photoScreen } from './screen-design.ts';
+import { codeRequests } from './code-requests.ts';
 import { musicProvider } from './music-provider.ts';
 
 function connect(from: string, output: string, to: string, input: string, replace = false) {
@@ -71,6 +72,7 @@ export async function instrumentSession() {
   const requests: string[] = [];
   const inputs: Array<Array<{ type: string; text?: string; mime?: string; length?: number }>> = [];
   const errors: string[] = [];
+  const toolResults: { name: string; text: string; error: boolean }[] = [];
   const pictures: string[][] = [];
   const looks: { text: string; types: string[]; mime?: string; prefix?: string }[] = [];
   const spectra: { types: string[]; mime: string; prefix: string }[] = [];
@@ -112,6 +114,27 @@ export async function instrumentSession() {
             },
           ];
           const say = (answer: string) => [{ type: 'text' as const, text: answer }];
+          const steps = codeRequests.get(phrase ?? '');
+          if (steps) {
+            if (last?.role === 'user') requests.push(text);
+            if (last?.role === 'toolResult') {
+              const answer = last.content
+                .flatMap(c => (c.type === 'text' ? [c.text] : []))
+                .join('');
+              toolResults.push({ name: last.toolName, text: answer, error: last.isError });
+              const step = steps[outputs.length - 1]!;
+              if (
+                last.toolName !== step.name ||
+                last.isError !== !!step.error ||
+                (step.expect && !step.expect.test(answer))
+              ) {
+                errors.push(`Unexpected reply from ${last.toolName}: ${answer.slice(-1000)}`);
+                return say(errors.at(-1)!);
+              }
+            }
+            const next = steps[outputs.length];
+            return next ? call(next.name, next.args) : say('Done.');
+          }
           if (last?.role === 'user') {
             requests.push(text);
             const parts =
@@ -393,6 +416,7 @@ export async function instrumentSession() {
     host,
     calls: () => modelCalls,
     requests,
+    toolResults,
     inputs,
     errors,
     pictures,

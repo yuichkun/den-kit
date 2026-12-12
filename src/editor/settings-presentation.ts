@@ -4,14 +4,12 @@ import type { AccessInfo, AIModel, AISettingsInfo, AISpeed } from '../host/ai.ts
 import type { UpdateStatus } from '../host/index.ts';
 
 /**
- * What Settings show: the AI's settings and the person's account with its provider (each null when the
- * host does not let the person manage it here, or there is nothing to choose now), the version and updates.
+ * The AI settings and connections the host offers. App updates and version are
+ * provided separately by the desktop lifecycle.
  */
 export interface SettingsInfo {
   ai: AISettingsInfo | null;
   access: AccessInfo | null;
-  version: string;
-  update?: UpdateStatus;
 }
 
 export function settingsLocked(info: SettingsInfo, busy: boolean) {

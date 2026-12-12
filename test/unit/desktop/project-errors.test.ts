@@ -63,4 +63,20 @@ describe('installed-app project recovery', () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(error.fix).toMatch(/Close any other den-kit windows/);
   });
+
+  it.each(['HTTP 401', 'HTTP 403', 'WebSocket connection failed', 'Connection timed out'])(
+    'keeps credentials out of %s recovery and diagnostics',
+    detail => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const error = desktopProjectError(
+        Error(detail + ' at https://example.org/?apiKey=private-key'),
+      );
+      expect(JSON.stringify([warn.mock.calls, error.message, error.fix])).not.toContain(
+        'private-key',
+      );
+      expect(error.fix).toMatch(/connection/);
+      if (detail.includes('timed out')) expect(error.message).toMatch(/longer/);
+      if (detail.includes('WebSocket')) expect(error.message).toMatch(/connect/);
+    },
+  );
 });

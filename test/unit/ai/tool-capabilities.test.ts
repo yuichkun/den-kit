@@ -1,12 +1,7 @@
 import { expect, it, vi } from 'vite-plus/test';
-import {
-  toolsFor,
-  developerInstructions,
-  KIT_TOOLS,
-  MUSIC_UI_TOPICS,
-} from '../../../src/ai/llm-spec.ts';
-import { editFeedback, editRefusal, musicTools } from '../../../bridge/pi/music-tools.ts';
-import { expandOps, uiReference } from '../../../src/ai/plugin-tools.ts';
+import { toolsFor, developerInstructions, KIT_TOOLS } from '../../../src/ai/llm-spec.ts';
+import { editFeedback, editRefusal } from '../../../bridge/pi/music-tools.ts';
+import { expandOps, uiReference, UI_TOPICS } from '../../../src/ai/plugin-tools.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
 import { emptyDocument } from '../../../src/work/schema.ts';
@@ -79,23 +74,28 @@ it('round-trips all sixteen tool envelopes between a mock runtime and an inert e
 it('keeps model guidance and tool declarations aligned with music edits', () => {
   const ctx = { workspace: true, subAgents: 4 };
   const full = JSON.stringify(toolsFor(ctx));
-  const tools = musicTools(ctx.subAgents);
-  const prompt = developerInstructions('den.delayFx', { ...ctx, musicEditsOnly: true });
-  const guide = [
-    prompt,
-    JSON.stringify(tools),
-    ...MUSIC_UI_TOPICS.map(topic => uiReference(topic, undefined, undefined, true)),
-  ].join('\\n');
+  const tools = toolsFor(ctx);
+  const prompt = developerInstructions('den.delayFx', ctx);
+  const guide = [prompt, JSON.stringify(tools), ...UI_TOPICS.map(topic => uiReference(topic))].join(
+    '\\n',
+  );
   expect(prompt).toContain('independent reads in one response');
   expect(prompt).toContain('kit_look and kit_listen together');
-  expect(guide).not.toMatch(
-    /wearLook|setStyle|putFace|placeMyPart|kit_bash|kit_write_codebox|kit_import_asset/,
-  );
   for (const text of [guide, full, developerInstructions('All', ctx)])
     expect(text).not.toMatch(
-      /setBrief|(?:design|plugin) brief|"brief":|underlay|laid under the editor/i,
+      /setBrief|(?:design|plugin) brief|"brief":|underlay|laid under the editor|Bitwig/i,
     );
   expect(full).toContain('kit_view_picture');
+  for (const name of [
+    'wearLook',
+    'setStyle',
+    'putFace',
+    'placeMyPart',
+    'kit_bash',
+    'kit_write_codebox',
+    'kit_import_asset',
+  ])
+    expect(guide).toContain(name);
   expect(tools.find(tool => tool.name === 'kit_apply_ops')?.inputSchema).toMatchObject({
     properties: {
       ops: {
@@ -108,19 +108,21 @@ it('keeps model guidance and tool declarations aligned with music edits', () => 
     },
   });
   expect(tools.find(tool => tool.name === 'kit_ui_reference')?.inputSchema).toMatchObject({
-    properties: { topic: { enum: MUSIC_UI_TOPICS } },
+    properties: { topic: { enum: UI_TOPICS } },
   });
   expect(JSON.stringify(toolsFor(ctx))).toBe(full);
   expect(developerInstructions('All', ctx)).toContain('wearLook');
 });
 
 it('gives the model the same decoration rules before edits and in the plugin reference', () => {
-  const apply = musicTools(0).find(tool => tool.name === 'kit_apply_ops')!;
-  const reference = uiReference('elements', undefined, undefined, true);
+  const apply = toolsFor({ workspace: true, subAgents: 0 }).find(
+    tool => tool.name === 'kit_apply_ops',
+  )!;
+  const reference = uiReference('elements');
   expect(apply.description).toContain(reference.split('\n')[0]);
   expect(apply.description).toContain('textStyle.color');
   expect(apply.description).toContain('shape "line"');
-  expect(apply.description).toContain('Omit fill, color, stroke and style directly on element');
+  expect(apply.description).toContain('Omit fill and stroke directly on element');
   for (const guide of [apply.description, reference]) {
     expect(guide).toContain('1-32 ASCII letters and digits starting with a lowercase letter');
     expect(guide).toContain('Omit element.id');
@@ -128,12 +130,14 @@ it('gives the model the same decoration rules before edits and in the plugin ref
     expect(guide).toContain('"front", "back", "forward" or "backward"');
     expect(guide).toContain('{"op":"arrange","ids":["title"],"to":"front"}');
   }
-  expect(uiReference(undefined, undefined, undefined, true)).not.toContain('a shape behind');
+  expect(uiReference(undefined)).toContain('a shape behind');
   expect(uiReference('elements')).toContain('style.stroke');
 });
 
 it('shows a control that wires its own input and a text style the editor accepts', () => {
-  const guide = musicTools(0).find(t => t.name === 'kit_apply_ops')!.description;
+  const guide = toolsFor({ workspace: true, subAgents: 0 }).find(
+    t => t.name === 'kit_apply_ops',
+  )!.description;
   const control = { op: 'addControl', for: { node: 'echo', port: 'mix' }, label: 'Mix' };
   const textStyle = { size: 24, weight: 600, color: 'fg', align: 'center' };
   expect(guide).toContain(JSON.stringify(control));
@@ -161,7 +165,7 @@ it('identifies the first rejected edit and gives the model a correction without 
   for (const [element, problem] of [
     [{ kind: 'shape', fill: 'orange' }, 'element.fill'],
     [{ kind: 'text', color: 'orange' }, 'element.color'],
-    [{ kind: 'shape', style: { fill: 'orange' } }, 'element.style'],
+    [{ kind: 'shape', stroke: 'orange' }, 'element.stroke'],
     [{ kind: 'divider' }, 'element.kind'],
     [{ kind: 'shape', tint: 'orange' }, 'unsupported field'],
   ] as const) {
@@ -174,19 +178,18 @@ it('identifies the first rejected edit and gives the model a correction without 
     expect(message).toContain('resend the complete batch');
     expect(message).not.toMatch(/orange|Example title|tint/);
   }
-  const edit = { op: 'updateElement', id: 'title', set: { color: 'orange' } };
-  expect(editFeedback(editRefusal({ ops: [edit] })!)).toContain('updateElement.set.color');
+  const edit = { op: 'updateElement', id: 'title', set: { fill: 'orange' } };
+  expect(editFeedback(editRefusal({ ops: [edit] })!)).toContain('updateElement.set.fill');
   const empty = editFeedback(editRefusal({ ops: [] })!);
   expect(empty).toContain('at least one operation');
   expect(empty).not.toContain('Edit #');
 });
 
 it('distinguishes an input control from a part parameter and explains how to wire existing outputs', () => {
-  const apply = musicTools(4).find(t => t.name === 'kit_apply_ops')!;
+  const apply = toolsFor({ workspace: true, subAgents: 4 }).find(t => t.name === 'kit_apply_ops')!;
   const prompt = developerInstructions('den.delayFx', {
     workspace: false,
     subAgents: 4,
-    musicEditsOnly: true,
   });
   expect(prompt).not.toContain('addControl, with labels and ranges');
   expect(prompt).toContain('reuse the existing Audio In and Out');

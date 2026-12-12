@@ -32,12 +32,11 @@ const chooseTheme = () => useTheme(themeId.value, { keep: true });
 const managed = !!(props.settings || props.access || props.lifecycle);
 const api = {
   async info(): Promise<SettingsInfo> {
-    const [ai, access, app] = await Promise.all([
+    const [ai, access] = await Promise.all([
       props.settings?.info() ?? null,
       props.access?.info() ?? null,
-      props.lifecycle?.info() ?? { version: '', update: undefined },
     ]);
-    return { ai, access, ...app };
+    return { ai, access };
   },
   saveSettings: (settings: AISettings) => props.settings!.save(settings),
   checkForUpdates: () => props.lifecycle?.checkForUpdates() ?? Promise.resolve(),
@@ -46,10 +45,12 @@ const api = {
 const dialog = ref<HTMLElement | null>(null);
 const previousFocus = document.activeElement as HTMLElement | null;
 const info = ref<SettingsInfo | null>(null);
+const app = ref<Awaited<ReturnType<Lifecycle['info']>>>();
+const appError = ref('');
 const version = computed(() => {
   const { build } = props;
   if (build?.commit) return `${build.version} (${build.commit.slice(0, 8)})`;
-  return build?.version ?? info.value?.version;
+  return build?.version ?? app.value?.version;
 });
 const model = ref('');
 const effort = ref('');
@@ -77,14 +78,35 @@ const shownSpeed = computed({
     speed.value = value;
   },
 });
-const locked = computed(() => (info.value ? settingsLocked(info.value, busy.value) : true));
-/** A request is running: the AI settings and the restart wait for it. */
-const aiBusy = computed(() => !!(info.value?.ai?.aiBusy || info.value?.access?.aiBusy));
-const update = computed(() => updatePresentation(info.value?.update));
+/** This window knows about its own request before the bridge reports all windows. */
+const aiBusy = computed(
+  () => !!(session.llm?.busy.value || info.value?.ai?.aiBusy || info.value?.access?.aiBusy),
+);
+const locked = computed(() =>
+  info.value ? settingsLocked(info.value, busy.value || aiBusy.value) : true,
+);
+const configuring = computed(() =>
+  info.value?.access?.ways.some(way => way.state.is === 'turning-on'),
+);
+const update = computed(() => updatePresentation(app.value?.update));
+
+// Version and updates come from the desktop, even while its AI bridge is offline.
+async function refreshApp(id: number) {
+  if (!props.lifecycle) return;
+  try {
+    const next = await withTimeout(props.lifecycle.info(), 10000);
+    if (disposed || id !== refreshId) return;
+    app.value = next;
+    appError.value = '';
+  } catch (e) {
+    if (!disposed && id === refreshId) appError.value = settingsError(e, 'load');
+  }
+}
 
 async function refresh() {
   const id = ++refreshId;
   refreshing = true;
+  const lifecycle = refreshApp(id);
   try {
     const next = await withTimeout(api.info(), 10000);
     if (disposed || id !== refreshId) return;
@@ -110,8 +132,12 @@ async function refresh() {
       speed.value = next.ai.settings.speed;
     }
   } catch (e) {
-    if (!disposed && id === refreshId) loadError.value = settingsError(e, 'load');
+    if (!disposed && id === refreshId) {
+      info.value = null;
+      loadError.value = settingsError(e, 'load');
+    }
   } finally {
+    await lifecycle;
     if (id === refreshId) {
       refreshing = false;
       if (!disposed) loading.value = false;
@@ -256,8 +282,8 @@ onBeforeUnmount(() => {
           Mute and reset the patch if a sample is invalid or its magnitude exceeds 64.
         </p>
       </div>
-      <div v-if="info && (info.access || info.ai || update)" class="settings-body">
-        <template v-if="info.access">
+      <div v-if="info?.access || info?.ai || update" class="settings-body">
+        <template v-if="info?.access">
           <h3>AI connections</h3>
           <section
             v-for="way in info.access.ways"
@@ -312,10 +338,23 @@ onBeforeUnmount(() => {
             </div>
           </section>
         </template>
-        <template v-if="info.ai">
+        <template v-if="info?.ai">
           <h3>AI settings</h3>
           <p v-if="info.ai.runtime.state === 'ok' && info.ai.runtime.plan" class="help">
             {{ info.ai.runtime.plan.name }}
+            <template v-if="info.ai.runtime.plan.rateLimit">
+              · {{ info.ai.runtime.plan.rateLimit.usedPercent }}% used<span
+                v-if="info.ai.runtime.plan.rateLimit.resetsAt"
+              >
+                · Resets
+                {{
+                  new Date(info.ai.runtime.plan.rateLimit.resetsAt * 1000).toLocaleString()
+                }}</span
+              >
+            </template>
+          </p>
+          <p v-else-if="info.ai.runtime.state === 'setup'" class="help">
+            {{ info.ai.runtime.fix }}
           </p>
           <label
             >Model<select
@@ -366,7 +405,7 @@ onBeforeUnmount(() => {
             >
           </div>
           <p v-if="info.ai.note" class="help" data-testid="settings-note">{{ info.ai.note }}</p>
-          <p v-if="aiBusy" class="help">
+          <p v-if="aiBusy && !configuring" class="help">
             You can change AI settings when the current request finishes.
           </p>
         </template>
@@ -376,7 +415,7 @@ onBeforeUnmount(() => {
           <div v-if="update.install || update.check" class="actions">
             <button
               v-if="update.install"
-              :disabled="busy || aiBusy"
+              :disabled="loading || busy || aiBusy"
               data-testid="desktop-update-install"
               @click="action(() => api.installUpdate(), 'update-install')"
             >
@@ -391,7 +430,10 @@ onBeforeUnmount(() => {
               Check for updates
             </button>
           </div>
-          <p v-if="update.install && aiBusy" class="help">
+          <p v-if="update.install && configuring" class="help">
+            Finish or cancel setup before restarting.
+          </p>
+          <p v-else-if="update.install && aiBusy" class="help">
             You can restart when the current AI request finishes. Your work is saved before den-kit
             restarts.
           </p>
@@ -399,7 +441,9 @@ onBeforeUnmount(() => {
         </template>
       </div>
       <p v-else-if="managed && loading" class="settings-body" role="status">Loading settings…</p>
-      <p v-if="error || loadError" class="settings-error" role="alert">{{ error || loadError }}</p>
+      <p v-if="error || loadError || appError" class="settings-error" role="alert">
+        {{ error || loadError || appError }}
+      </p>
       <footer v-if="version" data-testid="app-version" :title="build?.commit ?? undefined">
         den-kit {{ version }}
       </footer>

@@ -216,6 +216,15 @@ test('choosing an account keeps its supported preferences and a saved connection
     await plan.getByText('In use', { exact: false }).waitFor();
     await plan.getByRole('button', { name: 'Remove' }).click();
     await plan.getByRole('button', { name: 'Continue with ChatGPT' }).waitFor();
+    assert.equal((await host.access.info()).using, null);
+    await page
+      .getByRole('region', { name: 'Ollama' })
+      .getByRole('button', { name: 'Use', exact: true })
+      .click();
+    await page
+      .getByRole('region', { name: 'Ollama' })
+      .getByText('In use', { exact: false })
+      .waitFor();
     assert.equal((await host.access.info()).using, 'ollama');
   } finally {
     await h.close();
@@ -370,8 +379,25 @@ test('connect and select all four ways from desktop Settings and send a request 
           fixture.info.update = { state: 'ready', version: '0.2.2' };
           window.dispatchEvent(new Event('den-kit:update'));
         });
-        await page.getByTestId('desktop-update-ready').click();
-        await page.getByTestId('desktop-update-install').waitFor();
+        // The native update can arrive before the bridge reports AI activity.
+        const read = host.access.info;
+        let release!: () => void;
+        const delayed = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        host.access.info = async () => {
+          await delayed;
+          return read();
+        };
+        try {
+          await page.getByTestId('desktop-update-ready').click();
+          await page.getByTestId('desktop-update-install').waitFor();
+          assert.equal(await page.getByTestId('desktop-update-install').isDisabled(), true);
+        } finally {
+          host.access.info = read;
+          release();
+        }
+        await page.getByTestId('desktop-model').waitFor();
         assert.equal(await page.getByTestId('desktop-update-install').isDisabled(), true);
         assert.equal(await page.getByTestId('desktop-model').isDisabled(), true);
       }

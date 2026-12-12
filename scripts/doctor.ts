@@ -1,5 +1,5 @@
 // `vp run doctor`: checks the local setup step by step and says how to fix each problem.
-// Every run writes its results to .logs/doctor-*.json (secrets masked).
+// Only --deep contacts the configured development AI provider. Its report omits provider output.
 import { findPackageJSON } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { loadEnvFile } from '../bridge/env.ts';
 import { inNodeRange } from './node-range.ts';
 
+const deep = process.argv.includes('--deep');
 type Status = 'PASS' | 'WARN' | 'FAIL' | 'SKIP';
 const kit = dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
 loadEnvFile(join(kit, '.env'));
@@ -113,6 +114,20 @@ for (const [name, env, fallback] of [
   );
 }
 
+if (deep) {
+  try {
+    const { checkDevelopmentAI } = await import('./doctor-ai.ts');
+    await checkDevelopmentAI(process.env, report);
+  } catch {
+    report(
+      'FAIL',
+      'AI diagnostics',
+      'The connection check could not run.',
+      'Check dependencies, development AI settings and temporary storage.',
+    );
+  }
+}
+
 const width = Math.max(...results.map(r => r.name.length));
 for (const r of results)
   console.log(
@@ -127,6 +142,7 @@ try {
     JSON.stringify(
       {
         at: new Date().toISOString(),
+        deep,
         node: process.versions.node,
         platform: `${process.platform}-${process.arch}`,
         results,

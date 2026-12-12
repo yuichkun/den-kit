@@ -17,16 +17,25 @@ At the bottom of Settings, the version is followed by the first eight characters
 build’s Git commit when available. Hover over the version to see the full commit hash.
 
 Turn on a connection, then choose **Use** to send your next request through it.
-You can keep several connections enabled. Each remembers its own model settings.
+You can keep several connections enabled. Each remembers its own model settings. Removing the active connection
+leaves requests paused until you choose another. If the conversation belongs to a
+different or unknown connection, choose **Start new conversation** to send just your
+request and current work context, **Share conversation** to include earlier messages
+and tool results, or **Cancel** to send nothing.
+
+The model determines which reasoning levels are available. For a ChatGPT plan,
+search and Fast depend on the features the connected account reports. When the
+service reports usage, Settings shows the busiest window and its reset time if known.
+Choose **Manage usage** to see your account's usage page.
 On supported OpenAI API models, choosing Fast uses a higher-priced processing tier.
 [Fast mode pricing and availability](https://developers.openai.com/api/docs/guides/fast-mode).
 Enter an API key in the separate app window. Choose **Remove** when you finish using
 a connection. With a local model, start Ollama on this computer and install a model
 that supports tools before opening Settings.
 
-AI can change synthesis modules, layer parts and voices, place controls, and check a
-render of the instrument. Use the editor directly for custom code, project files and
-imports from a URL.
+Ask AI to change the sound or design the plugin. It can write a Codebox, import
+a public asset or build a Code Part using a package such as Three.js. Changes in one
+request undo together. See [Custom code parts](#custom-code-parts) for project setup on both Windows and macOS.
 
 The desktop app's interface is in English, and it bundles only English localizations, so Electron's menus and dialogs also appear in English.
 

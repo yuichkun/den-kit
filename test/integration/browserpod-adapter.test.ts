@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { shallowRef } from 'vue';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { starter } from '../../src/work/starters.ts';
@@ -10,6 +10,8 @@ import { AssetStore } from '../../src/work/asset-store.ts';
 import { PodSession } from '../../src/workspace/pod-session.ts';
 import { starterPart } from '../../src/workspace/template.ts';
 import { kitFiles } from '../../src/screen/kit-files.ts';
+import { framedWorkspace } from '../../web/framed-workspace.ts';
+import { testSession } from '../helpers/test-session.ts';
 import { serveWork } from '../../sandbox/policy.ts';
 import type { BrowserPod, FetchInit } from '@leaningtech/browserpod';
 import {
@@ -244,7 +246,12 @@ describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => 
       opinionatedFetch: (url: string, init: FetchInit) => init.defaultFetch(url, init),
       boot,
     };
-    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (name: string, _options: LockOptions, grant: LockGrantedCallback<void>) =>
+          grant({ name, mode: 'exclusive' }),
+      },
+    });
     vi.doMock('@leaningtech/browserpod', () => ({ BrowserPod: sdk }));
     try {
       const work = await bootBrowserPod({ work: 'alpha' });
@@ -279,6 +286,11 @@ describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => 
 describe('the pod session through the BrowserPod adapter', () => {
   let root: string, mock: MockBrowserPod, pod: PodSession;
   const doc = shallowRef(starter('bass', catalog));
+  const create = vi.fn(async () => {
+    const host = new BrowserPodHost(mock as unknown as BrowserPod);
+    await host.init();
+    return host;
+  });
   const commit = (intents: Intent[]) => {
     doc.value = applyIntents(doc.value, intents, catalog).doc;
     return { ok: true as const };
@@ -290,14 +302,7 @@ describe('the pod session through the BrowserPod adapter', () => {
     mock = new MockBrowserPod({ home });
     pod = new PodSession(
       { catalog, doc, assets: new AssetStore(), soundAssets: () => [], commit },
-      {
-        kind: 'browserpod',
-        create: async () => {
-          const h = new BrowserPodHost(mock as unknown as BrowserPod);
-          await h.init();
-          return h;
-        },
-      },
+      { kind: 'browserpod', create },
       kitFiles(),
     );
   });
@@ -315,10 +320,12 @@ describe('the pod session through the BrowserPod adapter', () => {
   it('boots once (git, npm install, Vite), runs TypeScript and ESLint, reads a new part back, and serves it', async () => {
     const [a, b] = await Promise.all([pod.ensure(), pod.ensure()]);
     expect(a).toBe(b);
+    expect(create).toHaveBeenCalledTimes(1);
     expect(pod.state.value).toBe('ready');
     expect((await pod.bash('git log --oneline', { who: 'ai' })).output).toContain('den-kit: start');
-    expect((await pod.bash('npm run check && npm run lint', { who: 'ai' })).exitCode).toBe(0);
     await pod.writeFile('src/parts/meter.ts', starterPart('meter'));
+    const checked = await pod.bash('npm run check && npm run lint', { who: 'ai' });
+    expect(checked.exitCode, checked.output).toBe(0);
     let landed: Intent[] = [];
     const { changes } = await pod.keepChanges(intents => {
       landed = intents;
@@ -333,24 +340,42 @@ describe('the pod session through the BrowserPod adapter', () => {
     ]);
     const files = await build();
     const editor = 'https://editor.example';
-    const page = await serveWork(
-      new Request('https://work.example/?part=meter', {
-        headers: { 'sec-fetch-dest': 'iframe', referer: editor },
-      }),
-      {
-        origins: [],
-        file: name => (files[name] ? { type: 'text/html', bytes: files[name] } : null),
-        refused() {},
-      },
-      editor,
-    );
+    const origin = 'https://work.example';
+    const get = (path: string, dest: 'iframe' | 'script') =>
+      serveWork(
+        new Request(origin + '/' + path, {
+          headers: { 'sec-fetch-dest': dest, referer: dest === 'iframe' ? editor : origin },
+        }),
+        {
+          origins: [],
+          file: name =>
+            files[name]
+              ? {
+                  type: name.endsWith('.html') ? 'text/html' : 'text/javascript',
+                  bytes: files[name],
+                }
+              : null,
+          refused() {},
+        },
+        editor,
+      );
+    const page = await get('?part=meter', 'iframe');
     expect(page.status).toBe(200);
     expect(page.headers.get('cross-origin-embedder-policy')).toBe('require-corp');
-    expect(await page.text()).toContain('script');
-    expect(Object.keys(files).some(name => name.includes('meter'))).toBe(true);
+    const html = await page.text();
+    expect(html).toContain('script');
+    expect(html).toContain('assets/');
+    const script = Object.keys(files).find(
+      name => name.startsWith('assets/meter-') && name.endsWith('.js'),
+    );
+    expect(script).toBeDefined();
+    const part = await get(script!, 'script');
+    expect(part.status).toBe(200);
+    expect(await part.text()).toContain('canvas');
   }, 240_000);
 
   it('builds new folders and their subsequent edits without restarting the builder', async () => {
+    const host = await pod.ensure();
     const first = 'den-kit-adapter-first',
       second = 'den-kit-adapter-second';
     await pod.bash(
@@ -361,7 +386,12 @@ describe('the pod session through the BrowserPod adapter', () => {
       'src/parts/meter.ts',
       "import { n } from '../lib/n';\n" + starterPart('meter').replace("'Colour'", 'n'),
     );
-    await pod.keepChanges(commit);
+    const keep = async (kind: 'new' | 'changed') => {
+      const { changes, refused } = await pod.keepChanges(commit);
+      expect(refused).toBeUndefined();
+      expect(changes['src/lib/n.ts']).toBe(kind);
+    };
+    await keep('new');
     const output = async () =>
       Object.values(await build())
         .map(bytes => new TextDecoder().decode(bytes))
@@ -370,12 +400,95 @@ describe('the pod session through the BrowserPod adapter', () => {
     await pod.bash('echo \'export const n = "den-kit-adapter-second";\' > src/lib/n.ts', {
       who: 'ai',
     });
-    await pod.keepChanges(commit);
+    await keep('changed');
     const next = await output();
     expect(next).toContain(second);
     expect(next).not.toContain(first);
     expect(
       mock.runs.filter(r => r.args.some(a => a.endsWith('/.den-kit/run/build.sh'))),
     ).toHaveLength(1);
+    expect(await pod.ensure()).toBe(host);
   }, 60_000);
+});
+
+describe('project startup in a work frame', () => {
+  // Let the real workspace exchange messages with the frame through its private port.
+  function frames(connect: (work: string, port: MessagePort) => void) {
+    const removed = vi.fn();
+    const boot = vi.fn(({ work }: { work: string }, origin: string, [port]: MessagePort[]) => {
+      expect(origin).toBe('http://localhost:5180');
+      connect(work, port);
+    });
+    vi.stubGlobal('crossOriginIsolated', true);
+    vi.stubGlobal('WebAssembly', { Memory: { prototype: { toResizableBuffer() {} } } });
+    vi.stubGlobal('location', { origin: 'http://localhost:5180' });
+    vi.stubGlobal('document', {
+      body: { append() {} },
+      createElement: () => ({
+        contentDocument: {
+          createElement: () => ({}),
+          head: { append: (script: { onload(): void }) => script.onload() },
+        },
+        contentWindow: { postMessage: boot },
+        remove: removed,
+      }),
+    });
+    return { boot, removed };
+  }
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('shares a slow start and removes its frame at the deadline before retrying', async () => {
+    const kit = testSession();
+    kit.loadStarter('bass');
+    const pod = new PodSession(kit, framedWorkspace, kitFiles());
+    vi.useFakeTimers();
+    const { boot, removed } = frames(() => {});
+    try {
+      const pending = pod.ensure();
+      expect(pod.ensure()).toBe(pending);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(boot).toHaveBeenCalledTimes(1);
+      expect(boot.mock.calls[0]![0].work).toBe(kit.doc.value.id);
+      const failed = expect(pending).rejects.toThrow('too long to start');
+      await vi.advanceTimersByTimeAsync(300_000);
+      await failed;
+      expect(removed).toHaveBeenCalledTimes(1);
+      expect(pod.state.value).toBe('unavailable');
+      expect(pod.fix.value).toMatch(/try/i);
+      const retry = expect(pod.ensure()).rejects.toThrow('too long to start');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(boot).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(300_000);
+      await retry;
+      expect(removed).toHaveBeenCalledTimes(2);
+    } finally {
+      pod.dispose();
+    }
+  });
+
+  it('isolates each work and rejects old commands when the frame closes', async () => {
+    const { removed } = frames((work, port) => {
+      port.postMessage({ id: 0, result: { home: '/home/' + work, settleMs: 1000 } });
+      port.onmessage = ({ data }) => {
+        if (data.method === 'readFile') port.postMessage({ id: data.id, result: work });
+      };
+    });
+    const first = await framedWorkspace.create('a');
+    const second = await framedWorkspace.create('b');
+    try {
+      expect(first.home).toBe('/home/a');
+      expect(await first.readFile('file')).toBe('a');
+      const pending = first.run('waiting');
+      first.dispose!();
+      await expect(pending).rejects.toThrow('closed');
+      await expect(first.readFile('file')).rejects.toThrow('closed');
+      expect(await second.readFile('file')).toBe('b');
+    } finally {
+      second.dispose!();
+    }
+    expect(removed).toHaveBeenCalledTimes(2);
+  });
 });

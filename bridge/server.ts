@@ -1,4 +1,4 @@
-// Loopback server for the editor and page telemetry.
+// Loopback server for the editor, AI requests and page telemetry.
 // Trust model: a connection must come from den-kit's page's Origin and present
 // the per-launch token in its first message within a few seconds; otherwise it
 // is closed with a code that says why (see CLOSE in bridge/protocol.ts).
@@ -33,6 +33,8 @@ export interface BridgeOptions {
   telemetry?: Telemetry;
   helloTimeoutMs?: number;
   heartbeatMs?: number;
+  /** Keep a tab's turns alive for a brief interruption of its connection. */
+  llmGraceMs?: number;
   log?: (line: string) => void;
   /** Packaged desktop app: serve its built renderer from the same loopback origin. */
   handleHttp?: (req: IncomingMessage, res: ServerResponse) => void;
@@ -80,7 +82,8 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
   const helloTimeoutMs = options.helloTimeoutMs ?? 5000;
   const log = options.log ?? (() => {});
   let origins = expandOrigins(options.origins ?? []);
-  const tabs = new Set<Tab>();
+  const tabs = new Map<string, Tab>();
+  const away = new Map<string, { turns: EditorTurns; timer: ReturnType<typeof setTimeout> }>();
   let nextTab = 1;
   const status = (): RuntimeStatus =>
     options.runtime?.status ?? { state: 'setup', fix: 'Choose an AI connection.' };
@@ -89,7 +92,7 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
   };
   const unsubscribe = options.runtime?.onStatus(value => {
-    for (const tab of tabs) send(tab.socket, { t: 'status', status: value });
+    for (const tab of tabs.values()) send(tab.socket, { t: 'status', status: value });
   });
   const originAllowed = (origin: string | undefined) => !!origin && origins.has(origin);
   // The page reads its per-launch token from its own origin with fetch().
@@ -144,6 +147,7 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       if (!tab) socket.close(CLOSE.helloTimeout, 'no hello');
     }, helloTimeoutMs);
     socket.on('message', (data, isBinary) => {
+      if (tab && tabs.get(tab.tab) !== tab) return;
       if (isBinary) {
         send(socket, { t: 'error', message: 'binary frames are not supported' });
         return;
@@ -183,18 +187,22 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
         }
         clearTimeout(helloTimer);
         // The same tab on a new socket (a reconnect that beat the old socket's close): the new one wins.
-        const previous = [...tabs].find(other => other.tab === parsed.tab);
-        if (previous) {
-          tabs.delete(previous);
-          previous.socket.close(CLOSE.replaced, 'replaced by a newer connection');
+        const previous = tabs.get(parsed.tab);
+        const held = away.get(parsed.tab);
+        if (held) {
+          clearTimeout(held.timer);
+          away.delete(parsed.tab);
         }
-        const turns = options.runtime
-          ? new EditorTurns(options.runtime, options.access ?? null, message =>
-              send(socket, message),
-            )
-          : null;
+        const deliver = (message: ServerMessage) => send(socket, message);
+        const turns =
+          previous?.turns ??
+          held?.turns ??
+          (options.runtime
+            ? new EditorTurns(options.runtime, options.access ?? null, deliver)
+            : null);
         tab = { turns, socket, id: `t${nextTab++}`, tab: parsed.tab, alive: true };
-        tabs.add(tab);
+        tabs.set(tab.tab, tab);
+        previous?.socket.close(CLOSE.replaced, 'replaced by a newer connection');
         socket.on('pong', () => {
           if (tab) tab.alive = true;
         });
@@ -203,18 +211,25 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
           protocol: PROTOCOL_VERSION,
           bridge: BRIDGE_VERSION,
           status: status(),
-          running: [],
+          running: turns?.requests ?? [],
         });
+        turns?.attach(deliver);
         return;
       }
       handle(tab, parsed);
     });
     socket.on('close', () => {
       clearTimeout(helloTimer);
-      if (tab) {
-        tab.turns?.close();
-        tabs.delete(tab);
-      }
+      if (!tab || tabs.get(tab.tab) !== tab) return;
+      const { tab: name, turns } = tab;
+      tabs.delete(name);
+      if (!turns?.detach()) return;
+      const timer = setTimeout(() => {
+        away.delete(name);
+        turns.close();
+      }, options.llmGraceMs ?? 30_000);
+      timer.unref();
+      away.set(name, { turns, timer });
     });
     socket.on('error', error => log(`socket error: ${error.message}`));
   }
@@ -264,7 +279,7 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
   }
 
   const heartbeat = setInterval(() => {
-    for (const t of tabs) {
+    for (const t of tabs.values()) {
       if (!t.alive) {
         t.socket.terminate();
         continue;
@@ -296,13 +311,18 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
     setOrigins(next) {
       origins = expandOrigins(next);
     },
-    tabs: () => [...tabs].map(({ id, tab }) => ({ id, tab })),
+    tabs: () => [...tabs.values()].map(({ id, tab }) => ({ id, tab })),
     async close() {
       clearInterval(heartbeat);
       unsubscribe?.();
-      for (const t of tabs) t.turns?.close();
+      for (const { turns, timer } of away.values()) {
+        clearTimeout(timer);
+        turns.close();
+      }
+      away.clear();
+      for (const t of tabs.values()) t.turns?.close();
       await options.runtime?.stop();
-      for (const t of tabs) t.socket.terminate();
+      for (const t of tabs.values()) t.socket.terminate();
       tabs.clear();
       wss.close();
       // Connections still open (such as kept-alive requests) would hold the close forever.

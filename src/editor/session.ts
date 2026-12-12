@@ -168,7 +168,7 @@ export class KitSession {
   readonly doc = shallowRef<PatchDocument>(emptyDocument('Untitled'));
   readonly history = markRaw(new History());
   /** The open work is this window's alone (another window holding it is refused). */
-  readonly lock = new WorkLock();
+  readonly lock: Pick<WorkLock, 'claim'>;
   /** Why this window cannot open the editor. A refused window saves nothing. */
   readonly refused = ref<string | null>(null);
   readonly historyVersion = ref(0);
@@ -296,6 +296,10 @@ export class KitSession {
     } = {},
   ) {
     this.host = options.host ?? null;
+    // The project disk belongs to the host. Standalone sessions with their own
+    // storage can open the same starter without claiming another window's disk.
+    this.lock =
+      this.host || options.storage === undefined ? new WorkLock() : { claim: async () => true };
     this.autosaveHeld = !!options.deferAutosave;
     this.keys = this.host?.keys ?? macKeys;
     this.screen = markRaw(

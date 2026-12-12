@@ -5,11 +5,45 @@ import type {
   AIAccess,
   AIState,
   RuntimeStatus,
+  LlmError,
   LlmInbound,
   ScreenCapture,
 } from '../../src/host/index.ts';
 import type { ClientMessage, ServerMessage } from '../../bridge/protocol.ts';
 import { BridgeClient } from './bridge-client.ts';
+
+export function unavailable(state: AIState): string {
+  if (state.connection === 'connecting') return 'Connecting to AI. Try again in a moment.';
+  if (state.connection !== 'online')
+    return 'The AI connection was lost. Click the AI status to reconnect, then resend your request.';
+  const { runtime } = state;
+  if (runtime.state === 'starting') return 'AI is starting. Try again in a moment.';
+  if (runtime.state === 'setup') return runtime.fix;
+  if (runtime.state === 'error') return [runtime.detail, runtime.fix].filter(Boolean).join(' ');
+  return 'AI is unavailable. Check the connection and try again.';
+}
+
+export function failure(error?: LlmError) {
+  if (error?.code === 'refused' && /^llm\.(start|steer) images/.test(error.message))
+    return {
+      message: 'The attached images could not be sent.',
+      fix: 'Remove some sketches or use smaller images, then send your request again.',
+    };
+  if (error?.code === 'refused' && /^llm\.(start|steer) (text|context)/.test(error.message))
+    return {
+      message: 'The request is too long.',
+      fix: 'Shorten the request or remove some notes, then send it again.',
+    };
+  if (
+    !error?.fix &&
+    /bridge is not connected|connection (?:was lost|ended)/i.test(error?.message ?? '')
+  )
+    return {
+      message: 'The AI connection was lost.',
+      fix: 'Click the AI status to reconnect, then resend your request.',
+    };
+  return { message: error?.message ?? 'The request could not finish.', fix: error?.fix };
+}
 
 export function editorAI(
   bridge: BridgeClient,
@@ -146,11 +180,8 @@ export function editorAI(
     },
     wording: {
       technical,
-      unavailable: s =>
-        s.connection === 'online' && s.runtime.state === 'setup'
-          ? s.runtime.fix
-          : 'AI is unavailable. Check the connection and try again.',
-      failure: e => ({ message: e?.message ?? 'The request could not finish.', fix: e?.fix }),
+      unavailable,
+      failure,
       stopped: () => 'Stopped.',
       activity: (_what, detail) => (technical ? (detail ?? null) : null),
       retrying: () => 'Reconnecting…',

@@ -5,12 +5,20 @@ import type {
   AISettings,
   AISettingsInfo,
   AIWay,
+  PlanLimit,
   RuntimeStatus,
 } from '../../src/host/ai.ts';
-import type { AgentRuntime, SteerRequest, TurnRequest, TurnSink } from '../runtime.ts';
+import {
+  steerAfterTurn,
+  type AgentRuntime,
+  type SteerRequest,
+  type TurnRequest,
+  type TurnSink,
+} from '../runtime.ts';
 import type { ConversationEngine } from './engine.ts';
-import { MAX_SECTIONS } from './limits.ts';
+import { MAX_PARENT_TURNS, MAX_SECTIONS } from './limits.ts';
 import { offeredModels, type Connection, type Route } from './providers.ts';
+import { requestFailure } from './request-failure.ts';
 
 export type Engine = Pick<
   ConversationEngine,
@@ -18,6 +26,8 @@ export type Engine = Pick<
 >;
 export interface SavedWay {
   accountLabel?: string;
+  /** A host-only opaque identifier for the saved account or key. */
+  owner?: string;
   catalog: Connection['catalog'];
   settings: AISettings;
   sealed?: string;
@@ -36,6 +46,13 @@ export interface HostSetup {
   save: (state: RouteState) => void;
   usage: () => Promise<void>;
   remove?: (route: Route, way: SavedWay) => Promise<void>;
+  history?: (
+    thread: string,
+    route: Route,
+    way: SavedWay,
+    destination: string,
+  ) => Promise<'continue' | 'new' | 'cancel'>;
+  remember?: (thread: string, route: Route, way: SavedWay) => void;
 }
 const labels: Record<Route, Omit<AIWay, 'state'>> = {
   plan: {
@@ -96,6 +113,20 @@ function settingsAfterSetup(models: AIModel[], previous?: AISettings): AISetting
   };
 }
 
+interface ActiveTurn {
+  sink: TurnSink;
+  waiting?: { request: SteerRequest; sink: TurnSink }[];
+}
+function refuseFollowUp(sink: TurnSink) {
+  sink.event({
+    kind: 'done',
+    status: 'failed',
+    ms: 0,
+    error: { message: 'Could not add this follow-up.', code: 'refused' },
+  });
+}
+const reconnect = 'Choose Reconnect AI in the AI panel.';
+
 export class RuntimeHost implements AgentRuntime {
   private saved: RouteState;
   private readonly setup: HostSetup;
@@ -103,10 +134,13 @@ export class RuntimeHost implements AgentRuntime {
   private failure = '';
   private changing = false;
   private closed = false;
-  private readonly starting = new Set<string>();
-  private readonly active = new Map<string, TurnSink>();
+  private recovering?: ReturnType<typeof setTimeout>;
+  private retried = false;
+  private readonly active = new Map<string, ActiveTurn>();
   private readonly pending = new Map<Route, AbortController>();
   private readonly errors = new Map<Route, string>();
+  private readonly renew = new Map<Route, string>();
+  private rateLimit: PlanLimit | null = null;
   private readonly listeners = new Set<(state: RuntimeStatus) => void>();
   constructor(setup: HostSetup) {
     this.setup = setup;
@@ -116,9 +150,13 @@ export class RuntimeHost implements AgentRuntime {
     return (this.engine ??= this.setup.engine());
   }
   get status(): RuntimeStatus {
-    if (this.failure)
-      return { state: 'error', detail: this.failure, fix: 'Restart AI in Settings.' };
+    if (this.pending.size)
+      return { state: 'setup', fix: 'Finish or cancel connection setup in Settings first.' };
+    if (this.changing) return { state: 'starting' };
+    if (this.failure) return { state: 'error', detail: this.failure, fix: reconnect };
     const id = this.saved.using;
+    const fix = id && this.renew.get(id);
+    if (fix) return { state: 'setup', fix };
     const way = id && this.saved.enabled[id];
     const model = way && way.catalog.find(m => m.id === way.settings.model);
     if (!model)
@@ -127,7 +165,7 @@ export class RuntimeHost implements AgentRuntime {
       state: 'ok',
       model: model.name,
       capabilities: {
-        musicEditsOnly: true,
+        verifyEdits: true,
         images: model.images,
         subAgents: MAX_SECTIONS,
         webSearch: model.webSearch === true,
@@ -137,7 +175,7 @@ export class RuntimeHost implements AgentRuntime {
         id === 'plan'
           ? {
               name: 'Using ChatGPT plan' + (way.accountLabel ? ' · ' + way.accountLabel : ''),
-              rateLimit: null,
+              rateLimit: this.rateLimit,
             }
           : null,
     };
@@ -157,6 +195,7 @@ export class RuntimeHost implements AgentRuntime {
     this.update();
   }
   private idle() {
+    if (this.pending.size) throw Error('Finish or cancel connection setup first.');
     if (this.active.size || this.changing || this.closed)
       throw Error('Wait for the current request.');
   }
@@ -164,7 +203,7 @@ export class RuntimeHost implements AgentRuntime {
     return {
       ways: Object.entries(labels).map(([key, label]): AIWay => {
         const id = route(key);
-        const error = this.errors.get(id);
+        const error = this.errors.get(id) ?? this.renew.get(id);
         const state: AIWay['state'] = this.pending.has(id)
           ? { is: 'turning-on', step: 'waiting' }
           : this.saved.enabled[id]
@@ -184,7 +223,7 @@ export class RuntimeHost implements AgentRuntime {
       ? {
           settings: way.settings,
           models: modelList(id, way),
-          aiBusy: this.active.size > 0,
+          aiBusy: this.active.size > 0 || this.changing || this.pending.size > 0,
           runtime: this.status,
         }
       : null;
@@ -205,14 +244,18 @@ export class RuntimeHost implements AgentRuntime {
     },
   };
   readonly access: AIAccess = {
-    info: async () => ({ ...this.ways(), aiBusy: this.active.size > 0 || this.changing }),
+    info: async () => ({
+      ...this.ways(),
+      aiBusy: this.active.size > 0 || this.changing || this.pending.size > 0,
+    }),
     turnOn: async key => {
       this.idle();
       const id = route(key);
-      if (this.pending.has(id) || (this.saved.enabled[id] && id !== 'plan')) return;
+      if (this.saved.enabled[id] && id !== 'plan') return;
       const control = new AbortController();
       this.pending.set(id, control);
       this.errors.delete(id);
+      this.update();
       void this.setup
         .enable(id, control.signal)
         .then(row => {
@@ -226,6 +269,8 @@ export class RuntimeHost implements AgentRuntime {
               [id]: { ...row, settings },
             },
           });
+          this.renew.delete(id);
+          if (id === 'plan') this.rateLimit = null;
         })
         .catch(() => {
           if (!control.signal.aborted)
@@ -264,116 +309,191 @@ export class RuntimeHost implements AgentRuntime {
     const way = this.saved.enabled[id];
     if (!way) return;
     this.changing = true;
+    this.update();
     try {
-      this.pending.get(id)?.abort();
       await this.setup.remove?.(id, way);
       const enabled = { ...this.saved.enabled };
       delete enabled[id];
-      const using =
-        this.saved.using === id ? ((Object.keys(enabled)[0] as Route) ?? null) : this.saved.using;
+      const using = this.saved.using === id ? null : this.saved.using;
       this.commit({ enabled, using });
       this.errors.delete(id);
+      this.renew.delete(id);
+      if (id === 'plan') this.rateLimit = null;
     } finally {
       this.changing = false;
+      this.update();
     }
   }
 
+  private async prepare(request: TurnRequest, id: Route, way: SavedWay) {
+    let turn = request;
+    if (request.thread && this.setup.history) {
+      const destination = [labels[id].name, way.accountLabel].filter(Boolean).join(' · ');
+      const choice = await this.setup.history(request.thread, id, way, destination);
+      if (choice === 'cancel' || !this.active.has(request.id)) return null;
+      if (choice === 'new') turn = { ...request, thread: undefined };
+    }
+    const credential = await this.setup.secret(id, way);
+    return { turn, credential };
+  }
+
+  // Reserve shutdown before saving the renderer so another window cannot start a turn.
+  prepareForUpdate() {
+    if (this.active.size) throw Error('Finish the current AI request before restarting.');
+    this.closed = true;
+    clearTimeout(this.recovering);
+  }
   startTurn(request: TurnRequest, sink: TurnSink) {
     const id = this.saved.using,
       way = id && this.saved.enabled[id];
-    if (!id || !way || this.closed || this.changing || this.pending.has(id) || this.failure)
+    if (!id || !way || this.closed || this.changing || this.pending.size || this.failure)
       throw Error('Choose a connection first.');
-    this.active.set(request.id, sink);
-    this.starting.add(request.id);
+    if (this.renew.has(id)) throw Error('Renew this connection first.');
+    if (this.active.size >= MAX_PARENT_TURNS) {
+      sink.event({
+        kind: 'done',
+        status: 'failed',
+        ms: 0,
+        error: { message: 'Four AI requests are already running. Wait for one to finish.' },
+      });
+      return;
+    }
+    const current: ActiveTurn = { sink, waiting: [] };
+    this.active.set(request.id, current);
     const outcome: TurnSink = {
       call: sink.call,
       event: (event, agent) => {
-        if (!this.active.has(request.id)) return;
+        if (this.active.get(request.id) !== current) return;
+        if (event.kind === 'thread' && !agent) this.setup.remember?.(event.thread, id, way);
         if (event.kind === 'done' && !agent) {
+          if (id === 'plan' && event.rateLimit) this.rateLimit = event.rateLimit;
+          if (event.status === 'failed' && event.error.code === 'auth')
+            this.renew.set(id, this.setup.setupHint ?? event.error.fix ?? event.error.message);
           this.active.delete(request.id);
-          this.starting.delete(request.id);
+          if (event.status === 'completed') this.retried = false;
+          for (const follow of current.waiting ?? []) refuseFollowUp(follow.sink);
           this.update();
         }
         sink.event(event, agent);
       },
     };
-    void this.setup
-      .secret(id, way)
-      .then(credential => {
-        this.starting.delete(request.id);
-        if (this.active.has(request.id))
-          this.worker.start(
-            request,
-            { route: id, catalog: way.catalog, credential },
-            way.settings,
-            outcome,
-          );
+    void this.prepare(request, id, way)
+      .then(prepared => {
+        if (this.active.get(request.id) !== current) return;
+        if (!prepared) return outcome.event({ kind: 'done', status: 'interrupted', ms: 0 });
+        const { credential, turn } = prepared;
+        this.worker.start(
+          turn,
+          { route: id, catalog: way.catalog, credential },
+          way.settings,
+          outcome,
+        );
+        const waiting = current.waiting;
+        current.waiting = undefined;
+        if (this.active.get(request.id) === current)
+          for (const follow of waiting ?? []) this.sendSteer(follow.request, follow.sink);
       })
-      .catch(() =>
+      .catch(error =>
         outcome.event({
           kind: 'done',
           status: 'failed',
           ms: 0,
-          error: { message: 'Could not open this connection.' },
+          error: requestFailure(error, id, true),
         }),
       );
   }
   steer(request: SteerRequest, sink: TurnSink) {
-    void this.worker.steer(request, sink).catch(() =>
-      sink.event({
-        kind: 'done',
-        status: 'failed',
-        ms: 0,
-        error: { message: 'Could not add this follow-up.', code: 'refused' },
-      }),
-    );
+    const turn = this.active.get(request.target);
+    if (!turn) return steerAfterTurn(sink);
+    if (turn.waiting) {
+      turn.waiting.push({ request, sink });
+      return;
+    }
+    this.sendSteer(request, sink);
+  }
+  private sendSteer(request: SteerRequest, sink: TurnSink) {
+    void this.worker.steer(request, sink).catch(() => refuseFollowUp(sink));
   }
   stopTurn(id: string) {
-    const sink = this.active.get(id);
-    if (!sink) return;
-    if (this.starting.delete(id)) {
+    const turn = this.active.get(id);
+    if (!turn) return;
+    if (turn.waiting) {
       this.active.delete(id);
-      sink.event({ kind: 'done', status: 'interrupted', ms: 0 });
+      for (const follow of turn.waiting) steerAfterTurn(follow.sink);
+      turn.sink.event({ kind: 'done', status: 'interrupted', ms: 0 });
       this.update();
       return;
     }
-    void this.engine?.stop(id).catch(() => this.crashed());
+    const worker = this.engine;
+    void worker?.stop(id).catch(() => {
+      if (this.engine === worker) this.crashed();
+    });
   }
   toolResult(...args: Parameters<Engine['result']>) {
     this.engine?.result(...args);
   }
-  conversation(id: string) {
-    return this.worker.conversation(id);
+  // Editors refresh history on status changes, including a worker failure.
+  // Only recovery or an explicit reconnect may relaunch it after a crash.
+  private get historyWorker() {
+    return this.closed || this.changing || this.failure ? null : this.worker;
   }
-  forget(id: string) {
-    return this.worker.forget(id);
+  async conversation(id: string) {
+    return this.historyWorker?.conversation(id) ?? null;
+  }
+  async forget(id: string) {
+    const worker = this.historyWorker;
+    if (!worker) throw Error('Conversation storage is unavailable.');
+    await worker.forget(id);
   }
   crashed() {
     this.engine = null;
-    this.starting.clear();
     this.failure = 'The AI process stopped.';
-    for (const [id, sink] of this.active) {
+    for (const [id, turn] of this.active) {
       this.active.delete(id);
-      sink.event({ kind: 'done', status: 'failed', ms: 0, error: { message: this.failure } });
+      for (const follow of turn.waiting ?? []) refuseFollowUp(follow.sink);
+      turn.sink.event({
+        kind: 'done',
+        status: 'failed',
+        ms: 0,
+        error: { message: this.failure, fix: reconnect },
+      });
+    }
+    // A broken installation must not relaunch forever. A completed request earns another attempt.
+    if (!this.closed && !this.retried) {
+      this.retried = true;
+      this.recovering = setTimeout(() => {
+        try {
+          void this.worker;
+          this.failure = '';
+        } catch {
+          // The manual reconnect action remains available.
+        }
+        this.update();
+      }, 2000);
     }
     this.update();
   }
   async restart() {
     this.idle();
+    clearTimeout(this.recovering);
+    this.retried = false;
     this.changing = true;
+    this.update();
     try {
       await this.engine?.close();
       this.engine = null;
       if (this.setup.reload) this.saved = await this.setup.reload();
-      this.failure = '';
+      if (this.closed) return;
       void this.worker;
-      this.update();
+      this.failure = '';
     } finally {
       this.changing = false;
+      this.update();
     }
   }
   async stop() {
     this.closed = true;
+    clearTimeout(this.recovering);
     for (const p of this.pending.values()) p.abort();
     for (const id of this.active.keys()) this.stopTurn(id);
     await this.engine?.close();

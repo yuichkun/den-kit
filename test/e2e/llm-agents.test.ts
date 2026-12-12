@@ -115,6 +115,10 @@ describe("an LLM request with the runtime's sub-agents", () => {
         ],
       );
       assert.equal(line.tokens, fixture.calls() * 16);
+      for (const lane of line.agents) {
+        assert.equal(lane.message, 'Finished my section.');
+        assert.equal(lane.tokens, 3 * 16); // Claim, edit and completion.
+      }
       assert.ok(
         line.steps.includes('started sound') && line.steps.includes('started screen'),
         line.steps.join(' | '),

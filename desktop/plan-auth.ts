@@ -14,6 +14,7 @@ export interface Profile {
   client: string;
   subject: string;
   label: string;
+  owner?: string;
   tokens?: Issued;
 }
 export interface PlanRegistrations {
@@ -26,6 +27,22 @@ export const newRegistrations = (): PlanRegistrations => ({
   active: null,
   profiles: [],
 });
+// Only the connection record chooses the profile to use. Saving an authorization
+// does not switch accounts. Older records have a label and a vault selection.
+export interface AccountChoice {
+  accountLabel?: string;
+  owner?: string;
+}
+function selectedProfile(state: PlanRegistrations, choice: AccountChoice) {
+  const matches = state.profiles.filter(
+    p =>
+      p.label === choice.accountLabel &&
+      (choice.owner ? p.owner === choice.owner : p.client === state.active),
+  );
+  if (matches.length !== 1)
+    throw Object.assign(Error('Choose your account again in Settings.'), { code: 'auth' });
+  return matches[0]!;
+}
 const jwks = createRemoteJWKSet(new URL(issuer + '/.well-known/jwks.json'), {
   timeoutDuration: 10000,
 });
@@ -123,7 +140,11 @@ export class PlanAccounts {
         : AbortSignal.timeout(15000),
       body: new URLSearchParams({ ...fields, resource }),
     });
-    if (!response.ok) throw Error('Sign-in needs to be renewed.');
+    if (!response.ok) {
+      if ([400, 401, 403].includes(response.status))
+        throw Object.assign(Error('Sign-in needs to be renewed.'), { code: 'auth' });
+      throw Object.assign(Error('The sign-in service is unavailable.'), { code: 'connection' });
+    }
     const x = await response.json();
     if (
       typeof x.access_token !== 'string' ||
@@ -136,12 +157,12 @@ export class PlanAccounts {
       typeof x.token_type !== 'string' ||
       x.token_type.toLowerCase() !== 'bearer'
     )
-      throw Error('Incomplete token response.');
+      throw Object.assign(Error('Incomplete token response.'), { code: 'auth' });
     if (
       (fields.grant_type === 'authorization_code' || x.scope !== undefined) &&
       (typeof x.scope !== 'string' || !x.scope.split(' ').includes(requiredScope))
     )
-      throw Error('Plan use was not authorized.');
+      throw Object.assign(Error('Plan use was not authorized.'), { code: 'auth' });
     return {
       access: x.access_token as string,
       refresh: x.refresh_token as string,
@@ -154,7 +175,7 @@ export class PlanAccounts {
     return this.serialize(async () => {
       const registrations = await this.service.read();
       const selected = await this.service.choose(registrations.profiles);
-      if (!selected) return null;
+      if (!selected || signal.aborted) return null;
       const profile =
         selected === 'new' ? undefined : registrations.profiles.find(p => p.client === selected);
       if (selected !== 'new' && !profile) throw Error('Unknown registration.');
@@ -218,24 +239,26 @@ export class PlanAccounts {
         client: issued,
         subject: payload.sub,
         label: previous?.label ?? 'Account ' + (registrations.profiles.length + 1),
+        owner: previous?.owner ?? randomUUID(),
         tokens,
       };
       const verified = await verify(tokens.access);
       signal.throwIfAborted();
       await this.service.save({
         ...registrations,
-        active: issued,
         profiles: [...registrations.profiles.filter(p => p.client !== issued), next],
       });
+      if (signal.aborted) return null;
       if (!previous) await this.service.welcome();
-      return { verified, label: next.label };
+      return { verified, accountLabel: next.label, owner: next.owner };
     });
   }
-  access() {
+  access(choice: AccountChoice) {
     return this.serialize(async () => {
       const state = await this.service.read(),
-        p = state.profiles.find(p => p.client === state.active);
-      if (!p?.tokens) throw Error('Sign in to continue.');
+        p = selectedProfile(state, choice);
+      if (!p.tokens?.access || !p.tokens.refresh)
+        throw Object.assign(Error('Sign in to continue.'), { code: 'auth' });
       if (p.tokens.expires > Date.now() + 60000) return p.tokens.access;
       const renewed = await this.exchange({
         grant_type: 'refresh_token',
@@ -248,11 +271,11 @@ export class PlanAccounts {
       return renewed.access;
     });
   }
-  remove() {
+  remove(choice: AccountChoice) {
     return this.serialize(async () => {
       const state = await this.service.read(),
-        p = state.profiles.find(p => p.client === state.active);
-      if (!p?.tokens) return;
+        p = selectedProfile(state, choice);
+      if (!p.tokens) return;
       const request = this.service.request ?? fetch;
       const get = await request(issuer + '/.well-known/openid-configuration', {
         redirect: 'error',
@@ -281,7 +304,7 @@ export class PlanAccounts {
       if (result.status !== 200)
         throw Error('Could not confirm sign-out. Try removing the connection again.');
       delete p.tokens;
-      state.active = null;
+      if (state.active === p.client) state.active = null;
       await this.service.save(state);
     });
   }

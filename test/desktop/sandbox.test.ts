@@ -71,7 +71,11 @@ if (work === 'allowed') {
   pc.createOffer().then(o => pc.setLocalDescription(o));
 }
 out.gum = await settle(navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'granted', () => 'denied'));
-out.midi = await settle(navigator.requestMIDIAccess().then(() => 'granted', () => 'denied'));
+out.midiPermission = await settle(navigator.permissions.query({ name: 'midi', sysex: true }).then(s => s.state));
+out.midi = await settle(navigator.requestMIDIAccess().then(() => 'granted', e => {
+  out.midiError = e.name;
+  return 'denied';
+}));
 out.tries = await Promise.all(tries);
 parent.postMessage(out, '*');
 // Leaving the frame: none of these may reach anywhere, not even an allowed origin.
@@ -219,11 +223,18 @@ describe('the sandbox in Electron', () => {
     assert.ok(turn.allowed > 0, 'TURN to the allowed host goes through');
   });
 
+  it('grants MIDI permission only to the work that has it enabled', async () => {
+    const results = await page.evaluate(() => (window as any).results);
+    assert.equal(results.devices.midiPermission, 'granted');
+    assert.equal(results.allowed.midiPermission, 'denied');
+  });
+
   it("devices follow the frame's work", async () => {
     const results = await page.evaluate(() => (window as any).results);
     assert.deepEqual(
       { gum: results.devices.gum, midi: results.devices.midi },
       { gum: 'granted', midi: 'granted' },
+      results.devices.midiError,
     );
     assert.deepEqual(
       { gum: results.allowed.gum, midi: results.allowed.midi },
@@ -237,7 +248,7 @@ describe('the sandbox in Electron', () => {
       secret: string;
       refused: Array<{ work: string; blocked: string }>;
     };
-    const status = (secret?: string) =>
+    const status = (secret?: string, fromEditor = true) =>
       new Promise<number>((resolve, reject) => {
         const req = request(
           {
@@ -246,9 +257,8 @@ describe('the sandbox in Electron', () => {
             path: '/part.html?work=allowed',
             headers: {
               host: `allowed.localhost:${t.port}`,
-              // Both cases model the same frame load from the test editor.
               'sec-fetch-dest': 'iframe',
-              referer: page.url(),
+              ...(fromEditor ? { referer: `http://127.0.0.1:${t.port}/` } : {}),
               ...(secret ? { 'x-den-kit-sandbox': secret } : {}),
             },
           },
@@ -261,6 +271,7 @@ describe('the sandbox in Electron', () => {
         req.end();
       });
     assert.equal(await status(), 403);
+    assert.equal(await status(t.secret, false), 403);
     assert.equal(await status(t.secret), 200);
     assert.ok(
       t.refused.some(r => r.work === 'allowed' && r.blocked.includes('blocked.test')),

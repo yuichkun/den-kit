@@ -44,11 +44,11 @@ export class WorkLock {
 
   private async request(id: string): Promise<boolean> {
     const release = await claimLock(`den-kit:work:${id}`);
-    if (!release) return false;
     if (this.wanted !== id) {
-      release();
+      release?.();
       return true;
     }
+    if (!release) return false;
     this.held?.release();
     this.held = { id, release };
     return true;
