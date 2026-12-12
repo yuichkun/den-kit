@@ -1,6 +1,7 @@
 import { shallowRef, watch, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
+import { commit, History } from '../../../src/work/history.ts';
 import { starter } from '../../../src/work/starters.ts';
 import type { PatchDocument } from '../../../src/work/schema.ts';
 import type { PodHost, PodProcess } from '../../../src/host/workspace.ts';
@@ -347,5 +348,60 @@ describe('explicit project preview retry', () => {
     expect(h.starts).toHaveLength(3);
     expect(h.starts[2]!.running).toBe(true);
     expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers when Undo restores the last installed manifest after a failed AI dependency edit', async () => {
+    const h = harness();
+    await boot(h);
+    const doc = h.session.doc as Ref<PatchDocument>;
+    const original = textFiles(doc.value.files)['package.json']!;
+    const pkg = JSON.parse(original);
+    pkg.dependencies = { ...pkg.dependencies, three: '0.180.0' };
+    const history = new History();
+    h.failInstallation(true);
+    await h.pod.writeFile('package.json', JSON.stringify(pkg));
+    const keeping = h.pod.keepChanges(intents => {
+      const edit = commit(history, doc.value, intents, catalog, {
+        author: { kind: 'ai-llm', take: 'screen' },
+      });
+      if (!edit.ok) throw edit.error;
+      doc.value = edit.doc;
+      return { ok: true };
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await keeping).changes).toEqual({ 'package.json': 'changed' });
+    expect(h.pod.state.value).toBe('failed');
+    expect(h.pod.retryable).toBe(false);
+
+    h.failInstallation(false);
+    const restored = history.undo(doc.value);
+    if (!restored || 'error' in restored) throw new Error('Expected to undo the manifest edit');
+    doc.value = restored.doc;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await h.pod.readFile('package.json')).toBe(original);
+    expect(h.pod.state.value).toBe('ready');
+    expect(h.pod.fix.value).toBeUndefined();
+    expect(h.starts.filter(p => p.running)).toHaveLength(1);
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks the restored manifest after a failed edit in the file editor', async () => {
+    const h = harness();
+    await boot(h);
+    const doc = h.session.doc as Ref<PatchDocument>;
+    const initial = doc.value;
+    const pkg = JSON.parse(textFiles(initial.files)['package.json']!);
+    pkg.dependencies = { ...pkg.dependencies, three: '0.180.0' };
+    h.failInstallation(true);
+    doc.value = {
+      ...initial,
+      files: { ...initial.files, 'package.json': { text: JSON.stringify(pkg) } },
+    };
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.pod.state.value).toBe('failed');
+    h.failInstallation(false);
+    doc.value = initial;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.pod.state.value).toBe('ready');
   });
 });

@@ -438,7 +438,7 @@ export function podCheck(): PodCheck {
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto 38%;
+  grid-template-rows: auto minmax(0, 1fr) auto auto 38%;
   background: var(--app-chrome);
   color: var(--text-primary);
 }
@@ -621,6 +621,7 @@ export function podCheck(): PodCheck {
   word-break: break-word;
 }
 .terminal {
+  grid-row: -2;
   display: grid;
   grid-template-rows: 1fr auto;
   border-top: 1px solid var(--line-subtle);

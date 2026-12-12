@@ -48,7 +48,7 @@ const workFonts = inject(WORK_FONTS, null);
 // A family stays installed in this frame until its file changes or the frame reloads.
 const sentFonts = new Map<string, string | undefined>();
 let lookRevision = 0;
-// A reused iframe can name a different work by the time an asset has been read.
+// A different frame or page can be active by the time an asset has been read.
 let loadRevision = 0;
 let needsInit = false;
 let acceptsFonts = false;
@@ -363,49 +363,45 @@ function tick(t: number) {
   );
 }
 
-function load() {
-  const f = frame.value,
-    s = src.value;
-  if (!f) return;
-  loadRevision++;
-  lookRevision++;
-  if (!s) {
-    // The host has no build for this work yet.
-    if (f.getAttribute('src') && f.getAttribute('src') !== 'about:blank') {
-      f.src = 'about:blank';
-      hello = 0;
+// A retired page may still have messages in flight. Give each publication
+// its own window even when the build or permissions change on the same origin.
+watch(
+  frame,
+  (f, _, onCleanup) => {
+    if (!f || !src.value) {
       state.value = pod?.state.value === 'unavailable' ? 'off' : 'waiting';
+      return;
     }
-    return;
-  }
-  hello = 0;
-  state.value = 'loading';
-  error.value = null;
-  report({ state: 'loading', error: undefined });
-  // Even at the same address: the page there has said hello already and would not again.
-  f.src = s;
-}
+    state.value = 'loading';
+    error.value = null;
+    report({ state: 'loading', error: undefined });
+    // Load the cross-origin page without credentials.
+    f.setAttribute('credentialless', '');
+    CODE_FRAMES.set(f, picture);
+    f.src = src.value;
+    onCleanup(() => {
+      CODE_FRAMES.delete(f);
+      hello = 0;
+      loadRevision++;
+      lookRevision++;
+      for (const done of waits.values()) done(null);
+      waits.clear();
+    });
+  },
+  { flush: 'post' },
+);
 
 onMounted(() => {
-  // A frame from another origin inside this cross-origin-isolated page: loaded without credentials (no COEP needed from it).
-  frame.value?.setAttribute('credentialless', '');
   window.addEventListener('message', onMessage);
-  if (frame.value) CODE_FRAMES.set(frame.value, picture);
   raf = requestAnimationFrame(tick);
-  if (src.value) load();
-  else if (pod?.available && !props.preview) pod.ensure().catch(() => undefined);
+  if (!src.value && pod?.available && !props.preview) pod.ensure().catch(() => undefined);
 });
 onBeforeUnmount(() => {
-  loadRevision++;
-  lookRevision++;
   cancelAnimationFrame(raf);
   window.removeEventListener('message', onMessage);
   if (reloadTimer) clearTimeout(reloadTimer);
   if (missingTimer) clearTimeout(missingTimer);
-  for (const done of waits.values()) done(null);
-  waits.clear();
 });
-watch(src, () => load());
 watch(pixelRatio, value => post({ type: 'pixelRatio', pixelRatio: value }));
 if (workFonts)
   watch(
@@ -472,6 +468,8 @@ defineExpose({ state, error });
     :data-code-error="state === 'error' || state === 'missing' ? (error ?? undefined) : undefined"
   >
     <iframe
+      v-if="src"
+      :key="src"
       ref="frame"
       class="page"
       title="code part"

@@ -1,5 +1,5 @@
 // The host serves the last successful build on this work’s origin. Builds and permissions are stored by work ID.
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import type { Allowed, Device, Host } from '../host/index.ts';
 import type { CodePartSource } from '../screen/code-frames.ts';
 import type { PodSession } from '../workspace/pod-session.ts';
@@ -87,6 +87,10 @@ export class CodeParts {
   /** Bumped when the build is read or kept, so an older read does not land over a newer build. */
   private builtVersion = 0;
   private writes = Promise.resolve();
+  private restoring = Promise.resolve();
+  private readonly fingerprint = computed(() => this.builtFrom());
+  private readonly building = ref(false);
+  private readonly publishing = ref(false);
 
   constructor(session: KitSession, pod: PodSession, host: Host) {
     this.session = session;
@@ -141,31 +145,32 @@ export class CodeParts {
         this.allowed.value = NONE;
         this.refused.value = [];
         this.built.value = null;
-        void host.storage.read(`${KEY}${id}`).then(
+        const allowed = host.storage.read(`${KEY}${id}`).then(
           text => {
             if (work() === id) this.allowed.value = parse(text);
           },
           () => undefined,
         );
         const version = ++this.builtVersion;
-        void host.storage.read(`${BUILT_KEY}${id}`).then(
+        const built = host.storage.read(`${BUILT_KEY}${id}`).then(
           text => {
             if (work() === id && version === this.builtVersion) this.built.value = parseBuilt(text);
           },
           () => undefined,
         );
+        this.restoring = Promise.all([allowed, built]).then(() => undefined);
       },
       // Import calls keep() in the same turn as the work change. Start the
       // storage read first so it cannot supersede the incoming playable build.
       { immediate: true, flush: 'sync' },
     );
-    const fingerprint = computed(() => this.builtFrom());
     let revision = 0;
     watch(
-      () => [pod.state.value, work(), fingerprint.value] as const,
+      () => [pod.state.value, work(), this.fingerprint.value] as const,
       async ([state, id, from]) => {
         const current = ++revision;
-        if (!sandbox || state !== 'ready' || this.built.value?.from === from) return;
+        this.building.value = !!sandbox && state === 'ready' && this.built.value?.from !== from;
+        if (!this.building.value) return;
         const doc = session.doc.value;
         try {
           const files = await pod.buildParts(doc);
@@ -174,11 +179,13 @@ export class CodeParts {
             files !== 'changed' &&
             current === revision &&
             id === work() &&
-            fingerprint.value === from
+            this.fingerprint.value === from
           )
             await this.keep(files, from, id);
         } catch (error) {
-          if (id === work()) pod.note(String(error));
+          if (current === revision && id === work()) pod.note(String(error));
+        } finally {
+          if (current === revision) this.building.value = false;
         }
       },
       { immediate: true, flush: 'post' },
@@ -195,15 +202,18 @@ export class CodeParts {
         open = id;
         sent = request;
         published.value = null;
+        this.publishing.value = true;
         sandbox.open(id, settings).then(
           () => {
             if (sent === request) {
+              this.publishing.value = false;
               published.value = key;
               this.switches.value++;
             }
           },
           error => {
             if (sent === request) {
+              this.publishing.value = false;
               sent = null;
               pod.note(String(error));
             }
@@ -219,6 +229,35 @@ export class CodeParts {
         { blocked: r.blocked, directive: r.directive },
       ].slice(-20);
     });
+  }
+
+  /** Inspect the current build without starting idle project tools for a preview. */
+  async beforeLook(doc: PatchDocument): Promise<void> {
+    if (!this.host.sandbox) return;
+    const from = doc === this.session.doc.value ? this.fingerprint.value : this.builtFrom(doc);
+    await Promise.all([this.restoring, this.writes]);
+    // Wait for post-flush file sync and build requests. A newer request can
+    // supersede a pending one, so follow the active build and publication.
+    for (;;) {
+      await nextTick();
+      if (this.session.doc.value.id !== doc.id || this.fingerprint.value !== from)
+        throw new Error('The work changed during the plugin check.');
+      const starting = ['booting', 'syncing', 'installing', 'starting'].includes(
+        this.pod.state.value,
+      );
+      if (!starting && !this.building.value && !this.publishing.value) break;
+      await new Promise<void>(resolve => {
+        watch([this.session.doc, this.pod.state, this.building, this.publishing], () => resolve(), {
+          once: true,
+        });
+      });
+    }
+    if (['ready', 'failed'].includes(this.pod.state.value) && this.built.value?.from !== from)
+      throw new Error(
+        'The latest code parts are not available. Check the project build and try again.',
+      );
+    if (this.built.value && !this.source.baseUrl.value)
+      throw new Error('The code parts could not be published. Check the project and try again.');
   }
 
   /** What the code parts of `doc` (the open work's) are built from: the files the workspace gets, and its stored contents. */

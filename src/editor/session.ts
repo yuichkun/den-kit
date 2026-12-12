@@ -1084,10 +1084,13 @@ export class KitSession {
   }
 
   /** Look the plugin over (the screen checks) as it is drawn now; with `picture`, a PNG of it too. */
-  look(
+  async look(
     options: { picture?: boolean; maxBytes?: number; doc?: PatchDocument } = {},
   ): Promise<LookResult> {
-    return lookAt(options.doc ?? this.doc.value, catalog, {
+    const doc = options.doc ?? this.doc.value;
+    if (Object.values(doc.ui.elements).some(element => element.kind === 'code'))
+      await this.codeParts?.beforeLook(doc);
+    return lookAt(doc, catalog, {
       generated: this.generated.value,
       assetUrls: this.assetUrls.value,
       analyser: probe =>
