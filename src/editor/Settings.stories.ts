@@ -3,15 +3,20 @@ import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, waitFor } from 'storybook/test';
 import type { AIAccess, AISettingsInfo, AISettingsControl, AccessInfo } from '../host/ai.ts';
-import type { Lifecycle } from '../host/index.ts';
+import type { AppBuild, Lifecycle } from '../host/index.ts';
 import Settings from './Settings.vue';
 import { editorParameters, mount, storySession } from './story-frame.ts';
 import { theme, useTheme } from './theme.ts';
 
+const build: AppBuild = { version: '0.2.0', commit: 'a17e4c9b612d4163bd94a9703e2d7f06ac301b58' };
+
 /** An update downloaded and ready to install. */
 const lifecycle: Lifecycle = {
-  info: async () => ({ version: '0.2.0', update: { state: 'ready', version: '0.2.1' } }),
-  checkForUpdates: async () => ({ version: '0.2.0', update: { state: 'ready', version: '0.2.1' } }),
+  info: async () => ({ version: build.version, update: { state: 'ready', version: '0.2.1' } }),
+  checkForUpdates: async () => ({
+    version: build.version,
+    update: { state: 'ready', version: '0.2.1' },
+  }),
   installUpdate: async () => {},
   onUpdate: () => () => {},
   onShowSettings: () => () => {},
@@ -20,6 +25,7 @@ const lifecycle: Lifecycle = {
 
 /** The Settings dialog with what the host provides. */
 type DialogHost = {
+  build?: AppBuild;
   lifecycle: Lifecycle | null;
   access?: AIAccess;
   settings?: AISettingsControl;
@@ -62,7 +68,7 @@ type Story = StoryObj;
 /** Theme and sound in a host without additional settings. */
 export const Theme: Story = dialog({ lifecycle: null });
 
-export const UpdateReady: Story = dialog({ lifecycle });
+export const UpdateReady: Story = dialog({ lifecycle, build });
 
 const choices: AISettingsInfo = {
   aiBusy: false,
@@ -126,9 +132,10 @@ function connections(): DialogHost {
   };
   return {
     lifecycle,
+    build,
     access,
     settings: { info: async () => (info.using ? choices : null), save: settings.save },
   };
 }
 export const Connections: Story = dialog(connections);
-export const DevelopmentHost: Story = dialog({ lifecycle: null, settings });
+export const DevelopmentHost: Story = dialog({ lifecycle: null, settings, build });

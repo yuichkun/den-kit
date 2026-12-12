@@ -70,6 +70,7 @@ const workspace: PodFactory = apiKey
 const bridge = new BridgeClient({ token: shell.runtime.token });
 bridge.start();
 const host: Host = {
+  build: shell.runtime.build,
   storage: desktopStorage(shell),
   ai: editorAI(
     bridge,

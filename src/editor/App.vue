@@ -670,6 +670,7 @@ async function importPatch(e: Event) {
       v-if="settingsOpen"
       :settings="aiSettings"
       :access="access"
+      :build="session.host?.build"
       :lifecycle="lifecycle"
       @close="settingsOpen = false"
     />

@@ -1,6 +1,6 @@
 // The preload bridge between the desktop app's main process and its page
 // (desktop/preload.ts): what the page may ask the main process for.
-import type { PageRect, UpdateStatus } from '../../src/host/index.ts';
+import type { AppBuild, PageRect, UpdateStatus } from '../../src/host/index.ts';
 
 export type { UpdateStatus };
 export interface DesktopInfo {
@@ -9,6 +9,7 @@ export interface DesktopInfo {
   update: UpdateStatus;
 }
 export interface DesktopRuntime {
+  build: AppBuild;
   token: string;
   apiKey: string | null;
 }

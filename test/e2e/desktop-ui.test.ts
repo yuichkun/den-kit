@@ -132,9 +132,10 @@ describe('desktop interface', () => {
   });
 
   it('shows update progress and offers a restart only for a staged update', async () => {
+    const commit = 'abcdef0123456789abcdef0123456789abcdef01';
     const { page, errors } = await openKit(h, {
       path: 'desktop.html',
-      initScript: nativeAPI(h.bridge!.token, info({ update: { state: 'idle' } })),
+      initScript: nativeAPI(h.bridge!.token, info({ update: { state: 'idle' } }), commit),
     });
     try {
       assert.equal(await page.locator('[data-testid=desktop-update-ready]').count(), 0);
@@ -144,6 +145,9 @@ describe('desktop interface', () => {
           .querySelector('[data-testid=desktop-update]')
           ?.textContent?.includes('checks for updates automatically'),
       );
+      const build = page.getByTestId('app-version');
+      assert.equal(await build.innerText(), 'den-kit 0.1.0 (abcdef01)');
+      assert.equal(await build.getAttribute('title'), commit);
       await page.click('[data-testid=desktop-update-check]');
       await page.waitForFunction(() =>
         document.querySelector('[data-testid=desktop-update]')?.textContent?.includes('up to date'),
@@ -178,6 +182,7 @@ describe('desktop interface', () => {
           .querySelector('[data-testid=desktop-update]')
           ?.textContent?.includes('den-kit 0.2.0 is ready'),
       );
+      assert.equal(await build.innerText(), 'den-kit 0.1.0 (abcdef01)');
       assert.match(
         await page.locator('[data-testid=desktop-settings]').innerText(),
         /Your work is saved before den-kit restarts/,
@@ -218,6 +223,8 @@ describe('desktop interface', () => {
           .querySelector('[data-testid=desktop-update]')
           ?.textContent?.includes('Applications folder'),
       );
+      assert.equal(await page.getByTestId('app-version').innerText(), 'den-kit 0.1.0');
+      assert.equal(await page.getByTestId('app-version').getAttribute('title'), null);
       assert.equal(await page.locator('[data-testid=desktop-update-check]').count(), 0);
       assert.equal(await page.locator('[data-testid=desktop-update-install]').count(), 0);
       assert.deepEqual(errors, []);

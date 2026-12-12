@@ -13,6 +13,9 @@ across works and are included when you export a playable build.
 ## The desktop app
 
 Open **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust appearance, sound and AI connections.
+At the bottom of Settings, the version is followed by the first eight characters of the
+build’s Git commit when available. Hover over the version to see the full commit hash.
+
 Turn on a connection, then choose **Use** to send your next request through it.
 You can keep several connections enabled. Each remembers its own model settings.
 On supported OpenAI API models, choosing Fast uses a higher-priced processing tier.

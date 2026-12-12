@@ -47,7 +47,9 @@ const workspace: PodFactory = podConfig.fakeUrl
 const bridgeToken = bridgeConfig.bridge ? await fetchBridgeToken().catch(() => null) : null;
 const bridge = new BridgeClient({ token: bridgeToken });
 bridge.start();
+const version = document.querySelector<HTMLMetaElement>('meta[name="den-kit-version"]');
 const host: Host = {
+  build: version ? { version: version.content, commit: version.dataset.commit || null } : undefined,
   telemetry: record => bridge.telemetry(record),
   storage: browserStorage(),
   ai: bridgeConfig.bridge
