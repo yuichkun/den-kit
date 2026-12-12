@@ -122,8 +122,10 @@ describe('building the plugin screen by hand', () => {
   });
 
   it('selects and resizes a turned slider in its visible orientation', async () => {
-    // Use a 768px plugin area so the rotated slider lands on the same pixel grid after resizing.
-    const { page, errors } = await openKit(h, { viewport: { width: 1080, height: 900 } });
+    // At 1.5× zoom a 24 px drag adds exactly 16 design pixels.
+    const zoom = 1.5;
+    const width = 310 + 1 + 2 * 24 + 640 * zoom; // Inspector, divider, edit margins and plugin.
+    const { page, errors } = await openKit(h, { viewport: { width, height: 1100 } });
     await waitCompiled(page);
     await kit(page, k =>
       k.commit([
@@ -145,7 +147,7 @@ describe('building the plugin screen by hand', () => {
     await pluginEdit(page);
     const slider = page.locator('[data-widget=slider1]');
     const bar = (await slider.boundingBox())!;
-    assert.ok(bar.height > 7 * bar.width);
+    assert.deepEqual([bar.width, bar.height], [32 * zoom, 240 * zoom]);
     assert.deepEqual(await page.locator('[data-shield=slider1]').boundingBox(), bar);
 
     // The marquee touches only the top of the turned slider.
@@ -164,9 +166,14 @@ describe('building the plugin screen by hand', () => {
     await page.mouse.down();
     await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height + 24, { steps: 4 });
     await page.mouse.up();
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.slider1.panel), {
+      x: 92,
+      y: 158,
+      w: 256,
+      h: 32,
+    });
     const grown = (await slider.boundingBox())!;
-    assert.ok(Math.abs(grown.y - bar.y) < 2 && Math.abs(grown.height - bar.height - 24) < 2);
-    assert.equal(grown.width, bar.width);
+    assert.deepEqual(grown, { ...bar, height: bar.height + 24 });
     assert.deepEqual(errors, []);
     await page.close();
   });
