@@ -16,6 +16,7 @@ import type { Intent } from '../work/ops.ts';
 import { THEMES } from '../work/schema.ts';
 import { CONTROL_OF } from '../work/skins.ts';
 import { groupOf, isFontAsset, stackOrder, withGroups, assetsOf } from '../work/ui.ts';
+import { backgroundLayers, colourPreview, type ColourPreview } from './plugin/colour-preview.ts';
 import { freeSpot } from '../screen/controls.ts';
 import { pluginSpec } from '../screen/build.ts';
 import {
@@ -50,7 +51,11 @@ import { controlWriter } from './play.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
 
-const props = defineProps<{ edit: boolean; focus?: boolean }>();
+const props = defineProps<{
+  edit: boolean;
+  focus?: boolean;
+  previewColor?: ColourPreview | null;
+}>();
 const emit = defineEmits<{
   (e: 'update:edit', value: boolean): void;
   (e: 'fullscreen'): void;
@@ -68,6 +73,11 @@ const touchBoxes = computed(() =>
   }),
 );
 const doc = computed(() => session.doc.value);
+const previewColors = computed(() =>
+  props.edit && props.previewColor
+    ? colourPreview(doc.value.ui.look, props.previewColor)
+    : undefined,
+);
 const win = ref<InstanceType<typeof PluginWindow> | null>(null);
 const stageEl = ref<HTMLElement | null>(null);
 const drag = ref<{ rects: Record<string, Rect> } | null>(null);
@@ -102,6 +112,7 @@ const selected = computed(
 // What the plugin window shows, built from the patch (a drag in progress moves things live).
 const spec = computed<PluginSpec>(() => {
   const base = pluginSpec(doc.value, session.catalog, session.generated.value);
+  if (previewColors.value?.['--dk-bg']) base.background = backgroundLayers(doc.value.ui.look);
   const rects = drag.value?.rects;
   if (!rects) return base;
   const move = (item: PluginItem): PluginItem =>
@@ -791,6 +802,7 @@ const selectionBox = computed(() => {
       <PluginWindow
         ref="win"
         :spec="spec"
+        :preview-colors="previewColors"
         :held="session.heldNotes.value"
         :analyser="analyser"
         :asset-urls="session.assetUrls.value"

@@ -122,6 +122,147 @@ it('offers colour references that leave the look free of cycles', async () => {
   await page.close();
 });
 
+it('previews palette references without selecting or changing the work', async () => {
+  const { page, errors } = await openKit(h);
+  await waitCompiled(page);
+  await edit(page);
+  const before = await page.evaluate(() => {
+    const k = (window as any).__kit;
+    const result = k.commit([
+      { op: 'setLook', look: { tokens: { accent: 'muted', muted: '#8a8a8a' } } },
+      {
+        op: 'addElement',
+        element: {
+          id: 'art',
+          kind: 'canvas',
+          code: 'export default function draw() {}',
+          rect: { x: 90, y: 10, w: 70, h: 30 },
+        },
+      },
+      {
+        op: 'addElement',
+        element: {
+          id: 'title',
+          kind: 'text',
+          text: 'Echo',
+          rect: { x: 10, y: 10, w: 70, h: 30 },
+          textStyle: { color: 'accent' },
+        },
+      },
+      ...['a', 'b'].map((id, i) => ({
+        op: 'addNode',
+        node: {
+          id,
+          type: 'ui.knob',
+          pos: { x: 250 * i, y: 800 },
+          panel: { x: 30 + i * 100, y: 80, w: 80, h: 100 },
+          values: { value: 0.5 },
+          style: i ? { tokens: { accent: '#8a8a8a' } } : {},
+        },
+      })),
+      {
+        op: 'addNode',
+        node: {
+          id: 'fader',
+          type: 'ui.slider',
+          panel: { x: 230, y: 80, w: 110, h: 60 },
+          style: { skin: { name: 'fader' }, tokens: { knob: 'pointer', pointer: 'glow' } },
+        },
+      },
+      {
+        op: 'addNode',
+        node: {
+          id: 'key',
+          type: 'ui.button',
+          values: { value: true },
+          panel: { x: 350, y: 80, w: 64, h: 40 },
+          style: { tokens: { accent: '#ffaa88' } },
+        },
+      },
+    ]);
+    if (!result.ok) throw new Error(result.error.message);
+    k.select([]);
+    return [k.doc.value.revision, k.history.size, k.selection.value];
+  });
+  const colours = () =>
+    page.getByTestId('panel').evaluate(panel => {
+      const shadow = (id: string, part: string) =>
+        getComputedStyle(
+          panel
+            .querySelector(`[data-widget="${id}"] > :is(dk-knob, dk-toggle, dk-slider)`)!
+            .shadowRoot!.querySelector(part)!,
+        );
+      const style = (selector: string) => getComputedStyle(panel.querySelector(selector)!);
+      return {
+        pointerA: shadow('a', '.rot line').stroke,
+        pointerB: shadow('b', '.rot line').stroke,
+        capA: shadow('a', 'circle').fill,
+        capB: shadow('b', 'circle').fill,
+        arcA: shadow('a', '.arc').stroke,
+        arcB: shadow('b', '.arc').stroke,
+        track: shadow('a', 'path:not(.arc)').stroke,
+        label: shadow('a', '.label').color,
+        value: shadow('a', '.value').color,
+        ticks: shadow('fader', '.ticks i').backgroundColor,
+        thumb: shadow('fader', '.thumb').backgroundImage,
+        line: shadow('fader', '.thumb b').backgroundColor,
+        key: shadow('key', '.plain').color,
+        title: style('[data-element=title] .text').color,
+        bg: getComputedStyle(panel).backgroundColor,
+        outer: getComputedStyle(panel.parentElement!).backgroundColor,
+        outline: style('[data-shield=a]').outline,
+        canvas: style('.canvas-box canvas').getPropertyValue('--dk-muted'),
+      };
+    });
+  const initial = await colours();
+  assert.equal(initial.arcA, initial.arcB);
+  const row = (token: string) => page.locator(`[data-look-color=${token}]`);
+  async function check(token: string, parts: (keyof typeof initial)[]) {
+    await row(token).hover();
+    const current = await colours();
+    const changed = (Object.keys(initial) as (keyof typeof initial)[]).filter(
+      key => initial[key] !== current[key],
+    );
+    assert.deepEqual(changed.sort(), parts.sort(), token);
+  }
+  await check('muted', ['arcA', 'ticks', 'title']);
+  await check('accent', ['arcA', 'title']);
+  await check('glow', ['line', 'thumb']);
+  await check('pointer', ['pointerA', 'pointerB']);
+  await check('bg', ['bg', 'key']);
+  await check('knob', ['capA', 'capB']);
+  await check('track', ['track']);
+  await check('fg', ['label', 'value']);
+  await page.getByTestId('look-theme').hover();
+  assert.deepEqual(await colours(), initial);
+  await check('pointer', ['pointerA', 'pointerB']);
+  await row('pointer').locator('input[type=text]').click();
+  assert.deepEqual(await colours(), initial);
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const k = (window as any).__kit;
+      return [k.doc.value.revision, k.history.size, k.selection.value];
+    }),
+    before,
+  );
+  await row('pointer').locator('input[type=text]').blur();
+  await page.getByTestId('look-theme').hover();
+  await page.evaluate(() => {
+    const color = getComputedStyle(document.documentElement).getPropertyValue('--selection').trim();
+    (window as any).__kit.commit([{ op: 'setLook', look: { tokens: { pointer: color } } }]);
+  });
+  const matching = await colours();
+  await row('pointer').hover();
+  assert.notEqual((await colours()).pointerA, matching.pointerA);
+  await page.keyboard.press('Control+KeyE');
+  assert.equal(
+    await page.locator('[data-widget=a] .rot line').evaluate(el => getComputedStyle(el).stroke),
+    matching.pointerA,
+  );
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 async function narrowInspector() {
   const { page, errors } = await openKit(h, {
     clearStorage: false,
@@ -247,6 +388,10 @@ describe('plugin inspector at minimum width', () => {
     const colour = bg.locator('input[type=text]');
     assert.equal(await colour.count(), 1);
     const layer = page.getByTestId('panel').locator(':scope > .fill');
+    assert.equal(await layer.count(), 1);
+    await colour.hover();
+    assert.equal(await layer.count(), 0);
+    await colour.click();
     assert.equal(await layer.count(), 1);
     await colour.fill('#121212');
     await colour.press('Enter');

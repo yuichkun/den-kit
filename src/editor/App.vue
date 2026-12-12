@@ -6,6 +6,7 @@ import { SESSION } from './context.ts';
 import { POD } from '../screen/code-frames.ts';
 import { KitSession, MY_PARTS_KEY } from './session.ts';
 import { workFileName } from '../work/work-file.ts';
+import type { ColourPreview } from './plugin/colour-preview.ts';
 import { COST_LIMITS, formatCpu } from '../work/cost.ts';
 import PatchView from './PatchView.vue';
 import PluginView from './PluginView.vue';
@@ -141,6 +142,8 @@ const inspectorShown = computed(
       (canToggleInspector.value &&
         (inspectorOver.value ? inspectorOverOpen.value : inspectorOpen.value))),
 );
+const previewColor = ref<ColourPreview | null>(null);
+watch([view, pluginEdit, inspectorShown], () => (previewColor.value = null));
 // When both panels can't dock, ⌘J or ✦ AI opens the AI panel over the right side.
 const aiOver = computed(
   () => windowWidth.value - INSPECTOR_MIN - DOCK_MIN_WIDTH < CENTER_MIN_WIDTH,
@@ -681,6 +684,7 @@ async function importPatch(e: Event) {
               </button>
               <PluginInspector
                 v-if="view === 'plugin' && pluginEdit"
+                @preview-color="previewColor = $event"
                 @edit-canvas="id => (editingCanvas = id)"
                 @action="name => pluginView?.action(name)"
                 @open-project="openProject"
@@ -721,6 +725,7 @@ async function importPatch(e: Event) {
               ref="pluginView"
               v-model:edit="pluginEdit"
               :focus="focusMode"
+              :preview-color="previewColor"
               @fullscreen="setFocus(!focusMode)"
               @edit-canvas="id => (editingCanvas = id)"
             />

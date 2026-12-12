@@ -58,6 +58,9 @@ includes.
    For shared controls and manually wired cables, **×** just disconnects the input.
    With nothing selected in Edit, choose **Solid**, **Gradient** or **Picture** under
    **Background**. Use **+** there to layer fills over the base colour.
+   Hover over a colour to highlight the parts that use it, such as the knob cap or
+   its pointer. Click to edit the actual colour. Canvas and code parts keep their own
+   colours during the preview.
 
 In Patch and Plugin, drag the inspector's right edge to resize it. Use the arrow on
 the left panel to hide or show it. The editor remembers its width and visibility.

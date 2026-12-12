@@ -2,7 +2,8 @@
 // screen, which keeps the work's own look in every theme, and in Edit the plugin's inspector
 // (plugin/PluginInspector.vue) beside it, as in the window.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
-import { h } from 'vue';
+import { h, ref } from 'vue';
+import type { ColourPreview } from './plugin/colour-preview.ts';
 import { catalog } from '../sound/blocks/index.ts';
 import { WORKS } from '../screen/showcase/index.ts';
 import PluginInspector from './plugin/PluginInspector.vue';
@@ -30,16 +31,28 @@ export const Play: Story = {
     ),
 };
 
-/** Editing it with the keys selected: their handles, and their settings in the inspector. */
-export const Edit: Story = {
+const edit = (selected: string[]): Story => ({
   render: () => {
     const session = storySession(acid());
-    session.select(['keys1']);
+    session.select(selected);
+    const preview = ref<ColourPreview | null>(null);
     return mount(session, () =>
       h('div', { class: 'main', style: 'height:100vh' }, [
-        h('div', { class: 'sidebar' }, [h(PluginInspector)]),
-        h('div', { class: 'workspace' }, [h(PluginView, { edit: true })]),
+        h('div', { class: 'sidebar' }, [
+          h(PluginInspector, {
+            onPreviewColor: (color: ColourPreview | null) => (preview.value = color),
+          }),
+        ]),
+        h('div', { class: 'workspace' }, [
+          h(PluginView, { edit: true, previewColor: preview.value }),
+        ]),
       ]),
     );
   },
-};
+});
+
+/** Editing the keys, with their handles and settings. */
+export const Edit = edit(['keys1']);
+
+/** The plugin's palette. Hover over a colour to highlight just the parts painted with it. */
+export const Palette = edit([]);

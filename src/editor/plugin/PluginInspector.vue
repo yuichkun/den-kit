@@ -23,6 +23,7 @@ import {
   isFontAsset,
   isImageAsset,
   withGroups,
+  type ColorToken,
   type TokenName,
   type ElementStyle,
   type Fill,
@@ -36,7 +37,7 @@ import { partNames, partPath } from '../../work/files.ts';
 import { useKeys, useSession } from '../context.ts';
 import AssetPanel from './AssetPanel.vue';
 import ColorField from './ColorField.vue';
-import { backgroundLayers } from './colour-preview.ts';
+import { backgroundLayers, previewInk, type ColourPreview } from './colour-preview.ts';
 import FillList from './FillList.vue';
 import LayerList from './LayerList.vue';
 import NumberField from './NumberField.vue';
@@ -50,6 +51,7 @@ const emit = defineEmits<{
   (e: 'edit-canvas', id: string): void;
   (e: 'action', name: string): void;
   (e: 'open-project', path?: string): void;
+  (e: 'preview-color', preview: ColourPreview | null): void;
 }>();
 const session = useSession();
 const keyName = useKeys();
@@ -60,6 +62,12 @@ const onPlugin = (id: string) =>
   !!doc.value.ui.elements[id] ||
   (!!doc.value.nodes[id]?.panel && !!CONTROL_OF[doc.value.nodes[id]!.type]);
 const selected = computed(() => session.selection.value.filter(onPlugin));
+watch(
+  () => selected.value.length > 0,
+  hasSelection => {
+    if (hasSelection) emit('preview-color', null);
+  },
+);
 const one = computed(() => (selected.value.length === 1 ? selected.value[0]! : null));
 const element = computed<UiElement | undefined>(() =>
   one.value ? doc.value.ui.elements[one.value] : undefined,
@@ -289,6 +297,11 @@ const KIND_TITLE: Record<string, string> = {
 const pictures = computed(() => Object.values(assets.value).filter(isImageAsset));
 const palette = COLOR_TOKENS.filter(t => t !== 'bg');
 const background = computed(() => backgroundLayers(look.value));
+function previewColour(event: PointerEvent, token: ColorToken) {
+  const row = event.currentTarget as HTMLElement;
+  if (event.buttons || event.pointerType === 'touch' || row.matches(':focus-within')) return;
+  emit('preview-color', { token, ink: previewInk(row) });
+}
 const fill = computed(() => background.value[0]);
 const modes = ['Solid', 'Gradient', 'Picture'] as const;
 const backgroundMode = computed(() => {
@@ -345,7 +358,13 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
 </script>
 
 <template>
-  <div class="plugin-inspector" data-testid="plugin-inspector">
+  <div
+    class="plugin-inspector"
+    data-testid="plugin-inspector"
+    @pointerdown.capture="emit('preview-color', null)"
+    @pointercancel="emit('preview-color', null)"
+    @focusin="emit('preview-color', null)"
+  >
     <!-- one decoration -->
     <template v-if="element">
       <div class="section">
@@ -894,6 +913,8 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
               ? 'Colour beneath the layers, also used by items that refer to bg'
               : TOKEN_DOC.bg
           "
+          @pointerenter="previewColour($event, 'bg')"
+          @pointerleave="emit('preview-color', null)"
         >
           <label>{{ background.length ? 'Base' : 'Colour' }}</label>
           <ColorField
@@ -923,6 +944,8 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           class="row"
           :title="TOKEN_DOC[t]"
           :data-look-color="t"
+          @pointerenter="previewColour($event, t)"
+          @pointerleave="emit('preview-color', null)"
         >
           <label>{{ TOKEN_LABEL[t] }}</label
           ><ColorField
@@ -1106,6 +1129,9 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
 .background-modes button[aria-pressed='true'] {
   background: var(--ink);
   color: var(--text-on-ink);
+}
+[data-look-color]:hover > label {
+  color: var(--accent-text);
 }
 textarea {
   width: 100%;

@@ -29,6 +29,8 @@ const props = defineProps<{
   assetUrls?: Readonly<Record<string, string>>;
   /** Keep out-of-bounds items visible while editing. */
   editing?: boolean;
+  /** Temporary colour overrides on the panel while inspecting the palette. */
+  previewColors?: Record<string, string>;
   /** A small look at the plugin (start screen): nothing reacts to the mouse. */
   preview?: boolean;
 }>();
@@ -169,7 +171,7 @@ watch(
     <div
       class="panel"
       :class="{ clip: !editing }"
-      :style="placement"
+      :style="[placement, previewColors]"
       :data-plugin-root="scopeId"
       data-testid="panel"
       :data-scale="scale.toFixed(3)"
@@ -269,6 +271,7 @@ watch(
         >
           <PluginElement
             :element="item.element"
+            :script-vars="previewColors ? spec.vars : undefined"
             :url="url"
             :controls="spec.controls"
             :editing="editing"
