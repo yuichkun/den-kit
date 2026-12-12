@@ -89,11 +89,12 @@ function contentOf(input: LlmStartOptions & { text: string }) {
   return content;
 }
 
-// A single response can request edits, both checks and completion in any order.
-// Wait only within this conversation's current round. The two checks can run together.
+// A response can request edits, checks and completion in any order. Only
+// wait within this conversation's current round. Checks can run together.
+const checks = new Set(['kit_look', 'kit_listen', 'kit_view_picture']);
 async function waitForEdits(tool: string, api: ToolExecutionApi, context: Context) {
   const finish = tool === 'kit_finish';
-  if (!finish && tool !== 'kit_look' && tool !== 'kit_listen') return;
+  if (!finish && !checks.has(tool)) return;
   const live = await api.snapshot(LiveDoc, api.conversationId, context);
   const required = live?.tools?.filter(
     t =>
@@ -104,7 +105,7 @@ async function waitForEdits(tool: string, api: ToolExecutionApi, context: Contex
         'kit_write_file',
         'kit_bash',
       ].includes(t.name) ||
-      (finish && (t.name === 'kit_look' || t.name === 'kit_listen')),
+      (finish && checks.has(t.name)),
   );
   if (!required?.length) return;
   for (const slot of required) {

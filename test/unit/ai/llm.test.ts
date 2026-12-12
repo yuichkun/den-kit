@@ -64,7 +64,7 @@ class FakeTransport extends FakeConnection {
   }
   llmForget(thread: string) {
     this.sent.push({ t: 'llm.forget', thread });
-    return true;
+    return Promise.resolve();
   }
   toolResult(id: string, callId: string, output: ToolOutput) {
     this.results.push({ id, callId, output });

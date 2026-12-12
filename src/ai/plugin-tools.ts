@@ -8,7 +8,8 @@ import type { Catalog } from '../work/catalog.ts';
 import type { Transaction } from '../work/history.ts';
 import { OpError, previewIntents, type Intent } from '../work/ops.ts';
 import { FaceError, faceIntents, screenPartIntents } from '../screen/faces.ts';
-import type { PatchDocument, XY } from '../work/schema.ts';
+import { parameterOf } from '../work/parameters.ts';
+import type { PatchDocument, PatchNode, XY } from '../work/schema.ts';
 import { bundleHash, latest, placedUnchanged, type Library } from '../work/library.ts';
 import { bundleIds } from '../work/part-ops.ts';
 import {
@@ -935,7 +936,7 @@ export function handEdits(
     .map(([id, what]) => `${id} (${[...what].join(', ')})`);
 }
 
-/** Did the plugin screen change between two versions of the patch (its look, decorations, size, or a control on it)? */
+/** Did an edit change the plugin screen or a code part's inputs? */
 export function screenChanged(
   before: PatchDocument,
   after: PatchDocument,
@@ -946,6 +947,25 @@ export function screenChanged(
     JSON.stringify([before.ui, before.panel]) !== JSON.stringify([after.ui, after.panel])
   )
     return true;
+  if (Object.values(after.ui.elements).some(element => element.kind === 'code')) {
+    // The draft shares unchanged file entries with the original work.
+    const paths = Object.keys(before.files);
+    if (
+      paths.length !== Object.keys(after.files).length ||
+      paths.some(path => before.files[path] !== after.files[path])
+    )
+      return true;
+    // Generated controls include off-screen controls. Live values arrive separately.
+    const definition = (node: PatchNode | undefined) => {
+      const control = node && parameterOf(node, catalog);
+      return control ? JSON.stringify({ ...control, value: undefined }) : null;
+    };
+    for (const id of new Set([...Object.keys(before.nodes), ...Object.keys(after.nodes)])) {
+      const a = before.nodes[id],
+        b = after.nodes[id];
+      if (a !== b && definition(a) !== definition(b)) return true;
+    }
+  }
   const face = (doc: PatchDocument) => {
     // Losing the last cable leaves a visible control with nothing to play.
     const wired = new Set(Object.values(doc.edges).map(e => e.from.node));

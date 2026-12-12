@@ -79,6 +79,7 @@ export type LlmTransport = Pick<
   | 'llmStart'
   | 'llmSteer'
   | 'llmStop'
+  | 'llmForget'
   | 'toolResult'
   | 'conversation'
   | 'onLlm'
@@ -1228,7 +1229,7 @@ export class LlmController {
     // Stop can cross a successful first reply in transit. No work opened for
     // that conversation, so release it once the runtime has finished.
     if (turn.newWork?.thread && turn.newWork.thread !== this.session.conversation.value)
-      this.bridge.llmForget(turn.newWork.thread);
+      void this.bridge.llmForget(turn.newWork.thread).catch(() => undefined);
     if (turn.stopping) for (const line of this.steering.values()) this.notAdded(line);
     // Sub-agents end with the request.
     for (const agent of turn.agents.values())
