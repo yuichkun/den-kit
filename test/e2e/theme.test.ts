@@ -156,8 +156,10 @@ describe("den-kit's theme", () => {
     await page.waitForSelector('.text-edit');
     await page.keyboard.press('Control+Enter');
     const style = page.locator('.text-style');
-    for (const name of ['+ Glow', '+ Outline'])
-      await style.getByRole('button', { name, exact: true }).click();
+    for (const name of ['Glow', 'Outline']) {
+      await style.getByRole('button', { name: 'Add text effect' }).click();
+      await style.getByRole('menuitem', { name, exact: true }).click();
+    }
     for (const value of ['glow', 'accent']) {
       const input = style.locator(`input[data-committed="${value}"]`);
       for (const color of [value, '#ffffff']) {

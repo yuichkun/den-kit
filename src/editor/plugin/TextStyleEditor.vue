@@ -5,6 +5,7 @@ import { computed } from 'vue';
 import {
   FONTS,
   FONT_TOKENS,
+  LIMITS,
   isFontAsset,
   type AssetMeta,
   type TextShadow,
@@ -12,6 +13,9 @@ import {
 } from '../../work/ui.ts';
 import ColorField from './ColorField.vue';
 import NumberField from './NumberField.vue';
+import ShadowEditor from './ShadowEditor.vue';
+import StyleEffect from './StyleEffect.vue';
+import StyleMenu from './StyleMenu.vue';
 import { vLabelled } from '../labelled.ts';
 
 const props = defineProps<{
@@ -22,6 +26,26 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'update', style: TextStyle | null, done: boolean): void }>();
 const fonts = computed(() => Object.values(props.assets).filter(isFontAsset));
 const t = () => props.value ?? {};
+const shadows = computed(() => props.value?.shadows ?? []);
+const presets = {
+  Glow: { preset: 'glow', x: 0, y: 0, blur: 10, color: 'glow' },
+  Engrave: { preset: 'engrave', x: 0, y: 1, blur: 0, color: '#ffffff55' },
+} satisfies Record<string, TextShadow>;
+const choices = computed(() => {
+  const options: (keyof typeof presets | 'Outline')[] = [];
+  if (shadows.value.length < LIMITS.shadows) options.push('Glow', 'Engrave');
+  if (!props.value?.stroke) options.push('Outline');
+  return options;
+});
+function presetOf(s: TextShadow): TextShadow['preset'] {
+  if (s.preset) return s.preset;
+  if (s.x === 0 && s.y === 0 && s.blur > 0) return 'glow';
+  if (s.x === 0 && s.y === 1 && s.blur === 0) return 'engrave';
+}
+function nameOf(shadow: TextShadow) {
+  const preset = presetOf(shadow);
+  return preset === 'glow' ? 'Glow' : preset === 'engrave' ? 'Engrave' : 'Shadow';
+}
 function patch(p: Partial<Record<keyof TextStyle, unknown>>, done = true) {
   const next = { ...t() } as Record<string, unknown>;
   for (const [k, v] of Object.entries(p)) {
@@ -31,16 +55,16 @@ function patch(p: Partial<Record<keyof TextStyle, unknown>>, done = true) {
   }
   emit('update', Object.keys(next).length ? (next as TextStyle) : null, done);
 }
-const shadow = (i: number, p: Partial<TextShadow> | null, done = true) =>
-  patch(
-    {
-      shadows:
-        p === null
-          ? t().shadows!.filter((_, k) => k !== i)
-          : t().shadows!.map((x, k) => (k === i ? { ...x, ...p } : x)),
-    },
-    done,
-  );
+function shadow(i: number, p: Partial<TextShadow> | null, done = true) {
+  const layers = [...shadows.value];
+  if (p) layers[i] = { ...layers[i]!, preset: presetOf(layers[i]!), ...p };
+  else layers.splice(i, 1);
+  patch({ shadows: layers }, done);
+}
+function add(effect: keyof typeof presets | 'Outline') {
+  if (effect === 'Outline') patch({ stroke: { color: 'accent', width: 1 } });
+  else patch({ shadows: [...shadows.value, presets[effect]] });
+}
 const TOKEN_TITLE: Record<string, string> = {
   font: 'Look: text font',
   labelFont: 'Look: label font',
@@ -141,7 +165,11 @@ const TOKEN_TITLE: Record<string, string> = {
         unit="em"
         placeholder="0"
         @update="v => patch({ spacing: v })"
-      /><select
+      />
+    </div>
+    <div v-labelled class="row">
+      <label>Case</label>
+      <select
         :value="value?.case ?? 'none'"
         title="Case"
         aria-label="Case"
@@ -163,81 +191,44 @@ const TOKEN_TITLE: Record<string, string> = {
           :checked="!!value?.italic"
           @change="patch({ italic: ($event.target as HTMLInputElement).checked || null })"
         />
-        <i>I</i></label
+        <i>Italic</i></label
       >
     </div>
-    <div v-for="(sh, i) in value?.shadows ?? []" :key="i" class="shadow">
-      <div class="row">
-        <ColorField
-          :value="sh.color"
-          :clearable="false"
-          @update="(c, done) => c && shadow(i, { color: c }, done)"
-        /><button type="button" class="tiny" @click="shadow(i, null)">×</button>
-      </div>
-      <div class="row">
-        <NumberField
-          :value="sh.blur"
-          :min="0"
-          :max="200"
-          unit="blur"
-          @update="v => shadow(i, { blur: v ?? 0 })"
-        /><NumberField
-          :value="sh.y"
-          :min="-200"
-          :max="200"
-          unit="y"
-          @update="v => shadow(i, { y: v ?? 0 })"
-        />
-      </div>
-    </div>
-    <div class="row">
-      <button
-        type="button"
-        class="tiny"
-        @click="
-          patch({ shadows: [...(value?.shadows ?? []), { x: 0, y: 0, blur: 10, color: 'glow' }] })
-        "
-      >
-        + Glow</button
-      ><button
-        type="button"
-        class="tiny"
-        @click="
-          patch({
-            shadows: [...(value?.shadows ?? []), { x: 0, y: 1, blur: 0, color: '#ffffff55' }],
-          })
-        "
-      >
-        + Engrave</button
-      ><button
-        type="button"
-        class="tiny"
-        @click="patch({ stroke: value?.stroke ? null : { color: 'accent', width: 1 } })"
-      >
-        {{ value?.stroke ? '− Outline' : '+ Outline' }}
-      </button>
-    </div>
-    <template v-if="value?.stroke">
-      <div v-labelled class="row">
-        <label>Outline</label
-        ><ColorField
-          :value="value.stroke.color"
-          :clearable="false"
-          @update="(c, done) => c && patch({ stroke: { ...value!.stroke!, color: c } }, done)"
-        />
-      </div>
-      <div v-labelled class="row">
-        <label>Width</label
-        ><NumberField
-          :value="value.stroke.width"
-          :min="0"
-          :max="20"
-          :step="0.5"
-          unit="px"
-          @update="v => patch({ stroke: { ...value!.stroke!, width: v ?? 1 } })"
-        />
-      </div>
-    </template>
+    <StyleMenu
+      heading="Effects"
+      label="Add text effect"
+      :choices="choices"
+      limit="All six shadows and the outline are in use"
+      @add="add"
+    />
+    <ShadowEditor
+      v-for="(sh, i) in shadows"
+      :key="i"
+      :name="nameOf(sh)"
+      :value="sh"
+      @update="(p, done) => shadow(i, p, done)"
+    />
+    <StyleEffect v-if="value?.stroke" name="Outline" @remove="patch({ stroke: null })">
+      <ColorField
+        label="Outline colour"
+        :value="value.stroke.color"
+        :clearable="false"
+        @update="(c, done) => c && patch({ stroke: { ...value!.stroke!, color: c } }, done)"
+      />
+      <template #settings>
+        <div v-labelled class="row">
+          <label>Width</label>
+          <NumberField
+            :value="value.stroke.width"
+            :min="0"
+            :max="20"
+            :step="0.5"
+            unit="px"
+            @update="v => patch({ stroke: { ...value!.stroke!, width: v ?? 1 } })"
+          />
+        </div>
+      </template>
+    </StyleEffect>
   </div>
 </template>
 
@@ -254,9 +245,5 @@ const TOKEN_TITLE: Record<string, string> = {
 select {
   flex: 1;
   min-width: 0;
-}
-.tiny {
-  padding: 1px 7px;
-  font-size: 12px;
 }
 </style>

@@ -61,6 +61,8 @@ includes.
    Hover over a colour to highlight the parts that use it, such as the knob cap or
    its pointer. Click to edit the actual colour. Canvas and code parts keep their own
    colours during the preview.
+   **Effects** adds a glow, engraving or outline to text. Label effects also apply
+   to the value below the label. Use **×** to remove an effect.
    In **Assets**, hover over a thumbnail or focus it with `Tab` to remove an unused
    file with **×**. `⌘Z` restores it.
 
