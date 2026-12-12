@@ -1,8 +1,10 @@
 <script setup lang="ts">
 // The box of an element or a widget: fill layers, border, corners, opacity,
 // shadows and glows, rotation, blend and blur.
+import { computed } from 'vue';
 import {
   BLEND_MODES,
+  LIMITS,
   type AssetMeta,
   type ElementStyle,
   type Fill,
@@ -11,6 +13,9 @@ import {
 import ColorField from './ColorField.vue';
 import FillList from './FillList.vue';
 import NumberField from './NumberField.vue';
+import ShadowEditor from './ShadowEditor.vue';
+import StyleEffect from './StyleEffect.vue';
+import StyleMenu from './StyleMenu.vue';
 import { vLabelled } from '../labelled.ts';
 
 const props = defineProps<{
@@ -28,25 +33,31 @@ function patch(p: Partial<Record<keyof ElementStyle, unknown>>, done = true) {
   }
   emit('update', Object.keys(next).length ? (next as ElementStyle) : null, done);
 }
-const shadow = (i: number, p: Partial<Shadow> | null, done = true) =>
-  patch(
-    {
-      shadows:
-        p === null
-          ? s().shadows!.filter((_, k) => k !== i)
-          : s().shadows!.map((x, k) => (k === i ? { ...x, ...p } : x)),
-    },
-    done,
-  );
-const addShadow = (glow: boolean) =>
-  patch({
-    shadows: [
-      ...(s().shadows ?? []),
-      glow
-        ? { x: 0, y: 0, blur: 16, spread: 2, color: 'glow', inset: false }
-        : { x: 0, y: 4, blur: 10, spread: 0, color: '#00000088', inset: false },
-    ],
-  });
+const shadows = computed(() => props.value?.shadows ?? []);
+const presets = {
+  Shadow: { preset: 'shadow', x: 0, y: 4, blur: 10, spread: 0, color: '#00000088', inset: false },
+  Glow: { preset: 'glow', x: 0, y: 0, blur: 16, spread: 2, color: 'glow', inset: false },
+} satisfies Record<string, Shadow>;
+type BoxEffect = keyof typeof presets | 'Blur';
+const choices = computed(() => {
+  const options: BoxEffect[] = [];
+  if (shadows.value.length < LIMITS.shadows) options.push('Shadow', 'Glow');
+  if (props.value?.blur === undefined) options.push('Blur');
+  return options;
+});
+function add(effect: BoxEffect) {
+  if (effect === 'Blur') patch({ blur: 4 });
+  else patch({ shadows: [...shadows.value, presets[effect]] });
+}
+function presetOf(shadow: Shadow) {
+  return shadow.preset ?? (shadow.x === 0 && shadow.y === 0 && shadow.blur > 0 ? 'glow' : 'shadow');
+}
+function shadow(i: number, p: Partial<Shadow> | null, done: boolean) {
+  const layers = [...shadows.value];
+  if (p) layers[i] = { ...layers[i]!, preset: presetOf(layers[i]!), ...p };
+  else layers.splice(i, 1);
+  patch({ shadows: layers }, done);
+}
 </script>
 
 <template>
@@ -130,54 +141,6 @@ const addShadow = (glow: boolean) =>
         "
       />
     </div>
-    <div class="sub">Shadows &amp; glow</div>
-    <div v-for="(sh, i) in value?.shadows ?? []" :key="i" class="shadow">
-      <div class="row">
-        <ColorField
-          :value="sh.color"
-          :clearable="false"
-          @update="(c, done) => c && shadow(i, { color: c }, done)"
-        /><label class="inset"
-          ><input
-            type="checkbox"
-            :checked="sh.inset"
-            @change="shadow(i, { inset: ($event.target as HTMLInputElement).checked })"
-          />
-          inside</label
-        ><button type="button" class="tiny" @click="shadow(i, null)">×</button>
-      </div>
-      <div class="row nums">
-        <NumberField
-          :value="sh.x"
-          :min="-500"
-          :max="500"
-          unit="x"
-          @update="v => shadow(i, { x: v ?? 0 })"
-        /><NumberField
-          :value="sh.y"
-          :min="-500"
-          :max="500"
-          unit="y"
-          @update="v => shadow(i, { y: v ?? 0 })"
-        /><NumberField
-          :value="sh.blur"
-          :min="0"
-          :max="500"
-          unit="blur"
-          @update="v => shadow(i, { blur: v ?? 0 })"
-        /><NumberField
-          :value="sh.spread"
-          :min="-200"
-          :max="200"
-          unit="spr"
-          @update="v => shadow(i, { spread: v ?? 0 })"
-        />
-      </div>
-    </div>
-    <div class="row">
-      <button type="button" class="tiny" @click="addShadow(false)">+ Shadow</button
-      ><button type="button" class="tiny" @click="addShadow(true)">+ Glow</button>
-    </div>
     <div v-labelled class="row">
       <label>Rotate</label
       ><NumberField
@@ -205,17 +168,30 @@ const addShadow = (glow: boolean) =>
         <option v-for="b in BLEND_MODES" :key="b" :value="b">{{ b }}</option>
       </select>
     </div>
-    <div v-labelled class="row">
-      <label>Blur</label
-      ><NumberField
-        :value="value?.blur"
+    <StyleMenu
+      heading="Effects"
+      label="Add box effect"
+      :choices="choices"
+      limit="All six shadows and blur are in use"
+      @add="add"
+    />
+    <ShadowEditor
+      v-for="(sh, i) in shadows"
+      :key="i"
+      :name="presetOf(sh) === 'glow' ? 'Glow' : 'Shadow'"
+      :value="sh"
+      @update="(p, done) => shadow(i, p, done)"
+    />
+    <StyleEffect v-if="value?.blur !== undefined" name="Blur" @remove="patch({ blur: null })">
+      <NumberField
+        label="Radius"
+        :value="value.blur"
         :min="0"
         :max="200"
         unit="px"
-        placeholder="0"
-        @update="v => patch({ blur: v || null })"
+        @update="v => patch({ blur: v ?? 0 })"
       />
-    </div>
+    </StyleEffect>
   </div>
 </template>
 
@@ -229,24 +205,6 @@ const addShadow = (glow: boolean) =>
 }
 .row label {
   width: 64px;
-}
-.row label.inset {
-  width: auto;
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-}
-.nums {
-  gap: 4px;
-}
-.shadow {
-  border-left: 2px solid var(--line-subtle);
-  padding-left: 6px;
-  margin: 4px 0;
-}
-.tiny {
-  padding: 1px 7px;
-  font-size: 12px;
 }
 input[type='range'] {
   flex: 1;
