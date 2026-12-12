@@ -7,7 +7,14 @@ import { kitFiles } from '../screen/kit-files.ts';
 import type { PodFactory } from '../host/index.ts';
 import { PodSession } from '../workspace/pod-session.ts';
 import App from './App.vue';
-import { editorParameters, mount, patchDrawn, storySession, withAI } from './story-frame.ts';
+import {
+  editorParameters,
+  mount,
+  patchDrawn,
+  storySession,
+  type StoryPart,
+  withAI,
+} from './story-frame.ts';
 
 /** A host without a workspace: the Project view is there, and its tools never start. */
 const noWorkspace: PodFactory = {
@@ -46,4 +53,20 @@ type Story = StoryObj;
 export const Window: Story = shell(true);
 
 /** den-kit opens behind this overlay: the first click or key starts the sound. */
-export const Start: Story = shell(false);
+export const Start: Story = {
+  ...shell(false),
+  play: async context => {
+    await meta.play(context);
+    // Two stories can open Bass together. Editing the other copy must leave this one alone.
+    const open = context.canvasElement.querySelector<StoryPart>('story-part')!.session!;
+    const other = storySession();
+    const original = open.doc.value.name;
+    await expect(other.doc.value.name).toBe(original);
+    await expect(other.doc.value.id).not.toBe(open.doc.value.id);
+    await expect(other.commit([{ op: 'setName', name: 'Other bass' }]).ok).toBe(true);
+    await expect(other.doc.value.name).toBe('Other bass');
+    await expect(open.doc.value.name).toBe(original);
+    await expect(open.refused.value).toBeNull();
+    await expect(other.refused.value).toBeNull();
+  },
+};

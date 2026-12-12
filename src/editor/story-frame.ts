@@ -172,7 +172,7 @@ export async function patchDrawn(canvas: HTMLElement) {
 }
 
 /** Mounts its Vue tree while it is in the page, so a story that goes away unmounts its part. */
-class StoryPart extends HTMLElement {
+export class StoryPart extends HTMLElement {
   session: KitSession | null = null;
   view: (() => VNode) | null = null;
   private app: App | null = null;
