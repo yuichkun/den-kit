@@ -1,7 +1,23 @@
-// One window per work: a work open in one den-kit window is refused in another,
-// since both would save it and its project disk would be used from both. The
-// Web Locks API holds a lock per work across every window of den-kit's origin;
-// the window keeps it until it opens another work or closes.
+// A window holds the shared autosave until it closes, and its work's project
+// disk until it opens another work or closes. Both locks span the origin.
+
+/** Return a release function, or null when another window has the lock. */
+export function claimLock(name: string): Promise<(() => void) | null> {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  if (!locks?.request) return Promise.resolve(() => {});
+  return new Promise(resolve => {
+    void locks
+      .request(name, { ifAvailable: true }, lock => {
+        if (!lock) {
+          resolve(null);
+          return null;
+        }
+        return new Promise<void>(release => resolve(release));
+      })
+      .catch(() => resolve(() => {}));
+  });
+}
+
 export class WorkLock {
   private held: { id: string; release: () => void } | null = null;
   private claims = new Map<string, Promise<boolean>>();
@@ -18,27 +34,10 @@ export class WorkLock {
   }
 
   private async request(id: string): Promise<boolean> {
-    const locks = (globalThis.navigator as Navigator | undefined)?.locks;
-    if (!locks?.request) return true;
-    let release: () => void = () => {};
-    const got = await new Promise<boolean>(resolve => {
-      void locks
-        .request(`den-kit:work:${id}`, { ifAvailable: true }, lock => {
-          if (!lock) {
-            resolve(false);
-            return null;
-          }
-          resolve(true);
-          return new Promise<void>(done => {
-            release = done;
-          });
-        })
-        .catch(() => resolve(true));
-    });
-    if (got) {
-      this.held?.release();
-      this.held = { id, release };
-    }
-    return got;
+    const release = await claimLock(`den-kit:work:${id}`);
+    if (!release) return false;
+    this.held?.release();
+    this.held = { id, release };
+    return true;
   }
 }

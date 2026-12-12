@@ -6,7 +6,8 @@
 // (the drag's step then moves to the top). An AI request is one step, its sub-agents included: its transactions share a group
 // and merge into one entry, which moves to the top as the request goes on, so an
 // edit the person makes meanwhile stays a step of its own below it. Steps stay in
-// order when moving a group could use a module slot twice during undo. Undo
+// order when moving a group could use a module slot twice or leave a reference
+// to a part without its definition during undo. Undo
 // restores exactly the state each operation replaced, except where someone
 // else changed the same thing later: that later change is kept and reported,
 // and the operation it kept joins the later step, so undoing every step always
@@ -182,13 +183,32 @@ export class History {
       this.undoStack.splice(0, this.undoStack.length - this.limit);
   }
 
-  /** A reordered undo may restore a removed module while a later addition still occupies its slot. */
   private canMoveGroup(at: number, nodesBefore?: PatchDocument['nodes']): boolean {
-    if (
-      at === this.undoStack.length - 1 ||
-      !this.undoStack[at]!.ops.some(op => op.op === 'removeNode')
-    )
-      return true;
+    if (at === this.undoStack.length - 1) return true;
+    const ops = this.undoStack[at]!.ops;
+    // Undo would keep an edited use (or a new one) but remove its definition and wiring.
+    const parts = new Set(ops.filter(op => op.op === 'addPart').map(op => op.part.id));
+    if (parts.size) {
+      const crossed = this.undoStack.slice(at + 1).flatMap(step => step.ops);
+      const keys = [...parts].map(id => `part:${id}`);
+      for (const op of [...ops, ...crossed]) {
+        if (op.op === 'addNode') {
+          const { id, part, inside } = op.node;
+          if ((part && parts.has(part)) || (inside && parts.has(inside))) keys.push(`node:${id}`);
+        }
+        if (
+          op.op === 'setField' &&
+          (op.field === 'part' || op.field === 'inside') &&
+          typeof op.to === 'string' &&
+          parts.has(op.to)
+        )
+          keys.push(`node:${op.node}`);
+      }
+      if (crossed.some(op => keysOf(op).some(k => keys.some(key => overlaps(k, key)))))
+        return false;
+    }
+    // A reordered undo may restore a removed module while a later addition still occupies its slot.
+    if (!ops.some(op => op.op === 'removeNode')) return true;
     const absent = new Set<string>();
     const present = nodesBefore ?? {};
     for (const step of this.undoStack.slice(at))

@@ -132,7 +132,17 @@ async function send(value: string) {
   pinned = true; // a request sent ends the reading: its line shows
   let attached = attachments.value.length ? attachments.value.map(a => ({ ...a })) : undefined;
   leftOut.value = []; // left out of that request only
+  // Undoing a starter can change the conversation while its picture is drawn, even with the same work id.
+  const epoch = session.loadEpoch.value;
   const taken = sketched ? await sketchNow() : null;
+  if (session.loadEpoch.value !== epoch) {
+    if (!text.value) {
+      text.value = value;
+      resize();
+    }
+    session.toast('info', 'The work changed while preparing the sketch. The request was not sent.');
+    return;
+  }
   if (!taken) {
     if (!request) return;
     requests.run(request, { via: 'typed', attached });
