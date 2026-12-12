@@ -931,7 +931,7 @@ describe("each work's pod (test pod)", () => {
     await fake?.close();
   });
 
-  it('reaches the internet only while den-kit installs packages (npm, from the npm registry, no install scripts), and serves only the work it started for', async () => {
+  it('reaches the internet only while den-kit installs packages (npm, from the npm registry, no install scripts)', async () => {
     const kit = session(starter('bass', catalog));
     const work = kit.doc.value.id;
     const asked: string[] = [];
@@ -996,7 +996,21 @@ describe("each work's pod (test pod)", () => {
       const ours = fake.commands.filter(c => c.includes('--registry=https://registry.npmjs.org/'));
       expect(ours.length).toBeGreaterThanOrEqual(2);
       for (const c of ours) expect(c).toContain('npm install --ignore-scripts');
-      // Another work opened in the same window: the pod is not used for it, and its files do not go onto this disk.
+    } finally {
+      pod.dispose();
+    }
+  }, 300_000);
+
+  it('opens a fresh pod on the other work’s disk when switching works in one window', async () => {
+    const kit = session(starter('bass', catalog));
+    const work = kit.doc.value.id;
+    const pod = new PodSession(
+      kit,
+      { kind: 'fake', create: id => connectFakePod(fake.url, id) },
+      kitFiles(),
+    );
+    try {
+      const first = await pod.ensure();
       const other = { ...starter('bass', catalog), id: 'another-work' };
       kit.doc.value = applyIntents(
         other,
@@ -1008,9 +1022,11 @@ describe("each work's pod (test pod)", () => {
         ],
         catalog,
       ).doc;
-      await expect(pod.ensure()).rejects.toThrow(/belong to the work that started them/);
-      expect(pod.state.value).toBe('unavailable');
-      await settle(500);
+      expect(await pod.ensure()).not.toBe(first);
+      expect(pod.state.value).toBe('ready');
+      expect(readFileSync(join(fake.homeOf(other.id), 'work', 'src/parts/other.ts'), 'utf8')).toBe(
+        starterPart('other'),
+      );
       expect(existsSync(join(fake.homeOf(work), 'work', 'src/parts/other.ts'))).toBe(false);
     } finally {
       pod.dispose();

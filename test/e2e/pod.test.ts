@@ -57,10 +57,7 @@ async function partReady(page: Page, element: string, timeout: number) {
             ),
           // What the part's page told den-kit (its console lines included), and what the project tools printed.
           report: k.pod.parts.value[id] ?? null,
-          dev: k.pod.log.value
-            .filter((e: any) => e.command === 'npm run dev')
-            .at(-1)
-            ?.output.slice(-1500),
+          builder: k.pod.builderOutput.value.slice(-1500),
         };
       }, element)
       .catch(() => null);
@@ -315,7 +312,9 @@ export default part({ mount(root, kit) {
       const before = await steps();
       // Rule 1: 200 px of drag is the whole range, so 40 px up is 20 of 0–100, wherever it was grabbed.
       // The plugin is drawn scaled to fit: 40 of the part's pixels are 40 × scale on screen.
-      const pad = await f.locator('#own-knob').boundingBox();
+      // The pad fills its frame. Its own box is in part pixels, the iframe's box in screen pixels.
+      await f.locator('#own-knob').waitFor();
+      const pad = await page.locator('[data-element=own1] iframe').boundingBox();
       assert.ok(pad);
       const scale = pad.height / 240;
       const x = pad.x + pad.width / 2,
@@ -723,6 +722,7 @@ describe('the Project view', () => {
         null,
       );
       assert.equal(await page.locator('[data-testid=pod-check]').isVisible(), false);
+      const beforeCheck = await kit(page, k => k.doc.value.files);
       await page.locator('[data-testid=project-diagnostics] summary').click();
       await page.click('[data-testid=pod-check]');
       await page.waitForFunction(
@@ -730,7 +730,7 @@ describe('the Project view', () => {
           !document.querySelector('[data-testid=pod-check]')?.hasAttribute('disabled') &&
           document.querySelectorAll(
             '[data-testid=pod-check-panel] .step.ok, [data-testid=pod-check-panel] .step.failed, [data-testid=pod-check-panel] .step.skipped',
-          ).length === 10,
+          ).length === 5,
         null,
         { timeout: 300000 },
       );
@@ -739,21 +739,12 @@ describe('the Project view', () => {
       );
       assert.deepEqual(
         steps,
-        [
-          'boot:ok',
-          'tools:ok',
-          'check:ok',
-          'lint:ok',
-          'install:ok',
-          'offline:ok',
-          'build:ok',
-          'git:ok',
-          'part:ok',
-          'edit:ok',
-        ],
+        ['boot:ok', 'tools:ok', 'check:ok', 'lint:ok', 'build:ok'],
         await page.locator('[data-testid=pod-check-panel]').innerText(),
       );
-      // The check changed nothing in the work (its scratch part stayed in the pod and is gone).
+      // Diagnostics build the current project without changing the person's files or adding a scratch part.
+      assert.deepEqual(await kit(page, k => k.doc.value.files), beforeCheck);
+      assert.equal(await kit(page, k => k.pod.readFile('note.txt')), 'hello again\n');
       assert.equal(
         await kit(page, k =>
           Object.keys(k.doc.value.files).some((p: string) => p.includes('_den-kit-check')),

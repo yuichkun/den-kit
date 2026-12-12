@@ -246,6 +246,9 @@ describe('the sandbox in Electron', () => {
             path: '/part.html?work=allowed',
             headers: {
               host: `allowed.localhost:${t.port}`,
+              // Both cases model the same frame load from the test editor.
+              'sec-fetch-dest': 'iframe',
+              referer: page.url(),
               ...(secret ? { 'x-den-kit-sandbox': secret } : {}),
             },
           },

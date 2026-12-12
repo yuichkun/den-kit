@@ -1,9 +1,9 @@
-import { framedWorkspace } from '../../web/framed-workspace.ts';
 // The desktop app's page: den-kit in the app's window. The preload bridge
 // (desktop/preload.ts) gives the page the local bridge token and the app's own services (updates,
 // pictures of the window, storage in the app's data folder, the works' sandbox
 // origins, files from URLs); this file turns them into the Host (src/host) and
 // starts the editor.
+import configuredWorkspace from 'virtual:kit-workspace';
 import type { Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
 import { startEditor } from '../../src/editor/start.ts';
 import { editorAI } from './ai.ts';
@@ -46,7 +46,9 @@ const lifecycle: Lifecycle = {
   async () => {
     for (const task of quitTasks) await task();
   };
-const workspace: PodFactory = { ...framedWorkspace, explain: desktopProjectError };
+const workspace: PodFactory = configuredWorkspace.kind
+  ? { ...configuredWorkspace, explain: desktopProjectError }
+  : configuredWorkspace;
 const bridge = new BridgeClient({ token: shell.runtime.token });
 bridge.start();
 const host: Host = {

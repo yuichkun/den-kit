@@ -245,7 +245,11 @@ throw new Error('reach ' + JSON.stringify(r));`;
       ),
       fetched: (await (await fetch('/__kit/token')).json()).token,
     }));
-    assert.deepEqual(seen.module, { bridge: true, port: h.bridge!.port });
+    assert.deepEqual(seen.module, {
+      bridge: true,
+      port: h.bridge!.port,
+      workOrigin: 'http://{label}.localhost:{port}',
+    });
     assert.equal(seen.json, 'refused');
     assert.equal(seen.fetched, h.bridge!.token);
     await page.close();
