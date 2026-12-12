@@ -899,8 +899,12 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
 </template>
 
 <style scoped>
-.plugin-inspector {
-  font-size: 13.5px;
+.small,
+.as-written {
+  overflow-wrap: anywhere;
+}
+.section:first-child h3 {
+  padding-inline-end: 30px;
 }
 .row label {
   width: 64px;

@@ -54,6 +54,10 @@ includes.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
    Use “→ Plugin” in the patch inspector to expose an input as a control.
 
+In Patch and Plugin, drag the inspector's right edge to resize it. Use the arrow on
+the left panel to hide or show it. The editor remembers its width and visibility.
+In a very narrow window the inspector opens over the canvas.
+
 ## Common shortcuts
 
 These shortcuts apply outside text inputs. In either inspector, `Tab` and `Shift+Tab`
@@ -65,6 +69,7 @@ screen with `Esc` or `⇧⌘F` before switching views with `⌥⌘E` or editing 
 | Shortcut                          | Action                                        |
 | --------------------------------- | --------------------------------------------- |
 | `⌥⌘E`                             | Switch between Patch and Plugin.              |
+| `⌘B` in Patch or Plugin           | Show or hide the inspector.                   |
 | `⌘E`                              | Switch the Plugin view between Play and Edit. |
 | `⇧⌘F`                             | Toggle the full-screen Plugin view.           |
 | `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo.                                  |

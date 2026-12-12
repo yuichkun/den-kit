@@ -763,6 +763,10 @@ function updateMine() {
 </template>
 
 <style scoped>
+.section:first-child > h3,
+.inspector .section.empty {
+  padding-right: 30px;
+}
 .doc {
   margin-top: 4px;
   font-size: 12px;

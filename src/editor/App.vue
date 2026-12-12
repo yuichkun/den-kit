@@ -20,7 +20,7 @@ import StartScreen from './StartScreen.vue';
 import PluginInspector from './plugin/PluginInspector.vue';
 import CanvasEditor from './plugin/CanvasEditor.vue';
 import Settings from './Settings.vue';
-import { composing } from './keys.ts';
+import { codeEditorOpen, composing } from './keys.ts';
 
 const props = defineProps<{
   session: KitSession;
@@ -47,6 +47,7 @@ function openProject(path?: string) {
   view.value = 'project';
 }
 const pluginEdit = ref(false);
+const focusMode = ref(false);
 watchEffect(() => {
   props.session.screenFocus.value = view.value === 'plugin' && pluginEdit.value;
 });
@@ -90,7 +91,7 @@ async function refreshUpdate() {
     /* the next update event or Settings shows the state */
   }
 }
-// ---- the AI panel: a column on the right, over the canvas only in a narrow window ----
+// ---- the inspector and AI panel -------------------------------------------------------
 const stored = (key: string) => {
   try {
     return localStorage.getItem(key);
@@ -110,22 +111,50 @@ const aiWidth = ref(Math.min(720, Math.max(320, Number(stored('den-kit:ai-width'
 watch(aiOpen, open => store('den-kit:ai-open', open ? '1' : '0'));
 const ai = ref<InstanceType<typeof AiPanel> | null>(null);
 const aiBusy = computed(() => session.llm?.busy.value ?? false);
-// On a narrow window the panel gives way: at most about a third of the width.
 const windowWidth = ref(window.innerWidth);
 const onResize = () => {
   windowWidth.value = window.innerWidth;
 };
-// The inspector's column (`--inspector-w` in style.css), and the least room the patch or
-// plugin keeps between the docked panels: enough for the palette's categories and two tiles.
-const INSPECTOR_WIDTH =
-  parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--inspector-w')) || 0;
+// Reserve room for the palette's categories and two tiles between the docked panels.
+const INSPECTOR_DEFAULT = parseFloat(
+  getComputedStyle(document.documentElement).getPropertyValue('--inspector-w'),
+);
+const INSPECTOR_MIN = 270;
 const CENTER_MIN_WIDTH = 520;
 const DOCK_MIN_WIDTH = 300;
-// When even the narrowest panel would leave less than that, it folds away, and ⌘J or ✦ AI
-// open it over the right side instead; the person's choice for wide windows stays as it
-// was. Docked, the panel never takes that room. Full screen shows only the plugin.
+const inspectorOpen = ref(stored('den-kit:inspector-open') !== '0');
+const limitInspector = (width: number) => Math.max(INSPECTOR_MIN, Math.min(600, width));
+const preferredWidth = ref(
+  limitInspector(Number(stored('den-kit:inspector-width')) || INSPECTOR_DEFAULT),
+);
+const inspectorOver = computed(() => windowWidth.value < INSPECTOR_MIN + CENTER_MIN_WIDTH);
+const inspectorOverOpen = ref(false);
+watch(inspectorOpen, open => store('den-kit:inspector-open', open ? '1' : '0'));
+watch(inspectorOver, () => (inspectorOverOpen.value = false));
+const canToggleInspector = computed(
+  () => !focusMode.value && (view.value === 'patch' || view.value === 'plugin'),
+);
+const inspectorShown = computed(
+  () =>
+    !focusMode.value &&
+    (view.value === 'code' ||
+      (canToggleInspector.value &&
+        (inspectorOver.value ? inspectorOverOpen.value : inspectorOpen.value))),
+);
+// When both panels can't dock, ⌘J or ✦ AI opens the AI panel over the right side.
 const aiOver = computed(
-  () => windowWidth.value - INSPECTOR_WIDTH - DOCK_MIN_WIDTH < CENTER_MIN_WIDTH,
+  () => windowWidth.value - INSPECTOR_MIN - DOCK_MIN_WIDTH < CENTER_MIN_WIDTH,
+);
+const inspectorWidth = computed(() => {
+  if (view.value === 'code') return INSPECTOR_MIN;
+  if (inspectorOver.value) return Math.min(preferredWidth.value, windowWidth.value);
+  const reserved = !aiOver.value && aiOpen.value && session.requests ? DOCK_MIN_WIDTH : 0;
+  return Math.min(preferredWidth.value, windowWidth.value - CENTER_MIN_WIDTH - reserved);
+});
+const inspectorColumn = computed(() =>
+  !inspectorShown.value || (canToggleInspector.value && inspectorOver.value)
+    ? 30
+    : inspectorWidth.value,
 );
 const dockWidth = computed(() => {
   const width = Math.min(
@@ -134,9 +163,16 @@ const dockWidth = computed(() => {
   );
   return aiOver.value
     ? width
-    : Math.min(width, windowWidth.value - INSPECTOR_WIDTH - CENTER_MIN_WIDTH);
+    : Math.min(width, windowWidth.value - inspectorColumn.value - CENTER_MIN_WIDTH);
 });
 const aiOverOpen = ref(false);
+function toggleInspector() {
+  if (inspectorOver.value) {
+    inspectorOverOpen.value = !inspectorOverOpen.value;
+    if (inspectorOverOpen.value) aiOverOpen.value = false;
+  } else inspectorOpen.value = !inspectorOpen.value;
+  backToCanvas();
+}
 watch(aiOver, over => {
   if (over) aiOverOpen.value = false;
 });
@@ -144,24 +180,28 @@ const aiShown = computed({
   get: () =>
     !!session.requests && !focusMode.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
   set: (open: boolean) => {
-    if (aiOver.value) aiOverOpen.value = open;
-    else aiOpen.value = open;
+    if (aiOver.value) {
+      aiOverOpen.value = open;
+      if (open) inspectorOverOpen.value = false;
+    } else aiOpen.value = open;
   },
 });
-function resizeAi(e: PointerEvent) {
+function resizePanel(e: PointerEvent, side: 'left' | 'right') {
+  if (e.button !== 0) return;
   e.preventDefault();
   const el = e.currentTarget as HTMLElement;
   el.setPointerCapture(e.pointerId);
   const move = (m: PointerEvent) => {
-    aiWidth.value = Math.round(Math.min(720, Math.max(320, window.innerWidth - m.clientX)));
+    if (side === 'left') preferredWidth.value = limitInspector(Math.round(m.clientX));
+    else aiWidth.value = Math.round(Math.min(720, Math.max(320, window.innerWidth - m.clientX)));
   };
   const up = () => {
     el.removeEventListener('pointermove', move);
-    el.removeEventListener('pointerup', up);
-    store('den-kit:ai-width', String(aiWidth.value));
+    if (side === 'left') store('den-kit:inspector-width', String(preferredWidth.value));
+    else store('den-kit:ai-width', String(aiWidth.value));
   };
   el.addEventListener('pointermove', move);
-  el.addEventListener('pointerup', up);
+  el.addEventListener('lostpointercapture', up, { once: true });
 }
 /** Leaving an editor field: keys go to the patch or the plugin again. */
 function backToCanvas() {
@@ -190,7 +230,6 @@ function controlChanged(e: Event) {
 }
 
 // ---- full screen: only the plugin -------------------------------------------------------
-const focusMode = ref(false);
 // What the person is looking at goes with every AI request.
 watchEffect(() => {
   props.session.seeing.value = { view: view.value, edit: pluginEdit.value, full: focusMode.value };
@@ -289,6 +328,18 @@ function keys(e: KeyboardEvent) {
     return;
   }
   if (field && !field.matches('[data-testid=ai-input]') && !(settled && mod)) return;
+  if (
+    mod &&
+    !e.altKey &&
+    !e.shiftKey &&
+    e.code === 'KeyB' &&
+    canToggleInspector.value &&
+    !codeEditorOpen()
+  ) {
+    e.preventDefault();
+    if (!e.repeat) toggleInspector();
+    return;
+  }
   if (mod && !e.altKey && !e.shiftKey && e.code === 'KeyJ') {
     e.preventDefault();
     if (noAI) entrance.value?.togglePopover();
@@ -595,15 +646,73 @@ async function importPatch(e: Event) {
     </div>
     <div class="body">
       <div class="left">
-        <div class="main" :class="{ wide: view === 'project' }">
-          <div v-show="!focusMode && view !== 'project'" class="sidebar">
-            <PluginInspector
-              v-if="view === 'plugin' && pluginEdit"
-              @edit-canvas="id => (editingCanvas = id)"
-              @action="name => pluginView?.action(name)"
-              @open-project="openProject"
+        <div
+          class="main"
+          :class="{ wide: view === 'project' }"
+          :style="{ '--inspector-w': inspectorColumn + 'px' }"
+        >
+          <div
+            v-show="!focusMode && view !== 'project'"
+            class="inspector-dock"
+            :class="{ over: inspectorOver && inspectorShown && canToggleInspector }"
+            :style="{ width: (inspectorShown ? inspectorWidth : inspectorColumn) + 'px' }"
+            data-testid="inspector-dock"
+          >
+            <div v-show="inspectorShown" class="sidebar">
+              <button
+                v-if="canToggleInspector"
+                class="inspector-toggle"
+                data-testid="inspector-close"
+                aria-label="Hide inspector"
+                :title="`Hide inspector (${keyName('mod+B')})`"
+                @click="toggleInspector"
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  aria-hidden="true"
+                >
+                  <path d="M10 3 5 8l5 5" />
+                </svg>
+              </button>
+              <PluginInspector
+                v-if="view === 'plugin' && pluginEdit"
+                @edit-canvas="id => (editingCanvas = id)"
+                @action="name => pluginView?.action(name)"
+                @open-project="openProject"
+              />
+              <Inspector v-else @edit-code="id => (editing = id)" />
+            </div>
+            <button
+              v-if="!inspectorShown && canToggleInspector"
+              class="inspector-toggle"
+              data-testid="inspector-open"
+              aria-label="Show inspector"
+              :title="`Show inspector (${keyName('mod+B')})`"
+              @click="toggleInspector"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                aria-hidden="true"
+              >
+                <path d="m6 3 5 5-5 5" />
+              </svg>
+            </button>
+            <div
+              v-if="inspectorShown && canToggleInspector"
+              class="resizer"
+              title="Drag to resize"
+              @pointerdown="resizePanel($event, 'left')"
             />
-            <Inspector v-else @edit-code="id => (editing = id)" />
           </div>
           <div class="workspace" data-testid="workspace">
             <PatchView v-if="view === 'patch'" @edit-code="id => (editing = id)" />
@@ -646,7 +755,7 @@ async function importPatch(e: Event) {
         data-testid="ai-dock"
         :style="{ width: `${dockWidth}px` }"
       >
-        <div class="resizer" title="Drag to resize" @pointerdown="resizeAi" />
+        <div class="resizer" title="Drag to resize" @pointerdown="resizePanel($event, 'right')" />
         <AiPanel
           ref="ai"
           class="docked"

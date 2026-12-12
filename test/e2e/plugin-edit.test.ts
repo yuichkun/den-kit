@@ -123,7 +123,7 @@ describe('building the plugin screen by hand', () => {
 
   it('selects and resizes a turned slider in its visible orientation', async () => {
     // Use a 768px plugin area so the rotated slider lands on the same pixel grid after resizing.
-    const { page, errors } = await openKit(h, { viewport: { width: 1040, height: 900 } });
+    const { page, errors } = await openKit(h, { viewport: { width: 1080, height: 900 } });
     await waitCompiled(page);
     await kit(page, k =>
       k.commit([
