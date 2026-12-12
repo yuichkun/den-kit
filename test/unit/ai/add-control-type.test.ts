@@ -1,7 +1,7 @@
 // addControl, the AI's shorthand for a control that drives a module's input, refuses a
 // type that is not one of den-kit's controls with a reason the AI can act on, and lands
 // nothing; a known type still lands.
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { musicalChanges } from '../../../bridge/pi/music-tools.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { LlmWorkspace, type WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
@@ -9,6 +9,8 @@ import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import { emptyStarter, starter } from '../../../src/work/starters.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
+import { intersects } from '../../../src/screen/edit.ts';
+import { moduleBox } from '../../../src/work/layout.ts';
 
 function workspace(musicEditsOnly = false) {
   const landed: Intent[][] = [];
@@ -169,12 +171,52 @@ it('wires a stereo effect, controls and a plugin look on the first edit', async 
   expect(landed).toHaveLength(1);
   expect(state.live.nodes.mixknob!.panel).toBeDefined();
   expect(state.live.nodes.amount!.panel).toBeDefined();
+  const mix = state.live.nodes.mixknob!,
+    amount = state.live.nodes.amount!;
+  const box = (node: typeof mix) => {
+    const { width, height } = moduleBox(catalog, node);
+    return { ...node.pos, w: width, h: height };
+  };
+  expect(intersects(box(mix), box(amount))).toBe(false);
+  expect(intersects(mix.panel!, amount.panel!)).toBe(false);
   expect(state.live.ui.look.background?.[0]).toMatchObject({ kind: 'color', color: '#1b1d22' });
   expect(
     Object.values(state.live.edges)
       .filter(e => e.to.node === 'out1')
       .map(e => e.from.node),
   ).toEqual(['echo', 'echo']);
+});
+
+it('keeps the requested delay time when a control needs a wider dial', async () => {
+  const { ws, state } = workspace(true);
+  const result = await ws.call('kit_apply_ops', {
+    ops: [
+      {
+        op: 'addNode',
+        node: {
+          id: 'echo',
+          type: 'den.delayFx',
+          config: { maxDelaySeconds: 4 },
+          values: { timeLeftSeconds: 3 },
+        },
+      },
+      { op: 'addControl', for: { node: 'echo', port: 'timeLeftSeconds' }, id: 'time' },
+    ],
+  });
+  expect(result.success, result.text).toBe(true);
+  expect(state.live.nodes.time!.values.value).toBe(3);
+  expect(state.live.nodes.time!.config.max).toBeGreaterThanOrEqual(3);
+});
+
+it('lists only background pictures the music runtime accepts', async () => {
+  const { ws } = workspace(true);
+  const pictures = await ws.call('kit_ui_reference', { topic: 'pictures' });
+  const ids = pictures.text.match(/assets\/den-kit\/[^:\s]+/g) ?? [];
+  expect(ids).toContain('assets/den-kit/sunset-sky.jpg');
+  for (const asset of ids) {
+    const look = { background: [{ kind: 'image', asset }] };
+    expect(musicalChanges({ ops: [{ op: 'setLook', look }] }), asset).toBe(true);
+  }
 });
 
 it('applies every music decoration example in the editor as one transaction', async () => {
@@ -284,6 +326,75 @@ it('keeps the lead responsible for the latest sound across sections and overlapp
   deps.render = render;
   expect((await ws.call('kit_listen', {})).success).toBe(true);
   expect((await ws.call('kit_finish', { summary: 'Updated the mix.' })).success).toBe(true);
+});
+
+it('keeps a listen pending when the person changes the sound during the render', async () => {
+  const { ws, deps, state } = workspace(true);
+  state.live = starter('rhythmic', catalog);
+  const mix = { op: 'setValue', node: 'delay1', port: 'mix', value: 0.4 } as const;
+  expect((await ws.call('kit_apply_ops', { ops: [mix] })).success).toBe(true);
+  const render = deps.render;
+  let manual: Intent = { ...mix, value: 0.7 };
+  deps.render = async request => {
+    state.live = applyIntents(state.live, [manual], catalog).doc;
+    return render(request);
+  };
+  await ws.call('kit_listen', {});
+  expect(ws.needsListen).toBe(true);
+  expect((await ws.call('kit_finish', {})).success).toBe(false);
+  manual = { op: 'setName', name: 'My delay' };
+  expect((await ws.call('kit_listen', {})).success).toBe(true);
+  expect(ws.needsListen).toBe(false);
+  expect(state.live.nodes.delay1!.values.mix).toBe(0.7);
+});
+
+it('does not accept inspections after the editor reply deadline', async () => {
+  const { ws, deps, state } = workspace(true);
+  state.live = starter('rhythmic', catalog);
+  const result = await ws.call('kit_apply_ops', {
+    ops: [
+      { op: 'setValue', node: 'delay1', port: 'mix', value: 0.4 },
+      { op: 'setBrief', brief: 'Dark panel' },
+    ],
+  });
+  expect(result.success, result.text).toBe(true);
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    const pending = ws.call('kit_listen', {});
+    clock.mockReturnValue(32_000);
+    await pending;
+    expect(ws.needsListen).toBe(true);
+    expect((await ws.call('kit_listen', {})).success).toBe(true);
+    deps.look = async () => {
+      clock.mockReturnValue(64_000);
+      return { issues: [], png: null, width: 0, height: 0, ms: 32_000 };
+    };
+    expect((await ws.call('kit_finish', { summary: 'Echo' })).success).toBe(false);
+    expect(ws.summary).toBeNull();
+    expect((await ws.call('kit_finish', { summary: 'Echo' })).success).toBe(true);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('rechecks a visible control after its last wire is removed', async () => {
+  const { ws } = workspace(true);
+  const to = { node: 'echo', port: 'mix' };
+  const result = await ws.call('kit_apply_ops', {
+    ops: [
+      { op: 'addNode', node: { id: 'echo', type: 'den.delayFx' } },
+      { op: 'addControl', for: to, id: 'mixknob', label: 'Mix' },
+    ],
+  });
+  expect(result.success, result.text).toBe(true);
+  expect((await ws.call('kit_look', {})).success).toBe(true);
+  expect((await ws.call('kit_apply_ops', { ops: [{ op: 'disconnectInput', to }] })).success).toBe(
+    true,
+  );
+  if (ws.needsListen) await ws.call('kit_listen', {});
+  const finish = await ws.call('kit_finish', {});
+  expect(finish.success).toBe(false);
+  expect(finish.text).toContain('drives nothing');
 });
 
 it('leaves a sound check valid after panel, title, rejected and unchanged edits', async () => {

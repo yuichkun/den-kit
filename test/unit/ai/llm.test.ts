@@ -126,7 +126,7 @@ const WOBBLE = {
 
 let session: KitSession, requests: AiRequests, t: FakeTransport, llm: LlmController;
 let compileResult: Awaited<ReturnType<WorkspaceDeps['compile']>>;
-function setup(options: { stopGraceMs?: number } = {}) {
+function setup(options: { stopGraceMs?: number; beforeRender?: Promise<void> } = {}) {
   session = testSession();
   session.loadStarter('bass');
   requests = new AiRequests(session);
@@ -137,9 +137,11 @@ function setup(options: { stopGraceMs?: number } = {}) {
     deps: {
       compile: async () => compileResult,
       render: async () => {
+        if (options.beforeRender) await options.beforeRender;
         const s = new Float32Array(9600).map((_, i) => Math.sin(i / 9) * 0.3);
         return { report: analyse([s, s], 48000), renderMs: 5 };
       },
+      look: async () => ({ issues: [], png: null, width: 320, height: 180, ms: 1 }),
     },
   });
   session.llm = llm;
@@ -155,6 +157,29 @@ const snapshot = () => {
 };
 
 describe('checking music edits', () => {
+  it('reports parallel checks once and keeps showing the remaining activity', async () => {
+    let resume!: () => void;
+    setup({
+      beforeRender: new Promise<void>(resolve => {
+        resume = resolve;
+      }),
+    });
+    const { id } = llm.run('Check this instrument');
+    const listen = t.call(id, 'sound', 'kit_listen', {});
+    const look = await t.call(id, 'screen', 'kit_look', {});
+    const activity = line(id).activity;
+    resume();
+    expect((await listen).success).toBe(true);
+    expect(look.success).toBe(true);
+    expect(line(id).steps).toEqual([
+      'looked at the screen (fine)',
+      expect.stringMatching(/^listened /),
+    ]);
+    expect(activity).toBe('listening…');
+    expect(line(id).activity).toBe('thinking…');
+    t.done(id);
+  });
+
   beforeEach(() => {
     const status = t.status.value;
     if (status.state !== 'ok') throw Error('Expected the fixture connection.');

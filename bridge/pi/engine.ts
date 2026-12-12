@@ -21,7 +21,7 @@ import {
   type ToolExecutionApi,
 } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
-import { toolDeadlineMs, type ToolSpec } from '../../src/ai/llm-spec.ts';
+import { EDITOR_TOOL_MS, toolDeadlineMs, type ToolSpec } from '../../src/ai/llm-spec.ts';
 import type {
   AISettings,
   ConversationLine,
@@ -186,7 +186,7 @@ export class ConversationEngine {
                 turn.calls.delete(key);
                 reject(Error('The editor did not answer.'));
               },
-              toolDeadlineMs(spec.name, args, 30000),
+              toolDeadlineMs(spec.name, args, EDITOR_TOOL_MS),
             );
             turn.calls.set(key, result => {
               clearTimeout(timer);

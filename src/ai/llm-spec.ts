@@ -44,6 +44,8 @@ export const synthesisNodes = new Set([
   'kit.voiceMix',
 ]);
 export const MUSIC_UI_TOPICS = ['look', 'fonts', 'skins', 'elements', 'pictures', 'layout'];
+export const musicBackground = (asset: string) =>
+  /^assets\/den-kit\/[a-z0-9_-]+\.(?:png|jpg|webp)$/i.test(asset);
 export const MUSIC_WIRING_GUIDE =
   'To reroute a cable, set replace:true on connect, e.g. {"op":"connect","from":{"node":"echo","port":"left"},"to":{"node":"out1","port":"left"},"replace":true}. Use actual IDs from kit_get_patch. To leave an input empty use disconnectInput with to:{node, port}. Never guess cable IDs.';
 export const MUSIC_CONTROL_WIRING =
@@ -477,6 +479,7 @@ export function toolsFor(ctx: ToolContext): ToolSpec[] {
 
 /** The pod may have to start first (on BrowserPod: boot, npm install, the dev server — minutes the first time). */
 const POD_START_MS = 10 * 60_000;
+export const EDITOR_TOOL_MS = 30_000;
 /**
  * How long the bridge waits for the editor to answer a tool call: `base` for den-kit's own tools; the pod's
  * tools may start the pod first, and a command runs as long as it was given (timeout_s, up to 600 s).
@@ -509,7 +512,7 @@ function agentRules(music: boolean) {
 
 Sub-agents
 - You can start sub-agents (other agents with the same tools) for parts of a request that are substantial and independent once the names they share are fixed: the sound and the screen of a new plugin, two separate sections of a screen${music ? '' : ', a code part beside den-kit controls'}. Do small edits, and work where every step depends on the last, yourself.
-- Before you split the work, use kit_apply_ops to set up shared controls (addControl with labels, ranges inherited from inputs), signals for displays and part names.
+- Before you split the work, use kit_apply_ops to set up shared controls (addControl with labels), signals for displays and part names.
 - Tell each sub-agent its goal, why, what it may change, and when it is done; it starts with kit_claim_scope and its scope. Scopes of agents working at the same time must not overlap, and while a sub-agent works nobody else changes its scope.${music ? '' : ' The screen project has one holder at a time.'}
 - If you are a sub-agent: call kit_claim_scope before your first edit, change only your scope, keep the names others rely on (do not remove, rename or rewire what existed when you started), and end with a short report of what you changed and what you need.
 - When they are done, look (kit_look) and listen (kit_listen) once over the whole, then kit_finish. Sub-agents included, the request is one undo step for the person.`;
@@ -518,7 +521,7 @@ Sub-agents
 const MUSIC_RULES = `- Add only the module types listed below. Use kit_describe_block for their exact ports and ranges. Use kit.part for an existing part, makePart to group modules, addParam to expose an input and setCount with setSpread for copies. Edits inside a part affect every use. Keep controls in the main patch.
 - Group independent reads in one response. For a new plugin start with kit_get_patch, kit_get_plugin and kit_describe_block for the modules you expect to need together. Wait for their results before editing.
 - For an effect, reuse the existing Audio In and Out by their IDs in kit_get_patch. Route the intended signal through the effect and use connect with replace:true for occupied destinations. Preserve unrelated cables, controls and manual edits.
-- Make the first edit playable. Wire the sound and add labelled controls in one kit_apply_ops. Set initial values on the module. Each addControl inherits the input's range and wires it automatically. Reuse controls already driving the input.
+- Make the first edit playable. Wire the sound and add labelled controls in one kit_apply_ops. Set initial values on the module. Each addControl keeps the current value and wires the input automatically. Reuse controls already driving the input.
 - Follow the plugin brief. When designing a new screen, include setBrief with the idea, palette and layout in the first edit. Use setLook for colours and default skins. Keep text readable at 11 px or larger, with even spacing and 16–24 px margins. Use kit_view_picture when the person points to a picture.
 - After the last sound edit, including knob changes, call kit_listen. Check the edited plugin with kit_look using {}. Use as "seen" only to see the person’s view. When both change, request kit_look and kit_listen together after kit_apply_ops. Read their results and address problems before kit_finish.`;
 

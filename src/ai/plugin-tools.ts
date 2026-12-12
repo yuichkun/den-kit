@@ -45,7 +45,12 @@ import { formatValue } from '../screen/format.ts';
 import { CANVAS_CURSORS } from '../screen/canvas-api.ts';
 import { partNames, textFiles, typeOfPath, type ReadAs } from '../work/files.ts';
 import { fieldOf, within, type Line } from './shown.ts';
-import { MUSIC_ARRANGE_EXAMPLE, MUSIC_ELEMENT_GUIDE, MUSIC_UI_TOPICS } from './llm-spec.ts';
+import {
+  MUSIC_ARRANGE_EXAMPLE,
+  MUSIC_ELEMENT_GUIDE,
+  MUSIC_UI_TOPICS,
+  musicBackground,
+} from './llm-spec.ts';
 import { oneLine, pageOf, type Page, type Row } from './pages.ts';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
@@ -588,6 +593,7 @@ export function uiReference(
           : 'Bundled pictures (use the id in a fill, an image element or a skin param; it is added to the patch when used):',
         ...Object.values(SHOWCASE_ASSETS)
           .filter(isImageAsset)
+          .filter(a => !musicEditsOnly || musicBackground(a.id))
           .map(
             a =>
               `  ${a.id}: ${PICTURE_DOC[a.id] ?? a.source?.title ?? a.name}${a.width ? ` ${a.width}×${a.height}` : ''}`,
@@ -986,12 +992,15 @@ export function screenChanged(
     JSON.stringify([before.ui, before.panel]) !== JSON.stringify([after.ui, after.panel])
   )
     return true;
-  const face = (doc: PatchDocument) =>
-    JSON.stringify(
+  const face = (doc: PatchDocument) => {
+    // Losing the last cable leaves a visible control with nothing to play.
+    const wired = new Set(Object.values(doc.edges).map(e => e.from.node));
+    return JSON.stringify(
       Object.values(doc.nodes)
         .filter(n => n.panel && isWidget(doc, catalog, n.id))
-        .map(n => [n.id, n.panel, n.style, n.label, n.config]),
+        .map(n => [n.id, n.panel, n.style, n.label, n.config, wired.has(n.id)]),
     );
+  };
   return face(before) !== face(after);
 }
 

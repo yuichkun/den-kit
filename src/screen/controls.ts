@@ -164,8 +164,6 @@ export function controlFor(
     w,
     h,
   };
-  const config = knobConfig(port),
-    { min, max } = config;
   const current = node.values[req.port];
   const moduleName =
     node.label ??
@@ -180,11 +178,17 @@ export function controlFor(
   };
   if (gate) widget.values = { value: Boolean(current ?? port.default) };
   else {
+    const config = knobConfig(port);
+    // Wiring a dial must not change a valid value outside its usual display range.
+    const value = Number(current ?? port.default ?? config.min);
+    config.min = Math.min(config.min, value);
+    config.max = Math.max(config.max, value);
+    if (config.min <= 0) config.scale = 'linear';
     widget.config =
       typeof port.default === 'number'
-        ? { ...config, initial: Math.min(max, Math.max(min, port.default)) }
+        ? { ...config, initial: Math.min(config.max, Math.max(config.min, port.default)) }
         : config;
-    widget.values = { value: Math.min(max, Math.max(min, Number(current ?? port.default ?? min))) };
+    widget.values = { value };
   }
   if (req.style) widget.style = req.style;
   return {

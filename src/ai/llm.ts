@@ -128,6 +128,8 @@ interface Agent {
   ink: string;
   ws: LlmWorkspace;
   calls: Map<string, Promise<ToolOutput>>;
+  activeTools: Map<string, string>;
+  reportedSteps: number;
   started: number;
   firstLanded: number | null;
   ended: number | null;
@@ -502,6 +504,8 @@ export class LlmController {
       ...spec,
       ws: null as unknown as LlmWorkspace,
       calls: new Map(),
+      activeTools: new Map(),
+      reportedSteps: 0,
       started: performance.now(),
       firstLanded: null,
       ended: null,
@@ -999,7 +1003,7 @@ export class LlmController {
   private async toolCall(turn: Turn, agent: Agent, callId: string, tool: string, args: unknown) {
     let pending = agent.calls.get(callId);
     if (!pending) {
-      pending = this.runTool(turn, agent, tool, args);
+      pending = this.runTool(turn, agent, callId, tool, args);
       agent.calls.set(callId, pending);
     }
     let output = await pending;
@@ -1016,15 +1020,20 @@ export class LlmController {
   private async runTool(
     turn: Turn,
     agent: Agent,
+    callId: string,
     tool: string,
     args: unknown,
   ): Promise<ToolOutput> {
     agent.tools++;
-    this.activity(turn, agent, TOOL_ACTIVITY[tool] ?? 'working…');
-    const before = agent.ws.steps.length;
+    const activity = TOOL_ACTIVITY[tool] ?? 'working…';
+    agent.activeTools.set(callId, activity);
+    this.activity(turn, agent, activity);
     const output = await agent.ws.call(tool, args);
+    agent.activeTools.delete(callId);
     if (this.turn !== turn) return output;
-    const added = agent.ws.steps.slice(before);
+    // Parallel checks append to one history. Consume each finished step once.
+    const added = agent.ws.steps.slice(agent.reportedSteps);
+    agent.reportedSteps = agent.ws.steps.length;
     if (agent.ws.screenTouched && !turn.line.screen) this.update(turn, { screen: true });
     const step = added.length
       ? added.join(' · ')
@@ -1037,7 +1046,8 @@ export class LlmController {
     if (tool === 'kit_finish' && agent === turn.lead && agent.ws.summary)
       this.update(turn, { label: agent.ws.summary });
     if (step) this.step(turn, agent, step);
-    this.activity(turn, agent, 'thinking…');
+    if (!turn.stopping)
+      this.activity(turn, agent, [...agent.activeTools.values()].at(-1) ?? 'thinking…');
     return output;
   }
 

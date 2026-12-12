@@ -25,6 +25,7 @@ import { PHRASES, listenPhraseEvents, type Phrase } from '../sound/phrases.ts';
 import type { PatchDocument, PortSpec } from '../work/schema.ts';
 import { validate } from '../work/validate.ts';
 import {
+  EDITOR_TOOL_MS,
   KIT_TOOL_NAMES,
   KIT_TOOLS,
   MUSIC_CONTROL_TARGET,
@@ -230,6 +231,7 @@ export class LlmWorkspace {
 
   async call(tool: string, args: unknown): Promise<ToolOutput> {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+    const deadline = this.deps.musicEditsOnly ? performance.now() + EDITOR_TOOL_MS : Infinity;
     try {
       switch (tool) {
         case 'kit_get_patch':
@@ -246,6 +248,7 @@ export class LlmWorkspace {
           return await this.writeCodebox(a);
         case 'kit_listen':
           return await this.listen(
+            deadline,
             typeof a.phrase === 'string' ? a.phrase : undefined,
             typeof a.seconds === 'number' ? a.seconds : undefined,
           );
@@ -282,11 +285,12 @@ export class LlmWorkspace {
         case 'kit_look':
           return a.as === 'seen'
             ? await this.lookSeen(
+                deadline,
                 a.view === 'plugin' || a.view === 'patch' || a.view === 'window'
                   ? a.view
                   : undefined,
               )
-            : await this.look();
+            : await this.look(deadline);
         case 'kit_ui_reference':
           return {
             success: true,
@@ -334,7 +338,7 @@ export class LlmWorkspace {
           }
           if (this.unseen && this.deps.musicEditsOnly && !this.lead) {
             // Finish can inspect the design locally, even when the model only viewed the patch.
-            this.finishCheck ??= this.look(true)
+            this.finishCheck ??= this.look(deadline, true)
               .catch(() => ({
                 success: false,
                 text: 'The plugin inspection failed. Try kit_look with {}. If it is unavailable, explain the missing check directly without repeating kit_finish.',
@@ -734,8 +738,12 @@ export class LlmWorkspace {
       if (o.op === 'importPart') return { ...o, node: id };
       return o;
     });
-    // Modules added without a position go next to what they connect to (never on top of others).
-    const toPlace = intents.flatMap(o => (o.op === 'addNode' && !o.node.pos ? [o.node.id!] : []));
+    // A control's suggested position may refer to a module still waiting for placement.
+    const moved = new Set(intents.flatMap(o => (o.op === 'move' ? [o.node] : [])));
+    const toPlace = intents.flatMap((o, i) => {
+      if (o.op !== 'addNode' || moved.has(o.node.id!)) return [];
+      return !o.node.pos || ops[expanded.origin[i]!]?.op === 'addControl' ? [o.node.id!] : [];
+    });
     const moves = toPlace.length ? placeNewNodes(trial.doc, catalog, toPlace) : [];
     const doc = moves.length ? applyIntents(trial.doc, moves, catalog).doc : trial.doc;
     const what = describeOps(intents, trial.created);
@@ -996,10 +1004,12 @@ export class LlmWorkspace {
     };
   }
 
-  private async look(finishing = false): Promise<ToolOutput> {
+  private async look(deadline: number, finishing = false): Promise<ToolOutput> {
     const doc = this.deps.read();
     const picture = !finishing && this.deps.images;
     const seen = await this.deps.look(doc, picture);
+    if (performance.now() >= deadline)
+      return { success: false, text: 'The plugin check timed out.' };
     if (this.deps.musicEditsOnly && this.deps.read() !== doc)
       return {
         success: false,
@@ -1027,9 +1037,12 @@ export class LlmWorkspace {
   }
 
   /** What the person sees, as they see it (with screen sharing), or the nearest thing den-kit can give. */
-  private async lookSeen(view?: 'plugin' | 'patch' | 'window'): Promise<ToolOutput> {
+  private async lookSeen(
+    deadline: number,
+    view?: 'plugin' | 'patch' | 'window',
+  ): Promise<ToolOutput> {
     const seen = await this.deps.seen?.(view);
-    if (!seen) return this.look();
+    if (!seen) return this.look(deadline);
     if (seen.picture) {
       const p = seen.picture;
       this.steps.push(`looked at what you see (${view ?? seen.looking})`);
@@ -1042,7 +1055,7 @@ export class LlmWorkspace {
     }
     const why = seen.reason ?? 'The person has not shared their screen with you.';
     if ((view ?? seen.looking) === 'plugin') {
-      const design = await this.look();
+      const design = await this.look(deadline);
       return {
         ...design,
         text: `${why} ${seen.text}\nInstead, the plugin re-drawn at its design size (not their screen):\n${design.text}`,
@@ -1414,7 +1427,7 @@ export class LlmWorkspace {
       }
     return { messages, missing: [...missing] };
   }
-  private async listen(phrase?: string, seconds?: number): Promise<ToolOutput> {
+  private async listen(deadline: number, phrase?: string, seconds?: number): Promise<ToolOutput> {
     const { catalog } = this.deps;
     const doc = this.deps.read();
     const unheard = this.unheard;
@@ -1479,7 +1492,17 @@ export class LlmWorkspace {
     }
     const assets = await this.assetMessages(doc, generated, audio);
     const rendered = await this.deps.render({ ...request, messages: assets.messages });
-    // A render that started before a newer edit cannot verify it.
+    if (performance.now() >= deadline)
+      return { success: false, text: 'The sound check timed out.' };
+    // Manual edits can change the sound without advancing the AI's pending revision.
+    if (unheard !== undefined && this.unheard === unheard) {
+      const live = this.deps.read();
+      if (live !== doc && !sameSound(doc, live, first, catalog))
+        return {
+          success: false,
+          text: 'The sound changed during playback. Listen to the latest patch with kit_listen.',
+        };
+    }
     if (this.unheard === unheard) this.unheard = undefined;
     this.steps.push(
       `listened (${rendered.report.silent ? 'silent' : `${rendered.report.peakDb} dB peak`})`,
@@ -1494,6 +1517,18 @@ export class LlmWorkspace {
       imageDataUrl: rendered.png ? pngDataUrl(rendered.png) : undefined,
     };
   }
+}
+
+function sameSound(doc: PatchDocument, live: PatchDocument, original: Generated, catalog: Catalog) {
+  // The generator includes the title in a comment in the hashed source.
+  const latest = generate({ ...live, name: doc.name }, catalog);
+  if (latest.hash !== original.hash) return false;
+  if (Object.keys(original.values).some(key => original.values[key] !== latest.values[key]))
+    return false;
+  const slots = currentAssets(live, catalog, latest);
+  return currentAssets(doc, catalog, original).every(
+    ({ path }, i) => slots[i]?.path === path && live.files[path] === doc.files[path],
+  );
 }
 
 /** The listening render's sample rate (src/sound/compile/compiler.worker.ts). */

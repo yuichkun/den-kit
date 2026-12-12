@@ -7,6 +7,7 @@ import {
   MUSIC_ELEMENT_GUIDE,
   MUSIC_UI_TOPICS,
   MUSIC_WIRING_GUIDE,
+  musicBackground,
   synthesisNodes,
   toolsFor,
   type ToolSpec,
@@ -71,10 +72,7 @@ function screenLook(look: unknown): Problem | undefined {
     if (!record(layer)) return { rule: 'setLook.look.background.layer.expected_object' };
     if (['color', 'linear', 'radial'].includes(String(layer.kind))) continue;
     if (layer.kind !== 'image') return { rule: 'setLook.look.background.kind.unsupported' };
-    if (
-      typeof layer.asset !== 'string' ||
-      !/^assets\/den-kit\/[a-z0-9_-]+\.(?:png|jpg|webp)$/i.test(layer.asset)
-    )
+    if (typeof layer.asset !== 'string' || !musicBackground(layer.asset))
       return { rule: 'setLook.look.background.asset.unsupported' };
   }
 }
@@ -189,7 +187,7 @@ export function musicalChanges(args: unknown) {
 const controlGuide = [
   MUSIC_CONTROL_TARGET,
   MUSIC_CONTROL_WIRING,
-  'Other types are ui.slider for numbers and ui.button for gates. Optional id and panel:{x,y,w,h} with automatic placement by default. Omit range, min, max and unit. Values and ranges follow the input.',
+  'Other types are ui.slider for numbers and ui.button for gates. Optional id and panel:{x,y,w,h} with automatic placement by default. Omit range, min, max and unit. The dial uses the input’s display range extended to include its current value.',
 ].join(' ');
 
 function editProblem({ rule, extraField }: EditRefusal) {
