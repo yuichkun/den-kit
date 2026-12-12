@@ -56,6 +56,8 @@ jobs:
       ref: ${{ github.sha }}
 
   build:
+    outputs:
+      digest: ${{ steps.assets.outputs.digest }}
     needs: [validate, verify]
     if: needs.validate.outputs.release == 'true'
     runs-on: macos-15
@@ -102,6 +104,9 @@ jobs:
           vp exec electron-builder --config electron-builder.yml --mac --publish never -c.forceCodeSigning=true
       - name: Check signing, notarization, both architectures and the update feed
         run: vp run desktop:check-artifacts release --notarized
+      - name: Record the digest of the verified packages
+        id: assets
+        run: node scripts/release-publish.ts release --digest mac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-release-mac-${{ github.sha }}
@@ -114,6 +119,8 @@ jobs:
           retention-days: 14
 
   build-windows:
+    outputs:
+      digest: ${{ steps.assets.outputs.digest }}
     needs: [validate, verify]
     if: needs.validate.outputs.release == 'true'
     runs-on: windows-2025
@@ -132,8 +139,15 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm run desktop:build
-      - name: Sign the application and NSIS installer
+      - name: Package the unsigned x64 application and NSIS installer
+        if: vars.WINDOWS_SIGNING != 'azure'
         env:
+          WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}
+        run: node scripts/package-desktop.ts windows-release
+      - name: Sign the x64 application and NSIS installer
+        if: vars.WINDOWS_SIGNING == 'azure'
+        env:
+          WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
@@ -142,10 +156,14 @@ jobs:
           AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
           WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
         run: node scripts/package-desktop.ts windows-release
-      - name: Verify both signatures, the publisher and the update feed
+      - name: Verify the production package, update feed and any required signatures
         env:
+          WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}
           WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
-        run: npm run desktop:check-artifacts -- release --signed
+        run: npm run desktop:check-artifacts -- release --windows-release
+      - name: Record the digest of the verified packages
+        id: assets
+        run: node scripts/release-publish.ts release --digest win
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-release-win-${{ github.sha }}
@@ -174,6 +192,8 @@ jobs:
       SHA: ${{ github.sha }}
       REVIEWED: ${{ needs.validate.outputs.reviewed }}
       BRANCH: ${{ needs.validate.outputs.branch }}
+      MAC_DIGEST: ${{ needs.build.outputs.digest }}
+      WINDOWS_DIGEST: ${{ needs.build-windows.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -191,6 +211,10 @@ jobs:
           pattern: desktop-release-*-${{ github.sha }}
           merge-multiple: true
           path: release-assets
+      - name: Verify both downloads against the build jobs before tagging
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: node scripts/release-publish.ts release-assets --verify
       - name: Tag the checked commit
         env:
           VERSION: ${{ steps.release.outputs.version }}

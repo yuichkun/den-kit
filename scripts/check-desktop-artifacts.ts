@@ -1,5 +1,8 @@
 // Checks the packages and their update feed before publication. Signed release builds also verify the OS signatures.
 import assert from 'node:assert/strict';
+import { extractFile } from '@electron/asar';
+import { blake2b } from '@noble/hashes/blake2b.js';
+import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -8,6 +11,9 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAC_ARCHES, machoArch, type MacArch } from './mac-arch.ts';
 import { describeFailure, withNetworkRetries } from './notarize.ts';
+import { windowsSigning } from './package-desktop.ts';
+
+const yaml = createRequire(import.meta.url)('js-yaml');
 
 export interface UpdateFile {
   url: string;
@@ -21,31 +27,23 @@ export interface UpdateInfo {
 
 /** Reads the subset of update metadata written by electron-builder that the updater depends on. */
 export function parseUpdateInfo(text: string): UpdateInfo {
-  const info: UpdateInfo = { version: '', files: [] };
-  let inFiles = false;
-  for (const line of text.split(/\r?\n/)) {
-    const top = /^(\w+):\s*(.*)$/.exec(line);
-    if (top) {
-      inFiles = top[1] === 'files';
-      if (top[1] === 'version') info.version = unquote(top[2]!);
-      continue;
-    }
-    if (!inFiles) continue;
-    const item = /^\s+-\s+url:\s*(.+)$/.exec(line);
-    if (item) {
-      info.files.push({ url: unquote(item[1]!), sha512: '', size: 0 });
-      continue;
-    }
-    const field = /^\s+(sha512|size):\s*(.+)$/.exec(line);
-    const current = info.files.at(-1);
-    if (field && current) {
-      if (field[1] === 'sha512') current.sha512 = unquote(field[2]!);
-      else current.size = Number(field[2]);
-    }
-  }
-  return info;
+  const { version, files, path, sha512, packages } = yaml.load(text);
+  assert.ok(Array.isArray(files) && files.length > 0);
+  assert.equal(path, files[0].url);
+  assert.equal(sha512, files[0].sha512);
+  assert.equal(packages, undefined, 'Updates must use the complete installer.');
+  return { version, files };
 }
-const unquote = (value: string) => value.trim().replace(/^(['"])(.*)\1$/, '$2');
+
+function checkGithubFeed(config: Record<string, unknown>) {
+  assert.equal(config.provider, 'github');
+  assert.equal(config.owner, 'yuichkun');
+  assert.equal(config.repo, 'den-kit');
+  assert.equal(config.host ?? 'github.com', 'github.com');
+  assert.equal(config.protocol ?? 'https', 'https');
+  assert.equal(config.url, undefined);
+  assert.equal(config.channel ?? 'latest', 'latest');
+}
 
 export const packageNames = (version: string) =>
   MAC_ARCHES.flatMap(arch => [`den-kit-${version}-${arch}.dmg`, `den-kit-${version}-${arch}.zip`]);
@@ -101,9 +99,7 @@ async function checkApp(
     );
   }
   const feed = readFileSync(join(app, 'Contents/Resources/app-update.yml'), 'utf8');
-  assert.match(feed, /provider: github/);
-  assert.match(feed, /owner: yuichkun/);
-  assert.match(feed, /repo: den-kit/);
+  checkGithubFeed(yaml.load(feed));
   const operator = JSON.parse(readFileSync(join(app, 'Contents/Resources/operator.json'), 'utf8'));
   assert.ok(
     typeof operator.browserPodKey === 'string' && operator.browserPodKey.length > 0,
@@ -176,7 +172,39 @@ function verifyFeedFiles(dir: string, info: UpdateInfo) {
   }
 }
 
-export function checkWindowsArtifacts(dir: string, version: string, publisher?: string) {
+// electron-builder emits a gzip-compressed version 2 blockmap with BLAKE2b-144 chunk digests.
+function verifyBlockmap(path: string) {
+  const bytes = readFileSync(path);
+  const map = JSON.parse(gunzipSync(readFileSync(path + '.blockmap')).toString());
+  assert.equal(map.version, '2');
+  assert.equal(map.files.length, 1);
+  const [{ offset, sizes, checksums }] = map.files;
+  assert.equal(offset, 0);
+  assert.equal(sizes.length, checksums.length);
+  let start = 0;
+  for (const [index, size] of sizes.entries()) {
+    assert.ok(Number.isSafeInteger(size) && size > 0 && start + size <= bytes.length);
+    const digest = blake2b(bytes.subarray(start, start + size), { dkLen: 18 });
+    assert.equal(
+      Buffer.from(digest).toString('base64'),
+      checksums[index],
+      'Incorrect blockmap checksum.',
+    );
+    start += size;
+  }
+  assert.equal(start, bytes.length, 'The blockmap must cover the whole file.');
+}
+
+type WindowsPackage =
+  | { kind: 'test'; publisher?: string }
+  | { kind: 'unsigned' }
+  | { kind: 'signed'; publisher: string };
+
+export function checkWindowsArtifacts(
+  dir: string,
+  version: string,
+  expected: WindowsPackage = { kind: 'test' },
+) {
   const exe = `den-kit-${version}-win-x64.exe`;
   const info = parseUpdateInfo(readFileSync(join(dir, 'latest.yml'), 'utf8'));
   assert.equal(info.version, version);
@@ -185,7 +213,7 @@ export function checkWindowsArtifacts(dir: string, version: string, publisher?: 
     [exe],
   );
   verifyFeedFiles(dir, info);
-  assert.ok(statSync(join(dir, exe + '.blockmap')).size > 0);
+  verifyBlockmap(join(dir, exe));
   const app = join(dir, 'win-unpacked');
   const resources = join(app, 'resources');
   const binary = join(app, 'den-kit.exe');
@@ -196,29 +224,56 @@ export function checkWindowsArtifacts(dir: string, version: string, publisher?: 
     /href="\.\.\/LICENSES\.chromium\.html"/,
   );
   assert.ok(!existsSync(join(resources, 'codex')), 'The installer must not bundle the native CLI.');
-  const yaml = createRequire(import.meta.url)('js-yaml');
+  const operator = JSON.parse(readFileSync(join(resources, 'operator.json'), 'utf8'));
+  assert.ok(
+    operator &&
+      Object.getPrototypeOf(operator) === Object.prototype &&
+      !Object.keys(operator).length,
+    'Windows packages must have an empty operator configuration.',
+  );
+  const metadata = JSON.parse(extractFile(join(resources, 'app.asar'), 'package.json').toString());
+  assert.equal(metadata.version, version);
   const config = yaml.load(readFileSync(join(resources, 'app-update.yml'), 'utf8'));
-
-  if (publisher) {
-    assert.equal(config.provider, 'github');
-    assert.equal(config.owner, 'yuichkun');
-    assert.equal(config.repo, 'den-kit');
-    assert.deepEqual(config.publisherName, [publisher]);
+  assert.equal(config.updaterCacheDirName, metadata.name + '-updater');
+  const publisher = expected.kind === 'unsigned' ? undefined : expected.publisher;
+  assert.deepEqual(config.publisherName, publisher ? [publisher] : undefined);
+  if (expected.kind === 'test') {
+    assert.match(metadata.name, /^den-kit-test(?:-|$)/);
+    assert.equal(metadata.denKitTestBuild, true);
+    assert.equal(config.provider, 'generic');
+    assert.equal(config.url, 'http://127.0.0.1:9/');
+  } else {
+    assert.equal(metadata.name, 'den-kit');
+    assert.ok(!Object.hasOwn(metadata, 'denKitTestBuild'));
+    checkGithubFeed(config);
+    if (expected.kind === 'signed')
+      assert.ok(publisher?.trim(), 'Signed checks require WINDOWS_PUBLISHER_NAME.');
+    const verify = [
+      "$ErrorActionPreference='Stop'",
+      '$v = (Get-Item -LiteralPath $env:CHECK_FILE).VersionInfo',
+      "$version = '{0}.{1}.{2}' -f $v.ProductMajorPart,$v.ProductMinorPart,$v.ProductBuildPart",
+      "if ($version -cne $env:CHECK_VERSION -or $v.ProductName -cne 'den-kit') { throw 'Unexpected version or product name.' }",
+    ];
+    if (expected.kind === 'signed')
+      verify.push(
+        '$sig = Get-AuthenticodeSignature -LiteralPath $env:CHECK_FILE',
+        "if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName',$false) -cne $env:CHECK_PUBLISHER) { throw 'Invalid signature or unexpected publisher.' }",
+      );
     for (const path of [binary, join(dir, exe)]) {
       execFileSync(
         'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          "$ErrorActionPreference='Stop'; $sig=Get-AuthenticodeSignature -LiteralPath $env:CHECK_FILE; if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName',$false) -cne $env:CHECK_PUBLISHER) { throw 'Invalid signature or unexpected publisher.' }",
-        ],
-        { env: { ...process.env, CHECK_FILE: path, CHECK_PUBLISHER: publisher }, stdio: 'inherit' },
+        ['-NoProfile', '-NonInteractive', '-Command', verify.join('; ')],
+        {
+          env: {
+            ...process.env,
+            CHECK_FILE: path,
+            CHECK_VERSION: version,
+            CHECK_PUBLISHER: publisher,
+          },
+          stdio: 'inherit',
+        },
       );
     }
-  } else {
-    assert.equal(config.provider, 'generic');
-    assert.equal(config.url, 'http://127.0.0.1:9/');
   }
 }
 
@@ -240,6 +295,7 @@ export async function checkArtifacts(
     'latest-mac.yml must list the zip of each architecture.',
   );
   verifyFeedFiles(dir, info);
+  for (const zip of zips) verifyBlockmap(join(dir, zip));
   for (const arch of MAC_ARCHES)
     await checkApp(join(dir, appDirectory(arch), 'den-kit.app'), arch, options.version, options);
 }
@@ -253,10 +309,18 @@ if (import.meta.main) {
     const version = JSON.parse(readFileSync(join(root, '.desktop-build/app/package.json'), 'utf8'))
       .version as string;
     if (process.platform === 'win32') {
-      const signed = args.includes('--signed');
+      const release = args.includes('--windows-release');
+      const signed =
+        args.includes('--signed') || (release && windowsSigning(process.env) === 'azure');
       const publisher = process.env.WINDOWS_PUBLISHER_NAME?.trim();
       if (signed && !publisher) throw new Error('Signed checks require WINDOWS_PUBLISHER_NAME.');
-      checkWindowsArtifacts(dir, version, signed ? publisher : undefined);
+      checkWindowsArtifacts(
+        dir,
+        version,
+        signed
+          ? { kind: 'signed', publisher: publisher! }
+          : { kind: release ? 'unsigned' : 'test' },
+      );
       console.log(
         `den-kit ${version} Windows x64 installer and update feed passed${signed ? ' signing' : ''} checks.`,
       );

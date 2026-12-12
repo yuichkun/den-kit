@@ -1,27 +1,50 @@
-// Local test packages and the signed Windows release use the same NSIS target.
+// Test installers have their own identity and feed. Both release modes inherit the production settings.
 import { Arch, build, Platform, type Configuration } from 'electron-builder';
 
-export function windowsTestConfig(name = 'den-kit-test'): Configuration {
+const unsigned = {
+  forceCodeSigning: false,
+  signExecutable: false,
+  signtoolOptions: { publisherName: null },
+};
+
+export function windowsTestConfig(name = 'den-kit-test', publisher?: string): Configuration {
   return {
     appId: `com.escentier.${name}`,
     productName: 'den-kit Test',
     extraMetadata: { name, denKitTestBuild: true },
-    win: { forceCodeSigning: false, publish: { provider: 'generic', url: 'http://127.0.0.1:9/' } },
+    win: {
+      ...unsigned,
+      signtoolOptions: { publisherName: publisher ?? null },
+      publish: { provider: 'generic', url: 'http://127.0.0.1:9/' },
+    },
     nsis: { createDesktopShortcut: false, createStartMenuShortcut: false },
   };
 }
 
+export function windowsSigning(env: NodeJS.ProcessEnv) {
+  const mode = env.WINDOWS_SIGNING || 'unsigned';
+  if (mode !== 'azure' && mode !== 'unsigned')
+    throw new Error('WINDOWS_SIGNING must be unsigned or azure.');
+  return mode;
+}
+
 export function windowsReleaseConfig(env: NodeJS.ProcessEnv): Configuration {
+  if (windowsSigning(env) === 'unsigned') return { win: unsigned };
   const required = (key: string) => {
     const value = env[key]?.trim();
     if (!value) throw new Error(`Set ${key} in the release environment before signing.`);
     return value;
   };
+  const publisherName = required('WINDOWS_PUBLISHER_NAME');
+  // The signing provider reads these from the environment. Keep them out of the builder configuration.
+  for (const key of ['AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET']) required(key);
   return {
     forceCodeSigning: true,
     win: {
+      forceCodeSigning: true,
+      signExecutable: true,
       azureSignOptions: {
-        publisherName: required('WINDOWS_PUBLISHER_NAME'),
+        publisherName,
         endpoint: required('AZURE_SIGNING_ENDPOINT'),
         codeSigningAccountName: required('AZURE_SIGNING_ACCOUNT'),
         certificateProfileName: required('AZURE_CERTIFICATE_PROFILE'),

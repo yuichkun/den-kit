@@ -1,6 +1,7 @@
 // Desktop update check: an installed older den-kit finds, downloads and installs two newer versions through the
 // real updater, the first when den-kit quits normally (without reopening it) and the second through Restart now, and
-// keeps the work. It builds all three versions locally and serves them from 127.0.0.1, so no release is published and
+// keeps the work and settings. Windows also tests a publisher-pinned app rejecting an unsigned update.
+// It builds the versions locally and serves them from 127.0.0.1, so no release is published and
 // the person's own den-kit profile is never used. Squirrel.Mac installs only signed updates, so a
 // Developer ID Application identity must be available for the Mac check. Windows uses per-user NSIS test packages. Run `vp run desktop:build` first.
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright';
@@ -51,10 +52,8 @@ const staged = readFileSync(stagedPackage, 'utf8');
 const older = JSON.parse(staged).version as string;
 const parts = parseVersion(older);
 if (!parts) throw new Error(`The staged version ${older} is not a plain release version.`);
-const [second, third] = [1, 2].map(n => `${parts[0]}.${parts[1]}.${parts[2] + n}`) as [
-  string,
-  string,
-];
+const [second, third, fourth] = [1, 2, 3].map(n => `${parts[0]}.${parts[1]}.${parts[2] + n}`);
+const versions = windows ? [older, second, third, fourth] : [older, second, third];
 const work = mkdtempSync(join(tmpdir(), 'den-kit-update-check-'));
 const freePort = () =>
   new Promise<number>((done, fail) => {
@@ -68,7 +67,10 @@ const freePort = () =>
 
 async function build(version: string, output: string) {
   if (windows) {
-    const config = windowsTestConfig(testName);
+    // The first two installers accept unsigned updates. The third requires a known publisher
+    // on subsequent installs, just as the Azure-signed app does. No certificate is trusted here.
+    const publisher = version === third ? 'den-kit test publisher' : undefined;
+    const config = windowsTestConfig(testName, publisher);
     await packageApp({
       targets: Platform.WINDOWS.createTarget('nsis', Arch.x64),
       config: {
@@ -79,7 +81,7 @@ async function build(version: string, output: string) {
       },
       publish: 'never',
     });
-    checkWindowsArtifacts(output, version);
+    checkWindowsArtifacts(output, version, { kind: 'test', publisher });
     return;
   }
   writeFileSync(stagedPackage, JSON.stringify({ ...JSON.parse(staged), version }, null, 2));
@@ -125,8 +127,8 @@ const requests: string[] = [];
 const output: string[] = [];
 const step = (text: string) => console.error(`Update check: ${text}`);
 try {
-  step(`building ${older}, ${second} and ${third} for ${arch}`);
-  for (const version of [older, second, third]) await build(version, join(work, version));
+  step(`building ${versions.join(', ')} for ${arch}`);
+  for (const version of versions) await build(version, join(work, version));
   writeFileSync(stagedPackage, staged);
   const feed = join(work, 'feed');
   const serve = (version: string) => {
@@ -195,6 +197,7 @@ try {
       env,
       timeout: 60000,
     }));
+    launched.on('console', message => output.push(message.text()));
     for (const stream of [launched.process().stdout, launched.process().stderr])
       stream?.on('data', data => output.push(String(data)));
     const page = await launched.firstWindow();
@@ -288,13 +291,27 @@ try {
   await installed(third);
 
   step(`installed ${third}; reopening`);
+  if (windows) serve(fourth);
   ({ launched, page } = await launch());
   const after = await appState(page);
   await page.getByTestId('desktop-settings-open').click();
   assert.equal(await page.getByTestId('settings-theme').inputValue(), selectedTheme);
+  if (windows) {
+    step(`checking rejection of unsigned ${fourth}`);
+    const { update } = await waitForShell(
+      page,
+      info => ['ready', 'error'].includes(info.update.state),
+      { timeout: 300000, interval: 1000 },
+    );
+    assert.equal(update.state, 'error');
+    assert.ok(requests.includes(`den-kit-${fourth}-win-x64.exe`));
+    assert.match(output.join(''), /not signed by the application owner/);
+    assert.equal(await page.getByTestId('desktop-update-install').count(), 0);
+  }
   await launched.close();
   running = undefined;
   assert.equal(readFileSync(connections, 'utf8'), routes);
+  assert.equal(bundleVersion(app), third);
   assert.deepEqual(after, { version: third, name: 'Update check work' });
   console.log(
     JSON.stringify({
@@ -304,6 +321,7 @@ try {
       reopenedAfterQuit: false,
       served: [...new Set(requests)],
       work: 'kept after both installs',
+      rejectedUnsignedUpdate: windows ? fourth : undefined,
     }),
   );
 } catch (error) {
