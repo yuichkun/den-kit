@@ -63,6 +63,7 @@ describe('the LLM builds the plugin screen', () => {
       });
       assert.equal(line.status, 'applied', JSON.stringify(line));
       assert.equal(line.label, 'Built a night-drive screen (fixed 2 issues found by the checks)');
+      assert.equal(line.steps.filter((s: string) => s.startsWith('listened (')).length, 1);
       assert.equal(line.screen, true);
       assert.ok(
         line.steps.some((s: string) => /^looked at the screen \(\d+ to fix\)$/.test(s)),

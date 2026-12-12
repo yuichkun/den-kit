@@ -102,6 +102,11 @@ describe("an LLM request with the runtime's sub-agents", () => {
       });
       assert.equal(line.status, 'applied', JSON.stringify(line));
       assert.equal(line.label, 'Built an acid bass and a neon screen');
+      assert.equal(line.steps.filter((s: string) => s.startsWith('listened (')).length, 1);
+      assert.equal(
+        line.steps.filter((s: string) => s.startsWith('looked at the screen')).length,
+        1,
+      );
       assert.deepEqual(
         line.agents.map((a: any) => [a.name, a.status]),
         [
