@@ -4,6 +4,7 @@
 // pictures of the window, storage in the app's data folder, the works' sandbox
 // origins, files from URLs); this file turns them into the Host (src/host) and
 // starts the editor.
+import { enableRequestTiming } from '../../src/ai/request-timing.ts';
 import type { Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
 import { startEditor } from '../../src/editor/start.ts';
 import { editorAI } from './ai.ts';
@@ -19,6 +20,7 @@ if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator)
   void import('./browserpod.ts').then(m => m.clearForeignServiceWorkers());
 
 const shell = window.denKitShell!;
+if (shell.runtime.aiTiming) enableRequestTiming();
 const listen = (event: string, listener: () => void) => {
   window.addEventListener(event, listener);
   return () => window.removeEventListener(event, listener);

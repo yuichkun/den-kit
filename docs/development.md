@@ -206,3 +206,13 @@ and may download npm dependencies.
 
 After building the macOS bundle, `vp run desktop:check` verifies it with an
 isolated profile. Its optional `--real` project checks use BrowserPod resources.
+
+### Record a desktop AI timing comparison
+
+Use the Node version in `.node-version` and the normal desktop build configuration, including the operator's BrowserPod setting. On each timing branch, run `vp install --frozen-lockfile` and `vp run desktop:timing`. The command rebuilds the desktop app, launches it from staging with a dedicated local profile and prints the recording folder. On macOS it is `~/Library/Application Support/den-kit-timing/logs/ai-timing/`. Each launch creates a separate branch-labelled JSONL file. Its header identifies the source base and checkout commit. Quit the app before switching branches. The default local port is 5299. An explicit `KIT_DESKTOP_USER_DATA` changes the profile and recording folder together.
+
+Start the video before submitting. In a fresh work and conversation, select Patch or Plugin, type `create a delay plugin` and press Enter. Use the same starter, connection, model and settings in both builds. Time zero is submission. Mark when you first see progress, text, a new node or control and completion. Record Patch and Plugin separately. Keep the first run identifiable.
+
+Each row has a local request number and milliseconds from submission. `submit.at` is UTC for aligning the recording. `host.received` and `runtime.first` bracket the wait for the first event (which may be bookkeeping). Tool calls and results share a call number. `runtime.afterTool` measures the time from the latest result in that agent's lane to its next tool call, answer event or completion. A retry is recorded separately. The file contains no prompts, replies, tool arguments, project contents or credentials. Share only the timing JSONL if sharing a log.
+
+The summary separates the first visible request row, first meaningful progress, first answer text or edit label, first new node/control in the current view, total time, tool calls and failures, reported runtime retries and time per tool. `toolOccupiedMs` counts overlapping tool intervals once. `outsideToolsMs` includes preparation, transport, runtime and provider waits. Validation and compilation run inside edits. `totalMs` ends when the controller completes the request. `completionFrameMs` marks the first observed frame showing its final status and can be slightly later. A frame marker is an on-screen DOM element at a browser paint opportunity. The video shows when its pixels actually became visible. An unobserved milestone is null. A request interrupted by quitting can have only partial rows.
