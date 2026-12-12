@@ -45,6 +45,7 @@ import { formatValue } from '../screen/format.ts';
 import { CANVAS_CURSORS } from '../screen/canvas-api.ts';
 import { partNames, textFiles, typeOfPath, type ReadAs } from '../work/files.ts';
 import { fieldOf, within, type Line } from './shown.ts';
+import { MUSIC_UI_TOPICS } from './llm-spec.ts';
 import { oneLine, pageOf, type Page, type Row } from './pages.ts';
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s);
@@ -91,6 +92,7 @@ export function describePlugin(
   return one ? one.map(l => l.text).join('\n') : pluginPage(doc, catalog, options).text;
 }
 interface PluginOptions {
+  musicEditsOnly?: boolean;
   /** One canvas's code. */
   canvas?: string;
   /** One decoration whole, its sources not cut. */
@@ -200,7 +202,9 @@ export function pluginPage(
   add(
     doc.ui.brief
       ? `Design brief (keep to it; change it with setBrief only when the direction changes):\n${doc.ui.brief}`
-      : 'No design brief yet: before you design the screen, write one with {"op":"setBrief","brief":"…"} (the idea, palette, type and layout in 2–4 short lines).',
+      : options.musicEditsOnly
+        ? 'No design brief yet. Include setBrief with the idea, palette, type and layout alongside the first screen edits.'
+        : 'No design brief yet: before you design the screen, write one with {"op":"setBrief","brief":"…"} (the idea, palette, type and layout in 2–4 short lines).',
     // An origin list or a reference picture that is not there is said by its line not being there.
     key =>
       key === 'ui/brief' ||
@@ -311,17 +315,21 @@ export function pluginPage(
   );
   if (off.length) {
     add('');
-    add(`${OFF_PLUGIN} (put one on with setPanel; a canvas can move them with f.set):`);
+    add(
+      `${OFF_PLUGIN} (put one on with setPanel${options.musicEditsOnly ? '' : '; a canvas can move them with f.set'}):`,
+    );
     for (const n of off) entry('off', ` ${widgetLine(doc, catalog, n.id)}`, widgetShown(doc, n.id));
   }
-  const parts = partNames(doc.files);
-  const sources = Object.keys(textFiles(doc.files));
-  add('');
-  add(
-    sources.length
-      ? `Screen project (in the pod; kit_bash, kit_read_file, kit_write_file): ${sources.length} files; code parts it offers: ${parts.length ? parts.map(p => `${p} (src/parts/${p}.ts)`).join(', ') : 'none yet'}.`
-      : "No screen project yet: your first kit_bash or kit_write_file starts one from den-kit's template (Vite + TypeScript; its AGENTS.md explains code parts).",
-  );
+  if (!options.musicEditsOnly) {
+    const parts = partNames(doc.files);
+    const sources = Object.keys(textFiles(doc.files));
+    add('');
+    add(
+      sources.length
+        ? `Screen project (in the pod; kit_bash, kit_read_file, kit_write_file): ${sources.length} files; code parts it offers: ${parts.length ? parts.map(p => `${p} (src/parts/${p}.ts)`).join(', ') : 'none yet'}.`
+        : "No screen project yet: your first kit_bash or kit_write_file starts one from den-kit's template (Vite + TypeScript; its AGENTS.md explains code parts).",
+    );
+  }
   if (options.problems) {
     add('');
     add(options.problems.length ? `${PROBLEMS}:` : 'The checks found no problems.');
@@ -472,11 +480,19 @@ export function uiReference(
   topic: string | undefined,
   control?: string,
   catalog?: Catalog,
+  musicEditsOnly = false,
 ): string {
+  if (musicEditsOnly && (!topic || !MUSIC_UI_TOPICS.includes(topic))) {
+    return [`Plugin design topics: ${MUSIC_UI_TOPICS.join(', ')}.`, uiReference('layout')].join(
+      '\n',
+    );
+  }
   switch (topic) {
     case 'look':
       return [
-        'The look: {"op":"setLook","look":{...}} merges into the current look (tokens and skins key by key, null removes one; background and css replace, null removes). "replace":true replaces the whole look.',
+        musicEditsOnly
+          ? 'setLook merges look.tokens and look.skins by key and replaces look.background when provided.'
+          : 'The look: {"op":"setLook","look":{...}} merges into the current look (tokens and skins key by key, null removes one; background and css replace, null removes). "replace":true replaces the whole look.',
         'tokens (the colours and fonts every control and text uses; a colour anywhere may also name a token, e.g. "accent"):',
         ...[...COLOR_TOKENS, ...FONT_TOKENS].map(t => `  ${t}: ${TOKEN_DOC[t]}`),
         `background: a list of fills, bottom first (up to ${LIMITS.fills}):`,
@@ -485,7 +501,9 @@ export function uiReference(
         '  any fill: "opacity":0..1, "blend":"multiply"|"screen"|"overlay"|"soft-light"|…',
         'colours: a token name, #rgb/#rrggbb/#rrggbbaa, rgb()/hsl() or a CSS colour name.',
         `skins: the default skin per control kind, {"knob":{"name":"ring","params":{"thickness":4}}} (kit_ui_reference "skins").`,
-        'css: plugin-wide CSS, scoped to the plugin: style rules, @media, @supports, @container and @keyframes. Only url(asset:ID) loads anything; every other at-rule (@import, @font-face) and every function that loads a file (image-set()) is left out. Use it rarely (the fields above cover most needs).',
+        musicEditsOnly
+          ? ''
+          : 'css: plugin-wide CSS, scoped to the plugin: style rules, @media, @supports, @container and @keyframes. Only url(asset:ID) loads anything; every other at-rule (@import, @font-face) and every function that loads a file (image-set()) is left out. Use it rarely (the fields above cover most needs).',
         `Base themes (setTheme): ${Object.keys(THEME_TOKENS).join(', ')} — the look's tokens sit on top of the theme.`,
       ].join('\n');
     case 'fonts':
@@ -499,8 +517,14 @@ export function uiReference(
           ? [control as ControlKind]
           : CONTROL_KINDS;
       return [
-        'Skins: how a control kind looks. Default per kind in the look (setLook skins), or per control: {"op":"setStyle","node":"knob1","style":{"skin":{"name":"cap","params":{"shape":"chicken"}}}}.',
-        'A widget style is {skin, style (its box: fill, stroke, radius, shadows…), tokens (colour tokens for this control only), textStyle (label and value text)}. setStyle replaces the whole widget style (null removes it).',
+        ...(musicEditsOnly
+          ? [
+              'Set the default skin by control kind using {"op":"setLook","look":{"skins":{"knob":{"name":"ring"}}}}.',
+            ]
+          : [
+              'Skins: how a control kind looks. Default per kind in the look (setLook skins), or per control: {"op":"setStyle","node":"knob1","style":{"skin":{"name":"cap","params":{"shape":"chicken"}}}}.',
+              'A widget style is {skin, style (its box: fill, stroke, radius, shadows…), tokens (colour tokens for this control only), textStyle (label and value text)}. setStyle replaces the whole widget style (null removes it).',
+            ]),
         ...kinds.flatMap(k => [
           `${k} (${Object.entries(CONTROL_OF)
             .filter(([, c]) => c === k)
@@ -514,6 +538,12 @@ export function uiReference(
       ].join('\n');
     }
     case 'elements':
+      if (musicEditsOnly)
+        return [
+          'Use addElement with element {kind, id?, rect:{x,y,w,h}} and the fields for its kind. Use updateElement with id and set containing only rect, label or textStyle.',
+          'Text example: {"op":"addElement","element":{"kind":"text","text":"ECHO","rect":{"x":24,"y":12,"w":240,"h":48},"textStyle":{"font":"oswald","size":36,"color":"fg"}}}.',
+          'Use kind "shape" with shape "rect" or "ellipse", or "led" with bind set to a control id or "@level".',
+        ].join('\n');
       return [
         'Elements: decorations on the plugin (they never catch the mouse, except a canvas that handles it). Add: {"op":"addElement","element":{"kind":"text",…,"rect":{"x":..,"y":..,"w":..,"h":..}}} (id optional). Change: {"op":"updateElement","id":"text1","set":{field: value}} — a field is replaced whole (send the whole textStyle or style); null removes an optional field. Move or resize anything (an element or a control): {"op":"setRect","id":"..","rect":{...}}.',
         ...ELEMENT_KINDS.map(k => `  ${k}: fields ${ELEMENT_FIELDS(k).join(', ')}`),
@@ -549,14 +579,18 @@ export function uiReference(
       ].join('\n');
     case 'pictures':
       return [
-        'Bundled pictures (use the id in a fill, an image element or a skin param; it is added to the patch when used):',
+        musicEditsOnly
+          ? 'Bundled pictures for setLook background layers:'
+          : 'Bundled pictures (use the id in a fill, an image element or a skin param; it is added to the patch when used):',
         ...Object.values(SHOWCASE_ASSETS)
           .filter(isImageAsset)
           .map(
             a =>
               `  ${a.id}: ${PICTURE_DOC[a.id] ?? a.source?.title ?? a.name}${a.width ? ` ${a.width}×${a.height}` : ''}`,
           ),
-        'Pictures the user added are in kit_get_plugin under Assets. kit_import_asset adds one from a public URL.',
+        musicEditsOnly
+          ? ''
+          : 'Pictures the user added are in kit_get_plugin under Assets. kit_import_asset adds one from a public URL.',
       ].join('\n');
     case 'looks':
       return [

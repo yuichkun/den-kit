@@ -24,7 +24,7 @@ import { applyIntents, droppedCables, OpError, type Intent } from '../work/ops.t
 import { PHRASES, listenPhraseEvents, type Phrase } from '../sound/phrases.ts';
 import type { PatchDocument, PortSpec } from '../work/schema.ts';
 import { validate } from '../work/validate.ts';
-import { KIT_TOOL_NAMES } from './llm-spec.ts';
+import { KIT_TOOL_NAMES, KIT_TOOLS, synthesisNodes } from './llm-spec.ts';
 import { latest, type Library } from '../work/library.ts';
 import { placeNewNodes } from '../work/layout.ts';
 import { pngDataUrl, type TestSignal } from '../sound/analysis.ts';
@@ -42,7 +42,6 @@ import {
 } from './plugin-tools.ts';
 import { PICTURE_DOC, SHOWCASE_ASSETS } from '../screen/showcase/assets.ts';
 import { checkPlugin, formatPluginIssue } from '../screen/checks.ts';
-import { KIT_TOOLS } from './llm-spec.ts';
 import type { LookResult } from '../screen/look.ts';
 
 import type { ToolOutput } from '../host/ai.ts';
@@ -57,7 +56,19 @@ import { projectPath } from '../workspace/pod-io.ts';
 
 export type { ToolOutput };
 
+export function availableBlocks(catalog: Catalog, musicEditsOnly = false) {
+  return catalog
+    .list()
+    .filter(
+      d =>
+        d.kind !== 'comment' &&
+        (d.palette !== 'never' || d.kind === 'part') &&
+        (!musicEditsOnly || synthesisNodes.has(d.type)),
+    );
+}
+
 export interface WorkspaceDeps {
+  musicEditsOnly?: boolean;
   catalog: Catalog;
   /** Compile a generated program; resolves with problems instead of throwing. */
   compile(
@@ -238,6 +249,7 @@ export class LlmWorkspace {
           }
           // The listing, a page of it when it is long: a page counts as read what it shows.
           const listed = pluginPage(doc, this.deps.catalog, {
+            musicEditsOnly: this.deps.musicEditsOnly,
             problems: checkPlugin(doc, this.deps.catalog).map(formatPluginIssue),
             handEdits: this.deps.handEdits?.(),
             parts: this.deps.pod?.parts(),
@@ -265,6 +277,7 @@ export class LlmWorkspace {
               typeof a.topic === 'string' ? a.topic : undefined,
               typeof a.control === 'string' ? a.control : undefined,
               this.deps.catalog,
+              this.deps.musicEditsOnly,
             ),
           };
         case 'kit_view_picture':
@@ -522,20 +535,14 @@ export class LlmWorkspace {
   }
 
   private listBlocks(category?: string): ToolOutput {
-    const list = this.deps.catalog
-      .list()
-      .filter(
-        d =>
-          d.kind !== 'comment' &&
-          (d.palette !== 'never' || d.kind === 'part') &&
-          (!category || d.category === category),
-      );
+    const available = availableBlocks(this.deps.catalog, this.deps.musicEditsOnly);
+    const list = available.filter(d => !category || d.category === category);
     if (!list.length)
       return {
         success: false,
-        text: `No module types in category "${category}". Categories: ${[...new Set(this.deps.catalog.list().map(d => d.category))].join(', ')}.`,
+        text: `No module types in category "${category}". Categories: ${[...new Set(available.map(d => d.category))].join(', ')}.`,
       };
-    const mine = Object.values(this.deps.myParts?.().parts ?? {});
+    const mine = this.deps.musicEditsOnly ? [] : Object.values(this.deps.myParts?.().parts ?? {});
     const shelf =
       !category && mine.length
         ? `\n\nMy parts (the person's saved parts; place one with {"op":"placeMyPart","id":"<id>"}; it comes in with one use, and its definition is then a part of this patch):\n${mine

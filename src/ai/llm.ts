@@ -42,7 +42,7 @@ import type { AI, LlmInbound } from '../host/ai.ts';
 import type { KeyNames } from '../host/keys.ts';
 import { MAX_REQUEST, type AgentLane, type AiRequests, type Outcome } from './requests.ts';
 import { developerInstructions } from './llm-spec.ts';
-import { LlmWorkspace, type WorkspaceDeps } from './llm-workspace.ts';
+import { availableBlocks, LlmWorkspace, type WorkspaceDeps } from './llm-workspace.ts';
 import { handEdits } from './plugin-tools.ts';
 import { describeAttachments } from './attachments.ts';
 import type { Attachment } from './attachments.ts';
@@ -473,6 +473,7 @@ export class LlmController {
     if (context.cut) this.step(turn, turn.lead, CUT_STEP);
     this.lastStarted.set(turn.work, Date.now());
     const ctx = {
+      musicEditsOnly: this.musicEditsOnly,
       subAgents: this.runtime?.state === 'ok' ? this.runtime.capabilities.subAgents : 0,
       workspace: !!this.session.pod?.available,
     };
@@ -642,11 +643,12 @@ export class LlmController {
     return `The person is inside part "${w.name}" (part ${w.part}, entered through ${w.path.join(' › ')}). The request is about this part unless they clearly say otherwise: add modules with "inside": "${w.part}", show knobs on it with addParam; the parameters of the use they came through are set on ${w.path.at(-1)}. An edit inside changes every use of the part.`;
   }
 
+  private get musicEditsOnly() {
+    return this.runtime?.state === 'ok' && !!this.runtime.capabilities.musicEditsOnly;
+  }
+
   private blocks(): string {
-    // Not what expansion makes (sums of copies and the like): only what can be placed.
-    return this.session.catalog
-      .list()
-      .filter(d => d.kind !== 'comment' && (d.palette !== 'never' || d.kind === 'part'))
+    return availableBlocks(this.session.catalog, this.musicEditsOnly)
       .map(d => `${d.type} — ${d.title} (${d.category}): ${d.summary}`)
       .join('\n');
   }
@@ -656,6 +658,7 @@ export class LlmController {
     const sub = agent !== turn.lead && agent.id !== 'request';
     return {
       catalog: this.session.catalog,
+      musicEditsOnly: this.musicEditsOnly,
       images: this.runtime?.state === 'ok' && this.runtime.capabilities.images,
       read: () => this.session.doc.value,
       myParts: () => this.session.myParts.value,

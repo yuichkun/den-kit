@@ -18,7 +18,7 @@ import {
   type EntryRecord,
 } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
-import { toolsFor, toolDeadlineMs, type ToolSpec } from '../../src/ai/llm-spec.ts';
+import { toolDeadlineMs, type ToolSpec } from '../../src/ai/llm-spec.ts';
 import type {
   AISettings,
   ConversationLine,
@@ -28,7 +28,7 @@ import type {
 } from '../../src/host/ai.ts';
 import { steerAfterTurn, type TurnRequest, type TurnSink, type SteerRequest } from '../runtime.ts';
 import { MAX_SECTIONS } from './limits.ts';
-import { musicTool, musicalChanges, record } from './music-tools.ts';
+import { musicTools, musicalChanges, record } from './music-tools.ts';
 import { watchProgress } from './progress.ts';
 import { sectionTool } from './sections.ts';
 import { connectionModels, supportsFastMode, type Connection } from './providers.ts';
@@ -142,16 +142,13 @@ export class ConversationEngine {
     const call = (spec: ToolSpec) =>
       defineTool({
         name: spec.name,
-        description:
-          spec.name === 'kit_apply_ops'
-            ? 'Send related edits in one ops array. The editor tries them in order on a copy and checks the resulting patch before applying the whole batch. For example, addNode with node {id, type, values}, connect with {from: {node, port}, to: {node, port}}, then addControl with {for: {node, port}, label} for the new module. Parts, stacks, parameter edits and control layout can share the batch.'
-            : spec.description,
+        description: spec.description,
         parameters: spec.inputSchema,
         execute: async (args, api) => {
           if (turn.stopped) throw Error('Stopped.');
           if (spec.name === 'kit_apply_ops' && !musicalChanges(args))
             throw Error(
-              'This connection supports synthesis modules, parts, stacks, parameters and control layout.',
+              'No changes applied. Check the supported module types and fields in kit_apply_ops. Use addControl for input controls and setLook for default skins. Resend the corrected batch.',
             );
           const key = randomUUID();
           const output = await new Promise<ToolOutput>((resolve, reject) => {
@@ -183,9 +180,7 @@ export class ConversationEngine {
           };
         },
       });
-    const tools = toolsFor({ workspace: false, subAgents: MAX_SECTIONS })
-      .filter(s => musicTool(s.name))
-      .map(call);
+    const tools = musicTools(MAX_SECTIONS).map(call);
     const music = [...tools, sectionTool(sink, () => turn.stopped)];
     const selected = c.catalog.find(m => m.id === settings.model);
     const tier = supportsFastMode(c.route, settings.model)

@@ -1,5 +1,12 @@
 import { expect, it, vi } from 'vite-plus/test';
-import { toolsFor, developerInstructions, KIT_TOOLS } from '../../../src/ai/llm-spec.ts';
+import {
+  toolsFor,
+  developerInstructions,
+  KIT_TOOLS,
+  MUSIC_UI_TOPICS,
+} from '../../../src/ai/llm-spec.ts';
+import { musicTools } from '../../../bridge/pi/music-tools.ts';
+import { uiReference } from '../../../src/ai/plugin-tools.ts';
 import { EditorTurns } from '../../../bridge/turns.ts';
 import { RuntimeHost, emptyRoutes } from '../../../bridge/pi/host.ts';
 import type { ServerMessage } from '../../../bridge/protocol.ts';
@@ -64,4 +71,37 @@ it('round-trips all sixteen tool envelopes between a mock runtime and an inert e
     editor.close();
     await host.stop();
   }
+});
+
+it('keeps model guidance and tool declarations aligned with music edits', () => {
+  const ctx = { workspace: true, subAgents: 4 };
+  const full = JSON.stringify(toolsFor(ctx));
+  const tools = musicTools(ctx.subAgents);
+  const prompt = developerInstructions('den.delayFx', { ...ctx, musicEditsOnly: true });
+  const guide = [
+    prompt,
+    JSON.stringify(tools),
+    ...MUSIC_UI_TOPICS.map(topic => uiReference(topic, undefined, undefined, true)),
+  ].join('\\n');
+  expect(prompt).toContain('independent reads in one response');
+  expect(prompt).toContain('kit_look and kit_listen together');
+  expect(guide).not.toMatch(
+    /wearLook|setStyle|putFace|placeMyPart|kit_bash|kit_write_codebox|kit_import_asset/,
+  );
+  expect(tools.find(tool => tool.name === 'kit_apply_ops')?.inputSchema).toMatchObject({
+    properties: {
+      ops: {
+        items: {
+          properties: {
+            op: { enum: expect.arrayContaining(['addNode', 'connect', 'addControl', 'setLook']) },
+          },
+        },
+      },
+    },
+  });
+  expect(tools.find(tool => tool.name === 'kit_ui_reference')?.inputSchema).toMatchObject({
+    properties: { topic: { enum: MUSIC_UI_TOPICS } },
+  });
+  expect(JSON.stringify(toolsFor(ctx))).toBe(full);
+  expect(developerInstructions('All', ctx)).toContain('wearLook');
 });

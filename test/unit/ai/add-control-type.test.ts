@@ -6,15 +6,16 @@ import { musicalChanges } from '../../../bridge/pi/music-tools.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { LlmWorkspace, type WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
-import { starter } from '../../../src/work/starters.ts';
+import { emptyStarter, starter } from '../../../src/work/starters.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
 
-function workspace() {
+function workspace(musicEditsOnly = false) {
   const landed: Intent[][] = [];
-  const state = { live: starter('bass', catalog) };
+  const state = { live: musicEditsOnly ? emptyStarter(catalog) : starter('bass', catalog) };
   const deps: WorkspaceDeps = {
     catalog,
+    musicEditsOnly,
     images: false,
     read: () => state.live,
     land: intents => {
@@ -126,4 +127,52 @@ it('reports the original edit index when a control follows an invalid edit', asy
   expect(result.text).toContain('Edit #2');
   expect(landed).toHaveLength(0);
   expect(state.live).toBe(original);
+});
+
+it('wires a stereo effect, controls and a plugin look on the first edit', async () => {
+  const { ws, state, landed } = workspace(true);
+  const [patch, plugin, delay, blocks] = await Promise.all([
+    ws.call('kit_get_patch', {}),
+    ws.call('kit_get_plugin', {}),
+    ws.call('kit_describe_block', { type: 'den.delayFx' }),
+    ws.call('kit_list_blocks', {}),
+  ]);
+  expect(patch.text).toContain('in1');
+  expect(plugin.text).not.toContain('kit_bash');
+  expect(delay.text).toContain('feedback');
+  expect(blocks.text).toContain('den.delayFx');
+  expect(blocks.text).not.toContain('den.pingPongDelay');
+  const batch = {
+    ops: [
+      {
+        op: 'addNode',
+        node: { id: 'echo', type: 'den.delayFx', values: { feedback: 0.4, mix: 0.35 } },
+      },
+      ...['left', 'right'].flatMap(port => [
+        { op: 'connect', from: { node: 'in1', port }, to: { node: 'echo', port } },
+        { op: 'connect', from: { node: 'echo', port }, to: { node: 'out1', port }, replace: true },
+      ]),
+      { op: 'addControl', for: { node: 'echo', port: 'mix' }, id: 'mixknob', label: 'Mix' },
+      {
+        op: 'addControl',
+        for: { node: 'echo', port: 'feedback' },
+        id: 'amount',
+        label: 'Feedback',
+      },
+      { op: 'setBrief', brief: 'Dark echo panel with paired knobs.' },
+      { op: 'setLook', look: { background: [{ kind: 'color', color: '#1b1d22' }] } },
+    ],
+  };
+  expect(musicalChanges(batch)).toBe(true);
+  const result = await ws.call('kit_apply_ops', batch);
+  expect(result.success, result.text).toBe(true);
+  expect(landed).toHaveLength(1);
+  expect(state.live.nodes.mixknob!.panel).toBeDefined();
+  expect(state.live.nodes.amount!.panel).toBeDefined();
+  expect(state.live.ui.look.background?.[0]).toMatchObject({ kind: 'color', color: '#1b1d22' });
+  expect(
+    Object.values(state.live.edges)
+      .filter(e => e.to.node === 'out1')
+      .map(e => e.from.node),
+  ).toEqual(['echo', 'echo']);
 });
