@@ -9,6 +9,9 @@ import { Keyboard } from '../behaviors/index.ts';
 /** The note the A key plays when the computer keys start: C3. */
 export const COMPUTER_KEYS_START = 48;
 
+/** The one shortcut that also works over dialogs. */
+export const stopsSound = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.key === '.';
+
 export interface ComputerKeys {
   /** The note the A key plays now. */
   readonly octaveStart: number;
@@ -28,12 +31,13 @@ export function computerKeys(options: {
   keyboard.events.on(e => {
     if (e.type === 'value') options.onNote(e.value.note, e.value.velocity);
   });
+  const stopAll = (e: KeyboardEvent) => {
+    if (!options.onStopAll || !stopsSound(e)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    options.onStopAll();
+  };
   const down = (e: KeyboardEvent) => {
-    if (options.onStopAll && (e.metaKey || e.ctrlKey) && e.key === '.') {
-      e.preventDefault();
-      options.onStopAll();
-      return;
-    }
     const field = (e.target as HTMLElement | null)?.closest?.(
       'input, textarea, select, [contenteditable]',
     );
@@ -52,6 +56,7 @@ export function computerKeys(options: {
   };
   const up = (e: KeyboardEvent) => keyboard.keyUp({ key: e.key, code: e.code });
   const release = () => keyboard.releaseAll();
+  window.addEventListener('keydown', stopAll, true);
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
   window.addEventListener('blur', release);
@@ -60,6 +65,7 @@ export function computerKeys(options: {
       return keyboard.octaveStart;
     },
     stop() {
+      window.removeEventListener('keydown', stopAll, true);
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', release);

@@ -3,20 +3,24 @@
 // own). Cables between copied modules come along, so do groups copied whole; a
 // lamp or readout copied with the control it points at points at the copy; pasted
 // things shift a little so they do not hide the originals, and in the patch further
-// on while a pasted module would land on another (placement.ts). File settings
-// carry asset metadata; the paste reads the contents from the session’s store.
+// on while a pasted module would land on another (placement.ts). File settings and
+// plugin layers carry asset metadata; the paste reads the contents from the session’s store.
 // A part use carries its definition, including the parts used inside it.
 import { bundleHash, extractBundle, type PartBundle } from '../work/library.ts';
 import { applyIntents, ModuleLimitError, OpError, type Intent } from '../work/ops.ts';
 import { checkPlacement } from '../work/part-ops.ts';
+import { CONTROL_OF, skinDef } from '../work/skins.ts';
 import { nextNodeId, type PartDef, type PatchDocument, type PatchNode } from '../work/schema.ts';
 import {
   assetsOf,
   assetSource,
+  assetUses,
+  emptyUi,
   placedWidgets,
   stackOrder,
   type AssetMeta,
   type UiElement,
+  type WidgetStyle,
 } from '../work/ui.ts';
 import type { KitSession } from './session.ts';
 import { clearOffset, PASTE_STEP } from './placement.ts';
@@ -39,6 +43,14 @@ function assetSettings(session: KitSession, node: PatchNode) {
     if (field.kind === 'asset' && typeof path === 'string' && path) settings.push([field.id, path]);
   }
   return settings;
+}
+
+function screenAssets(nodes: PatchNode[], layers: Copied['layers']) {
+  const elements = Object.fromEntries(layers.filter(el => 'kind' in el).map(el => [el.id, el]));
+  return assetUses(
+    { ...emptyUi(), elements },
+    nodes.map(n => [n.id, n.style]),
+  ).keys();
 }
 
 export function copySelection(
@@ -66,6 +78,10 @@ export function copySelection(
       const meta = files[path];
       if (meta) assets.set(path, meta);
     }
+  for (const path of screenAssets(nodes, layers)) {
+    const meta = files[path];
+    if (meta) assets.set(path, meta);
+  }
   copied = {
     nodes,
     parts,
@@ -188,6 +204,21 @@ export async function paste(session: KitSession): Promise<boolean> {
     placed.set(path, meta.id);
     return meta.id;
   }
+  // Pictures and fonts cannot be left blank like a file picker. Never fall
+  // through to a different file at the same path when the source is missing.
+  for (const path of screenAssets(nodes, clipboard.layers)) {
+    if (!pastePath(path)) {
+      session.toast('warn', `Cannot paste without "${path}". Restore the file and copy again.`);
+      return false;
+    }
+  }
+  const moved = (path: string) => placed.get(path) ?? path;
+  function moveStyle(item: UiElement | WidgetStyle) {
+    for (const fill of item.style?.fill ?? [])
+      if (fill.kind === 'image') fill.asset = moved(fill.asset);
+    if ('textStyle' in item && item.textStyle?.font)
+      item.textStyle.font = moved(item.textStyle.font);
+  }
   const missing: string[] = [];
   for (const n of nodes) {
     const pos = { x: n.pos.x + shift.x, y: n.pos.y + shift.y };
@@ -211,6 +242,17 @@ export async function paste(session: KitSession): Promise<boolean> {
     const id = fresh(n.id);
     const target = n.part && parts.matches.get(n.part);
     const { iface: _, ...rest } = n;
+    if (rest.style && placed.size) {
+      rest.style = structuredClone(rest.style);
+      moveStyle(rest.style);
+      const skin = rest.style.skin;
+      const control = CONTROL_OF[n.type];
+      if (skin?.params && control)
+        for (const p of skinDef(control, skin.name)?.params ?? []) {
+          const value = skin.params[p.id];
+          if (p.kind === 'asset' && typeof value === 'string') skin.params[p.id] = moved(value);
+        }
+    }
     const config = { ...n.config };
     for (const [key, path] of assetSettings(session, n)) {
       config[key] = pastePath(path);
@@ -249,13 +291,16 @@ export async function paste(session: KitSession): Promise<boolean> {
         });
       continue;
     }
+    const copy = structuredClone(el);
+    moveStyle(copy);
+    if (copy.kind === 'image') copy.asset = moved(copy.asset);
     const id = fresh(el.id);
     const bound =
       'bind' in el && el.bind ? { bind: el.bind.replace(/^[^.@]+/, m => rename.get(m) ?? m) } : {};
     intents.push({
       op: 'addElement',
       element: {
-        ...el,
+        ...copy,
         ...bound,
         id,
         rect: { ...el.rect, x: el.rect.x + 20, y: el.rect.y + 20 },

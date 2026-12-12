@@ -2,11 +2,21 @@
 // A colour: a look token (accent, fg…), #hex, rgb()/hsl() or a CSS name. The
 // swatch opens the system picker; the text takes anything valid; × goes back to
 // the default. Changes go out as you pick (`live`) and when done.
-import { computed, ref, watch } from 'vue';
-import { COLOR_TOKENS, isColor } from '../../work/ui.ts';
+import { computed, ref, useId, watch } from 'vue';
+import { COLOR_TOKENS, colorCycle, isColor, type ColorToken } from '../../work/ui.ts';
 import { composing } from '../keys.ts';
 
-const props = defineProps<{ value?: string; placeholder?: string; clearable?: boolean }>();
+const props = defineProps<{
+  value?: string;
+  placeholder?: string;
+  clearable?: boolean;
+  token?: string;
+  tokens?: Partial<Record<ColorToken, string>>;
+}>();
+const list = useId();
+const choices = computed(() =>
+  COLOR_TOKENS.filter(t => !props.token || !colorCycle(props.tokens ?? {}, props.token, t)),
+);
 const emit = defineEmits<{ (e: 'update', value: string | null, done: boolean): void }>();
 const text = ref(props.value ?? '');
 watch(
@@ -26,7 +36,11 @@ const hex = computed(() => {
 });
 function commitText() {
   if (!text.value) emit('update', null, true);
-  else if (isColor(text.value)) emit('update', text.value, true);
+  else if (isColor(text.value)) {
+    emit('update', text.value, true);
+    if (props.token && colorCycle(props.tokens ?? {}, props.token, text.value))
+      text.value = props.value ?? '';
+  }
 }
 </script>
 
@@ -46,7 +60,7 @@ function commitText() {
       :class="{ bad: !valid }"
       type="text"
       :placeholder="placeholder"
-      :list="'dk-color-tokens'"
+      :list="list"
       spellcheck="false"
       :data-committed="value ?? ''"
       @change="commitText"
@@ -61,8 +75,8 @@ function commitText() {
     >
       ×
     </button>
-    <datalist id="dk-color-tokens">
-      <option v-for="t in COLOR_TOKENS" :key="t" :value="t" />
+    <datalist :id="list">
+      <option v-for="t in choices" :key="t" :value="t" />
     </datalist>
   </span>
 </template>

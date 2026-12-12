@@ -162,6 +162,28 @@ after(async () => {
 });
 
 describe('the playable build', () => {
+  it('names the download and its contents alike when the work is renamed during export', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const name = page.getByTestId('patch-name');
+    await page.route('**/player/manifest.json', async route => {
+      await name.fill('New title');
+      await name.press('Tab');
+      await route.continue();
+    });
+    await page.getByTestId('patch-menu').click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
+    ]);
+    assert.equal(await name.inputValue(), 'New title');
+    const file = entriesOf(Array.from(readFileSync((await download.path())!)));
+    assert.equal(json(file.get('work.json')).document.name, 'Bass');
+    assert.equal(download.suggestedFilename(), 'Bass.denkit');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it(
     'plays without den-kit from a static server, its code part from another origin; a moved control changes only the player',
     { timeout: 300000 },

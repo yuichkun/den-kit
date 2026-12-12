@@ -652,6 +652,8 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
         >
           <label>{{ t }}</label
           ><ColorField
+            :token="t"
+            :tokens="node.style?.tokens"
             :value="node.style?.tokens?.[t as never]"
             placeholder="from the look"
             @update="(c, done) => widgetToken(t, c, done)"
@@ -824,6 +826,8 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
         <div v-for="t in COLOR_TOKENS" v-labelled :key="t" class="row" :title="TOKEN_DOC[t]">
           <label>{{ t }}</label
           ><ColorField
+            :token="t"
+            :tokens="look.tokens"
             :value="look.tokens[t]"
             :placeholder="THEME_TOKENS[doc.panel.theme][t]"
             @update="(c, done) => lookTokens(t, c, done)"

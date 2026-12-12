@@ -22,14 +22,15 @@ import {
   align,
   distribute,
   grow,
-  intersects,
+  bounds,
+  marqueeHit,
   nudge,
   resizeBy,
   type Align,
   type Handle,
 } from '../screen/edit.ts';
 import { insertIntents, insertSize } from '../screen/inserts.ts';
-import type { PluginIssue } from '../screen/checks.ts';
+import { visualRect, type PluginIssue } from '../screen/checks.ts';
 import type { PluginItem, PluginSpec, Rect } from '../screen/spec.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
 import InsertMenu from './plugin/InsertMenu.vue';
@@ -196,6 +197,50 @@ function step(d: number) {
 }
 
 // ---- moving and resizing -------------------------------------------------------------
+let cancelGesture: (() => void) | undefined;
+function trackPointer(
+  e: PointerEvent,
+  move: (m: PointerEvent) => void,
+  finish: (save: boolean) => void,
+) {
+  cancelGesture?.();
+  const el = e.currentTarget as HTMLElement;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const end = (save: boolean) => {
+    controller.abort();
+    cancelGesture = undefined;
+    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    finish(save);
+  };
+  cancelGesture = () => end(false);
+  el.setPointerCapture(e.pointerId);
+  el.addEventListener(
+    'pointermove',
+    m => {
+      if (m.pointerId === e.pointerId) move(m);
+    },
+    { signal },
+  );
+  const stop = (m: PointerEvent) => {
+    if (m.pointerId === e.pointerId) end(m.type === 'pointerup');
+  };
+  el.addEventListener('pointerup', stop, { signal });
+  el.addEventListener('pointercancel', stop, { signal });
+  el.addEventListener('lostpointercapture', stop, { signal });
+}
+watch(
+  () => props.edit,
+  edit => {
+    if (edit) return;
+    cancelGesture?.();
+    menu.value = null;
+    endText(true);
+  },
+);
+// A widget's cell turns with it. Only a decoration's edit layer needs its own rotation.
+const rotation = (id: string) =>
+  doc.value.ui.elements[id]?.style?.rotate ?? doc.value.nodes[id]?.style?.style?.rotate;
 function startMove(id: string, e: PointerEvent, handle?: Handle) {
   if (!props.edit || e.button !== 0) return;
   e.preventDefault();
@@ -210,8 +255,6 @@ function startMove(id: string, e: PointerEvent, handle?: Handle) {
   if (!ids.length || (!handle && !selected.value.has(id))) return;
   const start = { x: e.clientX, y: e.clientY };
   const r0 = Object.fromEntries(ids.map(x => [x, { ...rectOf(x)! }]));
-  const el = e.currentTarget as HTMLElement;
-  el.setPointerCapture(e.pointerId);
   let moved = false;
   const move = (m: PointerEvent) => {
     let dx = (m.clientX - start.x) / scale(),
@@ -226,25 +269,19 @@ function startMove(id: string, e: PointerEvent, handle?: Handle) {
     dy = Math.round(dy);
     drag.value = {
       rects: handle
-        ? { [id]: resizeBy(r0[id]!, handle, dx, dy, m.shiftKey) }
+        ? { [id]: resizeBy(r0[id]!, handle, dx, dy, m.shiftKey, undefined, rotation(id)) }
         : Object.fromEntries(ids.map(x => [x, { ...r0[x]!, x: r0[x]!.x + dx, y: r0[x]!.y + dy }])),
     };
   };
-  const up = () => {
-    el.removeEventListener('pointermove', move);
-    el.removeEventListener('pointerup', up);
-    el.removeEventListener('pointercancel', up);
+  trackPointer(e, move, save => {
     const rects = drag.value?.rects;
     drag.value = null;
-    if (moved && rects)
+    if (save && moved && rects)
       commit(
         Object.entries(rects).map(([x, rect]) => ({ op: 'setRect' as const, id: x, rect })),
         handle ? 'Resize' : 'Move',
       );
-  };
-  el.addEventListener('pointermove', move);
-  el.addEventListener('pointerup', up);
-  el.addEventListener('pointercancel', up);
+  });
 }
 /** A press on the background: drag a box to select what it touches (Shift adds). */
 function backgroundDown(e: PointerEvent) {
@@ -259,8 +296,6 @@ function backgroundDown(e: PointerEvent) {
   const p0 = designPoint(e.clientX, e.clientY);
   const before = e.shiftKey ? [...selected.value] : [];
   if (!e.shiftKey) session.select([]);
-  const el = e.currentTarget as HTMLElement;
-  el.setPointerCapture(e.pointerId);
   const move = (m: PointerEvent) => {
     const p = designPoint(m.clientX, m.clientY);
     marquee.value = {
@@ -269,16 +304,14 @@ function backgroundDown(e: PointerEvent) {
       w: Math.abs(p.x - p0.x),
       h: Math.abs(p.y - p0.y),
     };
-    const hit = stack.value.filter(id => selectable(id) && intersects(marquee.value!, rectOf(id)!));
+    const hit = stack.value.filter(
+      id => selectable(id) && marqueeHit(marquee.value!, rectOf(id)!, rotation(id)),
+    );
     session.select([...new Set([...before, ...withGroups(doc.value.ui, hit).filter(selectable)])]);
   };
-  const up = () => {
-    el.removeEventListener('pointermove', move);
-    el.removeEventListener('pointerup', up);
+  trackPointer(e, move, () => {
     marquee.value = null;
-  };
-  el.addEventListener('pointermove', move);
-  el.addEventListener('pointerup', up);
+  });
 }
 function doubleClick(id: string, e: MouseEvent) {
   if (!props.edit) return;
@@ -296,7 +329,7 @@ function backgroundDouble(e: MouseEvent) {
 // ---- text -------------------------------------------------------------------------------
 function startText(id: string) {
   const el = doc.value.ui.elements[id];
-  if (el?.kind !== 'text') return;
+  if (el?.kind !== 'text' || el.hidden) return;
   editingText.value = id;
   textDraft.value = el.text;
   void nextTick(() => {
@@ -305,6 +338,12 @@ function startText(id: string) {
     ta?.select();
   });
 }
+watch(
+  () => editingText.value && doc.value.ui.elements[editingText.value],
+  el => {
+    if (editingText.value && (!el || el.kind !== 'text' || el.hidden)) editingText.value = null;
+  },
+);
 function endText(save: boolean) {
   const id = editingText.value;
   if (!id) return;
@@ -343,7 +382,7 @@ function insert(key: string, asset?: string) {
     return t === 'ui.knob' || t === 'ui.slider' || t === 'ui.toggle';
   });
   const r = commit(
-    insertIntents(key, at, doc.value, {
+    insertIntents(key, at, doc.value, session.catalog, {
       asset: meta,
       bind,
       codeFiles: name => withTemplate(doc.value.files, { [partPath(name)]: starterPart(name) }),
@@ -394,6 +433,7 @@ async function dropFiles(e: DragEvent) {
         'picture',
         { x: at.x + created.length * 16, y: at.y + created.length * 16 },
         doc.value,
+        session.catalog,
         { asset: meta },
       ),
       `Add ${meta.name}`,
@@ -657,6 +697,7 @@ onMounted(() => {
   session.viewDetails = viewDetails;
 });
 onBeforeUnmount(() => {
+  cancelGesture?.();
   releaseEnter();
   window.removeEventListener('keydown', onKey);
   window.removeEventListener('keydown', onEnter, true);
@@ -664,17 +705,8 @@ onBeforeUnmount(() => {
 });
 const HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const selectionBox = computed(() => {
-  const ids = [...selected.value];
-  if (ids.length < 2) return null;
-  const rects = ids.map(id => rectOf(id)!).filter(Boolean);
-  const x0 = Math.min(...rects.map(r => r.x)),
-    y0 = Math.min(...rects.map(r => r.y));
-  return {
-    x: x0,
-    y: y0,
-    w: Math.max(...rects.map(r => r.x + r.w)) - x0,
-    h: Math.max(...rects.map(r => r.y + r.h)) - y0,
-  };
+  if (!props.edit || selected.value.size < 2) return null;
+  return bounds([...selected.value].map(id => visualRect(rectOf(id)!, rotation(id))));
 });
 </script>
 
@@ -781,7 +813,15 @@ const selectionBox = computed(() => {
         @note="onNote"
       >
         <template #cell="{ item }">
-          <template v-if="edit">
+          <div
+            v-if="edit"
+            class="edit-layer"
+            :style="
+              item.kind === 'element' && item.element.style?.rotate
+                ? { rotate: item.element.style.rotate + 'deg' }
+                : undefined
+            "
+          >
             <div
               class="shield"
               :class="{
@@ -811,7 +851,7 @@ const selectionBox = computed(() => {
               @blur="endText(true)"
               @pointerdown.stop
             />
-          </template>
+          </div>
         </template>
         <template #empty>
           <div class="empty" data-testid="plugin-empty">
@@ -971,9 +1011,12 @@ kbd {
   outline: 1px dashed color-mix(in srgb, var(--line-strong) 25%, transparent);
   pointer-events: none;
 }
+.edit-layer,
 .shield {
   position: absolute;
   inset: 0;
+}
+.shield {
   outline: 1px dashed color-mix(in srgb, var(--selection) 31%, transparent);
   cursor: move;
   pointer-events: auto;

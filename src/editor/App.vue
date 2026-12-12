@@ -288,14 +288,11 @@ function keys(e: KeyboardEvent) {
     aiShown.value = !aiShown.value;
     return;
   }
-  if (mod && e.altKey && e.code === 'KeyE') {
+  if (mod && e.code === 'KeyE' && (e.altKey || !e.shiftKey)) {
     e.preventDefault();
-    switchView(view.value === 'plugin' ? 'patch' : 'plugin');
-    return;
-  }
-  if (mod && !e.altKey && !e.shiftKey && e.code === 'KeyE') {
-    e.preventDefault();
-    if (view.value !== 'plugin') {
+    if (focusMode.value) return;
+    if (e.altKey) switchView(view.value === 'plugin' ? 'patch' : 'plugin');
+    else if (view.value !== 'plugin') {
       if (switchView('plugin')) pluginEdit.value = true;
     } else pluginEdit.value = !pluginEdit.value;
     return;
@@ -419,11 +416,12 @@ function openNew() {
 }
 function started(asked: boolean) {
   starting.value = false;
-  view.value = 'patch';
+  if (!focusMode.value) view.value = 'patch';
   if (asked) aiShown.value = true;
 }
 async function exportPatch() {
   menu.value = false;
+  const filename = workFileName(session.doc.value.name);
   let bytes: Uint8Array;
   try {
     bytes = await session.exportWork();
@@ -434,7 +432,7 @@ async function exportPatch() {
   const blob = new Blob([bytes as BlobPart], { type: 'application/zip' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = workFileName(session.doc.value.name);
+  a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

@@ -18,6 +18,31 @@ after(async () => {
   await h?.close();
 });
 
+it('asks before deleting an empty project file and respects cancellation', async () => {
+  const { page, errors } = await openKit(h);
+  await page.getByTestId('view-project').click();
+  const path = 'src/parts/empty.ts';
+  await page.getByPlaceholder('src/parts/new.ts').fill(path);
+  await page.getByTestId('project-files').getByRole('button', { name: 'New', exact: true }).click();
+  const file = page.locator(`[data-file="${path}"]`);
+  const remove = page
+    .getByTestId('project-view')
+    .getByRole('button', { name: 'Delete', exact: true });
+  for (const accept of [false, true]) {
+    let prompt = '';
+    page.once('dialog', async dialog => {
+      prompt = dialog.message();
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+    });
+    await remove.click();
+    assert.ok(prompt.includes(`Delete ${path}`));
+    assert.equal(await file.count(), accept ? 0 : 1);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 it('asks before losing a project draft to another view or a new file', async () => {
   const { page, errors } = await openKit(h);
   await page.getByTestId('view-project').click();

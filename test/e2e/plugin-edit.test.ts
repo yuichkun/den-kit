@@ -79,6 +79,190 @@ async function pluginEdit(page: Page) {
 }
 
 describe('building the plugin screen by hand', () => {
+  it('picks a rotated rectangle where it is drawn, leaving the old area free', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addElement',
+          element: {
+            id: 'bar1',
+            kind: 'shape',
+            shape: 'rect',
+            rect: { x: 100, y: 150, w: 240, h: 32 },
+            style: { rotate: 90 },
+          },
+        },
+      ]),
+    );
+    await pluginEdit(page);
+    const bar = (await page.locator('[data-element=bar1] .el-shape').boundingBox())!;
+    assert.ok(bar.height > 7 * bar.width);
+    assert.deepEqual(await page.locator('[data-shield=bar1]').boundingBox(), bar);
+    const cx = bar.x + bar.width / 2,
+      cy = bar.y + bar.height / 2;
+    await page.mouse.click(cx, cy - bar.height / 3);
+    assert.deepEqual(await kit(page, k => k.selection.value), ['bar1']);
+    await page.mouse.click(cx + bar.height / 3, cy);
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('selects and resizes a turned slider in its visible orientation', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: {
+            type: 'ui.slider',
+            id: 'slider1',
+            panel: { x: 100, y: 150, w: 240, h: 32 },
+            style: { style: { rotate: 90 } },
+          },
+        },
+        {
+          op: 'addNode',
+          node: { type: 'ui.knob', id: 'knob1', panel: { x: 320, y: 100, w: 84, h: 96 } },
+        },
+      ]),
+    );
+    await pluginEdit(page);
+    const slider = page.locator('[data-widget=slider1]');
+    const bar = (await slider.boundingBox())!;
+    assert.ok(bar.height > 7 * bar.width);
+    assert.deepEqual(await page.locator('[data-shield=slider1]').boundingBox(), bar);
+
+    // The marquee touches only the top of the turned slider.
+    await page.mouse.move(bar.x - 20, bar.y + bar.height / 8);
+    await page.mouse.down();
+    await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 4, { steps: 4 });
+    await page.mouse.up();
+    assert.deepEqual(await kit(page, k => k.selection.value), ['slider1']);
+    await page.click('[data-shield=knob1]', { modifiers: ['Shift'] });
+    const outline = (await page.locator('.sel-box').boundingBox())!;
+    assert.ok(Math.abs(outline.y - bar.y) < 1 && Math.abs(outline.height - bar.height) < 1);
+
+    // The slider's east handle now points down. Its opposite end stays put.
+    await page.click('[data-shield=slider1]', { modifiers: ['Alt'] });
+    await page.locator('[data-handle=e]').hover();
+    await page.mouse.down();
+    await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height + 24, { steps: 4 });
+    await page.mouse.up();
+    const grown = (await slider.boundingBox())!;
+    assert.ok(Math.abs(grown.y - bar.y) < 2 && Math.abs(grown.height - bar.height - 24) < 2);
+    assert.equal(grown.width, bar.width);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('keeps edit shortcuts working after Enter on a hidden text layer', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addElement',
+          element: {
+            kind: 'text',
+            id: 'text1',
+            text: 'Hidden',
+            hidden: true,
+            rect: { x: 10, y: 20, w: 90, h: 30 },
+          },
+        },
+        {
+          op: 'addNode',
+          node: { type: 'ui.knob', id: 'knob1', panel: { x: 100, y: 100, w: 84, h: 96 } },
+        },
+      ]),
+    );
+    await pluginEdit(page);
+    await page.click('[data-layer=text1] .name');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('.text-edit').count(), 0);
+    await page.click('[data-shield=knob1]');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await kit(page, k => k.doc.value.nodes.knob1.panel.x), 101);
+    await page.keyboard.press('Delete');
+    assert.equal(await kit(page, k => k.doc.value.nodes.knob1.panel), undefined);
+    await page.keyboard.press('Shift+Space');
+    await page.getByTestId('insert-menu').waitFor();
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('leaves the Add menu and selection outline behind when switching to Play', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit(
+        ['left', 'right'].map((id, i) => ({
+          op: 'addNode',
+          node: { type: 'ui.knob', id, panel: { x: 50 + 100 * i, y: 60, w: 84, h: 96 } },
+        })),
+      ),
+    );
+    await pluginEdit(page);
+    await page.keyboard.press('ControlOrMeta+KeyA');
+    await page.locator('.sel-box').waitFor();
+    await page.getByTestId('plugin-add').click();
+    const menu = page.getByTestId('insert-menu');
+    await menu.waitFor();
+    await page.getByTestId('plugin-play').click();
+    assert.equal(await menu.count(), 0);
+    assert.equal(await page.locator('.sel-box').count(), 0);
+    await page.keyboard.press('Shift+Space');
+    assert.equal(await menu.count(), 0);
+    await page.getByTestId('plugin-edit').click();
+    assert.equal(await menu.count(), 0);
+    await page.keyboard.press('Shift+Space');
+    await menu.waitFor();
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('cancels an unfinished drag when switching to Play', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'addNode',
+          node: { type: 'ui.knob', id: 'knob1', panel: { x: 100, y: 100, w: 84, h: 96 } },
+        },
+      ]),
+    );
+    await pluginEdit(page);
+    const knob = page.locator('[data-widget=knob1]');
+    const before = (await knob.boundingBox())!;
+    const x = before.x + before.width / 2,
+      y = before.y + before.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 60, y + 40, { steps: 4 });
+    assert.notDeepEqual(await knob.boundingBox(), before);
+    await page.keyboard.press('ControlOrMeta+KeyE');
+    await page.waitForSelector('[data-testid=plugin-play].active');
+    await page.mouse.up();
+    await page.keyboard.press('ControlOrMeta+KeyE');
+    await page.waitForSelector('[data-testid=plugin-edit].active');
+    assert.deepEqual(await knob.boundingBox(), before);
+    await page.mouse.click(x, y);
+    assert.deepEqual(await knob.boundingBox(), before);
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.knob1.panel), {
+      x: 100,
+      y: 100,
+      w: 84,
+      h: 96,
+    });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('fits a switch back onto a small panel using the size of a switch', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);

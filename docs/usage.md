@@ -39,7 +39,8 @@ includes.
    its value jump immediately. For a part parameter, set glide on the module inside the part.
    Turn **fade** off on **Voice In** to retrigger sounding voices immediately.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
-   keys. `Z` and `X` change octaves; `⌘.` stops all sound. A MIDI controller that goes
+   keys. `Z` and `X` change octaves. `⌘.` stops all sound even in Settings and on the
+   start screen. A MIDI controller that goes
    away lets go of the notes it held. Its All Notes Off lets go of every held note, and
    its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
@@ -62,7 +63,8 @@ back to the earlier one.
 These shortcuts apply outside text inputs. In either inspector, `Tab` and `Shift+Tab`
 move between controls, and arrow keys stay with the focused control. The shortcuts below use
 macOS key names. On Windows and Linux, press `Ctrl` for `⌘`, `Alt` for `⌥` and `Shift`
-for `⇧`, as den-kit's screens show there.
+for `⇧`, as den-kit's screens show there. Full screen stays in Play. Leave full
+screen with `Esc` or `⇧⌘F` before switching views with `⌥⌘E` or editing with `⌘E`.
 
 | Shortcut                          | Action                                        |
 | --------------------------------- | --------------------------------------------- |

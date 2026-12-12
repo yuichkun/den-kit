@@ -28,6 +28,24 @@ const assets = (k: KitSession) =>
   Object.keys(k.doc.value.files).filter(path => path.startsWith('assets/'));
 
 describe('sound files dropped on the patch', () => {
+  it('undoing a starter while the last sound is being read cancels the entire drop', async () => {
+    const k = session();
+    k.restore('bass');
+    k.loadStarter('percussion');
+    const last = wav('snare.wav', 2);
+    const read = last.arrayBuffer.bind(last);
+    last.arrayBuffer = () => {
+      k.undo();
+      return read();
+    };
+    const created = await k.addSamplers([wav('kick.wav', 1), last], { x: 0, y: 0 });
+    expect(k.doc.value.name).toBe('Bass');
+    expect(created).toEqual([]);
+    expect(assets(k)).toEqual([]);
+    expect(samplers(k)).toEqual([]);
+    expect(k.history.canRedo).toBe(true);
+  });
+
   it('each becomes an asset and a Sampler that plays it, where it was dropped; one undo takes the drop back', async () => {
     const k = session();
     const steps = k.history.size;
