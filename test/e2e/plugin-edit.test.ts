@@ -238,27 +238,35 @@ describe('building the plugin screen by hand', () => {
     );
     await pluginEdit(page);
     const knob = page.locator('[data-widget=knob1]');
-    const before = (await knob.boundingBox())!;
-    const x = before.x + before.width / 2,
-      y = before.y + before.height / 2;
+    // The toolbar can wrap differently in Play. Measure the knob within the panel,
+    // and use its current screen position for each mouse action.
+    const rect = () =>
+      knob.evaluate((el: HTMLElement) => ({
+        x: el.offsetLeft,
+        y: el.offsetTop,
+        w: el.offsetWidth,
+        h: el.offsetHeight,
+      }));
+    const before = { x: 100, y: 100, w: 84, h: 96 };
+    await frames(page);
+    assert.deepEqual(await rect(), before);
+    const box = (await knob.boundingBox())!;
+    const x = box.x + box.width / 2,
+      y = box.y + box.height / 2;
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x + 60, y + 40, { steps: 4 });
-    assert.notDeepEqual(await knob.boundingBox(), before);
+    assert.notDeepEqual(await rect(), before);
     await page.keyboard.press('ControlOrMeta+KeyE');
     await page.waitForSelector('[data-testid=plugin-play].active');
     await page.mouse.up();
     await page.keyboard.press('ControlOrMeta+KeyE');
     await page.waitForSelector('[data-testid=plugin-edit].active');
-    assert.deepEqual(await knob.boundingBox(), before);
-    await page.mouse.click(x, y);
-    assert.deepEqual(await knob.boundingBox(), before);
-    assert.deepEqual(await kit(page, k => k.doc.value.nodes.knob1.panel), {
-      x: 100,
-      y: 100,
-      w: 84,
-      h: 96,
-    });
+    await frames(page);
+    assert.deepEqual(await rect(), before);
+    await knob.click();
+    assert.deepEqual(await rect(), before);
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.knob1.panel), before);
     assert.deepEqual(errors, []);
     await page.close();
   });
