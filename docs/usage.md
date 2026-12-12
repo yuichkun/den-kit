@@ -61,6 +61,8 @@ includes.
    Hover over a colour to highlight the parts that use it, such as the knob cap or
    its pointer. Click to edit the actual colour. Canvas and code parts keep their own
    colours during the preview.
+   In **Assets**, hover over a thumbnail or focus it with `Tab` to remove an unused
+   file with **×**. `⌘Z` restores it.
 
 In Patch and Plugin, drag the inspector's right edge to resize it. Use the arrow on
 the left panel to hide or show it. The editor remembers its width and visibility.

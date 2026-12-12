@@ -101,7 +101,11 @@ function rename(a: AssetMeta, stem: string) {
 }
 function remove(a: AssetMeta) {
   const r = commit([{ op: 'removeAsset', id: a.id }], { label: `Remove ${a.name}` });
-  if (r.ok) current.value = null;
+  if (r.ok && current.value === a.id) current.value = null;
+}
+function usedBy(a: AssetMeta) {
+  const refs = uses.value.get(a.id);
+  return refs ? `Used by ${refs.join(', ')}` : '';
 }
 </script>
 
@@ -115,30 +119,49 @@ function remove(a: AssetMeta) {
     @drop="drop"
   >
     <div class="grid">
-      <button
-        v-for="a in assets"
-        :key="a.id"
-        type="button"
-        class="thumb"
-        :class="{ current: a.id === current, unused: !uses.get(a.id) }"
-        :title="`${a.name} (${size(a)})${uses.get(a.id) ? ` — used by ${uses.get(a.id)!.join(', ')}` : ' — not used'}`"
-        :data-asset="a.id"
-        @click="current = a.id === current ? null : a.id"
-      >
-        <img
-          v-if="isImageAsset(a) && session.assetUrls.value[a.id]"
-          :src="session.assetUrls.value[a.id]"
-          alt=""
-          draggable="false"
-        />
-        <span
-          v-else-if="isFontAsset(a)"
-          class="font"
-          :style="{ fontFamily: `'${assetFontFamily(a.id)}'` }"
-          >Aa</span
+      <div v-for="a in assets" :key="a.id" class="asset">
+        <button
+          type="button"
+          class="thumb"
+          :class="{ current: a.id === current, unused: !uses.get(a.id) }"
+          :title="`${a.name} (${size(a)})${uses.get(a.id) ? ` — used by ${uses.get(a.id)!.join(', ')}` : ' — not used'}`"
+          :aria-label="a.name"
+          :aria-expanded="a.id === current"
+          :data-asset="a.id"
+          @click="current = a.id === current ? null : a.id"
         >
-        <span v-else class="missing">?</span>
-      </button>
+          <img
+            v-if="isImageAsset(a) && session.assetUrls.value[a.id]"
+            :src="session.assetUrls.value[a.id]"
+            alt=""
+            draggable="false"
+          />
+          <span
+            v-else-if="isFontAsset(a)"
+            class="font"
+            :style="{ fontFamily: `'${assetFontFamily(a.id)}'` }"
+            >Aa</span
+          >
+          <span v-else class="missing">?</span>
+        </button>
+        <button
+          type="button"
+          class="remove"
+          :aria-label="`Remove ${a.name}`"
+          :title="usedBy(a) || `Remove ${a.name}`"
+          :disabled="!!uses.get(a.id)"
+          @click="remove(a)"
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path
+              d="M2 2l8 8M10 2l-8 8"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
       <button
         type="button"
         class="thumb add"
@@ -222,7 +245,7 @@ function remove(a: AssetMeta) {
           type="button"
           class="tiny"
           :disabled="!!uses.get(asset.id)"
-          :title="uses.get(asset.id) ? `Used by ${uses.get(asset.id)!.join(', ')}` : ''"
+          :title="usedBy(asset)"
           @click="remove(asset)"
         >
           Remove
@@ -246,7 +269,12 @@ function remove(a: AssetMeta) {
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
 }
+.asset {
+  position: relative;
+  min-width: 0;
+}
 .thumb {
+  width: 100%;
   aspect-ratio: 1;
   padding: 0;
   overflow: hidden;
@@ -254,7 +282,6 @@ function remove(a: AssetMeta) {
   place-items: center;
   background: var(--app-field);
   border: 1px solid var(--line-subtle);
-  box-shadow: none;
 }
 .thumb img {
   width: 100%;
@@ -270,6 +297,40 @@ function remove(a: AssetMeta) {
 .thumb.add {
   font-size: 22px;
   color: var(--text-muted);
+}
+.remove {
+  visibility: hidden;
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--app-card);
+  border-radius: 50%;
+  clip-path: none;
+  background: var(--ink);
+  color: var(--text-on-ink);
+}
+.asset:hover .remove,
+.asset:focus-within .remove {
+  visibility: visible;
+}
+.asset:not(:hover) .thumb:focus:not(:focus-visible) + .remove {
+  visibility: hidden;
+}
+.remove:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+.remove:disabled {
+  opacity: 1;
+  background: var(--app-card);
+  border-color: var(--line-subtle);
+  color: var(--text-muted);
+  cursor: not-allowed;
 }
 .font {
   font-size: 22px;

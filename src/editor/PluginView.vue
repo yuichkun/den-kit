@@ -659,6 +659,7 @@ function onEnter(e: KeyboardEvent): boolean {
     menu.value ||
     editingText.value ||
     typing(e) ||
+    (e.target instanceof Element && e.target.closest('[data-testid=plugin-inspector] button')) ||
     startScreenOpen() ||
     codeEditorOpen() ||
     selected.value.size !== 1
