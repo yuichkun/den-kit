@@ -45,12 +45,19 @@ export const synthesisNodes = new Set([
 ]);
 export const MUSIC_UI_TOPICS = ['look', 'fonts', 'skins', 'elements', 'pictures', 'layout'];
 export const MUSIC_WIRING_GUIDE =
-  'To reroute a cable, set replace:true alongside from and to on connect. To leave an input empty use disconnectInput with to:{node, port}. Never guess cable IDs.';
+  'To reroute a cable, set replace:true on connect, e.g. {"op":"connect","from":{"node":"echo","port":"left"},"to":{"node":"out1","port":"left"},"replace":true}. Use actual IDs from kit_get_patch. To leave an input empty use disconnectInput with to:{node, port}. Never guess cable IDs.';
+export const MUSIC_CONTROL_WIRING =
+  'addControl wires the input itself. Reuse an existing control. Use disconnectInput first only for an intended replacement. Never put replace on addControl.';
+export const MUSIC_CONTROL_TARGET =
+  'Target a free non-audio input on an existing node by exact port ID from kit_describe_block, e.g. {"op":"addControl","for":{"node":"echo","port":"mix"},"label":"Mix"}. Omit type for ui.knob on numbers or ui.toggle on gates.';
+export const MUSIC_TEXT_STYLE =
+  'For text only, use a textStyle object like {"size":24,"weight":600,"color":"fg","align":"center"}. Other supported keys are font, valign, spacing, lineHeight, case, italic, shadows and stroke.';
 export const MUSIC_ARRANGE_EXAMPLE = '{"op":"arrange","ids":["title"],"to":"front"}';
 export const MUSIC_ELEMENT_GUIDE = [
   'addElement takes element {kind, rect:{x,y,w,h}, id?} plus only the fields for its kind.',
   'Use unique IDs of 1-32 ASCII letters and digits starting with a lowercase letter (e.g. echoTime2). Omit element.id for automatic naming unless you need to reference it in this batch.',
   'Use kind "text" with text, optional textStyle.color and optional bind to a control id.',
+  MUSIC_TEXT_STYLE,
   'Use kind "shape" with shape "line" for a visible divider. Shapes "rect" and "ellipse" have no fill or outline here.',
   'Use kind "led" with bind set to a control id or "@level".',
   'Omit fill, color, stroke and style directly on element. Use setLook.look.background for the whole panel only.',
@@ -513,7 +520,7 @@ const MUSIC_RULES = `- Add only the module types listed below. Use kit_describe_
 - For an effect, reuse the existing Audio In and Out by their IDs in kit_get_patch. Route the intended signal through the effect and use connect with replace:true for occupied destinations. Preserve unrelated cables, controls and manual edits.
 - Make the first edit playable. Wire the sound and add labelled controls in one kit_apply_ops. Set initial values on the module. Each addControl inherits the input's range and wires it automatically. Reuse controls already driving the input.
 - Follow the plugin brief. When designing a new screen, include setBrief with the idea, palette and layout in the first edit. Use setLook for colours and default skins. Keep text readable at 11 px or larger, with even spacing and 16–24 px margins. Use kit_view_picture when the person points to a picture.
-- Check the edited screen with kit_look. When both screen and sound change, request kit_look and kit_listen together after kit_apply_ops. Read their results and address problems before kit_finish.`;
+- After the last sound edit, including knob changes, call kit_listen. Check the edited screen with kit_look. When both change, request kit_look and kit_listen together after kit_apply_ops. Read their results and address problems before kit_finish.`;
 
 function baseInstructions(blocks: string, workspace: boolean, music: boolean): string {
   return `You edit a modular synthesizer patch in den-kit, a Bitwig-Grid-like environment whose patch compiles to an AudioWorklet. The user plays it live while you work.

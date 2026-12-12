@@ -20,11 +20,19 @@ import {
 } from '../sound/assets.ts';
 import { describePatch } from './describe.ts';
 import { formatIssue, type Issue } from '../work/issues.ts';
-import { applyIntents, droppedCables, OpError, type Intent } from '../work/ops.ts';
+import { applyIntents, droppedCables, isStructural, OpError, type Intent } from '../work/ops.ts';
 import { PHRASES, listenPhraseEvents, type Phrase } from '../sound/phrases.ts';
 import type { PatchDocument, PortSpec } from '../work/schema.ts';
 import { validate } from '../work/validate.ts';
-import { KIT_TOOL_NAMES, KIT_TOOLS, MUSIC_WIRING_GUIDE, synthesisNodes } from './llm-spec.ts';
+import {
+  KIT_TOOL_NAMES,
+  KIT_TOOLS,
+  MUSIC_CONTROL_TARGET,
+  MUSIC_CONTROL_WIRING,
+  MUSIC_TEXT_STYLE,
+  MUSIC_WIRING_GUIDE,
+  synthesisNodes,
+} from './llm-spec.ts';
 import { latest, type Library } from '../work/library.ts';
 import { placeNewNodes } from '../work/layout.ts';
 import { pngDataUrl, type TestSignal } from '../sound/analysis.ts';
@@ -186,6 +194,12 @@ export class LlmWorkspace {
   readonly steps: string[] = [];
   /** The screen changed since the model last looked at it (kit_finish asks it to look first, once). */
   private unseen = false;
+  /** The last playable sound edit that the lead still needs to hear. */
+  private unheard?: number;
+  get needsListen() {
+    return this.unheard !== undefined;
+  }
+
   /** This request changed the plugin screen. */
   screenTouched = false;
   /** This request changed the screen project (den-kit commits it in the pod's git at the end). */
@@ -194,6 +208,7 @@ export class LlmWorkspace {
   refused = 0;
   private remindedToLook = false;
   private readonly deps: WorkspaceDeps;
+  private readonly lead?: LlmWorkspace;
 
   /** What each read of the work showed this AI in this request (kit_get_patch, kit_get_plugin; newest last): the revision, and the parts it showed whole. All are kept: an older read still counts for what no later one showed. kit_look shows a picture and checks, not the work's data. */
   private readonly reads: Array<{ revision: number; covers(key: ChangeKey): boolean }> = [];
@@ -206,7 +221,8 @@ export class LlmWorkspace {
   /** The lines of each project file shown so far (kit_read_file, in parts), while the file stays as it was then. */
   private readonly fileLines = new Map<string, { text: string; shown: Set<number> }>();
 
-  constructor(deps: WorkspaceDeps) {
+  constructor(deps: WorkspaceDeps, lead?: LlmWorkspace) {
+    this.lead = lead;
     this.deps = deps;
     this.started = deps.read().revision;
   }
@@ -308,6 +324,13 @@ export class LlmWorkspace {
               success: false,
               text: `Sub-agents are still working (${working.join(', ')}). Wait for them, check their work, then finish.`,
             };
+          if (this.needsListen) {
+            const checks = this.unseen ? 'kit_look and kit_listen together' : 'kit_listen';
+            return {
+              success: false,
+              text: `The sound changed. Call ${checks} on the live patch, check the results and fix any problems before kit_finish. If a check is unavailable, stop retrying and reply directly about the missing check without calling kit_finish again.`,
+            };
+          }
           if (this.unseen && !this.remindedToLook) {
             this.remindedToLook = true;
             return {
@@ -651,11 +674,18 @@ export class LlmWorkspace {
         ? `Valid ops: ${APPLY_OPS.join(', ')}.`
         : error.hint;
       if (this.deps.musicEditsOnly) {
+        const op = ops[at]?.op;
         if (error.code === 'singleton')
           hint = 'Use kit_get_patch and reuse the existing module by its ID.';
         if (error.code === 'unknown-edge') hint = MUSIC_WIRING_GUIDE;
         if (error.code === 'input-taken')
-          hint = `If a control already drives this input, reuse it. ${MUSIC_WIRING_GUIDE}`;
+          hint =
+            op === 'addControl'
+              ? MUSIC_CONTROL_WIRING
+              : `If a control already drives this input, reuse it. ${MUSIC_WIRING_GUIDE}`;
+        if (error.code === 'bad-control' && op === 'addControl') hint = MUSIC_CONTROL_TARGET;
+        if (error.code === 'bad-style' && (op === 'addElement' || op === 'updateElement'))
+          hint = MUSIC_TEXT_STYLE;
       }
       return {
         success: false,
@@ -698,6 +728,13 @@ export class LlmWorkspace {
       [...intents, ...moves],
       what,
       `${ops.length} edit${ops.length === 1 ? '' : 's'}${trial.created.length ? ` (new ids: ${trial.created.join(', ')})` : ''}${notes}`,
+      this.deps.musicEditsOnly &&
+        trial.ops.some(
+          op =>
+            isStructural(op) ||
+            op.op === 'setValue' ||
+            (op.op === 'setField' && op.field === 'spread'),
+        ),
     );
   }
 
@@ -812,6 +849,7 @@ export class LlmWorkspace {
     intents: Intent[],
     step: string,
     what: string,
+    checkSound = false,
   ): Promise<ToolOutput> {
     const { catalog } = this.deps;
     const reject = (problem: string): ToolOutput => {
@@ -835,22 +873,23 @@ export class LlmWorkspace {
     if (problems.length)
       return reject(`It would not validate:\n${problems.slice(0, 12).map(formatIssue).join('\n')}`);
     const generated = generate(doc, catalog);
+    const previous = generate(before, catalog);
     let report: string;
     if (!generated.source) {
       const blocking = generated.issues.filter(i => i.severity === 'error');
-      const before_ = new Set(
-        generate(before, catalog)
-          .issues.filter(i => i.severity === 'error')
-          .map(issueKey),
-      );
+      const before_ = new Set(previous.issues.filter(i => i.severity === 'error').map(issueKey));
       const fresh = blocking.filter(i => !before_.has(issueKey(i)));
       if (fresh.length)
         return reject(`It would not compile:\n${fresh.map(formatIssue).join('\n')}`);
       report = blocking.length
         ? `The patch still has problems from before:\n${blocking.slice(0, 6).map(formatIssue).join('\n')}`
         : 'Nothing reaches Out yet, so it is silent.';
-    } else if (generated.hash && generated.hash === generate(before, catalog).hash) {
-      report = 'The sound is unchanged.'; // screen-only edits (and knob values) need no compile
+    } else if (generated.hash && generated.hash === previous.hash) {
+      // Turning a knob changes the sound without recompiling the audio program.
+      checkSound =
+        checkSound &&
+        Object.keys(generated.values).some(key => generated.values[key] !== previous.values[key]);
+      report = checkSound ? 'Updated the sound without recompiling.' : 'The sound is unchanged.';
     } else {
       const compiled = await this.deps.compile(generated, doc);
       if (!compiled.ok)
@@ -877,7 +916,8 @@ export class LlmWorkspace {
           : `Not applied: ${landed.message} Call kit_get_patch to see the patch as it is now, then try again.`,
       };
     }
-    if (this.deps.read().revision === live.revision) {
+    const revision = this.deps.read().revision;
+    if (revision === live.revision) {
       this.steps.push(`${step} — no change, not applied`);
       return { success: true, text: 'Nothing changed: the work already is like that.' };
     }
@@ -885,6 +925,16 @@ export class LlmWorkspace {
     if (screenChanged(before, doc, catalog)) {
       this.unseen = true;
       this.screenTouched = true;
+    }
+    if (checkSound) {
+      // Section edits belong to the same instrument. The lead checks the combined sound.
+      const lead = this.lead ?? this;
+      lead.unheard = generated.source ? revision : undefined;
+      lead.summary = null;
+      if (!this.lead && this.needsListen)
+        report += this.unseen
+          ? ' Check with kit_look and kit_listen together before kit_finish.'
+          : ' Check with kit_listen before kit_finish.';
     }
     this.steps.push(generated.source ? `${step} ✓` : step);
     const warn = warnings.length
@@ -1333,6 +1383,7 @@ export class LlmWorkspace {
   private async listen(phrase?: string, seconds?: number): Promise<ToolOutput> {
     const { catalog } = this.deps;
     const doc = this.deps.read();
+    const unheard = this.unheard;
     const first = generate(doc, catalog);
     if (!first.source)
       return {
@@ -1394,6 +1445,8 @@ export class LlmWorkspace {
     }
     const assets = await this.assetMessages(doc, generated, audio);
     const rendered = await this.deps.render({ ...request, messages: assets.messages });
+    // A render that started before a newer edit cannot verify it.
+    if (this.unheard === unheard) this.unheard = undefined;
     this.steps.push(
       `listened (${rendered.report.silent ? 'silent' : `${rendered.report.peakDb} dB peak`})`,
     );

@@ -6,7 +6,10 @@ import {
   MUSIC_UI_TOPICS,
 } from '../../../src/ai/llm-spec.ts';
 import { editFeedback, editRefusal, musicTools } from '../../../bridge/pi/music-tools.ts';
-import { uiReference } from '../../../src/ai/plugin-tools.ts';
+import { expandOps, uiReference } from '../../../src/ai/plugin-tools.ts';
+import { catalog } from '../../../src/sound/blocks/index.ts';
+import { applyIntents } from '../../../src/work/ops.ts';
+import { emptyDocument } from '../../../src/work/schema.ts';
 import { EditorTurns } from '../../../bridge/turns.ts';
 import { RuntimeHost, emptyRoutes } from '../../../bridge/pi/host.ts';
 import type { ServerMessage } from '../../../bridge/protocol.ts';
@@ -124,6 +127,30 @@ it('gives the model the same decoration rules before edits and in the plugin ref
   expect(uiReference('elements')).toContain('style.stroke');
 });
 
+it('shows a control that wires its own input and a text style the editor accepts', () => {
+  const guide = musicTools(0).find(t => t.name === 'kit_apply_ops')!.description;
+  const control = { op: 'addControl', for: { node: 'echo', port: 'mix' }, label: 'Mix' };
+  const textStyle = { size: 24, weight: 600, color: 'fg', align: 'center' };
+  expect(guide).toContain(JSON.stringify(control));
+  expect(guide).toContain('free non-audio input');
+  expect(guide).toContain('Omit type');
+  expect(guide).toContain('Reuse an existing control');
+  expect(guide).toContain('Never put replace on addControl');
+  expect(guide).toContain(JSON.stringify(textStyle));
+  const rect = { x: 24, y: 12, w: 180, h: 36 };
+  const ops = [
+    { op: 'addNode', node: { id: 'echo', type: 'den.delayFx' } },
+    control,
+    { op: 'addElement', element: { id: 'title', kind: 'text', text: 'Echo', rect, textStyle } },
+  ];
+  expect(editRefusal({ ops })).toBeUndefined();
+  const doc = emptyDocument('Example', 'example');
+  const { intents } = expandOps(doc, catalog, ops);
+  const after = applyIntents(doc, intents, catalog).doc;
+  expect(Object.values(after.edges)).toMatchObject([{ to: control.for }]);
+  expect(after.ui.elements.title).toMatchObject({ textStyle });
+});
+
 it('identifies the first rejected edit and gives the model a correction without quoting values', () => {
   const valid = { op: 'setName', name: 'Example title' };
   for (const [element, problem] of [
@@ -160,6 +187,7 @@ it('distinguishes an input control from a part parameter and explains how to wir
   expect(prompt).toContain('reuse the existing Audio In and Out');
   expect(apply.description).toContain('disconnectInput');
   expect(apply.description).toContain('replace:true');
+  expect(apply.description).toContain('"to":{"node":"out1","port":"left"},"replace":true');
   expect(apply.description).toContain('Omit range');
   expect(apply.inputSchema).toMatchObject({
     properties: {

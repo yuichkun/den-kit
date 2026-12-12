@@ -512,7 +512,7 @@ export class LlmController {
       usage: null,
       owned: new Set<string>(),
     };
-    agent.ws = new LlmWorkspace(this.deps(turn, agent));
+    agent.ws = new LlmWorkspace(this.deps(turn, agent), turn.lead?.ws);
     return agent;
   }
 
@@ -1190,7 +1190,13 @@ export class LlmController {
     this.session.releaseSent(turn.id, status !== 'completed' && !landed);
     this.syncLanes(turn);
     if (status === 'completed')
-      this.close(turn, { status: landed ? 'applied' : 'reply', ms, label });
+      this.close(turn, {
+        status: landed ? 'applied' : 'reply',
+        ms,
+        label,
+        note:
+          kept && turn.lead.ws.needsListen ? 'The AI did not check the final sound.' : undefined,
+      });
     else if (status === 'interrupted')
       this.close(turn, {
         status: 'stopped',

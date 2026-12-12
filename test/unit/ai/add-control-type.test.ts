@@ -36,7 +36,7 @@ function workspace(musicEditsOnly = false) {
       ms: 1,
     }),
   };
-  return { ws: new LlmWorkspace(deps), landed, state };
+  return { ws: new LlmWorkspace(deps), landed, state, deps };
 }
 
 describe('addControl with a type that is not a control', () => {
@@ -225,4 +225,86 @@ it('guides a music edit back to the live patch when a cable or module assumption
   expect(occupied.text).toContain('replace:true');
   expect(landed).toEqual([]);
   expect(state.live).toBe(before);
+});
+
+it('suggests supported controls and text styles without applying a rejected batch', async () => {
+  const { ws, landed } = workspace(true);
+  const delay = { op: 'addNode', node: { id: 'echo', type: 'den.delayFx' } };
+  const control = { op: 'addControl', for: { node: 'echo', port: 'mix' } };
+  const element = {
+    kind: 'text',
+    text: 'Echo',
+    rect: { x: 20, y: 20, w: 150, h: 30 },
+    textStyle: { fontSize: 24 },
+  };
+  const audio = await ws.call('kit_apply_ops', {
+    ops: [delay, { op: 'addControl', for: { node: 'echo', port: 'left' } }],
+  });
+  expect(audio.success).toBe(false);
+  expect(audio.text).toContain('kit_describe_block');
+  const occupied = await ws.call('kit_apply_ops', { ops: [delay, control, control] });
+  expect(occupied.success).toBe(false);
+  expect(occupied.text).toContain('Reuse an existing control');
+  expect(occupied.text).not.toContain('replace:true');
+  const style = await ws.call('kit_apply_ops', { ops: [{ op: 'addElement', element }] });
+  expect(style.success).toBe(false);
+  expect(style.text).toContain('"size":24');
+  expect(landed).toEqual([]);
+});
+
+it('keeps the lead responsible for the latest sound across sections and overlapping renders', async () => {
+  const { ws, deps, state } = workspace(true);
+  state.live = starter('rhythmic', catalog);
+  const section = new LlmWorkspace(deps, ws);
+  const setMix = (value: number) =>
+    section.call('kit_apply_ops', {
+      ops: [{ op: 'setValue', node: 'delay1', port: 'mix', value }],
+    });
+  expect((await setMix(0.19)).success).toBe(true);
+  const render = deps.render;
+  let release!: () => void;
+  const pause = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  deps.render = async request => {
+    await pause;
+    return render(request);
+  };
+  const stale = ws.call('kit_listen', {});
+  expect((await setMix(0.42)).success).toBe(true);
+  release();
+  expect((await stale).success).toBe(true);
+  expect((await section.call('kit_finish', {})).success).toBe(true);
+  expect((await ws.call('kit_finish', {})).success).toBe(false);
+  deps.render = async () => {
+    throw Error('Render unavailable.');
+  };
+  expect((await ws.call('kit_listen', {})).success).toBe(false);
+  expect((await ws.call('kit_finish', {})).success).toBe(false);
+  deps.render = render;
+  expect((await ws.call('kit_listen', {})).success).toBe(true);
+  expect((await ws.call('kit_finish', { summary: 'Updated the mix.' })).success).toBe(true);
+});
+
+it('leaves a sound check valid after panel, title, rejected and unchanged edits', async () => {
+  const { ws, state } = workspace(true);
+  state.live = starter('rhythmic', catalog);
+  const mix = (value: number) =>
+    ws.call('kit_apply_ops', {
+      ops: [{ op: 'setValue', node: 'delay1', port: 'mix', value }],
+    });
+  expect((await mix(0.45)).success).toBe(true);
+  expect(ws.needsListen).toBe(true);
+  expect((await ws.call('kit_listen', {})).success).toBe(true);
+  expect((await mix(2)).success).toBe(false);
+  expect((await mix(0.45)).success).toBe(true);
+  const edits = await ws.call('kit_apply_ops', {
+    ops: [
+      { op: 'setName', name: 'Delay' },
+      { op: 'setBrief', brief: 'Dark panel' },
+    ],
+  });
+  expect(edits.success).toBe(true);
+  expect((await ws.call('kit_look', {})).success).toBe(true);
+  expect((await ws.call('kit_finish', {})).success).toBe(true);
 });
