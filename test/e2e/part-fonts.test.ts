@@ -87,18 +87,18 @@ it(
     await page.getByTestId('view-plugin').click();
     await page.getByTestId('plugin-edit').click();
     const cell = page.locator('[data-element=specimen] [data-code-state=ready] iframe');
-    await cell.waitFor({ timeout: 120000 });
-    const frame = await (await cell.elementHandle())!.contentFrame();
-    assert.ok(frame);
-    assert.notEqual(new URL(frame.url()).origin, new URL(page.url()).origin);
-
     const check = async (family: string) => {
-      // Adding a font republishes the work. The frame can be between documents until the part mounts again.
+      await cell.waitFor({ timeout: 120000 });
+      const frame = await (await cell.elementHandle())!.contentFrame();
+      assert.ok(frame);
+      assert.notEqual(new URL(frame.url()).origin, new URL(page.url()).origin);
       await frame.waitForFunction(
         ({ family, sample }) => {
           const root = document.getElementById('root');
-          if (root?.textContent !== sample) return false;
-          return getComputedStyle(root).fontFamily.toLowerCase().includes(family.toLowerCase());
+          return (
+            root?.textContent === sample &&
+            getComputedStyle(root).fontFamily.toLowerCase().includes(family.toLowerCase())
+          );
         },
         { family, sample },
       );
@@ -107,11 +107,12 @@ it(
       assert.ok(host.used, family + ' is loaded in the plugin');
       assert.ok(part.used, family + ' is loaded in the code part');
       assert.equal(part.width, host.width, family);
+      return frame;
     };
     await check('Lato');
     const font = page.locator('select[data-token=font]');
     await font.selectOption('caveat');
-    await check('Caveat');
+    const frame = await check('Caveat');
     const before = await frame.evaluate(() => document.fonts.size);
     await page.locator('select[data-token=labelFont]').selectOption('caveat');
     await frame.waitForFunction(() =>
@@ -121,6 +122,7 @@ it(
     );
     assert.equal(await frame.evaluate(() => document.fonts.size), before);
 
+    const oldWindow = await cell.evaluateHandle(el => (el as HTMLIFrameElement).contentWindow);
     const path = 'assets/Display.woff2';
     await page.getByTestId('asset-input').setInputFiles({
       name: 'Display.woff2',
@@ -130,7 +132,24 @@ it(
       ),
     });
     await font.selectOption(path);
-    await check(assetFontFamily(path));
+    const current = await check(assetFontFamily(path));
+    assert.ok(frame.isDetached(), 'A new publication must retire the old frame.');
+    // Even with the correct work origin, a late message from the old window
+    // must not mark the freshly mounted part as broken.
+    await page.evaluate(
+      ({ previous, origin }) => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            origin,
+            source: previous,
+            data: { denkit: 1, type: 'error', message: 'stale' },
+          }),
+        );
+      },
+      { previous: oldWindow, origin: new URL(current.url()).origin },
+    );
+    await oldWindow.dispose();
+    assert.equal(await cell.count(), 1);
     await font.selectOption('');
     await check('Lato');
     assert.deepEqual(errors, []);

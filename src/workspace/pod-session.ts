@@ -636,6 +636,10 @@ export class PodSession {
         await this.putBackText(files);
         return { changes, skipped, refused: landed.message };
       }
+      // readBack has already recorded these bytes in known. The next document
+      // sync will skip them, so install an accepted manifest before the next command.
+      if (typeof files['package.json'] === 'string')
+        await this.install(false).catch(() => undefined);
       // The project holds the work's assets as den-kit would have written them.
       const before = [...this.knownAssets.keys()].sort().join('\n');
       for (const [path, asset] of assets)
@@ -1265,7 +1269,9 @@ export class PodSession {
   /** npm install when package.json is not what node_modules was installed for. */
   private async install(first: boolean) {
     const pkg = this.known.get('package.json') ?? '';
-    if (!first && pkg === this.installedFor) return;
+    // An interrupted install can leave node_modules partly updated. Invalidate
+    // its marker before npm runs so Undo can reinstall the last working set.
+    if (!first && !this.installFailed && pkg === this.installedFor) return;
     const started = performance.now();
     const ready = this.state.value === 'ready';
     const paused = !first && !!this.builder?.running;
@@ -1274,7 +1280,7 @@ export class PodSession {
     try {
       r = await this.alone(() =>
         this.npm(
-          `if cmp -s package.json node_modules/.den-kit-package.json 2>/dev/null; then echo 'packages are up to date'; else ${NPM_INSTALL} && cp package.json node_modules/.den-kit-package.json; fi`,
+          `if cmp -s package.json node_modules/.den-kit-package.json 2>/dev/null; then echo 'packages are up to date'; else rm -f node_modules/.den-kit-package.json && ${NPM_INSTALL} && cp package.json node_modules/.den-kit-package.json; fi`,
           'npm install',
           600_000,
         ),

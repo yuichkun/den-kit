@@ -322,6 +322,51 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     expect(textFiles(kit.doc.value.files)['package-lock.json']).toContain('node_modules/is-number');
   }, 300_000);
 
+  it('installs a manifest edited inside the project only after the work accepts it', async () => {
+    const pkg = JSON.parse((await pod.readFile('package.json'))!);
+    pkg.dependencies = { ...pkg.dependencies, 'is-odd': '3.0.1' };
+    const installs = () => fake.runs.filter(r => r.script.includes('npm install --ignore-scripts'));
+    const before = installs().length;
+    await pod.writeFile('package.json', JSON.stringify(pkg));
+    const declined = await pod.keepChanges(() => ({ ok: false, message: 'Conflict' }));
+    expect(declined.refused).toBe('Conflict');
+    expect(installs()).toHaveLength(before);
+    const accepted = await pod.runForYou(
+      `node -e "const p=require('./package.json'); p.dependencies={...p.dependencies,'is-odd':'3.0.1'}; require('fs').writeFileSync('package.json',JSON.stringify(p))"`,
+    );
+    expect(accepted.result.exitCode, accepted.result.output).toBe(0);
+    expect(accepted.changed).toContain('package.json');
+    expect(accepted.skipped).toEqual([]);
+    expect(installs()).toHaveLength(before + 1);
+    expect(installs().at(-1)!.alongside).toEqual([]);
+    const result = await pod.bash(`node -e "console.log(require('is-odd')(3))"`, { who: 'ai' });
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain('true');
+    await keep();
+  }, 300_000);
+
+  it('repairs a partially changed installation when Undo restores the same manifest', async () => {
+    const original = (await pod.readFile('package.json'))!;
+    const broken = JSON.parse(original);
+    broken.dependencies['is-odd'] = 'file:./missing-test-package.tgz';
+    // A failed npm run can change node_modules before it reports a failure.
+    const partial = await pod.bash('rm -rf node_modules/is-odd', { who: 'ai' });
+    expect(partial.exitCode, partial.output).toBe(0);
+    await pod.writeFile('package.json', JSON.stringify(broken));
+    expect((await keep()).refused).toBeUndefined();
+    expect(pod.state.value).toBe('failed');
+    kit.undo();
+    await vi.waitFor(() => expect(pod.state.value).toBe('ready'), {
+      timeout: 120_000,
+      interval: 200,
+    });
+    expect(await pod.readFile('package.json')).toBe(original);
+    const result = await pod.bash(`node -e "console.log(require('is-odd')(3))"`, { who: 'ai' });
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.output).toContain('true');
+    await keep();
+  }, 300_000);
+
   it("commits each request in the pod's git", async () => {
     await pod.commit('den-kit: add a dial');
     const r = await pod.bash('git log --oneline | head -3', { who: 'den-kit' });

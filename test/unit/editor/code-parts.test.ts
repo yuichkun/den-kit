@@ -1,7 +1,7 @@
 // Each work's origin serves its last completed build. The host keeps the build
 // and the person's choices about network and devices by work.
-import { describe, expect, it } from 'vite-plus/test';
-import { nextTick, ref } from 'vue';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { nextTick, ref, watch } from 'vue';
 import type { Host, Sandbox, Storage } from '../../../src/host/index.ts';
 import { CodeParts } from '../../../src/editor/code-parts.ts';
 import { KitSession } from '../../../src/editor/session.ts';
@@ -61,16 +61,19 @@ function setup(
   session.commit([
     { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 1;\n' } },
   ]);
+  // A workspace that stays idle until a test starts the builder.
   const pod = {
     available: true,
     reloads: ref(0),
     state: ref('idle'),
+    buildParts: async (): Promise<ReturnType<typeof built> | null> => built(),
     message: ref(''),
-    ensure: async () => undefined,
+    ensure: vi.fn(async () => undefined),
+    note: vi.fn(),
     report: () => undefined,
-    wanted: () =>
+    wanted: (doc = session.doc.value) =>
       new Map(
-        Object.entries(session.doc.value.files).flatMap(([path, f]) =>
+        Object.entries(doc.files).flatMap(([path, f]) =>
           'text' in f ? [[path, f.text] as [string, string]] : [],
         ),
       ),
@@ -139,22 +142,169 @@ describe("the editor's code parts", () => {
   });
 
   it('keeps a published part visible when a source edit produces the same output', async () => {
-    const { parts, session, opened } = setup();
+    const { parts, session, opened, pod } = setup();
     await parts.keep(built(), parts.builtFrom());
-    await settled();
+    await parts.beforeLook(session.doc.value);
     const before = parts.source.baseUrl.value;
     expect(before).toBeTruthy();
     const count = opened.length;
+    const reloads = parts.source.reloads.value;
+    const changes: (string | null)[] = [];
+    const stop = watch(parts.source.baseUrl, url => changes.push(url), { flush: 'sync' });
+    pod.state.value = 'ready';
     session.commit([
       { op: 'setProjectFiles', files: { 'src/parts/meter.ts': '// A note\nexport default 1;\n' } },
     ]);
     const from = parts.builtFrom();
     expect(parts.built.value?.from).not.toBe(from);
-    await parts.keep(built(), from);
-    await settled();
+    await parts.beforeLook(session.doc.value);
+    stop();
     expect(parts.built.value?.from).toBe(from);
     expect(opened.length).toBe(count);
     expect(parts.source.baseUrl.value).toBe(before);
+    expect(parts.source.reloads.value).toBe(reloads);
+    expect(changes).toEqual([]);
+  });
+
+  it('a screen check waits for the latest build and for its host to serve changed files', async () => {
+    let open = () => Promise.resolve();
+    const { session, parts, pod } = setup(hostStorage(), 'work-a', true, () => open());
+    await parts.keep(built(), parts.builtFrom());
+    await parts.beforeLook(session.doc.value);
+    expect(parts.source.baseUrl.value).toBeTruthy();
+
+    let publish!: () => void;
+    const opening = new Promise<void>(started => {
+      open = () =>
+        new Promise<void>(resolve => {
+          publish = resolve;
+          started();
+        });
+    });
+    let complete!: (files: ReturnType<typeof built>) => void;
+    pod.buildParts = () =>
+      new Promise(resolve => {
+        complete = resolve;
+      });
+    pod.state.value = 'ready';
+    session.commit([
+      { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 2;\n' } },
+    ]);
+    let inspected = false;
+    const check = parts.beforeLook(session.doc.value).then(() => {
+      inspected = true;
+    });
+    await nextTick();
+    expect(inspected).toBe(false);
+    complete({ ...built(), 'assets/index-1.js': new TextEncoder().encode('export default 2;') });
+    await opening;
+    expect(parts.source.baseUrl.value).toBeNull();
+    expect(inspected).toBe(false);
+    publish();
+    await check;
+    expect(parts.source.baseUrl.value).toBeTruthy();
+  });
+
+  it('waits for a dependency install before checking the screen, and rejects a failed install', async () => {
+    const { parts, session, pod } = setup();
+    await parts.keep(built(), parts.builtFrom());
+    await parts.beforeLook(session.doc.value);
+    pod.state.value = 'installing';
+    session.commit([
+      { op: 'setProjectFiles', files: { 'package.json': '{"dependencies":{"meter":"1.0.0"}}' } },
+    ]);
+    let inspected = false;
+    const check = parts.beforeLook(session.doc.value).then(() => {
+      inspected = true;
+    });
+    await settled();
+    expect(inspected).toBe(false);
+    pod.state.value = 'failed';
+    await expect(check).rejects.toThrow('Check the project build');
+    pod.state.value = 'ready';
+    await parts.beforeLook(session.doc.value);
+    expect(parts.built.value?.from).toBe(parts.builtFrom());
+  });
+
+  it('a failed build leaves the old screen playing but cannot pass a check of the new source', async () => {
+    const { session, parts, pod } = setup();
+    await parts.keep(built(), parts.builtFrom());
+    pod.buildParts = async () => null;
+    pod.state.value = 'ready';
+    session.commit([
+      { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default ;' } },
+    ]);
+    await expect(parts.beforeLook(session.doc.value)).rejects.toThrow('Check the project build');
+    expect(parts.source.baseUrl.value).toBeTruthy();
+  });
+
+  it('waits for a restored build and its permissions without starting idle tools', async () => {
+    const first = setup();
+    await first.parts.keep(built(), first.parts.builtFrom());
+    first.parts.set({ device: 'midi', on: true });
+    const { parts, pod, session, opened } = setup(first.storage);
+    await parts.beforeLook(session.doc.value);
+    expect(parts.source.baseUrl.value).toBeTruthy();
+    expect(opened.at(-1)?.devices).toEqual(['midi']);
+    expect(pod.ensure).not.toHaveBeenCalled();
+    expect(pod.state.value).toBe('idle');
+  });
+
+  it('follows the current publication when permissions change during the check', async () => {
+    const answers: Array<() => void> = [];
+    const { parts, session } = setup(
+      hostStorage(),
+      'work-a',
+      true,
+      () => new Promise(resolve => answers.push(resolve)),
+    );
+    await parts.keep(built(), parts.builtFrom());
+    const check = parts.beforeLook(session.doc.value);
+    await settled();
+    const previous = answers.at(-1)!;
+    parts.set({ device: 'camera', on: true });
+    await nextTick();
+    expect(answers.at(-1)).not.toBe(previous);
+    previous();
+    await settled();
+    expect(parts.source.baseUrl.value).toBeNull();
+    answers.at(-1)!();
+    await check;
+    expect(parts.source.baseUrl.value).toBeTruthy();
+  });
+
+  it('rejects a superseded check even if the old build is still playing', async () => {
+    const { parts, session, pod } = setup();
+    await parts.keep(built(), parts.builtFrom());
+    pod.state.value = 'ready';
+    pod.buildParts = () => new Promise(() => {});
+    session.commit([
+      { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 2;' } },
+    ]);
+    const check = parts.beforeLook(session.doc.value);
+    await settled();
+    session.commit([
+      { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 3;' } },
+    ]);
+    await expect(check).rejects.toThrow('work changed');
+    expect(parts.source.baseUrl.value).toBeTruthy();
+  });
+
+  it('reports a failed publication through the plugin check', async () => {
+    const { parts, session, pod } = setup(hostStorage(), 'work-a', true, async () => {
+      throw new Error('host offline');
+    });
+    session.codeParts = parts;
+    session.commit([
+      {
+        op: 'addElement',
+        element: { kind: 'code', part: 'meter', rect: { x: 0, y: 0, w: 100, h: 80 } },
+      },
+    ]);
+    pod.state.value = 'ready';
+    await expect(session.look()).rejects.toThrow('could not be published');
+    expect(pod.note).toHaveBeenCalledWith('Error: host offline');
+    expect(parts.source.baseUrl.value).toBeNull();
   });
 
   it("give a part the work's files under assets/: stored contents by URL, text files by their text", async () => {

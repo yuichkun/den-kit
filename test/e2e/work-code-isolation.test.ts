@@ -129,6 +129,90 @@ const SHUT = {
 };
 
 describe('code in a work', () => {
+  it('rejects messages from retired frames after a rebuild and permission revocation on the same origin', async () => {
+    const { page, errors } = await openKit(h);
+    try {
+      await waitCompiled(page);
+      await page.evaluate(() => {
+        const k = window.__kit;
+        const result = k.commit([
+          {
+            op: 'addElement',
+            element: {
+              id: 'probe1',
+              kind: 'code',
+              part: 'probe',
+              rect: { x: 0, y: 0, w: 100, h: 80 },
+              props: {},
+            },
+          },
+        ]);
+        if (!result.ok) throw Error(result.error.message);
+        k.codeParts!.set({ device: 'microphone', on: true });
+      });
+      const build = (name: string) =>
+        page.evaluate(name => {
+          const parts = window.__kit.codeParts!;
+          const encode = (s: string) => new TextEncoder().encode(s);
+          return parts.keep(
+            {
+              'index.html': encode(`<body>${name}<script src="/probe.js"></script>`),
+              'probe.js': encode(`
+                addEventListener('message', e => {
+                  if (e.data.type === 'init') {
+                    parent.postMessage({ denkit: 1, type: 'ready' }, '*');
+                    parent.postMessage({ denkit: 1, type: 'log', text: '${name}' }, '*');
+                  }
+                });
+                parent.postMessage({ denkit: 1, type: 'hello' }, '*');
+              `),
+            },
+            parts.builtFrom(),
+          );
+        }, name);
+      const loaded = (n: number) =>
+        page.waitForFunction(n => window.__kit.pod!.parts.value.probe1?.logs.length >= n, n);
+      const frame = page.locator('[data-element=probe1] iframe');
+      // Replay a message queued by this exact window after the next page has said hello.
+      const pending = () =>
+        frame.evaluateHandle((el: HTMLIFrameElement) => {
+          const source = el.contentWindow!;
+          const origin = new URL(el.src).origin;
+          return () => {
+            window.dispatchEvent(
+              new MessageEvent('message', {
+                source,
+                origin,
+                data: { denkit: 1, type: 'log', text: 'stale' },
+              }),
+            );
+            return el.isConnected;
+          };
+        });
+      await build('first');
+      await page.getByTestId('view-plugin').click();
+      await loaded(1);
+      const first = await pending();
+      await build('second');
+      await loaded(2);
+      assert.equal(await first.evaluate(deliver => deliver()), false);
+      assert.equal(await frame.getAttribute('allow'), "microphone 'src'");
+      const allowed = await pending();
+      await page.evaluate(() => window.__kit.codeParts!.set({ device: 'microphone', on: false }));
+      await loaded(3);
+      assert.equal(await allowed.evaluate(deliver => deliver()), false);
+      assert.equal(await frame.getAttribute('allow'), '');
+      assert.deepEqual(await page.evaluate(() => window.__kit.pod!.parts.value.probe1.logs), [
+        'log: first',
+        'log: second',
+        'log: second',
+      ]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('does not deliver a pending asset read to a new work reusing the same element', async () => {
     const { page, errors } = await openKit(h);
     try {
