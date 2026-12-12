@@ -1911,9 +1911,10 @@ export class KitSession {
     this.toast('warn', message, key);
   }
   /** Start saving once the work is ours and the first start screen has closed. */
-  beginAutosave() {
+  beginAutosave({ immediate = false }: { immediate?: boolean } = {}) {
     this.autosaveHeld = false;
-    this.scheduleSave();
+    if (immediate) this.saveNow();
+    else this.scheduleSave();
   }
   private scheduleSave() {
     if (this.autosaveHeld || !this.storage || this.refused.value) return;

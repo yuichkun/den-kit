@@ -63,7 +63,9 @@ watch(
   },
 );
 const starting = ref(!!props.firstRun);
-if (props.firstRun) watch(starting, () => session.beginAutosave(), { once: true });
+// Keep the first choice while the page is still open, even when it reloads straight away.
+if (props.firstRun)
+  watch(starting, () => session.beginAutosave({ immediate: true }), { once: true });
 // The start screen says it replaces the patch, except on the first launch, before anything was made.
 const newAsked = ref(false);
 // What the host lets the person manage here: the AI's settings and account, and updates.

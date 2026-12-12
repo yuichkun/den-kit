@@ -2,9 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { KitSession, RECORD_PREFIX } from '../../../src/editor/session.ts';
 
-function session() {
+function session(deferAutosave = false) {
   const setItem = vi.fn<(key: string, value: string) => void>();
   const kit = new KitSession({
+    deferAutosave,
     storage: { getItem: () => null, setItem, removeItem() {} },
     createWorker: () =>
       ({ postMessage() {}, terminate() {}, onmessage: null, onerror: null }) as never,
@@ -31,6 +32,25 @@ afterEach(() => {
 });
 
 describe('autosave', () => {
+  it('keeps the first choice immediately and still coalesces later edits', () => {
+    const { kit, edit, setItem, savedName } = session(true);
+    edit('Bass');
+    vi.advanceTimersByTime(2000);
+    kit.saveNow();
+    expect(setItem).not.toHaveBeenCalled();
+    edit('Pad');
+    kit.beginAutosave({ immediate: true });
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(savedName()).toBe('Pad');
+    edit('My Pad');
+    vi.advanceTimersByTime(249);
+    expect(setItem).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(savedName()).toBe('My Pad');
+    vi.advanceTimersByTime(2000);
+    expect(setItem).toHaveBeenCalledTimes(2);
+  });
+
   it('saves every two seconds while edits arrive every 100 ms, then keeps the final edit', () => {
     const { save, setItem, edit, savedName } = session();
     for (let window = 0; window < 2; window++) {
