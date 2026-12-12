@@ -122,6 +122,22 @@ describe('LlmWorkspace', () => {
     expect((await ws.call('kit_get_patch', {})).text).toContain('"label": "Tone"');
   });
 
+  it('kit_get_patch reports the immediate stop of a Sampler saved before Release was added', async () => {
+    const { doc } = applyIntents(
+      emptyDocument('t', 't'),
+      [{ op: 'addNode', node: { id: 'smp1', type: 'den.samplePlayer' } }],
+      catalog,
+    );
+    delete doc.nodes.smp1!.config.releaseMs;
+    const { ws } = workspace({}, doc);
+    for (const args of [{}, { node: 'smp1' }]) {
+      const result = await ws.call('kit_get_patch', args);
+      expect(result.success).toBe(true);
+      expect(result.text).toContain('"releaseMs": 0');
+    }
+    expect(doc.nodes.smp1!.config).not.toHaveProperty('releaseMs');
+  });
+
   it.each([
     ['kit_get_patch', {}],
     ['kit_get_patch', { from: 1 }],

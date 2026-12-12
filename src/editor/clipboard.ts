@@ -253,7 +253,8 @@ export async function paste(session: KitSession): Promise<boolean> {
           if (p.kind === 'asset' && typeof value === 'string') skin.params[p.id] = moved(value);
         }
     }
-    const config = { ...n.config };
+    // Paste creates a new node. Keep the sound of settings omitted in a saved work.
+    const config = session.catalog.config(n);
     for (const [key, path] of assetSettings(session, n)) {
       config[key] = pastePath(path);
       if (!config[key]) missing.push(`${id}’s ${key} ("${path}")`);

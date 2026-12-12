@@ -11,6 +11,7 @@ import { currentAssets, generate } from '../../src/sound/codegen.ts';
 import { evaluate } from '../../src/sound/compile/evaluate.ts';
 import { sha256 } from '../../src/work/files.ts';
 import { applyIntents, type Intent } from '../../src/work/ops.ts';
+import { makeSaveRecord, readSaveRecord, serializeDocument } from '../../src/work/persistence.ts';
 import { emptyDocument, type PatchDocument } from '../../src/work/schema.ts';
 import { loadRegistry } from '../helpers/registry.ts';
 
@@ -129,12 +130,12 @@ describe('a sampler plays an audio asset', () => {
   });
 
   const off = 1024;
-  async function released(sampleRate: number, extra: Intent[]) {
+  async function released(sampleRate: number, extra: Intent[], patch?: PatchDocument) {
     // A steady sound isolates the fade on the left. Velocity on the right
     // stays high until Voice Mix frees the voice at a render block boundary.
     const data = new Float32Array(4096).fill(0.5);
     const doc = applyIntents(
-      await samplerWork(),
+      patch ?? (await samplerWork()),
       [
         { op: 'addNode', node: { id: 'monitor', type: 'kit.voiceMix' } },
         wire('voice1.velocity', 'monitor.in'),
@@ -171,7 +172,7 @@ describe('a sampler plays an audio asset', () => {
     const voice = result.outputs.main![1]!;
     expect(out[off - 1]).toBe(0.5);
     expect(voice[off - 1]).toBe(1);
-    return { out, voice };
+    return { out, voice, issues: g.issues };
   }
 
   it('fades over the full release on note-off and frees the voice, including when looping', async () => {
@@ -198,15 +199,60 @@ describe('a sampler plays an audio asset', () => {
     }
   });
 
+  it('finishes the same fade through a Value as through a direct note gate', async () => {
+    const direct = await released(48000, [wire('voice1.gate', 'sampler1.gate')]);
+    const through = await released(48000, [
+      { op: 'addNode', node: { id: 'pass', type: 'kit.value' } },
+      wire('voice1.gate', 'pass.value'),
+      wire('pass.out', 'sampler1.gate'),
+    ]);
+    expect(through.out[off + 160]).toBeGreaterThan(0);
+    expect(through.out).toEqual(direct.out);
+    expect(through.voice).toEqual(direct.voice);
+  });
+
+  it('waits for a gate delayed by one sample through History', async () => {
+    const { out, voice } = await released(48000, [
+      { op: 'addNode', node: { id: 'history', type: 'kit.history' } },
+      wire('voice1.gate', 'history.in'),
+      wire('history.out', 'sampler1.gate'),
+    ]);
+    expect(out[off]).toBe(0.5);
+    for (let k = 1; k <= 240; k++) expect(out[off + k]).toBeCloseTo(0.5 * (1 - k / 240), 6);
+    expect(voice[off + 384]).toBe(0);
+  });
+
+  it('keeps an immediate stop in a saved Sampler with no release setting', async () => {
+    const saved = JSON.parse(serializeDocument(await samplerWork()));
+    delete saved.nodes.sampler1.config.releaseMs;
+    const restored = readSaveRecord(makeSaveRecord(saved), catalog);
+    if (!restored.ok) throw Error(restored.error);
+    expect(restored.doc.nodes.sampler1!.config).not.toHaveProperty('releaseMs');
+    const { out, voice } = await released(48000, [], restored.doc);
+    expect(out.subarray(off).every(s => s === 0)).toBe(true);
+    expect(voice[off + 128]).toBe(0);
+    expect(restored.doc.nodes.sampler1!.config).not.toHaveProperty('releaseMs');
+  });
+
   it('respects a wired done and never holds the voice open for a separately gated loop', async () => {
     const wired = await released(48000, [wire('voice1.velocity', 'mix1.done')]);
     expect(wired.voice[off + 128]).toBe(0);
+    // The second Voice Mix on the monitor shares the first one's completion signal.
+    expect(wired.issues.some(issue => issue.code === 'mix-done-default')).toBe(false);
     const held = await released(48000, [
       { op: 'setConfig', node: 'sampler1', key: 'loop', value: true },
       { op: 'addNode', node: { id: 'hold', type: 'ui.toggle', values: { value: true } } },
       wire('hold.out', 'sampler1.gate'),
     ]);
     expect(held.voice[off + 128]).toBe(0);
+    // Even a cable from Voice In can stay high after note-off.
+    const latched = await released(48000, [
+      { op: 'setConfig', node: 'sampler1', key: 'loop', value: true },
+      { op: 'addNode', node: { id: 'bias', type: 'kit.add', values: { b: 1 } } },
+      wire('voice1.gate', 'bias.a'),
+      wire('bias.out', 'sampler1.gate'),
+    ]);
+    expect(latched.voice[off + 128]).toBe(0);
   });
 
   it('left and right play the two channels of the sound, and out their mean', async () => {

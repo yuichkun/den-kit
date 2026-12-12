@@ -242,7 +242,12 @@ function validateGraph(
         node: out.id,
         message: 'Out has no input.',
       });
-  for (const mix of nodes.filter(n => n.type === 'kit.voiceMix')) {
+  const mixes = nodes.filter(n => n.type === 'kit.voiceMix');
+  // Live Voice Mix modules share one voice lifetime.
+  const explicitDone = mixes.some(
+    mix => analysis.live.has(mix.id) && drivers.has(`${mix.id}.done`),
+  );
+  for (const mix of mixes) {
     if (!Object.values(doc.edges).some(e => e.to.node === mix.id && e.to.port === 'in'))
       issues.push({
         severity: 'warning',
@@ -251,7 +256,7 @@ function validateGraph(
         port: 'in',
         message: 'Voice Mix has no input.',
       });
-    if (!Object.values(doc.edges).some(e => e.to.node === mix.id && e.to.port === 'done'))
+    if (!explicitDone && analysis.live.has(mix.id))
       issues.push({
         severity: 'info',
         code: 'mix-done-default',

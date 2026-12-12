@@ -142,6 +142,18 @@ describe('a bundle: a part and what it needs', () => {
     expect(placed.files['assets/table.bin']).toBeTruthy();
   });
 
+  it('keeps a saved Sampler without a release setting at zero without changing its part hash', () => {
+    const doc = kitWork();
+    delete doc.nodes.sampler1!.config.releaseMs;
+    const kept = save(emptyLibrary(), doc, 'kit');
+    const hash = bundleHash(latest(kept.entry).bundle);
+    const placed = place(blank(), kept.library, kept.entry.id).doc;
+    const sampler = placed.nodes.sampler1!;
+    expect(catalog.config(sampler).releaseMs).toBe(0);
+    expect(sampler.config).not.toHaveProperty('releaseMs');
+    expect(bundleHash(extractBundle(placed, 'kit'))).toBe(hash);
+  });
+
   it("other contents at an asset's path are another version", () => {
     const doc = kitWork();
     const saved = save(emptyLibrary(), doc, 'kit');

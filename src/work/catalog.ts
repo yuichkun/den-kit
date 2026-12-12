@@ -101,6 +101,8 @@ export interface ConfigDef {
   options?: readonly string[];
   /** Left out, the config is optional: a node may have no value for it, and its doc says what the node does then. */
   default?: ConfigValue;
+  /** Effective value in a saved node without this setting. New nodes store the default. */
+  whenMissing?: ConfigValue;
   /** What the inspector shows in an empty number field. */
   placeholder?: string;
   min?: number;
@@ -266,7 +268,9 @@ export class Catalog {
     if (!def) return { ...node.config };
     return Object.fromEntries(
       def.config.flatMap(c => {
-        const value = Object.hasOwn(node.config, c.id) ? node.config[c.id] : c.default;
+        const value = Object.hasOwn(node.config, c.id)
+          ? node.config[c.id]
+          : (c.whenMissing ?? c.default);
         return value === undefined ? [] : [[c.id, value]];
       }),
     );

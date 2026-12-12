@@ -577,6 +577,8 @@ export function generate(
       ? `${histG} + n * ${Math.max(1, histV)} + ${histSlot.get(id)}`
       : `${histSlot.get(id)}`;
 
+  // Use the gate the Sampler actually receives, including a signal converted to a gate.
+  const samplerGates = new Map<NodeId, string>();
   const emitNode = (id: NodeId, scope: Scope, holder: string) => {
     const n = node(id),
       d = def(id);
@@ -656,7 +658,15 @@ export function generate(
           )
             expr = `select(clear, f32(0), ${expr})`;
           // den ticks read their arguments several times internally; pass slots, never big expressions.
-          return materializeInput(id, expr, port.type, scope);
+          const input = materializeInput(id, expr, port.type, scope);
+          if (
+            scope === 'voice' &&
+            n.type === 'den.samplePlayer' &&
+            portId === 'gate' &&
+            Number(catalog.config(n).releaseMs) > 0
+          )
+            samplerGates.set(id, input);
+          return input;
         };
         let call: string;
         if (d.kind === 'codebox') {
@@ -850,14 +860,25 @@ export function generate(
             writeHistories('voice');
             if (!done) {
               done = 'gate.not()';
-              // A Sampler's release can span several render blocks. A separate gate
-              // (e.g. a loop held by a toggle) must never keep a voice alive.
-              for (const id of voiceOrder) {
-                if (node(id).type !== 'den.samplePlayer') continue;
-                const gate = edgesInto(doc, id, 'gate')[0]?.from;
-                if (gate && (gate.node !== vid || gate.port !== 'gate')) continue;
+              for (const [id, input] of samplerGates) {
                 const name = jsName(id);
-                done += `.and(${name}.left.active.or(${name}.right.active).not())`;
+                const active = `${name}.left.active.or(${name}.right.active)`;
+                if (input === 'gate') {
+                  done += `.and(${active}.not())`;
+                  continue;
+                }
+                // A routed gate can close later in this block (e.g. through History).
+                // Wait for its first fade only. Holding a separate gate high or
+                // opening it again after note-off must never keep the voice alive.
+                const previous = slot('gate', 'voice');
+                const waiting = slot('gate', 'voice');
+                const tail = `${waiting}.and(${active}).and(${previous}.or(${input}.not()))`;
+                mark(
+                  id,
+                  w.push(writeOf(waiting, `clear.not().and(select(gate, ${input}, ${tail}))`)),
+                );
+                mark(id, w.push(writeOf(previous, input)));
+                done += `.and(${waiting}.not().or(${input}))`;
               }
             }
             w.push(`completed.write(n, ${done});`);

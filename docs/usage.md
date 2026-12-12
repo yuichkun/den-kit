@@ -141,8 +141,10 @@ work and a **Sampler** module that plays it, named after the file, where you dro
 `⌘Z` takes back the whole drop. A Sampler from the palette plays the asset you choose
 under **Files** in the inspector. The Sampler plays the file each time its gate opens (in a
 voice, on each note), or loops it while the gate is open. When the gate closes, the
-sound fades out over **Release (ms)**, 5 ms by default. Set it to 0 for an immediate stop.
-If you connect **done** on Voice Mix, that signal decides when the voice ends.
+sound fades out over **Release (ms)**. New Samplers start at 5 ms. A Sampler saved
+without this setting stops immediately (0 ms). Voice Mix waits for the fade when
+the Sampler's gate closes with the note, including through another module. If you connect
+**done** on Voice Mix, that signal decides when the voice ends.
 A file that arrives while the gate is open plays from its start.
 **L** and **R** carry the file's two channels, and **Mono** their mean. A Sampler holds as
 much of a file as the file has: choosing another file recompiles only when it is longer

@@ -165,10 +165,11 @@ function setConfig(c: ConfigDef, value: ConfigValue | null, id = node.value!.id)
  * An incomplete number in an initially empty field blurs without a change event. */
 const typedConfig = typed();
 const savedConfig = computed(() => node.value && JSON.stringify(node.value.config));
+const effectiveConfig = computed(() => node.value && session.catalog.config(node.value));
 dropWhenChanged(typedConfig, () => [node.value?.id, savedConfig.value]);
 function restoreConfig(c: ConfigDef, e: Event, n = node.value) {
   const field = e.target as HTMLInputElement;
-  field.value = String(n?.config[c.id] ?? c.default ?? '');
+  field.value = String(n ? (session.catalog.config(n)[c.id] ?? '') : '');
 }
 function cancelConfig(c: ConfigDef, e: KeyboardEvent) {
   if (composing(e)) return;
@@ -673,7 +674,7 @@ function updateMine() {
           <label>{{ c.label ?? c.id }}</label>
           <select
             v-if="c.kind === 'enum'"
-            :value="String(node.config[c.id] ?? c.default)"
+            :value="String(effectiveConfig?.[c.id])"
             :data-config="c.id"
             @change="setConfig(c, ($event.target as HTMLSelectElement).value)"
           >
@@ -682,14 +683,14 @@ function updateMine() {
           <input
             v-else-if="c.kind === 'boolean'"
             type="checkbox"
-            :checked="Boolean(node.config[c.id] ?? c.default)"
+            :checked="Boolean(effectiveConfig?.[c.id])"
             :data-config="c.id"
             @change="setConfig(c, ($event.target as HTMLInputElement).checked)"
           />
           <input
             v-else
             type="number"
-            :value="node.config[c.id] ?? c.default"
+            :value="effectiveConfig?.[c.id]"
             :placeholder="c.placeholder"
             :min="c.min"
             :max="c.max"

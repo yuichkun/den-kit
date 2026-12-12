@@ -154,6 +154,7 @@ export const denBlocks: NodeDef[] = [
       },
       { id: 'loop', kind: 'boolean', default: false, doc: 'Loop the sound while the gate is on.' },
       num('releaseMs', 5, 0, 10000, {
+        whenMissing: 0,
         label: 'Release (ms)',
         doc: 'Fade time in milliseconds when the gate closes. Set to 0 to stop immediately.',
       }),

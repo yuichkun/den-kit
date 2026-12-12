@@ -2,7 +2,7 @@
 // inputs and outputs stay inside parts, controls in the main patch, and a part
 // out of itself; the toast says what stayed behind and why.
 import { describe, expect, it } from 'vite-plus/test';
-import { copySelection, paste } from '../../../src/editor/clipboard.ts';
+import { copySelection, duplicate, paste } from '../../../src/editor/clipboard.ts';
 import { KitSession } from '../../../src/editor/session.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { workAssetUses } from '../../../src/work/asset-uses.ts';
@@ -328,6 +328,19 @@ async function copySamplerAndVca() {
 }
 
 describe('pasting a Sampler with its file', () => {
+  it('duplicates a Sampler saved before Release was added without changing its immediate stop', async () => {
+    const { session } = await copySamplerAndVca();
+    const older = structuredClone(session.doc.value);
+    expect(older.nodes.smp1!.config.releaseMs).toBe(5);
+    delete older.nodes.smp1!.config.releaseMs;
+    session.replace(older, 'Older work', false);
+
+    expect(await duplicate(session, ['smp1'])).toBe(true);
+    const copy = session.doc.value.nodes.smp2!;
+    expect(catalog.config(copy)).toMatchObject({ sound: kick, releaseMs: 0 });
+    expect(session.doc.value.nodes.smp1!.config).not.toHaveProperty('releaseMs');
+  });
+
   it('adds the selected sound and both modules to another starter as one undo step', async () => {
     const { session, sound } = await copySamplerAndVca();
     await session.addAssetFile(wav('snare.wav', 2));
