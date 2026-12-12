@@ -3,8 +3,11 @@
 // graph with handles, oscillator/LFO waveforms, filter response, drive curve,
 // delay taps, compressor curve. They follow the current knob values.
 import { computed } from 'vue';
+import { clampPortValue } from '../work/catalog.ts';
 import type { PatchNode } from '../work/schema.ts';
+import { useSession } from './context.ts';
 
+const { catalog } = useSession();
 const props = withDefaults(
   defineProps<{ node: PatchNode; color: string; width?: number; height?: number }>(),
   { width: 76, height: 40 },
@@ -249,19 +252,23 @@ const shape = computed<{
         ),
       };
     case 'den.dynamics': {
-      const th = v('thresholdDb', -18),
+      // Both axes span the port limits. The threshold can travel beyond one turn of the dial.
+      const threshold = catalog.input(n, 'thresholdDb')!;
+      const min = threshold.min!,
+        max = threshold.max!,
+        th = clampPortValue(threshold, v(threshold.id, Number(threshold.default))),
         ratio = Math.max(1, v('ratio', 4)),
-        X = (db: number) => pad + ((db + 60) / 60) * (w - 2 * pad),
-        Y = (db: number) => h - pad - ((db + 60) / 60) * (h - 2 * pad);
+        X = (db: number) => pad + ((db - min) / (max - min)) * (w - 2 * pad),
+        Y = (db: number) => h - pad - ((db - min) / (max - min)) * (h - 2 * pad);
       return {
         path: pts([
-          [X(-60), Y(-60)],
+          [X(min), Y(min)],
           [X(th), Y(th)],
-          [X(0), Y(th + (0 - th) / ratio)],
+          [X(max), Y(th + (max - th) / ratio)],
         ]),
         dashed: pts([
-          [X(-60), Y(-60)],
-          [X(0), Y(0)],
+          [X(min), Y(min)],
+          [X(max), Y(max)],
         ]),
       };
     }

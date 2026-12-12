@@ -894,6 +894,35 @@ describe('patch editor', () => {
       await page.close();
     });
 
+    it('draws the Dynamics curve inside the graph across the full threshold range', async () => {
+      const { page, errors } = await fresh();
+      await kit(page, k =>
+        k.commit([{ op: 'addNode', node: { id: 'dyn1', type: 'den.dynamics' } }]),
+      );
+      const curve = page.locator('[data-node="dyn1"] .module-viz path:not([stroke-dasharray])');
+      let previousY = Infinity;
+      for (const value of [-120, -90, -60, -18, 0, 12, 24]) {
+        await page.evaluate(threshold => {
+          const k = (window as any).__kit;
+          k.commit([{ op: 'setValue', node: 'dyn1', port: 'thresholdDb', value: threshold }]);
+        }, value);
+        const { inside, endY } = await curve.evaluate(el => {
+          const path = el as SVGPathElement;
+          const { width, height } = path.ownerSVGElement!.viewBox.baseVal;
+          const b = path.getBBox();
+          return {
+            inside: b.x > 0 && b.y > 0 && b.x + b.width < width && b.y + b.height < height,
+            endY: path.getPointAtLength(path.getTotalLength()).y,
+          };
+        });
+        assert.ok(inside, `the curve fits at ${value} dB`);
+        assert.ok(endY < previousY, `the output rises as the threshold reaches ${value} dB`);
+        previousY = endY;
+      }
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+
     async function dragBy(page: Page, control: Locator, dx: number, dy: number) {
       await control.hover();
       const box = (await control.boundingBox())!;
