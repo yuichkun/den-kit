@@ -61,8 +61,10 @@ includes.
    Hover over a colour to highlight the parts that use it, such as the knob cap or
    its pointer. Click to edit the actual colour. Canvas and code parts keep their own
    colours during the preview.
+   Use **+** beside **Fill** to layer colours, gradients and pictures from Assets.
    **Effects** adds a glow, engraving or outline to text, or a shadow, glow or blur
-   to a box. Label effects also apply to the value below the label. Use **×** to remove an effect.
+   to a box. Label effects also apply to the value below the label. Use **×** to
+   remove a fill or effect.
    In **Assets**, hover over a thumbnail or focus it with `Tab` to remove an unused
    file with **×**. `⌘Z` restores it.
 

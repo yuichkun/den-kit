@@ -12,6 +12,7 @@ import {
 } from '../../work/ui.ts';
 import ColorField from './ColorField.vue';
 import NumberField from './NumberField.vue';
+import StyleMenu from './StyleMenu.vue';
 import { vLabelled } from '../labelled.ts';
 
 const props = defineProps<{
@@ -25,6 +26,7 @@ const emit = defineEmits<{
 }>();
 // A single background uses the inspector's type switch.
 const single = computed(() => props.background && props.fills.length === 1);
+const inlineColour = computed(() => !props.background && props.fills.length === 1);
 const pictures = computed(() => Object.values(props.assets).filter(isImageAsset));
 const set = (i: number, fill: Fill, done = true) =>
   emit(
@@ -54,33 +56,25 @@ function kind(i: number, kind: Fill['kind']) {
   if (next.kind === 'image' && !next.asset) return;
   set(i, next);
 }
-function add(kind: Fill['kind']) {
-  const fill: Fill | null =
-    kind === 'color'
-      ? { kind, color: 'accent' }
-      : kind === 'linear'
-        ? {
-            kind,
-            angle: 180,
-            stops: [
-              { color: '#ffffff33', at: 0 },
-              { color: '#00000066', at: 1 },
-            ],
-          }
-        : kind === 'radial'
-          ? {
-              kind,
-              x: 0.5,
-              y: 0.35,
-              stops: [
-                { color: '#ffffff40', at: 0 },
-                { color: '#00000000', at: 1 },
-              ],
-            }
-          : pictures.value[0]
-            ? { kind, asset: pictures.value[0].id, fit: 'cover' }
-            : null;
-  if (fill) emit('update', [...props.fills, fill], true);
+const choices = ['Colour', 'Gradient', 'Picture'] as const;
+function add(choice: (typeof choices)[number]) {
+  let fill: Fill;
+  if (choice === 'Colour') fill = { kind: 'color', color: 'accent' };
+  else if (choice === 'Gradient')
+    fill = {
+      kind: 'linear',
+      angle: 180,
+      stops: [
+        { color: '#ffffff33', at: 0 },
+        { color: '#00000066', at: 1 },
+      ],
+    };
+  else {
+    const picture = pictures.value[0];
+    if (!picture) return;
+    fill = { kind: 'image', asset: picture.id, fit: 'cover' };
+  }
+  emit('update', [...props.fills, fill], true);
 }
 const move = (i: number, d: number) => {
   const list = [...props.fills];
@@ -111,7 +105,16 @@ function addStop(i: number) {
 </script>
 
 <template>
-  <div class="fills">
+  <div class="fills" :class="{ 'box-fills': !background }">
+    <StyleMenu
+      v-if="!background"
+      heading="Fill"
+      label="Add fill"
+      :choices="fills.length < LIMITS.fills ? choices : []"
+      :unavailable="pictures.length ? undefined : { Picture: 'Add a picture to Assets first' }"
+      :limit="'Up to ' + LIMITS.fills + ' fill layers'"
+      @add="add"
+    />
     <div
       v-for="(f, i) in fills"
       :key="i"
@@ -131,6 +134,13 @@ function addStop(i: number) {
           <option value="radial">Radial gradient</option>
           <option value="image" :disabled="!pictures.length">Picture</option>
         </select>
+        <ColorField
+          v-if="inlineColour && f.kind === 'color'"
+          label="Fill colour"
+          :value="f.color"
+          :clearable="false"
+          @update="(c, done) => c && set(i, { ...f, color: c }, done)"
+        />
         <button
           v-if="fills.length > 1"
           type="button"
@@ -161,8 +171,8 @@ function addStop(i: number) {
           ×
         </button>
       </div>
-      <div v-if="f.kind === 'color'" v-labelled class="row">
-        <label>{{ single ? 'Overlay' : 'Colour' }}</label
+      <div v-if="f.kind === 'color' && !inlineColour" v-labelled class="row">
+        <label>{{ single ? 'Overlay' : background ? 'Colour' : 'Value' }}</label
         ><ColorField
           :value="f.color"
           :clearable="false"
@@ -253,9 +263,9 @@ function addStop(i: number) {
           </button>
         </div>
       </template>
-      <template v-else>
+      <template v-else-if="f.kind === 'image'">
         <div v-labelled class="row">
-          <label>Picture</label
+          <label>{{ background ? 'Picture' : 'Asset' }}</label
           ><select
             :value="f.asset"
             @change="set(i, { ...f, asset: ($event.target as HTMLSelectElement).value })"
@@ -320,24 +330,11 @@ function addStop(i: number) {
         </select>
       </div>
     </div>
-    <div v-if="!background" class="row add">
-      <button type="button" class="tiny" @click="add('color')">+ Colour</button
-      ><button type="button" class="tiny" @click="add('linear')">+ Gradient</button
-      ><button
-        type="button"
-        class="tiny"
-        :disabled="!pictures.length"
-        :title="pictures.length ? '' : 'Add a picture to the assets first'"
-        @click="add('image')"
-      >
-        + Picture
-      </button>
-    </div>
   </div>
 </template>
 
 <style scoped>
-.layer {
+.fills:not(.box-fills) .layer {
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-control);
   padding: 4px 6px;
@@ -365,7 +362,25 @@ input[type='range'] {
   flex: 1;
   min-width: 0;
 }
-.add {
-  flex-wrap: wrap;
+.box-fills .layer {
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.head:has(.color-field) select {
+  flex: 0 0 64px;
+  padding-inline: 0;
+  font-size: 12px;
+}
+.head .color-field :deep(.text) {
+  padding-inline: 3px;
+}
+.box-fills .head button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 16px;
 }
 </style>

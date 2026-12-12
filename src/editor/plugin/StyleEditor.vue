@@ -62,7 +62,6 @@ function shadow(i: number, p: Partial<Shadow> | null, done: boolean) {
 
 <template>
   <div class="style-editor">
-    <div class="sub">Fill</div>
     <FillList
       :fills="value?.fill ?? []"
       :assets="assets"
@@ -196,13 +195,6 @@ function shadow(i: number, p: Partial<Shadow> | null, done: boolean) {
 </template>
 
 <style scoped>
-.sub {
-  margin: 8px 0 2px;
-  font-size: 12px;
-  color: var(--text-muted);
-  text-transform: var(--case-control);
-  letter-spacing: 0.06em;
-}
 .row label {
   width: 64px;
 }
