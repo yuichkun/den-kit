@@ -129,7 +129,7 @@ before(async () => {
       turn[name]++;
       socket.destroy();
     });
-  // The code parts' dev server (the sandbox passes their frames through to it).
+  // The fixture app copies these static files into its build before opening either work.
   const dev = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://dev').pathname;
     if (path === '/part.html')

@@ -1,7 +1,8 @@
 // Electron fixture for the sandbox window rules. Each work registers its own
-// origins and devices. The content store and build manifests are empty.
+// origins and devices and reads the same stored fixture build.
 import { app, BrowserWindow, session } from 'electron';
 import { createServer } from 'node:http';
+import { fixtureBuild } from '../helpers/fixture-build.ts';
 import { SandboxServer } from '../../sandbox/desktop.ts';
 import { applyWindowRules, AUTOPLAY_POLICY, beforeReady } from '../../desktop/window-rules.ts';
 import { workPermission } from '../../desktop/permissions.ts';
@@ -21,9 +22,15 @@ app.commandLine.appendSwitch('ignore-certificate-errors');
 
 void app.whenReady().then(async () => {
   const refused: Array<{ work: string; blocked: string }> = [];
+  const source = env.DEV;
+  if (!source || !/^http:\/\/127\.0\.0\.1:\d+$/.test(source))
+    throw new Error('Expected the local test file server.');
+  const { build, content } = await fixtureBuild(name =>
+    fetch(`${source}/${name}`, { redirect: 'error', signal: AbortSignal.timeout(5000) }),
+  );
   const sandbox = new SandboxServer({
     port: 0,
-    content: () => null,
+    content,
     refused: (work, r) => refused.push({ work, blocked: r.blocked }),
   });
   const server = createServer((req, res) => {
@@ -55,12 +62,12 @@ void app.whenReady().then(async () => {
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   sandbox.port = (server.address() as { port: number }).port;
   const record = `https://allowed.test:${env.RECORD_PORT}`;
-  sandbox.open('allowed', { origins: [record], devices: [], files: {}, build: {} });
+  sandbox.open('allowed', { origins: [record], devices: [], files: {}, build });
   sandbox.open('devices', {
     origins: [],
     devices: ['microphone', 'midi'],
     files: {},
-    build: {},
+    build,
   });
   const appOrigin = `http://127.0.0.1:${sandbox.port}`;
   const win = new BrowserWindow({
