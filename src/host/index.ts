@@ -81,25 +81,21 @@ export type Device = 'microphone' | 'camera' | 'midi';
  */
 export interface Sandbox {
   /**
-   * Serve a work: its code parts from `devServer` (the workspace's, while it runs), or else from `build`
-   * (the code parts as last built), and its files by path. `files` and `build` name contents in the host's storage.
-   * Settles once the host serves these settings; until then it serves what it was told before.
+   * Publish a work's last successful build, its assets and permissions together.
+   * Files name contents in the host's storage. The promise settles once they are served.
    */
   open(
     work: string,
     settings: Allowed & {
-      devServer: string | null;
-      files: Record<string, { hash: string; type: string }>;
+      files: Record<string, { hash: string; type: string; bytes: number }>;
       build: Record<string, { hash: string; type: string }>;
     },
   ): Promise<void>;
   close(work: string): void;
   /** The work's own origin, where its frames load from. */
   origin(work: string): string;
-  /** Whether it serves contents from the host's storage (`files` and `build`), or only the dev server. */
-  readonly servesContents: boolean;
-  /** Where a work's file is served under its origin, or null when this host serves none. */
-  fileUrl(work: string, path: string): string | null;
+  /** Where a work's file is served under its origin. */
+  fileUrl(work: string, path: string): string;
   /** A work's code part tried to reach something it may not. */
   onRefused(
     listener: (refusal: { work: string; blocked: string; directive: string }) => void,

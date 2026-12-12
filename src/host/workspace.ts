@@ -8,7 +8,7 @@ export interface PodRunOptions {
   /** Working directory (default: the project). */
   cwd?: string;
   env?: Record<string, string>;
-  /** Stop waiting after this long (the command is interrupted with ^C); null exit code then. */
+  /** Stop waiting after this long (the command is stopped); null exit code then. */
   timeoutMs?: number;
   /** Each piece of output as it comes (cleaned text). */
   onOutput?(text: string): void;
@@ -21,7 +21,7 @@ export interface PodRunResult {
   timedOut: boolean;
   ms: number;
 }
-/** A command left running (the dev server). */
+/** A command left running (the project builder). */
 export interface PodProcess {
   readonly name: string;
   /** Settles when it ends. */
@@ -32,11 +32,6 @@ export interface PodProcess {
   /** Stop it (the process its script runs as, which stops what it started); settles when it has ended. */
   stop(): Promise<void>;
 }
-export interface Portal {
-  url: string;
-  port: number;
-}
-
 export interface PodHost {
   readonly kind: 'browserpod' | 'fake';
   /** The user's home inside the pod (absolute). */
@@ -48,32 +43,29 @@ export interface PodHost {
   writeFile(path: string, content: string | Uint8Array): Promise<void>;
   /** A text file's contents, or null when there is none. */
   readFile(path: string): Promise<string | null>;
-  /** A server inside the pod opened a port and can be reached at `url` (also called for ports already open). */
-  onPortal(listener: (portal: Portal) => void): () => void;
   /** Let the pod reach the internet (open) or not. It starts closed; den-kit opens it only to install packages. */
   network(open: boolean): void;
   /** Stop everything still running in the pod, what earlier commands left in the background included; rejects when it cannot make sure. */
   stopAll(): Promise<void>;
   /** How long after `sync` the pod's disk takes to keep what was written (none: sync is enough). */
   readonly settleMs?: number;
-  /** Its file watching does not see folders made after a watcher started. */
-  readonly watchMissesNewFolders?: boolean;
+
   dispose?(): void;
 }
 
 /** Whether this host provides a pod, and how to make one. */
-export interface PodFactory {
-  /** Which pod this is (null: none can be made; `reason` and `fix` say why). */
-  kind: 'browserpod' | 'fake' | null;
-  /**
-   * Make the pod for one work (its id): each work has a disk of its own. `progress`
-   * says what it is doing (starting a pod takes a while the first time).
-   */
-  create(work: string, progress?: (text: string) => void): Promise<PodHost>;
-  reason?: string;
-  fix?: string;
-  /** The error the person sees when the pod fails, with what they can do about it. */
-  explain?(error: unknown): unknown;
-  /** Its first start takes minutes (packages to install): start it as soon as den-kit first opens. */
-  startEarly?: boolean;
-}
+export type PodFactory =
+  | {
+      kind: 'browserpod' | 'fake';
+      create(work: string, progress?: (text: string) => void): Promise<PodHost>;
+      startEarly?: boolean;
+      explain?(error: unknown): unknown;
+      staleDisks?(): string[];
+      removeDisk?(work: string): Promise<void>;
+    }
+  | {
+      kind: null;
+      reason: string;
+      fix: string;
+      startEarly?: false;
+    };

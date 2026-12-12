@@ -10,7 +10,12 @@ import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import { LlmWorkspace, type PodAccess, type WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
-import { KIT_TOOL_NAMES, developerInstructions, toolDeadlineMs } from '../../../src/ai/llm-spec.ts';
+import {
+  KIT_TOOLS,
+  KIT_TOOL_NAMES,
+  developerInstructions,
+  toolDeadlineMs,
+} from '../../../src/ai/llm-spec.ts';
 import { describePlugin, uiReference } from '../../../src/ai/plugin-tools.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
 import type { PartReport } from '../../../src/workspace/pod-session.ts';
@@ -77,7 +82,7 @@ function fakePod(
     },
     projectDir: () => '/home/user/work',
     parts: () => state.parts,
-    status: () => ({ state: 'ready', message: 'Ready.', portal: 'http://127.0.0.1:1/' }),
+    status: () => ({ state: 'ready', message: 'Ready.' }),
   };
   return { pod, state };
 }
@@ -123,6 +128,9 @@ describe('pod tools: specs and instructions', () => {
   it('the tools exist and the instructions tell the model it has a shell and files in the pod', () => {
     for (const name of ['kit_bash', 'kit_read_file', 'kit_write_file'])
       expect(KIT_TOOL_NAMES.has(name)).toBe(true);
+    expect(KIT_TOOLS.find(t => t.name === 'kit_bash')?.description).toMatch(
+      /den-kit rebuilds code parts when their files change/,
+    );
     const text = developerInstructions('…', { workspace: true, subAgents: 4 });
     expect(text).not.toMatch(/cannot run shell commands/);
     expect(text).toMatch(/kit_bash runs commands there/);
@@ -340,16 +348,16 @@ describe('pod tools', () => {
       /Screen project \(in the pod; kit_bash, kit_read_file, kit_write_file\): 1 files; code parts it offers: meter \(src\/parts\/meter\.ts\)/,
     );
   });
-  it('without a pod (no key), the tools say why and how to fix it, and change nothing', async () => {
+  it('without a pod (project tools off), the tools say why and how to fix it, and change nothing', async () => {
     const { pod, state } = fakePod({});
     state.off = {
-      reason: 'The pod (BrowserPod) is off: no API key.',
-      fix: 'Put BROWSERPOD_API_KEY=… in .env',
+      reason: 'Project tools are off.',
+      fix: 'Enable project tools in the host.',
     };
     const { ws, landed } = workspace(pod);
     const r = await ws.call('kit_bash', { command: 'ls' });
     expect(r.success).toBe(false);
-    expect(r.text).toMatch(/no API key.*BROWSERPOD_API_KEY/);
+    expect(r.text).toMatch(/Project tools are off.*Enable project tools/i);
     expect(state.commands).toEqual([]);
     expect(landed).toEqual([]);
     const none = workspace(undefined);

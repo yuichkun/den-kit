@@ -236,8 +236,8 @@ describe('desktop interface', () => {
         const pod = (window as any).__kit.pod;
         pod.factory.kind = 'fake';
         pod.host = { kind: 'fake' };
-        pod.dev = {
-          name: 'dev',
+        pod.builder = {
+          name: 'builder',
           running: true,
           done: new Promise(() => undefined),
           output: () => '',
@@ -253,7 +253,7 @@ describe('desktop interface', () => {
         await page.locator('[data-testid=pod-fix]').innerText(),
         /Close and reopen den-kit/,
       );
-      assert.equal(await page.evaluate(() => (window as any).__kit.pod.dev.running), true);
+      assert.equal(await page.evaluate(() => (window as any).__kit.pod.builder.running), true);
       assert.equal(
         await page.locator('[data-testid=project-diagnostics]').getAttribute('open'),
         null,

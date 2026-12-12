@@ -5,6 +5,7 @@
 // the patch.
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
+  AUTOSAVE_KEY,
   KitSession,
   MY_PARTS_KEY,
   RECORD_PREFIX,
@@ -12,7 +13,8 @@ import {
 } from '../../../src/editor/session.ts';
 import { hostRecords } from '../../../src/editor/records.ts';
 import type { Storage } from '../../../src/host/index.ts';
-import { starter } from '../../../src/work/starters.ts';
+import { randomId } from '../../../src/work/schema.ts';
+import { starter, type StarterId } from '../../../src/work/starters.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { extractBundle, bundleHash, latest } from '../../../src/work/library.ts';
 
@@ -33,6 +35,10 @@ function memoryStorage(): StorageLike & { data: Map<string, string>; full: boole
     },
   };
 }
+// Each new work claims its own lock, even when two sessions start from the same template.
+function freshStarter(id: StarterId) {
+  return { ...starter(id, catalog), id: randomId('patch') };
+}
 function makeSession(storage: StorageLike) {
   const session = new KitSession({
     storage,
@@ -46,7 +52,7 @@ function makeSession(storage: StorageLike) {
       }) as never,
     engine: { setParam() {}, setAssets() {}, unload() {}, running: false } as never,
   });
-  session.replace(starter('bass', catalog), 'Bass', false);
+  session.replace(freshStarter('bass'), 'Bass', false);
   return session;
 }
 /** Group the bass oscillator and filter into a named part. */
@@ -118,7 +124,7 @@ describe('My parts in the session', () => {
     expect((await session.saveToMyParts('tone')).message).toMatch(/already in My parts \(v1\)/);
     // Another tab, another patch.
     const other = makeSession(storage);
-    other.replace(starter('pad', catalog), 'Pad', false);
+    other.replace(freshStarter('pad'), 'Pad', false);
     expect(Object.keys(other.myParts.value.parts)).toEqual([id]);
     const placed = other.placeMyPart(id, { pos: { x: 0, y: 900 } });
     expect(placed.ok).toBe(true);
@@ -464,7 +470,7 @@ describe('host persistence of My parts', () => {
     const { started, release } = holdMyPartsWrite(host);
     const saving = session.saveToMyParts('tone');
     await started;
-    session.replace(starter('bass', catalog), 'Another bass', false);
+    session.replace(freshStarter('bass'), 'Another bass', false);
     makeTone(session);
     release();
     expect(await saving).toMatchObject({ ok: true });
@@ -537,13 +543,13 @@ describe('host persistence of My parts', () => {
       for (let i = 0; i < 4; i++) {
         session.commit([{ op: 'setName', name: `Edit ${i}` }]);
         session.saveNow();
-        expect(await records.kept(`${RECORD_PREFIX}work`)).toBe(false);
+        expect(await records.kept(AUTOSAVE_KEY)).toBe(false);
       }
       expect(session.toasts.value.map(t => t.text)).toEqual([parts.message, work]);
       await vi.advanceTimersByTimeAsync(5000);
       expect(session.toasts.value).toEqual([]);
       session.saveNow();
-      expect(await records.kept(`${RECORD_PREFIX}work`)).toBe(false);
+      expect(await records.kept(AUTOSAVE_KEY)).toBe(false);
       expect(session.toasts.value.map(t => t.text)).toEqual([work]);
     } finally {
       vi.clearAllTimers();

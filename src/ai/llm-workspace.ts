@@ -1261,7 +1261,7 @@ export class LlmWorkspace {
       : r.exitCode === null
         ? 'ended without an exit status'
         : `exit ${r.exitCode}`;
-    const dev = pod.status();
+    const project = pod.status();
     return {
       // It ran either way (its status says how); it fails when the work refused what it changed.
       success: !kept.refused,
@@ -1271,7 +1271,7 @@ export class LlmWorkspace {
         `[${status} · ${(r.ms / 1000).toFixed(1)} s]`,
         kept.line,
         news,
-        dev.state === 'ready' ? '' : `Dev server: ${dev.state} — ${dev.message}`,
+        project.state === 'ready' ? '' : `Project tools: ${project.state} — ${project.message}`,
       ]
         .filter(Boolean)
         .join('\n'),

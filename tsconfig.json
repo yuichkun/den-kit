@@ -18,6 +18,8 @@
     "src/**/*.ts",
     "src/**/*.vue",
     "bridge/**/*.ts",
+    "web/**/*.ts",
+    "sandbox/**/*.ts",
     "desktop/**/*.ts",
     "scripts/**/*.ts",
     "test/**/*.ts",

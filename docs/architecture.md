@@ -20,7 +20,7 @@ rules this structure follows are in [principles.md](principles.md).
 | Behaviors          | How a control responds to input and which values and events it sends, without any look.                                                                                                     |
 | Code part          | Part of the plugin screen, or all of it, written as web code in the work's files.                                                                                                           |
 | Kit                | The code in a work's project (`src/kit/`) that a code part imports to talk to den-kit.                                                                                                      |
-| Workspace          | Where the work's files run as a web project, with packages, builds, a dev server and commands.                                                                                              |
+| Workspace          | Where the work's files run as a web project, with packages, builds and commands.                                                                                                            |
 | Operation          | One typed change to a work.                                                                                                                                                                 |
 | Playable build     | Static files that play a work without the editor or a workspace.                                                                                                                            |
 | Host               | The app or environment den-kit runs in.                                                                                                                                                     |
@@ -62,9 +62,10 @@ them outside den-kit. No module refers to the desktop app or any other host: the
 ([principle 4](principles.md#4-host-and-os-differences-sit-behind-interfaces)). Code in a
 work imports none of these modules: a code part imports the kit, which includes `behaviors`,
 and any npm package; a codebox uses the unworklet core API and the asset API; a canvas's
-drawing code gets only the frame its worker passes in (`src/screen/canvas.worker.ts`). The desktop app (`desktop/`) and the development
-host that `vp run dev` serves (`dev/`) implement `host`; both start without an AI. Their local bridge
-(`bridge/`) handles connections, telemetry and sandbox resources.
+drawing code gets only the frame its worker passes in (`src/screen/canvas.worker.ts`).
+The desktop app (`desktop/`) and browser editor (`web/`) implement `host`. The desktop
+app and local development editor use a local bridge (`bridge/`) for AI connections
+and telemetry. The public browser build runs without the bridge.
 
 ## How a change moves
 
@@ -164,14 +165,19 @@ the sound to `screen`.
   `src/sound/compile/worker-policy.ts`, which lets the code load only den-kit's own scripts
   and make no other request, whatever it evaluates, and the worker runs no codebox's code
   without it.
-- A code part's source is in the work's files. The host's sandbox serves it in a frame from
-  the work's own origin: while the person edits, it passes requests through to the
-  workspace's dev server, and otherwise it serves the playable build. The frame has no host
-  API, cannot navigate away or register a service worker, and has no network access except
-  to the origins the person allowed for that work, and it talks to `screen` only through the
-  kit. The screen sends the font files selected by the look through that connection, so the
-  part can draw and capture its text on its own origin. The sandbox sets these rules in its own responses, so nothing in the work's files,
-  such as the dev server's settings, can change them.
+- A code part's source is in the work's files. A persistent process in its pod calls Vite
+  when the editor requests a build. Each host serves the completed files with the sandbox
+  policy in `sandbox/policy.ts`. The frame loads from a random per-page, per-work origin.
+  The editor keeps the last build in storage so it can display it while the pod is stopped.
+  Network permissions are carried in the response CSP. Electron also restricts WebRTC
+  with window-level settings. The browser editor cannot enforce that WebRTC restriction,
+  which breaks [principle 2](principles.md#2-assume-the-worst-intent).
+  The browser sends a manifest of stored assets with the build and uploads missing asset
+  contents as separate binary bodies. The Fetch handler takes an asset store from its host.
+  The development host streams these files to a private temporary directory and removes
+  them when their work closes or expires.
+- The frame talks to `screen` through the kit. The screen sends the font files selected
+  by the look through that connection so the part can draw and capture its text.
 - A code part moves parameters through the kit: while editing, each move is an operation; in
   the player, a move changes only the player's own state. The
   [code-part guide](../pod-template/AGENTS.md) describes what the kit gives it.
@@ -222,32 +228,31 @@ request. Loading history opens the database read-only.
 ## Workspace
 
 - `workspace` keeps a working copy of the work's files in a workspace, installs packages,
-  builds code parts, runs their dev server, and runs commands for the person and the AI.
+  builds code parts and runs commands for the person and the AI.
   What a command changes returns to the work as operations made by whoever ran it, in one
   step: text files, and assets once checked; other files stay in the workspace. The record
   stays in the work.
-- Each work has its own workspace, so no work reaches another's files or installed packages.
+- A same-origin frame owns the current work's pod and persistent disk. Opening another work flushes the disk and replaces the frame.
   The workspace reaches the network only while den-kit installs packages, with install
   scripts off and nothing else running, so code in a work never runs with network access.
-- The host decides whether a workspace is available. Without one, everything except editing
-  and building code parts still works, and code parts show from the playable build.
+- The host decides whether a workspace is available. Without one, the editor can
+  display the last successful build of a work's code parts.
 
 ## Interfaces
 
-| Interface      | What the host provides                                                                                                                                                                                                                             | In the desktop app                                                                                                       |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| AI             | Requests, model capabilities, settings and screen capture, or an explanation and link                                                                                                                                                              | Host-managed connections and an isolated agent process                                                                   |
-| Account        | The person's account, apart from AI sign-in: its sign-in state, what is available to the person, and signing in and out                                                                                                                            | Not provided                                                                                                             |
-| Storage        | Work records, the person's saved parts, which conversation belongs to which work, and for each work what the person allowed and the code parts as last built                                                                                       | The app's data folder                                                                                                    |
-| Workspace      | A workspace, or none                                                                                                                                                                                                                               | macOS bundles a BrowserPod key ([principle 1](principles.md#1-hold-no-secret-you-do-not-need)). None on Windows.         |
-| Sandbox        | An origin for each work, apart from den-kit's, that serves its code parts and the assets they read, keeps their frames from navigating away, and lets through only the origins and devices the person allowed, WebRTC and DNS prefetching included | The app's local server under a host name for each work, and the window's settings for what response headers do not cover |
-| Fetch          | Getting a file from a URL for asset import, from public addresses only and up to a size limit                                                                                                                                                      | The main process                                                                                                         |
-| Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                                                                          | A capture of the app's own window                                                                                        |
-| Host audio     | An AudioContext for den-kit's sound inside the host's own audio, the audio an effect processes, and a call from den-kit once it has started its sound, as in a DAW that den-kit is a plugin of                                                     | Not provided: den-kit plays through the computer's devices                                                               |
-| Consent        | Asking at first launch, sending analytics only with consent, and keeping the choice when the person makes an account                                                                                                                               | Not provided: den-kit sends no analytics                                                                                 |
-| Lifecycle      | Updates that download in the background and install on quit, and saving before a restart                                                                                                                                                           | electron-updater                                                                                                         |
-| Keys           | The names of the keys on the person's keyboard, for the shortcuts den-kit shows ([keys.ts](../src/host/keys.ts))                                                                                                                                   | The names of the system the window runs on                                                                               |
+| Interface      | What the host provides                                                                                                                                                                         | In the desktop app                                                                                                       |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| AI             | Requests, model capabilities, settings and screen capture, or an explanation and link                                                                                                          | Host-managed connections and an isolated agent process                                                                   |
+| Account        | The person's account, apart from AI sign-in: its sign-in state, what is available to the person, and signing in and out                                                                        | Not provided                                                                                                             |
+| Storage        | Work records, the person's saved parts, which conversation belongs to which work, each work's permissions and its last successful build                                                        | The app's data folder                                                                                                    |
+| Workspace      | A workspace, or none                                                                                                                                                                           | BrowserPod with a disk for each work and registry access during package installation                                     |
+| Sandbox        | A separate origin for each work and page that serves code parts and assets with the work's permission policy                                                                                   | The app's local server under a host name for each work, and the window's settings for what response headers do not cover |
+| Fetch          | Getting a file from a URL for asset import, from public addresses only and up to a size limit                                                                                                  | The main process                                                                                                         |
+| Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                      | A capture of the app's own window                                                                                        |
+| Host audio     | An AudioContext for den-kit's sound inside the host's own audio, the audio an effect processes, and a call from den-kit once it has started its sound, as in a DAW that den-kit is a plugin of | Not provided: den-kit plays through the computer's devices                                                               |
+| Consent        | Asking at first launch, sending analytics only with consent, and keeping the choice when the person makes an account                                                                           | Not provided: den-kit sends no analytics                                                                                 |
+| Lifecycle      | Updates that download in the background and install on quit, and saving before a restart                                                                                                       | electron-updater                                                                                                         |
+| Keys           | The names of the keys on the person's keyboard, for the shortcuts den-kit shows ([keys.ts](../src/host/keys.ts))                                                                               | The names of the system the window runs on                                                                               |
 
-The desktop app in `desktop/` is the host this repository ships; the [README](../README.md)
-says which systems it is released for. A host outside this repository implements the same
-interfaces.
+Other hosts implement the same interfaces. The [README](../README.md) lists the
+available desktop builds.

@@ -1,13 +1,7 @@
-// FOR TESTS ONLY: stands in for BrowserPod (which needs an API key the cloud
-// tests do not have). The page talks to it through dev/fake-pod.ts over a
-// WebSocket; commands run in this machine's bash, in a temporary home (one per
-// disk the page asks for: a work's disk, like BrowserPod's storage key), and a
-// server they start is reported as a "portal" (its local address). Commands run
-// with the test machine's own tools, so it checks den-kit's side of the pod
-// (files, commands, the dev server, the code parts), not BrowserPod itself.
+// Synthetic workspace for tests. Commands run in a temporary home for each work.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -24,18 +18,6 @@ export interface FakePod {
   runs: Array<{ script: string; alongside: string[] }>;
 }
 
-async function freePort(): Promise<number> {
-  return new Promise((ok, fail) => {
-    const s = createServer();
-    s.unref();
-    s.on('error', fail);
-    s.listen(0, '127.0.0.1', () => {
-      const p = (s.address() as AddressInfo).port;
-      s.close(() => ok(p));
-    });
-  });
-}
-
 export async function startFakePod(options: { root?: string } = {}): Promise<FakePod> {
   const root = options.root ?? mkdtempSync(join(tmpdir(), 'den-kit-fake-pod-'));
   const home = join(root, 'home');
@@ -47,7 +29,11 @@ export async function startFakePod(options: { root?: string } = {}): Promise<Fak
   const names = new WeakMap<ChildProcess, string>();
   let scripts = 0;
   const env = {
-    ...process.env,
+    PATH: process.env.PATH,
+    // A synthetic home and only the package manager's network settings enter the fixture.
+    HTTPS_PROXY: process.env.HTTPS_PROXY,
+    HTTP_PROXY: process.env.HTTP_PROXY,
+    NO_PROXY: process.env.NO_PROXY,
     CI: '1',
     NO_COLOR: '1',
     FORCE_COLOR: '0',
@@ -153,9 +139,6 @@ export async function startFakePod(options: { root?: string } = {}): Promise<Fak
             ...baseEnv,
             ...(m.env as Record<string, string> | undefined),
           };
-          // A server asked for a port gets a free one here (several tests run servers); its portal says the port it asked for.
-          const asked = env.PORT ? Number(env.PORT) : null;
-          if (asked) env.PORT = String(await freePort());
           const cwd = inside(String(m.cwd ?? home)) ?? home;
           mkdirSync(cwd, { recursive: true });
           const child = spawn('bash', [file], {
@@ -171,26 +154,8 @@ export async function startFakePod(options: { root?: string } = {}): Promise<Fak
             started.set(id, child);
             names.set(child, String(m.name ?? 'proc'));
           }
-          let portalSent = false,
-            timedOut = false;
-          const onData = (b: Buffer) => {
-            const text = b.toString('utf8');
-            send({ t: 'out', id, text });
-            if (m.t === 'start' && !portalSent) {
-              const found = /https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)/.exec(
-                // eslint-disable-next-line no-control-regex -- the colour codes are what this takes out
-                text.replace(/\x1b\[[0-9;]*m/g, ''),
-              );
-              if (found) {
-                portalSent = true;
-                send({
-                  t: 'portal',
-                  url: `http://127.0.0.1:${found[1]}/`,
-                  port: asked ?? Number(found[1]),
-                });
-              }
-            }
-          };
+          let timedOut = false;
+          const onData = (data: Buffer) => send({ t: 'out', id, text: data.toString('utf8') });
           child.stdout!.on('data', onData);
           child.stderr!.on('data', onData);
           const timer =

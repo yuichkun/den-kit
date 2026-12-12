@@ -52,7 +52,8 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   if (!records) return refuse('den-kit is already open in another window.');
   unsaved = key => session.recordNotSaved(key);
   // Nothing saved yet (the very first launch): open on the start screen.
-  const firstRun = !session.restore('bass') && !options.noStart;
+  const restored = session.restore('bass');
+  const firstRun = !restored && !options.noStart;
   if (records.unread())
     session.toast(
       'error',
@@ -66,6 +67,9 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
     // An asset imported while the sweep runs may not be in the saved record yet.
     return session.assets.keptThisSession(hash);
   });
+  // A starter loaded in place of a damaged autosave cannot tell us which disk to keep.
+  if (!records.unread() && (restored || records.getItem(AUTOSAVE_KEY) === null))
+    void pruneWorkState(host, opened.id, () => session.doc.value.id === opened.id).catch(() => {});
   if (host.ai.kind === 'ai') {
     session.bridge = host.ai;
     host.ai.start();
@@ -86,4 +90,28 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   createApp({ render: () => h(App, { session, firstRun }) }).mount(options.mount);
   session.startHostedSound();
   return session;
+}
+
+// Only a startup snapshot expires. A work held by another editor or a still
+// running pod keeps its state. Without Web Locks, defer collection.
+async function pruneWorkState(host: Host, keep: string, current: () => boolean) {
+  const locks = navigator.locks;
+  if (!locks) return;
+  const factory = host.workspace.kind ? host.workspace : null;
+  const prefixes = ['den-kit:allowed:', 'den-kit:built-parts:', 'den-kit:conversation:'];
+  const ids = new Set(factory?.staleDisks?.() ?? []);
+  for (const prefix of prefixes)
+    for (const key of await host.storage.keys(prefix)) ids.add(key.slice(prefix.length));
+  ids.delete(keep);
+  for (const id of ids) {
+    if (!current()) return;
+    await locks.request('den-kit:work:' + id, { ifAvailable: true }, async lock => {
+      if (!lock || !current()) return;
+      await locks.request('den-kit:browserpod:' + id, { ifAvailable: true }, async disk => {
+        if (!disk || !current()) return;
+        await factory?.removeDisk?.(id);
+        await Promise.all(prefixes.map(prefix => host.storage.remove(prefix + id)));
+      });
+    });
+  }
 }

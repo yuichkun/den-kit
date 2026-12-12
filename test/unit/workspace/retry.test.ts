@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
 import type { PatchDocument } from '../../../src/work/schema.ts';
-import type { PodHost, PodProcess, Portal } from '../../../src/host/workspace.ts';
-import { DEV_PORT, PodSession, type WorkspaceSession } from '../../../src/workspace/pod-session.ts';
+import type { PodHost, PodProcess } from '../../../src/host/workspace.ts';
+import { PodSession, type WorkspaceSession } from '../../../src/workspace/pod-session.ts';
 import { templateFiles } from '../../../src/workspace/template.ts';
 import { textFiles } from '../../../src/work/files.ts';
 import { kitFiles } from '../../../src/screen/kit-files.ts';
@@ -50,7 +50,6 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
   ]);
   const starts: PreviewProcess[] = [];
   const commands: Array<{ script: string; cwd?: string }> = [];
-  const portalListeners = new Set<(portal: Portal) => void>();
   let next = initial;
   let installationFails = false;
   let stopFails = false;
@@ -83,14 +82,10 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
         ms: 1,
       };
     },
-    start() {
+    start(_name, _script, options) {
       const process = new PreviewProcess();
       starts.push(process);
-      if (next === 'ready')
-        queueMicrotask(() => {
-          for (const listener of portalListeners)
-            listener({ port: DEV_PORT, url: `https://preview.example.test/${starts.length}/` });
-        });
+      if (next === 'ready') queueMicrotask(() => options?.onOutput?.('Project builder ready.\n'));
       return process;
     },
     async writeFile(path, content) {
@@ -98,12 +93,6 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
     },
     async readFile(path) {
       return files.get(path) ?? null;
-    },
-    onPortal(listener) {
-      portalListeners.add(listener);
-      return () => {
-        portalListeners.delete(listener);
-      };
     },
     dispose() {
       for (const process of starts) process.crash();

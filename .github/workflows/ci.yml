@@ -90,8 +90,6 @@ jobs:
       - run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Build unsigned packages for Apple silicon and Intel
         env:
-          # A placeholder: this build is never distributed and must not receive the operator's key.
-          BROWSERPOD_API_KEY: ci-placeholder-not-a-browserpod-key
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           vp run desktop:build

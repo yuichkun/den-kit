@@ -24,24 +24,19 @@ import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo } from './page/api.ts';
 import type { PageRect } from '../src/host/index.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
-import { checkPodKey } from './pod-key.ts';
 import { allowedPermission, workPermission } from './permissions.ts';
 import { FileStorage } from './storage.ts';
 import { FetchRefused, fetchPublic } from './fetch.ts';
-import { SandboxServer, type SandboxWork } from './sandbox.ts';
+import { SandboxServer, type SandboxWork } from '../sandbox/desktop.ts';
 import { handleDownload } from './download.ts';
 import { applyWindowRules, AUTOPLAY_POLICY, beforeReady } from './window-rules.ts';
 import { DesktopUpdates } from './updates.ts';
 import { NoticesWindows } from './licenses.ts';
 
-interface OperatorConfig {
-  browserPodKey?: string;
-}
 let window: BrowserWindow | null = null;
 let bridge: Bridge | null = null;
 let storage: FileStorage;
 let sandbox: SandboxServer;
-let operator: OperatorConfig = {};
 let updates = new DesktopUpdates({ updater: null, native: null });
 let quitting = false;
 let shutdownComplete = false;
@@ -54,7 +49,7 @@ const testInstaller =
 app.setName(testInstaller ? 'den-kit Test' : 'den-kit');
 beforeReady(app);
 /** The hosts den-kit's own page connects to (BrowserPod); everything else goes through the sandbox's rules. */
-const DIRECT_HOSTS = ['browserpod.io', '*.browserpod.io', 'browserportal.io', '*.browserportal.io'];
+const DIRECT_HOSTS = ['browserpod.io', '*.browserpod.io', 'registry.npmjs.org'];
 // Explicit local override for isolated acceptance checks, including packaged builds.
 if (process.env.KIT_DESKTOP_USER_DATA)
   app.setPath('userData', resolve(process.env.KIT_DESKTOP_USER_DATA));
@@ -92,7 +87,7 @@ function trusted(event: IpcMainInvokeEvent | IpcMainEvent) {
 function info(): DesktopInfo {
   return {
     version: app.getVersion(),
-    podConfigured: !!operator.browserPodKey,
+    podConfigured: true,
     update: updates.status,
   };
 }
@@ -197,11 +192,6 @@ async function start() {
   updates = setupUpdates();
   const data = app.getPath('userData');
   mkdirSync(data, { recursive: true, mode: 0o700 });
-  try {
-    operator = JSON.parse(readFileSync(join(resources, 'operator.json'), 'utf8'));
-  } catch {
-    /* build reports missing operator configuration */
-  }
   storage = new FileStorage(join(data, 'storage'));
   sandbox = new SandboxServer({
     port: APP_PORT,
@@ -217,14 +207,15 @@ async function start() {
     port: APP_PORT,
     origins: [APP_ORIGIN],
     // Serve the production renderer, not Vite, and each open work's sandbox origin. The loopback bridge is local to this machine.
-    handleHttp: renderer,
-    sandbox,
+    handleHttp: (req, res) => {
+      if (!sandbox.handle(req, res)) renderer(req, res);
+    },
   });
 
   ipcMain.on('den-kit:runtime', event => {
     try {
       trusted(event);
-      event.returnValue = { token: bridge!.token, apiKey: operator.browserPodKey ?? null };
+      event.returnValue = { token: bridge!.token };
     } catch {
       event.returnValue = null;
     }
@@ -281,12 +272,6 @@ async function start() {
       );
     }
   });
-  handle(
-    'den-kit:pod-key-refused',
-    async () =>
-      !!operator.browserPodKey &&
-      (await checkPodKey(operator.browserPodKey, APP_ORIGIN)) === 'refused',
-  );
   handle('den-kit:sandbox', value => {
     const r = value as { op: string; work?: string; settings?: SandboxWork };
     if (r?.op === 'open' && typeof r.work === 'string' && r.settings)

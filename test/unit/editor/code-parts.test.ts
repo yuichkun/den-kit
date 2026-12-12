@@ -1,8 +1,5 @@
-// Where the editor's code parts come from (src/editor/code-parts.ts): the work's own
-// origin, which passes them through to the workspace's dev server while it runs, and
-// otherwise serves them as last built, when that build was made from the files the
-// work has now. What the person allowed them, and the build, are kept by work in
-// the host's storage.
+// Each work's origin serves its last completed build. The host keeps the build
+// and the person's choices about network and devices by work.
 import { describe, expect, it } from 'vite-plus/test';
 import { nextTick, ref } from 'vue';
 import type { Host, Sandbox, Storage } from '../../../src/host/index.ts';
@@ -41,7 +38,6 @@ function setup(
     },
     close: () => undefined,
     origin: id => `http://${id}.localhost:5247`,
-    servesContents: true,
     fileUrl: (id, path) => `http://${id}.localhost:5247/__den-kit/files/${path}`,
     onRefused: () => () => undefined,
   };
@@ -62,10 +58,8 @@ function setup(
   session.commit([
     { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 1;\n' } },
   ]);
-  // A workspace that is there, with no dev server until a test starts one.
   const pod = {
     available: true,
-    portal: ref<string | null>(null),
     reloads: ref(0),
     state: ref('idle'),
     message: ref(''),
@@ -94,67 +88,47 @@ const settled = async () => {
 };
 
 describe("the editor's code parts", () => {
-  it("wait for the workspace's dev server, then load from the work's own origin", async () => {
-    const { pod, parts, opened } = setup();
-    await settled();
-    expect(parts.source.portal.value).toBeNull();
-    expect(opened.at(-1)).toMatchObject({ devServer: null, build: {} });
-    pod.portal.value = 'https://p-5173.portal.example';
-    await settled();
-    expect(parts.source.portal.value).toBe('http://work-a.localhost:5247/');
-    expect(opened.at(-1)).toMatchObject({ devServer: 'https://p-5173.portal.example' });
-  });
-
-  it("load from the work's own origin only once the sandbox serves the dev server", async () => {
+  it('publishes the last completed build before loading its frame and retains it while the pod is off', async () => {
     const answers: Array<() => void> = [];
-    const { pod, parts } = setup(
+    const { parts, opened, session } = setup(
       hostStorage(),
       'work-a',
       true,
-      () => new Promise<void>(r => answers.push(r)),
+      () => new Promise(resolve => answers.push(resolve)),
     );
-    pod.portal.value = 'https://p-5173.portal.example';
-    await settled();
-    expect(parts.source.portal.value).toBeNull();
-    answers.at(-1)!();
-    await settled();
-    expect(parts.source.portal.value).toBe('http://work-a.localhost:5247/');
-    // The dev server again, at another address: not until the sandbox serves that one.
-    pod.portal.value = 'https://p-5174.portal.example';
-    await settled();
-    expect(parts.source.portal.value).toBeNull();
-    answers.at(-1)!();
-    await settled();
-    expect(parts.source.portal.value).toBe('http://work-a.localhost:5247/');
-  });
-
-  it('show as last built while there is no dev server, when built from the files the work has now', async () => {
-    const { session, pod, parts, opened } = setup();
     await parts.keep(built(), parts.builtFrom());
     await settled();
-    expect(parts.source.portal.value).toBe('http://work-a.localhost:5247/');
+    expect(parts.source.baseUrl.value).toBeNull();
+    answers.at(-1)!();
+    await settled();
+    expect(parts.source.baseUrl.value).toBe('http://work-a.localhost:5247/');
     const build = opened.at(-1)!.build;
     expect(build['index.html']).toMatchObject({ type: 'text/html' });
     expect(build['assets/index-1.js']).toMatchObject({ type: 'text/javascript' });
-    expect(build['index.html']!.hash).toMatch(/^sha256-/);
-    expect(opened.at(-1)!.devServer).toBeNull();
-    // The dev server comes up: the frames load again, from it.
-    const before = parts.source.reloads.value;
-    pod.portal.value = 'https://p-5173.portal.example';
-    await settled();
-    expect(parts.source.portal.value).toBe('http://work-a.localhost:5247/');
-    expect(parts.source.reloads.value).toBeGreaterThan(before);
-    pod.portal.value = null;
-    await settled();
-    expect(parts.source.portal.value).toBe('http://work-a.localhost:5247/');
-    // A source changed since the build: the build is not what the work has, so the parts wait for the workspace.
     session.commit([
-      { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 2;\n' } },
+      { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 2;' } },
     ]);
     await settled();
-    expect(parts.source.portal.value).toBeNull();
-    // Nor does the sandbox keep serving it.
-    expect(opened.at(-1)!.build).toEqual({});
+    expect(opened.at(-1)!.build).toEqual(build);
+  });
+
+  it('keeps a published part visible when a source edit produces the same output', async () => {
+    const { parts, session, opened } = setup();
+    await parts.keep(built(), parts.builtFrom());
+    await settled();
+    const before = parts.source.baseUrl.value;
+    expect(before).toBeTruthy();
+    const count = opened.length;
+    session.commit([
+      { op: 'setProjectFiles', files: { 'src/parts/meter.ts': '// A note\nexport default 1;\n' } },
+    ]);
+    const from = parts.builtFrom();
+    expect(parts.built.value?.from).not.toBe(from);
+    await parts.keep(built(), from);
+    await settled();
+    expect(parts.built.value?.from).toBe(from);
+    expect(opened.length).toBe(count);
+    expect(parts.source.baseUrl.value).toBe(before);
   });
 
   it("give a part the work's files under assets/: stored contents by URL, text files by their text", async () => {
@@ -174,11 +148,10 @@ describe("the editor's code parts", () => {
   });
 
   it('do not run where the host cannot keep them apart (no sandbox), and say so', async () => {
-    const { pod, parts } = setup(hostStorage(), 'work-a', false);
-    pod.portal.value = 'https://p-5173.portal.example';
+    const { parts } = setup(hostStorage(), 'work-a', false);
     await settled();
     expect(parts.source.available).toBe(false);
-    expect(parts.source.portal.value).toBeNull();
+    expect(parts.source.baseUrl.value).toBeNull();
     expect(parts.source.message.value).toMatch(/cannot keep code parts apart/);
   });
 
@@ -218,9 +191,9 @@ describe("the editor's code parts", () => {
     await first.parts.keep(built(), first.parts.builtFrom());
     const again = setup(first.storage);
     await settled();
-    expect(again.parts.source.portal.value).toBe('http://work-a.localhost:5247/');
+    expect(again.parts.source.baseUrl.value).toBe('http://work-a.localhost:5247/');
     const other = setup(first.storage, 'work-b');
     await settled();
-    expect(other.parts.source.portal.value).toBeNull();
+    expect(other.parts.source.baseUrl.value).toBeNull();
   });
 });

@@ -268,8 +268,10 @@ export class KitSession {
   private fontFaces = new Map<string, FontFace[]>();
   private listeners = new Set<TransactionListener>();
   private historyListeners = new Set<HistoryListener>();
-  /** By the step of a fresh start: the conversation undoing or redoing that step goes back to. */
-  private conversationBack = new Map<string, string | null>();
+  /** By the step of a fresh start: the id of the work on its other side (undoing or redoing the step swaps them). */
+  private workBack = new Map<string, string>();
+  /** Each work's conversation as this window last knew it: a work opened again (undo, redo) has it at once. */
+  private conversations = new Map<string, string | null>();
   /** By the step that laid the sketch under the plugin: the marks undoing it brings back (redoing rubs them out again). */
   private marksBack = new Map<string, Mark[]>();
   private compileSerial = 0;
@@ -396,18 +398,13 @@ export class KitSession {
   replace(doc: PatchDocument, label: string, undoable = true, author: Author = { kind: 'human' }) {
     const previous = this.doc.value;
     const step = randomId('tx');
-    // An undoable replacement (the person loads a starter, an example, an import) keeps the work.
-    const id = undoable ? previous.id : doc.id;
-    // Another work: this window holds it now (and lets go of the one before), and its conversation is read.
-    if (id !== previous.id) {
-      void this.lock.claim(id);
-      this.conversation.value = null;
-      void this.readConversation(id);
-    } else if (undoable && author.kind === 'human') {
-      // A fresh start talks afresh; undoing it goes back to the conversation before.
-      this.conversationBack.set(step, this.conversation.value);
-      this.keepConversation(null);
-    }
+    // A fresh start (the person starts New…, from a starter or an example, or imports) is another work, with a new id, never
+    // the one a file brings: what is kept by work (what its code parts may use, their origin, its project
+    // disk, its conversation) does not pass to it. Undoing the step goes back to the work before.
+    const fresh = undoable && author.kind === 'human';
+    const id = fresh ? randomId('patch') : undoable ? previous.id : doc.id;
+    if (fresh) this.workBack.set(step, previous.id);
+    if (id !== previous.id) this.opened(id, doc.name);
     if (undoable)
       this.history.record({
         id: step,
@@ -420,7 +417,7 @@ export class KitSession {
       });
     else {
       this.history.clear();
-      this.conversationBack.clear();
+      this.workBack.clear();
       this.marksBack.clear();
     }
     this.historyVersion.value++;
@@ -1097,7 +1094,7 @@ export class KitSession {
         probe >= 0 ? (this.engine.probeAnalysers[probe] ?? null) : this.engine.outAnalyser,
       picture: options.picture,
       maxBytes: options.maxBytes,
-      pod: this.codeParts?.source ?? this.pod,
+      pod: this.codeParts?.source ?? null,
     });
   }
 
@@ -1130,11 +1127,11 @@ export class KitSession {
       this.toast('warn', r.error);
       return null;
     }
-    this.doc.value = r.doc;
+    this.doc.value = this.otherSide(r.tx, r.doc);
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
     this.pruneSelection();
-    this.replacedAgain(r.tx);
+    if (r.tx.replaced) this.patchReplaced();
     this.marksAgain(r.tx, true);
     if (r.kept.length)
       this.toast(
@@ -1147,11 +1144,11 @@ export class KitSession {
   redo() {
     const r = this.history.redo(this.doc.value, { catalog });
     if (r) {
-      this.doc.value = r.doc;
+      this.doc.value = this.otherSide(r.tx, r.doc);
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
       this.pruneSelection();
-      this.replacedAgain(r.tx);
+      if (r.tx.replaced) this.patchReplaced();
       this.marksAgain(r.tx, false);
       for (const l of this.historyListeners) l('redo', r.tx);
     }
@@ -1170,16 +1167,28 @@ export class KitSession {
     );
   }
   /**
-   * Undoing or redoing a replacement makes the whole patch another again: views re-fit, a request about the patch
-   * that was there stops, and a fresh start brings back the conversation it left (keeping the open one for the way back).
+   * Undoing or redoing a fresh start opens the work on its other side again, with that work's own id (and so
+   * what is kept for it); views re-fit and a request about the patch that was there stops (loadEpoch).
    */
-  private replacedAgain(tx: Transaction) {
-    if (!tx.replaced) return;
-    this.patchReplaced();
-    if (!this.conversationBack.has(tx.id)) return;
-    const back = this.conversationBack.get(tx.id) ?? null;
-    this.conversationBack.set(tx.id, this.conversation.value);
-    this.keepConversation(back);
+  private otherSide(tx: Transaction, doc: PatchDocument): PatchDocument {
+    const other = this.workBack.get(tx.id);
+    if (other === undefined) return doc;
+    this.workBack.set(tx.id, doc.id);
+    this.opened(other, doc.name);
+    return { ...doc, id: other };
+  }
+  /**
+   * Another work is open: this window holds it now (and lets go of the one before), and its conversation is the one this
+   * window knows for it, or is read. Should another window hold it already (it opened it once this window let go), this
+   * window says so and saves nothing.
+   */
+  private opened(id: string, name: string) {
+    void this.lock.claim(id).then(ours => {
+      if (!ours && this.doc.value.id === id)
+        this.refused.value = `“${name}” is open in another den-kit window.`;
+    });
+    this.conversation.value = this.conversations.get(id) ?? null;
+    if (!this.conversations.has(id)) void this.readConversation(id);
   }
   /** Undoing (`back`) the step that laid the sketch under the plugin brings its marks back; redoing rubs them out again. */
   private marksAgain(tx: Transaction, back: boolean) {
@@ -1950,11 +1959,15 @@ export class KitSession {
     } catch {
       thread = null;
     }
+    // A conversation this window kept for the work meanwhile is newer than what was read.
+    if (this.conversations.has(work)) return;
+    this.conversations.set(work, thread);
     if (this.doc.value.id === work) this.conversation.value = thread;
   }
   /** Keep which conversation is the open work's (null: none, the next request starts one). */
   keepConversation(thread: string | null) {
     this.conversation.value = thread;
+    this.conversations.set(this.doc.value.id, thread);
     if (this.refused.value || !this.host) return;
     const key = `${CONVERSATION_KEY}${this.doc.value.id}`;
     void (thread ? this.host.storage.write(key, thread) : this.host.storage.remove(key)).catch(

@@ -1,4 +1,4 @@
-// The sandbox in Electron (docs/architecture.md, Interfaces; desktop/sandbox.ts and
+// The sandbox in Electron (docs/architecture.md, Interfaces; sandbox/desktop.ts and
 // desktop/window-rules.ts): a work's code part reaches only the origins the person
 // allowed for that work, by every way a page has to reach out, and its frame never
 // navigates away; DNS prefetching, WebRTC's UDP and TURN to other hosts go nowhere;
@@ -129,7 +129,7 @@ before(async () => {
       turn[name]++;
       socket.destroy();
     });
-  // The code parts' dev server (the sandbox passes their frames through to it).
+  // The fixture app copies these static files into its build before opening either work.
   const dev = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://dev').pathname;
     if (path === '/part.html')
@@ -246,6 +246,9 @@ describe('the sandbox in Electron', () => {
             path: '/part.html?work=allowed',
             headers: {
               host: `allowed.localhost:${t.port}`,
+              // Both cases model the same frame load from the test editor.
+              'sec-fetch-dest': 'iframe',
+              referer: page.url(),
               ...(secret ? { 'x-den-kit-sandbox': secret } : {}),
             },
           },

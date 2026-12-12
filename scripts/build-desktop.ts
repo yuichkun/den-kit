@@ -2,7 +2,6 @@ import { build } from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadEnvFile } from '../bridge/env.ts';
 import { BUNDLED_PACKAGES, desktopLicenses } from './licenses.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -10,13 +9,6 @@ const staging = join(root, '.desktop-build');
 const app = join(staging, 'app');
 const resources = join(staging, 'resources');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const usesOperatorKey = process.platform !== 'win32';
-const env: NodeJS.ProcessEnv = usesOperatorKey ? { ...process.env } : {};
-if (usesOperatorKey) loadEnvFile(join(root, '.env'), env);
-if (usesOperatorKey && !env.BROWSERPOD_API_KEY?.trim())
-  throw new Error(
-    'BrowserPod is required. The operator must set BROWSERPOD_API_KEY before building a desktop app; users must not supply their own key.',
-  );
 rmSync(staging, { recursive: true, force: true });
 mkdirSync(app, { recursive: true });
 mkdirSync(resources, { recursive: true });
@@ -94,12 +86,6 @@ writeFileSync(
 // Prevent the packager from walking up to the repository's development node_modules.
 mkdirSync(join(app, 'node_modules'));
 
-// Shipping the BrowserPod key breaks principle 1 in docs/principles.md.
-writeFileSync(
-  join(resources, 'operator.json'),
-  JSON.stringify({ browserPodKey: env.BROWSERPOD_API_KEY || undefined }),
-  { mode: 0o600 },
-);
 // Help → Licenses (scripts/licenses.ts).
 writeFileSync(
   join(resources, 'licenses.html'),

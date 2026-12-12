@@ -104,11 +104,6 @@ async function checkApp(
   assert.match(feed, /provider: github/);
   assert.match(feed, /owner: yuichkun/);
   assert.match(feed, /repo: den-kit/);
-  const operator = JSON.parse(readFileSync(join(app, 'Contents/Resources/operator.json'), 'utf8'));
-  assert.ok(
-    typeof operator.browserPodKey === 'string' && operator.browserPodKey.length > 0,
-    'The operator BrowserPod key is missing.',
-  );
   // Help → Licenses (scripts/licenses.ts), and Electron's notices that it links to.
   const licenses = readFileSync(join(app, 'Contents/Resources/licenses.html'), 'utf8');
   for (const name of ['den-kit', 'Electron', 'electron-updater', 'typescript'])

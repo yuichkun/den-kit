@@ -8,12 +8,12 @@ declare module 'virtual:kit-runtime' {
   export default runtime;
 }
 declare module 'virtual:kit-bridge' {
-  const bridge: { bridge: boolean; port: number };
+  const bridge: { bridge: boolean; workOrigin: string; port: number };
   export default bridge;
 }
-declare module 'virtual:kit-pod' {
-  const pod: { apiKey: string | null; fakeUrl: string | null };
-  export default pod;
+declare module 'virtual:kit-workspace' {
+  const factory: import('./src/host/workspace.ts').PodFactory;
+  export default factory;
 }
 declare module 'virtual:kit-host-audio' {
   const audio: import('./src/host/index.ts').HostAudio | null;

@@ -19,7 +19,6 @@ if (process.isMainFrame && location.origin === expectedOrigin) {
     installUpdate: () => ipcRenderer.invoke('den-kit:install-update'),
     storage: request => ipcRenderer.invoke('den-kit:storage', request),
     fetch: (url, maxBytes) => ipcRenderer.invoke('den-kit:fetch', { url, maxBytes }),
-    podKeyRefused: () => ipcRenderer.invoke('den-kit:pod-key-refused'),
     sandbox: request => ipcRenderer.invoke('den-kit:sandbox', request),
     onSandboxRefused: listener => {
       const handler = (_event: unknown, refusal: Parameters<typeof listener>[0]) =>

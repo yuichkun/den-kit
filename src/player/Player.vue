@@ -112,7 +112,7 @@ function partReport(element: string, patch: Partial<CodePartReport>) {
 // The code parts' pages, from their own origin; this player never edits them.
 const parts: CodePartSource = {
   available: true,
-  portal: partsAt,
+  baseUrl: partsAt,
   state: ref('ready'),
   message: partsMessage,
   reloads: ref(0),

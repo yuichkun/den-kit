@@ -1,9 +1,10 @@
+import buildProcess from './build-process.mjs?raw';
 // The work's pod: boots it when the work first needs it (the AI's first command,
 // a code part to show, the Project view), keeps its copy of the screen project,
 // the work's assets included so code can import them, in step with the document
 // (an undo, an edit in den-kit or another work loaded is written into the pod),
 // installs packages when package.json changes, keeps
-// the dev server running and knows its address (the portal), runs commands for
+// the project builder running, runs commands for
 // the AI and the person (logged, with their output), and reads the project back
 // after a command so what changed lands in the document as one step (and undoes
 // with it): text files as they are, assets once they pass the checks a file added
@@ -88,7 +89,7 @@ export interface PodAccess {
   projectDir(): string;
   /** The code parts on the plugin as they reported (element id → report). */
   parts(): Record<string, PartReport>;
-  status(): { state: string; message: string; portal: string | null };
+  status(): { state: string; message: string };
 }
 
 export type PodState =
@@ -130,10 +131,9 @@ export interface PodTimings {
   bootMs?: number;
   syncMs?: number;
   installMs?: number;
-  devMs?: number;
+  builderMs?: number;
 }
 
-export const DEV_PORT = 5173;
 const COMMAND_TIMEOUT = 120_000;
 const MAX_COMMAND_TIMEOUT = 600_000;
 const FLUSH_TIMEOUT = 5000;
@@ -151,7 +151,7 @@ const MADE_IN_PROJECT: FileSource = { title: 'Made by a command in the project' 
 const binary = (text: string) => text.includes('\u0000') || text.includes('\uFFFD');
 /** A reason without its full stop, to go on with what den-kit did. */
 const unstop = (reason: string) => reason.replace(/\.$/, '');
-/** A change the parts' pages are made of (sources, the page, static files): parts reload unless the dev server did it. */
+/** A change the parts' pages are made of (sources, the page, static files): parts reload unless the project builder did it. */
 const shown = (path: string) =>
   path.startsWith('src/') || path.startsWith('public/') || path === 'index.html';
 class ProjectRetryFailed extends PodUnavailable {
@@ -168,13 +168,11 @@ export class PodSession {
   readonly state = ref<PodState>('off');
   readonly message = ref('');
   readonly fix = ref<string | undefined>(undefined);
-  /** The dev server's address (code parts load from it). */
-  readonly portal = ref<string | null>(null);
   readonly log = shallowRef<PodLogEntry[]>([]);
-  /** The end of what the dev server printed. */
-  readonly devOutput = ref('');
+  /** The end of what the project builder printed. */
+  readonly builderOutput = ref('');
   readonly parts = shallowRef<Record<string, PartReport>>({});
-  /** Bumped when the project's files changed (parts reload unless the dev server already reloaded them). */
+  /** Bumped when the project's files changed (parts reload unless the project builder already reloaded them). */
   readonly reloads = ref(0);
   readonly timings = ref<PodTimings>({});
   projectDir = '';
@@ -191,13 +189,13 @@ export class PodSession {
   /** A command or the AI wrote in the project after it was last read back. */
   private unread = false;
   private installedFor: string | null = null;
-  private dev: PodProcess | null = null;
-  private devStart: Promise<void> | null = null;
-  /** The dev server stopped for an install (its end is not a crash). */
+  private builder: PodProcess | null = null;
+  private builderStart: Promise<void> | null = null;
+  /** The project builder stopped for an install (its end is not a crash). */
   private paused: PodProcess | null = null;
-  /** The last install failed: its guidance stays when the dev server is ready again. */
+  /** The last install failed: its guidance stays when the project builder is ready again. */
   private installFailed = false;
-  /** The dev server stopped soon after starting this many times in a row (den-kit stops restarting it at 3). */
+  /** The project builder stopped soon after starting this many times in a row (den-kit stops restarting it at 3). */
   private crashes = 0;
   private disposed = false;
   private queue: Promise<unknown> = Promise.resolve();
@@ -209,7 +207,9 @@ export class PodSession {
   private readonly kit: Readonly<Record<string, string>>;
   private entries = 0;
   private stopWatch: (() => void) | null = null;
-  private portalWatch: (() => void) | null = null;
+  private stopWork: () => void;
+  private switching: Promise<PodHost> | null = null;
+  private buildEpoch = 0;
   private readonly session: WorkspaceSession;
 
   constructor(
@@ -220,7 +220,14 @@ export class PodSession {
     this.session = session;
     this.factory = factory;
     this.kit = kit;
-    if (!factory.kind) this.set('unavailable', factory.reason ?? 'No pod.', factory.fix);
+    this.stopWork = watch(
+      () => session.doc.value.id,
+      () => {
+        if (this.work !== null && this.otherWork()) void this.ensure().catch(() => {});
+      },
+      { flush: 'sync' },
+    );
+    if (!factory.kind) this.set('unavailable', factory.reason, factory.fix);
   }
 
   get available(): boolean {
@@ -240,7 +247,7 @@ export class PodSession {
     return (
       this.available &&
       (this.state.value === 'failed' || this.state.value === 'unavailable') &&
-      !this.dev?.running
+      !this.builder?.running
     );
   }
 
@@ -275,13 +282,24 @@ export class PodSession {
   ensure(): Promise<PodHost> {
     if (!this.factory.kind)
       return Promise.reject(new PodUnavailable(this.factory.reason ?? 'No pod.', this.factory.fix));
+    if (this.switching) return this.switching;
     if (this.otherWork()) {
-      const error = new PodUnavailable(
-        'The project tools in this window belong to the work that started them.',
-        "Reopen den-kit with this work open: it starts this work's own project tools.",
-      );
-      this.set('unavailable', error.message, error.fix);
-      return Promise.reject(error);
+      this.set('syncing', 'Switching project tools to this work…');
+      this.switching = (async () => {
+        for (;;) {
+          try {
+            const host = await this.switchWork();
+            if (!this.otherWork()) return host;
+          } catch (error) {
+            if (!this.otherWork()) throw error;
+            // Another work was selected during boot. Shutdown errors must preserve that disk.
+            if (!(error instanceof Error && error.message === 'Another work is open.')) throw error;
+          }
+        }
+      })().finally(() => {
+        this.switching = null;
+      });
+      return this.switching;
     }
     if (!this.booting) {
       const attempt = this.boot().catch(error => {
@@ -293,11 +311,44 @@ export class PodSession {
     return this.booting;
   }
 
-  /** Explicit recovery: keep the pod and work, but replace the failed preview process. */
+  private async switchWork(): Promise<PodHost> {
+    await this.booting?.catch(() => {});
+    await this.queue;
+    this.paused = this.builder;
+    await this.builder?.stop();
+    await this.flush();
+    this.paused = null;
+    this.host?.dispose?.();
+    this.host = null;
+    this.booting = null;
+    this.builder = null;
+    this.work = null;
+    this.syncQueued = false;
+    this.controlsText = '';
+    this.repository = false;
+    this.known.clear();
+    this.knownAssets.clear();
+    this.parts.value = {};
+    this.log.value = [];
+    this.builderOutput.value = '';
+    this.unread = false;
+    this.installedFor = null;
+    this.installFailed = false;
+    this.timings.value = {};
+    this.retrying = null;
+    this.crashes = 0;
+    this.booting = this.boot().catch(error => {
+      this.booting = null;
+      throw this.failed(error);
+    });
+    return this.booting;
+  }
+
+  /** Explicit recovery: restart the failed build process on the same disk. */
   retry(): Promise<PodHost> {
     if (!this.factory.kind) return this.ensure();
     if (this.retrying) return this.retrying;
-    if (this.dev?.running) return Promise.reject(new ProjectRetryFailed());
+    if (this.builder?.running) return Promise.reject(new ProjectRetryFailed());
     const previous = this.booting;
     const recovery = this.recover(previous).catch(error => {
       // A still-running process must not be duplicated by a later ordinary ensure().
@@ -316,16 +367,15 @@ export class PodSession {
     if (!this.host) return this.boot();
     return this.enqueue(async () => {
       const host = this.host!;
-      if (this.dev?.running) throw new ProjectRetryFailed();
-      await this.devStart;
-      if (this.dev?.running) throw new ProjectRetryFailed();
+      if (this.builder?.running) throw new ProjectRetryFailed();
+      await this.builderStart;
+      if (this.builder?.running) throw new ProjectRetryFailed();
       this.crashes = 0;
       this.set('starting', 'Restarting project tools…');
-      this.portal.value = null;
-      this.dev = null;
+      this.builder = null;
       await this.writeAll(false);
       await this.install(true);
-      await this.restartDev();
+      await this.ensureBuilder();
       this.stopWatch ??= watch(
         () => this.session.doc.value,
         () => this.scheduleSync(),
@@ -336,7 +386,9 @@ export class PodSession {
 
   private failed(error: unknown): unknown {
     const reported =
-      error instanceof ProjectRetryFailed ? error : (this.factory.explain?.(error) ?? error);
+      error instanceof ProjectRetryFailed || !this.factory.kind
+        ? error
+        : (this.factory.explain?.(error) ?? error);
     this.set(
       this.host ? 'failed' : 'unavailable',
       reported instanceof Error ? reported.message : String(reported),
@@ -355,17 +407,13 @@ export class PodSession {
     if (!this.host) {
       this.set('booting', 'Preparing project tools…');
       const work = this.session.doc.value.id;
+      this.work = work;
+      if (!this.factory.kind) throw new PodUnavailable(this.factory.reason, this.factory.fix);
       this.host = await this.factory.create(work, text => {
         if (this.state.value === 'booting') this.message.value = text;
       });
-      this.work = work;
       this.projectDir = `${this.host.home}/work`;
-      this.portalWatch = this.host.onPortal(p => {
-        if (p.port === DEV_PORT) {
-          this.portal.value = p.url;
-          if (this.state.value === 'starting') this.set('ready', 'Ready.');
-        }
-      });
+      if (this.otherWork()) throw new Error('Another work is open.');
       this.timings.value = {
         ...this.timings.value,
         bootMs: Math.round(performance.now() - started),
@@ -385,7 +433,7 @@ export class PodSession {
     );
     this.timings.value = { ...this.timings.value, syncMs: Math.round(performance.now() - synced) };
     await this.install(true);
-    await this.restartDev();
+    await this.ensureBuilder();
     this.stopWatch ??= watch(
       () => this.session.doc.value,
       () => this.scheduleSync(),
@@ -401,7 +449,12 @@ export class PodSession {
 
   /** Work in order (file writes, installs and commands touch the same files). */
   private enqueue<T>(job: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(job, job);
+    const work = this.session.doc.value.id;
+    const run = this.queue.then(() => {
+      if (this.otherWork() || work !== this.session.doc.value.id)
+        throw new Error('The work changed.');
+      return job();
+    });
     this.queue = run.catch(() => undefined);
     return run;
   }
@@ -433,7 +486,7 @@ export class PodSession {
   /** Write what changed in the document into the pod (everything on the first sync, removing what the work does not have). */
   private async writeAll(first: boolean) {
     const host = this.host;
-    if (!host) return;
+    if (!host || this.otherWork()) return;
     const doc = this.session.doc.value;
     const wanted = this.wanted(doc);
     const assets = assetsOf(doc.files);
@@ -507,7 +560,9 @@ export class PodSession {
    * project's assets stay the work's; when the work refuses the changes, the text files go back to the work's too.
    */
   async keepChanges(land: Land): Promise<ReadBack> {
-    if (!this.host) return { changes: {}, skipped: [] };
+    if (!this.host || this.otherWork())
+      return { changes: {}, skipped: [], refused: 'The work changed.' };
+    const work = this.work;
     return this.enqueue(async () => {
       this.unread = false;
       const doc = this.session.doc.value;
@@ -549,6 +604,8 @@ export class PodSession {
       }
       if (Object.keys(files).some(shown)) this.reloads.value++;
       if (!intents.length) return { changes, skipped };
+      if (this.work !== work || this.otherWork())
+        return { changes: {}, skipped, refused: 'The work changed.' };
       const landed = land(intents);
       if (!landed.ok) {
         await this.putBack([...assets.keys()]);
@@ -770,12 +827,21 @@ export class PodSession {
     return { files, assets, skipped };
   }
 
-  async readFile(path: string): Promise<string | null> {
+  /** A request started in one work may not act on the next one's disk. */
+  private async commandHost() {
+    const work = this.session.doc.value.id;
     const host = await this.ensure();
+    if (work !== this.work || work !== this.session.doc.value.id || host !== this.host)
+      throw new Error('The work changed.');
+    return host;
+  }
+
+  async readFile(path: string): Promise<string | null> {
+    const host = await this.commandHost();
     return this.enqueue(() => host.readFile(`${this.projectDir}/${path}`));
   }
   async writeFile(path: string, text: string): Promise<void> {
-    const host = await this.ensure();
+    const host = await this.commandHost();
     await this.enqueue(async () => {
       this.unread = true;
       await host.writeFile(`${this.projectDir}/${path}`, text);
@@ -788,7 +854,7 @@ export class PodSession {
     command: string,
     options: { who: PodWho; timeoutMs?: number } = { who: 'you' },
   ): Promise<PodRunResult> {
-    const host = await this.ensure();
+    const host = await this.commandHost();
     const timeoutMs = Math.min(
       MAX_COMMAND_TIMEOUT,
       Math.max(1000, options.timeoutMs ?? COMMAND_TIMEOUT),
@@ -804,10 +870,10 @@ export class PodSession {
       });
     });
     this.end(entry, result);
-    // A command may have stopped the dev server, or fixed what kept it from starting: start it again.
-    if (!this.dev?.running) {
+    // A command may have stopped the project builder, or fixed what kept it from starting: start it again.
+    if (host === this.host && !this.otherWork() && !this.builder?.running) {
       this.crashes = 0;
-      await this.restartDev();
+      await this.ensureBuilder();
     }
     return result;
   }
@@ -816,7 +882,10 @@ export class PodSession {
   async runForYou(
     command: string,
   ): Promise<{ result: PodRunResult; changed: string[]; skipped: string[] }> {
+    const work = this.session.doc.value.id;
     const result = await this.bash(command, { who: 'you' });
+    if (this.session.doc.value.id !== work)
+      return { result, changed: [], skipped: ['The work changed.'] };
     const { changes, skipped, refused } = await this.keepChanges(intents => {
       const r = this.session.commit(intents, {
         author: { kind: 'human' },
@@ -863,26 +932,34 @@ export class PodSession {
     const host = this.host!;
     return this.enqueue(async () => {
       if (!this.holds(doc)) return 'changed';
-      // Relative addresses: the built pages work from any folder they are served from.
-      const build = 'npm run build -- --base ./';
-      if ((await this.system(build, `${build} (for the playable build)`)).exitCode !== 0)
-        return null;
-      // The pod reads files back as text: each built file goes as base64, one per line,
-      // in den-kit's own folder of the pod's home (outside the project).
-      const listing = `${host.home}/.den-kit/built-parts.txt`;
-      const dump = await host.run(
-        `mkdir -p "${host.home}/.den-kit" && cd dist && find . -type f | sort | while IFS= read -r f; do printf '%s\\t' "\${f#./}"; base64 < "$f" | tr -d '\\n'; printf '\\n'; done > "${listing}"`,
-        { cwd: this.projectDir, timeoutMs: 120_000 },
-      );
-      const text = dump.exitCode === 0 ? await host.readFile(listing) : null;
-      if (text === null) return null;
-      const files: Record<string, Uint8Array> = {};
-      for (const line of text.split('\n')) {
-        const tab = line.indexOf('\t');
-        if (tab <= 0) continue;
-        const bytes = atob(line.slice(tab + 1));
-        files[line.slice(0, tab)] = Uint8Array.from(bytes, c => c.charCodeAt(0));
+      if (doc.id !== this.work || this.otherWork()) return 'changed';
+      await this.ensureBuilder();
+      const worker = this.builder!;
+      const control = host.home + '/.den-kit/build';
+      const id = crypto.randomUUID();
+      await host.writeFile(control + '/request', id);
+      const deadline = Date.now() + 120_000;
+      for (;;) {
+        if (!worker.running || Date.now() > deadline)
+          throw new Error('The project build did not finish.');
+        const done = await host.readFile(control + '/done');
+        if (done) {
+          const result = JSON.parse(done);
+          if (result.id === id) {
+            if (result.error) {
+              this.note(result.error);
+              return null;
+            }
+            break;
+          }
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
       }
+      const output = await host.readFile(control + '/files');
+      if (!output) return null;
+      const files: Record<string, Uint8Array> = Object.create(null);
+      for (const [name, encoded] of Object.entries(JSON.parse(output) as Record<string, string>))
+        files[name] = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
       return files;
     });
   }
@@ -1155,7 +1232,7 @@ export class PodSession {
     if (!first && pkg === this.installedFor) return;
     const started = performance.now();
     const ready = this.state.value === 'ready';
-    const paused = !first && !!this.dev?.running;
+    const paused = !first && !!this.builder?.running;
     this.set('installing', 'Installing project dependencies…');
     let r: PodRunResult;
     try {
@@ -1190,31 +1267,31 @@ export class PodSession {
     }
     this.installFailed = false;
     this.installedFor = pkg;
-    // A dev server stopped for the install is starting again, and says when it is ready.
-    if (!paused && (ready || this.portal.value)) this.set('ready', 'Ready.');
+    // The builder may have finished restarting before npm returned its result.
+    if ((!paused && ready) || (paused && this.builder?.running && this.state.value === 'starting'))
+      this.set('ready', 'Ready.');
   }
 
   /**
    * Run an install with nothing else running: everything in the pod stops while it
-   * reaches the network (the dev server runs the work's own code, such as
+   * reaches the network (the project builder runs the work's own code, such as
    * vite.config.ts, and commands may have left processes in the background), and
-   * the dev server starts again after.
+   * the project builder starts again after.
    */
   private async alone<T>(install: () => Promise<T>): Promise<T> {
-    const dev = this.dev?.running ? this.dev : null;
-    if (dev) {
-      this.paused = dev;
-      this.portal.value = null;
-      await dev.stop();
+    const builder = this.builder?.running ? this.builder : null;
+    if (builder) {
+      this.paused = builder;
+      await builder.stop();
     }
     try {
       // When that cannot be made sure, nothing is installed and the network stays closed.
       await this.host!.stopAll();
       return await install();
     } finally {
-      if (dev) {
+      if (builder) {
         this.paused = null;
-        void this.restartDev();
+        await this.ensureBuilder();
       }
     }
   }
@@ -1236,88 +1313,101 @@ export class PodSession {
   }
 
   /** Install packages without keeping them in package.json (the pod check). */
-  installPackages(specs: string): Promise<PodRunResult> {
+  async installPackages(specs: string): Promise<PodRunResult> {
+    await this.ensure();
     return this.enqueue(async () => {
-      await this.ensure();
       return this.alone(() =>
         this.npm(`${NPM_INSTALL} --no-save ${specs}`, `npm install ${specs}`, 300_000),
       );
     });
   }
 
-  /** Start the dev server unless it is starting already. */
-  private restartDev(): Promise<void> {
-    this.devStart ??= this.startDev()
+  /** Start the project builder unless it is starting already. */
+  private ensureBuilder(): Promise<void> {
+    if (this.builder?.running) return Promise.resolve();
+    this.builderStart ??= this.startBuilder()
       .catch(() => undefined)
       .finally(() => {
-        this.devStart = null;
+        this.builderStart = null;
       });
-    return this.devStart;
+    return this.builderStart;
   }
 
-  private async startDev() {
+  private async startBuilder() {
+    if (this.builder?.running) return;
     const host = this.host!;
     const started = performance.now();
-    this.set('starting', 'Starting the project preview…');
-    this.portal.value = null;
-    const env: Record<string, string> = { PORT: String(DEV_PORT) };
-    // Where file watching does not see folders made after the server started: src/parts is made before it
-    // starts, and the template's vite.config.ts looks for other new folders (KIT_WATCH_NEW_FOLDERS).
-    if (host.watchMissesNewFolders) env.KIT_WATCH_NEW_FOLDERS = '1';
-    this.devOutput.value = '';
-    const entry = this.begin('den-kit', 'npm run dev');
-    // exec: the script runs as npm, so stopping it stops the dev server too.
-    const dev = host.start('dev', 'mkdir -p src/parts && exec npm run dev', {
-      cwd: this.projectDir,
-      env,
-      onOutput: text => {
-        this.devOutput.value = keepEnd(this.devOutput.value + text, 20_000);
+    const control = host.home + '/.den-kit/build';
+    await host.writeFile(control + '/request', '');
+    await host.writeFile(this.projectDir + '/node_modules/.den-kit-builder.mjs', buildProcess);
+    const entry = this.begin('den-kit', 'Start project builder');
+    this.set('starting', 'Starting the project builder…');
+    this.builderOutput.value = '';
+    const worker = host.start(
+      'build',
+      `exec node node_modules/.den-kit-builder.mjs ${q(control)}`,
+      {
+        cwd: this.projectDir,
+        onOutput: text => {
+          this.builderOutput.value = keepEnd(this.builderOutput.value + text, 20_000);
+        },
       },
-    });
-    this.dev = dev;
-    void dev.done.then(() => {
+    );
+    this.builder = worker;
+    const epoch = ++this.buildEpoch;
+    const ended = () => {
       this.end(entry, {
         exitCode: null,
-        output: dev.output(),
+        output: worker.output(),
         timedOut: false,
-        ms: Math.round(performance.now() - started),
+        ms: performance.now() - started,
       });
-      if (this.dev !== dev || this.disposed || this.paused === dev) return;
-      // It stopped by itself (a crash, a broken config, a command that killed it): start it again, but not forever.
-      this.crashes = performance.now() - started < 15_000 ? this.crashes + 1 : 0;
+      if (
+        this.builder !== worker ||
+        this.disposed ||
+        this.paused === worker ||
+        this.otherWork() ||
+        this.buildEpoch !== epoch
+      )
+        return;
+      this.crashes = performance.now() - started < 15000 ? this.crashes + 1 : 0;
       if (this.crashes >= 3) {
         this.set(
           'failed',
-          'The project preview keeps stopping.',
-          'Ask the AI to check the project, or inspect the terminal output. Run a command after fixing the project to start the preview again.',
+          'The project builder keeps stopping.',
+          'Check the project and its terminal output, then retry.',
         );
         return;
       }
-      this.set('starting', 'The project preview stopped; restarting…');
-      void this.restartDev();
-    });
-    // Wait for its address (a portal); a pod takes a while on the first start.
+      this.set('starting', 'Restarting the project builder…');
+      void Promise.resolve(this.builderStart).then(() => {
+        if (this.builder === worker && !this.disposed && !this.otherWork())
+          return this.ensureBuilder();
+      });
+    };
+    void worker.done.then(ended, ended);
     const deadline = Date.now() + 180_000;
-    while (!this.portal.value && dev.running && Date.now() < deadline)
-      await new Promise(r => setTimeout(r, 200));
-    if (this.dev !== dev || this.disposed || this.paused === dev) return;
-    this.timings.value = { ...this.timings.value, devMs: Math.round(performance.now() - started) };
-    if (this.portal.value) {
-      // After a failed install the preview runs again, and the install's guidance stays.
-      if (!this.installFailed) this.set('ready', 'Ready.');
-      this.progress(entry, `\n(dev server at ${this.portal.value})\n`);
-    } else if (!dev.running)
-      this.set(
-        'failed',
-        'The project preview stopped before it was ready.',
-        'Ask the AI to check the project, or inspect the terminal output.',
-      );
-    else
-      this.set(
-        'failed',
-        'The project preview did not become ready in time.',
-        'Close and reopen den-kit, then try again.',
-      );
+    while (worker.running && this.builder === worker && !this.otherWork()) {
+      if (
+        this.builderOutput.value.split('\n').some(line => line.trim() === 'Project builder ready.')
+      )
+        break;
+      if (Date.now() >= deadline) {
+        this.set(
+          'failed',
+          'The project builder did not start.',
+          'Close and reopen den-kit, then try again.',
+        );
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (!worker.running || this.builder !== worker || this.otherWork() || this.disposed) return;
+    this.timings.value = {
+      ...this.timings.value,
+      builderMs: Math.round(performance.now() - started),
+    };
+    if (!this.installFailed) this.set('ready', 'Ready.');
   }
 
   /** Commit the project in the pod (one commit per AI request; nothing to commit is fine). */
@@ -1349,7 +1439,6 @@ export class PodSession {
       status: () => ({
         state: this.state.value,
         message: this.message.value,
-        portal: this.portal.value,
       }),
     };
   }
@@ -1384,7 +1473,7 @@ export class PodSession {
   dispose() {
     this.disposed = true;
     this.stopWatch?.();
-    this.portalWatch?.();
+    this.stopWork();
     this.host?.dispose?.();
   }
 }

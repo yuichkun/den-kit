@@ -1,4 +1,4 @@
-// Loopback server for the editor, work sandboxes and page telemetry.
+// Loopback server for the editor and page telemetry.
 // Trust model: a connection must come from den-kit's page's Origin and present
 // the per-launch token in its first message within a few seconds; otherwise it
 // is closed with a code that says why (see CLOSE in bridge/protocol.ts).
@@ -18,11 +18,9 @@ import { EditorTurns } from './turns.ts';
 import type { AgentRuntime } from './runtime.ts';
 import type { AIAccess, RuntimeStatus } from '../src/host/ai.ts';
 import { Telemetry } from './telemetry.ts';
-import type { SandboxServer, SandboxWork } from '../desktop/sandbox.ts';
 
 export const BRIDGE_VERSION = 'den-kit-bridge/1';
 export const TOKEN_PATH = '/__kit/token';
-export const SANDBOX_PATH = '/__kit/sandbox';
 const MAX_TELEMETRY_BYTES = 64 * 1024;
 
 export interface BridgeOptions {
@@ -38,13 +36,6 @@ export interface BridgeOptions {
   log?: (line: string) => void;
   /** Packaged desktop app: serve its built renderer from the same loopback origin. */
   handleHttp?: (req: IncomingMessage, res: ServerResponse) => void;
-  /** The works' sandbox origins on this server (desktop/sandbox.ts), when the host serves code parts here. */
-  sandbox?: SandboxServer;
-  /**
-   * The development host: the page opens and closes works on the sandbox through POST /__kit/sandbox (with the
-   * bridge's token), as the desktop app's page does through its preload bridge.
-   */
-  sandboxControl?: boolean;
 }
 
 interface Tab {
@@ -101,59 +92,9 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
     for (const tab of tabs) send(tab.socket, { t: 'status', status: value });
   });
   const originAllowed = (origin: string | undefined) => !!origin && origins.has(origin);
-  /** POST /__kit/sandbox from the development host's page: open or close a work's sandbox origin. */
-  function controlSandbox(sandbox: SandboxServer, req: IncomingMessage, res: ServerResponse) {
-    const deny = (status: number) => res.writeHead(status, { 'content-type': 'text/plain' }).end();
-    if (
-      req.method !== 'POST' ||
-      !isLoopbackHost(req.headers.host) ||
-      !originAllowed(req.headers.origin) ||
-      req.headers.authorization !== `Bearer ${token}`
-    ) {
-      deny(403);
-      return;
-    }
-    let body = '';
-    req.setEncoding('utf8');
-    req.on('data', (chunk: string) => {
-      body += chunk;
-      if (body.length > MAX_FRAME_BYTES) req.destroy();
-    });
-    req.on('end', () => {
-      try {
-        const m = JSON.parse(body) as {
-          op?: unknown;
-          work?: unknown;
-          settings?: Partial<SandboxWork>;
-        };
-        if (typeof m.work !== 'string') throw new Error('no work');
-        if (m.op === 'close') sandbox.close(m.work);
-        else if (m.op === 'open' && m.settings && typeof m.settings === 'object')
-          sandbox.open(m.work, {
-            portal: typeof m.settings.portal === 'string' ? m.settings.portal : null,
-            origins: Array.isArray(m.settings.origins) ? m.settings.origins.map(String) : [],
-            devices: (Array.isArray(m.settings.devices)
-              ? m.settings.devices.map(String)
-              : []) as SandboxWork['devices'],
-            // This host keeps contents in the page: the sandbox serves none of the work's files.
-            files: {},
-          });
-        else throw new Error('unknown operation');
-        res.writeHead(204).end();
-      } catch {
-        deny(400);
-      }
-    });
-  }
-
   // The page reads its per-launch token from its own origin with fetch().
   const server = createServer((req, res) => {
-    if (options.sandbox?.handle(req, res)) return;
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (options.sandbox && options.sandboxControl && url.pathname === SANDBOX_PATH) {
-      controlSandbox(options.sandbox, req, res);
-      return;
-    }
     if (req.method === 'GET' && url.pathname === TOKEN_PATH) {
       const site = req.headers['sec-fetch-site'];
       const dest = req.headers['sec-fetch-dest'];
@@ -181,7 +122,6 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
   server.on('upgrade', (req: IncomingMessage, socket, head) => {
-    if (options.sandbox?.upgrade(req, socket, head)) return;
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (url.pathname !== WS_PATH || !isLoopbackHost(req.headers.host)) {
       socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
@@ -348,7 +288,6 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
   });
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : 0;
-  if (options.sandbox && !options.sandbox.port) options.sandbox.port = port;
 
   return {
     port,
@@ -367,7 +306,6 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       tabs.clear();
       wss.close();
       // Connections still open (the frames' live reload, kept-alive requests) would hold the close forever.
-      options.sandbox?.closeConnections();
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
     },

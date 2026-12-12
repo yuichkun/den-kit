@@ -31,7 +31,7 @@ const session = props.session;
 const keyName = (shortcut: string) => session.keys.name(shortcut);
 provide(SESSION, session);
 // Code parts on any plugin drawn in the editor come from the work's pod (through the host's sandbox when it has one).
-provide(POD, session.codeParts?.source ?? session.pod);
+provide(POD, session.codeParts?.source ?? null);
 const view = ref<'patch' | 'plugin' | 'code' | 'project'>('patch');
 const projectView = ref<InstanceType<typeof ProjectView> | null>(null);
 /** Leaving Project unmounts the editor and its unkept draft. */

@@ -3,8 +3,7 @@
 // &host=<its origin>, and they talk with postMessage only:
 //   page → den-kit: hello (the part's settings), ready, set / end (moves), error,
 //                   log, picture (a PNG of the part), asset? (a file by path), key
-//                   (keys the part does not use), missing (no such part), hmr (the
-//                   dev server's connection; den-kit ignores it)
+//                   (keys the part does not use), missing (no such part)
 //   den-kit → page: init, props, controls, frame (sound + values), look, size, pixelRatio,
 //                   mode, picture? (asks for one), asset (a URL on the page's own origin, or bytes)
 import type { Audio, ControlValue, Kit, Part, PropSpecs, PropValues } from './index';
@@ -73,29 +72,6 @@ for (const level of ['error', 'warn', 'log', 'info'] as const) {
     post({ type: 'log', level, text: args.map(text).join(' ').slice(0, 2000) });
   };
 }
-if (import.meta.hot) {
-  import.meta.hot.on('vite:error', payload => {
-    const err = (
-      payload as {
-        err?: {
-          message?: string;
-          id?: string;
-          loc?: { file?: string; line?: number; column?: number };
-        };
-      }
-    ).err;
-    post({
-      type: 'error',
-      message: `Build error: ${err?.message ?? 'unknown'}`,
-      stack: err?.loc
-        ? `${err.loc.file ?? err.id ?? ''}:${err.loc.line ?? ''}:${err.loc.column ?? ''}`
-        : err?.id,
-    });
-  });
-  import.meta.hot.on('vite:ws:disconnect', () => post({ type: 'hmr', state: 'disconnected' }));
-  import.meta.hot.on('vite:ws:connect', () => post({ type: 'hmr', state: 'connected' }));
-}
-
 // Keys the part does not use go on to den-kit (undo, the computer keyboard's notes, Space…), so clicking a
 // part does not take the keyboard away. A part that uses a key calls preventDefault() on it.
 const typing = (t: EventTarget | null) =>

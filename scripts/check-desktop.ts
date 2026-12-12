@@ -1,6 +1,6 @@
 // Exercise the packaged renderer and desktop shell with a fresh profile.
 import { _electron as electron } from 'playwright';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
@@ -24,16 +24,6 @@ const profile = mkdtempSync(join(tmpdir(), 'den-kit-electron-check-'));
 const real = process.argv.includes('--real');
 const packaged = process.argv.includes('--packaged') || !!appPath;
 const quick = process.argv.includes('--quick');
-const operator = JSON.parse(
-  readFileSync(
-    packaged
-      ? join(packagedApp.resources, 'operator.json')
-      : join(root, '.desktop-build/resources/operator.json'),
-    'utf8',
-  ),
-);
-if (real && !quick && !operator.browserPodKey)
-  throw new Error('This build has no live Project workspace for the --real check.');
 let podDiskCheck: { persistent: boolean; rebootMs: number; packagesReused: boolean } | undefined;
 const diskMarker = randomUUID();
 // Keep one isolated origin across restarts without claiming the installed app's port.
@@ -110,15 +100,7 @@ try {
   assert.equal(facts.isolated, true);
   assert.equal(facts.secure, true);
   assert.equal(facts.node, 'undefined');
-  assert.equal(facts.podConfigured, Boolean(operator.browserPodKey));
-  assert.equal(
-    await page.evaluate(
-      key => window.denKitShell!.runtime.apiKey === key,
-      operator.browserPodKey ?? null,
-    ),
-    true,
-  );
-  console.log(JSON.stringify({ podKeyMatchesBundle: true }));
+  assert.equal(facts.podConfigured, true);
   console.log(
     JSON.stringify(
       await app.evaluate(({ app }) => ({
@@ -216,8 +198,12 @@ try {
     );
     assert.equal(await page.locator('[data-testid=pod-check]').isVisible(), false);
     assert.doesNotMatch(
-      await page.locator('[data-testid=project-view] .head').innerText(),
+      await page.getByTestId('pod-message').innerText(),
       /BrowserPod|Escentier|API key|npm install|dev server/,
+    );
+    assert.equal(
+      await page.getByRole('link', { name: 'Powered by BrowserPod' }).getAttribute('href'),
+      'https://browserpod.io/',
     );
     await page.locator('[data-testid=project-diagnostics] summary').click();
     await page.click('[data-testid=pod-check]');
@@ -260,8 +246,8 @@ try {
       const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
         .__kit;
       const pod = k.pod!;
-      const current = (pod as unknown as { dev: import('../src/host/workspace.ts').PodProcess })
-        .dev;
+      const current = (pod as unknown as { builder: import('../src/host/workspace.ts').PodProcess })
+        .builder;
       if (!current.running)
         throw new Error('The recovery check requires a running isolated preview.');
       const host = await pod.ensure();

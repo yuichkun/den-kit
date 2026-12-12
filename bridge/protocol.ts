@@ -1,5 +1,5 @@
 // Page ↔ bridge WebSocket protocol, for the hosts that run the agent runtime
-// behind a local bridge (desktop/ and dev/). The request and event types are the
+// behind a local bridge (desktop/ and web/). The request and event types are the
 // AI interface's (src/host/ai.ts); this file adds the wire messages. Dependency-free
 // and erasable-only, so the Node bridge (type stripping) and the page share it.
 import type {

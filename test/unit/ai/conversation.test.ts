@@ -104,17 +104,19 @@ describe("a work's conversation", () => {
     llm.dispose();
   });
 
-  it('a fresh start (a starter loaded) talks afresh; an AI replacing the patch keeps it', async () => {
+  it('a fresh start (a starter loaded) talks afresh, and the work before keeps its own; an AI replacing the patch keeps it', async () => {
     const storage = new HostStorage();
     const t = new FakeLlmTransport();
     const s = session(storage, t);
+    const before = s.doc.value.id;
     s.keepConversation('th-1');
     s.replace(s.doc.value, 'AI template', true, { kind: 'ai-llm', take: 'rq' });
-    expect(s.conversation.value).toBe('th-1');
+    expect([s.doc.value.id, s.conversation.value]).toEqual([before, 'th-1']);
     s.loadStarter('pad');
     expect(s.conversation.value).toBeNull();
     await tick();
-    expect([...storage.data.keys()]).toEqual([]);
+    expect(s.conversation.value).toBeNull();
+    expect([...storage.data]).toEqual([[`den-kit:conversation:${before}`, 'th-1']]);
   });
 
   it('undoing a fresh start goes back to the conversation before it, and redoing it to the one after', async () => {
@@ -146,7 +148,7 @@ describe("a work's conversation", () => {
     expect(requests.earlier.value.map(e => e.text)).toEqual(['make a bass']);
     s.redo();
     await tick();
-    expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-2', 'th-2']);
+    expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-2', 'th-1']);
     expect(requests.earlier.value.map(e => e.text)).toEqual(['a slow pad']);
     s.undo();
     await tick();
@@ -156,7 +158,30 @@ describe("a work's conversation", () => {
     llm.dispose();
   });
 
-  it('a work file imported over the work talks afresh; undoing the import goes back to the conversation before it', async () => {
+  it("a request sent at once after a fresh start is undone or redone goes on in that work's conversation", async () => {
+    const storage = new HostStorage();
+    const t = new FakeLlmTransport();
+    const s = session(storage, t);
+    const llm = new LlmController(s, new AiRequests(s), t as unknown as LlmTransport);
+    s.keepConversation('th-1');
+    s.loadStarter('pad');
+    const o = llm.run('a slow pad');
+    t.event(o.id, { kind: 'thread', thread: 'th-2', fresh: false });
+    t.done(o.id);
+    await tick();
+    // Before the storage can answer, the conversation of the work that comes back is there.
+    s.undo();
+    const back = llm.run('darker');
+    expect(t.last('llm.start')).toMatchObject({ thread: 'th-1', text: 'darker' });
+    t.done(back.id);
+    await tick();
+    s.redo();
+    llm.run('slower');
+    expect(t.last('llm.start')).toMatchObject({ thread: 'th-2', text: 'slower' });
+    llm.dispose();
+  });
+
+  it('a work file imported over the work talks afresh, and the work before keeps its own; undoing the import goes back to the conversation before it', async () => {
     const storage = new HostStorage();
     const t = new FakeLlmTransport();
     t.conversations.set('th-1', [
@@ -177,7 +202,7 @@ describe("a work's conversation", () => {
     expect(s.doc.value.name).toBe('From elsewhere');
     expect(s.conversation.value).toBeNull();
     await tick();
-    expect(storage.data.has(key)).toBe(false);
+    expect(storage.data.get(key)).toBe('th-1');
     s.undo();
     await tick();
     expect([s.conversation.value, storage.data.get(key)]).toEqual(['th-1', 'th-1']);
