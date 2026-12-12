@@ -86,7 +86,7 @@ describe('sketching for the AI', () => {
           timeout: 30000,
         },
       );
-      // A cutoff knob on the plugin (the inspector's "→ Plugin").
+      // A cutoff knob on the plugin (the inspector's Plugin column).
       await kit(page, k => k.select(['cut1']));
       await page.click('[data-expose=hz]');
       await page.click('[data-testid=view-plugin]');

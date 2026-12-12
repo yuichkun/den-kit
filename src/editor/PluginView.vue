@@ -848,7 +848,7 @@ const selectionBox = computed(() => {
                 ><kbd>{{ keyName('mod+E') }}</kbd> to edit, then</template
               >
               <kbd>{{ keyName('shift+Space') }}</kbd> to add text, shapes, pictures or controls — or
-              in the patch, press “→ Plugin” next to a knob.
+              in the patch, press + in the inspector’s Plugin column.
             </p>
           </div>
         </template>

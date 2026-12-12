@@ -52,7 +52,7 @@ includes.
    away lets go of the notes it held. Its All Notes Off lets go of every held note, and
    its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
-   Use “→ Plugin” in the patch inspector to expose an input as a control.
+   Use **+** in the patch inspector’s **Plugin** column to add a control wired to that input.
 
 In Patch and Plugin, drag the inspector's right edge to resize it. Use the arrow on
 the left panel to hide or show it. The editor remembers its width and visibility.

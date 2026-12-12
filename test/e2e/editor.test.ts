@@ -1,5 +1,6 @@
 // Editor flows driven through the real UI (mouse and keyboard).
 import { sha256 } from '../../src/work/files.ts';
+import { THEMES } from '../../src/editor/theme.ts';
 import { emptyDocument } from '../../src/work/schema.ts';
 import { writeWorkFile } from '../../src/work/work-file.ts';
 import { writeZip } from '../../src/work/zip.ts';
@@ -1257,20 +1258,25 @@ describe('patch editor', () => {
     await page.close();
   });
 
-  it("the inspector shows each input's value with its unit once, with Glide and → Plugin inside the panel", async () => {
+  it("the inspector shows each input's value with its unit once, with Glide and Plugin inside the panel", async () => {
     const { page } = await fresh();
     await kit(page, k => k.select(['fenv1']));
     const rows = page.locator('[data-testid=inspector] .row:has(.value-field)');
     await rows.first().waitFor();
+    assert.deepEqual(await page.getByTestId('inspector').locator('.column').allInnerTexts(), [
+      'Glide',
+      'Plugin',
+    ]);
     assert.deepEqual(
       (await rows.allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()),
-      [
-        'attack 3.0 ms Glide → Plugin',
-        'decay 180 ms Glide → Plugin',
-        'sustain 20.0 % Glide → Plugin',
-        'release 120 ms Glide → Plugin',
-      ],
+      ['attack 3.0 ms +', 'decay 180 ms +', 'sustain 20.0 % +', 'release 120 ms +'],
     );
+    for (const [i, name] of ['attack', 'decay', 'sustain', 'release'].entries()) {
+      const glide = rows.nth(i).getByRole('button', { name: `Glide ${name}`, pressed: true });
+      const add = rows.nth(i).getByRole('button', { name: `Add ${name} to Plugin` });
+      assert.equal(await glide.getAttribute('data-glide'), name);
+      assert.equal(await add.getAttribute('data-expose'), name);
+    }
     for (const id of ['fenv1', 'gain1', 'cut1']) {
       await page.evaluate(m => (window as any).__kit.select([m]), id);
       const outside = await page.evaluate(() => {
@@ -1285,6 +1291,84 @@ describe('patch editor', () => {
       });
       assert.deepEqual(outside, [], id);
     }
+    await page.close();
+  });
+
+  it('keeps parameter values and their units on one line with actions under their headings at minimum width in every theme', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => {
+      const result = k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'dyn1', type: 'den.dynamics', values: { thresholdDb: -39.87 } },
+        },
+        {
+          op: 'addNode',
+          node: { id: 'dyn2', type: 'den.dynamics', values: { thresholdDb: -120 } },
+        },
+        {
+          op: 'addNode',
+          node: { id: 'lfo2', type: 'den.musicalLfo', values: { phaseOffset: -1 } },
+        },
+        { op: 'addNode', node: { id: 'echo2', type: 'den.delayFx', values: { beatsLeft: 16 } } },
+      ]);
+      if (!result.ok) throw result.error;
+      k.select(['dyn1']);
+    });
+    const dock = page.getByTestId('inspector-dock');
+    await dock.locator('.resizer').hover();
+    await page.mouse.down();
+    await page.mouse.move(120, 300);
+    await page.mouse.up();
+    assert.equal((await dock.boundingBox())!.width, 270);
+    const inspector = page.getByTestId('inspector');
+    const threshold = inspector.locator('.value-field[title^="thresholdDb:"]');
+    assert.equal(await threshold.innerText(), '-39.87 dB');
+    const release = inspector.locator('.row:has([data-glide=detectorRelease]) label');
+    assert.equal(await release.textContent(), 'detectorRelease');
+    for (const [id, value] of [
+      ['dyn1', '-39.87 dB'],
+      ['dyn2', '-120.0 dB'],
+      ['lfo2', '-1.00 cycles'],
+      ['echo2', '16.00 beats'],
+    ] as const) {
+      await page.evaluate(id => (window as any).__kit.select([id]), id);
+      assert.ok(await inspector.getByText(value, { exact: true }).isVisible(), value);
+      for (const theme of THEMES) {
+        const broken = await inspector.evaluate(async (panel, theme) => {
+          document.documentElement.dataset.theme = theme;
+          await new Promise(requestAnimationFrame);
+          await document.fonts.ready;
+          const rect = (el: Element) => el.getBoundingClientRect();
+          const center = (el: Element) => rect(el).left + rect(el).width / 2;
+          return [...panel.querySelectorAll('.row:has(.value-field)')]
+            .filter(row => {
+              const field = row.querySelector('.value-field')!;
+              const text = document.createRange();
+              text.selectNodeContents(field);
+              const box = text.getBoundingClientRect();
+              if (
+                text.getClientRects().length !== 1 ||
+                box.left < rect(field).left ||
+                box.right > rect(field).right
+              )
+                return true;
+              return ['glide', 'target'].some(action => {
+                const button = row.querySelector('button.' + action);
+                if (!button) return false;
+                const header = panel.querySelector('.column.' + action)!;
+                return (
+                  Math.abs(center(button) - center(header)) > 1 ||
+                  rect(button).right > rect(panel).right
+                );
+              });
+            })
+            .map(row => row.textContent);
+        }, theme.id);
+        assert.deepEqual(broken, [], `${id} in ${theme.name}`);
+      }
+    }
+    assert.deepEqual(errors, []);
     await page.close();
   });
 
