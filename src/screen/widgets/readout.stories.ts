@@ -3,6 +3,8 @@ import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { html } from 'lit';
 import { expect } from 'storybook/test';
 import { contrastRatio, luminance } from '../contrast.ts';
+import { DkKnob } from './knob.ts';
+import { DkSlider } from './slider.ts';
 import { partOf } from './story-gestures.ts';
 
 export default { title: 'Controls/Value' } satisfies Meta;
@@ -51,7 +53,10 @@ export const Inside: StoryObj = {
   `,
   play: async ({ canvasElement }) => {
     await document.fonts.ready;
-    for (const control of canvasElement.querySelectorAll('dk-knob, dk-slider')) {
+    const controls = canvasElement.querySelectorAll('dk-knob, dk-slider');
+    await expect(controls).toHaveLength(7);
+    for (const control of controls) {
+      await expect(control).toBeInstanceOf(control.localName === 'dk-knob' ? DkKnob : DkSlider);
       const value = partOf(control, '.inside');
       await expect(value).toBeVisible();
       await expect(value.textContent).toBe('-12.0 dB');
