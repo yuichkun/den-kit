@@ -243,7 +243,7 @@ describe('LlmWorkspace', () => {
     expect(r.text).toContain(`Unknown op "noSuchOp". Valid ops: ${ops.join(', ')}.\n`);
     for (const op of ['addControl', 'putFace', 'makeScreenPart', 'placeMyPart', 'wearLook'])
       expect(ops).toContain(op);
-    // Edits people's operations use that this tool does not take are not offered.
+    // Only the tool's public operations are offered.
     expect(r.text).not.toMatch(/setCode|setUnderlay|removeAsset|setProjectFiles|importPart/);
     expect(landed).toEqual([]);
   });
@@ -690,9 +690,10 @@ describe('LlmWorkspace', () => {
         { color: '#8a5a32', share: 0.4 },
       ],
     };
-    const { ws } = workspace({
+    const { ws, state } = workspace({
       images: true,
-      viewPicture: async id => (id === 'assets/den-kit/wood.jpg' ? seen : null),
+      viewPicture: async id =>
+        id === 'assets/den-kit/wood.jpg' || id === 'assets/photo.png' ? seen : null,
     });
     const r = await ws.call('kit_view_picture', { id: 'assets/den-kit/wood.jpg' });
     expect(r.success).toBe(true);
@@ -703,6 +704,26 @@ describe('LlmWorkspace', () => {
     const missing = await ws.call('kit_view_picture', { id: 'my-photo' });
     expect(missing.success).toBe(false);
     expect(missing.text).toMatch(/No picture "my-photo"\. This patch has no pictures\./);
+    state.live = applyIntents(
+      state.live,
+      [
+        {
+          op: 'addAsset',
+          asset: {
+            id: 'assets/photo.png',
+            name: 'photo.png',
+            mime: 'image/png',
+            bytes: 10,
+            hash: `sha256-${'a'.repeat(64)}`,
+          },
+        },
+      ],
+      catalog,
+    ).doc;
+    const photo = await ws.call('kit_view_picture', { id: 'assets/photo.png' });
+    expect(photo.success).toBe(true);
+    expect(photo.text).toContain('Picture assets/photo.png: 1024×1024. Main colours: #5a3a22');
+    expect(photo.imageDataUrl).toMatch(/^data:image\/png;base64,/);
     const plain = workspace({ images: false, viewPicture: async () => seen });
     expect(
       (await plain.ws.call('kit_view_picture', { id: 'assets/den-kit/wood.jpg' })).imageDataUrl,

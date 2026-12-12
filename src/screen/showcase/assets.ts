@@ -164,10 +164,8 @@ export const PICTURE_DOC: Readonly<Record<string, string>> = {
     "A brass knob seen from above, pointer at 12 o'clock, transparent around it (for the image knob skin).",
   'assets/den-kit/screw.svg':
     'A slotted steel screw head, transparent around it (for the corners of plates).',
-  'assets/den-kit/sketch-pads.svg':
-    'A pencil layout sketch of a pad grid on paper (an example of a reference picture).',
-  'assets/den-kit/sketch-pedal.svg':
-    'A pencil layout sketch of a guitar pedal on paper (an example of a reference picture).',
+  'assets/den-kit/sketch-pads.svg': 'A pencil layout sketch of a pad grid on paper.',
+  'assets/den-kit/sketch-pedal.svg': 'A pencil layout sketch of a guitar pedal on paper.',
   'assets/den-kit/sunset-sky.jpg':
     'Blue evening sky with orange and pink clouds, a darker band at the bottom (photo, 3:2).',
   'assets/den-kit/wood.jpg': 'Warm mid-brown wood grain running sideways (texture, square, tiles).',

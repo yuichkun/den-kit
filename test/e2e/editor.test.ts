@@ -1,12 +1,20 @@
 // Editor flows driven through the real UI (mouse and keyboard).
 import { sha256 } from '../../src/work/files.ts';
+import { THEMES } from '../../src/editor/theme.ts';
 import { emptyDocument } from '../../src/work/schema.ts';
 import { writeWorkFile } from '../../src/work/work-file.ts';
 import { writeZip } from '../../src/work/zip.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Locator, Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  openKit,
+  reloadKit,
+  startAudio,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 
 let h: Harness;
 before(async () => {
@@ -1257,20 +1265,25 @@ describe('patch editor', () => {
     await page.close();
   });
 
-  it("the inspector shows each input's value with its unit once, with Glide and → Plugin inside the panel", async () => {
+  it("the inspector shows each input's value with its unit once, with Glide and Plugin inside the panel", async () => {
     const { page } = await fresh();
     await kit(page, k => k.select(['fenv1']));
     const rows = page.locator('[data-testid=inspector] .row:has(.value-field)');
     await rows.first().waitFor();
+    assert.deepEqual(await page.getByTestId('inspector').locator('.column').allInnerTexts(), [
+      'Glide',
+      'Plugin',
+    ]);
     assert.deepEqual(
       (await rows.allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()),
-      [
-        'attack 3.0 ms Glide → Plugin',
-        'decay 180 ms Glide → Plugin',
-        'sustain 20.0 % Glide → Plugin',
-        'release 120 ms Glide → Plugin',
-      ],
+      ['attack 3.0 ms +', 'decay 180 ms +', 'sustain 20.0 % +', 'release 120 ms +'],
     );
+    for (const [i, name] of ['attack', 'decay', 'sustain', 'release'].entries()) {
+      const glide = rows.nth(i).getByRole('button', { name: `Glide ${name}`, pressed: true });
+      const add = rows.nth(i).getByRole('button', { name: `Add ${name} to Plugin` });
+      assert.equal(await glide.getAttribute('data-glide'), name);
+      assert.equal(await add.getAttribute('data-expose'), name);
+    }
     for (const id of ['fenv1', 'gain1', 'cut1']) {
       await page.evaluate(m => (window as any).__kit.select([m]), id);
       const outside = await page.evaluate(() => {
@@ -1285,6 +1298,160 @@ describe('patch editor', () => {
       });
       assert.deepEqual(outside, [], id);
     }
+    await page.close();
+  });
+
+  it('keeps parameter values and their units on one line with actions under their headings at minimum width in every theme', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => {
+      const result = k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'dyn1', type: 'den.dynamics', values: { thresholdDb: -39.87 } },
+        },
+        {
+          op: 'addNode',
+          node: { id: 'dyn2', type: 'den.dynamics', values: { thresholdDb: -120 } },
+        },
+        {
+          op: 'addNode',
+          node: { id: 'lfo2', type: 'den.musicalLfo', values: { phaseOffset: -1 } },
+        },
+        { op: 'addNode', node: { id: 'echo2', type: 'den.delayFx', values: { beatsLeft: 16 } } },
+      ]);
+      if (!result.ok) throw result.error;
+      k.select(['dyn1']);
+    });
+    const dock = page.getByTestId('inspector-dock');
+    await dock.locator('.resizer').hover();
+    await page.mouse.down();
+    await page.mouse.move(120, 300);
+    await page.mouse.up();
+    assert.equal((await dock.boundingBox())!.width, 270);
+    const inspector = page.getByTestId('inspector');
+    const threshold = inspector.locator('.value-field[title^="thresholdDb:"]');
+    assert.equal(await threshold.innerText(), '-39.87 dB');
+    const release = inspector.locator('.row:has([data-glide=detectorRelease]) label');
+    assert.equal(await release.textContent(), 'detectorRelease');
+    for (const [id, value] of [
+      ['dyn1', '-39.87 dB'],
+      ['dyn2', '-120.0 dB'],
+      ['lfo2', '-1.00 cycles'],
+      ['echo2', '16.00 beats'],
+    ] as const) {
+      await page.evaluate(id => (window as any).__kit.select([id]), id);
+      assert.ok(await inspector.getByText(value, { exact: true }).isVisible(), value);
+      for (const theme of THEMES) {
+        const broken = await inspector.evaluate(async (panel, theme) => {
+          document.documentElement.dataset.theme = theme;
+          await new Promise(requestAnimationFrame);
+          await document.fonts.ready;
+          const rect = (el: Element) => el.getBoundingClientRect();
+          const center = (el: Element) => rect(el).left + rect(el).width / 2;
+          return [...panel.querySelectorAll('.row:has(.value-field)')]
+            .filter(row => {
+              const field = row.querySelector('.value-field')!;
+              const text = document.createRange();
+              text.selectNodeContents(field);
+              const box = text.getBoundingClientRect();
+              if (
+                text.getClientRects().length !== 1 ||
+                box.left < rect(field).left ||
+                box.right > rect(field).right
+              )
+                return true;
+              return ['glide', 'target'].some(action => {
+                const button = row.querySelector('button.' + action);
+                if (!button) return false;
+                const header = panel.querySelector('.column.' + action)!;
+                return (
+                  Math.abs(center(button) - center(header)) > 1 ||
+                  rect(button).right > rect(panel).right
+                );
+              });
+            })
+            .map(row => row.textContent);
+        }, theme.id);
+        assert.deepEqual(broken, [], `${id} in ${theme.name}`);
+      }
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('removes a dedicated plugin control and its cable together after reopening, with one undo', async () => {
+    const { page, errors } = await fresh();
+    await page.locator('.vue-flow__node[data-id=cut1] header').click();
+    const before = await snapshot(page);
+    await page.click('[data-expose=hz]');
+    const withControl = await snapshot(page);
+    await kit(page, k => k.saveNow());
+    await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
+    await reloadKit(page);
+    await startAudio(page);
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.equal(await snapshot(page), withControl);
+    await page.locator('.vue-flow__node[data-id=cut1] header').click();
+    const remove = page.getByRole('button', { name: /^Remove knob1 and disconnect / });
+    assert.match((await remove.getAttribute('title'))!, /click to disconnect only/);
+    await remove.click();
+    assert.equal(await snapshot(page), before);
+    assert.ok(await page.locator('[data-expose=hz]').isVisible());
+    await page.getByTestId('view-plugin').click();
+    const knob = page.locator('[data-widget=knob1]');
+    assert.equal(await knob.count(), 0);
+    await page.keyboard.press('ControlOrMeta+z');
+    assert.equal(await snapshot(page), withControl);
+    await knob.waitFor();
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    assert.equal(await snapshot(page), before);
+    await knob.waitFor({ state: 'detached' });
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('keeps the control on Alt-click and when it is wired by hand or shared', async () => {
+    const { page, errors } = await fresh();
+    await page.locator('.vue-flow__node[data-id=cut1] header').click();
+    const cables = await edgeCount(page);
+    await page.click('[data-expose=hz]');
+    const count = await nodeCount(page);
+    await page
+      .getByRole('button', { name: /^Remove knob1 and disconnect / })
+      .click({ modifiers: ['Alt'] });
+    assert.equal(await nodeCount(page), count);
+    assert.equal(await edgeCount(page), cables);
+    const disconnect = page.getByRole('button', { name: /^Disconnect .* from knob1\.out$/ });
+    await kit(page, k =>
+      k.commit([
+        { op: 'connect', from: { node: 'knob1', port: 'out' }, to: { node: 'cut1', port: 'hz' } },
+      ]),
+    );
+    await disconnect.click();
+    assert.equal(await nodeCount(page), count);
+    assert.equal(await edgeCount(page), cables);
+    await page.click('[data-expose=hz]');
+    await kit(page, k =>
+      k.commit([
+        {
+          op: 'connect',
+          from: { node: 'knob2', port: 'out' },
+          to: { node: 'filter1', port: 'resonance' },
+        },
+      ]),
+    );
+    await page.getByRole('button', { name: /^Disconnect .* from knob2\.out$/ }).click();
+    assert.equal(await nodeCount(page), count + 1);
+    assert.equal(await edgeCount(page), cables + 1);
+    assert.ok(await page.locator('[data-expose=hz]').isVisible());
+    assert.ok(
+      await kit(page, k =>
+        Object.values<any>(k.doc.value.edges).some(
+          e => e.from.node === 'knob2' && e.to.node === 'filter1' && e.to.port === 'resonance',
+        ),
+      ),
+    );
+    assert.deepEqual(errors, []);
     await page.close();
   });
 

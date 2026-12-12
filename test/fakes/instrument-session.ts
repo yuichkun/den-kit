@@ -278,22 +278,14 @@ export async function instrumentSession() {
             });
           }
           if (phrase === 'design the screen') {
-            if (last.toolName === 'kit_get_plugin' && result.includes('No design brief yet'))
+            if (last.toolName === 'kit_get_plugin' && result.includes('Look tokens:'))
               return call('kit_ui_reference', { topic: 'skins', control: 'knob' });
             if (last.toolName === 'kit_ui_reference')
-              return call('kit_apply_ops', {
-                ops: [
-                  {
-                    op: 'setBrief',
-                    brief: 'Night-drive bass with cyan dials and a dark blue panel.',
-                  },
-                ],
-              });
-            if (outputs.length === 3) return call('kit_apply_ops', { ops: nightScreen });
+              return call('kit_apply_ops', { ops: nightScreen });
             if (last.toolName === 'kit_apply_ops') return call('kit_look');
             if (last.toolName === 'kit_look') {
               const fixes = correctLayout(result);
-              if (fixes.length && outputs.length < 7) return call('kit_apply_ops', { ops: fixes });
+              if (fixes.length && outputs.length < 6) return call('kit_apply_ops', { ops: fixes });
               // Wiring the three knobs changed the sound graph too.
               if (result.includes('found nothing to fix'))
                 return call('kit_listen', { phrase: 'bass', seconds: 1.5 });

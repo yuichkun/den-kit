@@ -142,8 +142,7 @@ The same part can be placed several times with different props.
 
 ## Making it good
 
-- Make the screen fit this work (its name, its sound, the design brief, the
-  reference pictures) — not a generic template.
+- Make the screen fit the work’s name, sound and visual style.
 - Use the work's look (the `--dk-*` variables) unless the part is meant to stand
   out; size canvas buffers with `kit.pixelRatio`; keep text readable.
 - Keep it light: it runs inside a plugin. One animation loop through

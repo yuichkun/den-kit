@@ -1,12 +1,11 @@
 // The plugin's own screen beyond the widget nodes: its look (colours, fonts,
 // background, control skins, CSS), the decorations that live only on the plugin
 // (text, shapes, images, SVG, LEDs, canvases, code parts), their stacking order and
-// groups, the reference picture laid under the editor, and the assets (pictures,
-// fonts) all of these use. Pure data and checks: ops.ts edits it, persistence.ts
-// loads it, the plugin renderer draws it. Every value that reaches CSS passes a
-// check here first (colours, numbers, asset references), and the look's CSS is
-// written out again by css.ts, so a patch file or an AI edit cannot smuggle
-// anything into the page.
+// groups, and the assets (pictures, fonts) all of these use. Pure data and
+// checks: ops.ts edits it, persistence.ts loads it, the plugin renderer draws it.
+// Every value that reaches CSS passes a check here first (colours, numbers,
+// asset references), and the look's CSS is written out again by css.ts, so a
+// patch file or an AI edit cannot smuggle anything into the page.
 import { cssUrls, scopedCss } from './css.ts';
 import type { Catalog } from './catalog.ts';
 import type { PatchDocument } from './schema.ts';
@@ -304,6 +303,8 @@ export type Fill = FillCommon &
     | { kind: 'image'; asset: string; fit: 'cover' | 'contain' | 'stretch' | 'tile'; size?: number }
   );
 export interface Shadow {
+  /** The effect's name in the inspector, independent of its editable offsets and blur. */
+  preset?: 'shadow' | 'glow';
   x: number;
   y: number;
   blur: number;
@@ -317,13 +318,15 @@ export interface ElementStyle {
   stroke?: { color: string; width: number; style: 'solid' | 'dashed' | 'dotted' };
   radius?: number;
   opacity?: number;
-  /** Drop shadows, inner shadows and glows (a glow is a shadow with no offset). */
+  /** Drop shadows, inner shadows and glows. */
   shadows?: Shadow[];
   rotate?: number;
   blend?: BlendMode;
   blur?: number;
 }
 export interface TextShadow {
+  /** The effect's name in the inspector, independent of its editable offsets and blur. */
+  preset?: 'glow' | 'engrave';
   x: number;
   y: number;
   blur: number;
@@ -424,11 +427,6 @@ export interface Look {
   /** Plugin-wide CSS, scoped to the plugin. Only url(asset:PATH) may load anything. */
   css?: string;
 }
-export interface Underlay {
-  asset: string;
-  opacity: number;
-  visible: boolean;
-}
 export interface PluginUi {
   look: Look;
   elements: Record<string, UiElement>;
@@ -436,10 +434,6 @@ export interface PluginUi {
   order: string[];
   /** Group id → members (element or widget node ids). An id belongs to one group at most. */
   groups: Record<string, string[]>;
-  /** A reference picture shown under the plugin while editing (never in play). */
-  underlay?: Underlay;
-  /** The design brief: the idea, palette, type and layout in a few lines, written by the person or the AI, kept to on later edits. */
-  brief?: string;
   /**
    * The origins the code parts need, each with a reason. The person allows them for the work on their computer
    * (the host keeps that, never the work); until then the code parts cannot reach them.
@@ -479,7 +473,6 @@ export const LIMITS = {
   stops: 16,
   shadows: 6,
   props: 32,
-  brief: 2000,
   network: 20,
   reason: 200,
 } as const;
@@ -632,7 +625,7 @@ function checkFills(v: unknown, ctx: CheckContext): Fill[] {
 function checkShadow(v: unknown): Shadow {
   if (!isObj(v)) bad('bad-style', 'A shadow is {x, y, blur, spread, color, inset}.');
   const s = v as Record<string, unknown>;
-  return {
+  const shadow: Shadow = {
     x: num(s.x, -500, 500, 'shadow x', 0),
     y: num(s.y, -500, 500, 'shadow y', 0),
     blur: num(s.blur, 0, 500, 'shadow blur', 0),
@@ -640,6 +633,8 @@ function checkShadow(v: unknown): Shadow {
     color: checkColor(s.color, 'shadow colour'),
     inset: s.inset === true,
   };
+  if (s.preset === 'shadow' || s.preset === 'glow') shadow.preset = s.preset;
+  return shadow;
 }
 export function checkStyle(v: unknown, ctx: CheckContext): ElementStyle {
   if (!isObj(v)) bad('bad-style', 'style is an object.');
@@ -721,12 +716,14 @@ export function checkTextStyle(v: unknown, ctx: CheckContext): TextStyle {
     out.shadows = (s.shadows as unknown[]).map(x => {
       if (!isObj(x)) bad('bad-style', 'A text shadow is {x, y, blur, color}.');
       const t = x as Record<string, unknown>;
-      return {
+      const shadow: TextShadow = {
         x: num(t.x, -200, 200, 'shadow x', 0),
         y: num(t.y, -200, 200, 'shadow y', 0),
         blur: num(t.blur, 0, 200, 'shadow blur', 0),
         color: checkColor(t.color, 'text shadow colour'),
       };
+      if (t.preset === 'glow' || t.preset === 'engrave') shadow.preset = t.preset;
+      return shadow;
     });
   }
   if (s.stroke !== undefined) {
@@ -1117,7 +1114,7 @@ export function withGroups(ui: PluginUi, ids: readonly string[]): string[] {
   }
   return [...out];
 }
-/** Every asset id the plugin uses (look, elements, widget styles, underlay). */
+/** Every asset id the plugin uses (look, elements, widget styles). */
 export function assetUses(
   ui: PluginUi,
   widgetStyles: ReadonlyArray<[string, WidgetStyle | undefined]>,
@@ -1154,7 +1151,6 @@ export function assetUses(
     if (el.kind === 'text') text(el.textStyle, el.id);
   }
   for (const [id, style] of widgetStyles) for (const asset of styleAssets(style)) add(asset, id);
-  if (ui.underlay) add(ui.underlay.asset, 'underlay');
   return uses;
 }
 /** The assets a control's style shows: pictures in its fills, its font, its skin's pictures. */

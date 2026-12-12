@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { generate } from '../../../src/sound/codegen.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
-import type { PatchNode } from '../../../src/work/schema.ts';
+import { edgesInto, type PatchNode } from '../../../src/work/schema.ts';
+import { parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { partStarter, starter } from '../../../src/work/starters.ts';
-import { insertIntents } from '../../../src/screen/inserts.ts';
+import { CANVAS_TEMPLATE, insertIntents } from '../../../src/screen/inserts.ts';
 import { pluginSpec } from '../../../src/screen/build.ts';
 import { moduleBox } from '../../../src/work/layout.ts';
 import { intersects } from '../../../src/screen/edit.ts';
-import { controlFor } from '../../../src/screen/controls.ts';
+import { controlFor, removableControl } from '../../../src/screen/controls.ts';
 
 const box = (node: PatchNode) => {
   const { width, height } = moduleBox(catalog, node);
@@ -193,5 +194,122 @@ describe('a control made for an input', () => {
     expect(of('knob1')).toBe(1000);
     expect(of('slider1')).toBe(catalog.input(doc.nodes.filter1!, 'resonance')!.default);
     expect(of('khand')).toBe(40);
+  });
+});
+
+describe('removing controls from the patch inspector', () => {
+  const target = { node: 'cut1', port: 'hz' };
+  const base = starter('bass', catalog);
+  const { intents, id } = controlFor(base, catalog, { ...target, fromInspector: true });
+  const { doc } = applyIntents(base, intents, catalog);
+  const cable = edgesInto(doc, target.node, target.port)[0]!;
+
+  it('recognises both a knob and a toggle after importing the work', () => {
+    for (const [kind, node, port, type] of [
+      ['bass', 'cut1', 'hz', 'ui.knob'],
+      ['chorus', 'delay1', 'sync', 'ui.toggle'],
+    ] as const) {
+      const start = starter(kind, catalog);
+      const made = controlFor(start, catalog, { node, port, fromInspector: true });
+      const after = applyIntents(start, made.intents, catalog).doc;
+      const loaded = parseDocument(serializeDocument(after), catalog, 'import');
+      if (!loaded.ok) throw new Error(loaded.error);
+      const edge = edgesInto(loaded.doc, node, port)[0]!;
+      expect(loaded.doc.nodes[edge.from.node]!.type).toBe(type);
+      expect(removableControl(loaded.doc, catalog, edge)).toBe(true);
+    }
+  });
+
+  it('keeps a control made outside the inspector or rewired in a later edit', () => {
+    const normal = controlFor(base, catalog, target);
+    const after = applyIntents(base, normal.intents, catalog).doc;
+    expect(edgesInto(after, target.node, target.port)[0]!.inspectorControl).toBeUndefined();
+    const rewired = applyIntents(
+      doc,
+      [
+        { op: 'disconnect', id: cable.id },
+        { op: 'connect', from: cable.from, to: cable.to, inspectorControl: true },
+      ],
+      catalog,
+    ).doc;
+    const edge = edgesInto(rewired, target.node, target.port)[0]!;
+    expect(edge.inspectorControl).toBeUndefined();
+    expect(removableControl(rewired, catalog, edge)).toBe(false);
+    expect(removableControl(rewired, catalog, cable)).toBe(false);
+  });
+
+  it('ignores malformed markers and markers on ordinary modules without losing their cables', () => {
+    const raw = JSON.parse(serializeDocument(doc));
+    const ordinary = edgesInto(doc, 'filter1', 'input')[0]!;
+    raw.edges[cable.id].inspectorControl = 'true';
+    raw.edges[ordinary.id].inspectorControl = true;
+    const loaded = parseDocument(raw, catalog, 'import');
+    if (!loaded.ok) throw new Error(loaded.error);
+    for (const edge of [cable, ordinary]) {
+      const saved = loaded.doc.edges[edge.id]!;
+      expect(saved.inspectorControl).toBeUndefined();
+      expect(saved.from).toEqual(edge.from);
+      expect(saved.to).toEqual(edge.to);
+      expect(removableControl(loaded.doc, catalog, saved)).toBe(false);
+    }
+  });
+
+  it('keeps a knob with a marker on a cable to an audio input', () => {
+    const raw = JSON.parse(serializeDocument(doc));
+    const audio = edgesInto(doc, 'filter1', 'input')[0]!;
+    delete raw.edges[audio.id];
+    raw.edges[cable.id].to = audio.to;
+    const loaded = parseDocument(raw, catalog, 'import');
+    if (!loaded.ok) throw new Error(loaded.error);
+    const edge = loaded.doc.edges[cable.id]!;
+    expect(edge.to).toEqual(audio.to);
+    expect(removableControl(loaded.doc, catalog, edge)).toBe(false);
+  });
+
+  const rect = { x: 30, y: 30, w: 120, h: 32 };
+  const text = { kind: 'text', id: 'title1', rect, text: 'Pitch' } as const;
+  it('disregards canvas template examples and references to a different knob', () => {
+    const after = applyIntents(
+      doc,
+      [
+        { op: 'addElement', element: { kind: 'canvas', rect, code: CANVAS_TEMPLATE } },
+        { op: 'setProjectFiles', files: { 'src/parts/dial.ts': `export const key = '${id}0'` } },
+      ],
+      catalog,
+    ).doc;
+    expect(removableControl(after, catalog, after.edges[cable.id]!)).toBe(true);
+  });
+
+  it.each<[string, Intent[]]>([
+    [
+      'a group',
+      [
+        { op: 'addElement', element: text },
+        { op: 'group', ids: [id, text.id] },
+      ],
+    ],
+    ['a text binding', [{ op: 'addElement', element: { ...text, bind: id + '.value' } }]],
+    ['an LED binding', [{ op: 'addElement', element: { kind: 'led', rect, bind: id } }]],
+    ['plugin CSS', [{ op: 'setLook', look: { css: `[data-widget=${id}] { opacity: 0.8; }` } }]],
+    [
+      'a canvas',
+      [
+        {
+          op: 'addElement',
+          element: { kind: 'canvas', rect, code: `export default f => f.value('${id}')` },
+        },
+      ],
+    ],
+    [
+      'a code part property',
+      [{ op: 'addElement', element: { kind: 'code', rect, part: 'dial', props: { control: id } } }],
+    ],
+    [
+      'a project file',
+      [{ op: 'setProjectFiles', files: { 'src/parts/dial.ts': `export const key = '${id}'` } }],
+    ],
+  ])('keeps the knob if used by %s', (_, changes) => {
+    const after = applyIntents(doc, changes, catalog).doc;
+    expect(removableControl(after, catalog, after.edges[cable.id]!)).toBe(false);
   });
 });

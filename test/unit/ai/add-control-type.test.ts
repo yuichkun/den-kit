@@ -131,6 +131,24 @@ it('reports the original edit index when a control follows an invalid edit', asy
   expect(state.live).toBe(original);
 });
 
+it('rejects setBrief without applying the other edits in the batch', async () => {
+  const { ws, landed, state } = workspace();
+  const before = state.live;
+  const batch = {
+    ops: [
+      { op: 'setTheme', theme: 'paper' },
+      { op: 'setBrief', brief: 'Dark panel' },
+    ],
+  };
+  expect(musicalChanges(batch)).toBe(false);
+  const result = await ws.call('kit_apply_ops', batch);
+  expect(result.success).toBe(false);
+  expect(result.text).toContain('Unknown op "setBrief"');
+  expect(result.text).not.toMatch(/Valid ops: .*setBrief/);
+  expect(landed).toEqual([]);
+  expect(state.live).toBe(before);
+});
+
 it('wires a stereo effect, controls and a plugin look on the first edit', async () => {
   const { ws, state, landed } = workspace(true);
   const [patch, plugin, delay, blocks] = await Promise.all([
@@ -161,7 +179,7 @@ it('wires a stereo effect, controls and a plugin look on the first edit', async 
         id: 'amount',
         label: 'Feedback',
       },
-      { op: 'setBrief', brief: 'Dark echo panel with paired knobs.' },
+      { op: 'setPanelSize', width: 720, height: 440 },
       { op: 'setLook', look: { background: [{ kind: 'color', color: '#1b1d22' }] } },
     ],
   };
@@ -179,6 +197,7 @@ it('wires a stereo effect, controls and a plugin look on the first edit', async 
   };
   expect(intersects(box(mix), box(amount))).toBe(false);
   expect(intersects(mix.panel!, amount.panel!)).toBe(false);
+  expect(state.live.panel).toMatchObject({ width: 720, height: 440 });
   expect(state.live.ui.look.background?.[0]).toMatchObject({ kind: 'color', color: '#1b1d22' });
   expect(
     Object.values(state.live.edges)
@@ -354,7 +373,7 @@ it('does not accept inspections after the editor reply deadline', async () => {
   const result = await ws.call('kit_apply_ops', {
     ops: [
       { op: 'setValue', node: 'delay1', port: 'mix', value: 0.4 },
-      { op: 'setBrief', brief: 'Dark panel' },
+      { op: 'setLook', look: { tokens: { bg: '#181820' } } },
     ],
   });
   expect(result.success, result.text).toBe(true);
@@ -412,7 +431,7 @@ it('leaves a sound check valid after panel, title, rejected and unchanged edits'
   const edits = await ws.call('kit_apply_ops', {
     ops: [
       { op: 'setName', name: 'Delay' },
-      { op: 'setBrief', brief: 'Dark panel' },
+      { op: 'setLook', look: { tokens: { bg: '#181820' } } },
     ],
   });
   expect(edits.success).toBe(true);
@@ -422,8 +441,8 @@ it('leaves a sound check valid after panel, title, rejected and unchanged edits'
 
 describe('finishing a plugin', () => {
   const finish = { summary: 'Updated the plugin.' };
-  const edit = (ws: LlmWorkspace, brief = 'Warm echoes') =>
-    ws.call('kit_apply_ops', { ops: [{ op: 'setBrief', brief }] });
+  const edit = (ws: LlmWorkspace, accent = '#ff8844') =>
+    ws.call('kit_apply_ops', { ops: [{ op: 'setLook', look: { tokens: { accent } } }] });
   const clean: WorkspaceDeps['look'] = async () => ({
     issues: [],
     png: null,
@@ -448,7 +467,7 @@ describe('finishing a plugin', () => {
     expect(result.success, result.text).toBe(true);
     expect(ws.summary).toBe(finish.summary);
     expect(pictures).toEqual([false]);
-    expect((await edit(ws, 'Short echoes')).success).toBe(true);
+    expect((await edit(ws, '#55ddee')).success).toBe(true);
     expect((await ws.call('kit_look', {})).success).toBe(true);
     expect((await ws.call('kit_finish', finish)).success).toBe(true);
     expect(pictures).toEqual([false, true]);
@@ -476,7 +495,7 @@ describe('finishing a plugin', () => {
     expect(failed.text).toContain('without repeating kit_finish');
     expect(ws.summary).toBeNull();
     deps.look = clean;
-    await edit(ws, 'Bright echoes');
+    await edit(ws, '#ffe066');
     expect((await ws.call('kit_finish', finish)).success).toBe(true);
   });
 
@@ -487,7 +506,7 @@ describe('finishing a plugin', () => {
     let runs = 0;
     deps.look = async (doc, picture) => {
       runs++;
-      if (runs === 1) await edit(section, 'New panel');
+      if (runs === 1) await edit(section, '#ffaa55');
       return clean(doc, picture);
     };
     expect((await ws.call('kit_finish', finish)).success).toBe(false);

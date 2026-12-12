@@ -2,13 +2,31 @@
 // Fill layers, bottom first: colours, linear and radial gradients, pictures
 // (cover, contain, stretch or tiled), each with its own opacity and blend.
 import { computed } from 'vue';
-import { BLEND_MODES, isImageAsset, type AssetMeta, type Fill, type Stop } from '../../work/ui.ts';
+import {
+  BLEND_MODES,
+  LIMITS,
+  isImageAsset,
+  type AssetMeta,
+  type Fill,
+  type Stop,
+} from '../../work/ui.ts';
 import ColorField from './ColorField.vue';
 import NumberField from './NumberField.vue';
+import StyleMenu from './StyleMenu.vue';
 import { vLabelled } from '../labelled.ts';
 
-const props = defineProps<{ fills: Fill[]; assets: Record<string, AssetMeta> }>();
-const emit = defineEmits<{ (e: 'update', fills: Fill[], done: boolean): void }>();
+const props = defineProps<{
+  fills: Fill[];
+  assets: Record<string, AssetMeta>;
+  background?: boolean;
+}>();
+const emit = defineEmits<{
+  (e: 'update', fills: Fill[], done: boolean): void;
+  (e: 'pick'): void;
+}>();
+// A single background uses the inspector's type switch.
+const single = computed(() => props.background && props.fills.length === 1);
+const inlineColour = computed(() => !props.background && props.fills.length === 1);
 const pictures = computed(() => Object.values(props.assets).filter(isImageAsset));
 const set = (i: number, fill: Fill, done = true) =>
   emit(
@@ -38,33 +56,25 @@ function kind(i: number, kind: Fill['kind']) {
   if (next.kind === 'image' && !next.asset) return;
   set(i, next);
 }
-function add(kind: Fill['kind']) {
-  const fill: Fill | null =
-    kind === 'color'
-      ? { kind, color: 'accent' }
-      : kind === 'linear'
-        ? {
-            kind,
-            angle: 180,
-            stops: [
-              { color: '#ffffff33', at: 0 },
-              { color: '#00000066', at: 1 },
-            ],
-          }
-        : kind === 'radial'
-          ? {
-              kind,
-              x: 0.5,
-              y: 0.35,
-              stops: [
-                { color: '#ffffff40', at: 0 },
-                { color: '#00000000', at: 1 },
-              ],
-            }
-          : pictures.value[0]
-            ? { kind, asset: pictures.value[0].id, fit: 'cover' }
-            : null;
-  if (fill) emit('update', [...props.fills, fill], true);
+const choices = ['Colour', 'Gradient', 'Picture'] as const;
+function add(choice: (typeof choices)[number]) {
+  let fill: Fill;
+  if (choice === 'Colour') fill = { kind: 'color', color: 'accent' };
+  else if (choice === 'Gradient')
+    fill = {
+      kind: 'linear',
+      angle: 180,
+      stops: [
+        { color: '#ffffff33', at: 0 },
+        { color: '#00000066', at: 1 },
+      ],
+    };
+  else {
+    const picture = pictures.value[0];
+    if (!picture) return;
+    fill = { kind: 'image', asset: picture.id, fit: 'cover' };
+  }
+  emit('update', [...props.fills, fill], true);
 }
 const move = (i: number, d: number) => {
   const list = [...props.fills];
@@ -89,16 +99,33 @@ function stop(i: number, s: number, patch: Partial<Stop> | null, done = true) {
 }
 function addStop(i: number) {
   const f = props.fills[i]!;
-  if ('stops' in f && f.stops.length < 16)
+  if ('stops' in f && f.stops.length < LIMITS.stops)
     set(i, { ...f, stops: [...f.stops, { color: f.stops.at(-1)!.color, at: 1 }] });
 }
 </script>
 
 <template>
-  <div class="fills">
-    <div v-for="(f, i) in fills" :key="i" class="layer" :data-fill="i">
-      <div class="row head">
+  <div class="fills" :class="{ 'box-fills': !background }">
+    <StyleMenu
+      v-if="!background"
+      heading="Fill"
+      label="Add fill"
+      :choices="fills.length < LIMITS.fills ? choices : []"
+      :unavailable="pictures.length ? undefined : { Picture: 'Add a picture to Assets first' }"
+      :limit="'Up to ' + LIMITS.fills + ' fill layers'"
+      @add="add"
+    />
+    <div
+      v-for="(f, i) in fills"
+      :key="i"
+      :class="{ layer: !single, background: single }"
+      :data-fill="i"
+      role="group"
+      :aria-label="'Fill layer ' + (i + 1)"
+    >
+      <div v-if="!single" class="row head">
         <select
+          :aria-label="`Fill type for layer ${i + 1}`"
           :value="f.kind"
           @change="kind(i, ($event.target as HTMLSelectElement).value as Fill['kind'])"
         >
@@ -107,7 +134,15 @@ function addStop(i: number) {
           <option value="radial">Radial gradient</option>
           <option value="image" :disabled="!pictures.length">Picture</option>
         </select>
+        <ColorField
+          v-if="inlineColour && f.kind === 'color'"
+          label="Fill colour"
+          :value="f.color"
+          :clearable="false"
+          @update="(c, done) => c && set(i, { ...f, color: c }, done)"
+        />
         <button
+          v-if="fills.length > 1"
           type="button"
           class="tiny"
           title="Down (drawn earlier)"
@@ -117,6 +152,7 @@ function addStop(i: number) {
           ↑
         </button>
         <button
+          v-if="fills.length > 1"
           type="button"
           class="tiny"
           title="Up (drawn later)"
@@ -125,17 +161,44 @@ function addStop(i: number) {
         >
           ↓
         </button>
-        <button type="button" class="tiny" title="Remove this layer" @click="remove(i)">×</button>
+        <button
+          type="button"
+          class="tiny"
+          title="Remove this layer"
+          :aria-label="'Remove fill layer ' + (i + 1)"
+          @click="remove(i)"
+        >
+          ×
+        </button>
       </div>
-      <div v-if="f.kind === 'color'" v-labelled class="row">
-        <label>Colour</label
+      <div v-if="f.kind === 'color' && !inlineColour" v-labelled class="row">
+        <label>{{ single ? 'Overlay' : background ? 'Colour' : 'Value' }}</label
         ><ColorField
           :value="f.color"
           :clearable="false"
           @update="(c, done) => c && set(i, { ...f, color: c }, done)"
         />
+        <button
+          v-if="single"
+          type="button"
+          class="tiny"
+          title="Remove this layer"
+          @click="remove(i)"
+        >
+          ×
+        </button>
       </div>
       <template v-else-if="f.kind === 'linear' || f.kind === 'radial'">
+        <div v-if="single" v-labelled class="row">
+          <label>Type</label>
+          <select
+            :value="f.kind"
+            @change="kind(i, ($event.target as HTMLSelectElement).value as Fill['kind'])"
+          >
+            <option value="linear">Linear</option>
+            <option value="radial">Radial</option>
+          </select>
+        </div>
         <div v-if="f.kind === 'linear'" v-labelled class="row">
           <label>Angle</label
           ><NumberField
@@ -150,12 +213,14 @@ function addStop(i: number) {
         <div v-else v-labelled class="row">
           <label>Centre</label
           ><NumberField
+            label="Centre X"
             :value="Math.round(f.x * 100)"
             :min="0"
             :max="100"
             unit="%"
             @update="v => v !== null && set(i, { ...f, x: v / 100 })"
           /><NumberField
+            label="Centre Y"
             :value="Math.round(f.y * 100)"
             :min="0"
             :max="100"
@@ -165,33 +230,58 @@ function addStop(i: number) {
         </div>
         <div v-for="(s, k) in f.stops" :key="k" class="row stop">
           <ColorField
+            :label="`Gradient stop ${k + 1} colour`"
             :value="s.color"
             :clearable="false"
             @update="(c, done) => c && stop(i, k, { color: c }, done)"
           /><NumberField
             class="at"
+            :label="`Gradient stop ${k + 1} position`"
             :value="Math.round(s.at * 100)"
             :min="0"
             :max="100"
             unit="%"
             @update="v => v !== null && stop(i, k, { at: v / 100 })"
-          /><button v-if="f.stops.length > 2" type="button" class="tiny" @click="stop(i, k, null)">
+          /><button
+            v-if="f.stops.length > 2"
+            type="button"
+            class="tiny"
+            :aria-label="`Remove gradient stop ${k + 1}`"
+            @click="stop(i, k, null)"
+          >
             ×
           </button>
         </div>
         <div class="row">
-          <button type="button" class="tiny" @click="addStop(i)">+ stop</button>
+          <button
+            type="button"
+            class="tiny"
+            :disabled="f.stops.length >= LIMITS.stops"
+            @click="addStop(i)"
+          >
+            + stop
+          </button>
         </div>
       </template>
-      <template v-else>
+      <template v-else-if="f.kind === 'image'">
         <div v-labelled class="row">
-          <label>Picture</label
+          <label>{{ background ? 'Picture' : 'Asset' }}</label
           ><select
             :value="f.asset"
             @change="set(i, { ...f, asset: ($event.target as HTMLSelectElement).value })"
           >
             <option v-for="a in pictures" :key="a.id" :value="a.id">{{ a.name }}</option>
           </select>
+          <button
+            v-if="single"
+            type="button"
+            class="tiny"
+            title="Choose a picture from a file"
+            aria-label="Choose picture file"
+            @click="emit('pick')"
+          >
+            …
+          </button>
         </div>
         <div v-labelled class="row">
           <label>Fit</label
@@ -205,6 +295,7 @@ function addStop(i: number) {
             <option value="tile">tile</option></select
           ><NumberField
             v-if="f.fit === 'tile'"
+            label="Tile size"
             :value="f.size ?? 256"
             :min="4"
             :max="4000"
@@ -225,7 +316,11 @@ function addStop(i: number) {
             set(i, { ...f, opacity: Number(($event.target as HTMLInputElement).value) }, false)
           "
           @change="set(i, { ...f, opacity: Number(($event.target as HTMLInputElement).value) })"
-        /><select
+        />
+      </div>
+      <div v-labelled class="row">
+        <label>Blend</label
+        ><select
           class="blend"
           :value="f.blend ?? 'normal'"
           title="Blend"
@@ -235,35 +330,26 @@ function addStop(i: number) {
         </select>
       </div>
     </div>
-    <div class="row add">
-      <button type="button" class="tiny" @click="add('color')">+ Colour</button
-      ><button type="button" class="tiny" @click="add('linear')">+ Gradient</button
-      ><button
-        type="button"
-        class="tiny"
-        :disabled="!pictures.length"
-        :title="pictures.length ? '' : 'Add a picture to the assets first'"
-        @click="add('image')"
-      >
-        + Picture
-      </button>
-    </div>
   </div>
 </template>
 
 <style scoped>
-.layer {
+.fills:not(.box-fills) .layer {
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-control);
   padding: 4px 6px;
   margin: 4px 0;
   background: var(--app-chrome);
 }
-.head select {
+select {
   flex: 1;
+  min-width: 0;
 }
 .row label {
   width: 64px;
+}
+.background .row label {
+  width: clamp(76px, 36%, 110px);
 }
 .tiny {
   padding: 1px 7px;
@@ -272,15 +358,29 @@ function addStop(i: number) {
 .stop .at {
   max-width: 74px;
 }
-.blend {
-  max-width: 92px;
-  font-size: 12px;
-}
 input[type='range'] {
   flex: 1;
   min-width: 0;
 }
-.add {
-  flex-wrap: wrap;
+.box-fills .layer {
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.head:has(.color-field) select {
+  flex: 0 0 64px;
+  padding-inline: 0;
+  font-size: 12px;
+}
+.head .color-field :deep(.text) {
+  padding-inline: 3px;
+}
+.box-fills .head button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 16px;
 }
 </style>

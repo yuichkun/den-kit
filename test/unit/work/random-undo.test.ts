@@ -386,8 +386,10 @@ function randomIntent(
     case 31: {
       const a = r.pick(assets(doc, 'image'));
       return {
-        op: 'setUnderlay',
-        underlay: a && r.chance(0.8) ? { asset: a, opacity: 0.5, visible: true } : null,
+        op: 'setLook',
+        look: {
+          background: a && r.chance(0.8) ? [{ kind: 'image', asset: a, fit: 'cover' }] : null,
+        },
       };
     }
     case 32: {
@@ -490,14 +492,12 @@ function randomIntent(
       };
     }
     case 42:
-      return r.chance(0.5)
-        ? { op: 'setBrief', brief: r.chance(0.2) ? null : `brief ${r.int(99)}` }
-        : {
-            op: 'setNetwork',
-            network: r.chance(0.3)
-              ? []
-              : [{ origin: `https://api${r.int(3)}.example.com`, reason: 'data' }],
-          };
+      return {
+        op: 'setNetwork',
+        network: r.chance(0.3)
+          ? []
+          : [{ origin: `https://api${r.int(3)}.example.com`, reason: 'data' }],
+      };
     case 43: {
       const el = r.pick(elements);
       if (!el) return null;

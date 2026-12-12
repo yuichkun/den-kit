@@ -6,7 +6,14 @@ import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Locator, Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  openKit,
+  reloadKit,
+  startAudio,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 
 const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
 const overlaps = (
@@ -164,6 +171,66 @@ describe('a narrow window', () => {
   });
 });
 
+describe('the left inspector', () => {
+  it('keeps the chosen width and visibility across Patch, Plugin and reloads', async () => {
+    const { page, errors } = await openKit(h, { clearStorage: false });
+    await waitCompiled(page);
+    const inspector = page.getByTestId('inspector-dock');
+    const width = async () => (await inspector.boundingBox())!.width;
+    const resize = async (to: number) => {
+      const edge = (await inspector.locator('.resizer').boundingBox())!;
+      await page.mouse.move(edge.x + edge.width / 2, edge.y + 50);
+      await page.mouse.down();
+      await page.mouse.move(to, edge.y + 50, { steps: 5 });
+      await page.mouse.up();
+    };
+    await resize(175);
+    assert.equal(await width(), 270);
+    await resize(375);
+    assert.equal(await width(), 375);
+    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('plugin-edit').click();
+    assert.ok(await reachable(page.getByTestId('look-theme')));
+    assert.equal(await width(), 375);
+    const room = (await box(page, '[data-testid=workspace]')).width;
+    await page.getByTestId('inspector-close').click();
+    assert.ok(!(await page.getByTestId('plugin-inspector').isVisible()));
+    assert.ok((await box(page, '[data-testid=workspace]')).width > room + 300);
+    await reloadKit(page);
+    await startAudio(page);
+    await page.getByTestId('inspector-open').click();
+    assert.equal(await width(), 375);
+    await page.keyboard.press('Control+b');
+    assert.ok(await reachable(page.getByTestId('inspector-open')));
+    await page.keyboard.press('Control+b');
+    await page.setViewportSize({ width: 1100, height: 740 });
+    await page.waitForFunction(
+      () => document.querySelector('.inspector-dock')?.clientWidth === 280,
+    );
+    assert.ok((await box(page, '[data-testid=workspace]')).width >= 520);
+    assert.ok(await page.getByTestId('ai-dock').isVisible());
+    await page.setViewportSize({ width: 720, height: 600 });
+    await page.getByTestId('inspector-open').waitFor();
+    const canvas = await box(page, '[data-testid=workspace]');
+    await page.getByTestId('inspector-open').click();
+    assert.ok(overlaps((await inspector.boundingBox())!, canvas));
+    assert.deepEqual(await box(page, '[data-testid=workspace]'), canvas);
+    await page.keyboard.press('Control+j');
+    assert.ok(await reachable(page.getByTestId('ai-input')));
+    assert.ok(await reachable(page.getByTestId('inspector-open')));
+    await page.getByTestId('inspector-open').click();
+    assert.ok(await reachable(page.getByTestId('inspector-close')));
+    assert.ok(!(await page.getByTestId('ai-dock').isVisible()));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForFunction(
+      () => document.querySelector('.inspector-dock')?.clientWidth === 375,
+    );
+    assert.ok(await page.getByTestId('inspector').isVisible());
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
 describe('a wide window', () => {
   it('1200×800: dragging the panel wider keeps it docked and leaves the workspace its room', async () => {
     const { page, errors } = await openKit(h, { viewport: { width: 1200, height: 800 } });
@@ -196,7 +263,7 @@ describe('a wide window', () => {
       assert.ok(!overlaps(dock, workspace));
       assert.equal(dock.width, 400);
       assert.ok(
-        Math.abs(workspace.width - (viewport.width - 270 - 400)) <= 1,
+        Math.abs(workspace.width - (viewport.width - 310 - 400)) <= 1,
         JSON.stringify(workspace),
       );
       // The categories are a column of 330px beside the tiles.

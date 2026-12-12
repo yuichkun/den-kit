@@ -88,6 +88,7 @@ function finish() {
     v-if="editing"
     ref="input"
     v-model="text"
+    type="text"
     class="value-input nodrag"
     @keydown.enter="!composing($event) && finish()"
     @keydown.escape="!composing($event) && (editing = false)"
@@ -97,7 +98,11 @@ function finish() {
     v-else
     class="value-field nodrag"
     :class="{ gate: port.type === 'gate', on: port.type === 'gate' && !!value }"
-    :title="`${port.id}: drag to change, double-click to type`"
+    :title="
+      port.type === 'gate'
+        ? `${port.id}: click to toggle`
+        : `${port.id}: drag to change, double-click to type`
+    "
     @pointerdown="down"
     @dblclick.stop="startEdit"
     >{{ shown }}</span
@@ -105,17 +110,25 @@ function finish() {
 </template>
 
 <style scoped>
-.value-field {
-  display: inline-block;
-  min-width: 64px;
+.value-field,
+.value-input {
+  min-width: 0;
+  width: 100%;
+  min-height: 26px;
   text-align: right;
-  padding: 2px 8px;
+  padding: 3px 4px;
+  border: var(--field-line);
   border-radius: var(--radius-control);
-  background: var(--app-field);
-  color: var(--accent-text);
-  cursor: ew-resize;
+  background: var(--field-fill);
   font-variant-numeric: tabular-nums;
   font-size: 12px;
+}
+.value-field {
+  display: grid;
+  align-items: center;
+  white-space: nowrap;
+  color: var(--accent-text);
+  cursor: ew-resize;
 }
 .value-field.gate {
   cursor: pointer;
@@ -123,10 +136,5 @@ function finish() {
 }
 .value-field.gate.on {
   color: var(--state-warn);
-}
-.value-input {
-  width: 64px;
-  font-size: 11px;
-  padding: 0 3px;
 }
 </style>

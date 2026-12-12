@@ -3,13 +3,15 @@
 // swatch opens the system picker; the text takes anything valid; × goes back to
 // the default. Changes go out as you pick (`live`) and when done.
 import { computed, ref, useId, watch } from 'vue';
-import { COLOR_TOKENS, colorCycle, isColor, type ColorToken } from '../../work/ui.ts';
+import { COLOR_TOKENS, TOKEN_DOC, colorCycle, isColor, type ColorToken } from '../../work/ui.ts';
 import { composing } from '../keys.ts';
 import { THEME_TOKENS } from '../../work/themes.ts';
 import { useSession } from '../context.ts';
+import { resolveColour } from './colour-preview.ts';
 
 const props = defineProps<{
   value?: string;
+  label?: string;
   placeholder?: string;
   clearable?: boolean;
   token?: string;
@@ -29,17 +31,15 @@ watch(
 );
 const valid = computed(() => !text.value || isColor(text.value));
 const session = useSession();
-/** Resolve the work's colour names before passing a CSS colour to the system picker. */
+/** A control's overrides refer to each other first, then inherit the plugin's colours. */
 const swatch = computed(() => {
   const { panel, ui } = session.doc.value;
-  let color = props.value ?? props.placeholder;
-  // A reference chain can visit each token at most once.
-  for (let i = 0; i <= COLOR_TOKENS.length; i++) {
-    const token = COLOR_TOKENS.find(t => t === color);
-    if (!token) return isColor(color) ? color : '#888888';
-    color = ui.look.tokens[token] ?? THEME_TOKENS[panel.theme][token];
-  }
-  return '#888888';
+  const local = props.tokens ? resolveColour(props.value, props.tokens) : props.value;
+  const color = resolveColour(local ?? props.placeholder, {
+    ...THEME_TOKENS[panel.theme],
+    ...ui.look.tokens,
+  });
+  return isColor(color) ? color : '#888888';
 });
 function commitText() {
   if (!text.value) emit('update', null, true);
@@ -52,10 +52,11 @@ function commitText() {
 </script>
 
 <template>
-  <span class="color-field">
+  <span class="color-field" :class="{ palette: token }">
     <input
       class="swatch"
       type="color"
+      :aria-label="label"
       :value="swatch"
       :title="value ?? placeholder ?? ''"
       @input="emit('update', ($event.target as HTMLInputElement).value, false)"
@@ -66,6 +67,7 @@ function commitText() {
       class="text"
       :class="{ bad: !valid }"
       type="text"
+      :aria-label="label"
       :placeholder="placeholder"
       :list="list"
       spellcheck="false"
@@ -83,7 +85,7 @@ function commitText() {
       ×
     </button>
     <datalist :id="list">
-      <option v-for="t in choices" :key="t" :value="t" />
+      <option v-for="t in choices" :key="t" :value="t" :label="TOKEN_DOC[t]" />
     </datalist>
   </span>
 </template>
@@ -96,9 +98,14 @@ function commitText() {
   flex: 1;
   min-width: 0;
 }
+.palette {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 18px;
+  gap: 3px;
+}
 .swatch {
-  width: 26px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-control);
@@ -106,16 +113,35 @@ function commitText() {
   flex: none;
   cursor: pointer;
 }
+.swatch::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.swatch::-webkit-color-swatch {
+  border: 0;
+}
 .text {
   flex: 1;
   min-width: 0;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.palette .text {
+  padding-inline: 3px;
+  font: 12px var(--font-mono);
+}
+.text::placeholder {
+  color: var(--text-muted);
 }
 .text.bad {
   border-color: var(--state-danger);
 }
 .clear {
-  padding: 0 6px;
-  font-size: 13px;
+  padding: 0;
+  width: 18px;
+  height: 24px;
+  border: 0;
+  color: var(--text-muted);
+  background: transparent;
+  font-size: 15px;
 }
 </style>

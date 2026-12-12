@@ -202,19 +202,12 @@ export function pluginPage(
     lines.push({ text, covers, list });
   add(
     `Plugin ${JSON.stringify(doc.name)}: ${doc.panel.width}×${doc.panel.height} px (design pixels; it scales to the window). Base theme: ${doc.panel.theme}.`,
-    key => key === 'doc/name' || key === 'doc/size' || key === 'doc/theme',
-  );
-  add(
-    doc.ui.brief
-      ? `Design brief (keep to it; change it with setBrief only when the direction changes):\n${doc.ui.brief}`
-      : options.musicEditsOnly
-        ? 'No design brief yet. Include setBrief with the idea, palette, type and layout alongside the first screen edits.'
-        : 'No design brief yet: before you design the screen, write one with {"op":"setBrief","brief":"…"} (the idea, palette, type and layout in 2–4 short lines).',
-    // An origin list or a reference picture that is not there is said by its line not being there.
+    // An absent origin list has no line of its own.
     key =>
-      key === 'ui/brief' ||
-      (key === 'ui/network' && !doc.ui.network?.length) ||
-      (key === 'ui/underlay' && !doc.ui.underlay),
+      key === 'doc/name' ||
+      key === 'doc/size' ||
+      key === 'doc/theme' ||
+      (key === 'ui/network' && !doc.ui.network?.length),
   );
   if (doc.ui.network?.length)
     add(
@@ -234,11 +227,6 @@ export function pluginPage(
       `Changed by the person's own hand (keep these unless the request is about them${kept < all.length ? `; the ${kept} newest of ${all.length}` : ''}): ${all.slice(-kept).join('; ')}.`,
     );
   }
-  if (doc.ui.underlay)
-    add(
-      `Reference picture laid under the editor: ${doc.ui.underlay.asset}, opacity ${doc.ui.underlay.opacity}${doc.ui.underlay.visible ? '' : ', hidden'} (the person's guide for the layout; look at it with kit_view_picture).`,
-      key => key === 'ui/underlay',
-    );
   const token = (t: TokenName) => `${t} ${look.tokens[t] ?? `${base[t]} (theme)`}`;
   add(`Look tokens: ${COLOR_TOKENS.map(token).join(', ')}.`);
   add(`Look fonts: ${FONT_TOKENS.map(token).join(', ')}.`);
@@ -501,7 +489,8 @@ export function uiReference(
           : 'The look: {"op":"setLook","look":{...}} merges into the current look (tokens and skins key by key, null removes one; background and css replace, null removes). "replace":true replaces the whole look.',
         'tokens (the colours and fonts every control and text uses; a colour anywhere may also name a token, e.g. "accent"):',
         ...[...COLOR_TOKENS, ...FONT_TOKENS].map(t => `  ${t}: ${TOKEN_DOC[t]}`),
-        `background: a list of fills, bottom first (up to ${LIMITS.fills}):`,
+        'Start with tokens.bg for a solid background, or one fill for a gradient or picture.',
+        `background takes up to ${LIMITS.fills} fills, bottom first. Keep unaffected layers and settings when editing. Use null to clear all fills.`,
         '  {"kind":"color","color":"#1b1d22"} · {"kind":"linear","angle":180,"stops":[{"color":"#000000","at":0},{"color":"#00000000","at":1}]} (angle: 180 = top to bottom)',
         '  {"kind":"radial","x":0.5,"y":0.4,"stops":[...]} · {"kind":"image","asset":"assets/den-kit/wood.jpg","fit":"cover"|"contain"|"stretch"|"tile","size":256}',
         '  any fill: "opacity":0..1, "blend":"multiply"|"screen"|"overlay"|"soft-light"|…',
@@ -563,8 +552,8 @@ export function uiReference(
         '  led: "bind" (a control id or "@level"), "color", "threshold" 0..1. For a control, threshold is its position (default 0.5). For "@level", it spans -60 to 0 dBFS RMS (default 0).',
         '  canvas: "code" (drawing code, see kit_ui_reference "canvas"), "props" (settings the code reads as f.props).',
         '  code: "part" (a code part of the screen project: src/parts/<part>.ts, see kit_ui_reference "code"), "props" (the settings the part declares; the person changes them in the inspector).',
-        `style (every element): {"fill":[fills],"stroke":{"color","width","style":"solid"|"dashed"|"dotted"},"radius","opacity","shadows":[{"x","y","blur","spread","color","inset"}],"rotate","blend","blur"} (a glow is a shadow with no offset).`,
-        'textStyle: {"font","size" (px),"weight" 100..900,"color","align":"left"|"center"|"right","valign":"top"|"middle"|"bottom","spacing" (em),"lineHeight","case":"none"|"upper"|"lower","italic","shadows":[{"x","y","blur","color"}],"stroke":{"color","width"}}.',
+        'style (every element): {"fill":[fills],"stroke":{"color","width","style":"solid"|"dashed"|"dotted"},"radius","opacity","shadows":[{"x","y","blur","spread","color","inset","preset"?:"shadow"|"glow"}],"rotate","blend","blur"}.',
+        'textStyle: {"font","size" (px),"weight" 100..900,"color","align":"left"|"center"|"right","valign":"top"|"middle"|"bottom","spacing" (em),"lineHeight","case":"none"|"upper"|"lower","italic","shadows":[{"x","y","blur","color","preset"?:"glow"|"engrave"}],"stroke":{"color","width"}}.',
         'Stacking: {"op":"arrange","ids":[..],"to":"front"|"back"|"forward"|"backward"}. Groups: {"op":"group","ids":[..]} / {"op":"ungroup","id":"g1"}. Remove: {"op":"removeElement","id":".."}.',
         `Limits: ${LIMITS.elements} elements, text ${LIMITS.text} chars, svg ${LIMITS.svg} chars, canvas code ${LIMITS.code} chars.`,
       ].join('\n');
@@ -589,7 +578,7 @@ export function uiReference(
     case 'pictures':
       return [
         musicEditsOnly
-          ? 'Bundled pictures for setLook background layers:'
+          ? 'Bundled pictures for the setLook background:'
           : 'Bundled pictures (use the id in a fill, an image element or a skin param; it is added to the patch when used):',
         ...Object.values(SHOWCASE_ASSETS)
           .filter(isImageAsset)
@@ -898,10 +887,6 @@ export function describeUiOp(op: Intent): string | null {
       return `+ picture ${op.asset.id}`;
     case 'removeAsset':
       return `− asset ${op.id}`;
-    case 'setUnderlay':
-      return 'reference picture';
-    case 'setBrief':
-      return 'design brief';
     case 'setTheme':
       return `theme ${op.theme}`;
     default:
@@ -973,7 +958,7 @@ export function handEdits(
           )
             note('the look', `${k} skin`);
         if (from.css !== to.css) note('the look', 'css');
-      } else if (op.op === 'setUi' && op.field === 'brief') note('the design brief', 'text');
+      }
     }
   }
   return [...things]

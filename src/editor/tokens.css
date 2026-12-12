@@ -8,6 +8,7 @@
   color-scheme: light;
   /* surfaces, lines and text */
   --app-canvas: #ffffff;
+  --app-workspace: #e6e6e6;
   --app-grid: #dce5f3;
   --app-chrome: #ffffff;
   --app-card: #ffffff;
@@ -136,12 +137,14 @@
   --shadow-menu: 0 1px 2px rgb(0 0 0 / 4%), 0 10px 30px rgb(0 0 0 / 6%);
   --shadow-dialog: 0 12px 40px rgb(0 0 0 / 12%);
   --shadow-card: 0 1px 2px rgb(0 0 0 / 4%), 0 10px 30px rgb(0 0 0 / 6%);
+  --shadow-artboard: 0 2px 8px rgb(0 0 0 / 12%);
 }
 
 [data-theme='tile-dark'] {
   color-scheme: dark;
   /* surfaces, lines and text */
   --app-canvas: #1e1919;
+  --app-workspace: #343434;
   --app-grid: #2f2a28;
   --app-chrome: #1e1919;
   --app-card: #262120;
@@ -270,12 +273,14 @@
   --shadow-menu: 0 1px 2px rgb(0 0 0 / 30%), 0 10px 30px rgb(0 0 0 / 35%);
   --shadow-dialog: 0 12px 40px rgb(0 0 0 / 50%);
   --shadow-card: 0 1px 2px rgb(0 0 0 / 30%), 0 10px 30px rgb(0 0 0 / 35%);
+  --shadow-artboard: 0 2px 8px rgb(0 0 0 / 30%);
 }
 
 [data-theme='screen-light'] {
   color-scheme: light;
   /* surfaces, lines and text */
   --app-canvas: #e4e3df;
+  --app-workspace: #d3d3d3;
   --app-grid: #d6d5d0;
   --app-chrome: #eeece8;
   --app-card: #eeece8;
@@ -404,12 +409,14 @@
   --shadow-menu: 0 8px 24px rgb(26 26 26 / 16%);
   --shadow-dialog: 0 12px 40px rgb(26 26 26 / 22%);
   --shadow-card: none;
+  --shadow-artboard: 0 2px 8px rgb(0 0 0 / 12%);
 }
 
 [data-theme='screen-dark'] {
   color-scheme: dark;
   /* surfaces, lines and text */
   --app-canvas: #0b0b0b;
+  --app-workspace: #292929;
   --app-grid: #1e1e1e;
   --app-chrome: #101010;
   --app-card: #101010;
@@ -538,12 +545,14 @@
   --shadow-menu: 0 8px 24px rgb(0 0 0 / 50%);
   --shadow-dialog: 0 12px 40px rgb(0 0 0 / 60%);
   --shadow-card: none;
+  --shadow-artboard: 0 2px 8px rgb(0 0 0 / 30%);
 }
 
 [data-theme='plate-light'] {
   color-scheme: light;
   /* surfaces, lines and text */
   --app-canvas: #ebebe9;
+  --app-workspace: #d8d8d8;
   --app-grid: #cbcbc7;
   --app-chrome: #f2f2f0;
   --app-card: #f2f2f0;
@@ -679,12 +688,14 @@
   --shadow-menu: none;
   --shadow-dialog: none;
   --shadow-card: none;
+  --shadow-artboard: 0 2px 8px rgb(0 0 0 / 12%);
 }
 
 [data-theme='plate-dark'] {
   color-scheme: dark;
   /* surfaces, lines and text */
   --app-canvas: #121212;
+  --app-workspace: #2e2e2e;
   --app-grid: #2c2c2c;
   --app-chrome: #1b1b1b;
   --app-card: #1b1b1b;
@@ -820,4 +831,5 @@
   --shadow-menu: none;
   --shadow-dialog: none;
   --shadow-card: none;
+  --shadow-artboard: 0 2px 8px rgb(0 0 0 / 30%);
 }

@@ -1032,7 +1032,7 @@ describe('what a tool cuts or does not show is not read', () => {
   it('a group too long to share the first page with its other lines is read from a page of its own', async () => {
     const { session, t, o, call, doc } = request();
     // 32 characters each, the longest an id may be; with the request's title, as many decorations as a plugin holds,
-    // all in one group, and a long brief and long reasons for the origins on the first page.
+    // all in one group, and long origins with their reasons on the first page.
     const el = (i: number) => `decorationWithAVeryLongName${String(i).padStart(5, '0')}`;
     const ids = Array.from({ length: 499 }, (_, i) => el(i));
     const made = session.commit([
@@ -1041,11 +1041,10 @@ describe('what a tool cuts or does not show is not read', () => {
         element: { id, kind: 'text', text: 'x', rect: { x: 0, y: 0, w: 10, h: 10 } },
       })),
       { op: 'group', ids },
-      { op: 'setBrief', brief: 'b'.repeat(2000) },
       {
         op: 'setNetwork',
         network: Array.from({ length: 20 }, (_, i) => ({
-          origin: `https://host${i}.example.com`,
+          origin: `https://host${i}.${'a'.repeat(54)}.${'b'.repeat(54)}.example.com`,
           reason: 'r'.repeat(200),
         })),
       },

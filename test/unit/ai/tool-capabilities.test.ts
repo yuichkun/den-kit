@@ -91,6 +91,11 @@ it('keeps model guidance and tool declarations aligned with music edits', () => 
   expect(guide).not.toMatch(
     /wearLook|setStyle|putFace|placeMyPart|kit_bash|kit_write_codebox|kit_import_asset/,
   );
+  for (const text of [guide, full, developerInstructions('All', ctx)])
+    expect(text).not.toMatch(
+      /setBrief|(?:design|plugin) brief|"brief":|underlay|laid under the editor/i,
+    );
+  expect(full).toContain('kit_view_picture');
   expect(tools.find(tool => tool.name === 'kit_apply_ops')?.inputSchema).toMatchObject({
     properties: {
       ops: {

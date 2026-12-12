@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The sidebar while editing the plugin: what is selected (place and size, its
 // look, text, binding, code), or with nothing selected the plugin itself (size,
-// theme, colours and fonts, background, default skins, CSS, reference picture);
-// then the assets and the layers.
+// theme, background, colours, fonts, default skins and CSS). Assets and layers
+// are available for every selection.
 import { computed, ref, watch } from 'vue';
 import { THEMES, type PanelRect } from '../../work/schema.ts';
 import {
@@ -17,10 +17,14 @@ import {
   COLOR_TOKENS,
   FONT_TOKENS,
   FONTS,
+  IMAGE_MIMES,
+  LIMITS,
   TOKEN_DOC,
   isFontAsset,
   isImageAsset,
   withGroups,
+  type ColorToken,
+  type TokenName,
   type ElementStyle,
   type Fill,
   type TextStyle,
@@ -33,6 +37,7 @@ import { partNames, partPath } from '../../work/files.ts';
 import { useKeys, useSession } from '../context.ts';
 import AssetPanel from './AssetPanel.vue';
 import ColorField from './ColorField.vue';
+import { backgroundLayers, previewInk, type ColourPreview } from './colour-preview.ts';
 import FillList from './FillList.vue';
 import LayerList from './LayerList.vue';
 import NumberField from './NumberField.vue';
@@ -46,6 +51,7 @@ const emit = defineEmits<{
   (e: 'edit-canvas', id: string): void;
   (e: 'action', name: string): void;
   (e: 'open-project', path?: string): void;
+  (e: 'preview-color', preview: ColourPreview | null): void;
 }>();
 const session = useSession();
 const keyName = useKeys();
@@ -56,6 +62,12 @@ const onPlugin = (id: string) =>
   !!doc.value.ui.elements[id] ||
   (!!doc.value.nodes[id]?.panel && !!CONTROL_OF[doc.value.nodes[id]!.type]);
 const selected = computed(() => session.selection.value.filter(onPlugin));
+watch(
+  () => selected.value.length > 0,
+  hasSelection => {
+    if (hasSelection) emit('preview-color', null);
+  },
+);
 const one = computed(() => (selected.value.length === 1 ? selected.value[0]! : null));
 const element = computed<UiElement | undefined>(() =>
   one.value ? doc.value.ui.elements[one.value] : undefined,
@@ -258,15 +270,21 @@ watch(
     cssDraft.value = c ?? '';
   },
 );
-// The design brief: what the screen is going for, kept to by the AI on every request.
-const briefDraft = ref(doc.value.ui.brief ?? '');
-watch(
-  () => doc.value.ui.brief,
-  b => {
-    briefDraft.value = b ?? '';
-  },
-);
 const defaultSkinControl = ref<ControlKind>('knob');
+const TOKEN_LABEL: Record<TokenName, string> = {
+  bg: 'Background',
+  fg: 'Foreground',
+  accent: 'Accent',
+  track: 'Track',
+  knob: 'Knob',
+  pointer: 'Pointer',
+  muted: 'Muted',
+  glow: 'Glow',
+  font: 'Text',
+  labelFont: 'Labels',
+  valueFont: 'Values',
+};
+const WIDGET_COLOURS = ['accent', 'track', 'knob', 'pointer', 'fg'] as const;
 const KIND_TITLE: Record<string, string> = {
   text: 'Text',
   shape: 'Shape',
@@ -277,30 +295,76 @@ const KIND_TITLE: Record<string, string> = {
   code: 'Code part',
 };
 const pictures = computed(() => Object.values(assets.value).filter(isImageAsset));
+const palette = COLOR_TOKENS.filter(t => t !== 'bg');
+const background = computed(() => backgroundLayers(look.value));
+function previewColour(event: PointerEvent, token: ColorToken) {
+  const row = event.currentTarget as HTMLElement;
+  if (event.buttons || event.pointerType === 'touch' || row.matches(':focus-within')) return;
+  emit('preview-color', { token, ink: previewInk(row) });
+}
+const fill = computed(() => background.value[0]);
+const modes = ['Solid', 'Gradient', 'Picture'] as const;
+const backgroundMode = computed(() => {
+  if (background.value.length > 1) return null;
+  if (!fill.value || fill.value.kind === 'color') return 'Solid';
+  return fill.value.kind === 'image' ? 'Picture' : 'Gradient';
+});
+const pictureInput = ref<HTMLInputElement>();
+function setBackground(fills: Fill[], done = true) {
+  commit(
+    [{ op: 'setLook', look: { background: fills.length ? fills : null } }],
+    'Background',
+    done ? undefined : 'bg',
+  );
+}
+function chooseBackground(mode: (typeof modes)[number]) {
+  if (backgroundMode.value === mode) return;
+  if (mode === 'Solid') setBackground([]);
+  else if (mode === 'Gradient')
+    setBackground([
+      {
+        kind: 'linear',
+        angle: 180,
+        stops: [
+          { color: fill.value?.kind === 'color' ? fill.value.color : 'bg', at: 0 },
+          { color: 'track', at: 1 },
+        ],
+      },
+    ]);
+  else if (pictures.value[0])
+    setBackground([{ kind: 'image', asset: pictures.value[0].id, fit: 'cover' }]);
+  else pictureInput.value?.click();
+}
+function loadPicture(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  input.value = '';
+  const image = fill.value?.kind === 'image' ? fill.value : { kind: 'image', fit: 'cover' };
+  void session.addAssetFile(file, {
+    label: 'Background picture',
+    intents: asset => [{ op: 'setLook', look: { background: [{ ...image, asset: asset.id }] } }],
+  });
+}
+function setBase(color: string | null, done: boolean) {
+  if (background.value.length) return lookTokens('bg', color, done);
+  commit(
+    [{ op: 'setLook', look: { tokens: { bg: color }, background: null } }],
+    'Background colour',
+    done ? undefined : 'bg-colour',
+  );
+}
 const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset));
 </script>
 
 <template>
-  <div class="plugin-inspector" data-testid="plugin-inspector">
-    <div v-if="screenable" class="section" data-testid="screen-part-section">
-      <h3>Screen part</h3>
-      <div class="muted small">
-        Make these decorations a part of their own: saved to My parts, it puts the same screen on
-        other plugins.
-      </div>
-      <button data-testid="make-screen-part" @click="makeScreenPart">Make a screen part</button>
-    </div>
-    <div v-if="facePart" class="section" data-testid="face-section">
-      <h3>Part face</h3>
-      <div class="muted small">
-        Controls of {{ faceUse }} ({{ facePart.name }}). Saved as its face, every use of
-        {{ facePart.name }} can put the same screen on the plugin; uses whose face is on the plugin
-        now follow.
-      </div>
-      <button class="primary as-written" data-testid="save-face" @click="saveFace">
-        Save as {{ facePart.name }}'s face
-      </button>
-    </div>
+  <div
+    class="plugin-inspector"
+    data-testid="plugin-inspector"
+    @pointerdown.capture="emit('preview-color', null)"
+    @pointercancel="emit('preview-color', null)"
+    @focusin="emit('preview-color', null)"
+  >
     <!-- one decoration -->
     <template v-if="element">
       <div class="section">
@@ -317,7 +381,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             @change="setEl({ name: ($event.target as HTMLInputElement).value || null }, 'Rename')"
           />
         </div>
-        <div class="row xywh">
+        <div class="row xywh geometry">
           <NumberField
             :value="rect!.x"
             unit="x"
@@ -606,7 +670,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             @change="commit([{ op: 'setLabel', node: node.id, label: label || null }], 'Label')"
           />
         </div>
-        <div class="row xywh">
+        <div class="row xywh geometry">
           <NumberField
             :value="rect!.x"
             unit="x"
@@ -643,19 +707,14 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
       </div>
       <div class="section">
         <h3>Colours</h3>
-        <div
-          v-for="t in ['accent', 'track', 'knob', 'pointer', 'fg']"
-          v-labelled
-          :key="t"
-          class="row"
-          :title="TOKEN_DOC[t as never]"
-        >
-          <label>{{ t }}</label
+        <div v-for="t in WIDGET_COLOURS" v-labelled :key="t" class="row" :title="TOKEN_DOC[t]">
+          <label>{{ TOKEN_LABEL[t] }}</label
           ><ColorField
             :token="t"
+            clearable
             :tokens="node.style?.tokens"
-            :value="node.style?.tokens?.[t as never]"
-            placeholder="from the look"
+            :value="node.style?.tokens?.[t]"
+            :placeholder="look.tokens[t] ?? THEME_TOKENS[doc.panel.theme][t]"
             @update="(c, done) => widgetToken(t, c, done)"
           />
         </div>
@@ -686,7 +745,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     </template>
 
     <!-- several -->
-    <div v-else-if="selected.length > 1" class="section">
+    <div v-else-if="selected.length > 1" class="section multiple">
       <h3>{{ selected.length }} selected</h3>
       <div class="sub">Align</div>
       <div class="grid3">
@@ -769,19 +828,8 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     <!-- the plugin itself -->
     <template v-else>
       <div class="section">
-        <h3>Design brief</h3>
-        <textarea
-          v-model="briefDraft"
-          rows="3"
-          spellcheck="false"
-          placeholder="What the screen is going for: the idea, colours, type, layout. The AI keeps to it."
-          data-testid="design-brief"
-          @change="commit([{ op: 'setBrief', brief: briefDraft.trim() || null }], 'Design brief')"
-        />
-      </div>
-      <div class="section">
         <h3>Plugin</h3>
-        <div v-labelled class="row">
+        <div v-labelled class="row geometry">
           <label>Size</label
           ><NumberField
             :value="doc.panel.width"
@@ -822,20 +870,98 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             <option v-for="t in THEMES" :key="t" :value="t">{{ t }}</option>
           </select>
         </div>
-        <div class="sub">Colours</div>
-        <div v-for="t in COLOR_TOKENS" v-labelled :key="t" class="row" :title="TOKEN_DOC[t]">
-          <label>{{ t }}</label
+      </div>
+      <div class="section" data-testid="plugin-background">
+        <div class="background-heading">
+          <h3>Background</h3>
+          <button
+            type="button"
+            aria-label="Add background layer"
+            title="Add a layer above the background"
+            :disabled="background.length >= LIMITS.fills"
+            @click="
+              setBackground([...background, { kind: 'color', color: 'accent', opacity: 0.2 }])
+            "
+          >
+            +
+          </button>
+        </div>
+        <div v-if="backgroundMode" class="background-modes" role="group" aria-label="Background">
+          <button
+            v-for="mode in modes"
+            :key="mode"
+            type="button"
+            :aria-pressed="backgroundMode === mode"
+            @click="chooseBackground(mode)"
+          >
+            {{ mode }}
+          </button>
+        </div>
+        <input
+          ref="pictureInput"
+          hidden
+          type="file"
+          :accept="IMAGE_MIMES.join(',')"
+          @change="loadPicture"
+        />
+        <div
+          v-labelled
+          class="row"
+          data-look-color="bg"
+          :title="
+            background.length
+              ? 'Colour beneath the layers, also used by items that refer to bg'
+              : TOKEN_DOC.bg
+          "
+          @pointerenter="previewColour($event, 'bg')"
+          @pointerleave="emit('preview-color', null)"
+        >
+          <label>{{ background.length ? 'Base' : 'Colour' }}</label>
+          <ColorField
+            token="bg"
+            clearable
+            :tokens="look.tokens"
+            :value="look.tokens.bg"
+            :placeholder="THEME_TOKENS[doc.panel.theme].bg"
+            @update="setBase"
+          />
+        </div>
+        <FillList
+          v-if="background.length"
+          background
+          :fills="background"
+          :assets="assets"
+          @update="setBackground"
+          @pick="pictureInput?.click()"
+        />
+      </div>
+      <div class="section">
+        <h3>Colours</h3>
+        <div
+          v-for="t in palette"
+          v-labelled
+          :key="t"
+          class="row"
+          :title="TOKEN_DOC[t]"
+          :data-look-color="t"
+          @pointerenter="previewColour($event, t)"
+          @pointerleave="emit('preview-color', null)"
+        >
+          <label>{{ TOKEN_LABEL[t] }}</label
           ><ColorField
             :token="t"
+            clearable
             :tokens="look.tokens"
             :value="look.tokens[t]"
             :placeholder="THEME_TOKENS[doc.panel.theme][t]"
             @update="(c, done) => lookTokens(t, c, done)"
           />
         </div>
-        <div class="sub">Fonts</div>
+      </div>
+      <div class="section">
+        <h3>Fonts</h3>
         <div v-for="t in FONT_TOKENS" v-labelled :key="t" class="row" :title="TOKEN_DOC[t]">
-          <label>{{ t }}</label
+          <label>{{ TOKEN_LABEL[t] }}</label
           ><select
             :value="look.tokens[t] ?? ''"
             :data-token="t"
@@ -853,21 +979,6 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             <option v-for="a in fontAssets" :key="a.id" :value="a.id">{{ a.name }}</option>
           </select>
         </div>
-      </div>
-      <div class="section">
-        <h3>Background</h3>
-        <FillList
-          :fills="look.background ?? []"
-          :assets="assets"
-          @update="
-            (f: Fill[], done: boolean) =>
-              commit(
-                [{ op: 'setLook', look: { background: f.length ? f : null } }],
-                'Background',
-                done ? undefined : 'bg',
-              )
-          "
-        />
       </div>
       <div class="section">
         <h3>Controls</h3>
@@ -904,83 +1015,27 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           @change="commit([{ op: 'setLook', look: { css: cssDraft || null } }], 'CSS')"
         />
       </div>
-      <div class="section">
-        <h3>Reference picture</h3>
-        <div v-labelled class="row">
-          <label>Picture</label
-          ><select
-            :value="doc.ui.underlay?.asset ?? ''"
-            data-testid="underlay-asset"
-            @change="
-              commit(
-                [
-                  {
-                    op: 'setUnderlay',
-                    underlay: ($event.target as HTMLSelectElement).value
-                      ? {
-                          asset: ($event.target as HTMLSelectElement).value,
-                          opacity: doc.ui.underlay?.opacity ?? 0.4,
-                          visible: true,
-                        }
-                      : null,
-                  },
-                ],
-                'Reference picture',
-              )
-            "
-          >
-            <option value="">none</option>
-            <option v-for="a in pictures" :key="a.id" :value="a.id">{{ a.name }}</option>
-          </select>
-        </div>
-        <div v-if="doc.ui.underlay" v-labelled class="row">
-          <label>Opacity</label
-          ><input
-            type="range"
-            min="0.05"
-            max="1"
-            step="0.05"
-            :value="doc.ui.underlay.opacity"
-            @change="
-              commit(
-                [
-                  {
-                    op: 'setUnderlay',
-                    underlay: {
-                      ...doc.ui.underlay!,
-                      opacity: Number(($event.target as HTMLInputElement).value),
-                    },
-                  },
-                ],
-                'Reference picture',
-              )
-            "
-          /><label class="check"
-            ><input
-              type="checkbox"
-              :checked="doc.ui.underlay.visible"
-              @change="
-                commit(
-                  [
-                    {
-                      op: 'setUnderlay',
-                      underlay: {
-                        ...doc.ui.underlay!,
-                        visible: ($event.target as HTMLInputElement).checked,
-                      },
-                    },
-                  ],
-                  'Reference picture',
-                )
-              "
-            />
-            show</label
-          >
-        </div>
-        <div class="muted small">Shown under the plugin while you edit, never while playing.</div>
-      </div>
     </template>
 
+    <div v-if="screenable" class="section" data-testid="screen-part-section">
+      <h3>Screen part</h3>
+      <div class="muted small">
+        Make these decorations a part of their own: saved to My parts, it puts the same screen on
+        other plugins.
+      </div>
+      <button data-testid="make-screen-part" @click="makeScreenPart">Make a screen part</button>
+    </div>
+    <div v-if="facePart" class="section" data-testid="face-section">
+      <h3>Part face</h3>
+      <div class="muted small">
+        Controls of {{ faceUse }} ({{ facePart.name }}). Saved as its face, every use of
+        {{ facePart.name }} can put the same screen on the plugin; uses whose face is on the plugin
+        now follow.
+      </div>
+      <button class="primary as-written" data-testid="save-face" @click="saveFace">
+        Save as {{ facePart.name }}'s face
+      </button>
+    </div>
     <div class="section">
       <h3>Assets</h3>
       <AssetPanel />
@@ -993,11 +1048,16 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
 </template>
 
 <style scoped>
-.plugin-inspector {
-  font-size: 13.5px;
+.small,
+.as-written {
+  overflow-wrap: anywhere;
 }
-.row label {
-  width: 64px;
+.section:first-child h3 {
+  padding-inline-end: 30px;
+}
+.row > label,
+.plugin-inspector :deep(.skin-editor .row > label) {
+  width: clamp(76px, 36%, 110px);
 }
 .row label.check {
   width: auto;
@@ -1006,12 +1066,72 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
   gap: 4px;
 }
 .row input[type='text'],
+.row input[type='number'],
 .row select {
   flex: 1;
   min-width: 0;
 }
 .xywh {
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  row-gap: 4px;
+}
+.geometry .number-field {
+  position: relative;
+}
+.geometry :deep(.unit) {
+  position: absolute;
+  inset-inline-start: 7px;
+  font-family: var(--font-control);
+  text-transform: var(--case-control);
+  pointer-events: none;
+}
+.geometry :deep(input) {
+  padding-inline-start: 20px;
+  text-align: right;
+}
+.background-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -4px 0 4px;
+}
+.background-heading h3 {
+  margin: 0;
+}
+.background-heading button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  font-size: 16px;
+  background: transparent;
+  box-shadow: none;
+}
+.background-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-control);
+  clip-path: var(--clip-control);
+  background: var(--app-field);
+}
+.background-modes button {
+  min-height: 26px;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+}
+.background-modes button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--text-on-ink);
+}
+[data-look-color]:hover > label {
+  color: var(--accent-text);
 }
 textarea {
   width: 100%;
@@ -1022,9 +1142,13 @@ textarea {
 .code {
   margin: 4px 0;
   border-radius: var(--radius-control);
+  --code-bg: var(--field-fill);
   --code-font: 12px/1.45 var(--font-mono);
   --code-pad: 5px 7px;
   --code-resize: vertical;
+}
+.code-area {
+  border: var(--field-line);
 }
 .sub {
   margin: 8px 0 2px;
@@ -1035,12 +1159,15 @@ textarea {
 }
 .grid3 {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
 }
-.grid3 button {
+.multiple .row button {
+  flex: 1;
+}
+.multiple button {
   padding: 4px 2px;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .flags {
   gap: 12px;

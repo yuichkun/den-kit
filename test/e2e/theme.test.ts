@@ -140,15 +140,15 @@ describe("den-kit's theme", () => {
       await input.fill(color);
       await input.press('Enter');
     };
-    const swatch = field('fg').locator('input[type=color]');
+    const swatch = field('Foreground').locator('input[type=color]');
     assert.equal(await swatch.inputValue(), THEME_TOKENS.graphite.fg);
     for (const color of ['red', 'rgb(255, 0, 0)', 'hsl(0, 100%, 50%)', '#f00', '#ff0000']) {
-      await set('fg', color);
+      await set('Foreground', color);
       assert.equal(await swatch.inputValue(), '#ff0000', color);
     }
-    await set('fg', 'accent');
+    await set('Foreground', 'accent');
     assert.equal(await swatch.inputValue(), THEME_TOKENS.graphite.accent);
-    await set('accent', '#12abcd');
+    await set('Accent', '#12abcd');
     assert.equal(await swatch.inputValue(), '#12abcd');
     await page.getByTestId('plugin-add').click();
     await page.getByTestId('insert-search').fill('text');
@@ -156,8 +156,10 @@ describe("den-kit's theme", () => {
     await page.waitForSelector('.text-edit');
     await page.keyboard.press('Control+Enter');
     const style = page.locator('.text-style');
-    for (const name of ['+ Glow', '+ Outline'])
-      await style.getByRole('button', { name, exact: true }).click();
+    for (const name of ['Glow', 'Outline']) {
+      await style.getByRole('button', { name: 'Add text effect' }).click();
+      await style.getByRole('menuitem', { name, exact: true }).click();
+    }
     for (const value of ['glow', 'accent']) {
       const input = style.locator(`input[data-committed="${value}"]`);
       for (const color of [value, '#ffffff']) {

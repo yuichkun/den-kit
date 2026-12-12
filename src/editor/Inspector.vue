@@ -3,7 +3,7 @@
 // (×N), inputs, part, face and My parts actions, or what several selected modules share.
 import { computed, ref, watch } from 'vue';
 import { isParamInput, type ConfigDef, type PortDef } from '../work/catalog.ts';
-import type { ConfigValue } from '../work/schema.ts';
+import type { ConfigValue, PatchEdge } from '../work/schema.ts';
 import {
   RANGE_UNITS,
   membersOf,
@@ -19,7 +19,7 @@ import { faceOnPlugin } from '../screen/faces.ts';
 import { useKeys, useSession } from './context.ts';
 import { composing } from './keys.ts';
 import { vLabelled } from './labelled.ts';
-import { ControlError, controlFor } from '../screen/controls.ts';
+import { ControlError, controlFor, removableControl } from '../screen/controls.ts';
 import ValueField from './ValueField.vue';
 import InputSelect from './InputSelect.vue';
 import StackSection from './StackSection.vue';
@@ -101,7 +101,6 @@ function cancelLabel() {
   typedLabel.take();
   label.value = node.value?.label ?? '';
 }
-const edges = computed(() => Object.values(session.doc.value.edges));
 const issues = computed(() => {
   if (!node.value) return [];
   const path = session.partPath.value;
@@ -112,19 +111,47 @@ const issues = computed(() => {
   );
 });
 /** The inputs listed here. A grid's steps are set on the module; one with a cable in is listed, so the cable can be taken out. */
-const inputs = computed(() => {
-  if (!node.value) return [];
-  const steps = new Set(session.catalog.grid(node.value).flat());
-  return session.catalog
-    .inputs(node.value)
+const inputGroups = computed(() => {
+  const n = node.value;
+  if (!n) return [];
+  const steps = new Set(session.catalog.grid(n).flat());
+  const incoming = new Map(
+    Object.values(session.doc.value.edges)
+      .filter(e => e.to.node === n.id)
+      .map(e => [e.to.port, e]),
+  );
+  const rows = session.catalog
+    .inputs(n)
     .filter(
       p =>
-        (!p.hidden || (def.value?.kind === 'widget' && session.catalog.canGlide(node.value!, p))) &&
-        (!steps.has(p.id) || !!incoming(p.id)),
-    );
+        (!p.hidden || (def.value?.kind === 'widget' && session.catalog.canGlide(n, p))) &&
+        (!steps.has(p.id) || incoming.has(p.id)),
+    )
+    .map(p => {
+      const cable = incoming.get(p.id);
+      const editable = !cable && isParamInput(p, scope.value);
+      const words = (p.label ?? p.id).split(/(?<=[a-z])(?=[A-Z])/);
+      const removeControl = cable && removableControl(session.doc.value, session.catalog, cable);
+      return {
+        p,
+        words,
+        cable,
+        removeControl,
+        editable,
+        glide: editable && session.catalog.canGlide(n, p),
+      };
+    });
+  const params = rows.filter(row => row.editable);
+  return [
+    { title: 'Inputs', rows: rows.filter(row => !row.editable) },
+    {
+      title: 'Parameters',
+      rows: params,
+      glide: params.some(row => row.glide),
+      target: params.some(row => !row.p.hidden),
+    },
+  ].filter(group => group.rows.length);
 });
-const incoming = (port: string) =>
-  edges.value.find(e => e.to.node === node.value?.id && e.to.port === port);
 
 function commit(...args: Parameters<typeof session.commit>) {
   const r = session.commit(...args);
@@ -163,7 +190,11 @@ function saveConfig(c: ConfigDef, e: Event) {
 function expose(port: string) {
   let made;
   try {
-    made = controlFor(session.doc.value, session.catalog, { node: node.value!.id, port });
+    made = controlFor(session.doc.value, session.catalog, {
+      node: node.value!.id,
+      port,
+      fromInspector: true,
+    });
   } catch (error) {
     if (error instanceof ControlError) {
       session.toast('warn', error.message);
@@ -179,6 +210,13 @@ function expose(port: string) {
         ? `Added "${session.doc.value.nodes[made.id]?.label}" to the plugin.`
         : `Added "${session.doc.value.nodes[made.id]?.label}" in the corner: the plugin has no free space (make it bigger, or move things).`,
     );
+}
+function disconnect(cable: PatchEdge, keepControl: boolean) {
+  const doc = session.doc.value;
+  if (doc.edges[cable.id] !== cable) return;
+  if (!keepControl && removableControl(doc, session.catalog, cable))
+    commit([{ op: 'removeNode', id: cable.from.node }], { label: 'Remove plugin control' });
+  else commit([{ op: 'disconnect', id: cable.id }]);
 }
 const configDefs = computed(() => (def.value?.config ?? []).filter(c => c.kind !== 'asset'));
 /** Configs that point at an asset: changing them sends the asset's samples, without recompiling. */
@@ -572,7 +610,9 @@ function updateMine() {
         <h3>{{ usedPart ? 'This use' : 'Module' }}</h3>
         <div class="mname">
           {{ node.label ?? usedPart?.name ?? def.title }}
-          <span class="muted">({{ usedPart ? 'part' : def.title }})</span>
+          <span v-if="usedPart || (node.label && node.label !== def.title)" class="muted"
+            >({{ usedPart ? 'part' : def.title }})</span
+          >
         </div>
         <div class="msub">
           <span class="mono">{{ node.id }}</span
@@ -581,8 +621,6 @@ function updateMine() {
             · inside {{ session.doc.value.parts[node.inside]?.name }}</template
           >
         </div>
-        <div v-if="!usedPart" class="summary">{{ def.summary }}</div>
-        <div v-if="def.doc && !usedPart" class="muted doc">{{ def.doc }}</div>
         <div v-labelled class="row">
           <label>Label</label
           ><input
@@ -605,7 +643,6 @@ function updateMine() {
           <label>Input</label><InputSelect />
         </div>
       </div>
-      <StackSection v-if="stackable(session.catalog, node.type)" :node="node" />
       <div v-if="assetDefs.length" class="section">
         <h3>Files</h3>
         <div v-for="c in assetDefs" v-labelled :key="c.id" class="row" :title="c.doc">
@@ -665,26 +702,47 @@ function updateMine() {
           />
         </div>
       </div>
-      <div v-if="inputs.length" class="section">
-        <h3>{{ usedPart ? 'Inputs and parameters' : 'Inputs' }}</h3>
-        <div v-for="p in inputs" v-labelled :key="p.id" class="row" :title="p.doc">
-          <label>{{ p.label ?? p.id }}</label>
-          <template v-if="incoming(p.id)">
-            <span class="muted">← {{ sourceName(incoming(p.id)!.from) }}</span>
+      <div v-for="group in inputGroups" :key="group.title" class="section inputs">
+        <h3>{{ group.title }}</h3>
+        <span v-if="group.glide" class="column glide">Glide</span>
+        <span v-if="group.target" class="column target">{{ node.inside ? 'Part' : 'Plugin' }}</span>
+        <div
+          v-for="{ p, words, cable, removeControl, editable, glide } in group.rows"
+          v-labelled
+          :key="p.id"
+          class="row"
+          :title="p.doc"
+        >
+          <label
+            ><template v-for="(word, index) in words" :key="index"
+              ><wbr v-if="index" />{{ word }}</template
+            ></label
+          >
+          <template v-if="cable">
+            <span class="source">← {{ sourceName(cable.from) }}</span>
             <button
-              class="small"
-              title="Disconnect"
-              @click="commit([{ op: 'disconnect', id: incoming(p.id)!.id }])"
+              class="action target"
+              :aria-label="
+                removeControl
+                  ? `Remove ${cable.from.node} and disconnect ${p.label ?? p.id}`
+                  : `Disconnect ${p.label ?? p.id} from ${sourceName(cable.from)}`
+              "
+              :title="
+                removeControl
+                  ? `Remove ${cable.from.node} from the patch and plugin. ${keyName('alt+click')} to disconnect only.`
+                  : 'Disconnect'
+              "
+              @click="disconnect(cable, !removeControl || $event.altKey)"
             >
               ×
             </button>
           </template>
-          <template v-else-if="isParamInput(p, scope)">
+          <template v-else-if="editable">
             <ValueField v-bind="valueField(p)" />
             <button
-              v-if="session.catalog.canGlide(node, p)"
-              class="small glide"
-              :class="{ on: !node.stepped?.includes(p.id) }"
+              v-if="glide"
+              class="action glide"
+              :aria-label="`Glide ${p.label ?? p.id}`"
               :aria-pressed="!node.stepped?.includes(p.id)"
               :data-glide="p.id"
               title="Glide to a new value over 15 ms"
@@ -699,12 +757,16 @@ function updateMine() {
                 ])
               "
             >
-              Glide
+              <span aria-hidden="true"
+                ><svg viewBox="0 0 16 16" width="14" height="14">
+                  <path d="M3 8l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" /></svg
+              ></span>
             </button>
             <button
               v-if="node.inside && !p.hidden"
-              class="small ptoggle"
-              :class="{ on: !!paramOf(p) }"
+              class="action target ptoggle"
+              :aria-label="`Show ${p.label ?? p.id} on the part`"
+              :aria-pressed="!!paramOf(p)"
               :data-param-toggle="p.id"
               :title="
                 paramOf(p)
@@ -717,15 +779,16 @@ function updateMine() {
             </button>
             <button
               v-else-if="!node.inside && !p.hidden"
-              class="small"
+              class="action target"
+              :aria-label="`Add ${p.label ?? p.id} to Plugin`"
               :data-expose="p.id"
               title="Put a control for this on the plugin"
               @click="expose(p.id)"
             >
-              → Plugin
+              +
             </button>
           </template>
-          <span v-else class="muted">{{
+          <span v-else class="muted fallback">{{
             p.binding
               ? `follows ${p.binding}`
               : p.fallback
@@ -737,6 +800,12 @@ function updateMine() {
                     : String(p.default)
           }}</span>
         </div>
+      </div>
+      <StackSection v-if="stackable(session.catalog, node.type)" :node="node" />
+      <div v-if="!usedPart && (def.summary || def.doc)" class="section">
+        <h3>About</h3>
+        <div class="summary">{{ def.summary }}</div>
+        <div v-if="def.doc" class="muted doc">{{ def.doc }}</div>
       </div>
     </template>
     <div v-else-if="session.selection.value.length > 1" class="section">
@@ -763,36 +832,114 @@ function updateMine() {
 </template>
 
 <style scoped>
+.inspector {
+  --name-width: clamp(55px, 100% - 152px, 140px);
+  overflow-wrap: anywhere;
+}
+.section:first-child > h3,
+.inspector .section.empty {
+  padding-right: 30px;
+}
 .doc {
   margin-top: 4px;
   font-size: 12px;
 }
-/* Names are shown as written: a long one with no spaces (a file's name) breaks where it must. */
 .mname {
   font-size: 15px;
   color: var(--text-primary);
-  overflow-wrap: anywhere;
+  font-weight: var(--weight-title);
 }
 .msub {
   color: var(--text-muted);
   font-size: 12px;
-  margin: 2px 0 4px;
-  overflow-wrap: anywhere;
+  margin: 2px 0 8px;
 }
 .mono {
   font-family: var(--font-mono);
 }
 .summary {
-  color: var(--text-muted);
-  font-style: italic;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .small {
   padding: 0 6px;
   font-size: 11px;
 }
-.row:has([data-glide]) {
-  flex-wrap: wrap;
+/* An input shares its columns with every other input and the headings. Only names and
+   descriptions wrap, so the controls stay together even when the panel is narrow. */
+.row {
+  column-gap: 3px;
+}
+.row > label {
+  width: var(--name-width);
+}
+.inputs {
+  display: grid;
+  grid-template-columns: minmax(0, var(--name-width)) minmax(84px, 1fr) min-content min-content;
+  gap: 4px 3px;
+}
+.inputs h3 {
+  grid-column: 1 / 3;
+  margin: 0 0 4px;
+}
+.inputs .column {
+  text-align: center;
+  color: var(--text-muted);
+  font-family: var(--font-control);
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: var(--case-control);
+  letter-spacing: var(--tracking-control);
+  white-space: nowrap;
+}
+.inputs .column.glide {
+  padding-inline: 2px;
+}
+.inputs .row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: inherit;
+  min-height: 24px;
+  margin: 0;
+}
+.inputs .row label {
+  width: auto;
+  overflow: visible;
+  font-size: 12px;
+}
+.source {
+  grid-column: 2 / 4;
+  color: var(--accent-text);
+}
+.fallback {
+  grid-column: 2 / -1;
+}
+.glide {
+  grid-column: 3;
+}
+.target {
+  grid-column: 4;
+}
+.inputs .action {
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+  background: transparent;
+}
+.inputs .action:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, var(--app-chrome));
+}
+.action.glide span {
+  display: grid;
+  border: 1px solid var(--text-muted);
+  border-radius: var(--radius-control);
+  color: transparent;
 }
 .row select,
 .row input[type='number'],
@@ -821,7 +968,7 @@ function updateMine() {
   margin-top: 4px;
 }
 .buttons button.on,
-.glide.on {
+.glide[aria-pressed='true'] span {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--text-on-accent);
@@ -848,7 +995,8 @@ function updateMine() {
   font-size: 11px;
 }
 .prange input {
-  width: 64px;
+  flex: 1;
+  min-width: 0;
   font-size: 11px;
   padding: 1px 4px;
 }
@@ -858,7 +1006,7 @@ function updateMine() {
 .ptoggle {
   color: var(--accent-text);
 }
-.ptoggle.on {
+.ptoggle[aria-pressed='true'] {
   background: color-mix(in srgb, var(--selection) 20%, transparent);
 }
 .face {

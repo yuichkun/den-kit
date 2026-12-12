@@ -576,7 +576,8 @@ export default part({ mount(root, kit) {
       const guide = readFileSync(join(kitRoot, 'pod-template/AGENTS.md'), 'utf8');
       const example = /```ts\n([\s\S]*?)```/.exec(guide)?.[1];
       assert.ok(example, 'the guide shows a ts example');
-      const { page, errors } = await openKit(h);
+      // Leave 768 px for the 640 px plugin between the two panels to test a 1.2× scale.
+      const { page, errors } = await openKit(h, { viewport: { width: 1480, height: 900 } });
       await waitCompiled(page);
       const created = await page.evaluate(example => {
         const k = (window as any).__kit;

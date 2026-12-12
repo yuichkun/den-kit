@@ -169,8 +169,11 @@ describe('construction numbers in the patch inspector', () => {
     await waitCompiled(page);
     await page.locator('.vue-flow__node[data-id=fenv1] header').click();
     await page.locator('[data-expose=sustain]').click();
+    // Fit once Vue Flow has measured the new module, even when it starts outside the view.
+    const knobHeader = page.locator('.vue-flow__node[data-id=knob1] header');
+    await knobHeader.waitFor({ state: 'visible' });
     await page.keyboard.press('Shift+Digit1');
-    await page.locator('.vue-flow__node[data-id=knob1] header').click();
+    await knobHeader.click();
     const settings = page.getByTestId('inspector');
     const initial = settings.getByRole('spinbutton', { name: 'initial', exact: true });
     await initial.fill('0.5');

@@ -12,6 +12,7 @@ import {
   PATCH_VERSION,
   PORT_ID_PATTERN,
   THEMES,
+  isControlOutput,
   nextNodeId,
   type PartDef,
   type PartParam,
@@ -472,6 +473,8 @@ export function parseDocument(
       from: { node: from, port: fromPort },
       to: { node: to, port: toPort },
     };
+    if (raw.inspectorControl === true && isControlOutput(source, fromPort))
+      edge.inspectorControl = true;
     doc.edges[id] = edge;
   }
   if (isObject(data.panel) && (data.version as number) >= 2) {
@@ -720,21 +723,6 @@ function readUi(
         });
     }
   }
-  if (
-    isObject(raw.underlay) &&
-    typeof raw.underlay.asset === 'string' &&
-    assetsOf(doc.files)[raw.underlay.asset]
-  ) {
-    ui.underlay = {
-      asset: raw.underlay.asset,
-      opacity: finite(raw.underlay.opacity)
-        ? Math.min(1, Math.max(0.05, raw.underlay.opacity))
-        : 0.4,
-      visible: raw.underlay.visible !== false,
-    };
-  }
-  if (typeof raw.brief === 'string' && raw.brief.trim())
-    ui.brief = raw.brief.trim().slice(0, LIMITS.brief);
   if (Array.isArray(raw.network)) {
     const network = raw.network
       .filter(isObject)

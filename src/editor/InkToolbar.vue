@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The sketch's tools, over the view while drawing: pen, marker, box,
 // arrow, sticky note, text, eraser; four colours; take back the last change to
-// the sketch, rub all out, keep marks after the AI is done; on the plugin, lay the sketch under it.
+// the sketch, rub all out, keep marks after the AI is done.
 // Esc (or Done) puts the pen down; the marks stay for the next request.
 import { computed } from 'vue';
 import { useKeys, useSession } from './context.ts';
@@ -9,7 +9,6 @@ import { MARK_COLORS, COLOR_NAMES, type SketchView } from '../ai/sketch.ts';
 import type { InkTool } from './session.ts';
 
 const props = defineProps<{ view: SketchView }>();
-const emit = defineEmits<{ (e: 'underlay'): void }>();
 const session = useSession();
 const keyName = useKeys();
 const TOOLS: Array<{ tool: InkTool; icon: string; title: string }> = [
@@ -94,17 +93,6 @@ const all = computed(() => session.marksHere(props.view).length);
       @click="session.inkPinned.value = !session.inkPinned.value"
     >
       📌
-    </button>
-    <button
-      v-if="view === 'plugin'"
-      type="button"
-      class="text-btn"
-      title="Lay the sketch under the plugin as a picture to build on (it stays while you edit, never when playing)"
-      :disabled="!all"
-      data-testid="ink-underlay"
-      @click="emit('underlay')"
-    >
-      Lay under
     </button>
     <label
       class="stylus"

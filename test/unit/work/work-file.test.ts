@@ -76,6 +76,30 @@ describe('the work file', () => {
     expect(readZip(bytes, limits).map(e => e.path)).toEqual(['work.json', `contents/${hash}`]);
   });
 
+  it('discards a design brief and underlay but keeps the picture and the rest of the work intact', async () => {
+    const { doc, hash, contents } = await work();
+    const get = async (id: string) => contents.get(id) ?? null;
+    const entries = readZip((await writeWorkFile(doc, get)).bytes, limits);
+    const record = entries.find(e => e.path === 'work.json')!;
+    const saved = JSON.parse(new TextDecoder().decode(record.data));
+    saved.document.ui.brief = 'Warm colours and a row of knobs.';
+    saved.document.ui.underlay = { asset: 'assets/dot.png', opacity: 0.4, visible: true };
+    record.data = new TextEncoder().encode(JSON.stringify(saved));
+
+    const read = await readWorkFile(writeZip(entries), catalog);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.report).toEqual([]);
+    expect(read.doc.ui).not.toHaveProperty('brief');
+    expect(read.doc.ui).not.toHaveProperty('underlay');
+    expect(read.doc.files).toEqual(doc.files);
+    expect(documentHash(read.doc)).toBe(documentHash(doc));
+    expect(read.contents.get(hash)).toEqual(PNG);
+    const exported = readZip((await writeWorkFile(read.doc, get)).bytes, limits);
+    const json = exported.find(e => e.path === 'work.json')!;
+    expect(JSON.parse(new TextDecoder().decode(json.data)).document.ui).toEqual(doc.ui);
+    expect(exported.find(e => e.path === `contents/${hash}`)?.data).toEqual(PNG);
+  });
+
   it('carries the playable build beside the record', async () => {
     const { doc, contents } = await work();
     const build = { 'index.html': new TextEncoder().encode('<!doctype html>') };

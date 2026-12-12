@@ -1,5 +1,5 @@
 // The plugin screen with the AI: the (fake) model builds the plugin screen with den-kit's
-// tools in this page — reads it, writes a design brief, edits, looks at it
+// tools in this page — reads it, edits, looks at it
 // (the real off-screen picture and checks), fixes what the look found, looks
 // again — and the person sees it land on the plugin; one ⌘Z takes it all back.
 import { after, before, describe, it } from 'node:test';
@@ -24,7 +24,7 @@ after(async () => {
 
 describe('the LLM builds the plugin screen', () => {
   it(
-    'reads, writes a brief, edits, looks, fixes what it found, looks again; the plugin shows it; one ⌘Z undoes it',
+    'reads, edits, checks and fixes the screen, then undoes the whole request with one ⌘Z',
     { timeout: 180000 },
     async () => {
       const { page, errors } = await openKit(h);
@@ -70,9 +70,9 @@ describe('the LLM builds the plugin screen', () => {
         line.steps.join(' | '),
       );
       assert.ok(line.steps.includes('looked at the screen (fine)'), line.steps.join(' | '));
-      // What landed: the brief, the look, the texts, three wired knobs, the fixes.
+      // Check the look, the texts, three wired knobs and the fixes.
       const doc = await kit(page, k => k.doc.value);
-      assert.match(doc.ui.brief, /^Night-drive bass/);
+      assert.equal(Object.hasOwn(doc.ui, 'brief'), false);
       assert.equal(doc.ui.look.tokens.accent, '#3ad1ff');
       assert.equal(doc.ui.elements.text1.text, 'NIGHT BASS');
       assert.equal(doc.ui.elements.text2.textStyle.color, 'muted');

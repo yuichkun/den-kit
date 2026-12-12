@@ -16,6 +16,8 @@ const props = defineProps<{
   element: UiElement;
   url: AssetUrl;
   controls: Record<string, WidgetSpec>;
+  /** Keep the work's own colours when a canvas or code part samples the palette. */
+  scriptVars?: Record<string, string>;
   editing?: boolean;
   /** The plugin plays: a canvas may take the mouse. */ play?: boolean;
   /** A look at the plugin (start screen, checks): a code part does not start the pod. */ preview?: boolean;
@@ -139,6 +141,7 @@ const stroke = computed(() =>
     />
     <PluginCanvas
       v-else-if="el.kind === 'canvas'"
+      :style="scriptVars"
       :element="el"
       :controls="controls"
       :play="play"
@@ -147,6 +150,7 @@ const stroke = computed(() =>
     />
     <PluginCode
       v-else-if="el.kind === 'code'"
+      :style="scriptVars"
       :element="el"
       :controls="controls"
       :url="url"

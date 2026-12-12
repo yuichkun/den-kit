@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The plugin view: the plugin window (Max's presentation mode), drawn by
 // PluginWindow. It fills the area it gets (or the whole screen) and the plugin
-// scales to it, the way a plugin fits any window size. Play operates the
-// controls; Edit (⌘E) lays out, styles and adds things, with design-tool keys:
+// scales to it. Play operates the controls. Edit (⌘E) shows the panel on a
+// neutral workspace for laying out, styling and adding things with design-tool keys:
 // click / Shift-click / drag a box to select (a group selects whole; ⌥-click
 // or double-click reaches inside), drag to move, handles to resize (Shift keeps
 // the shape), arrows nudge (Shift: 10), ⌥+arrows resize, Tab steps through,
@@ -16,6 +16,7 @@ import type { Intent } from '../work/ops.ts';
 import { THEMES } from '../work/schema.ts';
 import { CONTROL_OF } from '../work/skins.ts';
 import { groupOf, isFontAsset, stackOrder, withGroups, assetsOf } from '../work/ui.ts';
+import { backgroundLayers, colourPreview, type ColourPreview } from './plugin/colour-preview.ts';
 import { freeSpot } from '../screen/controls.ts';
 import { pluginSpec } from '../screen/build.ts';
 import {
@@ -49,9 +50,12 @@ import {
 import { controlWriter } from './play.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
-import { underlayPicture } from './sketch-picture.ts';
 
-const props = defineProps<{ edit: boolean; focus?: boolean }>();
+const props = defineProps<{
+  edit: boolean;
+  focus?: boolean;
+  previewColor?: ColourPreview | null;
+}>();
 const emit = defineEmits<{
   (e: 'update:edit', value: boolean): void;
   (e: 'fullscreen'): void;
@@ -69,6 +73,11 @@ const touchBoxes = computed(() =>
   }),
 );
 const doc = computed(() => session.doc.value);
+const previewColors = computed(() =>
+  props.edit && props.previewColor
+    ? colourPreview(doc.value.ui.look, props.previewColor)
+    : undefined,
+);
 const win = ref<InstanceType<typeof PluginWindow> | null>(null);
 const stageEl = ref<HTMLElement | null>(null);
 const drag = ref<{ rects: Record<string, Rect> } | null>(null);
@@ -103,6 +112,7 @@ const selected = computed(
 // What the plugin window shows, built from the patch (a drag in progress moves things live).
 const spec = computed<PluginSpec>(() => {
   const base = pluginSpec(doc.value, session.catalog, session.generated.value);
+  if (previewColors.value?.['--dk-bg']) base.background = backgroundLayers(doc.value.ui.look);
   const rects = drag.value?.rects;
   if (!rects) return base;
   const move = (item: PluginItem): PluginItem =>
@@ -649,6 +659,7 @@ function onEnter(e: KeyboardEvent): boolean {
     menu.value ||
     editingText.value ||
     typing(e) ||
+    (e.target instanceof Element && e.target.closest('[data-testid=plugin-inspector] button')) ||
     startScreenOpen() ||
     codeEditorOpen() ||
     selected.value.size !== 1
@@ -672,19 +683,6 @@ function onEnter(e: KeyboardEvent): boolean {
 const releaseEnter = claimEnter(onEnter);
 /** Drawing on the plugin: the pen is in hand while the person looks at the plugin. */
 const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'plugin');
-/** Lay the sketch under the plugin, a picture to build on (it shows while editing), and rub the marks out. */
-async function layUnder() {
-  const marks = session.marksHere('plugin');
-  if (!marks.length) return;
-  const png = await underlayPicture({ width: W.value, height: H.value }, marks);
-  if (!(await session.laySketchUnder(png))) return;
-  session.inking.value = null;
-  emit('update:edit', true);
-  session.toast(
-    'info',
-    `The sketch is under the plugin now, to build on: it shows while you edit (the plugin inspector’s reference picture hides it or changes its opacity; ${keyName('mod+Z')} takes it back, marks and all).`,
-  );
-}
 /** What the person sees of the plugin: its scale on screen. */
 const viewDetails = () => {
   const panel = stageEl.value?.querySelector('[data-testid=panel]');
@@ -805,6 +803,7 @@ const selectionBox = computed(() => {
       <PluginWindow
         ref="win"
         :spec="spec"
+        :preview-colors="previewColors"
         :held="session.heldNotes.value"
         :analyser="analyser"
         :asset-urls="session.assetUrls.value"
@@ -812,6 +811,9 @@ const selectionBox = computed(() => {
         @change="onChange"
         @note="onNote"
       >
+        <template #backdrop="{ inset }">
+          <div class="artboard" :style="{ inset }" aria-hidden="true" />
+        </template>
         <template #cell="{ item }">
           <div
             v-if="edit"
@@ -862,12 +864,11 @@ const selectionBox = computed(() => {
                 ><kbd>{{ keyName('mod+E') }}</kbd> to edit, then</template
               >
               <kbd>{{ keyName('shift+Space') }}</kbd> to add text, shapes, pictures or controls — or
-              in the patch, press “→ Plugin” next to a knob.
+              in the patch, press + in the inspector’s Plugin column.
             </p>
           </div>
         </template>
         <template #overlay>
-          <div v-if="edit" class="frame" />
           <div
             v-if="selectionBox"
             class="sel-box"
@@ -907,7 +908,7 @@ const selectionBox = computed(() => {
           <InkLayer v-if="session.requests" view="plugin" :width="W" :height="H" />
         </template>
       </PluginWindow>
-      <InkToolbar v-if="session.requests && inking" view="plugin" @underlay="layUnder" />
+      <InkToolbar v-if="session.requests && inking" view="plugin" />
       <InsertMenu
         v-if="menu"
         :at="{ x: menu.left, y: menu.top }"
@@ -1009,11 +1010,19 @@ kbd {
   flex: 1;
   min-height: 0;
 }
-.frame {
+.stage.editing {
+  background: var(--app-workspace);
+}
+.artboard {
   position: absolute;
-  inset: 0;
-  outline: 1px dashed color-mix(in srgb, var(--line-strong) 25%, transparent);
   pointer-events: none;
+  outline: 1px solid color-mix(in srgb, var(--text-primary) 28%, transparent);
+  box-shadow: var(--shadow-artboard);
+  background: repeating-conic-gradient(
+      var(--app-card) 0 25%,
+      color-mix(in srgb, var(--app-card), var(--ink) 14%) 25% 50%
+    )
+    0 0 / 16px 16px;
 }
 .edit-layer,
 .shield {

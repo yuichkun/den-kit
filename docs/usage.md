@@ -58,7 +58,27 @@ includes.
    away lets go of the notes it held. Its All Notes Off lets go of every held note, and
    its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
-   Use “→ Plugin” in the patch inspector to expose an input as a control.
+   Use **+** in the patch inspector’s **Plugin** column to add a control wired to that input.
+   In **Inputs**, **×** removes the control and cable together if the control still
+   serves just that input. **⌥-click** (Alt-click on Windows) keeps the control.
+   For shared controls and manually wired cables, **×** just disconnects the input.
+   In **Edit**, the grey area is outside the plugin. A checkerboard shows through
+   transparent areas inside its outline. With nothing selected, choose **Solid**,
+   **Gradient** or **Picture** under **Background**. Use **+** there to layer fills
+   over the base colour.
+   Hover over a colour to highlight the parts that use it, such as the knob cap or
+   its pointer. Click to edit the actual colour. Canvas and code parts keep their own
+   colours during the preview.
+   Use **+** beside **Fill** to layer colours, gradients and pictures from Assets.
+   **Effects** adds a glow, engraving or outline to text, or a shadow, glow or blur
+   to a box. Label effects also apply to the value below the label. Use **×** to
+   remove a fill or effect.
+   In **Assets**, hover over a thumbnail or focus it with `Tab` to remove an unused
+   file with **×**. `⌘Z` restores it.
+
+In Patch and Plugin, drag the inspector's right edge to resize it. Use the arrow on
+the left panel to hide or show it. The editor remembers its width and visibility.
+In a very narrow window the inspector opens over the canvas.
 
 ## Common shortcuts
 
@@ -71,6 +91,7 @@ screen with `Esc` or `⇧⌘F` before switching views with `⌥⌘E` or editing 
 | Shortcut                          | Action                                        |
 | --------------------------------- | --------------------------------------------- |
 | `⌥⌘E`                             | Switch between Patch and Plugin.              |
+| `⌘B` in Patch or Plugin           | Show or hide the inspector.                   |
 | `⌘E`                              | Switch the Plugin view between Play and Edit. |
 | `⇧⌘F`                             | Toggle the full-screen Plugin view.           |
 | `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo.                                  |

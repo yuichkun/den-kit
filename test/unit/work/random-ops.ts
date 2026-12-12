@@ -402,7 +402,14 @@ export const SPECS: Record<Intent['op'], OpSpec> = {
       f('look', [1, 'dark', true, { nope: 1 }]),
       f('look.tokens', ['x', { nope: '#fff' }, { accent: 'url(http://evil)' }, { accent: 1 }]),
       f('look.skins', ['x', { knob: 'nope' }, { nope: { name: 'ring' } }]),
-      f('look.background', [1, 'red', {}, [1], [{ kind: 'nope' }]]),
+      f('look.background', [
+        1,
+        'red',
+        {},
+        [1],
+        [{ kind: 'nope' }],
+        ...ids(['assets/kick.wav']).map(asset => [{ kind: 'image', asset, fit: 'cover' }]),
+      ]),
       f('look.css', [1, {}, [], 'x'.repeat(32_001)]),
     ],
   },
@@ -462,20 +469,6 @@ export const SPECS: Record<Intent['op'], OpSpec> = {
   removeAsset: {
     ok: () => ({ op: 'removeAsset', id: 'assets/kick.wav' }),
     fields: [f('id', ids(['assets/dot.png' /* in use */]))],
-  },
-  setUnderlay: {
-    ok: () => ({
-      op: 'setUnderlay',
-      underlay: { asset: 'assets/dot.png', opacity: 0.5, visible: true },
-    }),
-    fields: [
-      f('underlay', [1, 'assets/dot.png', true, [], undefined]),
-      f('underlay.asset', ids(['assets/kick.wav' /* not a picture */])),
-    ],
-  },
-  setBrief: {
-    ok: () => ({ op: 'setBrief', brief: 'A dark bass.' }),
-    fields: [f('brief', [...NOT_STRING, undefined, 'x'.repeat(2001), HUGE])],
   },
   setNetwork: {
     ok: () => ({
@@ -772,7 +765,10 @@ export function badBatches(r: Rng): BadCase[] {
       [
         { op: 'removeElement', id: 'pic1' },
         { op: 'removeAsset', id: 'assets/dot.png' },
-        { op: 'setUnderlay', underlay: { asset: 'assets/dot.png', opacity: 0.5, visible: true } },
+        {
+          op: 'setLook',
+          look: { background: [{ kind: 'image', asset: 'assets/dot.png', fit: 'cover' }] },
+        },
       ],
     ],
     [

@@ -130,6 +130,10 @@ const ICON: Record<string, string> = {
   white-space: nowrap;
 }
 .group {
+  max-width: 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
   color: var(--text-muted);
   border: 1px solid var(--line-subtle);

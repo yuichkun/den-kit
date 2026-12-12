@@ -3,8 +3,7 @@
 :root {
   font-family: var(--font-ui);
   font-size: 14px;
-  /* The inspector's column; App.vue reads it to know when the AI panel no longer fits. */
-  --inspector-w: 270px;
+  --inspector-w: 310px;
 }
 * {
   box-sizing: border-box;
@@ -122,16 +121,25 @@ input[type='range'] {
   background: var(--app-canvas);
   box-shadow: var(--shadow-menu);
 }
-.ai-dock .resizer {
+.ai-dock .resizer,
+.inspector-dock .resizer {
   position: absolute;
-  left: -3px;
   top: 0;
   bottom: 0;
   width: 7px;
   cursor: col-resize;
+  touch-action: none;
   z-index: 5;
 }
-.ai-dock .resizer:hover {
+.ai-dock .resizer {
+  left: -3px;
+}
+.inspector-dock .resizer {
+  right: -3px;
+}
+.ai-dock .resizer:hover,
+.inspector-dock .resizer:hover,
+.inspector-dock .resizer:active {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .update-ready {
@@ -353,8 +361,9 @@ input[type='range'] {
 }
 .main {
   display: grid;
-  grid-template-columns: var(--inspector-w) 1fr;
+  grid-template-columns: var(--inspector-w) minmax(0, 1fr);
   min-height: 0;
+  min-width: 0;
 }
 .kit-shell.focus .main,
 .main.wide {
@@ -368,15 +377,78 @@ input[type='range'] {
   border-radius: var(--dock-radius);
   box-shadow: var(--dock-shadow);
 }
+.inspector-dock {
+  position: relative;
+  display: flex;
+  min-height: 0;
+}
+.inspector-dock.over {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 24;
+  background: var(--app-canvas);
+  box-shadow: var(--shadow-menu);
+}
+.inspector-toggle {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin: 8px auto;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+}
+.sidebar > .inspector-toggle {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  margin: 0;
+}
 .sidebar {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
   background: var(--app-chrome);
   overflow: auto;
   min-height: 0;
+}
+.sidebar .section {
+  padding: 12px;
+}
+.sidebar .section:last-child {
+  border-bottom: 0;
+}
+.sidebar .section h3 {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-primary);
+}
+.sidebar :is(.summary, .doc, .small-text, .issue, .pdoc) {
+  line-height: 1.45;
+}
+.sidebar :is(select, input[type='text'], input[type='number']) {
+  height: 26px;
+}
+.sidebar .row > label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sidebar .row:last-child {
+  margin-bottom: 0;
+}
+.sidebar :where(button) {
+  font-size: 12px;
+  padding: 3px 7px;
 }
 .docked {
   overflow: hidden;
 }
 .workspace {
+  grid-column: -2 / -1;
   position: relative;
   min-height: 0;
   overflow: hidden;

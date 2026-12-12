@@ -1,7 +1,5 @@
-// A sketch belongs to one patch. Adding its picture's file and laying it
-// under are one undo step, and undoing that step brings back the marks the
-// picture was drawn from (redoing rubs them out again).
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+// Sketch marks belong to the open patch and have their own undo history.
+import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { KitSession } from '../../../src/editor/session.ts';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -56,60 +54,39 @@ it('keeps notes through edits but leaves them behind when undo or redo switches 
   expect(k.unsentMarks('plugin')).toEqual([]);
 });
 
-describe('the sketch laid under the plugin', () => {
-  it('is one undo step with its file; undoing it brings the marks back, redoing rubs them out again', async () => {
-    const k = session();
-    const before = { files: Object.keys(k.doc.value.files), steps: k.history.size };
-    const mark = k.addMark('plugin', {
-      kind: 'rect',
-      color: '#ff4d6d',
-      rect: { x: 0, y: 0, w: 50, h: 50 },
-    });
-    // Node reads no pictures: the page's reading, stubbed.
-    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
-    expect(await k.laySketchUnder(png())).toBe(true);
-    const asset = k.doc.value.ui.underlay!.asset;
-    expect([k.history.size, k.doc.value.files[asset] !== undefined, k.sketch.value.plugin]).toEqual(
-      [before.steps + 1, true, []],
-    );
-    k.undo();
-    expect([k.doc.value.ui.underlay, Object.keys(k.doc.value.files)]).toEqual([
-      undefined,
-      before.files,
-    ]);
-    expect(k.sketch.value.plugin).toEqual([mark]);
-    k.redo();
-    expect([k.doc.value.ui.underlay?.asset, k.sketch.value.plugin]).toEqual([asset, []]);
+it('keeps plugin marks independent of undoing or redoing a background picture and its file', async () => {
+  const k = session();
+  const before = { files: Object.keys(k.doc.value.files), steps: k.history.size };
+  const mark = k.addMark('plugin', {
+    kind: 'rect',
+    color: '#ff4d6d',
+    rect: { x: 0, y: 0, w: 50, h: 50 },
   });
-  it('keeps the marks with its own step when another edit lands while the file is still being kept', async () => {
-    const k = session();
-    k.addMark('plugin', { kind: 'rect', color: '#ff4d6d', rect: { x: 0, y: 0, w: 50, h: 50 } });
-    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
-    // A request's edit, the moment the sketch is laid under.
-    k.onTransaction(tx => {
-      if (tx.label === 'Sketch under the plugin') k.commit([{ op: 'setName', name: 'Later' }]);
-    });
-    expect(await k.laySketchUnder(png())).toBe(true);
-    k.undo(); // the other edit: the marks stay rubbed out
-    expect([k.doc.value.name, k.sketch.value.plugin.length]).toEqual(['Untitled', 0]);
-    k.undo();
-    expect([k.doc.value.ui.underlay, k.sketch.value.plugin.length]).toEqual([undefined, 1]);
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
+  const asset = await k.addAssetFile(new File([png()], 'background.png', { type: 'image/png' }), {
+    label: 'Background',
+    intents: a => [
+      { op: 'setLook', look: { background: [{ kind: 'image', asset: a.id, fit: 'cover' }] } },
+    ],
   });
-  it('gives a mark brought back the next number when one drawn since took its number', async () => {
-    const k = session();
-    const rect = (x: number) => ({
-      kind: 'rect' as const,
-      color: '#ff4d6d',
-      rect: { x, y: 0, w: 50, h: 50 },
-    });
-    k.addMark('plugin', rect(0));
-    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
-    expect(await k.laySketchUnder(png())).toBe(true);
-    k.addMark('plugin', rect(1));
-    k.undo();
-    expect(k.sketch.value.plugin.map(m => [m.rect!.x, m.n])).toEqual([
-      [1, 1],
-      [0, 2],
-    ]);
-  });
+  expect(asset).not.toBeNull();
+  const background = [{ kind: 'image', asset: asset!.id, fit: 'cover' }];
+  expect(k.history.size).toBe(before.steps + 1);
+  expect(k.doc.value.ui.look.background).toEqual(background);
+  expect(k.doc.value.files[asset!.id]).toBeDefined();
+  expect(k.unsentMarks('plugin')).toEqual([mark]);
+
+  k.undo();
+  expect(k.doc.value.ui.look.background).toBeUndefined();
+  expect(Object.keys(k.doc.value.files)).toEqual(before.files);
+  expect(k.unsentMarks('plugin')).toEqual([mark]);
+  expect(k.undoMark('plugin')).toBe(true);
+  expect(k.unsentMarks('plugin')).toEqual([]);
+
+  k.redo();
+  expect(k.doc.value.ui.look.background).toEqual(background);
+  expect(k.doc.value.files[asset!.id]).toBeDefined();
+  expect(k.unsentMarks('plugin')).toEqual([]);
+  expect(k.redoMark('plugin')).toBe(true);
+  expect(k.unsentMarks('plugin')).toEqual([mark]);
 });
