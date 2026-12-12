@@ -5,6 +5,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import { KIT_TOOL_NAMES } from '../src/ai/llm-spec.ts';
 import type { ClientMessage, ServerMessage } from './protocol.ts';
 
+const toolOutcomes = [
+  'invalid_arguments',
+  'tool_unavailable',
+  'blocked',
+  'host_rejected',
+  'editor_rejected',
+  'editor_success',
+  'editor_timeout',
+  'interrupted',
+  'tool_error',
+  'tool_success',
+] as const;
+export type ToolOutcome = (typeof toolOutcomes)[number];
+
 export interface ModelTiming {
   round: number;
   at: number;
@@ -14,7 +28,8 @@ export interface ModelTiming {
     | 'model.firstResponse'
     | 'model.firstStreamEvent'
     | 'model.firstOutput'
-    | 'model.toolReady';
+    | 'model.toolReady'
+    | 'model.toolOutcome';
   boundary:
     | 'fetch'
     | 'transport-dispatch'
@@ -22,11 +37,13 @@ export interface ModelTiming {
     | 'stream-event'
     | 'native-stream-event'
     | 'output-item'
-    | 'tool-instruction';
+    | 'tool-instruction'
+    | 'tool-result';
   model?: string;
   effort?: string;
   tool?: string;
   instruction?: number;
+  outcome?: ToolOutcome;
 }
 export type ModelObserver = (mark: ModelTiming) => void;
 
@@ -93,7 +110,7 @@ export class AiTimingLog {
     const revision = process.env.KIT_AI_TIMING_REVISION ?? '';
     file.write(
       JSON.stringify({
-        schema: 2,
+        schema: 3,
         variant,
         base: base ?? null,
         build: /^[0-9a-f]{40}$/.test(revision) ? revision : null,
@@ -137,6 +154,7 @@ export class AiTimingLog {
           instruction: mark.instruction,
           tool: tool && KIT_TOOL_NAMES.has(tool) ? tool : 'other',
         }),
+        ...(mark.outcome && toolOutcomes.includes(mark.outcome) && { outcome: mark.outcome }),
       });
     };
   }

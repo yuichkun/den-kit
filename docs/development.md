@@ -219,7 +219,7 @@ The summary separates the first visible request row, first meaningful progress, 
 
 For a matched run, open Settings in each build. Select the same connection, an explicit model offered in both lists and the same explicit Reasoning effort (for example Medium). Choose Standard wherever Speed is shown. Save and start a fresh conversation. Compare `modelKey` and `effort` on the first `model.send` in both files. The key is a fingerprint of the model ID requested by the client. Default values or different keys leave the comparison uncontrolled.
 
-Schema 2 adds model timings per request and round. Read the source timestamp `ms` relative to submission. Native trace batches can append rows after the summary. Let the turn finish and quit normally.
+Schema 3 records model timings per request and round, including tool outcomes. Read the source timestamp `ms` relative to submission. Native trace batches can append rows after the summary. Let the turn finish and quit normally.
 
 | Event                    | Milestone                                                                                                                                                                                                                                        |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -228,5 +228,9 @@ Schema 2 adds model timings per request and round. Read the source timestamp `ms
 | `model.firstStreamEvent` | First parsed provider event in the desktop runtime, or first event delivered to the native consumer (which can include connection metadata).                                                                                                     |
 | `model.firstOutput`      | First streamed output item observed by the runtime. Reasoning or a tool instruction can precede visible text.                                                                                                                                    |
 | `model.toolReady`        | A complete function-call instruction, including its arguments, is available to the runtime. Each instruction has its own ordinal. Only the timing and tool category are saved.                                                                   |
+
+Match `model.toolReady` with `model.toolOutcome` by request, round and instruction. The outcome distinguishes invalid arguments, a host refusal, an editor refusal and a successful editor call. Editor success includes reads. Use `edit.applied` for an actual change. Interrupted streams or ambiguous call IDs may leave an instruction without a result.
+
+The first `frame.node` and `frame.control` measure newly created items in view, including items revealed by switching between Patch and Plugin. They approximate when the browser can show the item. Use the video to confirm the first visible frame.
 
 Use `model.firstOutput.ms - model.send.ms` for a common output milestone across transports. Compare `model.toolReady` with the corresponding later `tool.call` and `tool.result` to locate time consumed by the editor. A text-only round has no tool instruction. Failed or interrupted requests can have partial timings. Video and the existing frame markers still measure what appeared on screen.

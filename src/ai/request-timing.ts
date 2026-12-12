@@ -12,6 +12,7 @@ type Send = (row: Record<string, unknown>) => void;
 export class RequestTiming {
   private first = new Set<string>();
   private added = new Set<string>();
+  private stopWatching?: () => void;
   private frame = 0;
   private finished = false;
 
@@ -43,6 +44,7 @@ export class RequestTiming {
   edit(created: string[]) {
     this.mark('edit.applied');
     for (const id of created) this.added.add(id);
+    if (created.length && !this.stopWatching && typeof document !== 'undefined') this.watchCanvas();
     this.observe();
   }
 
@@ -105,20 +107,86 @@ export class RequestTiming {
       )
         this.once('frame.progress');
     }
-    if (!this.added.size) return;
-    for (const [attr, mark] of [
-      ['data-node', 'frame.node'],
-      ['data-widget', 'frame.control'],
-    ] as const) {
-      if (this.first.has(mark)) continue;
-      const view = attr === 'data-node' ? 'patch-view' : 'plugin-view';
-      for (const el of document.querySelectorAll('[data-testid="' + view + '"] [' + attr + ']')) {
-        if (this.added.has(el.getAttribute(attr)!) && shown(el)) {
-          this.once(mark);
+  }
+
+  // Fitting the patch and switching views can reveal a new item between AI events.
+  // Discover new elements in the workspace and track just the ones created by this request.
+  private watchCanvas() {
+    const workspace = document.querySelector('[data-testid=workspace]');
+    if (!workspace) return;
+    const selector =
+      '[data-testid=patch-view] [data-node], [data-testid=plugin-view] [data-widget]';
+    const pending = new Set<Element>();
+    const refresh = () => {
+      styles.disconnect();
+      intersections.disconnect();
+      for (const el of pending) {
+        if (el.isConnected && !this.first.has(marker(el))) intersections.observe(el);
+        else pending.delete(el);
+      }
+    };
+    // Vue Flow first measures the node with visibility:hidden. A visibility change
+    // alone does not change the intersection, so sample again when its wrapper changes.
+    const styles = new MutationObserver(refresh);
+    const marker = (el: Element) => (el.hasAttribute('data-node') ? 'frame.node' : 'frame.control');
+    const intersections = new IntersectionObserver(
+      entries => {
+        if (this.finished || document.visibilityState !== 'visible') return;
+        for (const { target, intersectionRect } of entries) {
+          if (
+            !pending.has(target) ||
+            !target.isConnected ||
+            !intersectionRect.width ||
+            !intersectionRect.height
+          )
+            continue;
+          if (!target.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
+            for (let el: Element | null = target; el && el !== workspace; el = el.parentElement)
+              styles.observe(el, {
+                attributes: true,
+                attributeFilter: ['class', 'style', 'hidden'],
+              });
+            continue;
+          }
+          this.once(marker(target));
+          refresh();
           break;
         }
+        if (this.first.has('frame.node') && this.first.has('frame.control')) this.stopWatching?.();
+      },
+      { threshold: Number.EPSILON },
+    );
+    const track = (el: Element) => {
+      const id = el.getAttribute('data-node') ?? el.getAttribute('data-widget');
+      if (!id || !this.added.has(id)) return;
+      if (this.first.has(marker(el))) return;
+      pending.add(el);
+      intersections.observe(el);
+    };
+    const changes = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          if (node.matches(selector)) track(node);
+          for (const el of node.querySelectorAll(selector)) track(el);
+        }
       }
-    }
+      if (
+        records.some(record => record.removedNodes.length) &&
+        Array.from(pending).some(el => !el.isConnected)
+      )
+        refresh();
+    });
+    changes.observe(workspace, { childList: true, subtree: true });
+    for (const el of workspace.querySelectorAll(selector)) track(el);
+    document.addEventListener('visibilitychange', refresh);
+    this.stopWatching = () => {
+      changes.disconnect();
+      styles.disconnect();
+      intersections.disconnect();
+      pending.clear();
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }
 
   finish(status: string) {
@@ -128,15 +196,23 @@ export class RequestTiming {
     const end = () => {
       if (this.finished) return;
       this.finished = true;
+      this.stopWatching?.();
       if (this.frame > 0) cancelAnimationFrame(this.frame);
       this.mark('summary');
     };
-    const timer = setTimeout(end, 250);
+    const timer = setTimeout(end, 350);
     void nextTick(() => {
       if (this.finished || document.visibilityState !== 'visible') {
         clearTimeout(timer);
         return end();
       }
+      // Allow the last edit to be measured and fitted before closing the log.
+      if (
+        this.stopWatching &&
+        ((!this.first.has('frame.node') && document.querySelector('[data-testid=patch-view]')) ||
+          (!this.first.has('frame.control') && document.querySelector('[data-testid=plugin-view]')))
+      )
+        return;
       requestAnimationFrame(() => {
         clearTimeout(timer);
         end();

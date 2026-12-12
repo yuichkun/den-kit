@@ -147,15 +147,18 @@ export class ConversationEngine {
         parameters: spec.inputSchema,
         execute: async (args, api) => {
           if (turn.stopped) throw Error('Stopped.');
-          if (spec.name === 'kit_apply_ops' && !musicalChanges(args))
+          if (spec.name === 'kit_apply_ops' && !musicalChanges(args)) {
+            timing?.finish(api.conversationId, api.callId, 'host_rejected');
             throw Error(
               'No changes applied. Check the supported module types and fields in kit_apply_ops. Use addControl for input controls and setLook for default skins. Resend the corrected batch.',
             );
+          }
           const key = randomUUID();
           const output = await new Promise<ToolOutput>((resolve, reject) => {
             const timer = setTimeout(
               () => {
                 turn.calls.delete(key);
+                timing?.finish(api.conversationId, api.callId, 'editor_timeout');
                 reject(Error('The editor did not answer.'));
               },
               toolDeadlineMs(spec.name, args, 30000),
@@ -172,6 +175,11 @@ export class ConversationEngine {
               api.conversationId === turn.root?.id ? undefined : String(api.conversationId),
             );
           });
+          timing?.finish(
+            api.conversationId,
+            api.callId,
+            turn.stopped ? 'interrupted' : output.success ? 'editor_success' : 'editor_rejected',
+          );
           if (!output.success) throw Error(output.text);
           return {
             output: contentOf({
@@ -224,7 +232,8 @@ export class ConversationEngine {
       }),
     );
     const { models, provider } = this.models(c);
-    if (sink.modelTiming) observeModelRequests(models, sink.modelTiming);
+    const timing = sink.modelTiming && observeModelRequests(models, sink.modelTiming);
+    if (timing) registry.install(defineExtension({ name: 'den-kit-timing', hooks: timing.hooks }));
     const storage = await openNodeSqliteStorage(join(this.directory, id, database));
     // Withhold providers during recovery, including when aborting a crashed turn.
     let active = noAuth() as Models;

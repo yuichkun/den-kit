@@ -206,8 +206,8 @@ async function start() {
     process.env.KIT_AI_TIMING === '1'
       ? AiTimingLog.open(
           join(data, 'logs', 'ai-timing'),
-          'delay-batching',
-          'd53b9cc42f3d858322a7dba2063e852b60c42ebc',
+          'delay-batching-v2',
+          '037f27e2492474d96be9c2a503e521106e2706ea',
         )
       : undefined;
   bridge = await createBridge({
