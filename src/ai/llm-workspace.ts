@@ -24,7 +24,7 @@ import { applyIntents, droppedCables, OpError, type Intent } from '../work/ops.t
 import { PHRASES, listenPhraseEvents, type Phrase } from '../sound/phrases.ts';
 import type { PatchDocument, PortSpec } from '../work/schema.ts';
 import { validate } from '../work/validate.ts';
-import { KIT_TOOL_NAMES, KIT_TOOLS, synthesisNodes } from './llm-spec.ts';
+import { KIT_TOOL_NAMES, KIT_TOOLS, MUSIC_WIRING_GUIDE, synthesisNodes } from './llm-spec.ts';
 import { latest, type Library } from '../work/library.ts';
 import { placeNewNodes } from '../work/layout.ts';
 import { pngDataUrl, type TestSignal } from '../sound/analysis.ts';
@@ -647,9 +647,16 @@ export class LlmWorkspace {
     const before = this.deps.read();
     const refuse = (error: OpError, at: number) => {
       // An op that does not exist: name the ops this tool takes, not the edits they become (ops.ts).
-      const hint = error.hint?.startsWith('Valid ops:')
+      let hint = error.hint?.startsWith('Valid ops:')
         ? `Valid ops: ${APPLY_OPS.join(', ')}.`
         : error.hint;
+      if (this.deps.musicEditsOnly) {
+        if (error.code === 'singleton')
+          hint = 'Use kit_get_patch and reuse the existing module by its ID.';
+        if (error.code === 'unknown-edge') hint = MUSIC_WIRING_GUIDE;
+        if (error.code === 'input-taken')
+          hint = `If a control already drives this input, reuse it. ${MUSIC_WIRING_GUIDE}`;
+      }
       return {
         success: false,
         text: `Edit #${at + 1} (${JSON.stringify(ops[at]).slice(0, 200)}) was rejected: ${error.message}${hint ? ` ${hint}` : ''}\nNothing was applied; fix it and send the whole list again.`,

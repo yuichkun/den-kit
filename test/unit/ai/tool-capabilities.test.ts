@@ -148,3 +148,35 @@ it('identifies the first rejected edit and gives the model a correction without 
   expect(empty).toContain('at least one operation');
   expect(empty).not.toContain('Edit #');
 });
+
+it('distinguishes an input control from a part parameter and explains how to wire existing outputs', () => {
+  const apply = musicTools(4).find(t => t.name === 'kit_apply_ops')!;
+  const prompt = developerInstructions('den.delayFx', {
+    workspace: false,
+    subAgents: 4,
+    musicEditsOnly: true,
+  });
+  expect(prompt).not.toContain('addControl, with labels and ranges');
+  expect(prompt).toContain('reuse the existing Audio In and Out');
+  expect(apply.description).toContain('disconnectInput');
+  expect(apply.description).toContain('replace:true');
+  expect(apply.description).toContain('Omit range');
+  expect(apply.inputSchema).toMatchObject({
+    properties: {
+      ops: {
+        items: { properties: { range: { description: expect.stringContaining('addParam') } } },
+      },
+    },
+  });
+  const target = { node: 'echo', port: 'mix' };
+  const range = { min: 0, max: 1 };
+  const control = { op: 'addControl', for: target, label: 'Blend' };
+  expect(editRefusal({ ops: [control] })).toBeUndefined();
+  expect(
+    editRefusal({ ops: [{ op: 'addParam', part: 'echoUnit', ...target, range }] }),
+  ).toBeUndefined();
+  const message = editFeedback(editRefusal({ ops: [{ ...control, range }] })!);
+  expect(message).toContain('addControl.range is unsupported');
+  expect(message).toContain('Omit range');
+  expect(message).not.toContain('Blend');
+});
