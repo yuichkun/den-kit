@@ -10,7 +10,14 @@ import { bundleHash, extractBundle, type PartBundle } from '../work/library.ts';
 import { applyIntents, ModuleLimitError, OpError, type Intent } from '../work/ops.ts';
 import { checkPlacement } from '../work/part-ops.ts';
 import { nextNodeId, type PartDef, type PatchDocument, type PatchNode } from '../work/schema.ts';
-import { assetsOf, assetSource, type AssetMeta, type UiElement } from '../work/ui.ts';
+import {
+  assetsOf,
+  assetSource,
+  placedWidgets,
+  stackOrder,
+  type AssetMeta,
+  type UiElement,
+} from '../work/ui.ts';
 import type { KitSession } from './session.ts';
 import { clearOffset, PASTE_STEP } from './placement.ts';
 
@@ -19,7 +26,7 @@ interface Copied {
   parts: Map<string, { bundle: PartBundle; hash: string; from: PartDef['from']; use: string }>;
   assets: Map<string, AssetMeta>;
   edges: PatchDocument['edges'][string][];
-  elements: UiElement[];
+  layers: (UiElement | PatchNode)[];
   groups: string[][];
 }
 let copied: Copied | null = null;
@@ -34,12 +41,17 @@ function assetSettings(session: KitSession, node: PatchNode) {
   return settings;
 }
 
-export function copySelection(session: KitSession): boolean {
+export function copySelection(
+  session: KitSession,
+  selection: Iterable<string> = session.selection.value,
+): boolean {
   const doc = session.doc.value,
-    picked = new Set(session.selection.value);
+    picked = new Set(selection);
   const ids = new Set([...picked].filter(id => doc.nodes[id]));
-  const elements = [...picked].map(id => doc.ui.elements[id]).filter((e): e is UiElement => !!e);
-  if (!ids.size && !elements.length) return false;
+  const layers = stackOrder(doc.ui, placedWidgets(doc, session.catalog))
+    .filter(id => picked.has(id))
+    .map(id => doc.ui.elements[id] ?? doc.nodes[id]!);
+  if (!ids.size && !layers.length) return false;
   const nodes = [...ids].map(id => doc.nodes[id]!);
   const parts: Copied['parts'] = new Map();
   for (const { part, id } of nodes) {
@@ -59,7 +71,7 @@ export function copySelection(session: KitSession): boolean {
     parts,
     assets,
     edges: Object.values(doc.edges).filter(e => ids.has(e.from.node) && ids.has(e.to.node)),
-    elements,
+    layers,
     groups: Object.values(doc.ui.groups).filter(m => m.every(id => picked.has(id))),
   };
   return true;
@@ -213,7 +225,7 @@ export async function paste(session: KitSession): Promise<boolean> {
         inside,
         pos,
         ...(target ? { part: target } : {}),
-        panel: n.panel ? { ...n.panel, x: n.panel.x + 20, y: n.panel.y + 20 } : undefined,
+        panel: undefined,
       },
     });
   }
@@ -224,7 +236,19 @@ export async function paste(session: KitSession): Promise<boolean> {
         from: { node: rename.get(e.from.node)!, port: e.from.port },
         to: { node: rename.get(e.to.node)!, port: e.to.port },
       });
-  for (const el of clipboard.elements) {
+  // Create all controls before resolving bindings, then place them and decorations back to front.
+  for (const el of clipboard.layers) {
+    if (!('kind' in el)) {
+      const node = rename.get(el.id);
+      const panel = el.panel;
+      if (node && panel)
+        intents.push({
+          op: 'setPanel',
+          node,
+          panel: { ...panel, x: panel.x + 20, y: panel.y + 20 },
+        });
+      continue;
+    }
     const id = fresh(el.id);
     const bound =
       'bind' in el && el.bind ? { bind: el.bind.replace(/^[^.@]+/, m => rename.get(m) ?? m) } : {};
@@ -251,6 +275,7 @@ export async function paste(session: KitSession): Promise<boolean> {
     session.toast('warn', r.error.message);
     return false;
   }
+  session.selectEdges([]);
   session.select([...rename.values()]);
   if (left)
     session.toast(
@@ -306,8 +331,11 @@ function fitting(
   };
 }
 
-export async function duplicate(session: KitSession): Promise<boolean> {
-  return copySelection(session) && paste(session);
+export async function duplicate(
+  session: KitSession,
+  selection?: Iterable<string>,
+): Promise<boolean> {
+  return copySelection(session, selection) && paste(session);
 }
 
 /** Keys that should not trigger editor shortcuts: typing in a field. */

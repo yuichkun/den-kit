@@ -28,23 +28,26 @@ export function computerKeys(options: {
   keyboard.events.on(e => {
     if (e.type === 'value') options.onNote(e.value.note, e.value.velocity);
   });
-  const typing = (e: KeyboardEvent) =>
-    !!(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]');
   const down = (e: KeyboardEvent) => {
     if (options.onStopAll && (e.metaKey || e.ctrlKey) && e.key === '.') {
       e.preventDefault();
       options.onStopAll();
       return;
     }
-    if (e.defaultPrevented || typing(e)) return;
+    const field = (e.target as HTMLElement | null)?.closest?.(
+      'input, textarea, select, [contenteditable]',
+    );
+    if (e.defaultPrevented || (field && !field.matches('select[data-play-keys]'))) return;
     const before = keyboard.octaveStart;
-    keyboard.keyDown({
+    const played = keyboard.keyDown({
       key: e.key,
       code: e.code,
       shift: e.shiftKey,
       repeat: e.repeat,
       command: e.metaKey || e.ctrlKey || e.altKey,
     });
+    // In Play, keep native select navigation but don't let a note type ahead to another option.
+    if (field && played) e.preventDefault();
     if (keyboard.octaveStart !== before) options.onOctave?.(keyboard.octaveStart);
   };
   const up = (e: KeyboardEvent) => keyboard.keyUp({ key: e.key, code: e.code });

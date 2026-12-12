@@ -109,6 +109,11 @@ const SIZE: Record<string, [number, number]> = {
   meter: [24, 120],
 };
 
+/** Use the same footprint for a control added from the menu or put back on the plugin. */
+export function insertSize(key: string): [number, number] {
+  return SIZE[key] ?? [120, 80];
+}
+
 /** The intents that add `key` centred at `at` (design pixels). `picture` takes the asset id. */
 export function insertIntents(
   key: string,
@@ -123,7 +128,7 @@ export function insertIntents(
   } = {},
 ): Intent[] {
   const [w, h] =
-    key === 'picture' && options.asset ? fitPicture(options.asset, doc) : (SIZE[key] ?? [120, 80]);
+    key === 'picture' && options.asset ? fitPicture(options.asset, doc) : insertSize(key);
   const rect: Rect = { x: Math.round(at.x - w / 2), y: Math.round(at.y - h / 2), w, h };
   const controls = Object.values(doc.nodes).filter(
     n =>

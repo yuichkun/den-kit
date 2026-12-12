@@ -16,6 +16,7 @@ import type { Intent } from '../work/ops.ts';
 import { THEMES } from '../work/schema.ts';
 import { CONTROL_OF } from '../work/skins.ts';
 import { groupOf, isFontAsset, stackOrder, withGroups, assetsOf } from '../work/ui.ts';
+import { freeSpot } from '../screen/controls.ts';
 import { pluginSpec } from '../screen/build.ts';
 import {
   align,
@@ -27,7 +28,7 @@ import {
   type Align,
   type Handle,
 } from '../screen/edit.ts';
-import { insertIntents } from '../screen/inserts.ts';
+import { insertIntents, insertSize } from '../screen/inserts.ts';
 import type { PluginIssue } from '../screen/checks.ts';
 import type { PluginItem, PluginSpec, Rect } from '../screen/spec.ts';
 import PluginWindow from '../screen/PluginWindow.vue';
@@ -357,23 +358,15 @@ function insert(key: string, asset?: string) {
 }
 function place(id: string) {
   const n = doc.value.nodes[id]!;
-  const size =
-    n.type === 'ui.keyboard'
-      ? { w: 360, h: 90 }
-      : n.type === 'ui.xy'
-        ? { w: 160, h: 160 }
-        : { w: 84, h: 96 };
-  const count = placed.value.length;
-  commit(
-    [
-      {
-        op: 'setPanel',
-        node: id,
-        panel: { x: 16 + (count % 6) * 96, y: 16 + Math.floor(count / 6) * 110, ...size },
-      },
-    ],
-    `Put ${n.label ?? id} on the plugin`,
-  );
+  const [w, h] = insertSize(CONTROL_OF[n.type] ?? 'knob');
+  const panel =
+    freeSpot(doc.value, session.catalog, w, h) ??
+    freeSpot(doc.value, session.catalog, w, h, [], 0, 0);
+  if (!panel) {
+    session.toast('warn', 'The plugin has no free space. Make it bigger or move things.');
+    return;
+  }
+  commit([{ op: 'setPanel', node: id, panel }], `Put ${n.label ?? id} on the plugin`);
 }
 async function dropFiles(e: DragEvent) {
   if (!props.edit || !e.dataTransfer?.files.length) return;
@@ -578,13 +571,13 @@ function onKey(e: KeyboardEvent) {
     // Before the mod keys: where Ctrl is the mod key, ⌃⌥V would paste.
     e.preventDefault();
     action(e.code === 'KeyH' ? 'distribute-h' : 'distribute-v');
-  } else if (mod && e.code === 'KeyC') copySelection(session);
+  } else if (mod && e.code === 'KeyC') copySelection(session, selected.value);
   else if (mod && e.code === 'KeyV') {
     e.preventDefault();
     void paste(session);
   } else if (mod && e.code === 'KeyD') {
     e.preventDefault();
-    void duplicate(session);
+    void duplicate(session, selected.value);
   } else if (mod && e.code === 'KeyG') {
     e.preventDefault();
     action(e.shiftKey ? 'ungroup' : 'group');
@@ -709,6 +702,7 @@ const selectionBox = computed(() => {
       <select
         :value="doc.panel.theme"
         data-testid="plugin-theme"
+        :data-play-keys="edit ? undefined : ''"
         aria-label="Base theme"
         title="Base theme (the look's own colours stay on top)"
         @change="
@@ -720,7 +714,9 @@ const selectionBox = computed(() => {
       >
         <option v-for="t in THEMES" :key="t" :value="t">{{ t }}</option>
       </select>
-      <label v-if="hasInput" class="input">Input <InputSelect /></label>
+      <label v-if="hasInput" class="input">
+        Input <InputSelect :data-play-keys="edit ? undefined : ''" />
+      </label>
       <button
         v-if="edit"
         class="small"

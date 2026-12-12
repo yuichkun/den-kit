@@ -6,6 +6,7 @@ import { copySelection, paste } from '../../../src/editor/clipboard.ts';
 import { KitSession } from '../../../src/editor/session.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { bundleHash, extractBundle } from '../../../src/work/library.ts';
+import { parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { assetsOf } from '../../../src/work/ui.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { useModuleLimit } from '../../helpers/module-limit.ts';
@@ -41,6 +42,31 @@ const inside = (session: KitSession, part: string | undefined) =>
 const toasts = (session: KitSession) => session.toasts.value.map(t => t.text);
 
 describe('paste', () => {
+  it('preserves a mixed group’s layers through paste and reload, regardless of selection order', async () => {
+    const session = makeSession();
+    const rect = { x: 10, y: 10, w: 80, h: 90 };
+    const r = session.commit([
+      { op: 'addElement', element: { kind: 'shape', shape: 'rect', id: 'shape1', rect } },
+      { op: 'addNode', node: { type: 'ui.knob', id: 'knob1', panel: rect } },
+      {
+        op: 'addElement',
+        element: { kind: 'text', id: 'text1', text: 'Level', bind: 'knob1', rect },
+      },
+      { op: 'group', ids: ['shape1', 'knob1', 'text1'] },
+    ]);
+    if (!r.ok) throw r.error;
+    session.select(['text1', 'knob1', 'shape1']);
+    expect(copySelection(session)).toBe(true);
+    expect(await paste(session)).toBe(true);
+    const order = ['shape1', 'knob1', 'text1', 'shape2', 'knob2', 'text2'];
+    expect(session.doc.value.ui.order).toEqual(order);
+    const parsed = parseDocument(serializeDocument(session.doc.value), catalog);
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.doc.ui.order).toEqual(order);
+    expect(Object.values(parsed.doc.ui.groups)).toContainEqual(['shape2', 'knob2', 'text2']);
+    expect(parsed.doc.ui.elements.text2).toMatchObject({ bind: 'knob2' });
+  });
+
   it('refuses the whole paste when a copied part does not fit the module limit', async () => {
     const session = withPart();
     session.select(['tone1', 'vca1']);
