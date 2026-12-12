@@ -150,7 +150,8 @@ export function storySession(doc: PatchDocument = starter('bass', catalog)): Kit
     createWorker: () => silentCompiler() as unknown as Worker,
     engine: silentEngine(),
   });
-  session.replace(doc, 'Story', false);
+  // Keep the session's own work ID so stories using the same starter do not contend for its lock.
+  session.replace({ ...doc, id: session.doc.value.id }, 'Story', false);
   return session;
 }
 
