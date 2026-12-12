@@ -3,6 +3,7 @@ import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { KIT_TOOL_NAMES } from '../src/ai/llm-spec.ts';
+import { recordedRefusal, type EditRefusal } from './edit-refusal.ts';
 import type { ClientMessage, ServerMessage } from './protocol.ts';
 
 const toolOutcomes = [
@@ -44,6 +45,7 @@ export interface ModelTiming {
   tool?: string;
   instruction?: number;
   outcome?: ToolOutcome;
+  refusal?: EditRefusal;
 }
 export type ModelObserver = (mark: ModelTiming) => void;
 
@@ -60,6 +62,7 @@ interface RequestTime {
   tools: Map<string, ToolTime>;
   calls: number;
   failures: number;
+  hostRejected: number;
   retries: number;
   occupiedFrom: number;
   occupiedMs: number;
@@ -110,7 +113,7 @@ export class AiTimingLog {
     const revision = process.env.KIT_AI_TIMING_REVISION ?? '';
     file.write(
       JSON.stringify({
-        schema: 3,
+        schema: 4,
         variant,
         base: base ?? null,
         build: /^[0-9a-f]{40}$/.test(revision) ? revision : null,
@@ -139,6 +142,14 @@ export class AiTimingLog {
     return mark => {
       if (!Number.isSafeInteger(mark.round) || mark.round < 1 || !ms(mark.at)) return;
       const tool = mark.tool?.split('__').at(-1);
+      const rejected =
+        mark.event === 'model.toolOutcome' &&
+        tool === 'kit_apply_ops' &&
+        mark.outcome === 'host_rejected';
+      if (rejected) {
+        const active = this.requests.get(id);
+        if (active?.number === number) active.hostRejected++;
+      }
       this.row({ number }, mark.event, Math.max(0, Math.round(mark.at - origin)), {
         round: mark.round,
         boundary: mark.boundary,
@@ -155,6 +166,7 @@ export class AiTimingLog {
           tool: tool && KIT_TOOL_NAMES.has(tool) ? tool : 'other',
         }),
         ...(mark.outcome && toolOutcomes.includes(mark.outcome) && { outcome: mark.outcome }),
+        ...(rejected && mark.refusal && { refusal: recordedRefusal(mark.refusal) }),
       });
     };
   }
@@ -172,6 +184,7 @@ export class AiTimingLog {
         tools: new Map(),
         calls: 0,
         failures: 0,
+        hostRejected: 0,
         retries: 0,
         occupiedFrom: 0,
         occupiedMs: 0,
@@ -207,6 +220,7 @@ export class AiTimingLog {
         firstControlMs: r.first.get('frame.control') ?? null,
         toolCalls: r.calls,
         toolFailures: r.failures,
+        hostRejected: r.hostRejected,
         runtimeRetries: r.retries,
         toolMs: Object.fromEntries(r.toolMs),
         toolOccupiedMs: occupiedMs,

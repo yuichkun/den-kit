@@ -219,7 +219,7 @@ The summary separates the first visible request row, first meaningful progress, 
 
 For a matched run, open Settings in each build. Select the same connection, an explicit model offered in both lists and the same explicit Reasoning effort (for example Medium). Choose Standard wherever Speed is shown. Save and start a fresh conversation. Compare `modelKey` and `effort` on the first `model.send` in both files. The key is a fingerprint of the model ID requested by the client. Default values or different keys leave the comparison uncontrolled.
 
-Schema 3 records model timings per request and round, including tool outcomes. Read the source timestamp `ms` relative to submission. Native trace batches can append rows after the summary. Let the turn finish and quit normally.
+Schema 4 records model timings per request and round, including tool outcomes. Read the source timestamp `ms` relative to submission. Native trace batches can append rows after the summary. Let the turn finish and quit normally.
 
 | Event                    | Milestone                                                                                                                                                                                                                                        |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -230,6 +230,8 @@ Schema 3 records model timings per request and round, including tool outcomes. R
 | `model.toolReady`        | A complete function-call instruction, including its arguments, is available to the runtime. Each instruction has its own ordinal. Only the timing and tool category are saved.                                                                   |
 
 Match `model.toolReady` with `model.toolOutcome` by request, round and instruction. The outcome distinguishes invalid arguments, a host refusal, an editor refusal and a successful editor call. Editor success includes reads. Use `edit.applied` for an actual change. Interrupted streams or ambiguous call IDs may leave an instruction without a result.
+
+For a `host_rejected` edit, `refusal.index` identifies the first failed operation (one-based) and `refusal.count` gives the batch size. `refusal.rule` identifies the operation, field and check. For example, `addElement.element.extra_field` with `extraField` set to `style` means a decoration included a style property. Unrecognized field names become `other`. Values and raw error messages stay out of the log. The summary counts observed host refusals in `hostRejected` separately from editor `toolFailures`.
 
 The first `frame.node` and `frame.control` measure newly created items in view, including items revealed by switching between Patch and Plugin. They approximate when the browser can show the item. Use the video to confirm the first visible frame.
 

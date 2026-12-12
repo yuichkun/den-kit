@@ -1,20 +1,34 @@
 // The model can inspect the instrument and edit ordinary synthesis nodes.
 // Project execution and custom code use a separate capability.
 import { MUSIC_UI_TOPICS, synthesisNodes, toolsFor, type ToolSpec } from '../../src/ai/llm-spec.ts';
+import { knownField, type EditRefusal, type EditRule } from '../edit-refusal.ts';
 import { denBlocks } from '../../src/sound/blocks/den.ts';
 import { checkConfigValue } from '../../src/work/catalog.ts';
 
 const delaySettings = denBlocks.find(block => block.type === 'den.delayFx')!.config;
-function delayConfig(value: unknown) {
-  return (
-    record(value) &&
-    Object.entries(value).every(([key, setting]) => {
-      const def = delaySettings.find(option => option.id === key);
-      return (
-        def && (def.kind === 'number' || def.kind === 'enum') && !checkConfigValue(def, setting)
-      );
-    })
-  );
+type Problem = Pick<EditRefusal, 'rule' | 'extraField'>;
+function extraField(rule: EditRule, key: string): Problem {
+  return { rule, extraField: knownField(key) };
+}
+
+function delayConfig(value: unknown): Problem | undefined {
+  if (!record(value)) return { rule: 'addNode.node.config.expected_object' };
+  for (const [key, setting] of Object.entries(value)) {
+    const def = delaySettings.find(option => option.id === key);
+    if (!def || (def.kind !== 'number' && def.kind !== 'enum'))
+      return extraField('addNode.node.config.extra_field', key);
+    if (!checkConfigValue(def, setting)) continue;
+    switch (def.id) {
+      case 'maxDelaySeconds':
+        return { rule: 'addNode.node.config.delay_length.invalid_value' };
+      case 'tone':
+        return { rule: 'addNode.node.config.tone.invalid_value' };
+      case 'stereoPhaseCycles':
+        return { rule: 'addNode.node.config.stereo_phase.invalid_value' };
+      default:
+        return { rule: 'addNode.node.config.invalid_value' };
+    }
+  }
 }
 const portValue = (value: unknown) => typeof value === 'boolean' || Number.isFinite(value);
 const musicToolNames = new Set([
@@ -33,45 +47,70 @@ const musicToolNames = new Set([
 
 export const record = (x: unknown): x is Record<string, unknown> =>
   !!x && typeof x === 'object' && !Array.isArray(x);
-function keys(value: Record<string, unknown>, allowed: string[]) {
-  return Object.keys(value).every(key => allowed.includes(key));
+function checkFields(value: Record<string, unknown>, allowed: string[], rule: EditRule) {
+  const extra = Object.keys(value).find(key => !allowed.includes(key));
+  return extra === undefined ? undefined : extraField(rule, extra);
 }
 // Use typed screen decorations, built-in skins and artwork from the instrument library.
-function screenLook(look: unknown) {
-  if (!record(look) || !keys(look, ['tokens', 'background', 'skins'])) return false;
-  if (look.background == null) return true;
-  return (
-    Array.isArray(look.background) &&
-    look.background.every(
-      layer =>
-        record(layer) &&
-        (['color', 'linear', 'radial'].includes(String(layer.kind)) ||
-          (layer.kind === 'image' &&
-            typeof layer.asset === 'string' &&
-            /^assets\/den-kit\/[a-z0-9_-]+\.(?:png|jpg|webp)$/i.test(layer.asset))),
+function screenLook(look: unknown): Problem | undefined {
+  if (!record(look)) return { rule: 'setLook.look.expected_object' };
+  const problem = checkFields(look, ['tokens', 'background', 'skins'], 'setLook.look.extra_field');
+  if (problem || look.background == null) return problem;
+  if (!Array.isArray(look.background)) return { rule: 'setLook.look.background.expected_list' };
+  for (const layer of look.background) {
+    if (!record(layer)) return { rule: 'setLook.look.background.layer.expected_object' };
+    if (['color', 'linear', 'radial'].includes(String(layer.kind))) continue;
+    if (layer.kind !== 'image') return { rule: 'setLook.look.background.kind.unsupported' };
+    if (
+      typeof layer.asset !== 'string' ||
+      !/^assets\/den-kit\/[a-z0-9_-]+\.(?:png|jpg|webp)$/i.test(layer.asset)
     )
-  );
+      return { rule: 'setLook.look.background.asset.unsupported' };
+  }
 }
 const port = (x: unknown) => record(x) && typeof x.node === 'string' && typeof x.port === 'string';
 // The same table decides which operations the model sees and which reach the editor.
 // The editor checks IDs, ranges, topology and conflicts before applying any edit.
 type Edit = Record<string, unknown>;
-const editorChecked = () => true;
-const checks: Record<string, (op: Edit) => boolean> = {
-  setValue: op => typeof op.node === 'string' && typeof op.port === 'string' && portValue(op.value),
+const editorChecked = () => undefined;
+const checks: Record<string, (op: Edit) => Problem | undefined> = {
+  setValue: op => {
+    if (typeof op.node !== 'string') return { rule: 'setValue.node.expected_string' };
+    if (typeof op.port !== 'string') return { rule: 'setValue.port.expected_string' };
+    if (!portValue(op.value)) return { rule: 'setValue.value.expected_number_or_boolean' };
+  },
   setLook: op => screenLook(op.look),
-  setBrief: op => typeof op.brief === 'string',
-  addControl: op => port(op.for) && keys(op, ['op', 'for', 'type', 'label', 'panel', 'id']),
-  addElement: op =>
-    record(op.element) &&
-    ['text', 'shape', 'led'].includes(String(op.element.kind)) &&
-    keys(op.element, ['kind', 'id', 'rect', 'text', 'textStyle', 'shape', 'label', 'bind']),
-  updateElement: op => record(op.set) && keys(op.set, ['rect', 'textStyle', 'label']),
+  setBrief: op =>
+    typeof op.brief === 'string' ? undefined : { rule: 'setBrief.brief.expected_string' },
+  addControl: op =>
+    port(op.for)
+      ? checkFields(op, ['op', 'for', 'type', 'label', 'panel', 'id'], 'addControl.extra_field')
+      : { rule: 'addControl.for.expected_port' },
+  addElement: op => {
+    if (!record(op.element)) return { rule: 'addElement.element.expected_object' };
+    if (!['text', 'shape', 'led'].includes(String(op.element.kind)))
+      return { rule: 'addElement.element.kind.unsupported' };
+    return checkFields(
+      op.element,
+      ['kind', 'id', 'rect', 'text', 'textStyle', 'shape', 'label', 'bind'],
+      'addElement.element.extra_field',
+    );
+  },
+  updateElement: op =>
+    record(op.set)
+      ? checkFields(op.set, ['rect', 'textStyle', 'label'], 'updateElement.set.extra_field')
+      : { rule: 'updateElement.set.expected_object' },
   removeElement: editorChecked,
   setTheme: editorChecked,
-  setConfig: op =>
-    op.key === 'waveform' && ['sine', 'saw', 'square', 'triangle'].includes(String(op.value)),
-  updatePart: op => typeof op.part === 'string' && keys(op, ['op', 'part', 'name', 'doc']),
+  setConfig: op => {
+    if (op.key !== 'waveform') return { rule: 'setConfig.key.unsupported' };
+    if (!['sine', 'saw', 'square', 'triangle'].includes(String(op.value)))
+      return { rule: 'setConfig.value.unsupported' };
+  },
+  updatePart: op =>
+    typeof op.part === 'string'
+      ? checkFields(op, ['op', 'part', 'name', 'doc'], 'updatePart.extra_field')
+      : { rule: 'updatePart.part.expected_string' },
   makePart: editorChecked,
   unpackPart: editorChecked,
   addParam: editorChecked,
@@ -90,34 +129,51 @@ const checks: Record<string, (op: Edit) => boolean> = {
   ungroup: editorChecked,
   disconnect: editorChecked,
   removeNode: editorChecked,
-  connect: op => port(op.from) && port(op.to),
-  disconnectInput: op => port(op.to),
+  connect: op => {
+    if (!port(op.from)) return { rule: 'connect.from.expected_port' };
+    if (!port(op.to)) return { rule: 'connect.to.expected_port' };
+  },
+  disconnectInput: op => (port(op.to) ? undefined : { rule: 'disconnectInput.to.expected_port' }),
   addNode: op => {
     const n = op.node;
-    return (
-      record(n) &&
-      typeof n.type === 'string' &&
-      synthesisNodes.has(n.type) &&
-      keys(n, ['id', 'type', 'label', 'values', 'config', 'inside', 'part', 'count', 'spread']) &&
-      (n.config === undefined || (n.type === 'den.delayFx' && delayConfig(n.config))) &&
-      (n.values === undefined || (record(n.values) && Object.values(n.values).every(portValue)))
+    if (!record(n)) return { rule: 'addNode.node.expected_object' };
+    if (typeof n.type !== 'string' || !synthesisNodes.has(n.type))
+      return { rule: 'addNode.node.type.unsupported' };
+    const extra = checkFields(
+      n,
+      ['id', 'type', 'label', 'values', 'config', 'inside', 'part', 'count', 'spread'],
+      'addNode.node.extra_field',
     );
+    if (extra) return extra;
+    if (n.config !== undefined) {
+      if (n.type !== 'den.delayFx') return { rule: 'addNode.node.config.unsupported' };
+      const config = delayConfig(n.config);
+      if (config) return config;
+    }
+    if (n.values !== undefined) {
+      if (!record(n.values)) return { rule: 'addNode.node.values.expected_object' };
+      if (!Object.values(n.values).every(portValue))
+        return { rule: 'addNode.node.values.expected_number_or_boolean' };
+    }
   },
 };
 
+export function editRefusal(args: unknown): EditRefusal | undefined {
+  if (!record(args) || !Array.isArray(args.ops))
+    return { count: 0, rule: 'batch.ops.expected_list' };
+  const count = args.ops.length;
+  if (!count) return { count, rule: 'batch.ops.empty' };
+  for (const [i, op] of args.ops.entries()) {
+    const index = i + 1;
+    if (!record(op) || typeof op.op !== 'string' || !Object.hasOwn(checks, op.op))
+      return { index, count, rule: 'batch.op.unsupported' };
+    const problem = checks[op.op]!(op);
+    if (problem) return { index, count, ...problem };
+  }
+}
+
 export function musicalChanges(args: unknown) {
-  return (
-    record(args) &&
-    Array.isArray(args.ops) &&
-    args.ops.length > 0 &&
-    args.ops.every(
-      op =>
-        record(op) &&
-        typeof op.op === 'string' &&
-        Object.hasOwn(checks, op.op) &&
-        checks[op.op]!(op),
-    )
-  );
+  return !editRefusal(args);
 }
 
 const editGuide = [

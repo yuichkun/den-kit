@@ -9,6 +9,7 @@ import {
   type ToolExecutionResult,
 } from '@earendil-works/pi-durable';
 import { KIT_TOOL_NAMES } from '../../src/ai/llm-spec.ts';
+import type { EditRefusal } from '../edit-refusal.ts';
 import type { ModelObserver, ModelTiming, ToolOutcome } from '../ai-timing.ts';
 
 type Instructions = Map<string, { round: number; instruction: number; tool: string } | undefined>;
@@ -31,7 +32,12 @@ export function observeModelRequests(models: Models, write: ModelObserver) {
   // message to its conversation before the harness validates the tool calls.
   const responses = new WeakMap<AssistantMessage, Instructions>();
   const pending = new Map<ConversationId, Instructions>();
-  function finish(conversation: ConversationId, call: string, outcome: ToolOutcome) {
+  function finish(
+    conversation: ConversationId,
+    call: string,
+    outcome: ToolOutcome,
+    refusal?: EditRefusal,
+  ) {
     const calls = pending.get(conversation);
     const instruction = calls?.get(call);
     if (!calls || !instruction) return;
@@ -42,6 +48,7 @@ export function observeModelRequests(models: Models, write: ModelObserver) {
       at: performance.timeOrigin + performance.now(),
       ...instruction,
       outcome,
+      ...(refusal && { refusal }),
     });
   }
   const stream = models.streamSimple.bind(models);

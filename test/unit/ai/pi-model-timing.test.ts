@@ -2,6 +2,8 @@ import { expect, it, vi } from 'vite-plus/test';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { editRefusal } from '../../../bridge/pi/music-tools.ts';
+import { recordedRefusal } from '../../../bridge/edit-refusal.ts';
 import { ConversationEngine } from '../../../bridge/pi/engine.ts';
 import { connectionModels } from '../../../bridge/pi/providers.ts';
 import { observeModelRequests } from '../../../bridge/pi/model-timing.ts';
@@ -90,10 +92,22 @@ it('correlates SDK, host and editor outcomes with the original streamed instruct
   const calls = [
     call(1, 'kit_describe_block', {}),
     call(2, 'kit_apply_ops', {
-      ops: [{ op: 'addNode', node: { type: 'den.delayFx', config: { maxDelaySeconds: 10 } } }],
+      ops: [
+        { op: 'setBrief', brief: 'fixture-design' },
+        { op: 'addNode', node: { type: 'den.delayFx', config: { maxDelaySeconds: 10 } } },
+        { op: 'setName', name: 'fixture-song' },
+      ],
     }),
     call(3, 'kit_get_patch', { node: 'fixture-missing' }),
     call(4, 'kit_get_patch', {}),
+    call(5, 'kit_apply_ops', {
+      ops: [
+        {
+          op: 'addElement',
+          element: { kind: 'text', text: 'fixture-title', style: { opacity: 0.9 } },
+        },
+      ],
+    }),
   ];
   let round = 0;
   vi.stubGlobal('fetch', async () => {
@@ -136,6 +150,7 @@ it('correlates SDK, host and editor outcomes with the original streamed instruct
         },
       );
     });
+    log.renderer({ id, event: 'summary', ms: 100 });
     await log.close();
     expect(status).toBe('completed');
     expect(dispatched).toEqual(['kit_get_patch', 'kit_get_patch']);
@@ -148,13 +163,32 @@ it('correlates SDK, host and editor outcomes with the original streamed instruct
       .trim()
       .split('\n')
       .map(line => JSON.parse(line));
-    expect(rows[0].schema).toBe(3);
+    expect(rows[0].schema).toBe(4);
+    expect(rows.at(-1)).toMatchObject({ event: 'summary', hostRejected: 2, toolFailures: 0 });
     const outcomes = rows.filter(row => row.event === 'model.toolOutcome');
     expect(outcomes.sort((a, b) => a.instruction - b.instruction)).toMatchObject([
       { round: 1, instruction: 1, tool: 'kit_describe_block', outcome: 'invalid_arguments' },
-      { round: 1, instruction: 2, tool: 'kit_apply_ops', outcome: 'host_rejected' },
+      {
+        round: 1,
+        instruction: 2,
+        tool: 'kit_apply_ops',
+        outcome: 'host_rejected',
+        refusal: { index: 2, count: 3, rule: 'addNode.node.config.delay_length.invalid_value' },
+      },
       { round: 1, instruction: 3, tool: 'kit_get_patch', outcome: 'editor_rejected' },
       { round: 1, instruction: 4, tool: 'kit_get_patch', outcome: 'editor_success' },
+      {
+        round: 1,
+        instruction: 5,
+        tool: 'kit_apply_ops',
+        outcome: 'host_rejected',
+        refusal: {
+          index: 1,
+          count: 1,
+          rule: 'addElement.element.extra_field',
+          extraField: 'style',
+        },
+      },
     ]);
   } finally {
     await engine.close();
@@ -162,4 +196,30 @@ it('correlates SDK, host and editor outcomes with the original streamed instruct
     vi.unstubAllGlobals();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+it('keeps the first unsupported field anonymous unless it is a known property', () => {
+  const forInput = { node: 'echo', port: 'mix' };
+  const valid = { op: 'addControl', for: forInput, label: 'Mix' };
+  expect(editRefusal({ ops: [valid] })).toBeUndefined();
+  const refusal = editRefusal({
+    ops: [
+      valid,
+      { op: 'addControl', for: { node: 'echo', port: 'feedback' }, 'custom-colour': 'amber' },
+      { op: 'setLook', look: { theme: 'dark' } },
+    ],
+  });
+  expect(refusal).toEqual({
+    index: 2,
+    count: 3,
+    rule: 'addControl.extra_field',
+    extraField: 'other',
+  });
+  expect(recordedRefusal({ ...refusal!, extraField: 'custom-colour' })).toEqual(refusal);
+  expect(editRefusal({ ops: [{ op: 'setLook', look: { theme: 'dark' } }] })).toEqual({
+    index: 1,
+    count: 1,
+    rule: 'setLook.look.extra_field',
+    extraField: 'theme',
+  });
 });
