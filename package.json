@@ -21,6 +21,7 @@
     "storybook:build": "storybook build --output-dir dist/storybook --stats-json",
     "build": "vp run typecheck && vp build && vp build --config vite.player.config.ts",
     "desktop:build": "vp run build && node scripts/build-desktop.ts",
+    "desktop:timing": "vp run desktop:build && node scripts/run-timing.ts",
     "desktop:run": "node scripts/run-desktop.ts",
     "desktop:try": "vp run desktop:package && vp run desktop:run",
     "desktop:clean": "node scripts/clean-desktop.ts",

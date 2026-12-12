@@ -24,6 +24,7 @@
 // change with kit_claim_scope before it edits; den-kit holds every agent to its
 // scope on every edit (src/ai/scope.ts), and scopes of agents working at the same
 // time do not overlap. All their edits land in the same request: one ⌘Z.
+import { RequestTiming, timingEnabled } from './request-timing.ts';
 import { assetsOf } from '../work/ui.ts';
 import { shippedPath } from '../work/files.ts';
 import { ref, shallowRef, watch } from 'vue';
@@ -145,6 +146,7 @@ interface Agent {
 }
 
 interface Turn {
+  timing?: RequestTiming;
   /** The request's id (its line in the history). */
   id: string;
   line: Outcome;
@@ -259,6 +261,7 @@ export class LlmController {
   private turn: Turn | null = null;
   /** Requests waiting for the running request to end (an addition that came too late). */
   private queue: Outcome[] = [];
+  private submissionTimes = new WeakMap<Outcome, number>();
   private steering = new Map<string, Outcome>();
   /** When the request's AI last started a turn of this work's conversation (for "since your last turn"). */
   private lastStarted = new Map<string, number>();
@@ -333,6 +336,7 @@ export class LlmController {
   run(
     text: string,
     options: {
+      submittedAt?: number;
       via?: 'typed' | 'voice';
       attached?: Attachment[];
       /** The person's rough sketch. */ sketch?: SentSketch;
@@ -351,7 +355,7 @@ export class LlmController {
     };
     // The marks stay (dimmed) while the request runs.
     if (options.sketch?.ids?.length) this.session.markSent(options.sketch.ids, line.id);
-    const taken = this.take(line);
+    const taken = this.take(line, options.submittedAt);
     if (taken) return taken;
     this.session.releaseSent(line.id, true);
     const failed: Outcome = { ...line, status: 'failed', message: this.reason() };
@@ -360,8 +364,9 @@ export class LlmController {
   }
 
   /** Send a prompt with its attachments and sketch; null when the LLM is not available. */
-  take(line: Outcome): Outcome | null {
+  take(line: Outcome, submittedAt?: number): Outcome | null {
     if (!line.text || !this.ready) return null;
+    if (timingEnabled && submittedAt !== undefined) this.submissionTimes.set(line, submittedAt);
     if (this.turn && !this.turn.stopping) return this.steer(line);
     if (this.turn) {
       const waiting = {
@@ -371,11 +376,13 @@ export class LlmController {
         live: true,
         message: 'waits for the running request to stop…',
       };
+      if (timingEnabled && submittedAt !== undefined)
+        this.submissionTimes.set(waiting, submittedAt);
       this.queue.push(waiting);
       this.requests.upsert(waiting);
       return waiting;
     }
-    return this.start(line);
+    return this.start(line, submittedAt);
   }
 
   /**
@@ -429,12 +436,20 @@ export class LlmController {
     return [turn.lead, ...turn.agents.values()];
   }
 
-  private start(line: Outcome): Outcome {
+  private start(line: Outcome, submittedAt?: number): Outcome {
     const started = performance.now();
     const work = this.session.doc.value.id;
     const turn: Turn = {
       id: line.id,
       started,
+      timing: timingEnabled
+        ? new RequestTiming(
+            line.id,
+            submittedAt ?? started,
+            row => this.bridge.telemetry(row),
+            this.session.seeingNow().view,
+          )
+        : undefined,
       epoch: this.session.loadEpoch.value,
       work,
       line: {
@@ -477,11 +492,13 @@ export class LlmController {
       subAgents: this.runtime?.state === 'ok' ? this.runtime.capabilities.subAgents : 0,
       workspace: !!this.session.pod?.available,
     };
+    const instructions = developerInstructions(this.blocks(), ctx);
+    turn.timing?.mark('dispatch');
     const sent = this.bridge.llmStart(
       turn.id,
       line.text,
       // Instructions are sent every time: a new conversation starts with them.
-      developerInstructions(this.blocks(), ctx),
+      instructions,
       thread ?? undefined,
       { context: context.text, images: imagesOf(line.sketch?.parts), workspace: ctx.workspace },
     );
@@ -558,6 +575,8 @@ export class LlmController {
       message: 'adding this to the running request…',
       ...(context.cut ? { steps: [CUT_STEP] } : {}),
     };
+    const submittedAt = this.submissionTimes.get(line);
+    if (submittedAt !== undefined) this.submissionTimes.set(steer, submittedAt);
     this.steering.set(steer.id, steer);
     this.requests.upsert(steer);
     if (
@@ -580,6 +599,8 @@ export class LlmController {
       live: true,
       message: 'waits for the running request…',
     };
+    const submittedAt = this.submissionTimes.get(line);
+    if (submittedAt !== undefined) this.submissionTimes.set(waiting, submittedAt);
     this.queue.push(waiting);
     this.requests.upsert(waiting);
     if (!this.turn) this.next();
@@ -594,7 +615,7 @@ export class LlmController {
       this.next();
       return;
     }
-    this.start(line);
+    this.start(line, this.submissionTimes.get(line));
   }
 
   /** den-kit's notes about the moment of a request: what the person attached, where they are, what they look at, their sketch. */
@@ -657,6 +678,7 @@ export class LlmController {
   private deps(turn: Turn, agent: Agent): WorkspaceDeps {
     const sub = agent !== turn.lead && agent.id !== 'request';
     return {
+      phase: name => turn.timing?.phase(name),
       catalog: this.session.catalog,
       musicEditsOnly: this.musicEditsOnly,
       images: this.runtime?.state === 'ok' && this.runtime.capabilities.images,
@@ -664,6 +686,7 @@ export class LlmController {
       myParts: () => this.session.myParts.value,
       land: (intents, label, seen, reread) => this.land(turn, agent, intents, label, seen, reread),
       compile: async (generated, doc) => {
+        const endTiming = turn.timing?.phase('compile');
         try {
           const artifact = await this.compilerFor(agent).compile(
             generated,
@@ -679,6 +702,8 @@ export class LlmController {
             message: error instanceof Error ? error.message : String(error),
             issues: [],
           };
+        } finally {
+          endTiming?.();
         }
       },
       render: request => this.checkRenderer().render(request),
@@ -779,6 +804,7 @@ export class LlmController {
             message: `${r.error.message}${r.error.hint ? ` ${r.error.hint}` : ''} (the person may have changed the work meanwhile).`,
           };
     if (r.ops.length) {
+      turn.timing?.edit(r.created);
       if (!turn.line.txId) this.update(turn, { txId: this.session.history.peek()?.id });
       const now = performance.now();
       agent.firstLanded ??= now;
@@ -1227,6 +1253,7 @@ export class LlmController {
     };
     turn.line = line;
     this.show(turn);
+    turn.timing?.finish(line.status);
     const end = performance.now();
     const work = agents.reduce((n, a) => n + ((a.ended ?? end) - a.started), 0);
     this.bridge.telemetry({
@@ -1306,6 +1333,7 @@ export class LlmController {
 
   /** The request's line, in the panel of the work it is about (another work's panel does not show it). */
   private show(turn: Turn) {
+    turn.timing?.observe();
     if (this.session.doc.value.id === turn.work) this.requests.upsert(turn.line);
   }
 }

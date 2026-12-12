@@ -3,6 +3,7 @@
 // the host interfaces the page asks for over IPC (storage, fetch, the sandbox,
 // settings, updates); the window's rules; the app menu, whose Help → Licenses opens
 // windows of their own (desktop/licenses.ts); and saving before the app quits.
+import { AiTimingLog } from '../bridge/ai-timing.ts';
 import {
   app,
   autoUpdater as squirrel,
@@ -201,7 +202,16 @@ async function start() {
   });
   const renderer = rendererServer(join(root, 'renderer'));
   const runtime = desktopAI(root, data, () => window);
+  const timing =
+    process.env.KIT_AI_TIMING === '1'
+      ? AiTimingLog.open(
+          join(data, 'logs', 'ai-timing'),
+          'delay-batching',
+          'd53b9cc42f3d858322a7dba2063e852b60c42ebc',
+        )
+      : undefined;
   bridge = await createBridge({
+    timing,
     runtime,
     access: runtime.access,
     port: APP_PORT,
@@ -214,7 +224,11 @@ async function start() {
   ipcMain.on('den-kit:runtime', event => {
     try {
       trusted(event);
-      event.returnValue = { token: bridge!.token, apiKey: operator.browserPodKey ?? null };
+      event.returnValue = {
+        token: bridge!.token,
+        apiKey: operator.browserPodKey ?? null,
+        aiTiming: !!timing,
+      };
     } catch {
       event.returnValue = null;
     }
