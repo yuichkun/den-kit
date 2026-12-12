@@ -1,4 +1,4 @@
-// Publishes the signed macOS packages as a GitHub Release. Safe to re-run: a draft is completed, a published
+// Publishes the signed desktop packages as a GitHub Release. Safe to re-run: a draft is completed, a published
 // release is only verified. Assets go to a draft first because published releases are immutable.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
@@ -16,7 +16,13 @@ export type PublishStep =
 
 export function releaseFiles(names: string[]): string[] {
   return names
-    .filter(name => /\.(dmg|zip|blockmap)$/.test(name) || name === 'latest-mac.yml')
+    .filter(
+      name =>
+        /\.(dmg|zip|blockmap)$/.test(name) ||
+        name === 'latest-mac.yml' ||
+        name === 'latest.yml' ||
+        /^den-kit-\d+\.\d+\.\d+-win-x64\.exe$/.test(name),
+    )
     .sort();
 }
 
@@ -28,7 +34,7 @@ export function planPublish(
   if (!existing) return [{ kind: 'create' }, { kind: 'upload', files }, { kind: 'publish' }];
   if (existing.isDraft) {
     // Replace every asset: an earlier attempt may have uploaded packages from a different build, and
-    // latest-mac.yml must describe exactly the zips beside it.
+    // the update feeds must describe the packages beside them.
     return [{ kind: 'upload', files }, { kind: 'publish' }];
   }
   const missing = files.map(file => basename(file)).filter(name => !existing.assets.includes(name));
@@ -48,8 +54,14 @@ function main() {
     );
   const tag = `v${VERSION}`;
   const files = releaseFiles(readdirSync(dir)).map(name => join(dir, name));
-  if (!files.some(file => file.endsWith('latest-mac.yml')))
-    throw new Error('latest-mac.yml is missing; updates would not find this release.');
+  for (const name of [
+    'latest-mac.yml',
+    'latest.yml',
+    `den-kit-${VERSION}-win-x64.exe`,
+    `den-kit-${VERSION}-win-x64.exe.blockmap`,
+  ])
+    if (!files.includes(join(dir, name)))
+      throw new Error(`${name} is missing from the release assets.`);
   const gh = (...args: string[]) =>
     execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
   // The release pull request's title and description become the release title and notes. They are read as data.

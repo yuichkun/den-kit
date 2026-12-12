@@ -69,8 +69,11 @@ if (props.firstRun)
 // The start screen says it replaces the patch, except on the first launch, before anything was made.
 const newAsked = ref(false);
 // What the host lets the person manage here: the AI's settings and account, and updates.
-const aiSettings = session.host?.ai?.settings ?? null;
-const account = session.host?.ai?.account ?? null;
+const hostAI = session.host?.ai;
+const aiSettings = hostAI?.kind === 'ai' ? hostAI.settings : null;
+const access = hostAI?.kind === 'ai' ? hostAI.access : null;
+const noAI = hostAI?.kind === 'none' ? hostAI : null;
+const entrance = ref<HTMLElement | null>(null);
 const lifecycle = session.host?.lifecycle ?? null;
 const settingsOpen = ref(false);
 const stopHost: Array<() => void> = [];
@@ -138,7 +141,8 @@ watch(aiOver, over => {
   if (over) aiOverOpen.value = false;
 });
 const aiShown = computed({
-  get: () => !focusMode.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
+  get: () =>
+    !!session.requests && !focusMode.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
   set: (open: boolean) => {
     if (aiOver.value) aiOverOpen.value = open;
     else aiOpen.value = open;
@@ -287,7 +291,8 @@ function keys(e: KeyboardEvent) {
   if (field && !field.matches('[data-testid=ai-input]') && !(settled && mod)) return;
   if (mod && !e.altKey && !e.shiftKey && e.code === 'KeyJ') {
     e.preventDefault();
-    aiShown.value = !aiShown.value;
+    if (noAI) entrance.value?.togglePopover();
+    else aiShown.value = !aiShown.value;
     return;
   }
   if (mod && e.code === 'KeyE' && (e.altKey || !e.shiftKey)) {
@@ -464,7 +469,7 @@ async function importPatch(e: Event) {
     v-else
     class="kit-shell"
     :class="{ focus: focusMode }"
-    :style="{ '--ai-w': aiShown ? `${dockWidth}px` : '0px' }"
+    :style="{ '--ai-w': aiShown && session.requests ? `${dockWidth}px` : '0px' }"
     @change="controlChanged"
   >
     <div v-show="!focusMode" class="toolbar">
@@ -570,6 +575,13 @@ async function importPatch(e: Event) {
       <span class="status" :class="status.cls" data-testid="compile-status" :title="status.title">{{
         status.text
       }}</span>
+      <button v-if="noAI" class="ai-toggle" data-testid="ai-open" popovertarget="ai-entrance">
+        ✦ AI
+      </button>
+      <div v-if="noAI" ref="entrance" id="ai-entrance" popover>
+        <p>{{ noAI.message }}</p>
+        <a :href="noAI.link.url" target="_blank" rel="noopener noreferrer">{{ noAI.link.label }}</a>
+      </div>
       <button
         v-if="!aiShown && session.requests"
         class="ai-toggle"
@@ -657,7 +669,7 @@ async function importPatch(e: Event) {
     <Settings
       v-if="settingsOpen"
       :settings="aiSettings"
-      :account="account"
+      :access="access"
       :lifecycle="lifecycle"
       @close="settingsOpen = false"
     />

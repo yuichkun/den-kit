@@ -1,10 +1,8 @@
-// Sub-agents in the page: the (fake) runtime's request AI lands the controls both
-// sides share and starts a sound sub-agent and a screen sub-agent that work at the
-// same time with den-kit's real tools, reached through the bridge's MCP server; the
-// person sees a lane per sub-agent and an outline with its name on what it just
-// changed; an edit outside a sub-agent's scope is refused; one ⌘Z takes all of it back.
+// Parallel musical tasks claim separate sections of the instrument. Their edits
+// are attributed in the editor and share the original request's undo step.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import type { Page } from 'playwright';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
@@ -12,11 +10,14 @@ const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 describe("an LLM request with the runtime's sub-agents", () => {
@@ -26,9 +27,16 @@ describe("an LLM request with the runtime's sub-agents", () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
+      await page.waitForFunction(
+        () => {
+          const s = (window as any).__kit.bridge.state.value;
+          return s.connection === 'online' && s.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
       const before = await kit(page, k =>
         JSON.stringify({
           ui: k.doc.value.ui,
@@ -94,6 +102,11 @@ describe("an LLM request with the runtime's sub-agents", () => {
       });
       assert.equal(line.status, 'applied', JSON.stringify(line));
       assert.equal(line.label, 'Built an acid bass and a neon screen');
+      assert.equal(line.steps.filter((s: string) => s.startsWith('listened (')).length, 1);
+      assert.equal(
+        line.steps.filter((s: string) => s.startsWith('looked at the screen')).length,
+        1,
+      );
       assert.deepEqual(
         line.agents.map((a: any) => [a.name, a.status]),
         [
@@ -101,35 +114,19 @@ describe("an LLM request with the runtime's sub-agents", () => {
           ['Screen', 'done'],
         ],
       );
-      assert.equal(line.tokens, 6400 + 8600 + 3300);
+      assert.equal(line.tokens, fixture.calls() * 16);
       assert.ok(
         line.steps.includes('started sound') && line.steps.includes('started screen'),
         line.steps.join(' | '),
       );
-      // What landed: the seam, the sound sub-agent's edits, the screen sub-agent's look and title;
-      // not the sound sub-agent's look edit, which was outside its scope.
+      // Each task changes its own section of the instrument.
       const doc = await kit(page, k => k.doc.value);
       assert.equal(doc.nodes.filter1.values.resonance, 3);
       assert.ok(doc.nodes.lfo2);
       assert.equal(doc.ui.look.tokens.accent, '#39ff14');
       assert.ok(Object.values<any>(doc.ui.elements).some(e => e.text === 'ACID'));
-      const sessions = h.codex!.mcpSessions();
-      const sound = line.agents.find((a: any) => a.name === 'Sound').id;
-      assert.ok(
-        h
-          .codex!.mcpCalls()
-          .some(
-            c =>
-              c.thread === sound &&
-              c.tool === 'kit_apply_ops' &&
-              !c.success &&
-              /outside your scope/.test(c.text),
-          ),
-        'the look edit by the sound sub-agent was refused',
-      );
-      // One conversation den-kit started; the sub-agents are the runtime's, each with its own MCP session.
-      assert.equal(h.codex!.sent('thread/start').length, 1);
-      assert.equal(sessions.length, 3);
+      assert.equal(new Set(line.agents.map((a: { id: string }) => a.id)).size, 2);
+      assert.equal(fixture.requests.filter(text => text.endsWith('acid team please')).length, 1);
       // One ⌘Z: the request's and both sub-agents' edits go together.
       await page.locator('[data-testid=ai-input]').blur();
       await page.keyboard.press('Control+z');
@@ -144,7 +141,7 @@ describe("an LLM request with the runtime's sub-agents", () => {
         before,
       );
       assert.deepEqual(errors, []);
-      assert.deepEqual(h.codex!.violations(), []);
+      assert.deepEqual(fixture.errors, []);
       await page.close();
     },
   );

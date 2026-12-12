@@ -1,31 +1,65 @@
-// The AI interface: what a host offers for talking to an agent runtime. den-kit
-// sends requests and answers the runtime's tool calls through it; the runtime
-// itself, the provider, the sign-in, the sub-agents and the conversations stay
-// on the host's side. A conversation is known by the runtime's id for it: den-kit
-// keeps which conversation belongs to which work, never what was said (the
-// development host's trace log, scripts/dev.ts, is the exception).
+// The page receives public state and opaque route IDs. Each host owns the runtime,
+// credentials, model selection, and lifetime of its conversations.
 import type { Ref } from 'vue';
+import type { ScreenCapture } from './index.ts';
 
-/** The agent runtime's state, as the host reports it. */
-export interface CodexStatus {
-  state: 'off' | 'starting' | 'ok' | 'login' | 'error';
-  detail?: string;
-  /** What to do about `login` / `error` (a command to run, a setting to change). */
-  fix?: string;
-  model?: string;
-  plan?: string;
-  /** The model accepts images (kit_listen attaches a spectrogram). */
-  images?: boolean;
-  /** The busiest usage window of the provider's plan (resetsAt in Unix seconds). */
-  rateLimit?: { usedPercent: number; resetsAt: number | null } | null;
+export interface AICapabilities {
+  /** The host offers synthesis modules and built-in controls for edits. */
+  musicEditsOnly?: boolean;
+  images: boolean;
+  subAgents: number;
+  webSearch: boolean;
+  conversations: 'kept' | 'while-open';
 }
 
-export interface AIStatus {
-  codex: CodexStatus;
+export type RuntimeStatus =
+  | { state: 'starting' }
+  | { state: 'setup'; fix: string }
+  | { state: 'error'; detail: string; fix?: string }
+  | {
+      state: 'ok';
+      model: string;
+      capabilities: AICapabilities;
+      plan: {
+        name: string;
+        rateLimit: { usedPercent: number; resetsAt: number | null } | null;
+      } | null;
+    };
+
+export type AIState =
+  | { connection: 'connecting' }
+  | { connection: 'offline' | 'refused'; detail: string }
+  | { connection: 'online'; runtime: RuntimeStatus };
+
+export interface AIWay {
+  id: string;
+  kind: 'sign-in' | 'key' | 'local' | 'account';
+  name: string;
+  note?: string;
+  enableLabel?: string;
+  usage: boolean;
+  state:
+    | { is: 'off' }
+    | { is: 'on'; setupError?: string }
+    | { is: 'turning-on'; step: 'starting' | 'waiting' | 'checking' | 'canceling' }
+    | { is: 'error'; message: string };
 }
 
-/** Whether den-kit reaches the host's AI at all. */
-export type AIConnection = 'disabled' | 'connecting' | 'online' | 'offline' | 'refused';
+export interface AccessInfo {
+  ways: AIWay[];
+  using: string | null;
+  aiBusy: boolean;
+}
+
+export interface AIAccess {
+  info(): Promise<AccessInfo>;
+  turnOn(way: string): Promise<void>;
+  cancel(way: string): Promise<void>;
+  use(way: string): Promise<void>;
+  remove(way: string): Promise<void>;
+  reconnect(): Promise<void>;
+  openUsage(way: string): Promise<void>;
+}
 
 /** Tokens, as the runtime counts them for one conversation. */
 export interface TokenUsage {
@@ -41,13 +75,6 @@ export interface ToolOutput {
   text: string;
   imageDataUrl?: string;
 }
-export interface LlmQuestion {
-  id: string;
-  header: string;
-  question: string;
-  options: string[];
-  other: boolean;
-}
 export interface LlmError {
   message: string;
   code?: string;
@@ -58,12 +85,13 @@ export type LlmEvent =
   /** The conversation this turn runs in; `fresh` when the one asked for could not be opened (a new one began). */
   | { kind: 'thread'; thread: string; fresh: boolean }
   /** A sub-agent the request's AI started (the runtime's id for it), and when it ends. */
+  | { kind: 'agent'; agent: string; name: string; state: 'started' }
   | {
       kind: 'agent';
       agent: string;
       name: string;
-      state: 'started' | 'ended';
-      status?: 'completed' | 'interrupted' | 'failed';
+      state: 'ended';
+      status: 'completed' | 'interrupted' | 'failed';
     }
   /** Tokens the turn's conversation has used so far (all of it, and the last model call). */
   | { kind: 'usage'; total: TokenUsage; last: TokenUsage; window: number | null }
@@ -73,11 +101,10 @@ export type LlmEvent =
   /** thinking, or something den-kit refused (a shell command, a file change, …). */
   | { kind: 'activity'; what: string; detail?: string }
   | { kind: 'retrying'; message: string }
-  | { kind: 'question'; question: string; items: LlmQuestion[]; blocking: boolean }
-  | { kind: 'question.resolved'; question: string }
   /** A steer request reached the running turn. */
   | { kind: 'steered'; target: string }
-  | { kind: 'done'; status: 'completed' | 'interrupted' | 'failed'; error?: LlmError; ms: number };
+  | { kind: 'done'; status: 'completed' | 'interrupted'; ms: number }
+  | { kind: 'done'; status: 'failed'; error: LlmError; ms: number };
 
 export const MAX_TOOL_TEXT = 100_000;
 export const MAX_TOOL_IMAGE = 2_000_000;
@@ -116,32 +143,22 @@ export interface AIWording {
   /** Show what developers need: token counts, the runtime's own messages, sub-agents by that name. */
   technical: boolean;
   /** Why no request can be sent now. */
-  unavailable(online: boolean, status: CodexStatus | undefined): string;
+  unavailable(state: AIState): string;
   /** A failed request: what happened, and what the person can do. */
   failure(error: LlmError | undefined): { message: string; fix?: string };
   /** A request that was stopped. */
-  stopped(error: LlmError | undefined): string;
+  stopped(): string;
   /** The runtime did or tried something besides thinking; null says nothing. */
   activity(what: string, detail?: string): string | null;
   retrying(message: string): string;
-  /** Said when the runtime asked a question and den-kit let it decide; null says nothing. */
-  skippedQuestion: string | null;
 }
 
-/** The person's account with the AI's provider as den-kit shows it: signed in or not. */
-export interface AIAccountInfo {
-  codex: CodexStatus;
-  aiBusy: boolean;
-  signedIn: boolean;
-  login: 'idle' | 'starting' | 'waiting' | 'checking' | 'canceling' | 'complete' | 'error';
-  loginError?: string;
-}
 /** The model, how hard it thinks and how fast it answers, as den-kit shows them. */
 export interface AISettingsInfo {
   settings: AISettings;
   models: AIModel[];
   /** The runtime's state: the settings wait while it starts. */
-  codex: CodexStatus;
+  runtime: RuntimeStatus;
   /** A request is running: the settings wait until it ends. */
   aiBusy: boolean;
   /** What the host says about the settings, such as how long a choice lasts. */
@@ -175,51 +192,28 @@ export interface AISettingsControl {
   save(settings: AISettings): Promise<AISettingsInfo>;
 }
 
-/** Signing in to the AI's provider inside den-kit, when the host lets the person do that here. */
-export interface AIAccount {
-  info(): Promise<AIAccountInfo>;
-  signIn(): Promise<void>;
-  cancelSignIn(): Promise<void>;
-  signOut(): Promise<void>;
-  reconnect(): Promise<AIAccountInfo>;
-  /** Opens the provider's page about the person's usage. */
-  openUsage(): Promise<void>;
-}
-
 export interface AI {
-  readonly state: Readonly<Ref<AIConnection>>;
-  readonly detail: Readonly<Ref<string>>;
-  readonly status: Readonly<Ref<AIStatus | null>>;
-  readonly online: boolean;
-  /** The runtime is signed in and ready for requests. */
-  readonly codexReady: boolean;
+  kind: 'ai';
+  readonly state: Readonly<Ref<AIState>>;
   start(): void;
   stop(): void;
-  retryNow(): void;
-  onStatus(listener: (status: AIStatus) => void): () => void;
+  restart(): boolean;
   onLlm(listener: (message: LlmInbound) => void): () => void;
-  /** False when the request could not be sent. `thread`: the conversation to go on with. */
   llmStart(
     id: string,
     text: string,
     instructions: string,
     thread?: string,
-    options?: LlmStartOptions,
+    options?: LlmStartOptions & { workspace: boolean },
   ): boolean;
-  /** What was said in a conversation, oldest first; null when the runtime cannot read it. */
-  conversation(thread: string): Promise<ConversationLine[] | null>;
-  /** Add text (with den-kit's notes and pictures) to the running turn of request `target`. */
   llmSteer(id: string, target: string, text: string, options?: LlmStartOptions): boolean;
   llmStop(id: string): boolean;
-  llmAnswer(id: string, question: string, answers: Record<string, string[]>): boolean;
   llmForget(thread: string): boolean;
+  conversation(thread: string): Promise<ConversationLine[] | null>;
   toolResult(id: string, callId: string, output: ToolOutput): boolean;
-  /** Restart the runtime now (after signing in, or after an error). */
-  codexRetry(): boolean;
   telemetry(record: Record<string, unknown>): void;
   readonly wording: AIWording;
-  /** Null when the person picks the model, its effort and speed outside den-kit. */
-  readonly settings: AISettingsControl | null;
-  /** Null when the person signs in outside den-kit. */
-  readonly account: AIAccount | null;
+  readonly settings: AISettingsControl;
+  readonly access: AIAccess | null;
+  readonly screenCapture: ScreenCapture | null;
 }

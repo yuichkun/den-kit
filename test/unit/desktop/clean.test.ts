@@ -13,7 +13,7 @@ function setup() {
   roots.push(home);
   const directory = join(home, 'Library', 'Application Support', 'den-kit');
   for (const file of [
-    'codex/auth.json',
+    'storage/work.json',
     'Local Storage/leveldb/patch',
     'IndexedDB/assets',
     'settings.json',
@@ -35,6 +35,14 @@ function setup() {
 }
 
 describe('desktop data cleanup', () => {
+  it('uses the roaming profile on Windows and waits for a running app to quit', () => {
+    const { home } = setup();
+    const appData = join(home, 'Roaming');
+    const options = { home, platform: 'win32' as const, appData, processList: () => 'den-kit.exe' };
+    expect(cleanDesktopData({ ...options, dryRun: true }).directory).toBe(join(appData, 'den-kit'));
+    expect(() => cleanDesktopData(options)).toThrow('Quit den-kit');
+  });
+
   it('removes the complete app profile while preserving neighboring app data', () => {
     const options = setup();
     expect(cleanDesktopData(options)).toEqual({ directory: options.directory, removed: true });
@@ -51,7 +59,7 @@ describe('desktop data cleanup', () => {
     expect(() => cleanDesktopData({ ...options, processList: () => process })).toThrow(
       'Quit den-kit',
     );
-    expect(existsSync(join(options.directory, 'codex/auth.json'))).toBe(true);
+    expect(existsSync(join(options.directory, 'storage/work.json'))).toBe(true);
   });
   it('does not delete anything if process inspection fails', () => {
     const options = setup();

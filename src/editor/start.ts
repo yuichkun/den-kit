@@ -66,7 +66,7 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
     // An asset imported while the sweep runs may not be in the saved record yet.
     return session.assets.keptThisSession(hash);
   });
-  if (host.ai) {
+  if (host.ai.kind === 'ai') {
     session.bridge = host.ai;
     host.ai.start();
     session.requests = new AiRequests(session);

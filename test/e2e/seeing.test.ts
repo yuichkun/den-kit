@@ -6,6 +6,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
@@ -26,11 +27,14 @@ async function ask(page: Page, text: string) {
 }
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 describe('the AI sees what the person sees', () => {
@@ -40,9 +44,16 @@ describe('the AI sees what the person sees', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
+      await page.waitForFunction(
+        () => {
+          const state = (window as any).__kit.bridge.state.value;
+          return state.connection === 'online' && state.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
       await page.click('[data-testid=view-plugin]');
       await page.waitForSelector('[data-testid=plugin-view] [data-testid=panel]');
       // The eye in the AI panel: off until the person shares the tab.
@@ -56,13 +67,9 @@ describe('the AI sees what the person sees', () => {
         first.reply,
         /^no picture: The person has not shared their screen with you \(they can, in the AI panel\)\. The person is looking at the plugin, playing it at \d+% of its design size; their screen is not shared with you\.\nInstead, the plugin re-drawn/,
       );
-      const said = h
-        .codex!.records()
-        .filter(r => r.scenario === 'see')
-        .map(r => String(r.text));
       assert.match(
-        said[0]!,
-        /\[den-kit\] The person is looking at the plugin, playing it at \d+% of its design size; their screen is not shared with you\.\n\nwhat do you see\?$/,
+        fixture.requests[0]!,
+        /\[den-kit\] The person is looking at the plugin, playing it at \d+% of its design size; their screen is not shared with you\.\n+what do you see\?$/,
       );
       // The stand-in for a shared tab: pictures of the requested part of the page.
       await kit(page, k => {
@@ -87,23 +94,17 @@ describe('the AI sees what the person sees', () => {
         second.reply,
         /^picture: What the person sees now \(plugin, \d+×\d+, from their shared tab\)\. The person is looking at the plugin, playing it at \d+% of its design size; they let you see their screen/,
       );
-      const reply = h
-        .codex!.mcpCalls()
-        .filter(c => /What the person sees now/.test(c.text))
-        .at(-1)!;
-      assert.deepEqual(reply.types, ['text', 'image']);
+      assert.deepEqual(fixture.pictures.at(-1), ['text', 'image']);
       // In the patch view the line says what is in sight.
       await page.click('[data-testid=view-patch]');
       await page.waitForSelector('[data-testid=patch-view] .vue-flow__node');
       await ask(page, 'what do you see in the patch?');
-      const last = h
-        .codex!.records()
-        .filter(r => r.scenario === 'see')
-        .map(r => String(r.text))
-        .at(-1)!;
-      assert.match(last, /The person is looking at the patch \(zoom \d+%; in sight: [a-z0-9, ]+/);
+      assert.match(
+        fixture.requests.at(-1)!,
+        /The person is looking at the patch \(zoom \d+%; in sight: [a-z0-9, ]+/,
+      );
       assert.deepEqual(errors, []);
-      assert.deepEqual(h.codex!.violations(), []);
+      assert.deepEqual(fixture.errors, []);
       await page.close();
     },
   );

@@ -77,7 +77,10 @@ describe('tool specs', () => {
       expect(t.inputSchema.type).toBe('object');
       expect(t.description.length).toBeGreaterThan(20);
     }
-    const text = developerInstructions('den.lfo — LFO (modulation): …');
+    const text = developerInstructions('den.lfo — LFO (modulation): …', {
+      workspace: true,
+      subAgents: 4,
+    });
     for (const name of ['kit_get_patch', 'kit_apply_ops', 'kit_listen', 'kit_finish'])
       expect(text).toContain(name);
     expect(text).toMatch(/Never ask the user to choose/);

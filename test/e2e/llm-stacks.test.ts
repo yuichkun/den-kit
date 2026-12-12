@@ -5,6 +5,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
@@ -32,11 +33,14 @@ async function ask(page: Page, text: string) {
 }
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 describe('copies with the LLM', () => {
@@ -46,9 +50,16 @@ describe('copies with the LLM', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
+      await page.waitForFunction(
+        () => {
+          const state = (window as any).__kit.bridge.state.value;
+          return state.connection === 'online' && state.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
       const before = await snapshot(page);
       const line = await ask(page, 'make it a supersaw');
       assert.equal(line.status, 'applied', JSON.stringify(line));
@@ -72,7 +83,7 @@ describe('copies with the LLM', () => {
       await page.keyboard.press('Control+z');
       assert.equal(await snapshot(page), before);
       assert.deepEqual(errors, []);
-      assert.deepEqual(h.codex!.violations(), []);
+      assert.deepEqual(fixture.errors, []);
       await page.close();
     },
   );

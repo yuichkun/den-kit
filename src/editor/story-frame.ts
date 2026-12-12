@@ -6,7 +6,7 @@ import { createApp, ref, type App, type VNode } from 'vue';
 import { expect, waitFor } from 'storybook/test';
 import { LlmController } from '../ai/llm.ts';
 import { AiRequests } from '../ai/requests.ts';
-import type { AI, AIConnection, AIStatus } from '../host/ai.ts';
+import type { AI, AIState } from '../host/ai.ts';
 // App.vue before the styles, as in start.ts: the components' styles come before the shell's.
 import './App.vue';
 import './styles.ts';
@@ -94,24 +94,34 @@ function silentEngine(): AudioEngine {
 function storyAI(): AI {
   const unavailable = 'The AI does not answer in Storybook.';
   return {
-    state: ref<AIConnection>('online'),
-    detail: ref(''),
-    status: ref<AIStatus | null>({ codex: { state: 'ok', plan: 'Plus', images: true } }),
-    online: true,
-    codexReady: true,
+    kind: 'ai',
+    state: ref<AIState>({
+      connection: 'online',
+      runtime: {
+        state: 'ok',
+        model: 'Studio',
+        plan: null,
+        capabilities: { images: true, subAgents: 4, webSearch: false, conversations: 'while-open' },
+      },
+    }),
     start() {},
     stop() {},
-    retryNow() {},
-    onStatus: () => () => {},
+    restart: () => false,
+    screenCapture: null,
+    access: null,
+    settings: {
+      info: async () => null,
+      save: async () => {
+        throw Error(unavailable);
+      },
+    },
     onLlm: () => () => {},
     llmStart: () => false,
     conversation: async () => null,
     llmSteer: () => false,
     llmStop: () => false,
-    llmAnswer: () => false,
     llmForget: () => false,
     toolResult: () => false,
-    codexRetry: () => false,
     telemetry() {},
     wording: {
       technical: false,
@@ -120,10 +130,7 @@ function storyAI(): AI {
       stopped: () => unavailable,
       activity: () => null,
       retrying: message => message,
-      skippedQuestion: null,
     },
-    settings: null,
-    account: null,
   };
 }
 

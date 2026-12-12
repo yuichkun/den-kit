@@ -63,8 +63,8 @@ them outside den-kit. No module refers to the desktop app or any other host: the
 work imports none of these modules: a code part imports the kit, which includes `behaviors`,
 and any npm package; a codebox uses the unworklet core API and the asset API; a canvas's
 drawing code gets only the frame its worker passes in (`src/screen/canvas.worker.ts`). The desktop app (`desktop/`) and the development
-host that `vp run dev` serves (`dev/`) implement `host`; both run the local AI bridge in
-`bridge/`, which connects den-kit's tools to the agent runtime.
+host that `vp run dev` serves (`dev/`) implement `host`; both start without an AI. Their local bridge
+(`bridge/`) handles connections, telemetry and sandbox resources.
 
 ## How a change moves
 
@@ -195,6 +195,17 @@ the sound to `screen`.
 
 ## AI
 
+A host supplies either an AI interface or a short explanation and a link. The page reads
+its connection state, model capabilities, settings and screen capture from that interface.
+Each state carries the fields that apply to it. A single nullable member represents an
+optional host feature, such as management of connections in Settings.
+
+The desktop main process controls connections and the key window. The authenticated
+editor bridge routes a turn and its tool results to the same editor connection.
+A utility process runs the adapter in `bridge/pi/`. Each conversation has its own
+private SQLite database. The adapter stops interrupted work before submitting a new
+request. Loading history opens the database read-only.
+
 - `ai` holds the request flow (sending, progress, stopping), the context sent with a request
   (the selection, sketches and sticky notes, what the person is looking at, pictures of a
   shared screen), the tools (reading the work, applying operations, listening, looking at
@@ -207,8 +218,6 @@ the sound to `screen`.
   den-kit does not build them. Bringing something from them into the work goes through asset
   import. Its tools that act on the person's computer or accounts, such as a shell, files or
   connected apps, stay off.
-- The tools are defined once, and an adapter offers them to the agent runtime through MCP, so
-  that the runtime's sub-agents get them too and each tool call says which agent made it.
 
 ## Workspace
 
@@ -225,19 +234,19 @@ the sound to `screen`.
 
 ## Interfaces
 
-| Interface      | What the host provides                                                                                                                                                                                                                             | In the desktop app                                                                                                                                                                                                         |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| AI             | The agent runtime's state, its ChatGPT sign-in, models, capabilities and usage, and the exchange of requests and tool calls                                                                                                                        | A local bridge (`bridge/`) to the bundled Codex app-server, which signs in with ChatGPT and keeps the tokens in the app's data folder, never in the page. den-kit's tools reach Codex as an MCP server in the main process |
-| Account        | The person's account, apart from AI sign-in: its sign-in state, what is available to the person, and signing in and out                                                                                                                            | Not provided                                                                                                                                                                                                               |
-| Storage        | Work records, the person's saved parts, which conversation belongs to which work, and for each work what the person allowed and the code parts as last built                                                                                       | The app's data folder                                                                                                                                                                                                      |
-| Workspace      | A workspace, or none                                                                                                                                                                                                                               | BrowserPod, with the key bundled in the app, which breaks [principle 1](principles.md#1-hold-no-secret-you-do-not-need)                                                                                                    |
-| Sandbox        | An origin for each work, apart from den-kit's, that serves its code parts and the assets they read, keeps their frames from navigating away, and lets through only the origins and devices the person allowed, WebRTC and DNS prefetching included | The app's local server under a host name for each work, and the window's settings for what response headers do not cover                                                                                                   |
-| Fetch          | Getting a file from a URL for asset import, from public addresses only and up to a size limit                                                                                                                                                      | The main process                                                                                                                                                                                                           |
-| Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                                                                          | A capture of the app's own window                                                                                                                                                                                          |
-| Host audio     | An AudioContext for den-kit's sound inside the host's own audio, the audio an effect processes, and a call from den-kit once it has started its sound, as in a DAW that den-kit is a plugin of                                                     | Not provided: den-kit plays through the computer's devices                                                                                                                                                                 |
-| Consent        | Asking at first launch, sending analytics only with consent, and keeping the choice when the person makes an account                                                                                                                               | Not provided: den-kit sends no analytics                                                                                                                                                                                   |
-| Lifecycle      | Updates that download in the background and install on quit, and saving before a restart                                                                                                                                                           | electron-updater                                                                                                                                                                                                           |
-| Keys           | The names of the keys on the person's keyboard, for the shortcuts den-kit shows ([keys.ts](../src/host/keys.ts))                                                                                                                                   | The names of the system the window runs on                                                                                                                                                                                 |
+| Interface      | What the host provides                                                                                                                                                                                                                             | In the desktop app                                                                                                       |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| AI             | Requests, model capabilities, settings and screen capture, or an explanation and link                                                                                                                                                              | Host-managed connections and an isolated agent process                                                                   |
+| Account        | The person's account, apart from AI sign-in: its sign-in state, what is available to the person, and signing in and out                                                                                                                            | Not provided                                                                                                             |
+| Storage        | Work records, the person's saved parts, which conversation belongs to which work, and for each work what the person allowed and the code parts as last built                                                                                       | The app's data folder                                                                                                    |
+| Workspace      | A workspace, or none                                                                                                                                                                                                                               | macOS bundles a BrowserPod key ([principle 1](principles.md#1-hold-no-secret-you-do-not-need)). None on Windows.         |
+| Sandbox        | An origin for each work, apart from den-kit's, that serves its code parts and the assets they read, keeps their frames from navigating away, and lets through only the origins and devices the person allowed, WebRTC and DNS prefetching included | The app's local server under a host name for each work, and the window's settings for what response headers do not cover |
+| Fetch          | Getting a file from a URL for asset import, from public addresses only and up to a size limit                                                                                                                                                      | The main process                                                                                                         |
+| Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                                                                          | A capture of the app's own window                                                                                        |
+| Host audio     | An AudioContext for den-kit's sound inside the host's own audio, the audio an effect processes, and a call from den-kit once it has started its sound, as in a DAW that den-kit is a plugin of                                                     | Not provided: den-kit plays through the computer's devices                                                               |
+| Consent        | Asking at first launch, sending analytics only with consent, and keeping the choice when the person makes an account                                                                                                                               | Not provided: den-kit sends no analytics                                                                                 |
+| Lifecycle      | Updates that download in the background and install on quit, and saving before a restart                                                                                                                                                           | electron-updater                                                                                                         |
+| Keys           | The names of the keys on the person's keyboard, for the shortcuts den-kit shows ([keys.ts](../src/host/keys.ts))                                                                                                                                   | The names of the system the window runs on                                                                               |
 
 The desktop app in `desktop/` is the host this repository ships; the [README](../README.md)
 says which systems it is released for. A host outside this repository implements the same

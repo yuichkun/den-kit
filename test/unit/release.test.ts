@@ -98,6 +98,10 @@ describe('release publication', () => {
       releaseFiles([
         'den-kit-0.2.0-arm64.zip',
         'builder-debug.yml',
+        'latest.yml',
+        'den-kit-0.2.0-win-x64.exe',
+        'den-kit-0.2.0-win-x64.exe.blockmap',
+        'setup-helper.exe',
         'latest-mac.yml',
         'den-kit-0.2.0-arm64.zip.blockmap',
         'mac-arm64',
@@ -106,8 +110,11 @@ describe('release publication', () => {
     ).toEqual([
       'den-kit-0.2.0-arm64.zip',
       'den-kit-0.2.0-arm64.zip.blockmap',
+      'den-kit-0.2.0-win-x64.exe',
+      'den-kit-0.2.0-win-x64.exe.blockmap',
       'den-kit-0.2.0-x64.dmg',
       'latest-mac.yml',
+      'latest.yml',
     ]);
   });
 

@@ -1,16 +1,12 @@
-// The development host: den-kit in a browser tab from `vp run dev`, with the AI
-// bridge that `dev` starts and BrowserPod with the developer's own key (.env),
-// or the stand-in pod of the e2e harness, and with its sound inside the audio of
-// the module KIT_HOST_AUDIO names. Developers see the runtime's own messages and
-// the commands that fix the setup.
+// The development host runs the editor with a local bridge and optional project tools.
 import bridgeConfig from 'virtual:kit-bridge';
 import audio from 'virtual:kit-host-audio';
 import podConfig from 'virtual:kit-pod';
 import type { Host, PodFactory } from '../src/host/index.ts';
 import { startEditor } from '../src/editor/start.ts';
+import { editorAI } from '../desktop/page/ai.ts';
 import { BridgeClient, fetchBridgeToken } from '../desktop/page/bridge-client.ts';
 import { browserStorage } from '../desktop/page/storage.ts';
-import { developerWording } from './ai-wording.ts';
 import { tabCapture } from './tab-capture.ts';
 import { browserKeys } from '../desktop/page/keys.ts';
 import { devSandbox } from './sandbox.ts';
@@ -49,21 +45,23 @@ const workspace: PodFactory = podConfig.fakeUrl
       };
 // The bridge's token comes from the page's server by fetch(), not from a module that any script here could import.
 const bridgeToken = bridgeConfig.bridge ? await fetchBridgeToken().catch(() => null) : null;
+const bridge = new BridgeClient({ token: bridgeToken });
+bridge.start();
 const host: Host = {
+  telemetry: record => bridge.telemetry(record),
   storage: browserStorage(),
-  // Without a token (no bridge was started) the AI says it is offline and the editor works on.
-  // Settings chooses the model, effort and speed through the bridge (scripts/dev.ts lets it).
-  ai: new BridgeClient({
-    token: bridgeToken,
-    wording: developerWording,
-    settings: 'bridge',
-  }),
+  ai: bridgeConfig.bridge
+    ? editorAI(bridge, tabCapture(), false, true)
+    : {
+        kind: 'none',
+        message: 'Use the den-kit app to make music with AI.',
+        link: { label: 'Get the app', url: 'https://github.com/yuichkun/den-kit/releases/latest' },
+      },
   account: null,
   workspace,
   // Code parts load from each work's own origin on the bridge (none without a bridge).
   sandbox: bridgeToken ? devSandbox(bridgeToken, bridgeConfig.port) : null,
   fetch: null,
-  screenCapture: tabCapture(),
   audio,
   consent: null,
   lifecycle: null,

@@ -17,8 +17,7 @@
 // shown only in the panel of the work it is about. A request this page stopped
 // while the bridge could not hear it is stopped there once the page is back; one
 // the bridge lost (it restarted) fails, with what was being added to it, and none
-// of it runs on its own. The runtime never gets to ask the person: questions are
-// answered empty.
+// of it runs on its own.
 //
 // Sub-agents are the runtime's: the request's AI starts them, and den-kit knows
 // them by the runtime's id on their tool calls. A sub-agent says what it will
@@ -43,7 +42,7 @@ import type { AI, LlmInbound } from '../host/ai.ts';
 import type { KeyNames } from '../host/keys.ts';
 import { MAX_REQUEST, type AgentLane, type AiRequests, type Outcome } from './requests.ts';
 import { developerInstructions } from './llm-spec.ts';
-import { LlmWorkspace, type WorkspaceDeps } from './llm-workspace.ts';
+import { availableBlocks, LlmWorkspace, type WorkspaceDeps } from './llm-workspace.ts';
 import { handEdits } from './plugin-tools.ts';
 import { describeAttachments } from './attachments.ts';
 import type { Attachment } from './attachments.ts';
@@ -80,15 +79,12 @@ export type LlmTransport = Pick<
   | 'llmStart'
   | 'llmSteer'
   | 'llmStop'
-  | 'llmAnswer'
   | 'llmForget'
   | 'toolResult'
   | 'conversation'
   | 'onLlm'
   | 'telemetry'
-  | 'status'
-  | 'codexReady'
-  | 'online'
+  | 'state'
   | 'wording'
 >;
 
@@ -132,6 +128,8 @@ interface Agent {
   ink: string;
   ws: LlmWorkspace;
   calls: Map<string, Promise<ToolOutput>>;
+  activeTools: Map<string, string>;
+  reportedSteps: number;
   started: number;
   firstLanded: number | null;
   ended: number | null;
@@ -315,11 +313,14 @@ export class LlmController {
   }
 
   get ready() {
-    return this.bridge.codexReady;
+    return this.runtime?.state === 'ok';
+  }
+  private get runtime() {
+    const state = this.bridge.state.value;
+    return state.connection === 'online' ? state.runtime : null;
   }
   get off() {
-    const c = this.bridge.status.value?.codex;
-    return !this.bridge.online || !c || c.state === 'off';
+    return !this.runtime || this.runtime.state === 'setup';
   }
   get running() {
     return this.turn !== null;
@@ -327,7 +328,7 @@ export class LlmController {
 
   /** Why the LLM cannot take a request right now. */
   reason(): string {
-    return this.bridge.wording.unavailable(this.bridge.online, this.bridge.status.value?.codex);
+    return this.bridge.wording.unavailable(this.bridge.state.value);
   }
 
   /** Send a request with its attachments. Always returns its history line. */
@@ -391,7 +392,7 @@ export class LlmController {
     turn.stopping = true;
     turn.stopNote = note;
     this.update(turn, { activity: 'stopping…' });
-    if (!this.bridge.online || !this.bridge.llmStop(turn.id)) {
+    if (this.bridge.state.value.connection !== 'online' || !this.bridge.llmStop(turn.id)) {
       this.finish(turn, { kind: 'done', status: 'interrupted', ms: 0 });
       return true;
     }
@@ -473,13 +474,18 @@ export class LlmController {
     const context = fitNotes(this.context(line, !!thread, turn.work));
     if (context.cut) this.step(turn, turn.lead, CUT_STEP);
     this.lastStarted.set(turn.work, Date.now());
+    const ctx = {
+      musicEditsOnly: this.musicEditsOnly,
+      subAgents: this.runtime?.state === 'ok' ? this.runtime.capabilities.subAgents : 0,
+      workspace: !!this.session.pod?.available,
+    };
     const sent = this.bridge.llmStart(
       turn.id,
       line.text,
       // Instructions are sent every time: a new conversation starts with them.
-      developerInstructions(this.blocks()),
+      developerInstructions(this.blocks(), ctx),
       thread ?? undefined,
-      { context: context.text, images: imagesOf(line.sketch?.parts) },
+      { context: context.text, images: imagesOf(line.sketch?.parts), workspace: ctx.workspace },
     );
     if (!sent)
       this.finish(turn, {
@@ -498,6 +504,8 @@ export class LlmController {
       ...spec,
       ws: null as unknown as LlmWorkspace,
       calls: new Map(),
+      activeTools: new Map(),
+      reportedSteps: 0,
       started: performance.now(),
       firstLanded: null,
       ended: null,
@@ -508,7 +516,7 @@ export class LlmController {
       usage: null,
       owned: new Set<string>(),
     };
-    agent.ws = new LlmWorkspace(this.deps(turn, agent));
+    agent.ws = new LlmWorkspace(this.deps(turn, agent), turn.lead?.ws);
     return agent;
   }
 
@@ -639,11 +647,12 @@ export class LlmController {
     return `The person is inside part "${w.name}" (part ${w.part}, entered through ${w.path.join(' › ')}). The request is about this part unless they clearly say otherwise: add modules with "inside": "${w.part}", show knobs on it with addParam; the parameters of the use they came through are set on ${w.path.at(-1)}. An edit inside changes every use of the part.`;
   }
 
+  private get musicEditsOnly() {
+    return this.runtime?.state === 'ok' && !!this.runtime.capabilities.musicEditsOnly;
+  }
+
   private blocks(): string {
-    // Not what expansion makes (sums of copies and the like): only what can be placed.
-    return this.session.catalog
-      .list()
-      .filter(d => d.kind !== 'comment' && (d.palette !== 'never' || d.kind === 'part'))
+    return availableBlocks(this.session.catalog, this.musicEditsOnly)
       .map(d => `${d.type} — ${d.title} (${d.category}): ${d.summary}`)
       .join('\n');
   }
@@ -653,7 +662,8 @@ export class LlmController {
     const sub = agent !== turn.lead && agent.id !== 'request';
     return {
       catalog: this.session.catalog,
-      images: !!this.bridge.status.value?.codex.images,
+      musicEditsOnly: this.musicEditsOnly,
+      images: this.runtime?.state === 'ok' && this.runtime.capabilities.images,
       read: () => this.session.doc.value,
       myParts: () => this.session.myParts.value,
       land: (intents, label, seen, reread) => this.land(turn, agent, intents, label, seen, reread),
@@ -951,7 +961,7 @@ export class LlmController {
       if (this.turn) this.step(this.turn, this.turn.lead, `you added: “${line.text.slice(0, 60)}”`);
     } else if (event.kind === 'done') {
       // The bridge refused it: it would be refused as a request of its own too.
-      if (event.error?.code === 'refused') {
+      if (event.status === 'failed' && event.error.code === 'refused') {
         this.steering.delete(line.id);
         // Its sketch did not reach the AI: the marks are new marks again, not the request's.
         const turn = this.turn;
@@ -961,7 +971,9 @@ export class LlmController {
           this.session.markSent(line.sketch.ids, line.id);
           this.session.releaseSent(line.id, true);
         }
-        const failure = this.bridge.wording.failure(event.error);
+        const failure = this.bridge.wording.failure(
+          event.status === 'failed' ? event.error : undefined,
+        );
         this.requests.upsert({
           ...line,
           status: 'failed',
@@ -991,7 +1003,7 @@ export class LlmController {
   private async toolCall(turn: Turn, agent: Agent, callId: string, tool: string, args: unknown) {
     let pending = agent.calls.get(callId);
     if (!pending) {
-      pending = this.runTool(turn, agent, tool, args);
+      pending = this.runTool(turn, agent, callId, tool, args);
       agent.calls.set(callId, pending);
     }
     let output = await pending;
@@ -1008,15 +1020,20 @@ export class LlmController {
   private async runTool(
     turn: Turn,
     agent: Agent,
+    callId: string,
     tool: string,
     args: unknown,
   ): Promise<ToolOutput> {
     agent.tools++;
-    this.activity(turn, agent, TOOL_ACTIVITY[tool] ?? 'working…');
-    const before = agent.ws.steps.length;
+    const activity = TOOL_ACTIVITY[tool] ?? 'working…';
+    agent.activeTools.set(callId, activity);
+    this.activity(turn, agent, activity);
     const output = await agent.ws.call(tool, args);
+    agent.activeTools.delete(callId);
     if (this.turn !== turn) return output;
-    const added = agent.ws.steps.slice(before);
+    // Parallel checks append to one history. Consume each finished step once.
+    const added = agent.ws.steps.slice(agent.reportedSteps);
+    agent.reportedSteps = agent.ws.steps.length;
     if (agent.ws.screenTouched && !turn.line.screen) this.update(turn, { screen: true });
     const step = added.length
       ? added.join(' · ')
@@ -1029,7 +1046,8 @@ export class LlmController {
     if (tool === 'kit_finish' && agent === turn.lead && agent.ws.summary)
       this.update(turn, { label: agent.ws.summary });
     if (step) this.step(turn, agent, step);
-    this.activity(turn, agent, 'thinking…');
+    if (!turn.stopping)
+      this.activity(turn, agent, [...agent.activeTools.values()].at(-1) ?? 'thinking…');
     return output;
   }
 
@@ -1132,22 +1150,21 @@ export class LlmController {
       case 'retrying':
         this.activity(turn, agent, this.bridge.wording.retrying(event.message));
         return;
-      case 'question':
-        // Nobody is asked to choose: an empty answer, and the runtime decides itself.
-        this.bridge.llmAnswer(turn.id, event.question, {});
-        if (this.bridge.wording.skippedQuestion)
-          this.step(turn, agent, this.bridge.wording.skippedQuestion);
-        return;
       case 'usage':
         agent.usage = event.total;
         this.syncLanes(turn);
         return;
-      case 'question.resolved':
       case 'steered':
         return;
       case 'done':
         if (lead) this.finish(turn, event);
-        else this.agentEnded(turn, agent, event.status, event.error?.message);
+        else
+          this.agentEnded(
+            turn,
+            agent,
+            event.status,
+            event.status === 'failed' ? event.error.message : undefined,
+          );
         return;
     }
   }
@@ -1183,17 +1200,25 @@ export class LlmController {
     this.session.releaseSent(turn.id, status !== 'completed' && !landed);
     this.syncLanes(turn);
     if (status === 'completed')
-      this.close(turn, { status: landed ? 'applied' : 'reply', ms, label });
+      this.close(turn, {
+        status: landed ? 'applied' : 'reply',
+        ms,
+        label,
+        note:
+          kept && turn.lead.ws.needsListen ? 'The AI did not check the final sound.' : undefined,
+      });
     else if (status === 'interrupted')
       this.close(turn, {
         status: 'stopped',
         ms,
         label: landed ? label : undefined,
-        message: turn.stopNote ?? this.bridge.wording.stopped(done.error),
+        message: turn.stopNote ?? this.bridge.wording.stopped(),
         note: kept ? keptNote(this.session.keys) : landed ? undefined : 'Nothing was changed.',
       });
     else {
-      const failure = this.bridge.wording.failure(done.error);
+      const failure = this.bridge.wording.failure(
+        done.status === 'failed' ? done.error : undefined,
+      );
       this.close(turn, {
         status: 'failed',
         ms,

@@ -11,7 +11,7 @@ export interface AppUpdaterLike {
   allowDowngrade: boolean;
   on(event: string, listener: (value?: unknown) => void): unknown;
   checkForUpdates(): Promise<unknown>;
-  quitAndInstall(): void;
+  quitAndInstall(isSilent?: boolean, forceRunAfter?: boolean): void;
 }
 /** Electron's Squirrel.Mac updater. electron-updater reports a download before Squirrel has staged it. */
 export interface NativeUpdaterLike {
@@ -60,7 +60,7 @@ export class DesktopUpdates {
   constructor(options: UpdatesOptions) {
     this.#options = options;
     this.#status = {
-      state: options.disabled ?? (options.updater && options.native ? 'idle' : 'off'),
+      state: options.disabled ?? (options.updater ? 'idle' : 'off'),
     };
   }
 
@@ -68,7 +68,7 @@ export class DesktopUpdates {
     return this.#status;
   }
   get enabled() {
-    return !!this.#updater && !!this.#options.native && !this.#options.disabled;
+    return !!this.#updater && !this.#options.disabled;
   }
   get #updater() {
     return this.#options.updater;
@@ -99,10 +99,13 @@ export class DesktopUpdates {
       });
     });
     updater.on('update-downloaded', info =>
-      this.#set({ state: 'preparing', version: versionOf(info) || this.#version() }),
+      this.#set({
+        state: this.#options.native ? 'preparing' : 'ready',
+        version: versionOf(info) || this.#version(),
+      }),
     );
     // Restarting is only safe once Squirrel.Mac has staged the update; until then quitAndInstall waits indefinitely.
-    this.#options.native!.on('update-downloaded', () => {
+    this.#options.native?.on('update-downloaded', () => {
       if (this.#status.state !== 'ready') this.#set({ state: 'ready', version: this.#version() });
     });
     updater.on('error', error => this.#failed(error));
@@ -141,7 +144,8 @@ export class DesktopUpdates {
     if (this.#status.state !== 'ready' || !this.#updater)
       throw new Error('The update is not ready to install yet.');
     await prepare();
-    this.#updater.quitAndInstall();
+    if (this.#options.native) this.#updater.quitAndInstall();
+    else this.#updater.quitAndInstall(true, this.#options.relaunch ?? true);
   }
 
   dispose() {
@@ -156,7 +160,7 @@ export class DesktopUpdates {
   #failed(error: unknown) {
     if (this.#status.state === 'ready') return; // A staged update still installs on quit.
     const text = error instanceof Error ? error.message : String(error);
-    if (/read-only volume/i.test(text)) {
+    if (this.#options.native && /read-only volume/i.test(text)) {
       this.#set({ state: 'move' });
       return;
     }

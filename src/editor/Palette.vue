@@ -216,6 +216,10 @@ li {
 li.active {
   background: color-mix(in srgb, var(--selection) 13%, transparent);
 }
+li.active .cat,
+li.active .muted {
+  color: var(--text-primary);
+}
 .cat {
   font-size: 10px;
   color: var(--text-muted);

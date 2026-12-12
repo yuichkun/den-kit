@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { SandboxServer } from '../../desktop/sandbox.ts';
-import { createBridge, type Bridge } from '../../bridge/server.ts';
+import { BRIDGE_VERSION, createBridge, type Bridge } from '../../bridge/server.ts';
 import { Telemetry } from '../../bridge/telemetry.ts';
 import { CLOSE, PROTOCOL_VERSION, WS_PATH, type ServerMessage } from '../../bridge/protocol.ts';
 import { connect, type TestSocket } from '../helpers/ws-client.ts';
@@ -115,16 +115,18 @@ describe('connection policy', () => {
 });
 
 describe('messages', () => {
-  it('welcome carries only Codex status, off when no Codex client is configured', async () => {
+  it('welcomes a page with the bridge and protocol versions and the initial runtime state', async () => {
     const b = await bridge();
     const s = await connect(wsUrl(b), ORIGIN);
     s.send({ t: 'hello', protocol: PROTOCOL_VERSION, token: b.token, tab: 't' });
     const welcome = (await s.next()) as Extract<ServerMessage, { t: 'welcome' }>;
-    expect(Object.keys(welcome.status)).toEqual(['codex']);
-    expect(welcome.status.codex.state).toBe('off');
-    s.send({ t: 'status.get', id: 's1' });
-    const status = await s.next();
-    expect(status.t === 'status' && status.id).toBe('s1');
+    expect(welcome).toEqual({
+      t: 'welcome',
+      protocol: PROTOCOL_VERSION,
+      bridge: BRIDGE_VERSION,
+      status: { state: 'setup', fix: 'Choose an AI connection.' },
+      running: [],
+    });
     s.ws.close();
   });
 
@@ -152,7 +154,7 @@ describe('messages', () => {
       s.send({ t, id: 'retired', request: { state: 'brighter', questions: {} } });
       const error = await s.nextOf('error');
       expect(error.message).toMatch(/unknown message type/);
-      expect(b.tabs()).toMatchObject([{ pending: 0 }]);
+      expect(b.tabs()).toHaveLength(1);
     }
     s.send({ t: 'status.get', id: 'after-retired' });
     expect((await s.nextOf('status')).id).toBe('after-retired');

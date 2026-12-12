@@ -1272,22 +1272,17 @@ describe('patch editor', () => {
     // Edit layout: drag the widget.
     await page.click('[data-testid=plugin-edit]');
     const cell = page.locator(`[data-widget="${knobId}"]`);
+    const panelRect = () =>
+      page.evaluate(id => (window as any).__kit.doc.value.nodes[id].panel, knobId);
+    const original = await panelRect();
     const cb = (await cell.boundingBox())!;
+    const scale = cb.width / original.w;
     await dragBetween(page, { x: cb.x + 10, y: cb.y + 10 }, { x: cb.x + 130, y: cb.y + 50 });
-    const rect = await kit(
-      page,
-      k => Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').panel,
-    );
-    assert.ok(rect.x >= 100, JSON.stringify(rect));
+    const moved = await panelRect();
+    assert.ok(Math.abs(moved.x - original.x - 120 / scale) <= 1, JSON.stringify(moved));
+    assert.ok(Math.abs(moved.y - original.y - 40 / scale) <= 1, JSON.stringify(moved));
     await page.keyboard.press('Control+z');
-    assert.ok(
-      (
-        await kit(
-          page,
-          k => Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').panel,
-        )
-      ).x < 100,
-    );
+    assert.deepEqual(await panelRect(), original);
     await page.close();
   });
 

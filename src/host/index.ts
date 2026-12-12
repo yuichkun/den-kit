@@ -12,11 +12,19 @@ export type * from './ai.ts';
 export type * from './keys.ts';
 export type * from './workspace.ts';
 
+export interface NoAI {
+  kind: 'none';
+  message: string;
+  link: { label: string; url: string };
+}
+
 export interface Host {
+  /** Optional diagnostics sink for this host. */
+  telemetry?(record: Record<string, unknown>): void;
   /** What den-kit keeps on this computer (docs/architecture.md, Interfaces: Storage). */
   storage: Storage;
-  /** The AI, or null when this host offers none. */
-  ai: AI | null;
+  /** AI access, or the message and link at its entrance. */
+  ai: AI | NoAI;
   /** The person's account apart from AI sign-in, or null when the host has no accounts. */
   account: Account | null;
   /** The pod the work's files run in; its `kind` is null when the host provides none. */
@@ -25,8 +33,6 @@ export interface Host {
   sandbox: Sandbox | null;
   /** Files from URLs for asset import, or null when the host cannot fetch them. */
   fetch: Fetch | null;
-  /** Pictures of den-kit as the person sees it, or null when the host cannot take them. */
-  screenCapture: ScreenCapture | null;
   /** den-kit's sound inside the host's own audio, or null when den-kit plays through the computer's devices. */
   audio: HostAudio | null;
   /** Asking for and keeping the person's consent to analytics, or null when nothing is sent. */

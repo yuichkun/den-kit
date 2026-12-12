@@ -6,7 +6,8 @@
 // canvas that handles the mouse moves controls in one undo step per
 // press; decorations never block the controls under them; the look and skins
 // change from the inspector; the start screen starts a work in another work's look.
-import { after, before, describe, it } from 'node:test';
+import { after, before, describe, it, type TestContext } from 'node:test';
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
@@ -63,9 +64,19 @@ function silentWav(): number[] {
   return Array.from(new Uint8Array(view.buffer));
 }
 
+async function openWithAI(t: TestContext) {
+  const fixture = await instrumentSession();
+  const host = await startHarness({ runtime: fixture.host, localBrowser: true });
+  t.after(async () => {
+    await host.close();
+    await fixture.close();
+  });
+  return openKit(host);
+}
+
 let h: Harness;
 before(async () => {
-  h = await startHarness({ bridge: false });
+  h = await startHarness({ bridge: false, localBrowser: true });
 });
 after(async () => {
   await h?.close();
@@ -111,7 +122,8 @@ describe('building the plugin screen by hand', () => {
   });
 
   it('selects and resizes a turned slider in its visible orientation', async () => {
-    const { page, errors } = await openKit(h);
+    // Use a 768px plugin area so the rotated slider lands on the same pixel grid after resizing.
+    const { page, errors } = await openKit(h, { viewport: { width: 1040, height: 900 } });
     await waitCompiled(page);
     await kit(page, k =>
       k.commit([
@@ -1335,8 +1347,8 @@ export default {
     await page.close();
   });
 
-  it('a press on a canvas that handles the mouse takes the focus from the AI prompt: the computer keys play after it', async () => {
-    const { page, errors } = await openKit(h);
+  it('a press on a canvas that handles the mouse takes the focus from the AI prompt: the computer keys play after it', async t => {
+    const { page, errors } = await openWithAI(t);
     await waitCompiled(page);
     await page.evaluate(() =>
       (window as any).__kit.commit([
@@ -1373,7 +1385,8 @@ export default {
   });
 
   it('a canvas draws at the pixels it is shown with: turned, in a larger window, on a denser screen', async () => {
-    const { page, errors } = await openKit(h);
+    // Keep both display densities below the canvas’s 4× backing-store limit.
+    const { page, errors } = await openKit(h, { viewport: { width: 1040, height: 900 } });
     await waitCompiled(page);
     // The code reports its canvas's pixels the way the worker reports an error, so the box shows them.
     const CODE = `export default ctx =>
@@ -1435,11 +1448,11 @@ export default {
       return p.shown;
     };
     const start = await sharp('at the start');
-    await page.setViewportSize({ width: 1900, height: 1200 });
+    await page.setViewportSize({ width: 1500, height: 1200 });
     const larger = await sharp('in a larger window', start[0]! * 1.2);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: 1900,
+      width: 1500,
       height: 1200,
       deviceScaleFactor: 2,
       mobile: false,
@@ -1577,7 +1590,7 @@ export default {
     await page.mouse.move(0, 0);
     await page.keyboard.press('Control+Alt+KeyN');
     await page.waitForSelector('[data-testid=start-screen]');
-    await page.keyboard.press('ArrowDown'); // to the works (the first is picked)
+    assert.equal(await page.locator('.work.current .title').innerText(), 'Contour');
     await page.keyboard.press('Tab'); // to the looks
     await page.keyboard.press('ArrowLeft'); // round to the last work's look: Exhale
     await page.keyboard.press('Enter');
@@ -1745,8 +1758,8 @@ export default {
     await page.close();
   });
 
-  it('Enter presses a focused button or switch and leaves the focus on it (rule 6); elsewhere it goes to the AI input', async () => {
-    const { page, errors } = await openKit(h);
+  it('Enter presses a focused button or switch and leaves the focus on it (rule 6); elsewhere it goes to the AI input', async t => {
+    const { page, errors } = await openWithAI(t);
     await waitCompiled(page);
     await kit(page, k =>
       k.commit([
@@ -1814,8 +1827,8 @@ export default {
     await page.close();
   });
 
-  it('a number typed in the inspector lands on what it was typed for when a press on the plugin moves the selection', async () => {
-    const { page, errors } = await openKit(h);
+  it('a number typed in the inspector lands on what it was typed for when a press on the plugin moves the selection', async t => {
+    const { page, errors } = await openWithAI(t);
     await waitCompiled(page);
     await pluginEdit(page);
     await kit(page, k =>

@@ -235,8 +235,8 @@ describe('keys after choosing an inspector value', () => {
 });
 
 describe('navigation from inspector controls', () => {
-  async function bass() {
-    const { page } = await openKit(h, { startScreen: true, start: false });
+  async function bass(host = h) {
+    const { page } = await openKit(host, { startScreen: true, start: false });
     await page.locator('[data-card=bass]').click();
     assert.equal((await waitCompiled(page)).status, 'ok');
     return page;
@@ -286,8 +286,11 @@ describe('navigation from inspector controls', () => {
     await page.close();
   });
 
-  it('tabs between inspector buttons with the sketch pen selected', async () => {
-    const page = await bass();
+  it('tabs between inspector buttons with the sketch pen selected', async t => {
+    // Sketching is available on hosts that offer requests, even before setup.
+    const host = await startHarness({ localBrowser: true });
+    t.after(() => host.close());
+    const page = await bass(host);
     await editAttack(page);
     await page.keyboard.press('p');
     await page.getByTestId('ink-bar').waitFor();

@@ -211,7 +211,7 @@ async function runCheck() {
   await check.run(pod, () => session.codeParts?.source.portal.value ?? null);
   const text = check.summary(pod.kind);
   pod.note(text.split('\n')[0]!);
-  session.bridge?.telemetry({
+  session.host?.telemetry?.({
     kind: 'pod-check',
     pod: pod.kind,
     ok: check.ok,

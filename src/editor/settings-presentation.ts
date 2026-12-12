@@ -1,6 +1,6 @@
 // What den-kit's Settings say and offer about the AI's settings and account and about
 // updates, from what the host reports (src/host). Pure functions, unit-tested in Node.
-import type { AIAccountInfo, AIModel, AISettingsInfo, AISpeed, CodexStatus } from '../host/ai.ts';
+import type { AccessInfo, AIModel, AISettingsInfo, AISpeed } from '../host/ai.ts';
 import type { UpdateStatus } from '../host/index.ts';
 
 /**
@@ -9,58 +9,13 @@ import type { UpdateStatus } from '../host/index.ts';
  */
 export interface SettingsInfo {
   ai: AISettingsInfo | null;
-  account: AIAccountInfo | null;
+  access: AccessInfo | null;
   version: string;
   update?: UpdateStatus;
 }
 
-export const signInPending = (login: AIAccountInfo['login']) =>
-  ['starting', 'waiting', 'checking', 'canceling'].includes(login);
-
-export function accountStatus(
-  state: CodexStatus['state'],
-  login: AIAccountInfo['login'],
-  signedIn = false,
-): string {
-  if (login === 'starting') return 'Starting sign-in…';
-  if (login === 'waiting') return 'Waiting for sign-in';
-  if (login === 'checking') return 'Confirming your account…';
-  if (login === 'canceling') return 'Canceling sign-in…';
-  switch (state) {
-    case 'ok':
-      return signedIn ? 'Signed in' : 'Not signed in';
-    case 'login':
-      return 'Not signed in';
-    case 'starting':
-      return 'Connecting to ChatGPT…';
-    case 'off':
-      return 'AI is turned off';
-    case 'error':
-      return 'Could not connect to ChatGPT. Try again.';
-  }
-}
-
-/** Recovery stays available after every terminal state, including a failed refresh. */
-export function accountActions(info: Pick<AIAccountInfo, 'login' | 'codex' | 'signedIn'>) {
-  const pending = signInPending(info.login);
-  const available = info.codex.state === 'ok' || info.codex.state === 'login';
-  return {
-    signIn: !pending && available && !info.signedIn,
-    cancel: pending,
-    signOut: !pending && available && info.signedIn,
-    reconnect: !pending && (info.codex.state === 'error' || info.codex.state === 'off'),
-  };
-}
-
-/** The AI settings wait while there is nothing to choose, the AI starts or answers a request, or sign-in runs. */
-export function settingsLocked(info: Pick<SettingsInfo, 'ai' | 'account'>, busy: boolean) {
-  return (
-    busy ||
-    !info.ai ||
-    info.ai.aiBusy ||
-    info.ai.codex.state === 'starting' ||
-    (!!info.account && signInPending(info.account.login))
-  );
+export function settingsLocked(info: SettingsInfo, busy: boolean) {
+  return busy || !info.ai || info.ai.aiBusy || info.ai.runtime.state !== 'ok';
 }
 
 /** What the Updates section says and offers; null hides it (development and isolated checks). */
@@ -105,6 +60,7 @@ export function updatePresentation(
 export type SettingsAction =
   | 'load'
   | 'settings'
+  | 'access'
   | 'sign-in'
   | 'sign-out'
   | 'usage'
@@ -116,7 +72,7 @@ export function settingsError(error: unknown, action: SettingsAction): string {
   if (action === 'settings') {
     if (/finish the current AI request/i.test(detail))
       return 'Wait for the current AI request to finish, then save your settings.';
-    if (/complete or cancel ChatGPT sign-in/i.test(detail))
+    if (/complete or cancel sign-in/i.test(detail))
       return 'Complete or cancel sign-in before changing settings.';
     if (/invalid model|select a model/i.test(detail)) return 'Choose a model from the list.';
     if (/reasoning effort/i.test(detail))
@@ -124,6 +80,7 @@ export function settingsError(error: unknown, action: SettingsAction): string {
     if (/speed/i.test(detail)) return 'Choose a speed this model offers.';
     return 'Settings could not be saved. Try again.';
   }
+  if (action === 'access') return 'The connection could not be changed. Try again.';
   if (action === 'sign-in') {
     if (/timed? out|timeout/i.test(detail)) return 'Sign-in timed out. Try signing in again.';
     if (/confirm|account.*read/i.test(detail))

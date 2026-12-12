@@ -1,21 +1,18 @@
 // The LLM path in the browser against a scripted bridge: edits land on the live
 // patch step by step and undo together, the user's edits in between stay their
-// own, steer/stop, questions answered for nobody, edits that do not compile,
+// own, steer/stop, edits that do not compile,
 // lost requests, and short prompts using the same LLM path.
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
-import { shallowRef } from 'vue';
 import { AiRequests, type Outcome } from '../../../src/ai/requests.ts';
 import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
 import {
   MAX_LLM_TEXT,
-  type AIStatus,
   type AIWording,
   type LlmEvent,
   type LlmInbound,
   type ToolOutput,
 } from '../../../src/host/ai.ts';
-import { developerWording } from '../../../dev/ai-wording.ts';
-import { desktopWording } from '../../../desktop/page/ai-wording.ts';
+import { FakeConnection, testWording } from '../../helpers/fake-llm-transport.ts';
 import type { WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { clone, randomId } from '../../../src/work/schema.ts';
@@ -24,18 +21,14 @@ import { catalog } from '../../../src/sound/blocks/index.ts';
 import type { KitSession } from '../../../src/editor/session.ts';
 import { testSession } from '../../helpers/test-session.ts';
 
-class FakeTransport {
-  online = true;
-  wording: AIWording = developerWording;
-  readonly status = shallowRef<AIStatus>({
-    codex: { state: 'ok', images: false, model: 'GPT-6.1-Sol' },
-  });
+class FakeTransport extends FakeConnection {
+  wording: AIWording = testWording;
   sent: Array<Record<string, unknown>> = [];
   results: Array<{ id: string; callId: string; output: ToolOutput }> = [];
   telemetryRecords: Array<Record<string, unknown>> = [];
   private listeners = new Set<(m: LlmInbound) => void>();
-  get codexReady() {
-    return this.online && this.status.value.codex.state === 'ok';
+  get ready() {
+    return this.online && this.status.value.state === 'ok';
   }
   onLlm(l: (m: LlmInbound) => void) {
     this.listeners.add(l);
@@ -69,19 +62,12 @@ class FakeTransport {
     this.sent.push({ t: 'llm.stop', id });
     return this.online;
   }
-  llmAnswer(id: string, question: string, answers: Record<string, string[]>) {
-    this.sent.push({ t: 'llm.answer', id, question, answers });
-    return true;
-  }
   llmForget(thread: string) {
     this.sent.push({ t: 'llm.forget', thread });
     return true;
   }
   toolResult(id: string, callId: string, output: ToolOutput) {
     this.results.push({ id, callId, output });
-    return true;
-  }
-  codexRetry() {
     return true;
   }
   telemetry(record: Record<string, unknown>) {
@@ -98,7 +84,12 @@ class FakeTransport {
     status: 'completed' | 'interrupted' | 'failed' = 'completed',
     error?: { message: string; fix?: string; code?: string },
   ) {
-    this.event(id, { kind: 'done', status, ...(error ? { error } : {}), ms: 10 });
+    this.event(
+      id,
+      status === 'failed'
+        ? { kind: 'done', status, error: error ?? { message: 'Request failed' }, ms: 10 }
+        : { kind: 'done', status, ms: 10 },
+    );
   }
   /** Send a tool call and wait for its result. */
   async call(id: string, callId: string, tool: string, args: unknown): Promise<ToolOutput> {
@@ -135,7 +126,7 @@ const WOBBLE = {
 
 let session: KitSession, requests: AiRequests, t: FakeTransport, llm: LlmController;
 let compileResult: Awaited<ReturnType<WorkspaceDeps['compile']>>;
-function setup(options: { stopGraceMs?: number } = {}) {
+function setup(options: { stopGraceMs?: number; beforeRender?: Promise<void> } = {}) {
   session = testSession();
   session.loadStarter('bass');
   requests = new AiRequests(session);
@@ -146,9 +137,11 @@ function setup(options: { stopGraceMs?: number } = {}) {
     deps: {
       compile: async () => compileResult,
       render: async () => {
+        if (options.beforeRender) await options.beforeRender;
         const s = new Float32Array(9600).map((_, i) => Math.sin(i / 9) * 0.3);
         return { report: analyse([s, s], 48000), renderMs: 5 };
       },
+      look: async () => ({ issues: [], png: null, width: 320, height: 180, ms: 1 }),
     },
   });
   session.llm = llm;
@@ -163,6 +156,73 @@ const snapshot = () => {
   return JSON.stringify({ ...d, revision: 0, nodes: sort(d.nodes), edges: sort(d.edges) });
 };
 
+describe('checking music edits', () => {
+  it('reports parallel checks once and keeps showing the remaining activity', async () => {
+    let resume!: () => void;
+    setup({
+      beforeRender: new Promise<void>(resolve => {
+        resume = resolve;
+      }),
+    });
+    const { id } = llm.run('Check this instrument');
+    const listen = t.call(id, 'sound', 'kit_listen', {});
+    const look = await t.call(id, 'screen', 'kit_look', {});
+    const activity = line(id).activity;
+    resume();
+    expect((await listen).success).toBe(true);
+    expect(look.success).toBe(true);
+    expect(line(id).steps).toEqual([
+      'looked at the screen (fine)',
+      expect.stringMatching(/^listened /),
+    ]);
+    expect(activity).toBe('listening…');
+    expect(line(id).activity).toBe('thinking…');
+    t.done(id);
+  });
+
+  beforeEach(() => {
+    const status = t.status.value;
+    if (status.state !== 'ok') throw Error('Expected the fixture connection.');
+    t.status.value = { ...status, capabilities: { ...status.capabilities, musicEditsOnly: true } };
+  });
+
+  it('asks for both missing checks together and only accepts a listen after the last sound edit', async () => {
+    const { id } = llm.run('Wobble the cutoff');
+    const edit = await t.call(id, 'edit', 'kit_apply_ops', {
+      ops: [...WOBBLE.ops, { op: 'setBrief', brief: 'Warm bass' }],
+    });
+    expect(edit.success, edit.text).toBe(true);
+    const early = await t.call(id, 'early', 'kit_finish', { summary: 'Too early' });
+    expect(early.success).toBe(false);
+    expect(early.text).toContain('kit_listen');
+    expect(early.text).toContain('kit_look');
+    expect((await t.call(id, 'audio', 'kit_listen', {})).success).toBe(true);
+    const change = await t.call(id, 'change', 'kit_apply_ops', {
+      ops: [{ op: 'setValue', node: 'lfo2', port: 'rate', value: 7 }],
+    });
+    expect(change.success).toBe(true);
+    expect(change.text).toContain('kit_listen');
+    expect(change.text).not.toContain('sound is unchanged');
+    expect((await t.call(id, 'again', 'kit_finish', {})).success).toBe(false);
+    expect((await t.call(id, 'last', 'kit_listen', {})).success).toBe(true);
+    t.done(id);
+    expect(line(id).note).toBeUndefined();
+  });
+
+  it('marks an applied sound edit as unchecked if the model ends without a listen', async () => {
+    const { id } = llm.run('Wobble the cutoff');
+    expect((await t.call(id, 'edit', 'kit_apply_ops', WOBBLE)).success).toBe(true);
+    t.done(id);
+    expect(line(id)).toMatchObject({ status: 'applied', note: expect.stringMatching(/sound/) });
+    const follow = llm.run('Describe the instrument');
+    expect((await t.call(follow.id, 'reply', 'kit_finish', { summary: 'A bass.' })).success).toBe(
+      true,
+    );
+    t.done(follow.id);
+    expect(line(follow.id).note).toBeUndefined();
+  });
+});
+
 describe('a request', () => {
   it('replaces reconnecting progress when output resumes and clears loading after a failed connection', () => {
     const o = llm.run('make a sequencer');
@@ -176,7 +236,7 @@ describe('a request', () => {
       activity: 'responding…',
       reply: 'Working on the sequencer.',
     });
-    t.done(o.id, 'failed', { code: 'connection-timeout', message: 'ChatGPT could not reconnect.' });
+    t.done(o.id, 'failed', { code: 'connection-timeout', message: 'The AI could not reconnect.' });
     expect(line(o.id)).toMatchObject({ live: false, status: 'failed' });
     expect(llm.busy.value).toBe(false);
     const again = llm.run('try again');
@@ -342,7 +402,7 @@ describe('while it works', () => {
     expect(llm.busy.value).toBe(true);
   });
 
-  it('Esc stops it; what already landed stays and one ⌘Z takes it back; if Codex never confirms, it ends anyway', async () => {
+  it('Esc stops it; what already landed stays and one ⌘Z takes it back; if the runtime never confirms, it ends anyway', async () => {
     const before = snapshot();
     const o = llm.run('wobble');
     await t.call(o.id, 'c1', 'kit_apply_ops', WOBBLE);
@@ -466,7 +526,6 @@ describe('while it works', () => {
     const add = llm.run('and make it darker');
     expect(t.last('llm.steer')).toMatchObject({ id: add.id, target: o.id });
     llm.stop();
-    // The bridge fails an addition the turn never took in, then ends the turn (bridge/codex/client.ts).
     t.done(add.id, 'failed', {
       message: 'That request has already finished.',
       code: 'not-steerable',
@@ -628,32 +687,6 @@ describe('while it works', () => {
     expect(line(p.id).status).toBe('thinking');
   });
 
-  it('Codex questions are never put to the user: answered empty at once, and it goes on', async () => {
-    const o = llm.run('ask me');
-    t.event(o.id, {
-      kind: 'question',
-      question: 'q7',
-      blocking: true,
-      items: [
-        {
-          id: 'size',
-          header: 'Size',
-          question: 'How big?',
-          options: ['Small', 'Large'],
-          other: false,
-        },
-      ],
-    });
-    expect(t.last('llm.answer')).toEqual({
-      t: 'llm.answer',
-      id: o.id,
-      question: 'q7',
-      answers: {},
-    });
-    expect(line(o.id).message).toBeUndefined();
-    expect(line(o.id).steps!.at(-1)).toMatch(/skipped a question/);
-  });
-
   it('a tool call for a request that already ended gets no answer', async () => {
     const o = llm.run('explain');
     t.done(o.id);
@@ -714,7 +747,7 @@ describe('when something does not work', () => {
     t.done(o.id);
   });
 
-  it('an edit that does not compile lands nothing; Codex gets the problem and can fix it', async () => {
+  it('an edit that does not compile lands nothing; the runtime gets the problem and can fix it', async () => {
     compileResult = {
       ok: false,
       message: 'boom',
@@ -738,7 +771,7 @@ describe('when something does not work', () => {
     const o = llm.run('wobble');
     await t.call(o.id, 'c1', 'kit_apply_ops', WOBBLE);
     t.done(o.id, 'failed', {
-      message: 'Your ChatGPT plan’s Codex usage limit is reached.',
+      message: 'The usage limit is reached.',
       fix: 'Wait for the limit to reset.',
       code: 'usageLimitExceeded',
     });
@@ -781,35 +814,6 @@ describe('when something does not work', () => {
     expect(t.sent.filter(m => m.t === 'llm.start').length).toBe(starts);
     expect(llm.running).toBe(false);
   });
-
-  it("the host words what was lost with the request: the desktop app's lines do not name the bridge", () => {
-    t.wording = desktopWording;
-    const o = llm.run('make a pad');
-    const add = llm.run('and make it darker');
-    t.emit({ t: 'welcome', running: [] });
-    for (const id of [o.id, add.id]) {
-      expect(line(id)).toMatchObject({
-        status: 'failed',
-        message: expect.stringMatching(
-          /The AI connection was interrupted\. Try sending your request again/,
-        ),
-      });
-      expect(`${line(id).message} ${line(id).fix ?? ''}`).not.toMatch(/bridge/i);
-    }
-  });
-
-  it('Codex not signed in: the line says what to run', () => {
-    t.status.value = {
-      ...t.status.value,
-      codex: { state: 'login', fix: 'Run `vp run codex:login` once.' },
-    };
-    const o = llm.run('wobble');
-    expect(o).toMatchObject({
-      status: 'failed',
-      message: expect.stringMatching(/not signed in.*codex:login/),
-    });
-    expect(t.sent).toEqual([]);
-  });
 });
 
 describe('the prompt sends every request to the LLM', () => {
@@ -849,11 +853,9 @@ describe('the prompt sends every request to the LLM', () => {
 
   it('an unavailable LLM explains the failure without interpreting the phrase or changing the patch', () => {
     t.status.value = {
-      codex: {
-        state: 'error',
-        detail: 'Codex stopped unexpectedly.',
-        fix: 'Run `vp run doctor`.',
-      },
+      state: 'error',
+      detail: 'Runtime stopped unexpectedly.',
+      fix: 'Run `vp run doctor`.',
     };
     const before = snapshot();
     const undoSteps = session.history.size;
@@ -861,7 +863,7 @@ describe('the prompt sends every request to the LLM', () => {
     expect(o).toMatchObject({
       status: 'failed',
       route: 'llm',
-      message: expect.stringMatching(/not available: Codex stopped unexpectedly.*doctor/),
+      message: expect.stringMatching(/not available: Runtime stopped unexpectedly.*doctor/),
     });
     expect(t.sent).toEqual([]);
     expect(snapshot()).toBe(before);
@@ -874,7 +876,7 @@ describe('the prompt sends every request to the LLM', () => {
     expect(requests.run('undo that')).toMatchObject({
       status: 'failed',
       route: 'llm',
-      message: expect.stringMatching(/Connect ChatGPT/),
+      message: expect.stringMatching(/AI is not available/),
     });
     expect(requests.run('  ')).toMatchObject({ status: 'nothing', route: 'none', text: '' });
     expect(t.sent).toEqual([]);

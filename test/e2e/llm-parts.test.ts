@@ -5,6 +5,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
@@ -36,11 +37,14 @@ async function ask(page: Page, text: string) {
 }
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 describe('parts with the LLM', () => {
@@ -50,9 +54,16 @@ describe('parts with the LLM', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
+      await page.waitForFunction(
+        () => {
+          const state = (window as any).__kit.bridge.state.value;
+          return state.connection === 'online' && state.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
       const before = await snapshot(page);
       const line = await ask(page, 'make the sound core a part and layer another instance');
       assert.equal(line.status, 'applied', JSON.stringify(line));
@@ -77,7 +88,7 @@ describe('parts with the LLM', () => {
       await page.keyboard.press('Control+z');
       assert.equal(await snapshot(page), before);
       assert.deepEqual(errors, []);
-      assert.deepEqual(h.codex!.violations(), []);
+      assert.deepEqual(fixture.errors, []);
       await page.close();
     },
   );
@@ -88,9 +99,16 @@ describe('parts with the LLM', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
+      await page.waitForFunction(
+        () => {
+          const state = (window as any).__kit.bridge.state.value;
+          return state.connection === 'online' && state.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
       await kit(page, k => {
         k.select(['osc1', 'filter1']);
       });
@@ -102,12 +120,12 @@ describe('parts with the LLM', () => {
       const line = await ask(page, 'how does this work?');
       assert.equal(line.status, 'reply', JSON.stringify(line));
       assert.deepEqual(line.where.path, [use]);
-      const starts = h.codex!.sent('turn/start');
-      assert.match(
-        JSON.stringify(starts.at(-1)),
-        new RegExp(
-          `The person is inside part \\\\"Oscillator \\+ Lowpass\\\\" \\(part oscillatorLowpass, entered through ${use}\\)`,
-        ),
+      assert.ok(
+        fixture.requests
+          .at(-1)
+          ?.includes(
+            `The person is inside part "Oscillator + Lowpass" (part oscillatorLowpass, entered through ${use})`,
+          ),
       );
       assert.deepEqual(errors, []);
       await page.close();

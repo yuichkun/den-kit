@@ -2,11 +2,9 @@
 // Settings for appearance and sound, plus the AI account, model and updates a host offers.
 import { useSession } from './context.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { AIAccount, AISettings, AISettingsControl } from '../host/ai.ts';
+import type { AIAccess, AISettings, AISettingsControl } from '../host/ai.ts';
 import type { Lifecycle } from '../host/index.ts';
 import {
-  accountActions,
-  accountStatus,
   effortLabel,
   settingsError,
   settingsLocked,
@@ -20,8 +18,8 @@ import { THEMES, savedTheme, useTheme } from './theme.ts';
 import { holdKeys } from './keys.ts';
 
 const props = defineProps<{
-  settings: AISettingsControl | null;
-  account: AIAccount | null;
+  settings?: AISettingsControl | null;
+  access?: AIAccess | null;
   lifecycle: Lifecycle | null;
 }>();
 const emit = defineEmits<{ close: [] }>();
@@ -30,22 +28,17 @@ const { output } = session;
 const themeId = ref(savedTheme());
 const chooseTheme = () => useTheme(themeId.value, { keep: true });
 /** The host offers something besides theme and sound. */
-const managed = !!(props.settings || props.account || props.lifecycle);
+const managed = !!(props.settings || props.access || props.lifecycle);
 const api = {
   async info(): Promise<SettingsInfo> {
-    const [ai, account, app] = await Promise.all([
+    const [ai, access, app] = await Promise.all([
       props.settings?.info() ?? null,
-      props.account?.info() ?? null,
+      props.access?.info() ?? null,
       props.lifecycle?.info() ?? { version: '', update: undefined },
     ]);
-    return { ai, account, ...app };
+    return { ai, access, ...app };
   },
   saveSettings: (settings: AISettings) => props.settings!.save(settings),
-  signIn: () => props.account!.signIn(),
-  cancelSignIn: () => props.account!.cancelSignIn(),
-  signOut: () => props.account!.signOut(),
-  reconnectAI: () => props.account!.reconnect(),
-  openUsage: () => props.account!.openUsage(),
   checkForUpdates: () => props.lifecycle?.checkForUpdates() ?? Promise.resolve(),
   installUpdate: () => props.lifecycle?.installUpdate() ?? Promise.resolve(),
 };
@@ -78,10 +71,9 @@ const shownSpeed = computed({
     speed.value = value;
   },
 });
-const controls = computed(() => (info.value?.account ? accountActions(info.value.account) : null));
 const locked = computed(() => (info.value ? settingsLocked(info.value, busy.value) : true));
 /** A request is running: the AI settings and the restart wait for it. */
-const aiBusy = computed(() => !!(info.value?.ai?.aiBusy || info.value?.account?.aiBusy));
+const aiBusy = computed(() => !!(info.value?.ai?.aiBusy || info.value?.access?.aiBusy));
 const update = computed(() => updatePresentation(info.value?.update));
 
 async function refresh() {
@@ -90,6 +82,19 @@ async function refresh() {
   try {
     const next = await withTimeout(api.info(), 10000);
     if (disposed || id !== refreshId) return;
+    const previous = info.value?.ai?.settings;
+    const current = next.ai?.settings;
+    if (
+      previous?.model !== current?.model ||
+      previous?.effort !== current?.effort ||
+      previous?.speed !== current?.speed ||
+      (model.value && next.ai && !next.ai.models.some(item => item.id === model.value))
+    )
+      chosen = false;
+    if (next.access?.using !== info.value?.access?.using) {
+      chosen = false;
+      saved.value = false;
+    }
     info.value = next;
     loadError.value = '';
     if (next.ai && !chosen) {
@@ -115,7 +120,10 @@ async function action(fn: () => Promise<unknown>, kind: SettingsAction) {
   refreshing = false;
   try {
     await withTimeout(fn());
-    if (kind === 'settings') saved.value = true;
+    if (kind === 'settings') {
+      chosen = false;
+      saved.value = true;
+    }
     await refresh();
   } catch (e) {
     error.value = settingsError(e, kind);
@@ -132,8 +140,10 @@ async function save() {
   };
   await action(() => api.saveSettings(settings), 'settings');
 }
-async function reconnect() {
-  await action(() => api.reconnectAI(), 'reconnect');
+type WayAction = 'turnOn' | 'cancel' | 'use' | 'remove' | 'openUsage';
+async function changeWay(method: WayAction, way: string) {
+  const access = props.access;
+  if (access) await action(() => access[method](way), method === 'openUsage' ? 'usage' : 'access');
 }
 function changeModel() {
   if (!efforts.value.includes(effort.value)) effort.value = '';
@@ -240,69 +250,67 @@ onBeforeUnmount(() => {
           Mute and reset the patch if a sample is invalid or its magnitude exceeds 64.
         </p>
       </div>
-      <div v-if="info && (info.account || info.ai || update || info.version)" class="settings-body">
-        <template v-if="info.account">
-          <h3>ChatGPT</h3>
-          <p data-testid="desktop-account" role="status">
-            {{ accountStatus(info.account.codex.state, info.account.login, info.account.signedIn)
-            }}<span
-              v-if="
-                info.account.signedIn &&
-                info.account.codex.state === 'ok' &&
-                info.account.codex.plan
-              "
-            >
-              · {{ info.account.codex.plan }}</span
-            >
-          </p>
-          <p class="help">
-            When you use ChatGPT, your requests and relevant work content are sent to OpenAI and use
-            your account's allowance.
-          </p>
-          <div class="actions">
-            <button
-              v-if="controls?.signIn"
-              :disabled="busy || info.account.aiBusy"
-              data-testid="desktop-sign-in"
-              @click="action(() => api.signIn(), 'sign-in')"
-            >
-              Sign in with ChatGPT
-            </button>
-            <button
-              v-if="controls?.reconnect"
-              :disabled="busy || info.account.aiBusy"
-              data-testid="desktop-reconnect"
-              @click="reconnect"
-            >
-              Reconnect AI
-            </button>
-            <template v-if="controls?.cancel"
-              ><span v-if="info.account.login === 'waiting'">Complete sign-in in your browser.</span
-              ><button
-                :disabled="busy || info.account.login === 'canceling'"
-                @click="action(() => api.cancelSignIn(), 'sign-in')"
-              >
-                Cancel sign-in
-              </button></template
-            >
-            <template v-if="controls?.signOut"
-              ><button :disabled="busy" @click="action(() => api.openUsage(), 'usage')">
-                Manage usage</button
-              ><button
-                :disabled="busy || info.account.aiBusy"
-                data-testid="desktop-sign-out"
-                @click="action(() => api.signOut(), 'sign-out')"
-              >
-                Sign out
-              </button></template
-            >
-          </div>
-          <p v-if="info.account.loginError" class="settings-error">
-            {{ settingsError(info.account.loginError, 'sign-in') }}
-          </p>
+      <div v-if="info && (info.access || info.ai || update || info.version)" class="settings-body">
+        <template v-if="info.access">
+          <h3>AI connections</h3>
+          <section
+            v-for="way in info.access.ways"
+            :key="way.id"
+            class="ai-way"
+            :aria-label="way.name"
+          >
+            <strong class="as-written">{{ way.name }}</strong>
+            <span v-if="info.access.using === way.id"> · In use</span>
+            <p v-if="way.note" class="help">{{ way.note }}</p>
+            <p v-if="way.state.is === 'error'" role="alert">{{ way.state.message }}</p>
+            <p v-else-if="way.state.is === 'on' && way.state.setupError" role="alert">
+              {{ way.state.setupError }}
+            </p>
+            <div class="actions">
+              <template v-if="way.state.is === 'on'">
+                <button
+                  v-if="info.access.using !== way.id"
+                  :disabled="busy || aiBusy"
+                  @click="changeWay('use', way.id)"
+                >
+                  Use
+                </button>
+                <button
+                  v-if="way.kind === 'sign-in'"
+                  :disabled="busy || aiBusy"
+                  @click="changeWay('turnOn', way.id)"
+                >
+                  Choose account
+                </button>
+                <button v-if="way.usage" :disabled="busy" @click="changeWay('openUsage', way.id)">
+                  Manage usage
+                </button>
+                <button :disabled="busy || aiBusy" @click="changeWay('remove', way.id)">
+                  Remove
+                </button>
+              </template>
+              <template v-else-if="way.state.is === 'turning-on'">
+                <span role="status">{{
+                  way.state.step === 'waiting' ? 'Waiting for setup…' : 'Connecting…'
+                }}</span>
+                <button
+                  :disabled="busy || way.state.step === 'canceling'"
+                  @click="changeWay('cancel', way.id)"
+                >
+                  Cancel
+                </button>
+              </template>
+              <button v-else :disabled="busy || aiBusy" @click="changeWay('turnOn', way.id)">
+                {{ way.enableLabel ?? 'Turn on' }}
+              </button>
+            </div>
+          </section>
         </template>
         <template v-if="info.ai">
           <h3>AI settings</h3>
+          <p v-if="info.ai.runtime.state === 'ok' && info.ai.runtime.plan" class="help">
+            {{ info.ai.runtime.plan.name }}
+          </p>
           <label
             >Model<select
               v-model="model"
@@ -355,9 +363,6 @@ onBeforeUnmount(() => {
           <p v-if="aiBusy" class="help">
             You can change AI settings when the current request finishes.
           </p>
-          <p v-else-if="controls?.cancel" class="help">
-            Complete or cancel sign-in before changing AI settings.
-          </p>
         </template>
         <template v-if="update">
           <h3>Updates</h3>
@@ -395,6 +400,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.ai-way {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
 .settings-shade {
   position: fixed;
   inset: 0;

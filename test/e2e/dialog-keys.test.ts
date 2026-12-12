@@ -2,6 +2,7 @@
 // editor's shortcuts behind it (P for the pen, Enter into a part or to the AI
 // prompt, ⌘K) do nothing, and Esc only closes it, with the pen in hand and
 // while an AI request runs, which keeps running.
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -12,11 +13,14 @@ const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
 const DIALOG = '[role=dialog][aria-modal=true]';
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 /** Opens Settings as ⌘, does; it takes the focus. */
@@ -106,9 +110,16 @@ describe('keys while Settings is open', () => {
   it('Esc closes it while an AI request runs, and the request keeps running', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
-    await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-      timeout: 30000,
-    });
+    await page.waitForFunction(
+      () => {
+        const state = (window as any).__kit.bridge.state.value;
+        return state.connection === 'online' && state.runtime.state === 'ok';
+      },
+      null,
+      {
+        timeout: 30000,
+      },
+    );
     await page.keyboard.press('ControlOrMeta+k');
     await page.keyboard.type('slow down please');
     await page.keyboard.press('Enter');

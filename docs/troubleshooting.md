@@ -1,7 +1,7 @@
 # Troubleshooting
 
 What to try when den-kit makes no sound, does not connect to ChatGPT, cannot start its project
-tools, or cannot save or update. This page is for the macOS app; running den-kit from source
+tools, or cannot save or update. This page is for the desktop app; running den-kit from source
 is covered in [development.md](development.md).
 
 ## No sound
@@ -28,40 +28,28 @@ den-kit starts its sound on the first click or key press. What it shows, and wha
 An instrument sounds while you play it ([Basic workflow](usage.md#basic-workflow) says how).
 An effect plays only what it hears. Choose that in **Input**, on the Plugin view or in the
 inspector of the **Audio In** module: **Silence** plays nothing, and **Audio input (mic /
-line)** uses your Mac's audio input. If den-kit says the audio input could not be opened,
+line)** uses your computer's audio input. On Windows, allow desktop apps to access your microphone in
+**Settings** → **Privacy & security** → **Microphone**. On macOS,
 check that den-kit is turned on under **System Settings** → **Privacy & Security** →
 **Microphone**
 ([Apple's guide](https://support.apple.com/guide/mac-help/control-access-to-the-microphone-on-mac-mchla1b1e1fe/mac)),
 or choose a test input.
 
-den-kit plays through the output your Mac uses for sound, at your Mac's volume. Choose the output
-device and volume in your Mac's sound settings.
+Choose the output device and volume in your computer's sound settings.
 
-## ChatGPT does not connect
+## An AI connection is unavailable
 
-[The macOS app](usage.md#the-macos-app) says how ChatGPT sign-in works. The status at the top
-of the AI panel (`⌘J`) shows the connection:
-
-- **ChatGPT: sign in**: click it, or open **Settings** (`⌘,`), and choose **Sign in with
-  ChatGPT**. Sign in on the page that opens in your browser; Settings then says **Signed in**.
-  If sign-in does not finish, Settings says why: choose **Sign in with ChatGPT** again.
-- **AI starting…**: wait a moment, then send the request again.
-- **AI offline**, **AI disconnected** or **AI unavailable**: click the status to reconnect.
-  For the last two, **Reconnect AI** in Settings does the same. If den-kit still does not
-  connect, quit and reopen it.
-
-When a request fails, the AI panel says what to do under the request.
-
-Requests count toward your ChatGPT plan's usage limits. Once half of the current usage window
-is used, the status shows how much, such as **AI 72%**; hold the pointer over it to see when
-the window resets. When the limit is reached, requests fail until it resets. **Manage usage**
-in Settings opens your usage on ChatGPT, and you can keep playing and editing by hand
-meanwhile.
+Open **Settings** and check which connection is in use. If sign-in ended, choose the
+account again in the app and finish the consent screen in your browser. **Manage usage**
+opens the plan's usage settings. For an API key, remove the connection and enter the
+replacement in the separate window. For Ollama, start the local server and check that
+the installed model supports tool calls. If the AI process stopped, reopen its connection
+from the AI status control. Your instrument and manual edits stay available.
 
 ## The project tools do not start
 
 Code parts and the terminal in the **Project** tab run on the project tools, which use
-BrowserPod. They start by themselves when a code part or the AI needs them, and the top of the
+BrowserPod. They start by themselves when a code part needs them, and the top of the
 **Project** tab shows how they are doing:
 
 - **Not started**: **Start project tools** starts them.
@@ -95,10 +83,10 @@ den-kit and open it again to read it again.
 
 ## den-kit does not update
 
-[The macOS app](usage.md#the-macos-app) says how updates download and install. **Settings** →
+[The desktop app](usage.md#the-desktop-app) says how updates download and install. **Settings** →
 **Updates** shows how they are going:
 
-- When it says to move den-kit to your Applications folder, den-kit runs from somewhere else,
+- On macOS, when it says to move den-kit to your Applications folder, den-kit runs from somewhere else,
   such as its disk image or the Downloads folder. Quit den-kit, open it again, and choose
   **Move to Applications** when it asks. If it cannot move itself, quit it, drag it into the
   Applications folder in Finder, and open it from there.

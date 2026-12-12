@@ -9,6 +9,7 @@
 // takes that back, marks and all.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import type { Page } from 'playwright';
 import { openKit, savedRecord, startHarness, waitCompiled, type Harness } from './harness.ts';
 
@@ -49,11 +50,14 @@ const loop = (cx: number, cy: number, rx: number, ry: number) =>
 const marks = (page: Page, view: string) => page.locator(`[data-ink=${view}] [data-mark]`);
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 describe('sketching for the AI', () => {
@@ -74,9 +78,16 @@ describe('sketching for the AI', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
+      await page.waitForFunction(
+        () => {
+          const state = (window as any).__kit.bridge.state.value;
+          return state.connection === 'online' && state.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
       // A cutoff knob on the plugin (the inspector's "→ Plugin").
       await kit(page, k => k.select(['cut1']));
       await page.click('[data-expose=hz]');
@@ -138,26 +149,21 @@ describe('sketching for the AI', () => {
       );
       assert.ok(o.reply.includes(`around ${knobId} (knob`), o.reply);
       // What den-kit sent: the words, and the plugin re-drawn with the marks.
-      const said = h
-        .codex!.records()
-        .filter(r => r.scenario === 'sketch')
-        .map(r => String(r.text))
-        .at(-1)!;
+      const said = fixture.requests.at(-1)!;
       assert.match(
         said,
         /\[den-kit\] The person sketched on the plugin \(\d+×\d+ design pixels\); the marks are numbered on the picture \(the plugin re-drawn at its design size\):\n①/,
       );
       // den-kit's notes, the person's words and the picture, each an input of its own.
-      const start = h.codex!.sent('turn/start').at(-1)! as {
-        params: { input: Array<{ type: string; text?: string; url?: string }> };
-      };
+      const input = fixture.inputs.at(-1)!;
       assert.deepEqual(
-        start.params.input.map(i => i.type),
+        input.map(i => i.type),
         ['text', 'text', 'image'],
       );
-      assert.match(start.params.input[0]!.text!, /^\[den-kit\]/);
-      assert.equal(start.params.input[1]!.text, 'sketch test');
-      assert.match(start.params.input[2]!.url!, /^data:image\/(png|jpeg);base64,/);
+      assert.match(input[0]!.text!, /^\[den-kit\]/);
+      assert.equal(input[1]!.text, 'sketch test');
+      assert.match(input[2]!.mime!, /^image\/(png|jpeg)$/);
+      assert.ok(input[2]!.length! > 0);
       // Done: the marks go; the line says a sketch went with it.
       await page.waitForFunction(
         () => document.querySelectorAll('[data-ink=plugin] [data-mark]').length === 0,
@@ -168,7 +174,7 @@ describe('sketching for the AI', () => {
         /2 marks on the plugin/,
       );
       assert.deepEqual(errors, []);
-      assert.deepEqual(h.codex!.violations(), []);
+      assert.deepEqual(fixture.errors, []);
       await page.close();
     },
   );
@@ -179,9 +185,16 @@ describe('sketching for the AI', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
+      await page.waitForFunction(
+        () => {
+          const state = (window as any).__kit.bridge.state.value;
+          return state.connection === 'online' && state.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
       await page.waitForSelector('[data-testid=patch-view] .vue-flow__node[data-id=filter1]');
       await kit(page, k => k.select([]));
       const revision = await kit(page, k => k.doc.value.revision);
@@ -224,17 +237,13 @@ describe('sketching for the AI', () => {
         o2.reply,
         /^pictures 1 \[image\/png \d+\]; 1 marks: ① red arrow from osc1 \([^)]+\) to filter1 \([^)]+\)$/,
       );
-      const said = h
-        .codex!.records()
-        .filter(r => r.scenario === 'sketch')
-        .map(r => String(r.text))
-        .at(-1)!;
+      const said = fixture.requests.at(-1)!;
       assert.match(
         said,
         /\[den-kit\] The person sketched on the patch; the marks are numbered on the picture \(the patch drawn plainly: modules as named boxes, cables as lines\):\n① red arrow/,
       );
       assert.deepEqual(errors, []);
-      assert.deepEqual(h.codex!.violations(), []);
+      assert.deepEqual(fixture.errors, []);
       await page.close();
     },
   );
@@ -245,9 +254,16 @@ describe('sketching for the AI', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
+      await page.waitForFunction(
+        () => {
+          const state = (window as any).__kit.bridge.state.value;
+          return state.connection === 'online' && state.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
       await page.waitForSelector('[data-testid=patch-view] .vue-flow__node[data-id=fenv1]');
       await kit(page, k => k.select([]));
       // From the lower part of the voice input to the lower part of the filter envelope, which the patch draws large.
@@ -269,7 +285,7 @@ describe('sketching for the AI', () => {
         /^pictures 1 \[image\/png \d+\]; 1 marks: ① red arrow from voice1 \(Voice In\) to fenv1 \(ADSR “Filter Env”\)$/,
       );
       assert.deepEqual(errors, []);
-      assert.deepEqual(h.codex!.violations(), []);
+      assert.deepEqual(fixture.errors, []);
       await page.close();
     },
   );
@@ -400,9 +416,16 @@ describe('sketching for the AI', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
+      await page.waitForFunction(
+        () => {
+          const state = (window as any).__kit.bridge.state.value;
+          return state.connection === 'online' && state.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
       await page.click('[data-testid=view-plugin]');
       const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
       await panel.waitFor();
@@ -640,6 +663,26 @@ describe('sketching for the AI', () => {
     },
   );
 
+  it('undoing a starter leaves its sketch behind in the manual editor', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k => {
+      k.loadStarter('percussion');
+      k.addMark('plugin', {
+        kind: 'note',
+        color: '#ffff00',
+        text: 'this sound',
+        rect: { x: 20, y: 20, w: 100, h: 50 },
+      });
+    });
+    assert.equal(await kit(page, k => k.unsentMarks('plugin').length), 1);
+    await page.keyboard.press('Control+z');
+    assert.equal(await kit(page, k => k.doc.value.name), 'Bass');
+    assert.deepEqual(await kit(page, k => k.unsentMarks('plugin')), []);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('undoing a starter while preparing a sketch cancels the whole request', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
@@ -682,9 +725,16 @@ describe('sketching for the AI', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-        timeout: 30000,
-      });
+      await page.waitForFunction(
+        () => {
+          const state = (window as any).__kit.bridge.state.value;
+          return state.connection === 'online' && state.runtime.state === 'ok';
+        },
+        null,
+        {
+          timeout: 30000,
+        },
+      );
       await page.click('[data-testid=view-plugin]');
       const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
       await panel.waitFor();
@@ -697,7 +747,7 @@ describe('sketching for the AI', () => {
       ]);
       await page.keyboard.press('Escape');
       const lines = await kit(page, k => k.requests.history.value.length);
-      const steers = h.codex!.sent('turn/steer').length;
+      const steers = fixture.host.steers;
       await page.keyboard.press('Control+k');
       await page.keyboard.type('make it like this');
       await page.keyboard.press('Enter');
@@ -718,7 +768,7 @@ describe('sketching for the AI', () => {
         lines,
       );
       assert.deepEqual(sent, [['make it like this', 1]]);
-      assert.equal(h.codex!.sent('turn/steer').length, steers);
+      assert.equal(fixture.host.steers, steers);
       assert.deepEqual(errors, []);
       await page.close();
     },

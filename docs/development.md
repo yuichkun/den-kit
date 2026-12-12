@@ -3,7 +3,7 @@
 ## Run from source
 
 Use **Node.js 24.11 or a later 24 release**, the [Vite+](https://viteplus.dev/guide/)
-command `vp`, a **ChatGPT account** for AI requests, and a **BrowserPod API key** for
+command `vp`, and a **BrowserPod API key** for
 the required workspace. Dependencies are installed from npm; you do not need a
 separate checkout or build of den. Use `vp` instead of npm, pnpm, yarn and npx in this
 repository: `vp install`, `vp run <script>`, `vp exec <tool>`. CI installs with `npm ci`
@@ -22,48 +22,27 @@ For source development, create a key in the
 BROWSERPOD_API_KEY=your_browserpod_key
 ```
 
-The repository includes the Codex CLI used by den-kit. Sign in with your ChatGPT
-account, check the environment, and start the editor:
+Check the environment and start the editor:
 
 ```sh
-vp run codex:login
 vp run doctor
 vp run dev
 ```
 
-Open [http://127.0.0.1:5180/](http://127.0.0.1:5180/). Complete both ChatGPT
-authentication and BrowserPod configuration for the normal den-kit workflow.
+Open [http://127.0.0.1:5180/](http://127.0.0.1:5180/).
 [Using den-kit](usage.md) covers the supported browser and the basic workflow.
 
 The development host keeps works in the browser's storage, and starts the project tools,
-which use BrowserPod, the first time it opens in a browser. To try a change without the AI and the project
-tools, run `KIT_CODEX=off BROWSERPOD_API_KEY= vp run dev` and open it in a browser profile
-of its own. AI agents try changes this way unless the change needs the AI or the project
-tools.
-
-### AI configuration
-
-Authentication is stored in `.codex-home`, separate from your normal Codex
-configuration and excluded from Git. Direct patch and interface editing is
-available alongside the required AI workflow.
+which use BrowserPod, when configured. For manual patch editing without project tools, run
+`BROWSERPOD_API_KEY= vp run dev` in a fresh browser profile.
 
 Development settings in a local `.env` file:
 
-| Variable           | Purpose                                                                                           |
-| ------------------ | ------------------------------------------------------------------------------------------------- |
-| `KIT_CODEX_MODEL`  | Override the default Codex model.                                                                 |
-| `KIT_CODEX_EFFORT` | Set a reasoning effort supported by the selected model.                                           |
-| `KIT_CODEX_SPEED`  | Set a speed the selected model offers, such as `priority` (Fast); defaults to the standard speed. |
-| `KIT_PORT`         | Editor port; defaults to `5180`.                                                                  |
-| `KIT_BRIDGE_PORT`  | Local AI bridge port; defaults to `5181`.                                                         |
-| `KIT_CODEX`        | `off` runs without the AI.                                                                        |
-| `KIT_CODEX_HOME`   | Use another Codex home, such as `~/.codex`.                                                       |
-| `KIT_CODEX_BIN`    | Run another Codex binary than the pinned one.                                                     |
-| `KIT_HOST_AUDIO`   | A module whose audio the sound runs inside (see below).                                           |
-
-When the AI is ready, the terminal shows the model, reasoning effort and speed that requests use.
-**Settings** in the editor changes them until `vp run dev` stops; each start uses the variables
-above.
+| Variable          | Purpose                                                 |
+| ----------------- | ------------------------------------------------------- |
+| `KIT_PORT`        | Editor port; defaults to `5180`.                        |
+| `KIT_BRIDGE_PORT` | Local local bridge port; defaults to `5181`.            |
+| `KIT_HOST_AUDIO`  | A module whose audio the sound runs inside (see below). |
 
 `KIT_HOST_AUDIO` names a module whose default export is a `HostAudio`
 (`src/host/index.ts`): the development host then runs den-kit's sound inside that
@@ -79,9 +58,9 @@ browser. Source development uses the key configured above.
 
 The Project tab shows startup progress and provides a terminal, source editor,
 and checks. First startup includes package installation and requires network
-access. BrowserPod also supplies the AI's project environment.
+access.
 
-Code parts load from each work's own address on the AI bridge's port
+Code parts load from each work's own address on the local bridge's port
 (`http://<work id>.localhost:5181`), and show only while the project runs; the
 header of `dev/sandbox.ts` says why.
 
@@ -89,21 +68,30 @@ Keep `.env` and credentials out of version control. The development server
 passes the BrowserPod key to the local page; a regular `vp run build` excludes
 it from the web renderer.
 
-## Build the macOS app
+## AI configuration
 
-On macOS, install dependencies and set `BROWSERPOD_API_KEY` in `.env` or the
-build environment, then run:
+The development host reads `KIT_AI_ROUTE` and `KIT_AI_API_KEY` when it starts.
+Set the route to `openai` or `anthropic` for an API key, or `ollama` for a model
+served at `127.0.0.1:11434`. Only the host reads the key. Settings shows the selected
+route's models. Desktop connection management, including browser sign-in, belongs to the
+app. The development host keeps conversations, model choices and its logs under
+`~/.den-kit/development/`, outside the files served by Vite.
+
+## Build the desktop app
+
+Install dependencies on the target OS. On macOS, set `BROWSERPOD_API_KEY` in the
+build environment. Run:
 
 ```sh
 vp run desktop:package
 ```
 
 The bundle is written to `release/mac-arm64/den-kit.app` on Apple silicon or
-`release/mac/den-kit.app` on Intel Macs. The app includes the renderer and native
-Codex CLI, so running the bundle does not require Node.js or a development server.
+`release/mac/den-kit.app` on Intel Macs. The Windows x64 test app is written to `release/win-unpacked/den-kit.exe`.
+The packaged app includes the renderer and runs without Node.js or a development server.
 
-`vp run desktop:run` opens it with your own den-kit data, in
-`~/Library/Application Support/den-kit/`, and waits until you quit the app. It opens
+`vp run desktop:run` opens the local package and waits until you quit. Windows test installers
+use `%APPDATA%\den-kit-test`. The Mac app uses the [desktop profile](usage.md#the-desktop-app). It opens
 the bundle that is already built, so it can open an old one after you change code;
 `vp run desktop:try` builds the bundle first and then opens it. To try a
 build as a fresh installation instead, give the app a data folder and a free port of
@@ -118,19 +106,19 @@ Applications nor looks for updates. AI agents try the app only this way: they ne
 open, change or delete a person's own den-kit data, and never replace an installed
 den-kit.
 
-The build bundles the BrowserPod key, and it can be extracted from the app. Builders
+The Mac build bundles the BrowserPod key, and it can be extracted from the app. Builders
 must supply a key they are authorized to distribute.
 
-The local packaging command creates an **unsigned, unnotarized** app for your
-Mac's architecture. The packaging scripts build macOS apps only. Signed releases follow
+The local packaging command creates a test app. On Windows, `vp run desktop:dist` builds
+a per-user NSIS test installer with its own install identity and loopback feed. Signed releases follow
 [RELEASE.md](../RELEASE.md).
 `vp run desktop:icons` renders the app icon from the logo again.
 
 ### Reset the app's data
 
 To start your own den-kit over, quit it and run `vp run desktop:clean`.
-This permanently deletes `~/Library/Application Support/den-kit/`, including
-ChatGPT sign-in, the autosaved work, conversations, imported assets, project
+This permanently deletes the [desktop profile](usage.md#the-desktop-app), including
+the autosaved work, imported assets, project
 disks and installed dependencies, settings, and caches. Export any work you want
 to keep first. The command refuses to delete data while den-kit is running.
 Use `vp run desktop:clean --dry-run` to print the target without deleting it.
@@ -215,16 +203,17 @@ all of these jobs.
 
 Run suites separately with `vp run test:unit`, `vp run test:integration`, and
 `vp run test:e2e`. Unit tests (`test/unit`, a folder per module) cover a module's own
-logic, integration tests run modules together in Node (compiling blocks, the AI bridge,
+logic, integration tests run modules together in Node (compiling blocks, the local bridge,
 the pod, the desktop app's server), and e2e tests drive the editor in Chromium. Run one
 file with `vp test run <file>`, or `node --test <file>` for an e2e file. `vp run test:stories` runs the stories
 ([Storybook](#storybook)). `vp run test:desktop` checks the works' sandbox in Electron
 (what a code part can reach, its frame, WebRTC, DNS prefetching and devices); CI
 runs it on macOS. Browser tests need Chromium; `CHROMIUM_PATH` can select an
-existing installation. Automated regression tests use model and pod substitutes
-rather than paid AI or BrowserPod services. Pod tests execute local commands
+existing installation. On Linux, browser fixtures that require sandboxing prefer the
+installed Google Chrome when no browser path is configured. This lets the sandbox start
+on Ubuntu runners where Playwright’s downloaded headless shell cannot start it.
+Automated regression tests use a local pod substitute. Pod tests execute local commands
 and may download npm dependencies.
 
-After building the macOS bundle, `vp run desktop:check` verifies it with an
-isolated profile. `vp run desktop:check --real` additionally uses local
-ChatGPT authentication and real BrowserPod resources, consuming service usage.
+After packaging the desktop app, `vp run desktop:check` verifies it with an
+isolated profile. Its optional `--real` project checks use BrowserPod resources.

@@ -4,7 +4,8 @@
 // patch keys (⌘A, nudge, duplicate, redo, fit, zoom), the plugin view that scales to
 // its window (Patch ⇄ Plugin, Play ⇄ Edit, full screen), the computer keys (octaves,
 // ⌘. stops every note) and the start screen that appears only when asked for. Fake
-// Codex only.
+// the model only.
+import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -51,11 +52,14 @@ const KNOBS = `k => {
 }`;
 
 let h: Harness;
+let fixture: Awaited<ReturnType<typeof instrumentSession>>;
 before(async () => {
-  h = await startHarness({ codex: true });
+  fixture = await instrumentSession();
+  h = await startHarness({ runtime: fixture.host, localBrowser: true });
 });
 after(async () => {
   await h?.close();
+  await fixture?.close();
 });
 
 describe('the AI panel', () => {
@@ -125,9 +129,16 @@ describe('the AI panel', () => {
   it('requests go to the LLM without choosing a route; the keys play and hand edits land while it works; Esc stops it; no buttons to pick', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
-    await page.waitForFunction(() => (window as any).__kit.bridge.codexReady, null, {
-      timeout: 30000,
-    });
+    await page.waitForFunction(
+      () => {
+        const state = (window as any).__kit.bridge.state.value;
+        return state.connection === 'online' && state.runtime.state === 'ok';
+      },
+      null,
+      {
+        timeout: 30000,
+      },
+    );
     await page.keyboard.press('Control+k');
     await page.keyboard.type('make it pop somehow');
     await page.keyboard.press('Enter');
@@ -567,12 +578,12 @@ describe('the start screen', () => {
     assert.ok(await page.isVisible('[data-testid=start-limit]'));
     await page.fill('[data-testid=start-describe]', '');
     assert.equal(await page.locator('[data-testid=start-limit]').count(), 0);
-    const requestsBefore = h.codex!.sent('turn/start').length;
+    const requestsBefore = fixture.requests.length;
     await page.keyboard.type('build a bass');
     await page.keyboard.press('Enter');
     const line = await settled(page, 'build a bass');
     assert.equal(line.route, 'llm');
-    assert.equal(h.codex!.sent('turn/start').length, requestsBefore + 1);
+    assert.equal(fixture.requests.length, requestsBefore + 1);
     assert.equal(line.status, 'applied', JSON.stringify(line));
     assert.ok(
       await kit(page, k =>
