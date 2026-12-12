@@ -28,7 +28,7 @@ import type {
 } from '../../src/host/ai.ts';
 import { steerAfterTurn, type TurnRequest, type TurnSink, type SteerRequest } from '../runtime.ts';
 import { MAX_SECTIONS } from './limits.ts';
-import { musicTools, musicalChanges, record } from './music-tools.ts';
+import { musicTools, editFeedback, editRefusal, record } from './music-tools.ts';
 import { watchProgress } from './progress.ts';
 import { sectionTool } from './sections.ts';
 import { connectionModels, supportsFastMode, type Connection } from './providers.ts';
@@ -146,10 +146,8 @@ export class ConversationEngine {
         parameters: spec.inputSchema,
         execute: async (args, api) => {
           if (turn.stopped) throw Error('Stopped.');
-          if (spec.name === 'kit_apply_ops' && !musicalChanges(args))
-            throw Error(
-              'No changes applied. Check the supported module types and fields in kit_apply_ops. Use addControl for input controls and setLook for default skins. Resend the corrected batch.',
-            );
+          const refusal = spec.name === 'kit_apply_ops' ? editRefusal(args) : undefined;
+          if (refusal) throw Error(editFeedback(refusal));
           const key = randomUUID();
           const output = await new Promise<ToolOutput>((resolve, reject) => {
             const timer = setTimeout(
