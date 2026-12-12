@@ -45,8 +45,12 @@ function text(path: string): string {
   if (isGenerated(path)) return kit[path] ?? '';
   return (project.value?.files ?? templateFiles())[path] ?? '';
 }
+function canLeave() {
+  return !dirty.value || confirm(`Leave ${current.value} without keeping your changes?`);
+}
+defineExpose({ canLeave });
 function select(path: string) {
-  if (dirty.value && !confirm(`Leave ${current.value} without keeping your changes?`)) return;
+  if (!canLeave()) return;
   current.value = path;
   draft.value = text(path);
 }
@@ -92,6 +96,7 @@ function create() {
     select(path);
     return;
   }
+  if (!canLeave()) return;
   const r = session.commit(
     [{ op: 'setProjectFiles', files: withTemplate(session.doc.value.files, { [path]: '' }) }],
     { label: `New file ${path}` },

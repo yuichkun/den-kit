@@ -640,6 +640,42 @@ describe('sketching for the AI', () => {
     },
   );
 
+  it('undoing a starter while preparing a sketch cancels the whole request', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.waitForFunction(() => (window as any).__kit.llm.ready);
+    await kit(page, k => {
+      k.loadStarter('percussion');
+      k.addMark('plugin', {
+        kind: 'note',
+        color: '#ffff00',
+        text: 'this sound',
+        rect: { x: 20, y: 20, w: 100, h: 50 },
+      });
+      k.look = () =>
+        new Promise(resolve => {
+          k.finishPicture = resolve;
+        });
+    });
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('brighter');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !!(window as any).__kit.finishPicture);
+    await kit(page, k => {
+      k.undo();
+      k.finishPicture(null);
+    });
+    await page.locator('.prompt-foot .ai-spinner').waitFor({ state: 'hidden' });
+    assert.equal(await kit(page, k => k.doc.value.name), 'Bass');
+    await page
+      .getByText('The work changed while preparing the sketch. The request was not sent.')
+      .waitFor();
+    assert.equal(await page.getByTestId('ai-input').inputValue(), 'brighter');
+    assert.deepEqual(await kit(page, k => k.requests.history.value.map((o: any) => o.text)), []);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it(
     'Enter pressed again while the sketch is drawn for the AI sends it once',
     { timeout: 120000 },

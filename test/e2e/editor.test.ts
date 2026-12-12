@@ -1736,6 +1736,8 @@ describe('patch editor', () => {
     const context = await h.browser.newContext();
     const a = await context.newPage();
     await a.goto(h.url);
+    await a.getByTestId('start-screen').waitFor();
+    await a.keyboard.press('Escape');
     await waitCompiled(a);
     assert.equal(await kit(a, k => k.commit([{ op: 'setName', name: 'from a' }]).ok), true);
     await kit(a, k => k.saveNow());
@@ -1744,7 +1746,7 @@ describe('patch editor', () => {
     await b.waitForSelector('[data-testid=work-refused]');
     assert.match(
       (await b.textContent('[data-testid=work-refused]')) ?? '',
-      /“from a” is open in another den-kit window/,
+      /den-kit is already open in another window/,
     );
     // The first window keeps the work; the second wrote nothing over it.
     assert.equal(await kit(a, k => k.commit([{ op: 'setName', name: 'still a' }]).ok), true);

@@ -129,7 +129,7 @@ export interface HistoryListener {
 
 /** The editor's own records in the host's storage (the work, the person's parts, the stylus setting). */
 export const RECORD_PREFIX = 'den-kit:editor:';
-const AUTOSAVE_KEY = `${RECORD_PREFIX}work`;
+export const AUTOSAVE_KEY = `${RECORD_PREFIX}work`;
 /** Which conversation (the runtime's id) is a work's: the host keeps that, never what was said. */
 const CONVERSATION_KEY = 'den-kit:conversation:';
 /** How far below the one before each next Sampler of one drop lands: clear of it, on the patch's grid. */
@@ -166,7 +166,7 @@ export class KitSession {
   readonly history = markRaw(new History());
   /** The open work is this window's alone (another window holding it is refused). */
   readonly lock = new WorkLock();
-  /** Set when the work this window would open is open in another window: the window shows that instead, and saves nothing. */
+  /** Why this window cannot open the editor. A refused window saves nothing. */
   readonly refused = ref<string | null>(null);
   readonly historyVersion = ref(0);
   /** My parts, as last read from storage. */
@@ -274,6 +274,7 @@ export class KitSession {
   private marksBack = new Map<string, Mark[]>();
   private compileSerial = 0;
   private compileTimer: ReturnType<typeof setTimeout> | null = null;
+  private autosaveHeld: boolean;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private saveMaxTimer: ReturnType<typeof setTimeout> | null = null;
   private toastSerial = 0;
@@ -282,6 +283,7 @@ export class KitSession {
   constructor(
     options: {
       storage?: StorageLike | null;
+      deferAutosave?: boolean;
       createWorker?: () => Worker;
       engine?: AudioEngine;
       compileTimeoutMs?: number;
@@ -291,6 +293,7 @@ export class KitSession {
     } = {},
   ) {
     this.host = options.host ?? null;
+    this.autosaveHeld = !!options.deferAutosave;
     this.keys = this.host?.keys ?? macKeys;
     this.screen = markRaw(new ScreenShare(this.host?.screenCapture ?? null));
     this.storage = options.storage === undefined ? safeStorage() : options.storage;
@@ -437,8 +440,11 @@ export class KitSession {
     this.inking.value = null;
     this.loadEpoch.value++;
     this.afterChange(true);
-    // A work opened brings back the sound ⌘. stopped, also when its sound compiles to the same patch.
-    if (this.soundStopped.value) this.engine.resume();
+    // Reopening the same sound needs no swap. Otherwise drop the stopped work before the next one loads.
+    if (this.soundStopped.value) {
+      if (this.engine.currentHash === this.generated.value.hash) this.engine.resume();
+      else this.engine.unload();
+    }
   }
 
   // ---- My parts: saved parts every patch can place -----------------------------------------
@@ -1891,8 +1897,13 @@ export class KitSession {
         : 'den-kit could not save your changes; export the work to keep it.';
     this.toast('warn', message, key);
   }
+  /** Start saving once the work is ours and the first start screen has closed. */
+  beginAutosave() {
+    this.autosaveHeld = false;
+    this.scheduleSave();
+  }
   private scheduleSave() {
-    if (!this.storage || this.refused.value) return;
+    if (this.autosaveHeld || !this.storage || this.refused.value) return;
     if (this.saveTimer) clearTimeout(this.saveTimer);
     // Coalesce a drag's moves, but keep saving while changes continue.
     this.saveTimer = setTimeout(() => this.saveNow(), 250);
@@ -1908,7 +1919,7 @@ export class KitSession {
       this.saveMaxTimer = null;
     }
     if (this.refused.value || !this.storage) return;
-    if (this.unreadHeld) return;
+    if (this.autosaveHeld || this.unreadHeld) return;
     try {
       this.storage.setItem(AUTOSAVE_KEY, JSON.stringify(makeSaveRecord(this.doc.value)));
     } catch {

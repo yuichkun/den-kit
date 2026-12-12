@@ -505,13 +505,19 @@ export class AudioEngine {
       void live.ctx.close().catch(() => {});
   }
 
-  /** Stop the current sound and drop any sound still loading (patch has nothing to compile). */
+  /** Stop the current sound and drop any sound still loading. */
   unload() {
     this.loadSerial++;
     if (!this.current) return;
     const live = this.current;
     this.current = null;
     this.fading.push(live);
+    if (this.stopped) {
+      // No fade needed. Never let a note for the next work reopen the stopped one.
+      while (this.fading.length) this.retire(this.fading[0]!);
+      this.applyTestSignal();
+      return;
+    }
     const now = live.ctx.currentTime;
     live.gain.gain.cancelScheduledValues(now);
     live.gain.gain.setValueAtTime(live.gain.gain.value, now);

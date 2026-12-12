@@ -127,8 +127,9 @@ inspector sets how many rows and steps the module has. Pressing a step does not 
 
 ## Saving and backups
 
-den-kit keeps one work locally and autosaves it with its assets. Starting a work on the
-start screen, or importing a work file, replaces it: export it first to keep it. Use the
+den-kit keeps one work locally and autosaves it with its assets. On first launch, saving
+starts when you choose a work or dismiss the start screen. Starting another work or
+importing a work file replaces the current work. Export it first to keep it. Use the
 **Patch** menu to export a work file (`.denkit`) or import one. A work file carries the
 work and the contents of its files, so it opens on another computer; use it for backups.
 It also carries the work's playable build when den-kit can make one. A file may hold at
@@ -186,9 +187,10 @@ files have not changed since.
 ## Known limitations
 
 - BrowserPod needs recent WebAssembly features.
-- A work opens in one den-kit window at a time. Each work has its own project
-  disk, and a window's project tools are for the work they started with: to use
-  them with another work, reopen den-kit with that work open.
+- Only one window or tab can use the same autosave at a time. To switch tabs,
+  close the first one and reload the other.
+- Each work has its own project disk. To use the project tools with another
+  work, reopen den-kit with that work open.
 - The project tools reach the internet only while den-kit installs the packages
   in `package.json`; commands in the project have no network. While den-kit
   installs, everything running in the project stops, and the code parts' preview
