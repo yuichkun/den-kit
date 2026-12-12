@@ -433,12 +433,7 @@ export class KitSession {
     this.edgeSelection.value = [];
     this.partPath.value = [];
     this.solo.value = null;
-    // Marks were about the patch that was there.
-    this.sketch.value = { plugin: [], patch: [] };
-    this.sentMarks.value = {};
-    this.markSteps.value = {};
-    this.inking.value = null;
-    this.loadEpoch.value++;
+    this.patchReplaced();
     this.afterChange(true);
     // Reopening the same sound needs no swap. Otherwise drop the stopped work before the next one loads.
     if (this.soundStopped.value) {
@@ -849,6 +844,14 @@ export class KitSession {
   }
 
   // ---- the sketch ----
+  /** A replacement, including undo or redo, leaves the old patch's marks and pending edits behind. */
+  private patchReplaced() {
+    this.sketch.value = { plugin: [], patch: [] };
+    this.sentMarks.value = {};
+    this.markSteps.value = {};
+    this.inking.value = null;
+    this.loadEpoch.value++;
+  }
   /** The first stroke a stylus draws by itself says so (someone using a pen as their mouse may not want it). */
   stylusNoticed() {
     if (this.stylusTold) return;
@@ -1126,9 +1129,9 @@ export class KitSession {
       return null;
     }
     this.doc.value = r.doc;
-    this.pruneSelection();
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
+    this.pruneSelection();
     this.replacedAgain(r.tx);
     this.marksAgain(r.tx, true);
     if (r.kept.length)
@@ -1143,9 +1146,9 @@ export class KitSession {
     const r = this.history.redo(this.doc.value, { catalog });
     if (r) {
       this.doc.value = r.doc;
-      this.pruneSelection();
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
+      this.pruneSelection();
       this.replacedAgain(r.tx);
       this.marksAgain(r.tx, false);
       for (const l of this.historyListeners) l('redo', r.tx);
@@ -1154,10 +1157,15 @@ export class KitSession {
   }
   private pruneSelection() {
     const { nodes, ui, edges } = this.doc.value;
+    const here = (id: string) => Object.hasOwn(nodes, id) && nodes[id]!.inside === this.scope.value;
     this.selection.value = this.selection.value.filter(
-      id => Object.hasOwn(nodes, id) || Object.hasOwn(ui.elements, id),
+      id =>
+        Object.hasOwn(ui.elements, id) ||
+        (this.seeing.value.view === 'plugin' ? Object.hasOwn(nodes, id) : here(id)),
     );
-    this.edgeSelection.value = this.edgeSelection.value.filter(id => Object.hasOwn(edges, id));
+    this.edgeSelection.value = this.edgeSelection.value.filter(
+      id => Object.hasOwn(edges, id) && here(edges[id]!.from.node),
+    );
   }
   /**
    * Undoing or redoing a replacement makes the whole patch another again: views re-fit, a request about the patch
@@ -1165,7 +1173,7 @@ export class KitSession {
    */
   private replacedAgain(tx: Transaction) {
     if (!tx.replaced) return;
-    this.loadEpoch.value++;
+    this.patchReplaced();
     if (!this.conversationBack.has(tx.id)) return;
     const back = this.conversationBack.get(tx.id) ?? null;
     this.conversationBack.set(tx.id, this.conversation.value);
@@ -1813,6 +1821,7 @@ export class KitSession {
     at: XY,
     inside?: string,
   ): Promise<string[]> {
+    const epoch = this.loadEpoch.value;
     const kept: Array<{ meta: AssetMeta; name: string; label: string }> = [];
     for (const file of files) {
       const name = file.name ?? 'file';
@@ -1828,6 +1837,10 @@ export class KitSession {
         kept.push({ meta, name, label: name.trim().replace(/\.[^.]+$/, '') || meta.name });
       } catch (error) {
         this.toast('warn', error instanceof Error ? error.message : String(error));
+      }
+      if (this.loadEpoch.value !== epoch) {
+        this.toast('info', 'The work changed. Drop the sound files again to add them here.');
+        return [];
       }
     }
     if (!kept.length) return [];
@@ -1861,7 +1874,7 @@ export class KitSession {
       return [];
     }
     await this.syncAssets();
-    return r.created;
+    return this.loadEpoch.value === epoch ? r.created : [];
   }
 
   /**
@@ -1898,9 +1911,10 @@ export class KitSession {
     this.toast('warn', message, key);
   }
   /** Start saving once the work is ours and the first start screen has closed. */
-  beginAutosave() {
+  beginAutosave({ immediate = false }: { immediate?: boolean } = {}) {
     this.autosaveHeld = false;
-    this.scheduleSave();
+    if (immediate) this.saveNow();
+    else this.scheduleSave();
   }
   private scheduleSave() {
     if (this.autosaveHeld || !this.storage || this.refused.value) return;

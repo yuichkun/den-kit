@@ -10,6 +10,7 @@ const session = useSession();
 const keyName = useKeys();
 /** The note the A key plays. */
 const pc = ref(COMPUTER_KEYS_START);
+const octaves = 4;
 let keys: ComputerKeys | null = null;
 onMounted(() => {
   keys = computerKeys({
@@ -36,8 +37,8 @@ function onNote(e: Event) {
     :title="`Play with the keys shown (A–K); Z / X change the octave; ${keyName('mod+.')} stops all sound`"
   >
     <dk-keyboard
-      :start="String(pc - 12)"
-      octaves="4"
+      :start="String(Math.max(0, Math.min(pc - 12, 127 - octaves * 12)))"
+      :octaves="String(octaves)"
       :pc="String(pc)"
       :held="session.heldNotes.value.join(',')"
       class="keys"

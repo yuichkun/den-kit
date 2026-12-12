@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { copySelection, paste } from '../../../src/editor/clipboard.ts';
 import { KitSession } from '../../../src/editor/session.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
+import { workAssetUses } from '../../../src/work/asset-uses.ts';
 import { bundleHash, extractBundle } from '../../../src/work/library.ts';
 import { parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { assetsOf } from '../../../src/work/ui.ts';
@@ -413,4 +414,127 @@ describe('pasting a Sampler with its file', () => {
     expect(await pendingAgain).toBe(false);
     expect(session.doc.value).toBe(bass);
   });
+});
+
+describe('pasting pictures', () => {
+  const picture = (color: string) =>
+    new File(
+      [
+        `<svg xmlns="http://www.w3.org/2000/svg"><rect width="8" height="8" fill="${color}"/></svg>`,
+      ],
+      'picture.svg',
+      { type: 'image/svg+xml' },
+    );
+  const path = 'assets/picture.svg';
+  async function copyPicture() {
+    const session = makeSession();
+    const red = await session.addAssetFile(picture('red'));
+    if (!red) throw new Error('Could not add the picture');
+    const rect = { x: 0, y: 0, w: 80, h: 80 };
+    const result = session.commit([
+      {
+        op: 'addElement',
+        element: { id: 'pic1', kind: 'image', asset: path, fit: 'contain', rect },
+      },
+      {
+        op: 'addElement',
+        element: {
+          id: 'caption1',
+          kind: 'text',
+          text: path,
+          style: { fill: [{ kind: 'image', asset: path, fit: 'cover' }] },
+          rect,
+        },
+      },
+      {
+        op: 'addNode',
+        node: {
+          id: 'knob1',
+          type: 'ui.knob',
+          style: { skin: { name: 'image', params: { cap: path } } },
+        },
+      },
+    ]);
+    if (!result.ok) throw result.error;
+    expect(copySelection(session, result.created)).toBe(true);
+    return { session, red };
+  }
+
+  it('keeps both pictures at a name collision and remaps the copied image, fill and skin in one undo step', async () => {
+    const { session, red } = await copyPicture();
+    session.loadStarter('pad');
+    const blue = await session.addAssetFile(picture('blue'));
+    const before = session.doc.value;
+    expect(await paste(session)).toBe(true);
+    const next = 'assets/picture-2.svg';
+    const doc = session.doc.value;
+    expect(assetsOf(doc.files)).toEqual({
+      [path]: blue,
+      [next]: { ...red, id: next, name: 'picture-2.svg' },
+    });
+    expect(doc.ui.elements.pic1).toMatchObject({ asset: next });
+    expect(doc.ui.elements.caption1).toMatchObject({
+      text: path,
+      style: { fill: [{ asset: next }] },
+    });
+    expect(doc.nodes.knob1?.style?.skin?.params?.cap).toBe(next);
+    session.undo();
+    expect(session.doc.value).toEqual({ ...before, revision: session.doc.value.revision });
+  });
+
+  it('leaves the skin picture behind when a control cannot go inside a part', async () => {
+    const { session } = await copyPicture();
+    expect(copySelection(session, ['knob1'])).toBe(true);
+    const dest = withPart();
+    expect(dest.enterPart('tone1')).toBe(true);
+    const before = dest.doc.value;
+    expect(await paste(dest)).toBe(false);
+    expect(dest.doc.value).toBe(before);
+    expect(toasts(dest)).toContain('Nothing to paste here: controls stay in the main patch.');
+  });
+
+  it('refuses an unavailable picture before pasting anything, even with a namesake at the destination', async () => {
+    await copyPicture();
+    const dest = makeSession();
+    await dest.addAssetFile(picture('blue'));
+    const before = dest.doc.value;
+    expect(await paste(dest)).toBe(false);
+    expect(dest.doc.value).toBe(before);
+    expect(toasts(dest).join(' ')).toContain(path);
+  });
+
+  it.each([
+    ['slider', 'track'],
+    ['slider', 'thumb'],
+    ['toggle', 'off'],
+    ['toggle', 'on'],
+    ['button', 'off'],
+    ['button', 'on'],
+  ])(
+    'keeps the %s skin’s %s picture and lists the pasted control under its uses',
+    async (kind, key) => {
+      const session = makeSession();
+      const source = await session.addAssetFile(picture('red'));
+      const result = session.commit([
+        {
+          op: 'addNode',
+          node: {
+            type: `ui.${kind}`,
+            id: 'custom1',
+            style: { skin: { name: 'image', params: { [key]: path } } },
+          },
+        },
+      ]);
+      if (!result.ok) throw result.error;
+      expect(copySelection(session, result.created)).toBe(true);
+      session.loadStarter('pad');
+      await session.addAssetFile(picture('blue'));
+      expect(await paste(session)).toBe(true);
+      const next = 'assets/picture-2.svg';
+      const doc = session.doc.value;
+      expect(assetsOf(doc.files)[next]?.hash).toBe(source?.hash);
+      expect(doc.nodes.custom1?.style?.skin?.params?.[key]).toBe(next);
+      expect(workAssetUses(doc).get(next)).toEqual(['custom1']);
+    },
+  );
 });

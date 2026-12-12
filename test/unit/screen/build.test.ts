@@ -2,11 +2,18 @@ import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { generate } from '../../../src/sound/codegen.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
+import type { PatchNode } from '../../../src/work/schema.ts';
 import { partStarter, starter } from '../../../src/work/starters.ts';
+import { insertIntents } from '../../../src/screen/inserts.ts';
 import { pluginSpec } from '../../../src/screen/build.ts';
 import { moduleBox } from '../../../src/work/layout.ts';
 import { intersects } from '../../../src/screen/edit.ts';
 import { controlFor } from '../../../src/screen/controls.ts';
+
+const box = (node: PatchNode) => {
+  const { width, height } = moduleBox(catalog, node);
+  return { ...node.pos, w: width, h: height };
+};
 
 const knob = (
   id: string,
@@ -35,6 +42,19 @@ const knob = (
 ];
 
 describe('plugin window from a patch', () => {
+  it('keeps a knob clear of a slider on the patch, including after re-adding it', () => {
+    let doc = starter('bass', catalog);
+    const add = (key: string, x: number) => {
+      doc = applyIntents(doc, insertIntents(key, { x, y: 120 }, doc, catalog), catalog).doc;
+    };
+    add('knob', 80);
+    add('slider', 220);
+    expect(intersects(box(doc.nodes.knob1!), box(doc.nodes.slider1!))).toBe(false);
+    doc = applyIntents(doc, [{ op: 'removeNode', id: 'knob1' }], catalog).doc;
+    add('knob', 80);
+    expect(intersects(box(doc.nodes.knob1!), box(doc.nodes.slider1!))).toBe(false);
+  });
+
   it('shows the panel widgets with their values, ranges and probes; widgets off the panel stay off', () => {
     const doc = applyIntents(
       starter('bass', catalog),
@@ -112,13 +132,9 @@ describe('a control made for an input', () => {
     for (const port of ['attack', 'decay', 'sustain', 'release']) {
       const { id, intents } = controlFor(doc, catalog, { node: 'fenv1', port });
       doc = applyIntents(doc, intents, catalog).doc;
-      const box = (key: string) => {
-        const node = doc.nodes[key]!;
-        const { width, height } = moduleBox(catalog, node);
-        return { ...node.pos, w: width, h: height };
-      };
       for (const other of Object.keys(doc.nodes)) {
-        if (other !== id) expect(intersects(box(id), box(other))).toBe(false);
+        if (other !== id)
+          expect(intersects(box(doc.nodes[id]!), box(doc.nodes[other]!))).toBe(false);
       }
     }
   });

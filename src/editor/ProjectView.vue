@@ -108,7 +108,7 @@ function create() {
   }
 }
 function remove() {
-  if (readOnly.value || !project.value?.files[current.value]) return;
+  if (readOnly.value || project.value?.files[current.value] === undefined) return;
   if (!confirm(`Delete ${current.value} from the work? (${keyName('mod+Z')} brings it back.)`))
     return;
   session.commit([{ op: 'setProjectFiles', files: { [current.value]: null } }], {

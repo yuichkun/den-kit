@@ -164,6 +164,30 @@ describe('the patch selection after an add', () => {
 });
 
 describe('undo on the patch', () => {
+  it('nudges only visible modules after undoing and redoing a part', async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    const x = () => kit(page, k => k.doc.value.nodes.filter1.pos.x);
+    await node(page, 'filter1').locator('header').click();
+    await page.keyboard.press('ControlOrMeta+KeyG');
+    await page.keyboard.press('Enter');
+    await page.getByTestId('part-crumbs').waitFor();
+    await node(page, 'filter1').locator('header').click();
+    const start = await x();
+    await page.keyboard.press('ControlOrMeta+KeyZ');
+    await page.keyboard.press('ControlOrMeta+Shift+KeyZ');
+    await node(page, 'filter1').waitFor({ state: 'detached' });
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await x(), start);
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    await page.locator('.mod.part header').click();
+    await page.keyboard.press('Enter');
+    await node(page, 'filter1').locator('header').click();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await x(), start + 12);
+    await page.close();
+  });
+
   it('clears the canvas and inspector selection when the selected copies disappear', async () => {
     const { page } = await openKit(h, { startScreen: true, start: false });
     await page.getByTestId('start-screen').locator('[data-card=bass]').click();
