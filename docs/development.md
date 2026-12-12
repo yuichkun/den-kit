@@ -36,6 +36,10 @@ The development host keeps works in the browser's storage, and starts the projec
 which use BrowserPod, when configured. For manual patch editing without project tools, run
 `BROWSERPOD_API_KEY= vp run dev` in a fresh browser profile.
 
+The version at the bottom of Settings identifies the Git commit used for the build.
+Refresh the development page after switching branches. Rebuild a desktop app to pick up
+a different commit. The hash identifies HEAD and does not include uncommitted edits.
+
 Development settings in a local `.env` file:
 
 | Variable          | Purpose                                                 |

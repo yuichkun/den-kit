@@ -18,7 +18,15 @@ export interface NoAI {
   link: { label: string; url: string };
 }
 
+export interface AppBuild {
+  version: string;
+  /** Full Git commit of this build, or null for a build without Git metadata. */
+  commit: string | null;
+}
+
 export interface Host {
+  /** Available even when the host has no updater. */
+  build?: AppBuild;
   /** Optional diagnostics sink for this host. */
   telemetry?(record: Record<string, unknown>): void;
   /** What den-kit keeps on this computer (docs/architecture.md, Interfaces: Storage). */

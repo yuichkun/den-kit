@@ -22,7 +22,7 @@ import { join, resolve } from 'node:path';
 import { desktopAI } from './ai.ts';
 import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo } from './page/api.ts';
-import type { PageRect } from '../src/host/index.ts';
+import type { AppBuild, PageRect } from '../src/host/index.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
 import { checkPodKey } from './pod-key.ts';
 import { allowedPermission, workPermission } from './permissions.ts';
@@ -47,10 +47,10 @@ let quitting = false;
 let shutdownComplete = false;
 
 // One stable application identity and storage root for development, installed versions and updates.
+const metadata = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'));
+const build: AppBuild = { version: app.getVersion(), commit: metadata.denKitCommit ?? null };
 const testInstaller =
-  process.platform === 'win32' &&
-  app.isPackaged &&
-  JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).denKitTestBuild === true;
+  process.platform === 'win32' && app.isPackaged && metadata.denKitTestBuild === true;
 app.setName(testInstaller ? 'den-kit Test' : 'den-kit');
 beforeReady(app);
 /** The hosts den-kit's own page connects to (BrowserPod); everything else goes through the sandbox's rules. */
@@ -91,7 +91,7 @@ function trusted(event: IpcMainInvokeEvent | IpcMainEvent) {
 }
 function info(): DesktopInfo {
   return {
-    version: app.getVersion(),
+    version: build.version,
     podConfigured: !!operator.browserPodKey,
     update: updates.status,
   };
@@ -188,9 +188,15 @@ async function start() {
   const resources = app.isPackaged ? process.resourcesPath : resolve(root, '../resources');
   const icon = nativeImage.createFromPath(join(resources, 'icon.png'));
   app.dock?.setIcon(icon);
+  const shortCommit = build.commit?.slice(0, 8);
   app.setAboutPanelOptions({
     applicationName: 'den-kit',
-    applicationVersion: app.getVersion(),
+    // macOS puts the build number in parentheses beside the application version.
+    applicationVersion:
+      shortCommit && process.platform !== 'darwin'
+        ? `${build.version} (${shortCommit})`
+        : build.version,
+    version: shortCommit,
     iconPath: join(resources, 'icon.png'),
   });
   if ((await offerMoveToApplications()) === 'moved') return; // The moved copy relaunches itself.
@@ -224,7 +230,7 @@ async function start() {
   ipcMain.on('den-kit:runtime', event => {
     try {
       trusted(event);
-      event.returnValue = { token: bridge!.token, apiKey: operator.browserPodKey ?? null };
+      event.returnValue = { build, token: bridge!.token, apiKey: operator.browserPodKey ?? null };
     } catch {
       event.returnValue = null;
     }

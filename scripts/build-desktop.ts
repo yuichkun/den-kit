@@ -2,6 +2,7 @@ import { build } from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCommit } from './build-commit.ts';
 import { loadEnvFile } from '../bridge/env.ts';
 import { BUNDLED_PACKAGES, desktopLicenses } from './licenses.ts';
 
@@ -10,6 +11,7 @@ const staging = join(root, '.desktop-build');
 const app = join(staging, 'app');
 const resources = join(staging, 'resources');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const commit = buildCommit(root);
 const usesOperatorKey = process.platform !== 'win32';
 const env: NodeJS.ProcessEnv = usesOperatorKey ? { ...process.env } : {};
 if (usesOperatorKey) loadEnvFile(join(root, '.env'), env);
@@ -81,6 +83,7 @@ writeFileSync(
     {
       name: 'den-kit',
       version: pkg.version,
+      denKitCommit: commit,
       description: pkg.description,
       author: pkg.author,
       license: pkg.license,

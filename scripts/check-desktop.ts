@@ -174,6 +174,15 @@ try {
   await page.getByTestId('settings-theme').waitFor();
   const settings = page.getByTestId('desktop-settings');
   await settings.getByRole('heading', { name: 'AI connections' }).waitFor();
+  if (process.env.GITHUB_SHA) {
+    const version = await app.evaluate(({ app }) => app.getVersion());
+    const label = settings.getByTestId('app-version');
+    assert.equal(
+      await label.innerText(),
+      `den-kit ${version} (${process.env.GITHUB_SHA.slice(0, 8)})`,
+    );
+    assert.equal(await label.getAttribute('title'), process.env.GITHUB_SHA);
+  }
   assert.doesNotMatch(await settings.innerText(), /BrowserPod/i);
   assert.ok(await settings.getByRole('region', { name: 'OpenAI API key' }).isVisible());
   assert.ok(await settings.getByRole('checkbox', { name: 'Clip output at ±0.98' }).isChecked());

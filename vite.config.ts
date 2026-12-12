@@ -15,6 +15,7 @@ import {
   CANVAS_WORKER_SCRIPTS,
   isCanvasWorkerScript,
 } from './src/screen/canvas-policy.ts';
+import { buildCommit } from './scripts/build-commit.ts';
 import { bundledPackages } from './scripts/licenses.ts';
 import { build } from 'esbuild';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
@@ -157,6 +158,21 @@ function kitVirtual(): Plugin {
     enforce: 'pre',
     configResolved(config) {
       serving = config.command === 'serve';
+    },
+    // Read on each development page load so switching branches needs only a refresh.
+    transformIndexHtml(_, ctx) {
+      if (!ctx.server || resolve(ctx.filename) !== join(kit, 'index.html')) return;
+      const { version } = JSON.parse(readFileSync(join(kit, 'package.json'), 'utf8'));
+      return [
+        {
+          tag: 'meta',
+          attrs: {
+            name: 'den-kit-version',
+            content: version,
+            'data-commit': buildCommit(kit) ?? '',
+          },
+        },
+      ];
     },
     resolveId(id) {
       if (id.startsWith('virtual:kit-')) return `\0${id}`;

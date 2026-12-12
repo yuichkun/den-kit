@@ -3,7 +3,7 @@
 import { useSession } from './context.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { AIAccess, AISettings, AISettingsControl } from '../host/ai.ts';
-import type { Lifecycle } from '../host/index.ts';
+import type { AppBuild, Lifecycle } from '../host/index.ts';
 import {
   effortLabel,
   settingsError,
@@ -20,6 +20,7 @@ import { holdKeys } from './keys.ts';
 const props = defineProps<{
   settings?: AISettingsControl | null;
   access?: AIAccess | null;
+  build?: AppBuild;
   lifecycle: Lifecycle | null;
 }>();
 const emit = defineEmits<{ close: [] }>();
@@ -45,6 +46,11 @@ const api = {
 const dialog = ref<HTMLElement | null>(null);
 const previousFocus = document.activeElement as HTMLElement | null;
 const info = ref<SettingsInfo | null>(null);
+const version = computed(() => {
+  const { build } = props;
+  if (build?.commit) return `${build.version} (${build.commit.slice(0, 8)})`;
+  return build?.version ?? info.value?.version;
+});
 const model = ref('');
 const effort = ref('');
 /** The person's speed: kept while they look at a model without it, which shows the standard speed. */
@@ -250,7 +256,7 @@ onBeforeUnmount(() => {
           Mute and reset the patch if a sample is invalid or its magnitude exceeds 64.
         </p>
       </div>
-      <div v-if="info && (info.access || info.ai || update || info.version)" class="settings-body">
+      <div v-if="info && (info.access || info.ai || update)" class="settings-body">
         <template v-if="info.access">
           <h3>AI connections</h3>
           <section
@@ -391,10 +397,12 @@ onBeforeUnmount(() => {
           </p>
           <p v-else-if="update.install" class="help">Your work is saved before den-kit restarts.</p>
         </template>
-        <footer v-if="info.version">den-kit {{ info.version }}</footer>
       </div>
       <p v-else-if="managed && loading" class="settings-body" role="status">Loading settings…</p>
       <p v-if="error || loadError" class="settings-error" role="alert">{{ error || loadError }}</p>
+      <footer v-if="version" data-testid="app-version" :title="build?.commit ?? undefined">
+        den-kit {{ version }}
+      </footer>
     </section>
   </div>
 </template>
@@ -456,7 +464,8 @@ footer {
   font-size: 12px;
 }
 footer {
-  margin-top: 24px;
+  margin: 4px 24px 20px;
+  user-select: text;
 }
 label {
   display: flex;
