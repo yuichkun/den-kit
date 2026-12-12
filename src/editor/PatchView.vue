@@ -35,7 +35,13 @@ import { signalKind, typeGroup } from './grid-style.ts';
 import { theme } from './theme.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
 import { clearSpot } from './placement.ts';
-import { claimEnter, codeEditorOpen, inspectorNavigation, startScreenOpen } from './keys.ts';
+import {
+  claimEnter,
+  codeEditorOpen,
+  composing,
+  inspectorNavigation,
+  startScreenOpen,
+} from './keys.ts';
 import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
 import { steadyList } from './steady.ts';
@@ -505,11 +511,18 @@ function unpack() {
   );
   if (r.ok) session.select(r.created);
 }
-function enter(id: string) {
-  if (!session.enterPart(id))
+const editingComment = ref<string | null>(null);
+watch([session.loadEpoch, session.scope], () => (editingComment.value = null));
+function openNode(id: string) {
+  const node = session.doc.value.nodes[id];
+  if (!node || !here(node) || inking.value) return false;
+  if (node.type === 'kit.comment') editingComment.value = id;
+  else if (node.type !== 'kit.part') return false;
+  else if (!session.enterPart(id))
     session.toast('warn', 'That part cannot be opened (its definition is missing).');
+  return true;
 }
-/** Enter on one selected part goes inside it (claimed before the AI panel takes Enter for its prompt). */
+/** Enter opens a selected part or comment before the AI panel takes Enter for its prompt. */
 function onEnter(e: KeyboardEvent): boolean {
   if (
     e.key !== 'Enter' ||
@@ -517,25 +530,21 @@ function onEnter(e: KeyboardEvent): boolean {
     e.ctrlKey ||
     e.altKey ||
     e.shiftKey ||
-    e.isComposing ||
+    composing(e) ||
     e.defaultPrevented ||
     typing(e) ||
+    (e.target instanceof Element && e.target.closest('button, [role=button], [role=switch]')) ||
     palette.value ||
     startScreenOpen() ||
     codeEditorOpen() ||
     session.selection.value.length !== 1
   )
     return false;
-  const id = session.selection.value[0]!;
-  if (session.doc.value.nodes[id]?.type !== 'kit.part') return false;
+  if (!openNode(session.selection.value[0]!)) return false;
   e.preventDefault();
-  enter(id);
   return true;
 }
 const releaseEnter = claimEnter(onEnter);
-function onNodeDoubleClick(e: { node: { id: string } }) {
-  if (session.doc.value.nodes[e.node.id]?.type === 'kit.part') enter(e.node.id);
-}
 function partName(id: string) {
   const part = session.doc.value.nodes[id]?.part;
   return (part && session.doc.value.parts[part]?.name) || id;
@@ -782,12 +791,17 @@ defineExpose({ openPalette, fit });
         @edges-change="onEdgesChange"
         @pane-click="palette = null"
         @pane-context-menu="(e: MouseEvent) => e.preventDefault()"
-        @node-double-click="onNodeDoubleClick"
+        @node-double-click="({ node }) => openNode(node.id)"
         @dblclick="(e: MouseEvent) => onEmptyPatch(e.target) && openPalette(e)"
       >
-        <template #node-kit="nodeProps"
-          ><KitNode v-bind="nodeProps" @edit-code="id => emit('edit-code', id)"
-        /></template>
+        <template #node-kit="nodeProps">
+          <KitNode
+            v-bind="nodeProps"
+            :editing-comment="editingComment === nodeProps.id"
+            @close-comment="editingComment = null"
+            @edit-code="id => emit('edit-code', id)"
+          />
+        </template>
         <template #edge-kit="edgeProps"><KitEdge v-bind="edgeProps" /></template>
         <Background
           v-if="theme.canvas !== 'plain'"

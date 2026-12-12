@@ -431,7 +431,31 @@ async function exportPatch() {
     session.toast('error', error instanceof Error ? error.message : String(error));
     return;
   }
-  const blob = new Blob([bytes as BlobPart], { type: 'application/zip' });
+  download(filename, bytes);
+}
+const copying = ref(false);
+async function exportCopy({ raw, taken }: { raw: string; taken: number }) {
+  if (copying.value) return;
+  copying.value = true;
+  menu.value = false;
+  try {
+    const bytes = await session.exportAutosaveCopy(raw);
+    const name = `Autosave-${taken}`;
+    if (bytes) download(workFileName(name), bytes);
+    else download(name + '.txt', raw);
+  } catch (error) {
+    session.toast(
+      'error',
+      `Could not export the autosave: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  } finally {
+    copying.value = false;
+  }
+}
+function download(filename: string, data: string | Uint8Array) {
+  const blob = new Blob([data as BlobPart], {
+    type: typeof data === 'string' ? 'text/plain' : 'application/zip',
+  });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = filename;
@@ -497,6 +521,19 @@ async function importPatch(e: Event) {
             <span class="menu-note">Replaces the current patch</span>
           </button>
           <button @click="exportPatch">Export</button>
+          <template v-if="session.autosaveCopies.value.length">
+            <hr />
+            <span class="menu-head">Export autosave copy</span>
+            <button
+              v-for="copy in session.autosaveCopies.value"
+              :key="copy.taken"
+              :disabled="copying"
+              data-testid="export-autosave"
+              @click="exportCopy(copy)"
+            >
+              {{ new Date(copy.taken).toLocaleString() }}
+            </button>
+          </template>
         </div>
         <input
           ref="fileInput"

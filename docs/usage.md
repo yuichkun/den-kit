@@ -85,6 +85,10 @@ screen with `Esc` or `⇧⌘F` before switching views with `⌥⌘E` or editing 
 | `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
 | `⌘J`                              | Show or hide the AI panel.                    |
 
+To edit a **Comment** on the patch, double-click it or select it and press `Enter`.
+Click elsewhere or press `⌘Enter` to save, or press `Esc` to cancel. One undo restores
+the previous text.
+
 When a thick cable feeds another stacked module or Splay's **In**, select both ends
 to make a part. If you select just one end, den-kit names the two modules and keeps
 the patch as it is so the copies stay separate.
@@ -136,6 +140,12 @@ importing a work file replaces the current work. Export it first to keep it. Use
 work and the contents of its files, so it opens on another computer; use it for backups.
 It also carries the work's playable build when den-kit can make one. A file may hold at
 most 100 MB (a text file 1 MB), and a work at most 2,000 files and 500 MB together.
+
+If den-kit cannot open the autosave, choose a date under **Patch → Export autosave copy**.
+This leaves the current patch alone. Save your current work before importing the copy.
+The copy carries the original patch and available files, without a playable build. It may
+need the version of den-kit that saved it. If the record is too damaged to identify a
+patch, you can save the original text for manual recovery.
 
 While the Patch menu shows **Importing…**, New and Import are unavailable. If you undo or
 redo a work replacement during the import, den-kit keeps the work you switched to.

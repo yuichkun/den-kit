@@ -4,7 +4,16 @@
 // cap (hardware cap with a printed scale; line, dot or chicken-head pointer),
 // dot (soft round button with a travelling dot), image (your picture, turned).
 import { Knob, listen } from '../../behaviors/index.ts';
-import { BASE_CSS, DkElement, arc, col, formatValue, safeUrl, toUnit } from './base.ts';
+import {
+  BASE_CSS,
+  DkElement,
+  INSIDE_VALUE,
+  arc,
+  col,
+  formatValue,
+  safeUrl,
+  toUnit,
+} from './base.ts';
 
 const FROM = -135,
   TO = 135;
@@ -23,7 +32,6 @@ export class DkKnob extends DkElement {
   ];
   protected static override readonly painted = ['value'];
   private angles = { from: FROM, to: TO };
-  private valueInside = false;
   /** Room inside the dial for the value (radius, in the 40-unit dial). */
   private innerRadius = 11;
   private readonly knob = new Knob({ min: 0, max: 1 });
@@ -66,21 +74,24 @@ export class DkKnob extends DkElement {
         ? { from: this.p(params, 'from', FROM), to: this.p(params, 'to', TO) }
         : { from: FROM, to: TO };
     const valueDefault = skin === 'ring' ? 'inside' : 'bottom';
-    this.valueInside = this.p(params, 'value', valueDefault) === 'inside';
+    const inside = this.p(params, 'value', valueDefault) === 'inside';
+    const readout = inside && skin !== 'ring' ? INSIDE_VALUE : '';
     const dial =
       skin === 'image'
         ? this.imageDial(params)
-        : `<svg viewBox="-5 -5 50 50" part="dial" class="dial-svg">${this.svg(skin, params)}</svg>`;
+        : `<svg viewBox="-5 -5 50 50" part="dial" class="dial-svg">${this.svg(skin, params, inside)}</svg>`;
     this.root.innerHTML = `<style>${BASE_CSS}
       .wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:2px;overflow:hidden}
       .wrap>.label,.wrap>.value{max-width:100%}
       .dial{position:relative;flex:1 1 auto;min-height:20px;width:100%;display:flex;align-items:center;justify-content:center;cursor:ns-resize}
       .dial-svg{width:100%;height:100%;overflow:visible}
-      .inside{font-family:var(--dk-value-font,var(--dk-font,system-ui));font-variant-numeric:tabular-nums}
+      .dial:has(.value){container-type:size}
+      .dial-svg + .value{max-width:31.5cqmin;font-size:9.5cqmin;line-height:1;max-height:2em;white-space:normal;padding:0;background:none;color:var(--dk-value-color,var(--dk-pointer,#111))}
+      text.inside{font-family:var(--dk-value-font,var(--dk-font,system-ui));font-variant-numeric:tabular-nums}
       .imgs{position:relative;height:100%;aspect-ratio:1;max-width:100%}
       .imgs img{position:absolute;inset:0;margin:auto;width:calc(var(--size,1)*100%);height:calc(var(--size,1)*100%);object-fit:contain;pointer-events:none;-webkit-user-drag:none}
       </style>
-      <div class="wrap" part="wrap">${this.layout(`<div class="dial">${dial}</div>`, params, { valueDefault })}</div>`;
+      <div class="wrap" part="wrap">${this.layout(`<div class="dial">${dial}${readout}</div>`, params, { valueDefault })}</div>`;
     const { min, max, log } = this.range();
     this.knob.setRange({
       min,
@@ -122,27 +133,31 @@ export class DkKnob extends DkElement {
     this.paint();
   }
 
-  private svg(skin: string, params: Record<string, unknown>): string {
+  private svg(skin: string, params: Record<string, unknown>, inside: boolean): string {
     const P = ((k: string, d: string | number | boolean) => this.p(params, k, d as never)) as {
       (k: string, d: string): string;
       (k: string, d: number): number;
       (k: string, d: boolean): boolean;
     };
-    const inside = this.valueInside
-      ? `<text class="inside" x="20" y="20.5" text-anchor="middle" dominant-baseline="middle" style="fill:var(--dk-value-color,var(--dk-fg))"></text>`
-      : '';
-    this.innerRadius =
-      skin === 'ring' ? 15 - P('thickness', 6) / 2 - 0.6 : skin === 'cap' ? 11 : 11;
     if (skin === 'ring') {
+      const readout = inside
+        ? `<text class="inside" x="20" y="20.5" text-anchor="middle" dominant-baseline="middle" style="fill:var(--dk-value-color,var(--dk-fg))"></text>`
+        : '';
       const w = P('thickness', 6),
         round = P('round', true) ? 'round' : 'butt',
         ticks = P('ticks', 0);
+      this.innerRadius = 15 - w / 2 - 0.6;
       const marks = Array.from({ length: ticks }, (_, i) => {
         const a = ((FROM + ((TO - FROM) * i) / Math.max(1, ticks - 1)) * Math.PI) / 180;
         return `<line x1="${20 + 19 * Math.sin(a)}" y1="${20 - 19 * Math.cos(a)}" x2="${20 + 21.5 * Math.sin(a)}" y2="${20 - 21.5 * Math.cos(a)}" style="stroke:${col(P('track', 'track'))};stroke-width:1"/>`;
       }).join('');
-      return `${marks}<path d="${arc(FROM, TO)}" style="stroke:${col(P('track', 'track'))};stroke-width:${w};stroke-linecap:${round};fill:none"/><path class="arc" style="stroke:${col(P('arc', 'accent'))};stroke-width:${w};stroke-linecap:${round};fill:none"/>${inside}`;
+      return `${marks}<path d="${arc(FROM, TO)}" style="stroke:${col(P('track', 'track'))};stroke-width:${w};stroke-linecap:${round};fill:none"/><path class="arc" style="stroke:${col(P('arc', 'accent'))};stroke-width:${w};stroke-linecap:${round};fill:none"/>${readout}`;
     }
+    // Reserve the centre for two lines (value and unit), clear of the rotating pointer.
+    // A solid cap behind them keeps the pointer ink readable even on a shaded face.
+    const center = inside
+      ? `<circle class="face" cx="20" cy="20" r="9.25" style="fill:${col(P('cap', 'knob'))}"/>`
+      : '';
     if (skin === 'cap') {
       const ticks = P('ticks', 11),
         numbers = P('numbers', false),
@@ -162,16 +177,16 @@ export class DkKnob extends DkElement {
         : '';
       const body =
         shape === 'chicken'
-          ? `<circle cx="20" cy="20" r="9.5" style="fill:${cap}"/><path d="M17.2 20 L19 3.2 Q20 2.2 21 3.2 L22.8 20 Z" style="fill:${cap}"/><line x1="20" y1="5" x2="20" y2="14" style="stroke:${pointer};stroke-width:1.4;stroke-linecap:round"/>`
+          ? `<circle cx="20" cy="20" r="9.5" style="fill:${cap}"/><path d="M17.2 20 L19 3.2 Q20 2.2 21 3.2 L22.8 20 Z" style="fill:${cap}"/><line x1="20" y1="5" x2="20" y2="${inside ? 10 : 14}" style="stroke:${pointer};stroke-width:1.4;stroke-linecap:round"/>`
           : shape === 'dot'
-            ? `<circle cx="20" cy="10.2" r="1.7" style="fill:${pointer}"/>`
-            : `<line x1="20" y1="15.5" x2="20" y2="8.2" style="stroke:${pointer};stroke-width:1.8;stroke-linecap:round"/>`;
+            ? `<circle cx="20" cy="${inside ? 9.2 : 10.2}" r="1.7" style="fill:${pointer}"/>`
+            : `<line x1="20" y1="${inside ? 10 : 15.5}" x2="20" y2="8.2" style="stroke:${pointer};stroke-width:1.8;stroke-linecap:round"/>`;
       const skirt =
         shape === 'chicken'
           ? ''
           : `<circle cx="20" cy="20" r="16" style="fill:color-mix(in srgb, ${cap} 55%, #000)"/><circle cx="20" cy="20" r="12.6" style="fill:url(#capfill);filter:drop-shadow(0 .6px .8px #0008)"/>`;
       return `<defs><radialGradient id="capfill" cx="38%" cy="32%" r="75%"><stop offset="0" style="stop-color:color-mix(in srgb, ${cap} 70%, #fff)"/><stop offset=".6" style="stop-color:${cap}"/><stop offset="1" style="stop-color:color-mix(in srgb, ${cap} 75%, #000)"/></radialGradient></defs>
-        ${marks}${nums}${skirt}<g class="rot" style="filter:drop-shadow(0 .5px .6px #0009)">${body}</g>${inside}`;
+        ${marks}${nums}${skirt}<g class="rot" style="filter:drop-shadow(0 .5px .6px #0009)">${body}</g>${center}`;
     }
     if (skin === 'dot') {
       const soft = Math.min(1, Math.max(0, P('soft', 0.6))),
@@ -180,13 +195,13 @@ export class DkKnob extends DkElement {
         ? `<path d="${arc(FROM, TO, 17.5)}" style="stroke:var(--dk-track);stroke-width:1.2;fill:none;opacity:.6"/><path class="arc" style="stroke:${col(P('dot', 'accent'))};stroke-width:1.2;fill:none"/>`
         : '';
       return `<defs><radialGradient id="soft" cx="35%" cy="30%" r="80%"><stop offset="0" style="stop-color:color-mix(in srgb, ${cap} ${100 - 40 * soft}%, #fff)"/><stop offset="1" style="stop-color:color-mix(in srgb, ${cap} ${100 - 35 * soft}%, #000)"/></radialGradient></defs>
-        ${ring}<circle cx="20" cy="20" r="14" style="fill:url(#soft);filter:drop-shadow(0 ${1 + 2 * soft}px ${1 + 3 * soft}px #0007)"/><g class="rot"><circle cx="20" cy="9.6" r="1.9" style="fill:${col(P('dot', 'accent'))};filter:drop-shadow(0 0 1.2px ${col(P('dot', 'accent'))})"/></g>${inside}`;
+        ${ring}<circle cx="20" cy="20" r="14" style="fill:url(#soft);filter:drop-shadow(0 ${1 + 2 * soft}px ${1 + 3 * soft}px #0007)"/><g class="rot"><circle cx="20" cy="${inside ? 8.5 : 9.6}" r="1.9" style="fill:${col(P('dot', 'accent'))};filter:drop-shadow(0 0 1.2px ${col(P('dot', 'accent'))})"/></g>${center}`;
     }
     // classic
     const w = P('arcWidth', 3.5);
     return `<path d="${arc(FROM, TO)}" style="stroke:${col(P('track', 'track'))};stroke-width:${w};fill:none"/><path class="arc" style="stroke:${col(P('arc', 'accent'))};stroke-width:${w};fill:none"/>
       <circle cx="20" cy="20" r="11.5" style="fill:${col(P('cap', 'knob'))};filter:drop-shadow(0 1px 1px #0009)"/>
-      <g class="rot"><line x1="20" y1="18.5" x2="20" y2="11.5" style="stroke:${col(P('pointer', 'pointer'))};stroke-width:2.6;stroke-linecap:round"/></g>${inside}`;
+      <g class="rot"><line x1="20" y1="${inside ? 10.5 : 18.5}" x2="20" y2="${inside ? 9.8 : 11.5}" style="stroke:${col(P('pointer', 'pointer'))};stroke-width:2.6;stroke-linecap:round"/></g>${center}`;
   }
 
   private imageDial(params: Record<string, unknown>): string {
@@ -211,18 +226,18 @@ export class DkKnob extends DkElement {
       rot.setAttribute('transform', `rotate(${angle.toFixed(2)} 20 20)`);
     else if (rot) rot.style.transform = `rotate(${angle.toFixed(2)}deg)`;
     const text = formatValue(this.value, this.getAttribute('unit') ?? '');
-    const inside = this.$<SVGTextElement>('.inside');
+    const inside = this.$<SVGTextElement>('text.inside');
     if (inside) {
       inside.textContent = text;
       // Fit the readout inside the ring: about 0.6 em per character across the inner diameter.
       const inner = this.innerRadius * 2 * 0.86;
-      inside.style.fontSize = `${Math.max(3, Math.min(this.skinName === 'ring' ? 7.4 : 5.5, inner / (Math.max(3, text.length) * 0.6))).toFixed(2)}px`;
+      inside.style.fontSize = `${Math.max(3, Math.min(7.4, inner / (Math.max(3, text.length) * 0.6))).toFixed(2)}px`;
     }
-    const below = this.$<HTMLElement>('.value');
-    if (below) {
-      const grew = below.textContent?.length !== text.length;
-      below.textContent = text;
-      if (grew) this.fit(below);
+    const row = this.$<HTMLElement>('.value');
+    if (row) {
+      const grew = row.textContent?.length !== text.length;
+      row.textContent = text;
+      if (grew) this.fit(row);
     }
     this.setAttribute('aria-valuenow', String(this.value));
     this.setAttribute('aria-valuetext', text);

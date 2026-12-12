@@ -14,7 +14,11 @@ export const BASE_CSS = `:host(:focus-visible){outline:2px solid var(--dk-accent
 :host{display:block;isolation:isolate;box-sizing:border-box;width:100%;height:100%;color:var(--dk-fg,#e6e8ec);font-family:var(--dk-label-font,var(--dk-font,system-ui,sans-serif));font-size:var(--dk-label-size,11px);user-select:none;-webkit-user-select:none;touch-action:none}
 *{box-sizing:border-box}
 .label{text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dk-label-color,var(--dk-fg,#e6e8ec));font-weight:var(--dk-label-weight,400);letter-spacing:var(--dk-label-spacing,0);text-transform:var(--dk-label-case,none);font-style:var(--dk-label-style,normal);text-shadow:var(--dk-label-shadow,none);-webkit-text-stroke:var(--dk-label-stroke,0);line-height:1.2;opacity:.9;flex:none}
-.value{text-align:center;white-space:nowrap;font-family:var(--dk-value-font,var(--dk-font,system-ui));font-variant-numeric:tabular-nums;color:var(--dk-value-color,var(--dk-fg,#e6e8ec));text-shadow:var(--dk-label-shadow,none);opacity:.75;font-size:.92em;line-height:1.2;flex:none}`;
+.value{text-align:center;white-space:nowrap;font-family:var(--dk-value-font,var(--dk-font,system-ui));font-variant-numeric:tabular-nums;color:var(--dk-value-color,var(--dk-fg,#e6e8ec));text-shadow:var(--dk-label-shadow,none);opacity:.75;font-size:.92em;line-height:1.2;flex:none}
+.value.inside{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:100%;width:max-content;overflow:hidden;text-overflow:ellipsis;padding:1px .3em;pointer-events:none;background:var(--dk-bg,#2c2c2c);border-radius:3px;opacity:1}`;
+
+// A moving part or a picture can put any colour behind this text. Give it the work's own surface.
+export const INSIDE_VALUE = '<div class="value inside" part="value"></div>';
 
 const TOKENS = ['bg', 'fg', 'accent', 'track', 'knob', 'pointer', 'muted', 'glow'];
 /** A colour parameter as CSS: tokens become their custom property. */
