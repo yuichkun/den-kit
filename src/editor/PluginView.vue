@@ -815,8 +815,12 @@ const selectionBox = computed(() => {
         </template>
         <template #empty>
           <div class="empty" data-testid="plugin-empty">
-            <p>
-              Nothing on the plugin yet. Press <kbd>{{ keyName('mod+E') }}</kbd> to edit, then
+            <p v-if="focus">Nothing on the plugin yet. Exit full screen to edit.</p>
+            <p v-else>
+              Nothing on the plugin yet. Press
+              <template v-if="!edit"
+                ><kbd>{{ keyName('mod+E') }}</kbd> to edit, then</template
+              >
               <kbd>{{ keyName('shift+Space') }}</kbd> to add text, shapes, pictures or controls — or
               in the patch, press “→ Plugin” next to a knob.
             </p>

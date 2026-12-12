@@ -4,6 +4,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import { THEMES } from '../../src/editor/theme.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
@@ -41,6 +42,22 @@ after(async () => {
 });
 
 describe('key names', () => {
+  it('only advertises requests on the start overlay when the host offers them', async () => {
+    const { page, errors } = await openKit(h, { start: false, startScreen: true });
+    await page.getByTestId('start-screen').waitFor();
+    // The dev host can provide an offline request panel. Model a host without one.
+    await kit(page, k => {
+      k.requests = null;
+    });
+    await page.keyboard.press('Escape');
+    const overlay = page.getByTestId('start-overlay');
+    await overlay.waitFor();
+    assert.doesNotMatch(await overlay.innerText(), /type a request/);
+    assert.match(await overlay.innerText(), /play/);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   for (const system of ['Windows', 'Linux'] as const) {
     it(`on ${system}, the screens name Ctrl, Alt and Shift, never a Mac's keys`, async () => {
       const { page, errors } = await openKit(h, {
@@ -65,25 +82,44 @@ describe('key names', () => {
     });
   }
 
-  it('on Windows, the toolbar keeps to one line in a 1366×768 window at 150%', async () => {
+  it('on Windows, the toolbar keeps to one line in every theme in a narrow window', async () => {
     const { page, errors } = await openKit(h, {
       initScript: onSystem('Windows'),
       viewport: { width: Math.round(1366 / 1.5), height: Math.round(768 / 1.5) },
     });
     await waitCompiled(page);
-    // The AI panel folds away in this window, and its button names Ctrl+J on the toolbar.
-    const bar = await page.evaluate(() => {
-      const middle = (q: string) => {
-        const r = document.querySelector(q)!.getBoundingClientRect();
-        return (r.top + r.bottom) / 2;
-      };
-      return {
-        ai: document.querySelector('[data-testid=ai-open]')!.textContent,
-        apart: Math.abs(middle('[data-testid=patch-name]') - middle('[data-testid=ai-open]')),
-      };
-    });
-    assert.match(bar.ai ?? '', /Ctrl\+J/);
-    assert.ok(bar.apart < 2, `the AI button is ${bar.apart}px from the name's line`);
+    const check = async () => {
+      assert.match(await page.getByTestId('ai-open').innerText(), /Ctrl\+J/);
+      const aligned = await page.locator('.toolbar').evaluate(bar => {
+        const { top, height } = bar.getBoundingClientRect();
+        return [...bar.querySelectorAll('button, input[type=text]')].every(e => {
+          const r = e.getBoundingClientRect();
+          return (
+            r.width > 0 &&
+            r.right <= innerWidth &&
+            Math.abs(r.top + r.height / 2 - (top + height / 2)) < 2
+          );
+        });
+      });
+      assert.ok(
+        aligned,
+        `${page.viewportSize()?.width}px, ${await page.evaluate(() => document.documentElement.dataset.theme)}`,
+      );
+    };
+    await check();
+    await page.keyboard.press('Control+Alt+KeyN');
+    await page.click('[data-work=breath]');
+    await waitCompiled(page);
+    for (const width of [853, 890]) {
+      await page.setViewportSize({ width, height: 540 });
+      for (const { id } of THEMES) {
+        await page.evaluate(async theme => {
+          document.documentElement.dataset.theme = theme;
+          await document.fonts.ready;
+        }, id);
+        await check();
+      }
+    }
     assert.deepEqual(errors, []);
     await page.close();
   });
