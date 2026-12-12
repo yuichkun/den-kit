@@ -261,6 +261,10 @@ function removeMine(id: string) {
   padding: 2px 8px;
   font-size: 12px;
 }
+.search::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
 .catgrid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);

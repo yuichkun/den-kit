@@ -14,8 +14,13 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  verify:
+  suites:
     runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Separate runners keep the browser and audio tests serial on each machine.
+        suite: [checks, integration, 1/9, 2/9, 3/9, 4/9, 5/9, 6/9, 7/9, 8/9, 9/9]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,11 +33,40 @@ jobs:
       # vp comes from the lockfile like every other dependency, not from an outside install script.
       - run: npm ci
       - run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
-      - run: vp check
-      - run: vp exec playwright install --with-deps chromium
-      - run: vp run build
-      - run: vp run test
-      - run: vp run test:stories
+      - if: matrix.suite != 'integration'
+        run: vp exec playwright install --with-deps --only-shell chromium
+      - name: Check source, types, unit tests and stories
+        if: matrix.suite == 'checks'
+        run: |
+          vp check
+          vp run build
+          vp run test:unit
+          vp run test:stories
+      # The checks runner already type-checks this commit. Build just the files needed here.
+      - name: Run integration tests
+        if: matrix.suite == 'integration'
+        run: |
+          vp build
+          vp build --config vite.player.config.ts
+          vp run test:integration
+      - name: Run browser tests
+        if: contains(matrix.suite, '/')
+        env:
+          SHARD: ${{ matrix.suite }}
+        run: |
+          vp build --config vite.player.config.ts
+          node scripts/e2e-shard.ts "$SHARD"
+
+  # Branch protection requires this name. A failed or cancelled suite must fail the check.
+  verify:
+    needs: suites
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.suites.result }}
+        run: test "$RESULT" = success
 
   # Package both Mac architectures without signing, secrets or publication, so packaging problems show up
   # in the pull request instead of in a release.

@@ -1,8 +1,8 @@
-// Settings keeps editor shortcuts inside the dialog until it closes.
+// Settings and New hold the editor keys but still let the person stop sound.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
@@ -29,6 +29,48 @@ const editor = (page: Page) =>
     inDialog: !!document.activeElement?.closest('[role=dialog]'),
   }));
 const dialogOpen = (page: Page) => page.evaluate(d => !!document.querySelector(d), DIALOG);
+
+it('stops Rain Field in Settings and New without closing them or moving focus', async () => {
+  const { page, errors } = await openKit(h);
+  await waitCompiled(page);
+  await page.keyboard.press('Control+Alt+KeyN');
+  await page.locator('[data-work=rain]').click();
+  await page.getByTestId('start-screen').waitFor({ state: 'detached' });
+  assert.equal((await waitCompiled(page)).status, 'ok');
+  await page.waitForFunction(() => {
+    const k = (window as any).__kit;
+    return k.engine.currentHash === k.generated.value.hash;
+  });
+  const revision = await kit(page, k => k.doc.value.revision);
+  async function stop(chord: string) {
+    assert.ok((await outputPeak(page, 600)) > 0.01);
+    await page.keyboard.press(chord);
+    assert.equal(await kit(page, k => k.soundStopped.value), true);
+    await page.waitForTimeout(150);
+    const peak = await outputPeak(page);
+    assert.ok(peak >= 0 && peak < 0.001);
+    assert.equal(await kit(page, k => k.doc.value.revision), revision);
+  }
+  await openSettings(page);
+  await page.getByTestId('settings-theme').focus();
+  await stop('Meta+Period');
+  assert.equal((await editor(page)).inDialog, true);
+  await page.keyboard.press('Escape');
+  assert.equal(await dialogOpen(page), false);
+  await page.keyboard.press('a');
+  await page.keyboard.press('Control+Alt+KeyN');
+  const work = page.locator('.work.current');
+  await work.waitFor();
+  assert.ok(await work.evaluate(el => el === document.activeElement));
+  await stop('Control+Period');
+  assert.ok(await work.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Escape');
+  await page.getByTestId('start-screen').waitFor({ state: 'detached' });
+  await page.keyboard.press('a');
+  await stop('Control+Period');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
 
 describe('keys while Settings is open', () => {
   it('the editor behind it takes none of them, and Esc closes it at once', async () => {

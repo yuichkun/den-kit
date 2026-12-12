@@ -2,7 +2,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
@@ -75,6 +75,52 @@ describe('box selection on the patch', () => {
   });
 });
 
+describe('duplicating a selection', () => {
+  for (const method of ['box', 'header']) {
+    it(`deleting a copy made by ${method} selection keeps the original cables and sound`, async () => {
+      const { page } = await openKit(h);
+      await waitCompiled(page);
+      const before = await edgeIds(page);
+      if (method === 'box') {
+        await boxModule(page, 'osc1');
+        assert.equal((await selected(page, 'edge')).length, 2);
+      } else await node(page, 'osc1').locator('header').click();
+      await page.keyboard.press('ControlOrMeta+KeyD');
+      assert.deepEqual(await selected(page, 'node'), ['osc2']);
+      assert.deepEqual(await selected(page, 'edge'), []);
+      await page.keyboard.press('Delete');
+      assert.equal(await node(page, 'osc2').count(), 0);
+      assert.deepEqual(await edgeIds(page), before);
+      await waitCompiled(page);
+      await page.keyboard.down('a');
+      assert.ok((await outputPeak(page, 500)) > 0.005);
+      await page.keyboard.up('a');
+      await page.close();
+    });
+  }
+
+  it('ignores the patch selection when nothing is selected on the plugin', async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    await page.keyboard.press('ControlOrMeta+KeyA');
+    assert.ok((await selected(page, 'node')).includes('osc1'));
+    await page.keyboard.press('Control+Alt+KeyE');
+    await page.getByTestId('plugin-view').waitFor();
+    await page.keyboard.press('Control+KeyE');
+    await page.waitForSelector('[data-testid=plugin-edit].active');
+    const state = () =>
+      kit(page, k => ({
+        nodes: Object.keys(k.doc.value.nodes),
+        edges: Object.keys(k.doc.value.edges),
+        history: k.history.size,
+      }));
+    const before = await state();
+    await page.keyboard.press('ControlOrMeta+KeyD');
+    assert.deepEqual(await state(), before);
+    await page.close();
+  });
+});
+
 describe('the patch selection after an add', () => {
   it('a module added from the palette or Tab search is all that is selected: Delete keeps the cable selected before', async () => {
     const { page, errors } = await openKit(h);
@@ -118,6 +164,30 @@ describe('the patch selection after an add', () => {
 });
 
 describe('undo on the patch', () => {
+  it('nudges only visible modules after undoing and redoing a part', async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    const x = () => kit(page, k => k.doc.value.nodes.filter1.pos.x);
+    await node(page, 'filter1').locator('header').click();
+    await page.keyboard.press('ControlOrMeta+KeyG');
+    await page.keyboard.press('Enter');
+    await page.getByTestId('part-crumbs').waitFor();
+    await node(page, 'filter1').locator('header').click();
+    const start = await x();
+    await page.keyboard.press('ControlOrMeta+KeyZ');
+    await page.keyboard.press('ControlOrMeta+Shift+KeyZ');
+    await node(page, 'filter1').waitFor({ state: 'detached' });
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await x(), start);
+    assert.deepEqual(await kit(page, k => k.selection.value), []);
+    await page.locator('.mod.part header').click();
+    await page.keyboard.press('Enter');
+    await node(page, 'filter1').locator('header').click();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await x(), start + 12);
+    await page.close();
+  });
+
   it('clears the canvas and inspector selection when the selected copies disappear', async () => {
     const { page } = await openKit(h, { startScreen: true, start: false });
     await page.getByTestId('start-screen').locator('[data-card=bass]').click();

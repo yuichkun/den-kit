@@ -355,6 +355,26 @@ describe('sketching', () => {
     },
   );
 
+  it('undoing a starter leaves its sketch behind in the manual editor', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await kit(page, k => {
+      k.loadStarter('percussion');
+      k.addMark('plugin', {
+        kind: 'note',
+        color: '#ffff00',
+        text: 'this sound',
+        rect: { x: 20, y: 20, w: 100, h: 50 },
+      });
+    });
+    assert.equal(await kit(page, k => k.unsentMarks('plugin').length), 1);
+    await page.keyboard.press('Control+z');
+    assert.equal(await kit(page, k => k.doc.value.name), 'Bass');
+    assert.deepEqual(await kit(page, k => k.unsentMarks('plugin')), []);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it(
     'a sketch laid under the plugin becomes the reference picture to build on',
     { timeout: 120000 },

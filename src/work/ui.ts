@@ -790,6 +790,19 @@ const CONTROL_SKIN_NAMES = (control: ControlKind) =>
     .map(s => s.name)
     .join(', ');
 
+/** Whether setting this colour would make it refer back to itself. */
+export function colorCycle(
+  tokens: Partial<Record<ColorToken, string>>,
+  key: string,
+  value?: string,
+) {
+  for (let i = 0; value && i < COLOR_TOKENS.length; i++) {
+    if (value === key) return true;
+    value = tokens[value as ColorToken];
+  }
+  return false;
+}
+
 function checkTokens(
   v: unknown,
   ctx: CheckContext,
@@ -810,6 +823,13 @@ function checkTokens(
         `Unknown token "${key}".`,
         `Tokens: ${[...COLOR_TOKENS, ...(fonts ? FONT_TOKENS : [])].join(', ')}.`,
       );
+  }
+  const cycles = COLOR_TOKENS.filter(t => colorCycle(out, t, out[t]));
+  for (const token of cycles) {
+    const message = `The colour "${token}" refers to itself. Choose another colour.`;
+    if (!ctx.lenient) bad('bad-color', message);
+    ctx.warn?.(message);
+    delete out[token];
   }
   return out;
 }
@@ -1143,16 +1163,18 @@ export function styleAssets(style: WidgetStyle | undefined): string[] {
   const out: string[] = [];
   for (const f of style.style?.fill ?? []) if (f.kind === 'image' && f.asset) out.push(f.asset);
   if (style.textStyle?.font && isAssetPath(style.textStyle.font)) out.push(style.textStyle.font);
-  const control = controlOfId(style);
-  const def = style.skin && control ? skinDef(control, style.skin.name) : undefined;
-  for (const p of def?.params ?? [])
-    if (p.kind === 'asset' && typeof style.skin!.params?.[p.id] === 'string')
-      out.push(style.skin!.params[p.id] as string);
+  // Several controls have an "image" skin, each with its own picture parameters.
+  const skin = style.skin;
+  if (skin?.params)
+    for (const [id, value] of Object.entries(skin.params))
+      if (
+        isAssetPath(value) &&
+        SKINS.some(
+          s => s.name === skin.name && s.params.some(p => p.id === id && p.kind === 'asset'),
+        )
+      )
+        out.push(value);
   return out;
-}
-// Widget skins are checked against their control kind when set; for listing uses any kind that knows the skin will do.
-function controlOfId(style: WidgetStyle): ControlKind | undefined {
-  return style.skin ? CONTROL_KINDS.find(c => skinDef(c, style.skin!.name)) : undefined;
 }
 
 /** The asset a url() in look CSS names: `asset:PATH`. */

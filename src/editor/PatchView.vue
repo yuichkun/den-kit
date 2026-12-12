@@ -377,7 +377,7 @@ let nudgeAt = 0;
 let nudgeIds = '';
 function nudge(dx: number, dy: number) {
   const doc = session.doc.value;
-  const ids = session.selection.value.filter(id => doc.nodes[id]);
+  const ids = session.selection.value.filter(id => doc.nodes[id] && here(doc.nodes[id]!));
   if (!ids.length) return;
   // Repeated arrow presses on the same selection are one undo step.
   const picked = [...ids].sort().join(' ');

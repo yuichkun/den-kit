@@ -616,8 +616,9 @@ export function expandOps(
   const intents: Intent[] = [],
     origin: number[] = [],
     notes: string[] = [];
-  const ids = new Set<string>(),
-    rects: { x: number; y: number; w: number; h: number }[] = [];
+  const ids = new Set<string>();
+  // Reserve each new control's space on both the patch and the plugin.
+  let controlDoc = doc;
   const added = new Set<string>();
   const addAsset = (id: string, at: number) => {
     if (assetsOf(doc.files)[id] || added.has(id) || !SHOWCASE_ASSETS[id]) return;
@@ -634,7 +635,7 @@ export function expandOps(
       };
       try {
         const made = controlFor(
-          doc,
+          controlDoc,
           catalog,
           {
             node: String(target.node ?? ''),
@@ -645,10 +646,10 @@ export function expandOps(
             style: op.style as never,
             id: typeof op.id === 'string' ? op.id : undefined,
           },
-          { ids, rects },
+          ids,
         );
         ids.add(made.id);
-        rects.push(made.panel);
+        controlDoc = { ...controlDoc, nodes: { ...controlDoc.nodes, [made.id]: made.widget } };
         if (!made.placed)
           notes.push(
             `${made.id} went into the bottom-right corner: the plugin has no free space for it (grow it with setPanelSize, or give a panel rect).`,

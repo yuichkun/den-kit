@@ -4,6 +4,7 @@ import {
   bounds,
   distribute,
   grow,
+  marqueeHit,
   nudge,
   placePicture,
   resizeBy,
@@ -56,6 +57,14 @@ describe('editing the plugin layout', () => {
     expect(resizeBy(r(10, 10, 100, 50), 'nw', 20, 10)).toEqual(r(30, 20, 80, 40));
     expect(resizeBy(r(10, 10, 100, 50), 'se', 100, 0, true)).toEqual(r(10, 10, 200, 100));
     expect(resizeBy(r(10, 10, 100, 50), 'w', 200, 0)).toEqual(r(106, 10, 4, 50));
+  });
+  it('resizes along a turned handle and excludes empty corners from a marquee', () => {
+    const bar = r(0, 40, 100, 20);
+    expect(resizeBy(bar, 'e', 0, 20, false, undefined, 90)).toEqual(r(-10, 50, 120, 20));
+    expect(marqueeHit(r(45, 4, 10, 10), bar, 90)).toBe(true);
+    expect(marqueeHit(r(4, 45, 10, 10), bar, 90)).toBe(false);
+    expect(marqueeHit(r(20, 20, 5, 5), bar, 45)).toBe(true);
+    expect(marqueeHit(r(20, 75, 5, 5), bar, 45)).toBe(false);
   });
   it('pictures land centred where they were dropped, shrunk to fit', () => {
     expect(placePicture({ width: 1000, height: 500 }, { x: 200, y: 150 }, frame)).toEqual(

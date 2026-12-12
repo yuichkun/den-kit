@@ -238,6 +238,7 @@ describe('kit_apply_ops shorthands', () => {
     ).toBe(true);
     expect(intersects(k1.panel!, k2.panel!)).toBe(false);
     expect(intersects(k2.panel!, t1.panel!)).toBe(false);
+    expect(k2.pos).not.toEqual(t1.pos);
     expect(k1.panel!.x).toBeGreaterThanOrEqual(16);
   });
 

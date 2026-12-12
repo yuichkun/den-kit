@@ -32,6 +32,15 @@ const wav = (name: string, length: number) =>
   new File([new TextEncoder().encode('RIFF\0\0\0\0WAVE'), new Uint8Array(length)], name, {
     type: 'audio/wav',
   });
+/** Both drops choose the same free path. Finish the second read after the first drop has taken it. */
+function readAfter(file: File, first: Promise<unknown>): File {
+  const read = file.arrayBuffer.bind(file);
+  file.arrayBuffer = async () => {
+    await first;
+    return read();
+  };
+  return file;
+}
 /** The text behind the URL the page shows a path with. */
 async function shown(k: KitSession, path: string): Promise<string | null> {
   const url = k.assetUrls.value[path];
@@ -42,9 +51,10 @@ const warnings = (k: KitSession) => k.toasts.value.filter(t => t.kind !== 'info'
 describe('files dropped one after another whose names give the same path', () => {
   it('a picture dropped while the one before is kept gets a path of its own and shows itself', async () => {
     const k = session();
+    const photo = k.addAssetFile(picture('写真.svg', 'red'));
     const [red, blue] = await Promise.all([
-      k.addAssetFile(picture('写真.svg', 'red')),
-      k.addAssetFile(picture('背景.svg', 'blue')),
+      photo,
+      k.addAssetFile(readAfter(picture('背景.svg', 'blue'), photo)),
     ]);
     expect([red?.id, blue?.id]).toEqual(['assets/file.svg', 'assets/file-2.svg']);
     expect(red?.hash).not.toBe(blue?.hash);
@@ -59,9 +69,13 @@ describe('files dropped one after another whose names give the same path', () =>
 
   it('sounds dropped while the drop before is kept each get their Sampler and their own file', async () => {
     const k = session();
+    const kick = k.addSamplers([wav('キック.wav', 300)], { x: 0, y: 0 });
     const [first, second] = await Promise.all([
-      k.addSamplers([wav('キック.wav', 300)], { x: 0, y: 0 }),
-      k.addSamplers([wav('スネア.wav', 200), wav('ハット.wav', 100)], { x: 200, y: 0 }),
+      kick,
+      k.addSamplers([readAfter(wav('スネア.wav', 200), kick), wav('ハット.wav', 100)], {
+        x: 200,
+        y: 0,
+      }),
     ]);
     expect(first).toHaveLength(1);
     expect(second).toHaveLength(2);

@@ -36,7 +36,8 @@ includes.
    its value jump immediately. For a part parameter, set glide on the module inside the part.
    Turn **fade** off on **Voice In** to retrigger sounding voices immediately.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
-   keys. `Z` and `X` change octaves; `⌘.` stops all sound. A MIDI controller that goes
+   keys. `Z` and `X` change octaves. `⌘.` stops all sound even in Settings and on the
+   start screen. A MIDI controller that goes
    away lets go of the notes it held. Its All Notes Off lets go of every held note, and
    its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
@@ -47,7 +48,8 @@ includes.
 These shortcuts apply outside text inputs. In either inspector, `Tab` and `Shift+Tab`
 move between controls, and arrow keys stay with the focused control. The shortcuts below use
 macOS key names. On Windows and Linux, press `Ctrl` for `⌘`, `Alt` for `⌥` and `Shift`
-for `⇧`, as den-kit's screens show there.
+for `⇧`, as den-kit's screens show there. Full screen stays in Play. Leave full
+screen with `Esc` or `⇧⌘F` before switching views with `⌥⌘E` or editing with `⌘E`.
 
 | Shortcut                          | Action                                        |
 | --------------------------------- | --------------------------------------------- |
@@ -107,8 +109,9 @@ inspector sets how many rows and steps the module has. Pressing a step does not 
 
 ## Saving and backups
 
-den-kit keeps one work locally and autosaves it with its assets. Starting a work on the
-start screen, or importing a work file, replaces it: export it first to keep it. Use the
+den-kit keeps one work locally and autosaves it with its assets. On first launch, saving
+starts when you choose a work or dismiss the start screen. Starting another work or
+importing a work file replaces the current work. Export it first to keep it. Use the
 **Patch** menu to export a work file (`.denkit`) or import one. A work file carries the
 work and the contents of its files, so it opens on another computer; use it for backups.
 It also carries the work's playable build when den-kit can make one. A file may hold at
@@ -165,9 +168,10 @@ files have not changed since.
 ## Known limitations
 
 - BrowserPod needs recent WebAssembly features.
-- A work opens in one den-kit window at a time. Each work has its own project
-  disk, and a window's project tools are for the work they started with: to use
-  them with another work, reopen den-kit with that work open.
+- Only one window or tab can use the same autosave at a time. To switch tabs,
+  close the first one and reload the other.
+- Each work has its own project disk. To use the project tools with another
+  work, reopen den-kit with that work open.
 - The project tools reach the internet only while den-kit installs the packages
   in `package.json`; commands in the project have no network. While den-kit
   installs, everything running in the project stops, and the code parts' preview

@@ -33,6 +33,13 @@ provide(SESSION, session);
 // Code parts on any plugin drawn in the editor come from the work's pod (through the host's sandbox when it has one).
 provide(POD, session.codeParts?.source ?? session.pod);
 const view = ref<'patch' | 'plugin' | 'code' | 'project'>('patch');
+const projectView = ref<InstanceType<typeof ProjectView> | null>(null);
+/** Leaving Project unmounts the editor and its unkept draft. */
+function switchView(next: typeof view.value) {
+  if (next !== view.value && projectView.value && !projectView.value.canLeave()) return false;
+  view.value = next;
+  return true;
+}
 /** A file of the screen project to open in the Project view. */
 const projectFile = ref<string | null>(null);
 function openProject(path?: string) {
@@ -56,6 +63,9 @@ watch(
   },
 );
 const starting = ref(!!props.firstRun);
+// Keep the first choice while the page is still open, even when it reloads straight away.
+if (props.firstRun)
+  watch(starting, () => session.beginAutosave({ immediate: true }), { once: true });
 // The start screen says it replaces the patch, except on the first launch, before anything was made.
 const newAsked = ref(false);
 const lifecycle = session.host?.lifecycle ?? null;
@@ -185,11 +195,12 @@ let pluginWasEditing = false;
 async function setFocus(on: boolean) {
   if (on === focusMode.value) return;
   if (on) {
+    const previous = view.value;
+    if (!switchView('plugin')) return;
     aiWasOpen = aiOpen.value;
-    viewBeforeFocus = view.value;
+    viewBeforeFocus = previous;
     pluginWasEditing = pluginEdit.value;
     aiOpen.value = false;
-    view.value = 'plugin';
     pluginEdit.value = false;
     focusMode.value = true;
     try {
@@ -277,16 +288,12 @@ function keys(e: KeyboardEvent) {
     aiShown.value = !aiShown.value;
     return;
   }
-  if (mod && e.altKey && e.code === 'KeyE') {
+  if (mod && e.code === 'KeyE' && (e.altKey || !e.shiftKey)) {
     e.preventDefault();
-    view.value = view.value === 'plugin' ? 'patch' : 'plugin';
-    return;
-  }
-  if (mod && !e.altKey && !e.shiftKey && e.code === 'KeyE') {
-    e.preventDefault();
-    if (view.value !== 'plugin') {
-      view.value = 'plugin';
-      pluginEdit.value = true;
+    if (focusMode.value) return;
+    if (e.altKey) switchView(view.value === 'plugin' ? 'patch' : 'plugin');
+    else if (view.value !== 'plugin') {
+      if (switchView('plugin')) pluginEdit.value = true;
     } else pluginEdit.value = !pluginEdit.value;
     return;
   }
@@ -403,16 +410,18 @@ onBeforeUnmount(() => window.removeEventListener('pagehide', keepTypedName));
 function openNew() {
   if (session.importing.value) return;
   menu.value = false;
+  if (projectView.value && !projectView.value.canLeave()) return;
   newAsked.value = true;
   starting.value = true;
 }
 function started(asked: boolean) {
   starting.value = false;
-  view.value = 'patch';
+  if (!focusMode.value) view.value = 'patch';
   if (asked) aiShown.value = true;
 }
 async function exportPatch() {
   menu.value = false;
+  const filename = workFileName(session.doc.value.name);
   let bytes: Uint8Array;
   try {
     bytes = await session.exportWork();
@@ -423,7 +432,7 @@ async function exportPatch() {
   const blob = new Blob([bytes as BlobPart], { type: 'application/zip' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = workFileName(session.doc.value.name);
+  a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -447,10 +456,7 @@ async function importPatch(e: Event) {
 
 <template>
   <div v-if="session.refused.value" class="refused" data-testid="work-refused" role="alert">
-    <p>
-      “{{ session.refused.value }}” is open in another den-kit window. A work opens in one window at
-      a time: go on there, or close that window and reload this one.
-    </p>
+    <p>{{ session.refused.value }} Continue there, or close that window and reload this one.</p>
   </div>
   <div
     v-else
@@ -504,7 +510,7 @@ async function importPatch(e: Event) {
           :class="{ active: view === 'patch' }"
           data-testid="view-patch"
           :title="`Patch (${keyName('mod+alt+E')} switches)`"
-          @click="view = 'patch'"
+          @click="switchView('patch')"
         >
           Patch
         </button>
@@ -512,11 +518,15 @@ async function importPatch(e: Event) {
           :class="{ active: view === 'plugin' }"
           data-testid="view-plugin"
           :title="`Plugin (${keyName('mod+alt+E')} switches)`"
-          @click="view = 'plugin'"
+          @click="switchView('plugin')"
         >
           Plugin
         </button>
-        <button :class="{ active: view === 'code' }" data-testid="view-code" @click="view = 'code'">
+        <button
+          :class="{ active: view === 'code' }"
+          data-testid="view-code"
+          @click="switchView('code')"
+        >
           Code
         </button>
         <button
@@ -591,7 +601,7 @@ async function importPatch(e: Event) {
               @fullscreen="setFocus(!focusMode)"
               @edit-canvas="id => (editingCanvas = id)"
             />
-            <ProjectView v-else-if="view === 'project'" :open="projectFile" />
+            <ProjectView v-else-if="view === 'project'" ref="projectView" :open="projectFile" />
             <CodeView v-else />
             <div
               v-if="banner.length"
@@ -633,7 +643,7 @@ async function importPatch(e: Event) {
           @request="aiShown = true"
           @leave="backToCanvas"
           @close="aiShown = false"
-          @show-plugin="view = 'plugin'"
+          @show-plugin="switchView('plugin')"
         />
       </div>
     </div>

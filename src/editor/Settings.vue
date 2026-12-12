@@ -72,7 +72,7 @@ async function action(fn: () => Promise<unknown>, kind: SettingsAction) {
     busy.value = false;
   }
 }
-// The dialog holds every key while open (holdKeys), so the editor and first-launch gallery behind it hear none.
+// The dialog holds the editor and gallery keys while open (holdKeys).
 function keys(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.preventDefault();

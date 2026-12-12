@@ -113,6 +113,31 @@ describe('⌘. stops all sound', () => {
     await page.close();
   });
 
+  it('keeps stopped rain silent while opening Contour, including the swap', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    assert.equal((await openWork(page, 'rain')).status, 'ok');
+    assert.ok((await peakOnceSounding(page)) > 0.01);
+    await page.keyboard.press('Control+Period');
+    assert.ok((await peakAfterStop(page)) < 0.001);
+    const swaps = await kit(page, k => k.engine.stats.swaps);
+    await page.keyboard.press('Control+Alt+KeyN');
+    await page.locator('[data-work=acid]').click();
+    const deadline = Date.now() + 60000;
+    do {
+      const peak = await outputPeak(page);
+      assert.ok(peak >= 0 && peak < 0.001, `the old work stays quiet (peak ${peak})`);
+      assert.ok(Date.now() < deadline, 'Contour loads');
+    } while ((await kit(page, k => k.engine.stats.swaps)) === swaps);
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.equal(await kit(page, k => k.soundStopped.value), false);
+    await page.keyboard.down('KeyA');
+    assert.ok((await peakOnceSounding(page)) > 0.01, 'Contour plays');
+    await page.keyboard.up('KeyA');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('stops held notes, and the next note sounds', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);

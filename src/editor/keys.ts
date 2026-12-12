@@ -1,11 +1,13 @@
-// Who hears a key. A dialog open over the views (Settings) holds every key:
-// it hears each one first, and nothing behind it does.
+// Who hears a key. A dialog open over the views (Settings) holds every key
+// except the shortcut that stops sound.
 // Who gets Enter. Enter outside an editing field jumps to the AI
 // prompt, but a view can claim it first: Enter on a selected text opens it for
 // typing, on a canvas opens its code. The AI panel hears keys before
 // everything else, so it offers Enter to the claims before jumping.
 // A key pressed while an input method is composing (Japanese input) belongs
 // to the input method, so den-kit's own fields leave it alone.
+import { stopsSound } from '../screen/computer-keys.ts';
+
 type Claim = (e: KeyboardEvent) => boolean;
 
 /** An input method is composing: Esc cancels the conversion and Enter confirms it, so the key is not den-kit's. */
@@ -42,14 +44,14 @@ if (typeof window !== 'undefined')
   window.addEventListener(
     'keydown',
     e => {
-      if (!holder) return;
+      if (!holder || stopsSound(e)) return;
       e.stopImmediatePropagation();
       holder(e);
     },
     true,
   );
 
-/** Give every key to `handler`, a dialog open over the views, and to nothing behind it, until the release. */
+/** Give the dialog its keys until the release. */
 export function holdKeys(handler: (e: KeyboardEvent) => void): () => void {
   holder = handler;
   return () => {

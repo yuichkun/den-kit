@@ -1,4 +1,4 @@
-// The sketch laid under the plugin: adding its picture's file and laying it
+// A sketch belongs to one patch. Adding its picture's file and laying it
 // under are one undo step, and undoing that step brings back the marks the
 // picture was drawn from (redoing rubs them out again).
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -31,6 +31,30 @@ const png = () =>
     ],
     { type: 'image/png' },
   );
+
+it('keeps notes through edits but leaves them behind when undo or redo switches patches', () => {
+  const k = session();
+  k.restore('bass');
+  k.loadStarter('percussion');
+  const note = {
+    kind: 'note' as const,
+    text: 'This sound',
+    color: '#ffff00',
+    rect: { x: 20, y: 20, w: 100, h: 50 },
+  };
+  const mark = k.addMark('plugin', note);
+  k.commit([{ op: 'setName', name: 'Drums' }]);
+  k.undo();
+  expect(k.unsentMarks('plugin')).toEqual([mark]);
+  k.undo();
+  expect(k.doc.value.name).toBe('Bass');
+  expect(k.unsentMarks('plugin')).toEqual([]);
+  k.addMark('patch', note);
+  k.redo();
+  expect(k.doc.value.name).toBe('Percussion');
+  expect(k.unsentMarks('patch')).toEqual([]);
+  expect(k.unsentMarks('plugin')).toEqual([]);
+});
 
 describe('the sketch laid under the plugin', () => {
   it('is one undo step with its file; undoing it brings the marks back, redoing rubs them out again', async () => {

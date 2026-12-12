@@ -242,38 +242,36 @@ export function makePart(
     return id;
   };
   const portIds = new Set<string>();
-  const inputs: Array<PartPort & { type: 'signal' | 'gate'; edges: PatchEdge[]; at: XY }> = ins.map(
-    list => {
-      const targets = [...new Set(list.map(e => e.to.port))];
-      const id = freePortId(targets.length === 1 ? targets[0]! : 'in', portIds, 'in');
-      portIds.add(id);
-      const ys = list.map(e => doc().nodes[e.to.node]!.pos.y);
-      return {
-        id,
-        node: freshNode(partPortStem(partId, 'In')),
-        type: outputType(list[0]!.from),
-        edges: list,
-        at: {
-          x: area.x0 - 192,
-          y: Math.round(ys.reduce((a, b) => a + b, 0) / ys.length / 12) * 12,
-        },
-      };
-    },
-  );
+  type BoundaryPort = PartPort & { type: 'signal' | 'gate'; edges: PatchEdge[]; at: XY };
+  const inputs: BoundaryPort[] = ins.map(list => {
+    const targets = [...new Set(list.map(e => e.to.port))];
+    const id = freePortId(targets.length === 1 ? targets[0]! : 'in', portIds, 'in');
+    portIds.add(id);
+    const ys = list.map(e => doc().nodes[e.to.node]!.pos.y);
+    return {
+      id,
+      node: freshNode(partPortStem(partId, 'In')),
+      type: outputType(list[0]!.from),
+      edges: list,
+      at: {
+        x: area.x0 - 192,
+        y: Math.round(ys.reduce((a, b) => a + b, 0) / ys.length / 12) * 12,
+      },
+    };
+  });
   const outIds = new Set<string>();
-  const outputs: Array<PartPort & { type: 'signal' | 'gate'; edges: PatchEdge[]; at: XY }> =
-    outs.map(list => {
-      const from = list[0]!.from;
-      const id = freePortId(from.port, outIds, 'out');
-      outIds.add(id);
-      return {
-        id,
-        node: freshNode(partPortStem(partId, 'Out')),
-        type: outputType(from),
-        edges: list,
-        at: { x: area.x1 + 252, y: doc().nodes[from.node]!.pos.y },
-      };
-    });
+  const outputs: BoundaryPort[] = outs.map(list => {
+    const from = list[0]!.from;
+    const id = freePortId(from.port, outIds, 'out');
+    outIds.add(id);
+    return {
+      id,
+      node: freshNode(partPortStem(partId, 'Out')),
+      type: outputType(from),
+      edges: list,
+      at: { x: area.x1 + 252, y: doc().nodes[from.node]!.pos.y },
+    };
+  });
   // Main knobs that stay free inside become parameters (each use has its own value).
   const fedInside = new Set(scoped.filter(e => inside.has(e.to.node)).map(e => portKey(e.to)));
   const params: PartParam[] = [];
@@ -336,32 +334,24 @@ export function makePart(
       op: 'addEdge',
       edge: { id: nextEdgeId(doc()), from: { ...from }, to: { ...to } },
     });
+  const addPort = (p: BoundaryPort, type: 'kit.partIn' | 'kit.partOut') => {
+    const node: PatchNode = {
+      id: p.node,
+      type,
+      pos: p.at,
+      config: { type: p.type },
+      values: {},
+      inside: partId,
+    };
+    node.pos = freeSpotNear(doc(), catalog, node, p.at);
+    draft.apply({ op: 'addNode', node });
+  };
   for (const p of inputs) {
-    draft.apply({
-      op: 'addNode',
-      node: {
-        id: p.node,
-        type: 'kit.partIn',
-        pos: p.at,
-        config: { type: p.type },
-        values: {},
-        inside: partId,
-      },
-    });
+    addPort(p, 'kit.partIn');
     for (const e of p.edges) edge({ node: p.node, port: 'out' }, e.to);
   }
   for (const p of outputs) {
-    draft.apply({
-      op: 'addNode',
-      node: {
-        id: p.node,
-        type: 'kit.partOut',
-        pos: p.at,
-        config: { type: p.type },
-        values: {},
-        inside: partId,
-      },
-    });
+    addPort(p, 'kit.partOut');
     edge(p.edges[0]!.from, { node: p.node, port: 'in' });
   }
   const use: PatchNode = {

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { currentValues, generate } from '../../../src/sound/codegen.ts';
 import { describePatch } from '../../../src/ai/describe.ts';
+import { moduleBox } from '../../../src/work/layout.ts';
 import { History } from '../../../src/work/history.ts';
 import {
   applyIntents,
@@ -57,6 +58,14 @@ const toned = () =>
   apply(bass(), { op: 'makePart', ids: ['osc1', 'filter1', 'vca1'], name: 'Tone' });
 
 describe('making a part from modules', () => {
+  it('separates part inputs feeding the same module', () => {
+    const { doc } = apply(bass(), { op: 'makePart', ids: ['filter1'], name: 'Tone' });
+    const inputs = doc.parts.tone!.inputs;
+    expect(inputs.map(p => p.id).sort()).toEqual(['cutoff', 'input']);
+    const [top, bottom] = inputs.map(p => doc.nodes[p.node]!).sort((a, b) => a.pos.y - b.pos.y);
+    expect(bottom.pos.y).toBeGreaterThanOrEqual(top.pos.y + moduleBox(catalog, top).height);
+  });
+
   it.each([
     ['tone', 'toneIn', 'toneOut'],
     ['resonantOscillatorVoiceX', 'resonantOscillatorVoicIn', 'resonantOscillatorVoiOut'],
