@@ -4,6 +4,27 @@ import type { BrowserPod as Pod, Terminal, FetchInit } from '@leaningtech/browse
 import type { PodHost, PodProcess, PodRunOptions, PodRunResult } from '../../src/host/workspace.ts';
 import { MAX_OUTPUT, PodUnavailable, cleanOutput, keepEnd } from '../../src/workspace/pod-io.ts';
 
+// BrowserPod's timeout can terminate even a short command before it produces
+// output. Let the pod's Bash supervise both jobs and reap them before the
+// terminal is reused. Job control gives the command its own process group.
+const TIMED_COMMAND = `set -m
+sleep "$0" &
+timer=$!
+bash "$@" &
+task=$!
+wait -n -p finished "$task" "$timer" 2>/dev/null
+status=$?
+if [ "$finished" = "$timer" ]; then
+  kill -TERM -- "-$task" 2>/dev/null || kill -TERM "$task" 2>/dev/null
+  sleep 2
+  kill -KILL -- "-$task" 2>/dev/null || kill -KILL "$task" 2>/dev/null
+  wait "$task" 2>/dev/null
+  exit 124
+fi
+kill "$timer" 2>/dev/null
+wait "$timer" 2>/dev/null
+exit "$status"`;
+
 /**
  * Stop every process in the pod but den-kit's own, then make sure none is left (exit 1 and the
  * ones left when some are). Kept: this script's shell, the runner line it runs under
@@ -351,6 +372,8 @@ export class BrowserPodHost implements PodHost {
    */
   async init() {
     const r = await this.exec(['-c', 'env'], { cwd: '/', timeoutMs: 60_000 }, null);
+    if (r.timedOut) throw new Error('Reading the project environment took too long.');
+    if (r.exitCode !== 0) throw new Error('Could not read the project environment.');
     this.base = parseEnv(r.output);
     if (this.base.HOME?.startsWith('/')) this.home = this.base.HOME;
     else this.base.HOME = this.home;
@@ -387,8 +410,8 @@ export class BrowserPodHost implements PodHost {
     const deadline = options.timeoutMs;
     try {
       const exitCode = await this.pod.run(
-        deadline ? 'timeout' : 'bash',
-        deadline ? ['-k', '2', String(deadline / 1000), 'bash', ...args] : args,
+        'bash',
+        deadline ? ['-c', TIMED_COMMAND, String(deadline / 1000), ...args] : args,
         {
           terminal: lease.terminal,
           cwd: options.cwd ?? this.home,

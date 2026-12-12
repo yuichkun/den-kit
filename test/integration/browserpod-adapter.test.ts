@@ -117,6 +117,13 @@ describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => 
     expect(env.some(v => v.startsWith('PATH='))).toBe(true);
     expect(env).toContain(`HOME=${home}`);
   });
+  it('uses Bash for startup and preserves the result of a short command with a deadline', async () => {
+    // BrowserPod 4.3.1's timeout executable can end even the initial env with signal 15.
+    expect(mock.runs[0]!.executable).toBe('bash');
+    const r = await host.run('echo ready; exit 3', { cwd: home, timeoutMs: 60_000 });
+    expect(mock.runs.at(-1)!.executable).toBe('bash');
+    expect(r).toMatchObject({ exitCode: 3, output: 'ready', timedOut: false });
+  });
   it('gives the exit status, the output (both streams) and works in the folder asked', async () => {
     expect(await host.run('echo out; echo err >&2; exit 3', { cwd: home })).toMatchObject({
       exitCode: 3,
@@ -152,6 +159,11 @@ describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => 
     const r = await host.run('sleep 20', { cwd: home, timeoutMs: 800 });
     expect(r).toMatchObject({ timedOut: true, exitCode: null });
     expect(Date.now() - t0).toBeLessThan(6000);
+    expect(await host.run('echo ready', { cwd: home, timeoutMs: 5000 })).toMatchObject({
+      exitCode: 0,
+      timedOut: false,
+      output: 'ready',
+    });
   });
   it('files: written whole (a shorter text leaves no old tail), read back in pieces, folders made, missing files are null', async () => {
     const long = `${'å'.repeat(3000)}\nend\n`;
