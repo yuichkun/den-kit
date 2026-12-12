@@ -1,5 +1,6 @@
 // The bridge gives each request a sink scoped to its page. Runtime adapters
 // own their conversations and model access. Credentials stay behind the adapter.
+import type { ModelObserver } from './ai-timing.ts';
 import type {
   AISettingsControl,
   AIWay,
@@ -25,6 +26,7 @@ export interface SteerRequest extends LlmStartOptions {
 }
 
 export interface TurnSink {
+  modelTiming?: ModelObserver;
   event(event: LlmEvent, agent?: string): void;
   call(callId: string, tool: string, args: unknown, agent?: string): void;
 }

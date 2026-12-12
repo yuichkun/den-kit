@@ -1,4 +1,5 @@
 // One durable database per conversation. The harness schedules, compacts and aborts its own work.
+import { observeModelRequests } from './model-timing.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdir, lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -228,6 +229,7 @@ export class ConversationEngine {
       }),
     );
     const { models, provider } = this.models(c);
+    if (sink.modelTiming) observeModelRequests(models, sink.modelTiming);
     const storage = await openNodeSqliteStorage(join(this.directory, id, database));
     // Withhold providers during recovery, including when aborting a crashed turn.
     let active = noAuth() as Models;

@@ -285,6 +285,7 @@ export class RuntimeHost implements AgentRuntime {
     this.active.set(request.id, sink);
     this.starting.add(request.id);
     const outcome: TurnSink = {
+      modelTiming: sink.modelTiming,
       call: sink.call,
       event: (event, agent) => {
         if (!this.active.has(request.id)) return;
