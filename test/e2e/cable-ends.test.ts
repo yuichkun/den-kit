@@ -155,6 +155,27 @@ describe("a cable's end at an input", () => {
     await page.close();
   });
 
+  it('keeps the cable when the patch pans an invalid input away from the pointer', async () => {
+    const { page, errors } = await open();
+    const steps = await kit(page, k => k.history.size);
+    const from = await handle(page, 'g1', 'in', 'target');
+    // The LFO cannot feed itself. Its rate input is near the left edge, where dragging pans.
+    const rate = await handle(page, 'lfoA', 'rate', 'target');
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(rate.x, rate.y, { steps: 12 });
+    await page.locator('.vue-flow__connection-path.invalid').waitFor({ state: 'attached' });
+    await page.waitForFunction(
+      ({ x, y }) => document.elementFromPoint(x, y)?.matches('.vue-flow__pane'),
+      rate,
+    );
+    await page.mouse.up();
+    assert.deepEqual(await cables(page), ['lfoA.out>g1.in']);
+    assert.equal(await kit(page, k => k.history.size), steps);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('is hidden while it is in the hand, and a line from its output follows the pointer', async () => {
     const { page } = await open();
     const edgeId = await kit(

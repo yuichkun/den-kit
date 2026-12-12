@@ -242,6 +242,8 @@ const liftedEnd = useHandle({
     const edge = lifted.value;
     lifted.value = null;
     if (!edge || landed || !session.doc.value.edges[edge.id]) return;
+    // Auto-pan can move a rejected port out from under a stationary pointer before release.
+    if (flow.connectionStatus.value === 'invalid') return;
     const at = 'changedTouches' in event ? event.changedTouches[0] : event;
     const under = at ? document.elementFromPoint(at.clientX, at.clientY) : null;
     if (onEmptyPatch(under)) commit([{ op: 'disconnect', id: edge.id }], 'Unplug');
