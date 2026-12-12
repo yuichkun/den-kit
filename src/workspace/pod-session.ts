@@ -970,7 +970,8 @@ export class PodSession {
 
   private async requestBuild(host: PodHost) {
     await this.ensureBuilder();
-    const worker = this.builder!;
+    const worker = this.builder;
+    if (!worker?.running) throw new Error('The project builder could not start.');
     const control = host.home + '/.den-kit/build';
     const id = crypto.randomUUID();
     await host.writeFile(control + '/request', id);
@@ -1365,8 +1366,19 @@ export class PodSession {
   /** Start the project builder unless it is starting already. */
   private ensureBuilder(): Promise<void> {
     if (this.builder?.running) return Promise.resolve();
+    const host = this.host;
     this.builderStart ??= this.startBuilder()
-      .catch(() => undefined)
+      .catch(error => {
+        if (this.disposed || host !== this.host || this.otherWork()) return;
+        // Keep the terminal usable to repair the project, even if the builder could not be written.
+        this.note(error instanceof Error ? error.message : String(error));
+        this.failed(
+          new PodUnavailable(
+            'The project builder could not start.',
+            'Check the terminal output, then retry.',
+          ),
+        );
+      })
       .finally(() => {
         this.builderStart = null;
       });

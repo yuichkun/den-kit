@@ -48,6 +48,8 @@ const workFonts = inject(WORK_FONTS, null);
 // A family stays installed in this frame until its file changes or the frame reloads.
 const sentFonts = new Map<string, string | undefined>();
 let lookRevision = 0;
+// A reused iframe can name a different work by the time an asset has been read.
+let loadRevision = 0;
 let needsInit = false;
 let acceptsFonts = false;
 const box = ref<HTMLElement | null>(null);
@@ -184,6 +186,7 @@ function onMessage(e: MessageEvent) {
   if (!m || m.denkit !== 1) return;
   switch (m.type) {
     case 'hello': {
+      loadRevision++;
       hello = Date.now();
       acked = 0;
       interactive.value = m.interactive !== false;
@@ -301,12 +304,16 @@ function onMessage(e: MessageEvent) {
         post({ type: 'asset', req, bytes: null });
         return;
       }
+      const revision = loadRevision;
       void fetch(url)
         .then(async r => {
           const bytes = await r.arrayBuffer();
+          if (revision !== loadRevision) return;
           post({ type: 'asset', req, bytes, mime: r.headers.get('content-type') ?? '' }, [bytes]);
         })
-        .catch(() => post({ type: 'asset', req, bytes: null }));
+        .catch(() => {
+          if (revision === loadRevision) post({ type: 'asset', req, bytes: null });
+        });
       return;
     }
   }
@@ -360,6 +367,7 @@ function load() {
   const f = frame.value,
     s = src.value;
   if (!f) return;
+  loadRevision++;
   lookRevision++;
   if (!s) {
     // The host has no build for this work yet.
@@ -388,6 +396,7 @@ onMounted(() => {
   else if (pod?.available && !props.preview) pod.ensure().catch(() => undefined);
 });
 onBeforeUnmount(() => {
+  loadRevision++;
   lookRevision++;
   cancelAnimationFrame(raf);
   window.removeEventListener('message', onMessage);

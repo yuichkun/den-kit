@@ -195,6 +195,31 @@ describe('edits during project startup', () => {
 });
 
 describe('explicit project preview retry', () => {
+  it('reports an unwritable builder and recovers on the same project disk', async () => {
+    const h = harness();
+    const write = h.host.writeFile.bind(h.host);
+    h.host.writeFile = async (path, content) => {
+      if (path.endsWith('/.den-kit-builder.mjs')) throw new Error('No space left on disk');
+      await write(path, content);
+    };
+    await boot(h);
+    expect(h.pod.state.value).toBe('failed');
+    expect(h.pod.retryable).toBe(true);
+    expect(h.pod.message.value).toMatch(/builder could not start/i);
+    expect(h.pod.fix.value).toMatch(/terminal/i);
+    expect(h.pod.log.value.at(-1)?.command).toContain('No space left on disk');
+    expect(h.starts).toHaveLength(0);
+    await expect(h.pod.buildParts(h.session.doc.value)).rejects.toThrow(/builder could not start/i);
+    h.host.writeFile = write;
+    const ready = h.pod.retry();
+    await vi.advanceTimersByTimeAsync(1000);
+    await ready;
+    expect(h.pod.state.value).toBe('ready');
+    expect(h.pod.retryable).toBe(false);
+    expect(h.create).toHaveBeenCalledTimes(1);
+    expect(h.starts).toHaveLength(1);
+  });
+
   it('repairs a preview after cached ensure has completed and preserves the work and installed disk', async () => {
     const h = harness();
     await boot(h);

@@ -258,3 +258,29 @@ describe('the same tab on a new socket', () => {
     expect((await second.nextOf('status')).id).toBe('s');
   });
 });
+
+describe('shutdown', () => {
+  it('closes a connected editor and an unfinished HTTP response', async () => {
+    const b = await createBridge({
+      origins: [ORIGIN],
+      handleHttp(_req, res) {
+        res.writeHead(200);
+        res.write('partial');
+      },
+    });
+    let closing: Promise<void> | undefined;
+    try {
+      const tab = await hello(b);
+      const response = await fetch(`http://127.0.0.1:${b.port}/pending`);
+      const reader = response.body!.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe('partial');
+      closing = b.close();
+      await closing;
+      await tab.closed;
+      await expect(reader.read()).rejects.toThrow();
+      expect(b.tabs()).toEqual([]);
+    } finally {
+      await (closing ?? b.close());
+    }
+  });
+});
