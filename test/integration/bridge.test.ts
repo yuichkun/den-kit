@@ -5,6 +5,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
+import { request } from 'node:http';
+import { REPORT_PATH, SandboxServer, SECRET_HEADER } from '../../sandbox/desktop.ts';
 import { BRIDGE_VERSION, createBridge, type Bridge } from '../../bridge/server.ts';
 import type { AgentRuntime } from '../../bridge/runtime.ts';
 import { Telemetry } from '../../bridge/telemetry.ts';
@@ -282,5 +284,43 @@ describe('shutdown', () => {
     } finally {
       await (closing ?? b.close());
     }
+  });
+});
+
+describe('closing', () => {
+  it("closes while a code part's sandbox is still receiving a report", async () => {
+    const sandbox = new SandboxServer({
+      port: 0,
+      content: () => null,
+      refused: () => undefined,
+    });
+    let receiving = false;
+    const b = await createBridge({
+      origins: [ORIGIN],
+      handleHttp(req, res) {
+        receiving = sandbox.handle(req, res);
+      },
+    });
+    sandbox.port = b.port;
+    sandbox.open('work-a', { origins: [], devices: [], files: {} });
+    const origin = sandbox.origin('work-a');
+    const report = request(`http://127.0.0.1:${b.port}${REPORT_PATH}`, {
+      method: 'POST',
+      headers: {
+        host: new URL(origin).host,
+        origin,
+        [SECRET_HEADER]: sandbox.secret,
+        'content-type': 'application/csp-report',
+      },
+    });
+    const ended = new Promise<Error>(resolve => report.once('error', resolve));
+    try {
+      report.write('{"csp-report":');
+      await until(() => receiving);
+      expect(report.destroyed).toBe(false);
+    } finally {
+      await b.close();
+    }
+    expect(await ended).toMatchObject({ code: 'ECONNRESET' });
   });
 });

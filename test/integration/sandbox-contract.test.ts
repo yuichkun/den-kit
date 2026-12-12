@@ -63,21 +63,35 @@ export function sandboxContract(
     expect(page.headers.get('content-security-policy')).toContain(
       "connect-src 'self' blob: https://audio.example wss://audio.example",
     );
-    const report = await api.send(
-      new Request(work + REPORT_PATH, {
-        method: 'POST',
-        headers: { origin: work, 'content-type': 'application/csp-report' },
-        body: JSON.stringify({
-          'csp-report': {
-            'blocked-uri': 'https://unknown.example',
-            'violated-directive': 'connect-src',
-          },
+    const blocked = 'https://unknown.example';
+    const report = (origin: string, fields: Record<string, unknown>) =>
+      api.send(
+        new Request(work + REPORT_PATH, {
+          method: 'POST',
+          headers: { origin, 'content-type': 'application/csp-report' },
+          body: JSON.stringify({ 'csp-report': { 'blocked-uri': blocked, ...fields } }),
         }),
-      }),
-    );
-    expect(report.status).toBe(204);
+      );
+    expect(
+      (await report(api.address.pageOrigin, { 'effective-directive': 'img-src' })).status,
+    ).toBe(403);
+    expect(await (await control('reports')).json()).toEqual([]);
+    expect((await report(work, { 'violated-directive': 'connect-src' })).status).toBe(204);
+    expect(
+      (
+        await report(work, {
+          'effective-directive': 'script-src',
+          'violated-directive': 'default-src',
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (await report(work, { 'effective-directive': 1, 'violated-directive': 'font-src' })).status,
+    ).toBe(204);
     expect(await (await control('reports')).json()).toEqual([
-      { blocked: 'https://unknown.example', directive: 'connect-src' },
+      { blocked, directive: 'connect-src' },
+      { blocked, directive: 'script-src' },
+      { blocked, directive: 'font-src' },
     ]);
     expect(await (await control('reports')).json()).toEqual([]);
     api.expire();

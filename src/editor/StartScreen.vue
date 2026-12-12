@@ -39,9 +39,14 @@ const order: Section[] = session.requests
   ? ['describe', 'works', 'looks', 'sounds']
   : ['works', 'looks', 'sounds'];
 const section = ref<Section>(order[0]!);
-const requestReason = computed(() =>
-  session.llm?.ready ? null : (session.llm?.reason() ?? NO_LLM_REASON),
-);
+const starting = ref(false);
+const progress = ref('');
+const failure = ref('');
+const requestReason = computed(() => {
+  if (starting.value) return (progress.value || 'Starting…') + ' Press Esc to cancel.';
+  if (session.llm?.busy.value) return 'Finish the current request first.';
+  return session.llm?.ready ? null : (session.llm?.reason() ?? NO_LLM_REASON);
+});
 const work = ref(0);
 const look = ref(-1); // -1: the work's own look
 const sound = ref(0);
@@ -74,11 +79,11 @@ const sounds = computed(() => [
 ]);
 const chosenLook = computed(() => (look.value >= 0 ? WORKS[look.value] : undefined));
 
-async function start(
+function start(
   kind: 'describe' | 'work' | 'sound',
   options: { work?: Work; look?: Work; sound?: StarterId | 'empty' | 'part' } = {},
 ) {
-  if (session.importing.value) return;
+  if (session.importing.value || starting.value) return;
   const request = text.value.trim();
   const part = kind === 'sound' && options.sound === 'part';
   const asked = (kind === 'describe' || part) && !!request;
@@ -87,15 +92,34 @@ async function start(
   void session.ensureAudio().then(ok => {
     if (ok) void session.connectMidi();
   }); // picking is the click that may start sound
-  // A part: open from the inside; what was typed is asked there (build it small, then use it again).
+  if (kind === 'describe' || part) {
+    const open = () => {
+      starting.value = false;
+      if (part) {
+        session.replace(partStarter(session.catalog, request ? name : 'Part'), 'Start from a part');
+        session.enterPart('part1');
+      } else session.replace(emptyDocument(name), 'New patch');
+      emit('close', asked);
+    };
+    if (!asked) return open();
+    if (!session.llm) return;
+    failure.value = '';
+    progress.value = '';
+    starting.value = true;
+    session.llm.startWork(request, part ? { path: ['part1'], part: 'part', name } : undefined, {
+      open,
+      progress(message) {
+        progress.value = message;
+      },
+      failed(message) {
+        starting.value = false;
+        failure.value = message;
+      },
+    });
+    return;
+  }
   if (kind === 'work' && options.work) session.loadWork(options.work, options.look);
-  else if (part) {
-    session.replace(
-      partStarter(session.catalog, request ? cutText(request, 40) : 'Part'),
-      'Start from a part',
-    );
-    session.enterPart('part1');
-  } else if (
+  else if (
     kind === 'sound' &&
     options.sound &&
     options.sound !== 'empty' &&
@@ -105,8 +129,7 @@ async function start(
   else if (kind === 'sound' && options.sound === 'empty')
     session.replace(emptyStarter(session.catalog, name), 'New patch');
   else session.replace(emptyDocument(name), 'New patch');
-  emit('close', asked);
-  if (asked) await session.requests?.run(request, { via: 'typed' });
+  emit('close', false);
 }
 function enter() {
   if (section.value === 'describe' && text.value.trim()) return start('describe');
@@ -134,7 +157,8 @@ function key(e: KeyboardEvent) {
   };
   if (e.key === 'Escape') {
     e.preventDefault();
-    emit('dismiss');
+    if (starting.value) session.llm?.stop();
+    else emit('dismiss');
   } else if (e.key === 'Enter') {
     e.preventDefault();
     if (e.target === input.value && text.value.trim()) void start('describe');
@@ -203,7 +227,10 @@ watch([work, look, sound, section], () => {
     current?.scrollIntoView({ block: 'nearest' });
   });
 });
-onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', key, true);
+  if (starting.value) session.llm?.stop();
+});
 </script>
 
 <template>
@@ -232,16 +259,25 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true));
         :class="{ current: section === 'describe' }"
         type="text"
         data-testid="start-describe"
-        :aria-describedby="requestReason ? 'start-request-reason' : undefined"
+        :readonly="starting"
+        :aria-describedby="requestReason || failure ? 'start-request-reason' : undefined"
         :maxlength="MAX_REQUEST"
         placeholder="Describe it — e.g. “a warm acid bass”, “make a bass” — and press Enter"
         autocomplete="off"
         spellcheck="false"
         @focus="section = 'describe'"
-        @input="section = 'describe'"
+        @input="
+          section = 'describe';
+          failure = '';
+        "
       />
-      <p v-if="session.requests && requestReason" id="start-request-reason" class="hint field-hint">
-        {{ requestReason }}
+      <p
+        v-if="session.requests && (requestReason || failure)"
+        id="start-request-reason"
+        class="hint field-hint"
+        role="status"
+      >
+        {{ requestReason || failure }}
       </p>
       <div v-if="text.length >= MAX_REQUEST" class="hint field-hint" data-testid="start-limit">
         Up to {{ MAX_REQUEST }} characters

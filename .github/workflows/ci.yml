@@ -3,9 +3,18 @@ on:
   pull_request:
   # Run the installer exercise on its own from a branch.
   workflow_dispatch:
+    inputs:
+      live:
+        description: Exercise project diagnostics and the AI delay scenario on Mac and Windows
+        type: boolean
+        default: false
   # The Release workflow reruns every check on the exact merge commit it is about to publish.
   workflow_call:
     inputs:
+      live:
+        description: Run project diagnostics and the AI delay scenario in the packaged apps
+        type: boolean
+        required: true
       ref:
         description: Exact commit to verify for a release
         type: string
@@ -75,7 +84,7 @@ jobs:
   # Package both Mac architectures without signing, secrets or publication, so packaging problems show up
   # in the pull request instead of in a release.
   desktop-package:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' || inputs.live
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -105,9 +114,16 @@ jobs:
       - name: Start BrowserPod in the packaged Mac app and run the project tools
         timeout-minutes: 24
         run: npm run desktop:check -- --check-pod
+      - name: Run project diagnostics and the AI delay scenario in the packaged Mac app
+        if: inputs.live
+        run: |
+          npm run desktop:check -- --real
+          npm run desktop:check -- --real --delay
 
   windows-installer:
     runs-on: windows-2025
+    env:
+      KIT_DESKTOP_LIVE: ${{ inputs.live }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

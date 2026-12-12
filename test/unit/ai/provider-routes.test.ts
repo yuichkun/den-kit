@@ -4,7 +4,7 @@ import { it, expect, vi } from 'vite-plus/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listModels, offeredModels, type Route } from '../../../bridge/pi/providers.ts';
+import { listModels, offeredModels, planLimit, type Route } from '../../../bridge/pi/providers.ts';
 import { ConversationEngine } from '../../../bridge/pi/engine.ts';
 import type { LlmEvent } from '../../../src/host/ai.ts';
 
@@ -36,15 +36,27 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
       if (url.pathname === '/v1/models')
         return Response.json(
           route === 'plan'
-            ? { models: [{ slug: id, visibility: 'list', display_name: 'Studio' }] }
+            ? {
+                models: [
+                  {
+                    slug: id,
+                    visibility: 'list',
+                    display_name: 'Studio',
+                    supported_reasoning_levels: [{ effort: 'high' }, { effort: 'max' }],
+                    service_tiers: [{ id: 'fast', name: 'Fast' }],
+                    web_search_tool_type: 'text',
+                  },
+                ],
+              }
             : { data: [{ id, display_name: 'Studio' }] },
         );
       const args = await req.json();
       expect(args.model).toBe(id);
       expect(args.stream).toBe(true);
-      if (route === 'openai') {
+      if (!anthropic) {
         expect(args.service_tier).toBe('fast');
         expect(args.tools).toContainEqual({ type: 'web_search' });
+        if (route === 'plan') expect(args.reasoning.effort).toBe('max');
       } else expect(args).not.toHaveProperty('service_tier');
       if (anthropic) {
         expect(url.pathname).toBe('/v1/messages');
@@ -83,7 +95,7 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
         role: 'assistant',
         content: [{ type: 'output_text', text: reply, annotations: [] }],
       };
-      return stream([
+      const response = stream([
         {
           type: 'response.created',
           response: { id: 'resp_fixture', model: id, status: 'in_progress', output: [] },
@@ -112,14 +124,21 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
           },
         },
       ]);
+      response.headers.set('x-codex-primary-used-percent', '45');
+      response.headers.set('x-codex-secondary-used-percent', '78.2');
+      response.headers.set('x-codex-secondary-reset-at', '1900000000');
+      response.headers.set('private-fixture', key);
+      return response;
     });
     const dir = await mkdtemp(join(tmpdir(), 'kit-direct-model-'));
     vi.stubGlobal('fetch', request);
     const engine = new ConversationEngine(dir);
     try {
       const catalog = await listModels(route, key, new AbortController().signal, request);
-      const speeds = offeredModels({ route, catalog })[0]!.speeds;
-      expect(speeds.map(s => s.id)).toEqual(route === 'openai' ? ['fast'] : []);
+      const { speeds, efforts } = offeredModels({ route, catalog })[0]!;
+      expect(speeds.map(s => s.id)).toEqual(anthropic ? [] : ['fast']);
+      if (route === 'plan') expect(efforts).toEqual(['high', 'max']);
+      if (route === 'openai') expect(efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
       const events: LlmEvent[] = [];
       await new Promise<void>(resolve =>
         engine.start(
@@ -130,7 +149,7 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
             instructions: 'Describe this sound.',
           },
           { route, catalog, credential: key },
-          { model: id, effort: '', speed: route === 'openai' ? 'fast' : '' },
+          { model: id, effort: route === 'plan' ? 'max' : '', speed: anthropic ? '' : 'fast' },
           {
             event: e => {
               events.push(e);
@@ -143,6 +162,12 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
       expect(requests).toEqual(['/v1/models', anthropic ? '/v1/messages' : '/v1/responses']);
       expect(events).toContainEqual({ kind: 'message', text: reply });
       expect(events.at(-1)).toMatchObject({ kind: 'done', status: 'completed' });
+      if (route === 'plan')
+        expect(events.at(-1)).toMatchObject({
+          rateLimit: { usedPercent: 78, resetsAt: 1900000000 },
+        });
+      else expect(events.at(-1)).not.toHaveProperty('rateLimit');
+      expect(JSON.stringify(events)).not.toContain(key);
       const thread = events.find(e => e.kind === 'thread')!.thread;
       expect(JSON.stringify(await engine.conversation(thread))).not.toContain(key);
     } finally {
@@ -152,3 +177,32 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
     }
   },
 );
+
+it('requires plan-specific metadata before offering Fast and search', async () => {
+  const catalog = await listModels('plan', 'fixture', new AbortController().signal, async () =>
+    Response.json({
+      models: [
+        { slug: 'gpt-6.2-astra', visibility: 'list' },
+        {
+          slug: 'gpt-5.5',
+          visibility: 'list',
+          supported_reasoning_levels: [
+            { effort: 'none' },
+            { effort: 'xhigh' },
+            { effort: 'unknown' },
+          ],
+        },
+      ],
+    }),
+  );
+  const models = offeredModels({ route: 'plan', catalog });
+  expect(models[0].speeds).toEqual([]);
+  expect(catalog[0].webSearch).toBe(false);
+  expect(models[1].efforts).toEqual(['off', 'xhigh']);
+  expect(
+    planLimit({ 'x-ratelimit-remaining-tokens': '99', 'x-codex-primary-used-percent': 'bogus' }),
+  ).toBeUndefined();
+  expect(
+    planLimit({ 'x-codex-secondary-used-percent': '12', 'x-codex-secondary-reset-at': 'invalid' }),
+  ).toEqual({ usedPercent: 12, resetsAt: null });
+});

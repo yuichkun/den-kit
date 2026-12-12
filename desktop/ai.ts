@@ -1,8 +1,9 @@
 import { dialog, safeStorage, shell, type BrowserWindow } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { RuntimeHost, emptyRoutes } from '../bridge/pi/host.ts';
 import { listModels } from '../bridge/pi/providers.ts';
-import { readRoutes, readState, writeState } from './ai-store.ts';
+import { conversationAccess, readRoutes, readState, writeState } from './ai-store.ts';
 import { PlanAccounts, newRegistrations, type PlanRegistrations } from './plan-auth.ts';
 import { requestKey } from './key-window.ts';
 import { workerEngine } from './ai-process.ts';
@@ -79,6 +80,19 @@ export function desktopAI(root: string, data: string, parent: () => BrowserWindo
     initial: load(),
     reload: async () => load(),
     engine: () => workerEngine(root, join(directory, 'conversations'), () => runtime.crashed()),
+    ...conversationAccess(join(directory, 'conversations'), async destination => {
+      const { response } = await dialog.showMessageBox({
+        type: 'question',
+        title: 'Conversation history',
+        message: `Send this request to ${destination}?`,
+        detail:
+          'This conversation was saved with a different or unknown connection. Start a new conversation to send only your new request and current work context. Sharing also sends earlier messages and tool results.',
+        buttons: ['Start new conversation', 'Share conversation', 'Cancel'],
+        defaultId: 0,
+        cancelId: 2,
+      });
+      return response === 0 ? 'new' : response === 1 ? 'continue' : 'cancel';
+    }),
     save: state => {
       if (!readable) throw Error('Saved AI connections could not be read.');
       writeState(path, state);
@@ -91,7 +105,9 @@ export function desktopAI(root: string, data: string, parent: () => BrowserWindo
             return catalog;
           }),
         );
-        return result ? { catalog: result.verified, accountLabel: result.label } : null;
+        return result
+          ? { catalog: result.verified, accountLabel: result.accountLabel, owner: result.owner }
+          : null;
       }
       if (id === 'ollama') return { catalog: await listModels(id, undefined, signal) };
       await vault();
@@ -104,17 +120,21 @@ export function desktopAI(root: string, data: string, parent: () => BrowserWindo
       if (!key || signal.aborted) return null;
       const catalog = await listModels(id, key, signal);
       const sealed = (await safeStorage.encryptStringAsync(key)).toString('base64');
-      return { sealed, catalog };
+      return { sealed, catalog, owner: randomUUID() };
     },
     secret: async (id, way) => {
       if (id === 'ollama') return undefined;
-      if (id === 'plan') return accounts.access();
-      if (!way.sealed) throw Error('This connection needs authorization.');
+      if (id === 'plan') return accounts.access(way);
+      if (!way.sealed)
+        throw Object.assign(Error('This connection needs authorization.'), { code: 'auth' });
       await vault();
-      return (await safeStorage.decryptStringAsync(Buffer.from(way.sealed, 'base64'))).result;
+      const { result } = await safeStorage.decryptStringAsync(Buffer.from(way.sealed, 'base64'));
+      if (!result)
+        throw Object.assign(Error('This connection needs authorization.'), { code: 'auth' });
+      return result;
     },
-    remove: async id => {
-      if (id === 'plan') await accounts.remove();
+    remove: async (id, way) => {
+      if (id === 'plan') await accounts.remove(way);
     },
     usage: () => shell.openExternal('https://chatgpt.com/settings/usage'),
   });

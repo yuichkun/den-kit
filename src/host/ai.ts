@@ -4,12 +4,18 @@ import type { Ref } from 'vue';
 import type { ScreenCapture } from './index.ts';
 
 export interface AICapabilities {
-  /** The host offers synthesis modules and built-in controls for edits. */
-  musicEditsOnly?: boolean;
+  /** Check the latest sound and screen before accepting a completion. */
+  verifyEdits?: boolean;
   images: boolean;
   subAgents: number;
   webSearch: boolean;
   conversations: 'kept' | 'while-open';
+}
+
+export interface PlanLimit {
+  usedPercent: number;
+  /** Unix time in seconds, if reported. */
+  resetsAt: number | null;
 }
 
 export type RuntimeStatus =
@@ -22,7 +28,7 @@ export type RuntimeStatus =
       capabilities: AICapabilities;
       plan: {
         name: string;
-        rateLimit: { usedPercent: number; resetsAt: number | null } | null;
+        rateLimit: PlanLimit | null;
       } | null;
     };
 
@@ -103,8 +109,8 @@ export type LlmEvent =
   | { kind: 'retrying'; message: string }
   /** A steer request reached the running turn. */
   | { kind: 'steered'; target: string }
-  | { kind: 'done'; status: 'completed' | 'interrupted'; ms: number }
-  | { kind: 'done'; status: 'failed'; error: LlmError; ms: number };
+  | { kind: 'done'; status: 'completed' | 'interrupted'; ms: number; rateLimit?: PlanLimit }
+  | { kind: 'done'; status: 'failed'; error: LlmError; ms: number; rateLimit?: PlanLimit };
 
 export const MAX_TOOL_TEXT = 100_000;
 export const MAX_TOOL_IMAGE = 2_000_000;
@@ -204,7 +210,7 @@ export interface AI {
     text: string,
     instructions: string,
     thread?: string,
-    options?: LlmStartOptions & { workspace: boolean },
+    options?: LlmStartOptions & { workspace: boolean; newWork?: boolean },
   ): boolean;
   llmSteer(id: string, target: string, text: string, options?: LlmStartOptions): boolean;
   llmStop(id: string): boolean;

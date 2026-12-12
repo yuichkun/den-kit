@@ -34,6 +34,7 @@ export async function startFakePod(options: { root?: string } = {}): Promise<Fak
     HTTPS_PROXY: process.env.HTTPS_PROXY,
     HTTP_PROXY: process.env.HTTP_PROXY,
     NO_PROXY: process.env.NO_PROXY,
+    NODE_USE_SYSTEM_CA: process.env.NODE_USE_SYSTEM_CA,
     CI: '1',
     NO_COLOR: '1',
     FORCE_COLOR: '0',

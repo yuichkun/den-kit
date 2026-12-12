@@ -1,8 +1,8 @@
 # Troubleshooting
 
-What to try when den-kit makes no sound, cannot connect to an AI service, cannot start
-its project tools, or cannot save or update. See [Development](development.md) for
-instructions on running den-kit from source.
+What to try when den-kit makes no sound, cannot connect to AI, cannot start its project
+tools, or cannot save or update. This page is for the desktop app; running den-kit from source
+is covered in [development.md](development.md).
 
 ## No sound
 
@@ -15,14 +15,15 @@ den-kit starts its sound on the first click or key press. What it shows, and wha
 - **Error** in the toolbar: the patch does not compile, or its sound could not start, so
   den-kit keeps playing the last version that did. The reason shows at the top of the view,
   or on the module marked **!** when you hold the pointer over the mark. Fix the patch, or
-  undo (`⌘Z`).
+  undo (`Ctrl+Z` on Windows or `⌘Z` on Mac).
 - A **Sampler** or **codebox** marked **!** that says a file **is not in the work**: it
   names a path the work does not have, so it plays nothing. Paths match exactly, letter
   case included, and start with `assets/`; the mark names the asset it likely means.
 - **Sound is muted** at the top of the view: the patch kept making runaway or invalid audio,
-  often from a feedback loop. Change the patch or undo, and the sound comes back. `⌘.` also
-  turns it back on. To disable automatic muting, turn off **Mute runaway sound** in **Settings** → **Sound**.
-- **Sound is stopped** at the top of the view: `⌘.` stopped it. Play a note, change the
+  often from a feedback loop. Change the patch or undo, and the sound comes back. Press
+  `Ctrl+.` on Windows or `⌘.` on Mac to turn it back on. To disable automatic muting, turn off **Mute runaway sound** in **Settings** → **Sound**.
+- **Sound is stopped** at the top of the view: `Ctrl+.` on Windows or `⌘.` on Mac stopped it.
+  Play a note, change the
   patch, choose an **Input** or open another work, and the sound comes back.
 
 An instrument sounds while you play it ([Basic workflow](usage.md#basic-workflow) says how).
@@ -42,12 +43,15 @@ Choose the output device and volume in your computer's sound settings.
 The static browser build runs without AI. For the local development editor, check
 the [AI configuration](development.md#ai-configuration) and restart the host after edits.
 
-In the desktop app, open **Settings** and check which connection is in use. If sign-in
-ended, choose the account again and finish the consent screen in your browser. **Manage usage**
+In the desktop app, open **Settings** and check which connection is in use. If sign-in ended, choose the
+account again in the app and finish the consent screen in your browser. **Manage usage**
 opens the plan's usage settings. For an API key, remove the connection and enter the
 replacement in the separate window. For Ollama, start the local server and check that
-the installed model supports tool calls. If the AI process stopped, reopen its connection
-from the AI status control. Your instrument and manual edits stay available.
+the installed model supports tool calls. If the AI process stops during a request,
+check your work before sending the request again. If the AI panel shows **Reconnect AI**, click it.
+Your instrument and manual edits stay available. If you removed the selected
+connection, choose **Use** on the one you want in Settings. See
+[Using den-kit](usage.md) for the choices about sharing previous messages.
 
 ## The project tools do not start
 
@@ -79,6 +83,12 @@ longer need and try the save or import again.
 When den-kit says as it opens that it **could not read some of what it saved**, what it saved
 stays as it was: den-kit saves no changes over it, and says that it could not save them. Quit
 den-kit and open it again to read it again.
+
+## Windows warns about the installer
+
+The Windows installer is unsigned. If Windows shows an unknown publisher, check that you
+downloaded the installer from [den-kit's releases](../README.md#get-den-kit). If your device
+blocks unsigned apps, check with its administrator.
 
 ## den-kit does not update
 

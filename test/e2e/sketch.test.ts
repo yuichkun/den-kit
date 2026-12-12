@@ -59,6 +59,25 @@ after(async () => {
 });
 
 describe('sketching for the AI', () => {
+  it('lets Escape put down the pen after changing tabs without stopping the request', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.keyboard.press('Control+k');
+    await page.getByTestId('ai-input').fill('slow please');
+    await page.getByTestId('ai-input').press('Enter');
+    await page.waitForFunction(() => window.__kit.llm?.busy.value);
+    await page.getByTestId('view-plugin').click();
+    await page.keyboard.press('p');
+    await page.getByTestId('ink-bar').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByTestId('ink-bar').waitFor({ state: 'hidden' });
+    assert.equal(await kit(page, k => k.llm.busy.value), true);
+    await page.waitForFunction(() => !window.__kit.llm?.busy.value);
+    assert.equal(await kit(page, k => k.requests.history.value.at(-1).status), 'applied');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('P picks up the pen without playing the note the key plays', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);

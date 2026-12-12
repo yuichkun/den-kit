@@ -16,6 +16,8 @@ export interface TurnRequest extends LlmStartOptions {
   instructions: string;
   thread?: string;
   workspace: boolean;
+  /** The editor will replace the current work on the first accepted model response. */
+  newWork?: boolean;
 }
 
 export interface SteerRequest extends LlmStartOptions {
@@ -26,7 +28,8 @@ export interface SteerRequest extends LlmStartOptions {
 
 export interface TurnSink {
   event(event: LlmEvent, agent?: string): void;
-  call(callId: string, tool: string, args: unknown, agent?: string): void;
+  /** The editor may retry delivery until the runtime's deadline (Unix milliseconds). */
+  call(callId: string, tool: string, args: unknown, agent?: string, deadline?: number): void;
 }
 
 /** The editor can send this follow-up as a new request after the original finishes. */

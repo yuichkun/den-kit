@@ -120,7 +120,7 @@ export function isolationProblem(f: PageFacts): { reason: string; fix: string } 
   if (!f.secure)
     return {
       reason: `${origin} is not a secure address, so the browser ignores the isolation headers`,
-      fix: 'Open http://127.0.0.1:5180/ (or http://localhost:5180/) on the Mac running `vp run dev`, not a network address.',
+      fix: 'Open http://127.0.0.1:5180/ (or http://localhost:5180/) on the computer running `vp run dev`, not a network address.',
     };
   if (f.framed)
     return {
@@ -344,7 +344,7 @@ function claimPod(work: string): Promise<boolean> {
         resolve(true);
         return new Promise<void>(() => undefined);
       })
-      .catch(() => resolve(true));
+      .catch(() => resolve(false));
   });
 }
 

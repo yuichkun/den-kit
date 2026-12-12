@@ -157,6 +157,16 @@ try {
       execFileSync('codesign', ['--verify', '--deep', '--strict', bundle]);
   }
   assert.equal(bundleVersion(app), older);
+  if (windows && (process.argv.includes('--real') || process.env.KIT_DESKTOP_LIVE === 'true')) {
+    step('checking the live workspace in the installed app');
+    for (const extra of [[], ['--delay']]) {
+      execFileSync(
+        process.execPath,
+        [join(root, 'scripts/check-desktop.ts'), '--app', app, '--real', ...extra],
+        { stdio: 'inherit' },
+      );
+    }
+  }
 
   server = createHttpServer((req, res) => {
     const name = decodeURIComponent(new URL(req.url ?? '/', 'http://127.0.0.1').pathname.slice(1));
@@ -177,20 +187,108 @@ try {
     KIT_DESKTOP_CHECK_PORT: String(await freePort()),
     KIT_DESKTOP_UPDATE_URL: `http://127.0.0.1:${feedPort}/`,
   };
-  // The host loads this isolated profile. No connection is selected or used during the check.
-  const fixtureWay = (label: string) => ({
-    settings: { model: '', effort: '', speed: '' },
-    catalog: [],
-    sealed: Buffer.from('fixture-' + label).toString('base64'),
-  });
-  const routes = JSON.stringify({
-    using: null,
-    enabled: { plan: fixtureWay('account'), openai: fixtureWay('key') },
-  });
+  // Only synthetic credentials in the test profile. No requests go to a provider.
   const aiDirectory = join(env.KIT_DESKTOP_USER_DATA, 'ai');
   mkdirSync(aiDirectory, { recursive: true });
   const connections = join(aiDirectory, 'connections.json');
+  const accounts = join(aiDirectory, 'accounts.json');
+  const account = {
+    label: 'Example account',
+    subject: 'example',
+    client: 'example-client',
+    owner: randomUUID(),
+    tokens: {
+      access: 'test-access',
+      refresh: 'test-refresh',
+      idToken: 'test-id',
+      expires: Date.now() + 3600000,
+    },
+  };
+  const registration = JSON.stringify({
+    host: 'urn:uuid:' + randomUUID(),
+    active: account.client,
+    profiles: [account],
+  });
+  const apiKey = 'test-api-key';
+  const credentials = [registration, apiKey];
+  let sealed = credentials.map(text => Buffer.from(text).toString('base64'));
+  if (windows) {
+    // Seal with the installed build's actual Windows storage before the first update.
+    running = await electron.launch({
+      executablePath: packagedLayout(app).executable,
+      env: { ...env, KIT_DESKTOP_UPDATE_URL: '' },
+      timeout: 60000,
+    });
+    const first = await running.firstWindow();
+    await first.waitForFunction(
+      () => !!(window as unknown as { __kit?: unknown }).__kit,
+      undefined,
+      { timeout: 60000 },
+    );
+    sealed = await running.evaluate(
+      async ({ safeStorage }, values) =>
+        Promise.all(
+          values.map(async value =>
+            (await safeStorage.encryptStringAsync(value)).toString('base64'),
+          ),
+        ),
+      credentials,
+    );
+    await running.close();
+    running = undefined;
+  }
+  const settings = { model: 'gpt-5', effort: 'high', speed: '' };
+  const catalog = [{ id: settings.model, name: 'Fixture', images: true, contextWindow: 128000 }];
+  const routes = JSON.stringify({
+    using: 'openai',
+    enabled: {
+      plan: { settings, catalog, accountLabel: account.label, owner: account.owner },
+      openai: { settings, catalog, sealed: sealed[1], owner: randomUUID() },
+    },
+  });
   writeFileSync(connections, routes);
+  writeFileSync(accounts, JSON.stringify(sealed[0]));
+  const verifyProfile = async (instance: ElectronApplication, page: Page) => {
+    assert.equal(readFileSync(connections, 'utf8'), routes);
+    const stored = [
+      JSON.parse(readFileSync(accounts, 'utf8')),
+      JSON.parse(readFileSync(connections, 'utf8')).enabled.openai.sealed,
+    ];
+    assert.deepEqual(stored, sealed);
+    if (windows) {
+      assert.deepEqual(
+        await instance.evaluate(
+          async ({ safeStorage }, values) =>
+            Promise.all(
+              values.map(
+                async value =>
+                  (await safeStorage.decryptStringAsync(Buffer.from(value, 'base64'))).result,
+              ),
+            ),
+          stored,
+        ),
+        credentials,
+      );
+    }
+    await page.waitForFunction(
+      () => {
+        const kit = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
+          .__kit;
+        return kit.bridge?.state.value.connection === 'online';
+      },
+      undefined,
+      { timeout: 60000 },
+    );
+    const selected = await page.evaluate(async () => {
+      const bridge = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
+        .__kit.bridge!;
+      return {
+        using: (await bridge.access!.info()).using,
+        settings: (await bridge.settings.info())?.settings,
+      };
+    });
+    assert.deepEqual(selected, { using: 'openai', settings });
+  };
   const launch = async () => {
     const launched = (running = await electron.launch({
       executablePath: packagedLayout(app).executable,
@@ -210,11 +308,12 @@ try {
     if (await start.isVisible()) await start.click();
     return { launched, page };
   };
+  const readWork = (page: Page) =>
+    page.evaluate(() => JSON.parse(JSON.stringify(window.__kit.doc.value)));
   const appState = (page: Page) =>
     page.evaluate(async () => ({
       version: (await window.denKitShell!.info()).version,
-      name: (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit
-        .doc.value.name,
+      name: window.__kit.doc.value.name,
     }));
   const untilStaged = async (page: Page, version: string) => {
     const { update } = await waitForShell(
@@ -239,10 +338,11 @@ try {
   const exitOf = (launched: ElectronApplication) =>
     new Promise<void>(done => launched.process().once('exit', () => done()));
 
-  // 1. An ordinary quit (⌘Q) installs the staged update and leaves den-kit closed.
+  // 1. An ordinary quit installs the staged update and leaves den-kit closed.
   serve(second);
   step(`installed ${older}; serving ${second} from 127.0.0.1`);
   let { launched, page } = await launch();
+  await verifyProfile(launched, page);
   if (await page.getByTestId('start-screen').isVisible())
     await page
       .getByTestId('start-screen')
@@ -250,6 +350,17 @@ try {
       .click();
   await page.getByTestId('patch-name').fill('Update check work');
   await page.getByTestId('patch-name').press('Tab');
+  // A name alone could survive a broken migration that lost the actual instrument.
+  await page.evaluate(() => {
+    const change = window.__kit.commit([
+      { op: 'addNode', node: { id: 'savedknob', type: 'ui.knob', values: { value: 0.375 } } },
+    ]);
+    if (!change.ok) throw Error(change.error?.message);
+  });
+  const instrument = await readWork(page);
+  assert.equal(instrument.name, 'Update check work');
+  assert.equal(instrument.nodes.savedknob.values.value, 0.375);
+  assert.ok(Object.keys(instrument.edges).length > 0);
   await page.getByTestId('desktop-settings-open').click();
   const theme = page.getByTestId('settings-theme');
   const selectedTheme = await theme.locator('option:not(:checked)').first().getAttribute('value');
@@ -280,7 +391,9 @@ try {
   serve(third);
   step(`installed ${second} on quit; serving ${third}`);
   ({ launched, page } = await launch());
+  await verifyProfile(launched, page);
   assert.deepEqual(await appState(page), { version: second, name: 'Update check work' });
+  assert.deepEqual(await readWork(page), instrument);
   await untilStaged(page, third);
   step(`${third} is staged; installing with Restart now`);
   exited = exitOf(launched);
@@ -293,6 +406,8 @@ try {
   step(`installed ${third}; reopening`);
   if (windows) serve(fourth);
   ({ launched, page } = await launch());
+  await verifyProfile(launched, page);
+  assert.deepEqual(await readWork(page), instrument);
   const after = await appState(page);
   await page.getByTestId('desktop-settings-open').click();
   assert.equal(await page.getByTestId('settings-theme').inputValue(), selectedTheme);
@@ -313,12 +428,14 @@ try {
   assert.equal(readFileSync(connections, 'utf8'), routes);
   assert.equal(bundleVersion(app), third);
   assert.deepEqual(after, { version: third, name: 'Update check work' });
+  assert.equal(JSON.parse(readFileSync(accounts, 'utf8')), sealed[0]);
   console.log(
     JSON.stringify({
       arch,
       quit: `${older} → ${second}`,
       restartNow: `${second} → ${third}`,
       reopenedAfterQuit: false,
+      settings: 'theme, model, account and key preserved',
       served: [...new Set(requests)],
       work: 'kept after both installs',
       rejectedUnsignedUpdate: windows ? fourth : undefined,

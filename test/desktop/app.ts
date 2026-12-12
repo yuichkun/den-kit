@@ -9,10 +9,13 @@ import { workPermission } from '../../desktop/permissions.ts';
 
 const env = process.env;
 beforeReady(app);
-// The test's names reach this machine; nothing here resolves any other name.
+// Chromium's WebRTC resolver uses absolute DNS names with a trailing dot.
+// Keep both spellings of the allowed and blocked hosts on this machine.
 app.commandLine.appendSwitch(
   'host-resolver-rules',
-  'MAP allowed.test 127.0.0.1, MAP blocked.test 127.0.0.1, MAP *.localhost 127.0.0.1',
+  ['allowed.test', 'allowed.test.', 'blocked.test', 'blocked.test.', '*.localhost']
+    .map(name => `MAP ${name} 127.0.0.1`)
+    .join(', '),
 );
 app.commandLine.appendSwitch('log-net-log', env.NETLOG!);
 // A fake microphone and camera; whether a frame may use them is the window's permission rule.
