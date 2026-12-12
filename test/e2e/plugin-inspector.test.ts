@@ -1,6 +1,6 @@
 // The plugin inspector reads the same work as the patch, including assets,
 // controls added after a readout, and colour references.
-import { after, before, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
@@ -118,4 +118,46 @@ it('offers colour references that leave the look free of cycles', async () => {
   assert.equal(await field('fg').inputValue(), 'accent');
   assert.deepEqual(errors, []);
   await page.close();
+});
+
+async function narrowInspector() {
+  const { page, errors } = await openKit(h, {
+    clearStorage: false,
+    initScript: "localStorage.setItem('den-kit:inspector-width', '270')",
+  });
+  await waitCompiled(page);
+  await edit(page);
+  const inspector = page.getByTestId('plugin-inspector');
+  await inspector.waitFor();
+  assert.equal((await page.getByTestId('inspector-dock').boundingBox())!.width, 270);
+  return { page, errors, inspector };
+}
+
+describe('plugin inspector at minimum width', () => {
+  it('pairs X with Y and width with height in the same place for controls and shapes', async () => {
+    const { page, errors, inspector } = await narrowInspector();
+    const fields = async () => {
+      const [x, y, w, h] = await Promise.all(
+        ['X', 'Y', 'Width', 'Height'].map(
+          async name => (await inspector.getByLabel(name, { exact: true }).first().boundingBox())!,
+        ),
+      );
+      assert.equal(x.y, y.y);
+      assert.equal(w.y, h.y);
+      assert.ok(w.y > x.y && y.x > x.x);
+      assert.equal(x.x, w.x);
+      assert.equal(y.x, h.x);
+      for (const box of [y, w, h]) assert.equal(box.width, x.width);
+      return [x, y, w, h];
+    };
+    await page.getByTestId('plugin-add').click();
+    await page.locator('[data-insert=knob]').click();
+    const knob = await fields();
+    await page.getByTestId('plugin-add').click();
+    await page.locator('[data-insert=rect]').click();
+    assert.deepEqual(await fields(), knob);
+    assert.ok(await inspector.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 });

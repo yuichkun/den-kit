@@ -274,25 +274,6 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
 
 <template>
   <div class="plugin-inspector" data-testid="plugin-inspector">
-    <div v-if="screenable" class="section" data-testid="screen-part-section">
-      <h3>Screen part</h3>
-      <div class="muted small">
-        Make these decorations a part of their own: saved to My parts, it puts the same screen on
-        other plugins.
-      </div>
-      <button data-testid="make-screen-part" @click="makeScreenPart">Make a screen part</button>
-    </div>
-    <div v-if="facePart" class="section" data-testid="face-section">
-      <h3>Part face</h3>
-      <div class="muted small">
-        Controls of {{ faceUse }} ({{ facePart.name }}). Saved as its face, every use of
-        {{ facePart.name }} can put the same screen on the plugin; uses whose face is on the plugin
-        now follow.
-      </div>
-      <button class="primary as-written" data-testid="save-face" @click="saveFace">
-        Save as {{ facePart.name }}'s face
-      </button>
-    </div>
     <!-- one decoration -->
     <template v-if="element">
       <div class="section">
@@ -309,7 +290,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             @change="setEl({ name: ($event.target as HTMLInputElement).value || null }, 'Rename')"
           />
         </div>
-        <div class="row xywh">
+        <div class="row xywh geometry">
           <NumberField
             :value="rect!.x"
             unit="x"
@@ -598,7 +579,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             @change="commit([{ op: 'setLabel', node: node.id, label: label || null }], 'Label')"
           />
         </div>
-        <div class="row xywh">
+        <div class="row xywh geometry">
           <NumberField
             :value="rect!.x"
             unit="x"
@@ -678,7 +659,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     </template>
 
     <!-- several -->
-    <div v-else-if="selected.length > 1" class="section">
+    <div v-else-if="selected.length > 1" class="section multiple">
       <h3>{{ selected.length }} selected</h3>
       <div class="sub">Align</div>
       <div class="grid3">
@@ -762,7 +743,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     <template v-else>
       <div class="section">
         <h3>Plugin</h3>
-        <div v-labelled class="row">
+        <div v-labelled class="row geometry">
           <label>Size</label
           ><NumberField
             :value="doc.panel.width"
@@ -887,6 +868,25 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
       </div>
     </template>
 
+    <div v-if="screenable" class="section" data-testid="screen-part-section">
+      <h3>Screen part</h3>
+      <div class="muted small">
+        Make these decorations a part of their own: saved to My parts, it puts the same screen on
+        other plugins.
+      </div>
+      <button data-testid="make-screen-part" @click="makeScreenPart">Make a screen part</button>
+    </div>
+    <div v-if="facePart" class="section" data-testid="face-section">
+      <h3>Part face</h3>
+      <div class="muted small">
+        Controls of {{ faceUse }} ({{ facePart.name }}). Saved as its face, every use of
+        {{ facePart.name }} can put the same screen on the plugin; uses whose face is on the plugin
+        now follow.
+      </div>
+      <button class="primary as-written" data-testid="save-face" @click="saveFace">
+        Save as {{ facePart.name }}'s face
+      </button>
+    </div>
     <div class="section">
       <h3>Assets</h3>
       <AssetPanel />
@@ -906,8 +906,9 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
 .section:first-child h3 {
   padding-inline-end: 30px;
 }
-.row label {
-  width: 64px;
+.row > label,
+.plugin-inspector :deep(.skin-editor .row > label) {
+  width: clamp(76px, 36%, 110px);
 }
 .row label.check {
   width: auto;
@@ -916,12 +917,29 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
   gap: 4px;
 }
 .row input[type='text'],
+.row input[type='number'],
 .row select {
   flex: 1;
   min-width: 0;
 }
 .xywh {
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  row-gap: 4px;
+}
+.geometry .number-field {
+  position: relative;
+}
+.geometry :deep(.unit) {
+  position: absolute;
+  inset-inline-start: 7px;
+  font-family: var(--font-control);
+  text-transform: var(--case-control);
+  pointer-events: none;
+}
+.geometry :deep(input) {
+  padding-inline-start: 20px;
+  text-align: right;
 }
 textarea {
   width: 100%;
@@ -932,9 +950,13 @@ textarea {
 .code {
   margin: 4px 0;
   border-radius: var(--radius-control);
+  --code-bg: var(--field-fill);
   --code-font: 12px/1.45 var(--font-mono);
   --code-pad: 5px 7px;
   --code-resize: vertical;
+}
+.code-area {
+  border: var(--field-line);
 }
 .sub {
   margin: 8px 0 2px;
@@ -945,12 +967,15 @@ textarea {
 }
 .grid3 {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
 }
-.grid3 button {
+.multiple .row button {
+  flex: 1;
+}
+.multiple button {
   padding: 4px 2px;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .flags {
   gap: 12px;
