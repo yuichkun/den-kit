@@ -201,3 +201,23 @@ it('applies every music decoration example in the editor as one transaction', as
     ]),
   );
 });
+
+it('reports original edit positions for both control preview and final trial failures', async () => {
+  const { ws, landed } = workspace(true);
+  const batch = [
+    { op: 'addNode', node: { id: 'echo', type: 'den.delayFx' } },
+    { op: 'addControl', for: { node: 'echo', port: 'mix' } },
+    { op: 'addElement', element: { kind: 'text', rect: { x: 24, y: 8, w: 0, h: 24 } } },
+  ];
+  for (const stage of ['apply', 'expand']) {
+    const ops = [...batch];
+    if (stage === 'expand') ops.push({ op: 'addControl', for: { node: 'echo', port: 'feedback' } });
+    const marks: unknown[] = [];
+    const observed = await ws.call('kit_apply_ops', { ops }, (...args) => marks.push(args));
+    expect(observed.success).toBe(false);
+    expect(observed.text).toContain('Edit #3');
+    expect(observed).toEqual(await ws.call('kit_apply_ops', { ops }));
+    expect(marks).toEqual([[stage, 'bad-rect', 2]]);
+  }
+  expect(landed).toHaveLength(0);
+});

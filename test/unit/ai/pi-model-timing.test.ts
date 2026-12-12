@@ -163,7 +163,7 @@ it('correlates SDK, host and editor outcomes with the original streamed instruct
       .trim()
       .split('\n')
       .map(line => JSON.parse(line));
-    expect(rows[0].schema).toBe(4);
+    expect(rows[0].schema).toBe(5);
     expect(rows.at(-1)).toMatchObject({ event: 'summary', hostRejected: 2, toolFailures: 0 });
     const outcomes = rows.filter(row => row.event === 'model.toolOutcome');
     expect(outcomes.sort((a, b) => a.instruction - b.instruction)).toMatchObject([

@@ -447,6 +447,13 @@ export const CLAIM_TOOL: ToolSpec = {
   },
 };
 
+/** The ops kit_apply_ops takes, as its schema lists them (the shorthands included). */
+export const APPLY_OPS = (
+  KIT_TOOLS.find(t => t.name === 'kit_apply_ops')!.inputSchema as {
+    properties: { ops: { items: { properties: { op: { enum: string[] } } } } };
+  }
+).properties.ops.items.properties.op.enum;
+
 /** Every kit_* tool den-kit runs. */
 export const KIT_TOOL_NAMES = new Set([...KIT_TOOLS, CLAIM_TOOL].map(t => t.name));
 

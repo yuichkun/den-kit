@@ -24,7 +24,7 @@ import { applyIntents, droppedCables, OpError, type Intent } from '../work/ops.t
 import { PHRASES, listenPhraseEvents, type Phrase } from '../sound/phrases.ts';
 import type { PatchDocument, PortSpec } from '../work/schema.ts';
 import { validate } from '../work/validate.ts';
-import { KIT_TOOL_NAMES, KIT_TOOLS, synthesisNodes } from './llm-spec.ts';
+import { APPLY_OPS, KIT_TOOL_NAMES, synthesisNodes } from './llm-spec.ts';
 import { latest, type Library } from '../work/library.ts';
 import { placeNewNodes } from '../work/layout.ts';
 import { pngDataUrl, type TestSignal } from '../sound/analysis.ts';
@@ -45,6 +45,7 @@ import { checkPlugin, formatPluginIssue } from '../screen/checks.ts';
 import type { LookResult } from '../screen/look.ts';
 
 import type { ToolOutput } from '../host/ai.ts';
+import type { EditFailureObserver } from './edit-diagnostics.ts';
 import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
 import { isText, isTextPath, textFiles } from '../work/files.ts';
 import { describeKey, fileOf, type ChangeKey } from '../work/changes.ts';
@@ -212,7 +213,7 @@ export class LlmWorkspace {
     this.started = deps.read().revision;
   }
 
-  async call(tool: string, args: unknown): Promise<ToolOutput> {
+  async call(tool: string, args: unknown, onFailure?: EditFailureObserver): Promise<ToolOutput> {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     try {
       switch (tool) {
@@ -225,7 +226,7 @@ export class LlmWorkspace {
         case 'kit_describe_block':
           return this.describeBlock(String(a.type ?? ''));
         case 'kit_apply_ops':
-          return await this.applyOps(a.ops);
+          return await this.applyOps(a.ops, onFailure);
         case 'kit_write_codebox':
           return await this.writeCodebox(a);
         case 'kit_listen':
@@ -326,6 +327,8 @@ export class LlmWorkspace {
           return { success: false, text: `Unknown tool "${tool}". Available: ${TOOLS}.` };
       }
     } catch (error) {
+      if (tool === 'kit_apply_ops')
+        onFailure?.('exception', error instanceof OpError ? error.code : 'internal');
       return {
         success: false,
         text: `Tool failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -641,9 +644,11 @@ export class LlmWorkspace {
   }
 
   // ---- editing ---------------------------------------------------------------------
-  private async applyOps(ops: unknown): Promise<ToolOutput> {
-    if (!Array.isArray(ops) || !ops.length)
+  private async applyOps(ops: unknown, onFailure?: EditFailureObserver): Promise<ToolOutput> {
+    if (!Array.isArray(ops) || !ops.length) {
+      onFailure?.('input', 'bad-intent');
       return { success: false, text: 'ops must be a non-empty array of edit objects.' };
+    }
     const { catalog } = this.deps;
     const before = this.deps.read();
     const refuse = (error: OpError, at: number) => {
@@ -661,11 +666,12 @@ export class LlmWorkspace {
       expanded = expandOps(before, catalog, ops, { myParts: this.deps.myParts?.() });
       trial = applyIntents(before, expanded.intents, catalog);
     } catch (error) {
-      if (error instanceof OpError)
-        return refuse(
-          error,
-          expanded ? (expanded.origin[error.index] ?? error.index) : error.index,
-        );
+      if (error instanceof OpError) {
+        // Preview errors already refer to the original batch. Only trial intents need remapping.
+        const at = expanded ? expanded.origin[error.index] : error.index;
+        onFailure?.(expanded ? 'apply' : 'expand', error.code, at);
+        return refuse(error, at ?? error.index);
+      }
       throw error;
     }
     // New modules, decorations, groups and parts get their ids now, so the edit lands on the live patch exactly as tried here.
@@ -692,6 +698,7 @@ export class LlmWorkspace {
       [...intents, ...moves],
       what,
       `${ops.length} edit${ops.length === 1 ? '' : 's'}${trial.created.length ? ` (new ids: ${trial.created.join(', ')})` : ''}${notes}`,
+      onFailure,
     );
   }
 
@@ -806,6 +813,7 @@ export class LlmWorkspace {
     intents: Intent[],
     step: string,
     what: string,
+    onFailure?: EditFailureObserver,
   ): Promise<ToolOutput> {
     const { catalog } = this.deps;
     const reject = (problem: string): ToolOutput => {
@@ -818,6 +826,7 @@ export class LlmWorkspace {
     const held = this.deps.scope?.(before, doc);
     if (held) {
       this.refused++;
+      onFailure?.('scope');
       return reject(held);
     }
     const endValidation = this.deps.phase?.('validation');
@@ -828,8 +837,10 @@ export class LlmWorkspace {
     endValidation?.();
     const warned = new Set(was.map(warningKey));
     const warnings = found.filter(i => i.severity === 'warning' && !warned.has(warningKey(i)));
-    if (problems.length)
+    if (problems.length) {
+      onFailure?.('validation', problems[0].code);
       return reject(`It would not validate:\n${problems.slice(0, 12).map(formatIssue).join('\n')}`);
+    }
     const generated = generate(doc, catalog);
     let report: string;
     if (!generated.source) {
@@ -840,8 +851,10 @@ export class LlmWorkspace {
           .map(issueKey),
       );
       const fresh = blocking.filter(i => !before_.has(issueKey(i)));
-      if (fresh.length)
+      if (fresh.length) {
+        onFailure?.('generate', fresh[0].code);
         return reject(`It would not compile:\n${fresh.map(formatIssue).join('\n')}`);
+      }
       report = blocking.length
         ? `The patch still has problems from before:\n${blocking.slice(0, 6).map(formatIssue).join('\n')}`
         : 'Nothing reaches Out yet, so it is silent.';
@@ -849,10 +862,12 @@ export class LlmWorkspace {
       report = 'The sound is unchanged.'; // screen-only edits (and knob values) need no compile
     } else {
       const compiled = await this.deps.compile(generated, doc);
-      if (!compiled.ok)
+      if (!compiled.ok) {
+        onFailure?.('compile', compiled.issues.find(issue => issue.severity === 'error')?.code);
         return reject(
           `It would not compile: ${compiled.message}\n${compiled.issues.slice(0, 12).map(formatIssue).join('\n')}`,
         );
+      }
       report = `Compiled OK in ${(compiled.ms / 1000).toFixed(1)} s.`;
     }
     // The work, and who holds what, may have changed while it compiled: checked again on the work as it is now.
@@ -861,10 +876,12 @@ export class LlmWorkspace {
     const heldNow = now ? this.deps.scope?.(live, now) : null;
     if (heldNow) {
       this.refused++;
+      onFailure?.('scope-recheck');
       return reject(heldNow);
     }
     const landed = this.deps.land(intents, step, key => this.readAt(key), this.reread);
     if (!landed.ok) {
+      onFailure?.(landed.conflict ? 'conflict' : 'land');
       this.steps.push(`${step} — not applied`);
       return {
         success: false,
@@ -1409,13 +1426,6 @@ export class LlmWorkspace {
 const LISTEN_RATE = 48000;
 /** The most of a project file one kit_read_file shows. */
 const MAX_FILE_SHOWN = 60000;
-/** The ops kit_apply_ops takes, as its schema lists them (the shorthands included). */
-const APPLY_OPS = (
-  KIT_TOOLS.find(t => t.name === 'kit_apply_ops')!.inputSchema as {
-    properties: { ops: { items: { properties: { op: { enum: string[] } } } } };
-  }
-).properties.ops.items.properties.op.enum;
-
 /** `doc` with the intents applied; null when they no longer apply (landing them then says why). */
 function appliedTo(doc: PatchDocument, intents: Intent[], catalog: Catalog): PatchDocument | null {
   try {

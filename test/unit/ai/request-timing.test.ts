@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AiTimingLog } from '../../../bridge/ai-timing.ts';
+import { RequestTiming } from '../../../src/ai/request-timing.ts';
 import type { ClientMessage } from '../../../bridge/protocol.ts';
 
 it('correlates concurrent tools and records timings without conversation contents', async () => {
@@ -131,6 +132,58 @@ it('preserves a delayed model observation on its original submission clock', asy
     ]);
     expect(data).not.toContain('studio');
   } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('pairs editor refusals with the correct call and retains only fixed diagnostic fields', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'kit-edit-timing-'));
+  const log = AiTimingLog.open(directory, 'recording');
+  try {
+    const id = 'fixture-request';
+    const timing = new RequestTiming(id, performance.now(), mark => log.renderer(mark), 'patch');
+    const batches = {
+      'fixture-a': [{ op: 'addControl' }, { op: 'addElement', element: { text: 'fixture-title' } }],
+      'fixture-b': [{ op: 'connect' }],
+      'fixture-c': [{ op: 'fixture-unlisted' }],
+      'fixture-d': [{ op: 'setName' }],
+      'fixture-e': [{ op: 'setName' }],
+    };
+    for (const [callId, ops] of Object.entries(batches))
+      log.sent({ t: 'tool.call', id, callId, tool: 'kit_apply_ops', args: { ops } });
+    timing.editObserver('fixture-b')('validation', 'cycle');
+    timing.editObserver('fixture-a')('apply', 'bad-rect', 1);
+    timing.editObserver('fixture-c')('expand', 'fixture-unknown', 0);
+    timing.editObserver('fixture-d')('apply', 'bad-id', 4);
+    for (const callId of ['fixture-b', 'fixture-a', 'fixture-c', 'fixture-d', 'fixture-e'])
+      log.received({
+        t: 'tool.result',
+        id,
+        callId,
+        output: { success: callId === 'fixture-e', text: 'fixture-message' },
+      });
+    await log.close();
+    const data = await readFile(join(directory, (await readdir(directory))[0]), 'utf8');
+    expect(data).not.toContain('fixture-');
+    const rows = data
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(rows[0].schema).toBe(5);
+    expect(rows.filter(row => row.event === 'tool.call').map(row => row.opCount)).toEqual([
+      2, 1, 1, 1, 1,
+    ]);
+    expect(
+      rows.filter(row => row.event === 'tool.result').map(row => [row.call, row.refusal]),
+    ).toEqual([
+      [2, { count: 1, stage: 'validation', code: 'cycle' }],
+      [1, { count: 2, stage: 'apply', code: 'bad-rect', index: 2, op: 'addElement' }],
+      [3, { count: 1, stage: 'expand', code: 'other', index: 1, op: 'other' }],
+      [4, { count: 1, stage: 'apply', code: 'bad-id' }],
+      [5, undefined],
+    ]);
+  } finally {
+    await log.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

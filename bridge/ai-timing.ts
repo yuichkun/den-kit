@@ -2,7 +2,8 @@
 import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { KIT_TOOL_NAMES } from '../src/ai/llm-spec.ts';
+import { APPLY_OPS, KIT_TOOL_NAMES } from '../src/ai/llm-spec.ts';
+import { editFailure } from '../src/ai/edit-diagnostics.ts';
 import { recordedRefusal, type EditRefusal } from './edit-refusal.ts';
 import type { ClientMessage, ServerMessage } from './protocol.ts';
 
@@ -54,7 +55,28 @@ interface ToolTime {
   name: string;
   start: number;
   lane: string;
+  ops?: string[];
+  failure?: ReturnType<typeof editFailure>;
 }
+
+// Keep the model's order before shorthands expand into multiple editor operations.
+function operationNames(args: unknown): string[] {
+  const ops = (args as { ops?: unknown } | null)?.ops;
+  return Array.isArray(ops)
+    ? ops.map(item => (APPLY_OPS.includes(item?.op) ? item.op : 'other'))
+    : [];
+}
+
+function editorRefusal(ops: string[], failure?: ToolTime['failure']) {
+  const { stage = 'other', code = 'other', at } = failure ?? {};
+  return {
+    stage,
+    code,
+    count: ops.length,
+    ...(at !== undefined && at < ops.length && { index: at + 1, op: ops[at] }),
+  };
+}
+
 interface RequestTime {
   number: number;
   origin: number;
@@ -113,7 +135,7 @@ export class AiTimingLog {
     const revision = process.env.KIT_AI_TIMING_REVISION ?? '';
     file.write(
       JSON.stringify({
-        schema: 4,
+        schema: 5,
         variant,
         base: base ?? null,
         build: /^[0-9a-f]{40}$/.test(revision) ? revision : null,
@@ -200,7 +222,13 @@ export class AiTimingLog {
       return;
     }
     const r = this.requests.get(m.id);
-    if (!r || !rendererEvents.has(m.event)) return;
+    if (!r) return;
+    if (m.event === 'edit.rejected') {
+      const tool = typeof m.callId === 'string' && r.tools.get(m.callId);
+      if (tool && tool.ops) tool.failure ??= editFailure(m.stage, m.code, m.at);
+      return;
+    }
+    if (!rendererEvents.has(m.event)) return;
     if (m.event === 'summary') {
       const totalMs = r.first.get('complete') ?? m.ms;
       const occupiedMs = r.occupiedMs + (r.tools.size ? Math.max(0, totalMs - r.occupiedFrom) : 0);
@@ -263,6 +291,7 @@ export class AiTimingLog {
       tool: t.name,
       durationMs,
       ok: m.output.success,
+      ...(!m.output.success && t.ops && { refusal: editorRefusal(t.ops, t.failure) }),
     });
   }
 
@@ -295,10 +324,11 @@ export class AiTimingLog {
         name: KIT_TOOL_NAMES.has(m.tool) ? m.tool : 'other',
         start: at,
         lane,
+        ops: m.tool === 'kit_apply_ops' ? operationNames(m.args) : undefined,
       };
       if (!r.tools.size) r.occupiedFrom = at;
       r.tools.set(m.callId, t);
-      this.row(r, 'tool.call', at, { call: t.number, tool: t.name });
+      this.row(r, 'tool.call', at, { call: t.number, tool: t.name, opCount: t.ops?.length });
     } else if (m.event.kind === 'retrying') {
       r.retries++;
       this.row(r, 'runtime.retry', at);

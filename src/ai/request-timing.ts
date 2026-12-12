@@ -1,5 +1,6 @@
-// Local desktop diagnostics. Only fixed milestones and durations cross the bridge.
+// Local desktop diagnostics. The bridge matches calls before recording milestones and edit failure codes.
 import { nextTick } from 'vue';
+import { editFailure, type EditFailureObserver } from './edit-diagnostics.ts';
 
 export let timingEnabled = false;
 export function enableRequestTiming() {
@@ -39,6 +40,11 @@ export class RequestTiming {
   phase(name: TimingPhase) {
     const start = performance.now();
     return () => this.mark(name, { durationMs: Math.round(performance.now() - start) });
+  }
+
+  editObserver(callId: string): EditFailureObserver {
+    return (stage, code, at) =>
+      this.mark('edit.rejected', { callId, ...editFailure(stage, code, at) });
   }
 
   edit(created: string[]) {

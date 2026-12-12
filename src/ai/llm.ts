@@ -1025,7 +1025,7 @@ export class LlmController {
   private async toolCall(turn: Turn, agent: Agent, callId: string, tool: string, args: unknown) {
     let pending = agent.calls.get(callId);
     if (!pending) {
-      pending = this.runTool(turn, agent, tool, args);
+      pending = this.runTool(turn, agent, callId, tool, args);
       agent.calls.set(callId, pending);
     }
     let output = await pending;
@@ -1042,13 +1042,15 @@ export class LlmController {
   private async runTool(
     turn: Turn,
     agent: Agent,
+    callId: string,
     tool: string,
     args: unknown,
   ): Promise<ToolOutput> {
     agent.tools++;
     this.activity(turn, agent, TOOL_ACTIVITY[tool] ?? 'working…');
     const before = agent.ws.steps.length;
-    const output = await agent.ws.call(tool, args);
+    const onFailure = tool === 'kit_apply_ops' ? turn.timing?.editObserver(callId) : undefined;
+    const output = await agent.ws.call(tool, args, onFailure);
     if (this.turn !== turn) return output;
     const added = agent.ws.steps.slice(before);
     if (agent.ws.screenTouched && !turn.line.screen) this.update(turn, { screen: true });
