@@ -8,7 +8,7 @@ import { LlmController } from '../ai/llm.ts';
 import { PodSession } from '../workspace/pod-session.ts';
 import { defineWidgets } from '../screen/widgets/widgets.ts';
 import App from './App.vue';
-import { claimLock } from './work-lock.ts';
+import { claimLock, pruneWorkState } from './work-lock.ts';
 import { AUTOSAVE_KEY, KitSession, RECORD_PREFIX } from './session.ts';
 import { kitFiles } from '../screen/kit-files.ts';
 import { CodeParts } from './code-parts.ts';
@@ -52,7 +52,8 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   if (!records) return refuse('den-kit is already open in another window.');
   unsaved = key => session.recordNotSaved(key);
   // Nothing saved yet (the very first launch): open on the start screen.
-  const firstRun = !session.restore('bass') && !options.noStart;
+  const restored = session.restore('bass');
+  const firstRun = !restored && !options.noStart;
   if (records.unread())
     session.toast(
       'error',
@@ -72,6 +73,9 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
     session.requests = new AiRequests(session);
     session.llm = new LlmController(session, session.requests, host.ai);
   }
+  // Only a successfully restored record identifies the work we must keep.
+  const saved = restored && !records.unread() ? opened.id : null;
+  void pruneWorkState(host, session, saved).catch(() => {});
   session.pod = new PodSession(session, host.workspace, kitFiles());
   session.codeParts = new CodeParts(session, session.pod, host);
   host.lifecycle?.beforeQuit(async () => {

@@ -122,7 +122,10 @@ export function editorAI(
     llmSteer: (id, target, text, options) =>
       bridge.post({ t: 'llm.steer', id, target, text, ...options }),
     llmStop: id => bridge.post({ t: 'llm.stop', id }),
-    llmForget: thread => bridge.post({ t: 'llm.forget', thread }),
+    llmForget: async thread => {
+      const r = await ask(id => ({ t: 'llm.forget', thread, id }));
+      if (r.t !== 'forgotten') throw Error('The conversation could not be removed.');
+    },
     toolResult: (id, callId, output) => bridge.post({ t: 'tool.result', id, callId, output }),
     conversation: async thread => {
       const r = await ask(id => ({ t: 'llm.conversation', id, thread })).catch(() => null);

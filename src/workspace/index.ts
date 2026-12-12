@@ -3,5 +3,5 @@
 // used by one window at a time, and its commands run one after another. den-kit
 // installs packages (those in package.json, and one the pod check installs without
 // keeping it) with npm alone, from the npm registry, with everything else in the pod
-// stopped; the dev server starts again after.
+// stopped; the project builder starts again after.
 export {};

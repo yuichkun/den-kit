@@ -62,7 +62,7 @@ jobs:
     if: needs.validate.outputs.release == 'true'
     runs-on: macos-15
     timeout-minutes: 60
-    # Signing, notarization and operator secrets live only in this environment. This job cannot write to the repository.
+    # Signing and notarization secrets live only in this environment. This job cannot write to the repository.
     environment: release
     permissions:
       contents: read
@@ -91,7 +91,6 @@ jobs:
           fi
       - name: Build, sign and notarize for Apple silicon and Intel
         env:
-          BROWSERPOD_API_KEY: ${{ secrets.BROWSERPOD_API_KEY }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}

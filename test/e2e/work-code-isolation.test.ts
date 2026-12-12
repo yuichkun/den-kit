@@ -1,4 +1,4 @@
-// What code in a work reaches where it runs on den-kit's own origin: a canvas's drawing
+// A code part stays on its isolated origin. On den-kit's own origin, a canvas's drawing
 // code in its worker and a codebox's code in the compile worker reach no storage, no
 // network and not the AI bridge (src/work/lockdown.ts, src/screen/canvas-policy.ts,
 // src/sound/compile/worker-policy.ts), and no module the page's server serves holds the
@@ -129,6 +129,50 @@ const SHUT = {
 };
 
 describe('code in a work', () => {
+  it('keeps a code part in its work frame when it tries to navigate to another site', async () => {
+    const { page } = await openKit(h);
+    const path = '/outside-frame';
+    try {
+      const origin = await page.evaluate(async () => {
+        const { host, assets } = window.__kit;
+        const sandbox = host!.sandbox!;
+        const hash = await assets.put(new TextEncoder().encode('<p>Local code part</p>'));
+        const work = 'frame-navigation';
+        await sandbox.open(work, {
+          origins: [],
+          devices: [],
+          files: {},
+          build: { 'index.html': { hash, type: 'text/html' } },
+        });
+        const iframe = document.createElement('iframe');
+        iframe.id = 'local-part';
+        iframe.sandbox.add('allow-scripts', 'allow-same-origin');
+        iframe.src = sandbox.origin(work);
+        document.addEventListener('securitypolicyviolation', event => {
+          if (event.effectiveDirective === 'frame-src') iframe.dataset.blocked = event.blockedURI;
+        });
+        document.body.append(iframe);
+        return sandbox.origin(work);
+      });
+      const part = page.frameLocator('#local-part').getByText('Local code part');
+      await part.waitFor();
+      assert.notEqual(origin, new URL(page.url()).origin);
+      const destination = 'http://' + at;
+      await part.evaluate(
+        (el, url) => el.ownerDocument.defaultView!.location.assign(url),
+        destination + path,
+      );
+      await page.waitForFunction(
+        url => document.getElementById('local-part')?.dataset.blocked?.startsWith(url),
+        destination,
+        { timeout: 10000 },
+      );
+      assert.ok(!reached.includes(path));
+    } finally {
+      await page.close();
+    }
+  });
+
   it("a canvas's drawing code reaches no storage, no network and not the AI bridge, and still draws", async () => {
     const { page } = await openKit(h);
     await keepSecret(page);
@@ -245,7 +289,11 @@ throw new Error('reach ' + JSON.stringify(r));`;
       ),
       fetched: (await (await fetch('/__kit/token')).json()).token,
     }));
-    assert.deepEqual(seen.module, { bridge: true, port: h.bridge!.port });
+    assert.deepEqual(seen.module, {
+      bridge: true,
+      port: h.bridge!.port,
+      workOrigin: 'http://{label}.localhost:{port}',
+    });
     assert.equal(seen.json, 'refused');
     assert.equal(seen.fetched, h.bridge!.token);
     await page.close();

@@ -1,35 +1,26 @@
-// den-kit's BrowserPod adapter (desktop/page/browserpod.ts) running its real code
-// against a stand-in with BrowserPod's API (test/fakes/pod/mock-browserpod.ts),
-// which follows BrowserPod's documented behaviour and takes the harder reading
-// where the documentation is silent: run() resolves at exit with no status (a
-// bare thenable, as BrowserPod 3.4.0's), output arrives as raw byte pieces in
-// resizable buffers (which a browser's TextDecoder refuses), `env` replaces the
-// whole environment, createFile() wipes, read() returns less than asked. Then the
-// whole pod session (npm install, the Vite dev server, TypeScript, ESLint)
-// through the adapter.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { shallowRef } from 'vue';
-import type { BrowserPod } from '@leaningtech/browserpod';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { starter } from '../../src/work/starters.ts';
-import type { Intent } from '../../src/work/ops.ts';
-import type { KitSession } from '../../src/editor/session.ts';
+import { applyIntents, type Intent } from '../../src/work/ops.ts';
+import { AssetStore } from '../../src/work/asset-store.ts';
+import { PodSession } from '../../src/workspace/pod-session.ts';
+import { starterPart } from '../../src/workspace/template.ts';
+import { kitFiles } from '../../src/screen/kit-files.ts';
+import { serveWork } from '../../sandbox/policy.ts';
+import type { BrowserPod, FetchInit } from '@leaningtech/browserpod';
 import {
-  BrowserPodHost,
   bootBrowserPod,
+  BrowserPodHost,
   isolationProblem,
   parseEnv,
   plainBytes,
-  resetBrowserPodForTest,
+  requireBrowserFeatures,
 } from '../../desktop/page/browserpod.ts';
-import { PodSession } from '../../src/workspace/pod-session.ts';
-import { starterPart } from '../../src/workspace/template.ts';
 import { MockBrowserPod, resizableBuffer } from '../fakes/pod/mock-browserpod.ts';
-import { kitFiles } from '../../src/screen/kit-files.ts';
-import { throughSandbox } from '../helpers/sandboxed.ts';
 
 const resizable = (buffer: ArrayBufferLike) =>
   (buffer as { resizable?: boolean }).resizable === true;
@@ -58,7 +49,6 @@ describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => 
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'den-kit-mock-bp-'));
     home = join(root, 'home', 'user');
-    const { mkdirSync } = await import('node:fs');
     mkdirSync(home, { recursive: true });
     mock = new MockBrowserPod({ home });
     host = new BrowserPodHost(mock as unknown as BrowserPod);
@@ -137,13 +127,20 @@ describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => 
     expect(env.some(v => v.startsWith('PATH='))).toBe(true);
     expect(env).toContain(`HOME=${home}`);
   });
+  it('uses Bash for startup and preserves the result of a short command with a deadline', async () => {
+    // BrowserPod 4.3.1's timeout executable can end even the initial env with signal 15.
+    expect(mock.runs[0]!.executable).toBe('bash');
+    const r = await host.run('echo ready; exit 3', { cwd: home, timeoutMs: 60_000 });
+    expect(mock.runs.at(-1)!.executable).toBe('bash');
+    expect(r).toMatchObject({ exitCode: 3, output: 'ready', timedOut: false });
+  });
   it('gives the exit status, the output (both streams) and works in the folder asked', async () => {
     expect(await host.run('echo out; echo err >&2; exit 3', { cwd: home })).toMatchObject({
       exitCode: 3,
       output: 'out\nerr',
     });
     expect((await host.run('pwd', { cwd: root })).output).toBe(root);
-    // A command's own exit or cd ends in its own shell; the marker still comes.
+    // A command's own exit or cd ends in its own shell.
     expect((await host.run('cd /; exit 0', { cwd: home })).exitCode).toBe(0);
   });
   it('preserves terminal order across alternating stdout and stderr writes before exit', async () => {
@@ -172,6 +169,11 @@ describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => 
     const r = await host.run('sleep 20', { cwd: home, timeoutMs: 800 });
     expect(r).toMatchObject({ timedOut: true, exitCode: null });
     expect(Date.now() - t0).toBeLessThan(6000);
+    expect(await host.run('echo ready', { cwd: home, timeoutMs: 5000 })).toMatchObject({
+      exitCode: 0,
+      timedOut: false,
+      output: 'ready',
+    });
   });
   it('files: written whole (a shorter text leaves no old tail), read back in pieces, folders made, missing files are null', async () => {
     const long = `${'å'.repeat(3000)}\nend\n`;
@@ -183,43 +185,84 @@ describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => 
     expect(await host.readFile(`${home}/work/empty.txt`)).toBe('');
     expect(await host.readFile(`${home}/work/missing.ts`)).toBeNull();
   });
-  it('a server started in the background is announced as a portal, with the port it asked for', async () => {
-    const portals: Array<{ url: string; port: number }> = [];
-    const off = host.onPortal(p => portals.push(p));
-    await host.writeFile(
-      `${home}/server.mjs`,
-      "import { createServer } from 'node:http';\nconst s = createServer((q, r) => r.end('hi')); s.listen(Number(process.env.PORT), '127.0.0.1', () => console.log(`Local: http://127.0.0.1:${s.address().port}/`));\n",
-    );
-    const proc = host.start('srv', 'node server.mjs', { cwd: home, env: { PORT: '5173' } });
-    const end = Date.now() + 10_000;
-    while (!portals.length && Date.now() < end) await new Promise(r => setTimeout(r, 100));
-    expect(portals[0]?.port).toBe(5173);
-    expect(await (await fetch(portals[0]!.url)).text()).toBe('hi');
-    expect(proc.running).toBe(true);
-    off();
-    mock.dispose();
-    await proc.done;
-    expect(proc.running).toBe(false);
+  it('reuses a terminal for a long sequence of commands', async () => {
+    const before = mock.terminals;
+    for (let i = 0; i < 128; i++)
+      expect(await host.run('echo ' + i)).toMatchObject({ exitCode: 0, output: String(i) });
+    expect(mock.terminals).toBe(before);
+  });
+
+  it('explains an incompatible browser before requesting the runtime', async () => {
+    vi.stubGlobal('crossOriginIsolated', true);
+    vi.stubGlobal('WebAssembly', undefined);
+    try {
+      await expect(requireBrowserFeatures()).rejects.toMatchObject({
+        name: 'PodUnavailable',
+        message: 'This browser lacks resizable WebAssembly memory.',
+        fix: 'Update the browser and open den-kit again.',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('uses the work disk and a closed fetch network, and explains a runtime disk lock', async () => {
+    const boot = vi.fn(async () => mock);
+    const sdk = {
+      createFetchNetwork: vi.fn(
+        async (options: { fetch(url: string, init: FetchInit): Promise<Response> }) => options,
+      ),
+      opinionatedFetch: (url: string, init: FetchInit) => init.defaultFetch(url, init),
+      boot,
+    };
+    vi.stubGlobal('navigator', {});
+    vi.doMock('@leaningtech/browserpod', () => ({ BrowserPod: sdk }));
+    try {
+      const work = await bootBrowserPod({ work: 'alpha' });
+      const network = sdk.createFetchNetwork.mock.calls[0]![0];
+      expect(boot.mock.calls[0]).toEqual([{ storageKey: 'den-kit-work-alpha', network }]);
+      const defaultFetch = vi.fn(async () => new Response('fixture'));
+      const fetchPackage = () =>
+        network.fetch('https://registry.npmjs.org/package', { defaultFetch });
+      expect((await fetchPackage()).status).toBe(403);
+      await work.network(true);
+      expect((await fetchPackage()).status).toBe(200);
+      await work.network(false);
+      expect((await fetchPackage()).status).toBe(403);
+      expect(defaultFetch).toHaveBeenCalledTimes(1);
+
+      boot.mockRejectedValueOnce(new Error('Device already opened in another tab'));
+      await expect(bootBrowserPod({ work: 'beta' })).rejects.toMatchObject({
+        name: 'PodUnavailable',
+        message: 'This work is open in another window.',
+        fix: 'Close that window and try again.',
+      });
+      expect(boot.mock.calls[1]).toEqual([
+        { storageKey: 'den-kit-work-beta', network: sdk.createFetchNetwork.mock.calls[1]![0] },
+      ]);
+    } finally {
+      vi.doUnmock('@leaningtech/browserpod');
+      vi.unstubAllGlobals();
+    }
   });
 });
 
 describe('the pod session through the BrowserPod adapter', () => {
   let root: string, mock: MockBrowserPod, pod: PodSession;
+  const doc = shallowRef(starter('bass', catalog));
+  const commit = (intents: Intent[]) => {
+    doc.value = applyIntents(doc.value, intents, catalog).doc;
+    return { ok: true as const };
+  };
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'den-kit-mock-bp-session-'));
     const home = join(root, 'home', 'user');
-    const { mkdirSync } = await import('node:fs');
     mkdirSync(home, { recursive: true });
     mock = new MockBrowserPod({ home });
-    const kit = {
-      catalog,
-      doc: shallowRef(starter('bass', catalog)),
-      commit: () => ({ ok: true, ops: [], created: [] }),
-    } as unknown as KitSession;
     pod = new PodSession(
-      kit,
+      { catalog, doc, assets: new AssetStore(), soundAssets: () => [], commit },
       {
-        kind: 'fake',
+        kind: 'browserpod',
         create: async () => {
           const h = new BrowserPodHost(mock as unknown as BrowserPod);
           await h.init();
@@ -235,8 +278,14 @@ describe('the pod session through the BrowserPod adapter', () => {
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
-  it('boots (git, npm install, Vite), runs TypeScript and ESLint, reads a new part back, and serves it', async () => {
-    await pod.ensure();
+  async function build() {
+    const files = await pod.buildParts(doc.value);
+    if (!files || files === 'changed') throw Error('The current project was not built.');
+    return files;
+  }
+  it('boots once (git, npm install, Vite), runs TypeScript and ESLint, reads a new part back, and serves it', async () => {
+    const [a, b] = await Promise.all([pod.ensure(), pod.ensure()]);
+    expect(a).toBe(b);
     expect(pod.state.value).toBe('ready');
     expect((await pod.bash('git log --oneline', { who: 'ai' })).output).toContain('den-kit: start');
     expect((await pod.bash('npm run check && npm run lint', { who: 'ai' })).exitCode).toBe(0);
@@ -244,7 +293,7 @@ describe('the pod session through the BrowserPod adapter', () => {
     let landed: Intent[] = [];
     const { changes } = await pod.keepChanges(intents => {
       landed = intents;
-      return { ok: true };
+      return commit(intents);
     });
     expect(changes['src/parts/meter.ts']).toBe('new');
     expect(landed).toEqual([
@@ -253,204 +302,51 @@ describe('the pod session through the BrowserPod adapter', () => {
         files: expect.objectContaining({ 'src/parts/meter.ts': starterPart('meter') }),
       },
     ]);
-    const page = await throughSandbox(pod.portal.value!, '/?part=meter');
-    expect(page.headers['cross-origin-embedder-policy']).toBe('require-corp');
-    expect((await fetch(`${pod.portal.value}src/parts/meter.ts`)).status).toBe(200);
-  }, 240_000);
-  it("the dev server starts with src/parts made and looks for new folders (BrowserPod's file watching does not see folders made later)", async () => {
-    const dev = mock.runs.find(r => r.args.some(a => a.endsWith('/.den-kit/run/dev.sh')));
-    expect(dev?.env).toEqual(expect.arrayContaining(['KIT_WATCH_NEW_FOLDERS=1', 'PORT=5173']));
-    const { readFileSync } = await import('node:fs');
-    expect(
-      readFileSync(
-        dev!.args.find(a => a.endsWith('dev.sh'))!,
-        'utf8',
-      ),
-      // The script records its process (so den-kit can stop it) and runs as npm (stopping npm stops the dev server).
-    ).toMatch(
-      /^echo \$\$ > '[^']*\/\.den-kit\/run\/dev\.pid'\nmkdir -p src\/parts && exec npm run dev\n/,
-    );
-    // A part in a folder made after the server started is served, and so is its change.
-    await pod.bash("mkdir -p src/lib && echo 'export const n = 1;' > src/lib/n.ts", { who: 'ai' });
-    expect(await (await fetch(`${pod.portal.value}src/lib/n.ts`)).text()).toContain('n = 1');
-    await new Promise(r => setTimeout(r, 1500));
-    await pod.bash("echo 'export const n = 2;' > src/lib/n.ts", { who: 'ai' });
-    const end = Date.now() + 10_000;
-    let text = '';
-    while (Date.now() < end && !text.includes('n = 2')) {
-      text = await (await fetch(`${pod.portal.value}src/lib/n.ts`)).text();
-      await new Promise(r => setTimeout(r, 200));
-    }
-    expect(text).toContain('n = 2');
-  }, 60_000);
-});
-
-describe('BrowserPod starts once per page', () => {
-  // BrowserPod opens its disk once: a second BrowserPod.boot in the same page fails ("Device already opened in another tab").
-  let root: string, home: string;
-  const memory = WebAssembly.Memory.prototype as { toResizableBuffer?: unknown };
-  const nodeHas = 'toResizableBuffer' in memory;
-  beforeAll(async () => {
-    // A page as Chrome gives it: isolated, with resizable WebAssembly memory (Node 22 has none).
-    Object.defineProperty(globalThis, 'crossOriginIsolated', { value: true, configurable: true });
-    if (!nodeHas) memory.toResizableBuffer = () => new ArrayBuffer(0);
-    root = mkdtempSync(join(tmpdir(), 'den-kit-bp-once-'));
-    home = join(root, 'home', 'user');
-    const { mkdirSync } = await import('node:fs');
-    mkdirSync(home, { recursive: true });
-  });
-  afterAll(() => {
-    resetBrowserPodForTest();
-    if (!nodeHas) delete memory.toResizableBuffer;
-    if (root) rmSync(root, { recursive: true, force: true });
-  });
-  /** A stand-in module whose boot is controlled by the test, counting boots and refusing a second one like BrowserPod. */
-  function module(settle: (mock: MockBrowserPod) => Promise<unknown>) {
-    const state = {
-      boots: 0,
-      mock: new MockBrowserPod({ home }),
-      options: null as { storageKey?: string } | null,
-    };
-    const BrowserPod = {
-      boot: async (options: { storageKey?: string }) => {
-        state.options = options;
-        state.boots++;
-        if (state.boots > 1) throw new Error('Device already opened in another tab');
-        await settle(state.mock);
-        return state.mock;
+    const files = await build();
+    const editor = 'https://editor.example';
+    const page = await serveWork(
+      new Request('https://work.example/?part=meter', {
+        headers: { 'sec-fetch-dest': 'iframe', referer: editor },
+      }),
+      {
+        origins: [],
+        file: name => (files[name] ? { type: 'text/html', bytes: files[name] } : null),
+        refused() {},
       },
-    };
-    return {
-      state,
-      load: async () => ({ BrowserPod }) as unknown as typeof import('@leaningtech/browserpod'),
-    };
-  }
+      editor,
+    );
+    expect(page.status).toBe(200);
+    expect(page.headers.get('cross-origin-embedder-policy')).toBe('require-corp');
+    expect(await page.text()).toContain('script');
+    expect(Object.keys(files).some(name => name.includes('meter'))).toBe(true);
+  }, 240_000);
 
-  it("a work's pod keeps the work's own disk, and a page that started one work's pod refuses another's", async () => {
-    resetBrowserPodForTest();
-    const { state, load } = module(async () => undefined);
-    await bootBrowserPod({ apiKey: 'k', work: 'w1', testing: { load } });
-    expect(state.options?.storageKey).toBe('den-kit-work-w1');
-    await expect(bootBrowserPod({ apiKey: 'k', work: 'w2', testing: { load } })).rejects.toThrow(
-      /belong to the work that started them/,
+  it('builds new folders and their subsequent edits without restarting the builder', async () => {
+    const first = 'den-kit-adapter-first',
+      second = 'den-kit-adapter-second';
+    await pod.bash(
+      'mkdir -p src/lib && echo \'export const n = "den-kit-adapter-first";\' > src/lib/n.ts',
+      { who: 'ai' },
     );
-    expect(state.boots).toBe(1);
-    state.mock.dispose();
-  });
-  it('a slow start: den-kit says so, and asking again waits for the same start (no second boot)', async () => {
-    resetBrowserPodForTest();
-    let release!: () => void;
-    const { state, load } = module(
-      () =>
-        new Promise<void>(r => {
-          release = r;
-        }),
+    await pod.writeFile(
+      'src/parts/meter.ts',
+      "import { n } from '../lib/n';\n" + starterPart('meter').replace("'Colour'", 'n'),
     );
-    await expect(
-      bootBrowserPod({ apiKey: 'k', work: 's', testing: { load, limitMs: 200 } }),
-    ).rejects.toThrow(/has not started after/);
-    release();
-    await new Promise(r => setTimeout(r, 50));
-    const host = await bootBrowserPod({
-      apiKey: 'k',
-      work: 's',
-      testing: { load, limitMs: 200 },
+    await pod.keepChanges(commit);
+    const output = async () =>
+      Object.values(await build())
+        .map(bytes => new TextDecoder().decode(bytes))
+        .join('\n');
+    expect(await output()).toContain(first);
+    await pod.bash('echo \'export const n = "den-kit-adapter-second";\' > src/lib/n.ts', {
+      who: 'ai',
     });
-    expect(host.home).toBe(home);
-    expect(state.boots).toBe(1);
-    state.mock.dispose();
-  });
-  it('a start that failed is said again without booting again; the fix is to reload the page', async () => {
-    resetBrowserPodForTest();
-    const { state, load } = module(async () => {
-      throw new Error('the machine image could not be read');
-    });
-    const first = bootBrowserPod({ apiKey: 'k', work: 's', testing: { load } });
-    await expect(first).rejects.toThrow(
-      'BrowserPod did not start: the machine image could not be read',
-    );
-    const again = await bootBrowserPod({ apiKey: 'k', work: 's', testing: { load } }).catch(e => e);
-    expect(again.message).toBe('BrowserPod did not start: the machine image could not be read');
-    expect(again.fix).toMatch(/Reload the page/);
-    expect(state.boots).toBe(1);
-  });
-  it('a browser too old for BrowserPod is said plainly, before anything loads', async () => {
-    resetBrowserPodForTest();
-    const { state, load } = module(async () => undefined);
-    const had = memory.toResizableBuffer;
-    delete memory.toResizableBuffer;
-    try {
-      const e = await bootBrowserPod({ apiKey: 'k', work: 's', testing: { load } }).catch(x => x);
-      expect(e.message).toBe(
-        'This browser is too old for BrowserPod (it lacks resizable WebAssembly memory).',
-      );
-      expect(e.fix).toMatch(/Update Chrome/);
-      expect(state.boots).toBe(0);
-    } finally {
-      memory.toResizableBuffer = had;
-    }
-  });
-  it('in the app, a refused key and a dead connection are told apart by asking BrowserPod about the key', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      for (const refused of [true, false]) {
-        resetBrowserPodForTest();
-        const { load } = module(async () => {
-          throw new Error('WebSocket connection failed, check your API key.');
-        });
-        let asked = 0;
-        const e = await bootBrowserPod({
-          apiKey: 'k',
-          audience: 'desktop',
-          keyRefused: async () => (asked++, refused),
-          work: 's',
-          testing: { load },
-        }).catch(x => x);
-        expect(asked).toBe(1);
-        expect(e.message).toBe(
-          refused
-            ? 'This version of den-kit can no longer start project tools.'
-            : 'Project tools could not connect.',
-        );
-      }
-      // When BrowserPod cannot be asked, the connection is what failed.
-      resetBrowserPodForTest();
-      const unasked = module(async () => {
-        throw new Error('WebSocket connection failed, check your API key.');
-      });
-      const e = await bootBrowserPod({
-        apiKey: 'k',
-        audience: 'desktop',
-        keyRefused: () => Promise.reject(new Error('no answer')),
-        work: 's',
-        testing: { load: unasked.load },
-      }).catch(x => x);
-      expect(e.message).toBe('Project tools could not connect.');
-      // Other failures are not asked about.
-      resetBrowserPodForTest();
-      const { load } = module(async () => {
-        throw new Error('the machine image could not be read');
-      });
-      let asked = 0;
-      await bootBrowserPod({
-        apiKey: 'k',
-        audience: 'desktop',
-        keyRefused: async () => (asked++, true),
-        work: 's',
-        testing: { load },
-      }).catch(() => undefined);
-      expect(asked).toBe(0);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-  it('BrowserPod\'s "Device already opened in another tab" is said plainly', async () => {
-    resetBrowserPodForTest();
-    const { load } = module(async () => {
-      throw new Error('Device already opened in another tab');
-    });
-    const e = await bootBrowserPod({ apiKey: 'k', work: 's', testing: { load } }).catch(x => x);
-    expect(e.message).toMatch(/disk is open in another den-kit tab/);
-    expect(e.fix).toMatch(/Close the other den-kit tabs/);
-  });
+    await pod.keepChanges(commit);
+    const next = await output();
+    expect(next).toContain(second);
+    expect(next).not.toContain(first);
+    expect(
+      mock.runs.filter(r => r.args.some(a => a.endsWith('/.den-kit/run/build.sh'))),
+    ).toHaveLength(1);
+  }, 60_000);
 });

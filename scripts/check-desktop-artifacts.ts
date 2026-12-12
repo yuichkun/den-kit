@@ -1,6 +1,6 @@
 // Checks the packages and their update feed before publication. Signed release builds also verify the OS signatures.
 import assert from 'node:assert/strict';
-import { extractFile } from '@electron/asar';
+import { extractFile, listPackage } from '@electron/asar';
 import { blake2b } from '@noble/hashes/blake2b.js';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
@@ -65,6 +65,17 @@ function plist(app: string, key: string) {
   ).trim();
 }
 
+export function checkKeylessResources(resources: string) {
+  const files = [
+    ...readdirSync(resources, { recursive: true, encoding: 'utf8' }),
+    ...listPackage(join(resources, 'app.asar'), { isPack: false }),
+  ];
+  assert.ok(
+    !files.some(file => /(?:^|[\\/])operator\.json$/i.test(file)),
+    'The desktop package must not contain operator.json.',
+  );
+}
+
 async function checkApp(
   app: string,
   arch: MacArch,
@@ -100,11 +111,7 @@ async function checkApp(
   }
   const feed = readFileSync(join(app, 'Contents/Resources/app-update.yml'), 'utf8');
   checkGithubFeed(yaml.load(feed));
-  const operator = JSON.parse(readFileSync(join(app, 'Contents/Resources/operator.json'), 'utf8'));
-  assert.ok(
-    typeof operator.browserPodKey === 'string' && operator.browserPodKey.length > 0,
-    'The operator BrowserPod key is missing.',
-  );
+  checkKeylessResources(join(app, 'Contents/Resources'));
   // Help → Licenses (scripts/licenses.ts), and Electron's notices that it links to.
   const licenses = readFileSync(join(app, 'Contents/Resources/licenses.html'), 'utf8');
   for (const name of ['den-kit', 'Electron', 'electron-updater', 'typescript'])
@@ -224,13 +231,7 @@ export function checkWindowsArtifacts(
     /href="\.\.\/LICENSES\.chromium\.html"/,
   );
   assert.ok(!existsSync(join(resources, 'codex')), 'The installer must not bundle the native CLI.');
-  const operator = JSON.parse(readFileSync(join(resources, 'operator.json'), 'utf8'));
-  assert.ok(
-    operator &&
-      Object.getPrototypeOf(operator) === Object.prototype &&
-      !Object.keys(operator).length,
-    'Windows packages must have an empty operator configuration.',
-  );
+  checkKeylessResources(resources);
   const metadata = JSON.parse(extractFile(join(resources, 'app.asar'), 'package.json').toString());
   assert.equal(metadata.version, version);
   const config = yaml.load(readFileSync(join(resources, 'app-update.yml'), 'utf8'));

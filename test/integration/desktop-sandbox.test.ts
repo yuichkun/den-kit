@@ -1,15 +1,9 @@
-// The desktop sandbox's server (desktop/sandbox.ts) on a real socket: each open
-// work answers under its own host name, only with the launch's secret; it passes
-// requests and WebSockets through to the workspace's dev server and puts its own
-// rules in every response, whatever the dev server sends; without one, it serves
-// the code parts as last built; it serves the work's files by path and hears what
-// the browser refused; it never serves a service worker's script. What the window adds (the
-// proxy, WebRTC, DNS prefetching, frames, devices) is checked in Electron by
-// test/desktop.
+// Exercise the app's isolated origin, permissions and stored files on a real socket.
+// test/desktop checks the rules added by the Electron window.
 import { createHash } from 'node:crypto';
 import { createServer, request, type Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
-import { WebSocket, WebSocketServer } from 'ws';
+import { WebSocket } from 'ws';
 import {
   SandboxServer,
   FILES_PATH,
@@ -18,7 +12,7 @@ import {
   mayNavigate,
   proxyConfig,
   validOrigin,
-} from '../../desktop/sandbox.ts';
+} from '../../sandbox/desktop.ts';
 import { workPermission } from '../../desktop/permissions.ts';
 
 const closing: Array<() => void> = [];
@@ -29,35 +23,6 @@ async function listen(server: Server): Promise<number> {
   closing.push(() => server.close());
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   return (server.address() as { port: number }).port;
-}
-
-/** The analytics script BrowserPod's portal adds to its pages. */
-const BEACON = `<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78" data-cf-beacon='{"token":"t"}' crossorigin="anonymous"></script>`;
-
-/**
- * A dev server behind a portal: it sends headers of its own (which the sandbox must drop), its pages
- * carry the portal's analytics script, and it echoes WebSockets.
- */
-async function devServer() {
-  const seen: Array<{ url?: string; headers: Record<string, unknown> }> = [];
-  const server = createServer((req, res) => {
-    seen.push({ url: req.url, headers: req.headers });
-    const script = req.url?.endsWith('.js');
-    res.writeHead(200, {
-      'content-type': script ? 'text/javascript' : 'text/html',
-      'content-security-policy': "default-src *; script-src * 'unsafe-eval'",
-      'set-cookie': 'portal=1',
-      'access-control-allow-origin': '*',
-    });
-    res.end(script ? `// ${BEACON}` : `<p>part ${req.url}</p>${BEACON}`);
-  });
-  const wss = new WebSocketServer({ server, handleProtocols: p => [...p][0] ?? false });
-  wss.on('connection', (ws, req) => {
-    ws.send(`hello ${req.url}`);
-    ws.on('message', m => ws.send(`echo ${String(m)}`));
-  });
-  closing.push(() => wss.close());
-  return { port: await listen(server), seen };
 }
 
 async function sandboxServer() {
@@ -75,9 +40,6 @@ async function sandboxServer() {
   let port = 0;
   const server = createServer((req, res) => {
     if (!sandbox.handle(req, res)) res.writeHead(418).end('den-kit page');
-  });
-  server.on('upgrade', (req, socket, head) => {
-    if (!sandbox.upgrade(req, socket, head)) socket.destroy();
   });
   port = await listen(server);
   const sandbox: SandboxServer = new SandboxServer({
@@ -103,7 +65,12 @@ function get(
         port,
         path,
         method: init.method ?? 'GET',
-        headers: { host, ...(secret ? { [SECRET_HEADER]: secret } : {}), ...init.headers },
+        headers: {
+          host,
+          referer: 'http://' + host + '/',
+          ...(secret ? { [SECRET_HEADER]: secret } : {}),
+          ...init.headers,
+        },
       },
       res => {
         const chunks: Buffer[] = [];
@@ -125,12 +92,12 @@ function get(
 describe('the sandbox server', () => {
   it('answers only for open works, and only with the secret', async () => {
     const { sandbox, port } = await sandboxServer();
-    sandbox.open('work-a', { portal: null, origins: [], devices: [], files: {} });
+    sandbox.open('work-a', { origins: [], devices: [], files: {} });
     const host = `work-a.localhost:${port}`;
     expect((await get(port, host, '/')).status).toBe(403);
     expect((await get(port, host, '/', 'wrong')).status).toBe(403);
     expect((await get(port, `work-b.localhost:${port}`, '/', sandbox.secret)).status).toBe(404);
-    // Without a workspace there is nothing to pass through yet.
+    // A work without a build has no page.
     expect((await get(port, host, '/', sandbox.secret)).status).toBe(404);
     // The den-kit page's own host is not the sandbox's.
     expect((await get(port, `127.0.0.1:${port}`, '/', sandbox.secret)).status).toBe(418);
@@ -138,25 +105,25 @@ describe('the sandbox server', () => {
     expect((await get(port, host, '/', sandbox.secret)).status).toBe(404);
   });
 
-  it("passes requests through to the dev server and puts its own rules in place of the dev server's headers", async () => {
-    const { sandbox, port } = await sandboxServer();
-    const dev = await devServer();
+  it('sets response policies from approved origins and serves only registered build paths', async () => {
+    const { sandbox, port, add } = await sandboxServer();
     sandbox.open('work-a', {
-      portal: `http://127.0.0.1:${dev.port}`,
       origins: ['https://api.example.com', 'http://insecure.example.com', 'https://x.example/path'],
       devices: ['midi'],
       files: {},
+      build: { 'index.html': { hash: add('<p>Meter</p>'), type: 'text/html' } },
     });
-    const r = await get(port, `work-a.localhost:${port}`, '/?part=reels&el=c1', sandbox.secret, {
-      headers: { cookie: 'den-kit=1', origin: 'http://127.0.0.1:5247' },
+    const host = `work-a.localhost:${port}`;
+    const r = await get(port, host, '/?part=reels&el=c1', sandbox.secret, {
+      headers: {
+        'sec-fetch-dest': 'iframe',
+        referer: 'http://127.0.0.1:' + port + '/',
+        cookie: 'den-kit=1',
+      },
     });
     expect(r.status).toBe(200);
-    // The portal's analytics script is taken out of its pages; other files pass as they are.
-    expect(r.body.toString()).toBe('<p>part /?part=reels&el=c1</p>');
+    expect(r.body.toString()).toBe('<p>Meter</p>');
     expect(r.headers.get('content-length')).toBe(String(r.body.length));
-    expect(
-      (await get(port, `work-a.localhost:${port}`, '/src/main.js', sandbox.secret)).body.toString(),
-    ).toBe(`// ${BEACON}`);
     const csp = r.headers.get('content-security-policy')!;
     expect(csp).toContain(
       "connect-src 'self' blob: https://api.example.com wss://api.example.com;",
@@ -170,123 +137,41 @@ describe('the sandbox server', () => {
     expect(r.headers.get('x-content-type-options')).toBe('nosniff');
     expect(r.headers.get('set-cookie')).toBeUndefined();
     expect(r.headers.get('access-control-allow-origin')).toBeUndefined();
-    // Neither the secret nor the page's cookies and origin reach the dev server.
-    const sent = dev.seen.at(-1)!.headers;
-    expect(sent[SECRET_HEADER]).toBeUndefined();
-    expect(sent.cookie).toBeUndefined();
-    expect(sent.origin).toBeUndefined();
-    expect(sent.host).toBe(`127.0.0.1:${dev.port}`);
-    // Only well-formed https origins count; their hosts go around the proxy.
     expect(sandbox.allowedHosts()).toEqual(['api.example.com']);
+    expect((await get(port, host, '//other.example/index.html', sandbox.secret)).status).toBe(404);
+    expect((await get(port, host, '/__kit/token', sandbox.secret)).status).toBe(404);
   });
 
-  it("keeps every request on the dev server's origin: a path that names another host does not leave it", async () => {
-    const { sandbox, port } = await sandboxServer();
-    const dev = await devServer();
-    // Another server on this machine, which a code part must not reach through the relay.
-    const elsewhere = createServer((_req, res) => {
-      res.writeHead(200, { 'content-type': 'text/plain' });
-      res.end('elsewhere');
-    });
-    const away = new WebSocketServer({ server: elsewhere });
-    away.on('connection', ws => ws.send('elsewhere'));
-    closing.push(() => away.close());
-    const other = await listen(elsewhere);
+  it('never opens a live reload socket, even for an authorized app request', async () => {
+    const { sandbox, port, add, server } = await sandboxServer();
     sandbox.open('work-a', {
-      portal: `http://127.0.0.1:${dev.port}`,
       origins: [],
       devices: [],
       files: {},
+      build: { 'index.html': { hash: add('<p>built</p>'), type: 'text/html' } },
     });
     const host = `work-a.localhost:${port}`;
-    // The last: a path that names another host once its first host is taken off.
-    const paths = [
-      `//127.0.0.1:${other}/`,
-      `http://127.0.0.1:${other}/`,
-      `//a//127.0.0.1:${other}/`,
-    ];
-    for (const path of paths) {
-      const r = await get(port, host, `${path}secret`, sandbox.secret);
-      expect(r.body.toString(), path).not.toContain('elsewhere');
+    for (const secret of ['', sandbox.secret]) {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/`, 'vite-hmr', {
+        headers: { host, [SECRET_HEADER]: secret, referer: 'http://' + host + '/' },
+      });
+      await expect(
+        new Promise((resolve, reject) => {
+          ws.once('open', resolve);
+          ws.once('error', reject);
+        }),
+      ).rejects.toThrow(/403/);
     }
-    for (const path of paths.filter(p => p.startsWith('//'))) {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, {
-        headers: { host, [SECRET_HEADER]: sandbox.secret },
-      });
-      const first = await new Promise<string>((resolve, reject) => {
-        ws.once('message', m => resolve(String(m)));
-        ws.once('error', reject);
-      });
-      expect(first, path).not.toContain('elsewhere');
-      ws.close();
-    }
-  });
-
-  it("passes the dev server's WebSocket (live reload) through, with its subprotocol", async () => {
-    const { sandbox, port } = await sandboxServer();
-    const dev = await devServer();
-    sandbox.open('work-a', {
-      portal: `http://127.0.0.1:${dev.port}`,
-      origins: [],
-      devices: [],
-      files: {},
-    });
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=t`, 'vite-hmr', {
-      headers: { host: `work-a.localhost:${port}`, [SECRET_HEADER]: sandbox.secret },
-    });
-    const messages: string[] = [];
-    await new Promise<void>((resolve, reject) => {
-      ws.on('message', m => {
-        messages.push(String(m));
-        if (messages.length === 1) ws.send('ping');
-        if (messages.length === 2) resolve();
-      });
-      ws.on('error', reject);
-    });
-    expect(ws.protocol).toBe('vite-hmr');
-    expect(messages).toEqual(['hello /?token=t', 'echo ping']);
-    ws.close();
-    // Without the secret, no WebSocket either.
-    const refused = new WebSocket(`ws://127.0.0.1:${port}/`, {
-      headers: { host: `work-a.localhost:${port}` },
-    });
-    await expect(
-      new Promise((resolve, reject) => {
-        refused.on('open', resolve);
-        refused.on('error', reject);
-      }),
-    ).rejects.toThrow(/403/);
-  });
-
-  it('ends the WebSockets it passes through, so the server it runs on can close', async () => {
-    const { sandbox, port, server } = await sandboxServer();
-    const dev = await devServer();
-    sandbox.open('work-a', {
-      portal: `http://127.0.0.1:${dev.port}`,
-      origins: [],
-      devices: [],
-      files: {},
-    });
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/`, 'vite-hmr', {
-      headers: { host: `work-a.localhost:${port}`, [SECRET_HEADER]: sandbox.secret },
-    });
-    await new Promise((resolve, reject) => {
-      ws.once('message', resolve);
-      ws.once('error', reject);
-    });
-    const ended = new Promise(resolve => ws.once('close', resolve));
-    sandbox.closeConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
-    await ended;
   });
 
-  it('serves the code parts as last built while there is no dev server, and the dev server while there is', async () => {
+  it('serves the code parts as last built, including their scripts and media types', async () => {
     const { sandbox, port, add } = await sandboxServer();
     const build = {
       'index.html': { hash: add('<p>built</p>'), type: 'text/html' },
       'assets/index-1.js': { hash: add('console.log(1)'), type: 'text/javascript' },
     };
-    sandbox.open('work-a', { portal: null, origins: [], devices: [], files: {}, build });
+    sandbox.open('work-a', { origins: [], devices: [], files: {}, build });
     const host = `work-a.localhost:${port}`;
     const page = await get(port, host, '/?part=meter&el=m1', sandbox.secret);
     expect(page.status).toBe(200);
@@ -298,25 +183,12 @@ describe('the sandbox server', () => {
     expect(script.headers.get('content-type')).toBe('text/javascript');
     expect((await get(port, host, '/assets/none.js', sandbox.secret)).status).toBe(404);
     expect((await get(port, host, '/constructor', sandbox.secret)).status).toBe(404);
-    expect((await get(port, host, '/', sandbox.secret, { method: 'POST' })).status).toBe(404);
-    // While the person edits: the dev server.
-    const dev = await devServer();
-    sandbox.open('work-a', {
-      portal: `http://127.0.0.1:${dev.port}`,
-      origins: [],
-      devices: [],
-      files: {},
-      build,
-    });
-    expect((await get(port, host, '/?part=meter', sandbox.secret)).body.toString()).toBe(
-      '<p>part /?part=meter</p>',
-    );
+    expect((await get(port, host, '/', sandbox.secret, { method: 'POST' })).status).toBe(405);
   });
 
   it("serves the work's files by path, and hears what the browser refused", async () => {
     const { sandbox, port, refused, hash, kick } = await sandboxServer();
     sandbox.open('work-a', {
-      portal: null,
       origins: [],
       devices: [],
       files: { 'assets/kick.wav': { hash, type: 'audio/wav' } },
@@ -333,7 +205,7 @@ describe('the sandbox server', () => {
     expect((await get(port, host, `${FILES_PATH}constructor`, sandbox.secret)).status).toBe(404);
     const report = await get(port, host, REPORT_PATH, sandbox.secret, {
       method: 'POST',
-      headers: { 'content-type': 'application/csp-report' },
+      headers: { origin: 'http://' + host, 'content-type': 'application/csp-report' },
       body: JSON.stringify({
         'csp-report': {
           'blocked-uri': 'https://tracker.example/collect',
@@ -347,7 +219,7 @@ describe('the sandbox server', () => {
     ]);
   });
 
-  it("does not serve a service worker script, from the build, the work's files or the dev server", async () => {
+  it("does not serve a service worker script, from the build or the work's files", async () => {
     const { sandbox, port, add } = await sandboxServer();
     const host = `work-a.localhost:${port}`;
     const script = { hash: add('console.log(1)'), type: 'text/javascript' };
@@ -357,7 +229,6 @@ describe('the sandbox server', () => {
       { 'sec-fetch-dest': 'serviceworker' },
     ];
     sandbox.open('work-a', {
-      portal: null,
       origins: [],
       devices: [],
       files: { 'src/main.js': script },
@@ -368,26 +239,14 @@ describe('the sandbox server', () => {
       for (const headers of marks)
         expect((await get(port, host, path, sandbox.secret, { headers })).status, path).toBe(403);
     }
-    // While the person edits, such a request does not reach the dev server either.
-    const dev = await devServer();
-    sandbox.open('work-a', {
-      portal: `http://127.0.0.1:${dev.port}`,
-      origins: [],
-      devices: [],
-      files: {},
-    });
-    expect((await get(port, host, '/src/main.js', sandbox.secret)).status).toBe(200);
-    for (const headers of marks)
-      expect((await get(port, host, '/src/main.js', sandbox.secret, { headers })).status).toBe(403);
-    expect(dev.seen.map(s => s.url)).toEqual(['/src/main.js']);
   });
 });
 
 describe('the rules the window applies', () => {
   it("a code part's frame stays on its own origin; den-kit's frames may open a work or den-kit's own services", async () => {
     const { sandbox, port } = await sandboxServer();
-    sandbox.open('work-a', { portal: null, origins: [], devices: [], files: {} });
-    sandbox.open('work-b', { portal: null, origins: [], devices: [], files: {} });
+    sandbox.open('work-a', { origins: [], devices: [], files: {} });
+    sandbox.open('work-b', { origins: [], devices: [], files: {} });
     const own = { origin: 'http://127.0.0.1:5247', hosts: ['*.browserpod.io'] };
     const a = `http://work-a.localhost:${port}`;
     const inPart = { url: `${a}/?part=x`, origin: a };

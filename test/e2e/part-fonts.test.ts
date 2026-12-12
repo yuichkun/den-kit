@@ -93,12 +93,14 @@ it(
     assert.notEqual(new URL(frame.url()).origin, new URL(page.url()).origin);
 
     const check = async (family: string) => {
+      // Adding a font republishes the work. The frame can be between documents until the part mounts again.
       await frame.waitForFunction(
-        family =>
-          getComputedStyle(document.getElementById('root')!)
-            .fontFamily.toLowerCase()
-            .includes(family.toLowerCase()),
-        family,
+        ({ family, sample }) => {
+          const root = document.getElementById('root');
+          if (root?.textContent !== sample) return false;
+          return getComputedStyle(root).fontFamily.toLowerCase().includes(family.toLowerCase());
+        },
+        { family, sample },
       );
       const host = await metrics(page, '[data-element=reference] .text', family);
       const part = await metrics(frame, '#root', family);

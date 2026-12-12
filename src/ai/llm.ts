@@ -79,7 +79,6 @@ export type LlmTransport = Pick<
   | 'llmStart'
   | 'llmSteer'
   | 'llmStop'
-  | 'llmForget'
   | 'toolResult'
   | 'conversation'
   | 'onLlm'

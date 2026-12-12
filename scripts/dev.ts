@@ -1,15 +1,14 @@
 // `vp run dev`: the local bridge (127.0.0.1:5181) and the Vite dev server
 // for the editor (127.0.0.1:5180), in one process. The bridge starts first and the
 // page reads its per-launch token from the bridge (GET /__kit/token through Vite).
-import { developmentAI, developmentData } from '../dev/ai.ts';
+import { developmentAI, developmentData } from '../web/ai.ts';
 import { createServer } from 'vite';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { loadEnvFile, maskSecret } from '../bridge/env.ts';
+import { loadEnvFile } from '../bridge/env.ts';
 import { createBridge } from '../bridge/server.ts';
 import { Telemetry } from '../bridge/telemetry.ts';
-import { SandboxServer } from '../desktop/sandbox.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 loadEnvFile(join(root, '.env'));
@@ -18,14 +17,6 @@ const bridgePort = Number(process.env.KIT_BRIDGE_PORT ?? 5181);
 
 const data = developmentData();
 const telemetry = new Telemetry(join(data, 'logs'));
-/** The development host's sandbox: a browser cannot add the secret header, and its contents stay in the page. */
-const devSandbox = () =>
-  new SandboxServer({
-    port: 0,
-    requireSecret: false,
-    content: () => null,
-    refused: () => undefined,
-  });
 
 let bridge;
 try {
@@ -35,9 +26,6 @@ try {
     token: randomBytes(24).toString('base64url'),
     origins: [`http://127.0.0.1:${port}`],
     telemetry,
-    // The works' code parts load from the bridge's port under each work's own host name.
-    sandbox: devSandbox(),
-    sandboxControl: true,
     log: line => console.log(`  [bridge] ${line}`),
   });
 } catch (error) {
@@ -63,10 +51,6 @@ try {
     `\n  den-kit  →  ${server.resolvedUrls?.local[0] ?? `http://127.0.0.1:${port}/`}\n  (Chrome recommended; audio must run at 48 kHz)`,
   );
   console.log(`  local bridge → 127.0.0.1:${bridge.port}  ·  logs ${join(data, 'logs')}`);
-  // The pod boots in the page (BrowserPod runs in the browser tab); its key goes to the page.
-  console.log(
-    `  Pod → ${process.env.BROWSERPOD_API_KEY ? `BrowserPod, key ${maskSecret(process.env.BROWSERPOD_API_KEY)} (starts in the page when a work needs it)` : 'off (put BROWSERPOD_API_KEY in .env for project tools)'}`,
-  );
   if (process.env.KIT_HOST_AUDIO)
     console.log(
       `  Host audio → ${process.env.KIT_HOST_AUDIO} (the sound runs inside this module's audio)`,

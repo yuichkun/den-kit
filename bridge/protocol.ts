@@ -1,5 +1,5 @@
 // Page ↔ bridge WebSocket protocol, for the hosts that run the agent runtime
-// behind a local bridge (desktop/ and dev/). The request and event types are the
+// behind a local bridge (desktop/ and web/). The request and event types are the
 // AI interface's (src/host/ai.ts); this file adds the wire messages. Dependency-free
 // and erasable-only, so the Node bridge (type stripping) and the page share it.
 import type {
@@ -77,7 +77,7 @@ export type ClientMessage =
       images?: string[];
     }
   | { t: 'llm.stop'; id: string }
-  | { t: 'llm.forget'; thread: string }
+  | { t: 'llm.forget'; thread: string; id?: string }
   | { t: 'tool.result'; id: string; callId: string; output: ToolOutput }
   | { t: 'runtime.restart' }
   | { t: 'access.get' | 'access.reconnect'; id: string }
@@ -107,6 +107,7 @@ export type ServerMessage =
   /** A conversation's lines (null: it could not be read). */
   | { t: 'access'; id: string; info: AccessInfo }
   | { t: 'conversation'; id: string; lines: ConversationLine[] | null }
+  | { t: 'forgotten'; id: string }
   /** The AI settings after settings.get or settings.save (null: the AI is off, nothing to choose). */
   | { t: 'settings'; id: string; info: AISettingsInfo | null }
   | { t: 'error'; message: string; ref?: string };
@@ -228,9 +229,9 @@ function parse(data: Record<string, unknown> & { t: string }): ClientMessage | R
     case 'llm.stop':
       return isId(data.id) ? { t: 'llm.stop', id: data.id } : { error: 'bad llm.stop' };
     case 'llm.forget':
-      return isId(data.thread)
-        ? { t: 'llm.forget', thread: data.thread }
-        : { error: 'bad llm.forget' };
+      if (!isId(data.thread) || (data.id !== undefined && !isId(data.id)))
+        return { error: 'bad llm.forget' };
+      return { t: 'llm.forget', thread: data.thread, id: data.id };
     case 'tool.result': {
       const o = data.output;
       if (

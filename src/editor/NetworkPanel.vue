@@ -60,10 +60,6 @@ function add() {
   <details v-if="parts" class="network" data-testid="network-panel">
     <summary>Network and devices for code parts</summary>
     <div class="body">
-      <p class="muted small">
-        Code parts reach only their own address and what you allow here, for this work on this
-        computer.
-      </p>
       <ul v-if="needs.length" class="list">
         <li v-for="n in needs" :key="n.origin" :data-origin="n.origin">
           <label

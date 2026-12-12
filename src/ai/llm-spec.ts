@@ -382,7 +382,7 @@ export const KIT_TOOLS: ToolSpec[] = [
     description: [
       "Run a bash command in the pod: a Linux environment inside the person's browser with bash, git, Node, npm and the usual tools, in the folder of the work's screen project (a Vite + TypeScript web project; read its AGENTS.md first). Use it as in any project: npm run check (TypeScript), npm run lint (ESLint), npm run build, git log / git diff, grep, sed, cat > file <<'EOF' … EOF. To add a package, add it with a version to package.json's dependencies: den-kit installs it from the npm registry.",
       "Returns the output (stdout and stderr; the end of a long one) and the exit status. Text files the command changes in the project are kept in the work at once (one undo step with your request; node_modules, dist and .git stay in the pod). So are the assets it changes, makes under assets/ (pictures, fonts, sounds: any file whose name is not a text file's) or removes, once den-kit has checked them as it checks a file added by hand; the result says what was kept and what was not, and why. den-kit does not remove an asset something uses, or change one the sound plays: to change a sound, save it under a new name and point the Sampler, or the codebox's code, at it. Outside assets/, a file whose name is not a text file's (gen.sh, Makefile, icon.svg) stays in the pod only.",
-      'The dev server is already running (den-kit starts and restarts it): do not start one. The pod has no network: only installs by den-kit reach the npm registry (npm install <name>, curl and fetch fail).',
+      'den-kit rebuilds code parts when their files change. Do not start a development server. The pod has no network: only installs by den-kit reach the npm registry (npm install <name>, curl and fetch fail).',
     ].join('\n'),
     inputSchema: {
       type: 'object',
@@ -475,7 +475,7 @@ export function toolsFor(ctx: ToolContext): ToolSpec[] {
   return ctx.subAgents > 0 ? [...tools, CLAIM_TOOL] : tools;
 }
 
-/** The pod may have to start first (on BrowserPod: boot, npm install, the dev server — minutes the first time). */
+/** The pod may have to start first (on BrowserPod: boot, npm install, the project builder — minutes the first time). */
 const POD_START_MS = 10 * 60_000;
 export const EDITOR_TOOL_MS = 30_000;
 /**
@@ -524,7 +524,7 @@ const MUSIC_RULES = `- Add only the module types listed below. Use kit_describe_
 - After the last sound edit, including knob changes, call kit_listen. Check the edited plugin with kit_look using {}. Use as "seen" only to see the person’s view. When both change, request kit_look and kit_listen together after kit_apply_ops. Read their results and address problems before kit_finish.`;
 
 function baseInstructions(blocks: string, workspace: boolean, music: boolean): string {
-  return `You edit a modular synthesizer patch in den-kit, a Bitwig-Grid-like environment whose patch compiles to an AudioWorklet. The user plays it live while you work.
+  return `You edit a modular synthesizer patch in den-kit. The patch compiles to an AudioWorklet. The user plays it live while you work.
 
 How to work
 - Use only the kit_* tools. ${workspace ? 'The screen project lives in the work’s browser pod. kit_bash runs commands there. kit_read_file and kit_write_file read and write its files. ' : ''}The patch and the plugin's den-kit controls are edited with kit_apply_ops, not with files.

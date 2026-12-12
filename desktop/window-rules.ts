@@ -14,7 +14,7 @@ import {
   refusingPort,
   SECRET_HEADER,
   type SandboxServer,
-} from './sandbox.ts';
+} from '../sandbox/desktop.ts';
 
 /** Before the app is ready: the switches that hold for every page. */
 export function beforeReady(app: App) {

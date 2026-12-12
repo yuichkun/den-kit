@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 it.each(['arm64', 'x64'] as const)(
-  'reads the operator and executable from the %s package',
+  'reads the resources and executable from the %s package',
   arch => {
     const root = mkdtempSync(join(tmpdir(), 'den-kit-package-paths-'));
     roots.push(root);
@@ -23,15 +23,15 @@ it.each(['arm64', 'x64'] as const)(
       mkdirSync(join(contents, 'Resources'), { recursive: true });
       mkdirSync(join(contents, 'MacOS'), { recursive: true });
       writeFileSync(
-        join(contents, 'Resources/operator.json'),
-        JSON.stringify({ browserPodKey: `test-${builtArch}` }),
+        join(contents, 'Resources/fixture.json'),
+        JSON.stringify({ architecture: `test-${builtArch}` }),
       );
       writeFileSync(join(contents, 'MacOS/den-kit'), builtArch);
     }
     const app = packagedMacApp(root, arch);
-    expect(JSON.parse(readFileSync(join(app, 'Contents/Resources/operator.json'), 'utf8'))).toEqual(
-      { browserPodKey: `test-${arch}` },
-    );
+    expect(JSON.parse(readFileSync(join(app, 'Contents/Resources/fixture.json'), 'utf8'))).toEqual({
+      architecture: `test-${arch}`,
+    });
     expect(readFileSync(join(app, 'Contents/MacOS/den-kit'), 'utf8')).toBe(arch);
   },
 );

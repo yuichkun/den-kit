@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vite-plus/test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createPackage } from '@electron/asar';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -12,7 +13,11 @@ import {
   releaseFiles,
   verifiedAssets,
 } from '../../scripts/release-publish.ts';
-import { packageNames, parseUpdateInfo } from '../../scripts/check-desktop-artifacts.ts';
+import {
+  checkKeylessResources,
+  packageNames,
+  parseUpdateInfo,
+} from '../../scripts/check-desktop-artifacts.ts';
 import { releasePullRequest, type PullRequestSummary } from '../../scripts/release-pr.ts';
 
 const roots: string[] = [];
@@ -32,6 +37,50 @@ const facts = (overrides: Partial<ReleaseFacts> = {}): ReleaseFacts => ({
   tags: { 'v0.1.0': 'b'.repeat(40) },
   changelog: '# Changelog\n\n## 0.2.0 — 2026-11-01\n\n- Changes.\n',
   ...overrides,
+});
+
+describe('keyless desktop packages', () => {
+  it.each(['den-kit.app/Contents/Resources', 'win-unpacked/resources'])(
+    'rejects operator files in %s and its app archive',
+    async layout => {
+      const root = mkdtempSync(join(tmpdir(), 'desktop-resources-'));
+      roots.push(root);
+      const resources = join(root, layout);
+      const app = join(root, 'app');
+      mkdirSync(resources, { recursive: true });
+      mkdirSync(app);
+      writeFileSync(join(app, 'package.json'), '{}');
+      await createPackage(app, join(resources, 'app.asar'));
+      expect(() => checkKeylessResources(resources)).not.toThrow();
+      writeFileSync(join(resources, 'operator.json'), '{}');
+      expect(() => checkKeylessResources(resources)).toThrow('operator.json');
+      const archived = join(root, 'archived', layout);
+      mkdirSync(archived, { recursive: true });
+      writeFileSync(join(app, 'operator.json'), JSON.stringify({ browserPodKey: 'fixture' }));
+      await createPackage(app, join(archived, 'app.asar'));
+      expect(() => checkKeylessResources(archived)).toThrow('operator.json');
+    },
+  );
+
+  it('builds the web client and exercises BrowserPod on both packaged desktop apps without a key', () => {
+    const yaml = createRequire(import.meta.url)('js-yaml');
+    const workflow = (name: string) =>
+      readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
+    const ci = workflow('ci');
+    expect(ci + workflow('release')).not.toContain('BROWSERPOD_API_KEY');
+    const { jobs } = yaml.load(ci);
+    expect(jobs.suites.steps).toContainEqual(
+      expect.objectContaining({ run: expect.stringContaining('vp run web:build') }),
+    );
+    for (const name of ['desktop-package', 'windows-installer']) {
+      const smoke = jobs[name].steps.find((step: { run?: string }) =>
+        step.run?.includes('--check-pod'),
+      );
+      expect(smoke.run).toContain('npm run desktop:check');
+      expect(smoke.if).toBeUndefined();
+      expect(smoke['continue-on-error']).toBeUndefined();
+    }
+  });
 });
 
 describe('release checks', () => {

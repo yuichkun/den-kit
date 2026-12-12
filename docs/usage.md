@@ -27,7 +27,6 @@ that supports tools before opening Settings.
 AI can change synthesis modules, layer parts and voices, place controls, and check a
 render of the instrument. Use the editor directly for custom code, project files and
 imports from a URL.
-Mac builds configure BrowserPod for project tools. On Windows, the Project workspace is unavailable. Saved code parts can display their existing build.
 
 The desktop app's interface is in English, and it bundles only English localizations, so Electron's menus and dialogs also appear in English.
 
@@ -42,6 +41,17 @@ else, the app offers to move itself there.
 
 **Help** → **Licenses** shows den-kit's license and the licenses of the software it
 includes.
+
+## The browser editor
+
+Open the [local editor](development.md) in a recent Chromium browser. Work is saved
+in this browser profile. Export a work from the Patch menu to move it to another device.
+The local editor can preview code parts with or without an
+[AI connection configured at startup](development.md#ai-configuration).
+To import a file from a URL, choose **Plugin** → **Edit**, open **Assets**, paste
+the address and choose **Import URL**. The browser needs a public address and
+permission from the source site to read the file. If the site does not allow this,
+import a local copy.
 
 ## Basic workflow
 
@@ -195,21 +205,27 @@ A code part is part of the plugin screen written in code, in the web project tha
 Project workspace keeps for each work. The [code-part guide](../pod-template/AGENTS.md)
 and the [API definitions](../pod-template/src/kit/index.ts) describe how to write one.
 
-A code part runs in a frame at the work's own address. It reaches nothing else unless
-you allow it: a work lists the addresses its code parts need, each with a reason, and **Network and devices for code parts** in the Project tab
-allows them, and the microphone, camera and MIDI, for that work on this computer. What
-you allow is not saved in the work, so a work you receive asks again. A code part makes
-no sound until you click it. While the project tools are not running, the desktop app shows
-code parts as den-kit last built them, when the work was exported or imported, if their
-files have not changed since.
+Project tools run in BrowserPod without an account or key. On first use, den-kit
+downloads the runtime and installs the project's packages.
+
+Each work displays its code parts from its own address. **Network and devices for code parts**
+in the Project tab controls the addresses a part may request and its microphone, camera and
+MIDI permissions. These choices stay on this computer. New works, starters and imports begin
+with fresh permissions. Undo returns to the previous work and its permissions.
+Click a code part to let it play sound.
+
+Saving a source file or keeping a terminal edit rebuilds the preview. While the project
+tools are stopped, the editor can display the last successful build.
 
 ## Known limitations
 
 - BrowserPod needs recent WebAssembly features.
 - Only one window or tab can use the same autosave at a time. To switch tabs,
   close the first one and reload the other.
-- Each work has its own project disk. To use the project tools with another
-  work, reopen den-kit with that work open.
+- Each work has its own project disk. Starting a new work can take time while
+  den-kit installs its packages. You can keep editing the patch during setup.
+- The browser cannot block WebRTC connections from code parts. Open works from
+  sources you trust. The desktop app restricts these connections.
 - The project tools reach the internet only while den-kit installs the packages
   in `package.json`; commands in the project have no network. While den-kit
   installs, everything running in the project stops, and the code parts' preview
