@@ -53,6 +53,9 @@ includes.
    its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
    Use **+** in the patch inspector’s **Plugin** column to add a control wired to that input.
+   In **Inputs**, **×** removes the control and cable together if the control still
+   serves just that input. **⌥-click** (Alt-click on Windows) keeps the control.
+   For shared controls and manually wired cables, **×** just disconnects the input.
 
 In Patch and Plugin, drag the inspector's right edge to resize it. Use the arrow on
 the left panel to hide or show it. The editor remembers its width and visibility.

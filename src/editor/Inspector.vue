@@ -3,7 +3,7 @@
 // (×N), inputs, part, face and My parts actions, or what several selected modules share.
 import { computed, ref, watch } from 'vue';
 import { isParamInput, type ConfigDef, type PortDef } from '../work/catalog.ts';
-import type { ConfigValue } from '../work/schema.ts';
+import type { ConfigValue, PatchEdge } from '../work/schema.ts';
 import {
   RANGE_UNITS,
   membersOf,
@@ -19,7 +19,7 @@ import { faceOnPlugin } from '../screen/faces.ts';
 import { useKeys, useSession } from './context.ts';
 import { composing } from './keys.ts';
 import { vLabelled } from './labelled.ts';
-import { ControlError, controlFor } from '../screen/controls.ts';
+import { ControlError, controlFor, removableControl } from '../screen/controls.ts';
 import ValueField from './ValueField.vue';
 import InputSelect from './InputSelect.vue';
 import StackSection from './StackSection.vue';
@@ -131,10 +131,12 @@ const inputGroups = computed(() => {
       const cable = incoming.get(p.id);
       const editable = !cable && isParamInput(p, scope.value);
       const words = (p.label ?? p.id).split(/(?<=[a-z])(?=[A-Z])/);
+      const removeControl = cable && removableControl(session.doc.value, session.catalog, cable);
       return {
         p,
         words,
         cable,
+        removeControl,
         editable,
         glide: editable && session.catalog.canGlide(n, p),
       };
@@ -191,6 +193,7 @@ function expose(port: string) {
     made = controlFor(session.doc.value, session.catalog, {
       node: node.value!.id,
       port,
+      fromInspector: true,
     });
   } catch (error) {
     if (error instanceof ControlError) {
@@ -207,6 +210,13 @@ function expose(port: string) {
         ? `Added "${session.doc.value.nodes[made.id]?.label}" to the plugin.`
         : `Added "${session.doc.value.nodes[made.id]?.label}" in the corner: the plugin has no free space (make it bigger, or move things).`,
     );
+}
+function disconnect(cable: PatchEdge, keepControl: boolean) {
+  const doc = session.doc.value;
+  if (doc.edges[cable.id] !== cable) return;
+  if (!keepControl && removableControl(doc, session.catalog, cable))
+    commit([{ op: 'removeNode', id: cable.from.node }], { label: 'Remove plugin control' });
+  else commit([{ op: 'disconnect', id: cable.id }]);
 }
 const configDefs = computed(() => (def.value?.config ?? []).filter(c => c.kind !== 'asset'));
 /** Configs that point at an asset: changing them sends the asset's samples, without recompiling. */
@@ -697,7 +707,7 @@ function updateMine() {
         <span v-if="group.glide" class="column glide">Glide</span>
         <span v-if="group.target" class="column target">{{ node.inside ? 'Part' : 'Plugin' }}</span>
         <div
-          v-for="{ p, words, cable, editable, glide } in group.rows"
+          v-for="{ p, words, cable, removeControl, editable, glide } in group.rows"
           v-labelled
           :key="p.id"
           class="row"
@@ -712,9 +722,17 @@ function updateMine() {
             <span class="source">← {{ sourceName(cable.from) }}</span>
             <button
               class="action target"
-              :aria-label="`Disconnect ${p.label ?? p.id} from ${sourceName(cable.from)}`"
-              title="Disconnect"
-              @click="commit([{ op: 'disconnect', id: cable.id }])"
+              :aria-label="
+                removeControl
+                  ? `Remove ${cable.from.node} and disconnect ${p.label ?? p.id}`
+                  : `Disconnect ${p.label ?? p.id} from ${sourceName(cable.from)}`
+              "
+              :title="
+                removeControl
+                  ? `Remove ${cable.from.node} from the patch and plugin. ${keyName('alt+click')} to disconnect only.`
+                  : 'Disconnect'
+              "
+              @click="disconnect(cable, !removeControl || $event.altKey)"
             >
               ×
             </button>
