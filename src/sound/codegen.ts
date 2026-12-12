@@ -5,7 +5,8 @@
 //   with the descriptor default; current values are applied at node creation, so a
 //   knob turn never recompiles.
 // - Voice In / Voice Mix replicate den's createInstrument loop (voice controls,
-//   deferred retrigger, CC120 capture, release at block end), with one addition: a
+//   deferred retrigger, CC120 capture, release at block end). Unless a patch drives
+//   done, a voice waits for its note-gated Samplers to finish releasing. A
 //   note that starts on a voice that is still audible (a mono retrigger, a reused or
 //   stolen poly voice) waits while the voice fades out, keeping the old note's gate,
 //   pitch and velocity; then the voice restarts as in den and fades in
@@ -527,6 +528,9 @@ export function generate(
     const fields = [
       ...(d.den.sampleRate === false ? [] : ['sampleRate']),
       ...Object.entries(mapped).map(([k, v]) => `${k}: ${lit(v)}`),
+      ...Object.entries(d.den.msToFrames ?? {}).map(
+        ([key, field]) => `${field}: Math.round(${lit(config[key])} * sampleRate / 1000)`,
+      ),
     ];
     const assetKeys = Object.entries(d.den.assets ?? {});
     if (!assetKeys.length)
@@ -573,6 +577,8 @@ export function generate(
       ? `${histG} + n * ${Math.max(1, histV)} + ${histSlot.get(id)}`
       : `${histSlot.get(id)}`;
 
+  // Use the gate the Sampler actually receives, including a signal converted to a gate.
+  const samplerGates = new Map<NodeId, string>();
   const emitNode = (id: NodeId, scope: Scope, holder: string) => {
     const n = node(id),
       d = def(id);
@@ -652,7 +658,15 @@ export function generate(
           )
             expr = `select(clear, f32(0), ${expr})`;
           // den ticks read their arguments several times internally; pass slots, never big expressions.
-          return materializeInput(id, expr, port.type, scope);
+          const input = materializeInput(id, expr, port.type, scope);
+          if (
+            scope === 'voice' &&
+            n.type === 'den.samplePlayer' &&
+            portId === 'gate' &&
+            Number(catalog.config(n).releaseMs) > 0
+          )
+            samplerGates.set(id, input);
+          return input;
         };
         let call: string;
         if (d.kind === 'codebox') {
@@ -844,7 +858,30 @@ export function generate(
                 done = inputExpr(mixNode, donePort!, 'voice');
             }
             writeHistories('voice');
-            w.push(`completed.write(n, ${done ?? 'gate.not()'});`);
+            if (!done) {
+              done = 'gate.not()';
+              for (const [id, input] of samplerGates) {
+                const name = jsName(id);
+                const active = `${name}.left.active.or(${name}.right.active)`;
+                if (input === 'gate') {
+                  done += `.and(${active}.not())`;
+                  continue;
+                }
+                // A routed gate can close later in this block (e.g. through History).
+                // Wait for its first fade only. Holding a separate gate high or
+                // opening it again after note-off must never keep the voice alive.
+                const previous = slot('gate', 'voice');
+                const waiting = slot('gate', 'voice');
+                const tail = `${waiting}.and(${active}).and(${previous}.or(${input}.not()))`;
+                mark(
+                  id,
+                  w.push(writeOf(waiting, `clear.not().and(select(gate, ${input}, ${tail}))`)),
+                );
+                mark(id, w.push(writeOf(previous, input)));
+                done += `.and(${waiting}.not().or(${input}))`;
+              }
+            }
+            w.push(`completed.write(n, ${done});`);
             w.push('cleared.write(n, 0);');
           });
           w.push('});');

@@ -60,13 +60,13 @@ describe('sound files dropped on the patch', () => {
       {
         id: created[0],
         label: 'kick',
-        config: { sound: 'assets/kick.wav', loop: false },
+        config: { sound: 'assets/kick.wav', loop: false, releaseMs: 5 },
         pos: { x: 120, y: 240 },
       },
       {
         id: created[1],
         label: 'snare',
-        config: { sound: 'assets/snare.wav', loop: false },
+        config: { sound: 'assets/snare.wav', loop: false, releaseMs: 5 },
         pos: { x: 120, y: 384 },
       },
     ]);

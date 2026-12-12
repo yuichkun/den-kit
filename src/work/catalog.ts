@@ -101,6 +101,8 @@ export interface ConfigDef {
   options?: readonly string[];
   /** Left out, the config is optional: a node may have no value for it, and its doc says what the node does then. */
   default?: ConfigValue;
+  /** Effective value in a saved node without this setting. New nodes store the default. */
+  whenMissing?: ConfigValue;
   /** What the inspector shows in an empty number field. */
   placeholder?: string;
   min?: number;
@@ -127,6 +129,8 @@ export interface DenBinding {
   sampleRate?: boolean;
   /** Map kit config values to den constructor values (e.g. '4' → 4). */
   mapConfig?: (config: Record<string, ConfigValue>) => Record<string, unknown>;
+  /** Millisecond settings mapped to den constructor fields in output frames. */
+  msToFrames?: Readonly<Record<string, string>>;
   /** Approximate state bytes for one instance (validation budget). */
   memoryBytes?: (config: Record<string, ConfigValue>, sampleRate: number) => number;
   /**
@@ -264,7 +268,9 @@ export class Catalog {
     if (!def) return { ...node.config };
     return Object.fromEntries(
       def.config.flatMap(c => {
-        const value = Object.hasOwn(node.config, c.id) ? node.config[c.id] : c.default;
+        const value = Object.hasOwn(node.config, c.id)
+          ? node.config[c.id]
+          : (c.whenMissing ?? c.default);
         return value === undefined ? [] : [[c.id, value]];
       }),
     );

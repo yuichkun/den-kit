@@ -165,10 +165,11 @@ function setConfig(c: ConfigDef, value: ConfigValue | null, id = node.value!.id)
  * An incomplete number in an initially empty field blurs without a change event. */
 const typedConfig = typed();
 const savedConfig = computed(() => node.value && JSON.stringify(node.value.config));
+const effectiveConfig = computed(() => node.value && session.catalog.config(node.value));
 dropWhenChanged(typedConfig, () => [node.value?.id, savedConfig.value]);
 function restoreConfig(c: ConfigDef, e: Event, n = node.value) {
   const field = e.target as HTMLInputElement;
-  field.value = String(n?.config[c.id] ?? c.default ?? '');
+  field.value = String(n ? (session.catalog.config(n)[c.id] ?? '') : '');
 }
 function cancelConfig(c: ConfigDef, e: KeyboardEvent) {
   if (composing(e)) return;
@@ -673,7 +674,7 @@ function updateMine() {
           <label>{{ c.label ?? c.id }}</label>
           <select
             v-if="c.kind === 'enum'"
-            :value="String(node.config[c.id] ?? c.default)"
+            :value="String(effectiveConfig?.[c.id])"
             :data-config="c.id"
             @change="setConfig(c, ($event.target as HTMLSelectElement).value)"
           >
@@ -682,14 +683,14 @@ function updateMine() {
           <input
             v-else-if="c.kind === 'boolean'"
             type="checkbox"
-            :checked="Boolean(node.config[c.id] ?? c.default)"
+            :checked="Boolean(effectiveConfig?.[c.id])"
             :data-config="c.id"
             @change="setConfig(c, ($event.target as HTMLInputElement).checked)"
           />
           <input
             v-else
             type="number"
-            :value="node.config[c.id] ?? c.default"
+            :value="effectiveConfig?.[c.id]"
             :placeholder="c.placeholder"
             :min="c.min"
             :max="c.max"
@@ -819,7 +820,12 @@ function updateMine() {
     <div v-else-if="!shown" class="section empty">
       <div class="muted">Select a module to see all of its settings.</div>
     </div>
-    <div v-if="issues.length" class="section">
+    <!-- Keep a delay warning in view while the person turns a knob above it. -->
+    <div
+      v-if="issues.length"
+      class="section"
+      :class="{ 'timing-warning': issues.length === 1 && issues[0]?.code === 'delay-timing' }"
+    >
       <h3>Issues</h3>
       <div v-for="(i, k) in issues" :key="k" class="issue" :class="i.severity">
         <span class="sev">{{ i.severity }}</span
@@ -839,6 +845,23 @@ function updateMine() {
 .section:first-child > h3,
 .inspector .section.empty {
   padding-right: 30px;
+}
+@media (min-height: 560px) {
+  .timing-warning {
+    position: sticky;
+    bottom: 0;
+    background: var(--app-chrome);
+    border-top: 1px solid var(--line-strong);
+    overflow-wrap: anywhere;
+    max-height: 25vh;
+    overflow-y: auto;
+  }
+  .timing-warning .issue {
+    display: block;
+  }
+  .timing-warning .sev {
+    margin-right: 6px;
+  }
 }
 .doc {
   margin-top: 4px;

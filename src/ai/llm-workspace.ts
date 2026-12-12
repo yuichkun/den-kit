@@ -382,7 +382,9 @@ export class LlmWorkspace {
   private moduleEntry(n: PatchDocument['nodes'][string], whole: boolean) {
     const def = this.deps.catalog.find(n.type);
     const config = Object.fromEntries(
-      Object.entries(n.config).filter(([k, v]) => def?.config.find(c => c.id === k)?.default !== v),
+      Object.entries(this.deps.catalog.config(n)).filter(
+        ([k, v]) => def?.config.find(c => c.id === k)?.default !== v,
+      ),
     );
     return {
       id: n.id,

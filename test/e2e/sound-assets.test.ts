@@ -141,6 +141,35 @@ export default defineSubgraph((config: { sampleRate: number }) => {
 `;
 
 describe('audio assets in the sound', () => {
+  it('shows the saved release time when opening and editing a Sampler', async () => {
+    const page = await ready();
+    await kit(page, k => {
+      k.commit([{ op: 'addNode', node: { id: 'sampler1', type: 'den.samplePlayer' } }]);
+      k.select(['sampler1']);
+    });
+    const release = page.locator('[data-config="releaseMs"]');
+    assert.equal(await release.inputValue(), '5');
+    assert.ok(
+      await kit(page, k => {
+        const saved = JSON.parse(JSON.stringify(k.doc.value));
+        delete saved.nodes.sampler1.config.releaseMs;
+        const opened = k.importText(JSON.stringify(saved));
+        k.select(['sampler1']);
+        return opened;
+      }),
+    );
+    assert.equal(await release.inputValue(), '0');
+    await release.fill('12');
+    await release.press('Escape');
+    assert.equal(await release.inputValue(), '0');
+    await release.fill('12');
+    await release.blur();
+    assert.equal(await kit(page, k => k.doc.value.nodes.sampler1.config.releaseMs), 12);
+    await kit(page, k => k.undo());
+    assert.equal(await release.inputValue(), '0');
+    await page.close();
+  });
+
   it('a sampler plays its sound; pointing it at another sound sends new samples without recompiling', async () => {
     const page = await ready();
     const tone = await addWav(page, 'tone.wav', 0.5);
@@ -441,8 +470,8 @@ describe('audio assets in the sound', () => {
     assert.deepEqual(
       made.map((n: any) => [n.label, n.config]),
       [
-        ['tone', { sound: 'assets/tone.wav', loop: false }],
-        ['quiet', { sound: 'assets/quiet.wav', loop: false }],
+        ['tone', { sound: 'assets/tone.wav', loop: false, releaseMs: 5 }],
+        ['quiet', { sound: 'assets/quiet.wav', loop: false, releaseMs: 5 }],
       ],
     );
     assert.deepEqual(await sounds(), ['assets/tone.wav', 'assets/quiet.wav']);
