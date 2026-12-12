@@ -124,59 +124,55 @@ async function checkProjectTools(page: Page) {
   }
 }
 
-// BrowserPod owns the storage layout. Only describe the starter's disk in this throwaway profile.
-async function checkProjectDisk(page: Page) {
-  const disk = await page.evaluate(async () => {
+// Compare the real runtime's disk with the editor's ownership record in this fresh profile.
+async function checkProjectDisk(page: Page, discarded?: string) {
+  const disk = await page.evaluate(async discarded => {
     const { doc, pod } = (
       window as unknown as { __kit: import('../src/editor/session.ts').KitSession }
     ).__kit;
     const work = doc.value.id;
     const key = 'den-kit-work-' + work;
-    const names = (await indexedDB.databases()).flatMap(({ name }) => (name ? [name] : []));
-    const recorded: string[] = JSON.parse(
-      localStorage.getItem('den-kit:project-disk:' + work) ?? '[]',
+    const record: { files: string[]; databases: string[] } | null = JSON.parse(
+      localStorage.getItem('den-kit:project-disk:' + work) ?? 'null',
     );
     const disks = pod?.factory.kind ? (pod.factory.staleDisks?.() ?? []) : [];
-    // Only inspect names in the fresh test profile. Disk formats are runtime-specific.
+    const databases = (await indexedDB.databases()).flatMap(({ name }) => (name ? [name] : []));
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('cheerpos').catch(error => {
+      if (error.name === 'NotFoundError') return null;
+      throw error;
+    });
     const files: string[] = [];
-    async function list(dir: FileSystemDirectoryHandle, prefix: string, depth: number) {
+    if (dir) {
       const entries = dir as FileSystemDirectoryHandle & {
         values(): AsyncIterable<FileSystemHandle>;
       };
-      for await (const file of entries.values()) {
-        if (files.length >= 50) break;
-        const path = prefix + file.name;
-        files.push(path);
-        if (file.kind === 'directory' && depth < 4)
-          await list(await dir.getDirectoryHandle(file.name), path + '/', depth + 1);
+      for await (const entry of entries.values()) {
+        if (entry.kind === 'file') files.push(entry.name);
       }
     }
-    await list(await navigator.storage.getDirectory(), '', 0);
-    const { usageDetails } = (await navigator.storage.estimate()) as StorageEstimate & {
-      usageDetails?: Record<string, number>;
-    };
-    const describe = (items: string[]) =>
-      items.slice(0, 50).map(name =>
-        name
-          .replaceAll(work, '<work>')
-          .replace(/[a-f0-9]{24,}/gi, '<hash>')
-          .slice(0, 200),
-      );
+    const ownFiles = files.filter(name => name.startsWith(key + '-'));
+    const ownDatabases = databases.filter(name => name.includes(key));
+    const same = (a: string[], b: string[]) =>
+      a.length === b.length && a.every(name => b.includes(name));
     return {
-      indexedDB: describe(names),
-      opfs: describe(files),
-      usageDetails,
-      recordedDisks: disks.length,
-      ownedDatabases: names.filter(name => name.includes(key)).length,
-      recordedDatabases: recorded.length,
-      matches:
-        recorded.every(name => name.includes(key) && names.includes(name)) &&
-        names.every(name => !name.includes(key) || recorded.includes(name)) &&
-        disks.includes(work) === Boolean(recorded.length),
+      files: ownFiles.length,
+      databases: ownDatabases.length,
+      recorded:
+        disks.includes(work) &&
+        !!record &&
+        same(ownFiles, record.files) &&
+        same(ownDatabases, record.databases),
+      discarded: discarded
+        ? !disks.includes(discarded) &&
+          ![...files, ...databases].some(name => name.includes('den-kit-work-' + discarded))
+        : undefined,
     };
-  });
+  }, discarded);
   console.log(JSON.stringify({ projectDisk: disk }));
-  assert.ok(disk.matches, 'The recorded project disk does not match BrowserPod storage.');
+  assert.ok(disk.files + disk.databases > 0, 'The project disk could not be identified.');
+  assert.ok(disk.recorded, 'The recorded project disk does not match BrowserPod storage.');
+  if (discarded) assert.equal(disk.discarded, true, 'The unused project disk was not removed.');
 }
 
 /** A code part's frame: from its work's own origin (the sandbox), showing `part`. */
@@ -705,13 +701,40 @@ try {
         const back = await k.pod!.ensure();
         const read = await back.run('cat .den-kit-electron-check', { cwd: back.home });
         return {
+          second,
           isolated: first !== second && isolated.exitCode === 0,
           restored:
             k.doc.value.id === first && read.exitCode === 0 && read.output.trim() === marker,
         };
       }, diskMarker);
-      console.log(JSON.stringify({ switched }));
-      assert.deepEqual(switched, { isolated: true, restored: true });
+      const { second, ...result } = switched;
+      console.log(JSON.stringify({ switched: result }));
+      assert.deepEqual(result, { isolated: true, restored: true });
+      // The second disk must exist while redo is possible. Only the next launch may remove it.
+      assert.ok(
+        await reopened.evaluate(id => localStorage.getItem('den-kit:project-disk:' + id), second),
+      );
+      const quit = app.waitForEvent('close');
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+      await quit;
+      app = await launch();
+      const clean = await app.firstWindow();
+      await clean.waitForFunction(
+        id =>
+          !!(window as unknown as { __kit?: unknown }).__kit &&
+          !localStorage.getItem('den-kit:project-disk:' + id),
+        second,
+        { timeout: STEP_TIMEOUT },
+      );
+      const kept = await clean.evaluate(async marker => {
+        const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
+          .__kit;
+        const host = await k.pod!.ensure();
+        const read = await host.run('cat .den-kit-electron-check', { cwd: host.home });
+        return { id: k.doc.value.id, marker: read.exitCode === 0 && read.output.trim() === marker };
+      }, diskMarker);
+      assert.deepEqual(kept, { id: saved, marker: true });
+      await checkProjectDisk(clean, second);
     }
   }
   assert.deepEqual(errors, []);

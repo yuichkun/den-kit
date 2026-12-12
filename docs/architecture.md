@@ -236,6 +236,9 @@ request. Loading history opens the database read-only.
   step: text files, and assets once checked; other files stay in the workspace. The record
   stays in the work.
 - A same-origin frame owns the current work's pod and persistent disk. Opening another work flushes the disk and replaces the frame.
+  On a successful restore, the editor can clean up other works' unused disks, permissions,
+  builds and conversations. Disk cleanup requires both locks and checks the recorded
+  BrowserPod file or database names against the full work ID. Unknown formats stay on disk.
   The workspace reaches the network only while den-kit installs packages, with install
   scripts off and nothing else running, so code in a work never runs with network access.
 - The host decides whether a workspace is available. Without one, the editor can
