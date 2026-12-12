@@ -223,3 +223,87 @@ describe('undo on the patch', () => {
     await page.close();
   });
 });
+
+describe('writing a comment on the patch', () => {
+  const text = (page: Page) => kit(page, k => k.doc.value.nodes.comment1.text);
+  async function addComment(page: Page) {
+    await waitCompiled(page);
+    await page.keyboard.press('Tab');
+    await page.getByTestId('palette-search').fill('comment');
+    await page.keyboard.press('Enter');
+    await node(page, 'comment1').waitFor();
+    return page.getByRole('textbox', { name: 'Comment text' });
+  }
+
+  it('double-click edits the body and leaving saves the whole edit as one undo step', async () => {
+    const { page, errors } = await openKit(h);
+    const field = await addComment(page);
+    const note = node(page, 'comment1').locator('.note');
+    await note.dblclick();
+    await field.waitFor();
+    assert.equal(await page.getByTestId('palette-search').count(), 0);
+    await page.keyboard.type('Bass');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Play it lows');
+    await page.keyboard.press('Backspace');
+    assert.equal(await text(page), '');
+    await node(page, 'out1').locator('header').click();
+    assert.equal(await note.innerText(), 'Bass\nPlay it low');
+    assert.equal(
+      await node(page, 'comment1')
+        .locator('.title')
+        .evaluate(el => getComputedStyle(el).color),
+      await note.evaluate(el => getComputedStyle(el).color),
+    );
+    await page.keyboard.press('ControlOrMeta+KeyZ');
+    assert.equal(await text(page), '');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('Enter edits the selection, leaving IME keys alone and keeping Esc local', async () => {
+    const { page, errors } = await openKit(h);
+    const field = await addComment(page);
+    await page.keyboard.press('Enter');
+    await field.waitFor();
+    await page.keyboard.type('First');
+    await field.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+    await field.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, keyCode: 229 });
+    assert.equal(await field.inputValue(), 'First');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    assert.equal(await text(page), 'First');
+    await page.keyboard.press('Enter');
+    await field.waitFor();
+    await page.keyboard.type('Second');
+    assert.equal(await field.inputValue(), 'Second');
+    await page.keyboard.press('Escape');
+    assert.equal(await field.count(), 0);
+    assert.equal(await text(page), 'First');
+    assert.deepEqual(await selected(page, 'node'), ['comment1']);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('does not overwrite a concurrent edit or carry a draft to another work with the same module id', async () => {
+    const { page, errors } = await openKit(h);
+    const field = await addComment(page);
+    await page.keyboard.press('Enter');
+    await field.fill('Mine');
+    await kit(page, k => k.commit([{ op: 'setText', node: 'comment1', text: 'Other' }]));
+    let asked = false;
+    page.once('dialog', async dialog => {
+      asked = true;
+      await dialog.dismiss();
+    });
+    await page.keyboard.press('ControlOrMeta+Enter');
+    assert.ok(asked);
+    assert.equal(await text(page), 'Other');
+    await page.keyboard.press('Enter');
+    await field.fill('A draft');
+    await kit(page, k => k.replace(k.doc.value, 'Reopen'));
+    await field.waitFor({ state: 'detached' });
+    assert.equal(await text(page), 'Other');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+});

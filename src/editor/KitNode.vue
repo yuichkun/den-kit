@@ -18,10 +18,12 @@ import { formatValue, typeGroup, visibleInputs } from './grid-style.ts';
 import { hasViz as vizFor, moduleBox, STEP } from '../work/layout.ts';
 import GridKnob from './GridKnob.vue';
 import ModuleViz from './ModuleViz.vue';
+import CommentText from './CommentText.vue';
 
 const props = defineProps<{
   id: string;
   selected?: boolean;
+  editingComment?: boolean;
   data: {
     node: PatchNode;
     issues: Issue[];
@@ -34,7 +36,7 @@ const props = defineProps<{
     };
   };
 }>();
-const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
+const emit = defineEmits<{ (e: 'edit-code', id: string): void; (e: 'close-comment'): void }>();
 const session = useSession();
 const expanded = ref(false);
 const node = computed(() =>
@@ -413,7 +415,12 @@ const voiceText = computed(() =>
         >
           { } Edit code
         </button>
-        <div v-if="node.type === 'kit.comment'" class="note">{{ node.text || 'Comment' }}</div>
+        <template v-if="node.type === 'kit.comment'">
+          <CommentText v-if="editingComment" :id="id" @close="emit('close-comment')" />
+          <div v-else class="note as-written" title="Double-click or press Enter to edit">
+            {{ node.text || 'Comment' }}
+          </div>
+        </template>
       </div>
       <div class="outs" :style="{ width: `${rightWidth}px` }">
         <div v-for="p in outputs" :key="p.id" class="port out">
@@ -688,13 +695,18 @@ header {
 }
 .note {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--note-text);
   font-size: 12px;
   padding: 4px 6px;
-  max-width: 220px;
+  max-width: 100%;
 }
 .mod.comment {
   background: var(--note-body);
+  color: var(--note-text);
+}
+.comment .title,
+.comment .title::before {
   color: var(--note-text);
 }
 /* A part: a double edge, its contents on the face. Its inputs and outputs inside: a dashed edge. */
