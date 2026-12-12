@@ -1681,7 +1681,7 @@ describe('patch editor', () => {
         /not a den-kit work file/.test(t.text),
       ),
     );
-    const exported: number[] = await kit(page, async k => Array.from(await k.exportWork()));
+    const exported: Uint8Array = await kit(page, k => k.exportWork());
     await kit(page, k => k.loadStarter('chorus'));
     await page.setInputFiles('[data-testid=import-file]', {
       name: 'bass.denkit',
@@ -1700,7 +1700,7 @@ describe('patch editor', () => {
   });
   it('an import that fails says why, and the same file can be chosen again', async () => {
     const { page } = await fresh();
-    const exported: number[] = await kit(page, async k => Array.from(await k.exportWork()));
+    const exported: Uint8Array = await kit(page, k => k.exportWork());
     await kit(page, k => k.loadStarter('chorus'));
     const file = {
       name: 'bass.denkit',

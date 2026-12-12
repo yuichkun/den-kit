@@ -985,9 +985,10 @@ describe("each work's pod (test pod)", () => {
       // A command cannot install from the internet (with an empty cache, npm needs the registry); den-kit's install can.
       expect(
         (
-          await pod.bash('npm install --no-save --cache "$(mktemp -d)" is-number@7.0.0', {
-            who: 'ai',
-          })
+          await pod.bash(
+            'npm install --no-save --fetch-retries=0 --cache "$(mktemp -d)" is-number@7.0.0',
+            { who: 'ai' },
+          )
         ).exitCode,
       ).not.toBe(0);
       // A process a command left in the background stops before the pod reaches the network.
