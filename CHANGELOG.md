@@ -3,6 +3,64 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.4.0 — 2026-12-13
+
+Ask AI to build a stereo delay, then try “Keep the sound and give me an interactive
+Three.js screen.” AI can write Code Parts again, and the **Project** workspace now
+runs on Windows as well as Mac. You can undo a whole request in one step.
+
+### Before you update
+
+- **Export a backup with Patch → Export** if you use Design brief or Reference picture.
+  Saving an older work in this version drops those settings. The pictures stay in
+  Assets. You can still send pen sketches to AI, but **Lay under** is gone.
+- **Windows x64** — The `den-kit-0.4.0-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+
+### Working with AI and code
+
+- ChatGPT, OpenAI API, Anthropic API and compatible Ollama models can edit project
+  files, run commands, write Codeboxes, use My parts and import assets from public URLs.
+- When you switch connections, choose whether to share earlier messages and tool
+  results or start a new conversation. The start screen keeps your work and request
+  while you wait for the first reply. Press `Esc` to cancel. Settings and the AI panel
+  show ChatGPT plan usage when available.
+- Project tools run in BrowserPod without an account or key. The first time you use
+  them, den-kit downloads the runtime and packages. Each work has its own project
+  files and permissions. You can switch works without restarting den-kit.
+- Changing `package.json` installs dependencies and refreshes the preview. If installation
+  fails, undo the edit to return to the working version. Long terminal logs leave room
+  for your files.
+- In **Plugin → Edit → Assets**, use **Import URL** to add a file yourself. If a site
+  blocks the browser editor's download, import a local copy.
+
+### Editing and saving
+
+- Drag the inspector's right edge to resize it. Press `⌘B` on Mac or `Ctrl+B` on Windows
+  to hide or show it. Patch and Plugin remember the same width and visibility.
+- In the Patch inspector, **+** adds a wired plugin control. **×** removes a dedicated
+  control and its cable together. Option-click or Alt-click to keep the control.
+  Shared and manually wired controls stay in place.
+- In Plugin Edit, a checkerboard shows transparency. Layer fills and effects, hover
+  over a colour to see what uses it, and remove unused files from their thumbnails.
+  Values inside knobs and sliders are easier to read.
+- Double-click a Comment to edit it on the patch. Click away to save or press `Esc`
+  to cancel.
+- If an autosave won't open, choose **Download autosave copy** on the start screen
+  or **Patch → Export autosave copy**. A badly damaged record downloads as plain text.
+  If den-kit cannot keep a backup, it turns off autosave to protect the original.
+  Use **Patch → Export** to save new work.
+- Settings shows the build's short Git commit beside the version. Hover for the full
+  hash. The About panel also shows the short commit.
+
+### Sound
+
+- New Samplers fade out over 5 ms to soften clicks on key-up. Set **Release (ms)** to
+  zero for an immediate stop. Older Samplers without this setting keep their immediate
+  stop. A connected **done** signal on Voice Mix still decides when a voice ends.
+- Delay / Chorus, Ping-Pong Delay and Flanger warn when a fixed time setting leaves
+  only dry audio. Drive explains how to remove DC offset from its asymmetric curve.
+
 ## 0.3.0 — 2026-12-12
 
 den-kit comes to Windows. There are ten new works to play, a Step Sequencer for building
