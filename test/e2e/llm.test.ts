@@ -2,7 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { instrumentSession } from '../fakes/instrument-session.ts';
 import type { Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
@@ -142,6 +142,75 @@ describe('musical requests through the editor', () => {
       await page.close();
     },
   );
+
+  it(
+    'a codebox request goes to the LLM by itself; its compile error comes back with the line; the fixed code plays',
+    { timeout: 180000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await ready(page);
+      await prompt(page, 'write a bitcrusher');
+      const line = await settled(page, 'write a bitcrusher');
+      assert.equal(line.route, 'llm');
+      assert.equal(line.status, 'applied', JSON.stringify(line));
+      assert.deepEqual(fixture.errors, []);
+      const broken = fixture.toolResults.find(c => c.name === 'kit_write_codebox' && c.error);
+      assert.ok(broken, 'the compile error went back to the model');
+      assert.match(broken.text, /crush1/);
+      assert.match(broken.text, /would not compile/);
+      assert.equal(await kit(page, k => k.doc.value.nodes.crush1.values.bits), 4);
+      assert.match(broken.text, /Nothing was applied/);
+      assert.match(await kit(page, k => k.doc.value.nodes.crush1.code), /floor\(\)/);
+      assert.equal((await waitCompiled(page)).status, 'ok');
+      await kit(page, k => k.noteOn(45, 100));
+      assert.ok((await outputPeak(page, 400)) > 0.001, 'the crushed bass sounds');
+      await kit(page, k => k.noteOff(45));
+      assert.deepEqual(errors, []);
+      await page.close();
+    },
+  );
+
+  it('adds a stereo reverb from the AI panel example', { timeout: 120000 }, async () => {
+    const { page, errors } = await openKit(h);
+    await ready(page);
+    await prompt(page, 'add reverb');
+    const line = await settled(page, 'add reverb');
+    assert.deepEqual(fixture.errors, []);
+    assert.equal(line.status, 'applied', JSON.stringify(line));
+    assert.equal(line.label, 'Added stereo reverb.');
+    assert.equal(await kit(page, k => k.doc.value.nodes.verb1.type), 'den.algorithmicReverb');
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await kit(page, k => k.noteOn(45, 100));
+    assert.ok((await outputPeak(page, 400)) > 0.001);
+    await kit(page, k => k.noteOff(45));
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('merges an immediate follow-up and undoes both edits together', async () => {
+    const { page, errors } = await openKit(h);
+    await ready(page);
+    const values = () =>
+      kit(page, k => [
+        k.doc.value.nodes.filter1.values.resonance,
+        k.doc.value.nodes.aenv1.values.release,
+      ]);
+    const before = await values();
+    // Send both in one frame, before opening the conversation can finish.
+    await kit(page, k => {
+      k.requests.run('more resonance');
+      k.requests.run('longer release');
+    });
+    const main = await settled(page, 'more resonance');
+    const addition = await settled(page, 'longer release');
+    assert.equal(main.status, 'applied', JSON.stringify(main));
+    assert.equal(addition.status, 'merged', JSON.stringify(addition));
+    assert.deepEqual(await values(), [3, 0.6]);
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await values(), before);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 
   it(
     'Esc stops a running request; nothing had landed, so nothing changed',

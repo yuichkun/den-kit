@@ -137,7 +137,8 @@ export async function serveWork(
       const report = JSON.parse(new TextDecoder().decode(await limitedBytes(req.body, 8192)))[
         'csp-report'
       ];
-      const directive = report?.['effective-directive'] ?? report?.['violated-directive'];
+      const effective = report?.['effective-directive'];
+      const directive = typeof effective === 'string' ? effective : report?.['violated-directive'];
       if (typeof report?.['blocked-uri'] === 'string' && typeof directive === 'string')
         work.refused({
           blocked: report['blocked-uri'].slice(0, 512),

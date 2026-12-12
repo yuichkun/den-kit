@@ -90,6 +90,9 @@ it('keeps both API keys outside editor state and a saved file, selects just one 
     await host.access.remove('anthropic');
     expect(await readFile(file, 'utf8')).not.toContain(old);
     const reopened = desktopAI('/fixture', data, () => null);
+    expect((await reopened.access.info()).using).toBeNull();
+    expect(reopened.status.state).toBe('setup');
+    await reopened.access.use('openai');
     expect((await reopened.access.info()).using).toBe('openai');
     expect(checked).toEqual(['https://api.openai.com', 'https://api.anthropic.com']);
     await reopened.stop();

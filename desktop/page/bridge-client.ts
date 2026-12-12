@@ -1,4 +1,4 @@
-// Connects the page to the loopback bridge for telemetry.
+// Keep one editor tab connected to the loopback bridge across socket interruptions.
 import { ref } from 'vue';
 import {
   CLOSE,
@@ -57,7 +57,7 @@ export class BridgeClient {
   constructor(options: BridgeClientOptions) {
     this.token = options.token;
     this.url = options.url ?? defaultUrl();
-    this.tab = options.tab ?? Math.random().toString(36).slice(2, 10);
+    this.tab = options.tab ?? crypto.randomUUID();
     this.createSocket =
       options.createSocket ?? (url => new WebSocket(url) as unknown as SocketLike);
     this.fetchToken = options.fetchToken ?? fetchBridgeToken;
@@ -129,20 +129,18 @@ export class BridgeClient {
       }
       if (!message || typeof message !== 'object') return;
       if (socket !== this.socket) return;
-      for (const listener of this.listeners) listener(message);
-      switch (message.t) {
-        case 'welcome':
-          welcomed = true;
-          this.attempt = 0;
-          this.stats.connects++;
-          this.state.value = 'online';
-          this.detail.value = '';
-          return;
-        case 'error':
-          if (!welcomed) this.detail.value = message.message;
-          else if (!message.ref) console.warn('[den-kit] Bridge request failed.');
-          return;
+      if (message.t === 'welcome') {
+        // A listener may immediately stop a turn cancelled while the tab was offline.
+        welcomed = true;
+        this.attempt = 0;
+        this.stats.connects++;
+        this.state.value = 'online';
+        this.detail.value = '';
+      } else if (message.t === 'error') {
+        if (!welcomed) this.detail.value = message.message;
+        else if (!message.ref) console.warn('[den-kit] Bridge request failed.');
       }
+      for (const listener of this.listeners) listener(message);
     };
     socket.onerror = () => {
       /* onclose follows with the reason */
@@ -151,6 +149,10 @@ export class BridgeClient {
       if (this.socket !== socket) return;
       this.socket = null;
       if (this.stopped) return;
+      if (event.code === CLOSE.replaced) {
+        this.refuse('A newer connection took over this tab.');
+        return;
+      }
       if (event.code === CLOSE.badOrigin) {
         this.refuse(
           'bridge refused this page (origin). Open the editor at the address `vp run dev` prints.',

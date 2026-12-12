@@ -73,7 +73,13 @@ Set the route to `openai` or `anthropic` for an API key, or `ollama` for a model
 served at `127.0.0.1:11434`. Only the host reads the key. Settings shows the selected
 route's models. Desktop connection management, including browser sign-in, belongs to the
 app. The development host keeps conversations, model choices and its logs under
-`~/.den-kit/development/`, outside the files served by Vite.
+`~/.den-kit/development/`, outside the files served by Vite. Changing the development
+connection starts a new conversation.
+
+Run `vp run doctor --deep` to test the selected development connection. This sends a
+real request and can use paid tokens. The check uses a temporary conversation to test
+tool calls, delegation, a follow-up and, on models that accept them, images.
+The ordinary checks run without an AI account.
 
 ## Build the desktop app
 
@@ -215,3 +221,6 @@ install dependencies, publish a Vite build and run commands in the packaged app.
 The check reopens the app and switches works to verify persistence, isolation and undo.
 Use `--real` for a longer exercise including live edits. These checks require access to BrowserPod
 and the npm registry.
+Run `vp run desktop:check --real --delay`
+separately to have a scripted local model build a delay and an interactive Three.js
+screen. This uses the app's project tools and needs port 11434 free on loopback.

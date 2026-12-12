@@ -103,7 +103,12 @@ export class AiRequests {
     watch(
       () => session.conversation.value,
       (thread, before) => {
-        if (thread === null && before !== null) clear();
+        if (before === null) return;
+        // A connection change or recovery can open a different conversation
+        // for the same work while its request and additions are already visible.
+        const pending = thread ? this.history.value.filter(line => line.live) : [];
+        clear();
+        for (const line of pending) this.upsert(line);
       },
       { flush: 'sync' },
     );

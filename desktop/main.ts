@@ -161,9 +161,10 @@ async function shutdown() {
   if (podFlushError) throw podFlushError;
 }
 
-async function installUpdate() {
+async function installUpdate(runtime: ReturnType<typeof desktopAI>) {
   if (quitting) throw new Error('den-kit is already closing.');
   await updates.install(async () => {
+    runtime.prepareForUpdate();
     quitting = true;
     try {
       await shutdown();
@@ -288,7 +289,7 @@ async function start() {
     await updates.check();
     return info();
   });
-  handle('den-kit:install-update', () => installUpdate());
+  handle('den-kit:install-update', () => installUpdate(runtime));
   handle('den-kit:capture', async value => {
     const rect = value as PageRect;
     if (

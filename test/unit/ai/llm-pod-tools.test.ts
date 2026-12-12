@@ -121,7 +121,7 @@ function workspace(
     pod,
     ...extra,
   };
-  return { ws: new LlmWorkspace(deps), landed, live };
+  return { ws: new LlmWorkspace(deps), landed, live, deps };
 }
 
 describe('pod tools: specs and instructions', () => {
@@ -151,6 +151,39 @@ describe('pod tools: specs and instructions', () => {
 });
 
 describe('pod tools', () => {
+  it('the lead rechecks the combined screen after a sub-agent changes project files alone', async () => {
+    const { pod } = fakePod({});
+    const checked: number[] = [];
+    const {
+      ws: lead,
+      deps,
+      live,
+    } = workspace(pod, undefined, {
+      verifyEdits: true,
+      look: async doc => {
+        checked.push(doc.revision);
+        return { issues: [], png: null, width: doc.panel.width, height: doc.panel.height, ms: 1 };
+      },
+    });
+    const child = new LlmWorkspace(deps, lead);
+    const finish = () => lead.call('kit_finish', { summary: 'Checked the plugin.' });
+    const expected: number[] = [];
+    for (const [path, content] of [
+      ['src/parts/reels.ts', 'export default 1;'],
+      ['package.json', '{"dependencies":{"three":"0.180.0"}}'],
+    ] as const) {
+      expect((await child.call('kit_write_file', { path, content })).success).toBe(true);
+      expected.push(live.doc.revision);
+      expect(lead.summary).toBeNull();
+      expect((await finish()).success).toBe(true);
+      expect(lead.summary).toBe('Checked the plugin.');
+      expect(checked).toEqual(expected);
+    }
+    await child.call('kit_bash', { command: 'git status' });
+    expect((await finish()).success).toBe(true);
+    expect(checked).toEqual(expected);
+  });
+
   it('kit_bash runs in the project, reports output and exit status, and keeps changed files in the work as one step', async () => {
     const { pod, state } = fakePod({ 'package.json': '{}' }, (command, files) => {
       if (command.startsWith('cat > src/parts/meter.ts')) {

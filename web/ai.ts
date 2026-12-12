@@ -1,10 +1,11 @@
 // The developer chooses a route at launch. Only the host reads its environment.
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { RuntimeHost, emptyRoutes } from '../bridge/pi/host.ts';
 import { ConversationEngine } from '../bridge/pi/engine.ts';
 import { listModels, type Route } from '../bridge/pi/providers.ts';
-import { readState, writeState } from '../desktop/ai-store.ts';
+import { conversationAccess, readState, writeState } from '../desktop/ai-store.ts';
 import type { AISettings } from '../src/host/ai.ts';
 
 export const developmentData = () => join(homedir(), '.den-kit', 'development');
@@ -26,6 +27,8 @@ export async function developmentAI(env: NodeJS.ProcessEnv, directory: string) {
         const previous = settings[id];
         initial.enabled[id] = {
           catalog,
+          owner:
+            id !== 'ollama' && key ? createHash('sha256').update(key).digest('hex') : undefined,
           settings:
             previous && catalog.some(m => m.id === previous.model)
               ? previous
@@ -41,6 +44,7 @@ export async function developmentAI(env: NodeJS.ProcessEnv, directory: string) {
     reload: load,
     setupHint: 'Set KIT_AI_ROUTE and verify its model connection, then reconnect.',
     engine: () => new ConversationEngine(join(directory, 'conversations')),
+    ...conversationAccess(join(directory, 'conversations'), async () => 'new'),
     enable: async () => null,
     secret: async route => (route === 'ollama' ? undefined : key),
     usage: async () => {},

@@ -111,7 +111,10 @@ describe('the sandbox server', () => {
       origins: ['https://api.example.com', 'http://insecure.example.com', 'https://x.example/path'],
       devices: ['midi'],
       files: {},
-      build: { 'index.html': { hash: add('<p>Meter</p>'), type: 'text/html' } },
+      build: {
+        'index.html': { hash: add('<p>Meter</p>'), type: 'text/html' },
+        'script.js': { hash: add('const x = 1'), type: 'text/javascript' },
+      },
     });
     const host = `work-a.localhost:${port}`;
     const r = await get(port, host, '/?part=reels&el=c1', sandbox.secret, {
@@ -123,20 +126,31 @@ describe('the sandbox server', () => {
     });
     expect(r.status).toBe(200);
     expect(r.body.toString()).toBe('<p>Meter</p>');
-    expect(r.headers.get('content-length')).toBe(String(r.body.length));
-    const csp = r.headers.get('content-security-policy')!;
-    expect(csp).toContain(
-      "connect-src 'self' blob: https://api.example.com wss://api.example.com;",
-    );
-    expect(csp).toContain("frame-src 'none'");
-    expect(csp).toContain("form-action 'none'");
-    expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
-    expect(csp).not.toContain('unsafe-eval;');
-    expect(r.headers.get('cross-origin-embedder-policy')).toBe('require-corp');
-    expect(r.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
-    expect(r.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(r.headers.get('set-cookie')).toBeUndefined();
-    expect(r.headers.get('access-control-allow-origin')).toBeUndefined();
+    const script = await get(port, host, '/script.js', sandbox.secret);
+    expect(script.status).toBe(200);
+    for (const response of [r, script]) {
+      expect(response.headers.get('content-length')).toBe(String(response.body.length));
+      const csp = response.headers.get('content-security-policy')!;
+      expect(csp).toContain(
+        "connect-src 'self' blob: https://api.example.com wss://api.example.com;",
+      );
+      expect(csp).toContain("frame-src 'none'");
+      expect(csp).toContain("form-action 'none'");
+      expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
+      expect(csp).not.toContain('unsafe-eval;');
+      expect(csp).not.toContain("'unsafe-eval'");
+      expect(csp).toContain('frame-ancestors http://127.0.0.1:' + port);
+      expect(csp).toContain('report-uri ' + REPORT_PATH);
+      expect(response.headers.get('cross-origin-embedder-policy')).toBe('require-corp');
+      expect(response.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(response.headers.get('set-cookie')).toBeUndefined();
+      expect(response.headers.get('access-control-allow-origin')).toBeUndefined();
+    }
+    const ownFrame = { headers: { 'sec-fetch-dest': 'iframe' } };
+    expect((await get(port, host, '/', sandbox.secret, ownFrame)).status).toBe(403);
+    const editor = { headers: { referer: 'http://127.0.0.1:' + port } };
+    expect((await get(port, host, '/script.js', sandbox.secret, editor)).status).toBe(403);
     expect(sandbox.allowedHosts()).toEqual(['api.example.com']);
     expect((await get(port, host, '//other.example/index.html', sandbox.secret)).status).toBe(404);
     expect((await get(port, host, '/__kit/token', sandbox.secret)).status).toBe(404);
@@ -184,6 +198,16 @@ describe('the sandbox server', () => {
     expect((await get(port, host, '/assets/none.js', sandbox.secret)).status).toBe(404);
     expect((await get(port, host, '/constructor', sandbox.secret)).status).toBe(404);
     expect((await get(port, host, '/', sandbox.secret, { method: 'POST' })).status).toBe(405);
+    sandbox.open('work-a', {
+      origins: [],
+      devices: [],
+      files: {},
+      build: { 'index.html': { hash: add('new build'), type: 'text/html' } },
+    });
+    expect((await get(port, host, '/', sandbox.secret)).body.toString()).toBe('new build');
+    expect((await get(port, host, '/assets/index-1.js', sandbox.secret)).status).toBe(404);
+    sandbox.close('work-a');
+    expect((await get(port, host, '/', sandbox.secret)).status).toBe(404);
   });
 
   it("serves the work's files by path, and hears what the browser refused", async () => {
@@ -203,7 +227,17 @@ describe('the sandbox server', () => {
       404,
     );
     expect((await get(port, host, `${FILES_PATH}constructor`, sandbox.secret)).status).toBe(404);
-    const report = await get(port, host, REPORT_PATH, sandbox.secret, {
+    const path = FILES_PATH + 'assets/kick.wav';
+    const head = await get(port, host, path, sandbox.secret, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.body).toHaveLength(0);
+    expect((await get(port, host, '/assets/kick.wav', sandbox.secret)).status).toBe(404);
+    sandbox.open('work-b', { origins: [], devices: [], files: {} });
+    const other = `work-b.localhost:${port}`;
+    expect((await get(port, other, path, sandbox.secret)).status).toBe(404);
+    const foreign = { headers: { referer: sandbox.origin('work-b') } };
+    expect((await get(port, host, path, sandbox.secret, foreign)).status).toBe(403);
+    const options = {
       method: 'POST',
       headers: { origin: 'http://' + host, 'content-type': 'application/csp-report' },
       body: JSON.stringify({
@@ -212,7 +246,15 @@ describe('the sandbox server', () => {
           'effective-directive': 'connect-src',
         },
       }),
-    });
+    };
+    expect((await get(port, host, REPORT_PATH, undefined, options)).status).toBe(403);
+    const forged = {
+      ...options,
+      headers: { ...options.headers, origin: sandbox.origin('work-b') },
+    };
+    expect((await get(port, host, REPORT_PATH, sandbox.secret, forged)).status).toBe(403);
+    expect(refused).toEqual([]);
+    const report = await get(port, host, REPORT_PATH, sandbox.secret, options);
     expect(report.status).toBe(204);
     expect(refused).toEqual([
       { work: 'work-a', blocked: 'https://tracker.example/collect', directive: 'connect-src' },

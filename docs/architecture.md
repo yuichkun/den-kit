@@ -212,8 +212,12 @@ optional host feature, such as management of connections in Settings.
 The desktop main process controls connections and the key window. The authenticated
 editor bridge routes a turn and its tool results to the same editor connection.
 A utility process runs the adapter in `bridge/pi/`. Each conversation has its own
-private SQLite database. The adapter stops interrupted work before submitting a new
-request. Loading history opens the database read-only.
+private SQLite database. The desktop host checks its connection and account before
+sharing previous messages. The agent receives the tools declared by `toolsFor` in
+`src/ai/llm-spec.ts`. Project commands and file access run only in the workspace of
+the current work. The bridge keeps pending calls during a short disconnect and the
+editor deduplicates them by request and call. Loading history opens the database
+read-only.
 
 - `ai` holds the request flow (sending, progress, stopping), the context sent with a request
   (the selection, sketches and sticky notes, what the person is looking at, pictures of a

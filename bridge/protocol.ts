@@ -63,6 +63,7 @@ export type ClientMessage =
       thread?: string;
       instructions: string;
       workspace: boolean;
+      newWork?: boolean;
       images?: string[];
     }
   /** Read what was said in a conversation (answered with `conversation`). */
@@ -157,10 +158,8 @@ export function parseClientMessage(raw: string): ClientMessage | Refusal {
 function parse(data: Record<string, unknown> & { t: string }): ClientMessage | Refusal {
   switch (data.t) {
     case 'hello':
-      return typeof data.protocol === 'number' &&
-        typeof data.token === 'string' &&
-        typeof data.tab === 'string'
-        ? { t: 'hello', protocol: data.protocol, token: data.token, tab: data.tab.slice(0, 64) }
+      return typeof data.protocol === 'number' && typeof data.token === 'string' && isId(data.tab)
+        ? { t: 'hello', protocol: data.protocol, token: data.token, tab: data.tab }
         : { error: 'bad hello' };
     case 'status.get':
       return typeof data.id === 'string'
@@ -176,6 +175,8 @@ function parse(data: Record<string, unknown> & { t: string }): ClientMessage | R
         typeof data.text !== 'string' ||
         typeof data.instructions !== 'string' ||
         typeof data.workspace !== 'boolean' ||
+        (data.newWork !== undefined && typeof data.newWork !== 'boolean') ||
+        (data.newWork && data.thread !== undefined) ||
         (data.thread !== undefined && !isId(data.thread))
       )
         return { error: 'bad llm.start' };
@@ -195,6 +196,7 @@ function parse(data: Record<string, unknown> & { t: string }): ClientMessage | R
         thread: data.thread as string | undefined,
         instructions: data.instructions,
         workspace: data.workspace,
+        ...(data.newWork ? { newWork: true } : {}),
         ...(data.context ? { context: data.context as string } : {}),
         ...(pictures?.length ? { images: pictures } : {}),
       };

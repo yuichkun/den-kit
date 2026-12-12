@@ -1,14 +1,13 @@
 // Inert requests run through the same registry policy as a package install.
+import type { FetchInit } from '@leaningtech/browserpod';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { registryFetch } from '../../../desktop/page/browserpod.ts';
 describe('registry access', () => {
   it('opens only for the install and leaves redirects and credentials disabled', async () => {
     let installation: AbortController | undefined;
     const output = vi.fn(async () => new Response('fixture'));
-    const gate = registryFetch(
-      () => installation?.signal,
-      (url, init) => init.defaultFetch(url, init),
-    );
+    const adapt = vi.fn((url: string, init: FetchInit) => init.defaultFetch(url, init));
+    const gate = registryFetch(() => installation?.signal, adapt);
     const registry = 'https://registry.npmjs.org/example';
     const init = { defaultFetch: output };
     const blocked = await gate(registry, init);
@@ -20,6 +19,13 @@ describe('registry access', () => {
     expect((await gate(registry, { ...init, method: 'POST' })).status).toBe(403);
     expect((await gate('https://user@registry.npmjs.org/example', init)).status).toBe(403);
     expect((await gate('http://registry.npmjs.org/example', init)).status).toBe(403);
+    for (const host of [
+      'user:password@registry.npmjs.org',
+      'registry.npmjs.org.other.test',
+      'registry.npmjs.org:444',
+    ])
+      expect((await gate(`https://${host}/example`, init)).status).toBe(403);
+    expect(adapt).toHaveBeenCalledTimes(1);
     expect(output).toHaveBeenCalledTimes(1);
     expect(output).toHaveBeenCalledWith(
       registry,

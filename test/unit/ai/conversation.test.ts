@@ -104,6 +104,37 @@ describe("a work's conversation", () => {
     llm.dispose();
   });
 
+  it('shows shared history until a new conversation starts, keeping its request and additions', async () => {
+    const storage = new HostStorage();
+    const t = new FakeLlmTransport();
+    const s = session(storage, t);
+    const requests = new AiRequests(s);
+    const llm = new LlmController(s, requests, t as unknown as LlmTransport);
+    const key = `den-kit:conversation:${s.doc.value.id}`;
+    t.conversations.set('original', [{ who: 'person', text: 'old bass' }]);
+    s.keepConversation('original');
+    await tick();
+    const shared = llm.run('shared request');
+    t.event(shared.id, { kind: 'thread', thread: 'original', fresh: false });
+    t.done(shared.id);
+    const current = llm.run('make a lead');
+    const addition = llm.run('more attack');
+    expect(requests.earlier.value.map(o => o.text)).toEqual(['old bass']);
+    expect(requests.history.value.map(o => o.id)).toEqual([shared.id, current.id, addition.id]);
+    // A deliberate new conversation starts without a database recovery warning.
+    t.event(current.id, { kind: 'thread', thread: 'new', fresh: false });
+    await tick();
+    expect(requests.earlier.value).toEqual([]);
+    expect(requests.history.value.map(o => o.id)).toEqual([current.id, addition.id]);
+    expect(requests.outcome.value?.id).toBe(addition.id);
+    t.event(addition.id, { kind: 'steered', target: current.id });
+    t.done(current.id);
+    expect(requests.history.value.map(o => o.text)).toEqual(['make a lead', 'more attack']);
+    expect(storage.data.get(key)).toBe('new');
+    expect(t.all('llm.forget')).toEqual([]);
+    llm.dispose();
+  });
+
   it('a fresh start (a starter loaded) talks afresh, and the work before keeps its own; an AI replacing the patch keeps it', async () => {
     const storage = new HostStorage();
     const t = new FakeLlmTransport();

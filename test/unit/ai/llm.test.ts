@@ -64,7 +64,7 @@ class FakeTransport extends FakeConnection {
   }
   llmForget(thread: string) {
     this.sent.push({ t: 'llm.forget', thread });
-    return true;
+    return Promise.resolve();
   }
   toolResult(id: string, callId: string, output: ToolOutput) {
     this.results.push({ id, callId, output });
@@ -183,7 +183,7 @@ describe('checking music edits', () => {
   beforeEach(() => {
     const status = t.status.value;
     if (status.state !== 'ok') throw Error('Expected the fixture connection.');
-    t.status.value = { ...status, capabilities: { ...status.capabilities, musicEditsOnly: true } };
+    t.status.value = { ...status, capabilities: { ...status.capabilities, verifyEdits: true } };
   });
 
   it('asks for both missing checks together and only accepts a listen after the last sound edit', async () => {

@@ -130,6 +130,23 @@ describe('desktop interface', () => {
     }
   });
 
+  it('shows the version and checks for updates while the AI bridge is offline', async () => {
+    const { page, errors } = await openKit(h, {
+      path: 'desktop.html',
+      initScript: nativeAPI(h.bridge!.token, info({ update: { state: 'idle' } })),
+    });
+    try {
+      await page.evaluate(() => (window as any).__kit.bridge.stop());
+      await page.getByTestId('desktop-settings-open').click();
+      await page.getByText('den-kit 0.1.0', { exact: true }).waitFor();
+      await page.getByTestId('desktop-update-check').click();
+      await page.getByText('den-kit is up to date.', { exact: true }).waitFor();
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('shows update progress and offers a restart only for a staged update', async () => {
     const commit = 'abcdef0123456789abcdef0123456789abcdef01';
     const { page, errors } = await openKit(h, {
@@ -232,7 +249,7 @@ describe('desktop interface', () => {
     }
   });
 
-  it('offers reopening instead of a retry after a live preview startup timeout', async () => {
+  it('offers reopening when the project builder remains running after a startup timeout', async () => {
     const { page, errors } = await openKit(h, {
       path: 'desktop.html',
       initScript: nativeAPI(h.bridge!.token, info()),
@@ -249,7 +266,7 @@ describe('desktop interface', () => {
           output: () => '',
         };
         pod.state.value = 'failed';
-        pod.message.value = 'The project preview did not become ready in time.';
+        pod.message.value = 'The project builder did not start.';
         pod.fix.value = 'Close and reopen den-kit, then try again.';
       });
       await page.click('[data-testid=view-project]');

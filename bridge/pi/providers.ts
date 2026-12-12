@@ -1,17 +1,24 @@
 // First-party catalogs are fetched only when the host enables a connection.
 // The editor sees the offered models. The runtime receives just the selected connection.
-import { createModels, createProvider, type Provider } from '@earendil-works/pi-ai/models';
+import {
+  createModels,
+  createProvider,
+  getSupportedThinkingLevels,
+  type Provider,
+} from '@earendil-works/pi-ai/models';
 import { OPENAI_MODELS } from '@earendil-works/pi-ai/providers/openai.models';
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import type { Api, Model } from '@earendil-works/pi-ai';
-import type { AIModel } from '../../src/host/ai.ts';
+import type { AIModel, PlanLimit } from '../../src/host/ai.ts';
 
 export type Route = 'plan' | 'openai' | 'anthropic' | 'ollama';
 export interface CatalogItem {
   webSearch?: boolean;
+  fast?: boolean;
+  efforts?: string[];
   id: string;
   name: string;
   images: boolean;
@@ -51,7 +58,7 @@ export async function listModels(
       redirect: 'error',
       signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
     });
-    if (!response.ok) throw Error('Could not verify this connection.');
+    if (!response.ok) throw Error(`Could not verify this connection (HTTP ${response.status}).`);
     const body: unknown = await response.json();
     if (!object(body)) throw Error('The model list could not be read.');
     return body;
@@ -103,8 +110,30 @@ export async function listModels(
       const search = object(serverTools.web_search)
         ? serverTools.web_search.supported === true
         : false;
+      // A plan shares the Responses transport with API keys. Only use the
+      // optional features advertised by this account's own model catalog.
+      const plan = route === 'plan';
+      const planSearch =
+        row.web_search_tool_type === 'text' || row.web_search_tool_type === 'text_and_image';
+      const levels =
+        plan && Array.isArray(row.supported_reasoning_levels)
+          ? rows(row.supported_reasoning_levels).flatMap(level =>
+              typeof level.effort === 'string'
+                ? [level.effort === 'none' ? 'off' : level.effort]
+                : [],
+            )
+          : undefined;
       result.push({
-        webSearch: route === 'anthropic' ? search : route === 'openai' && id === 'gpt-6.2-astra',
+        webSearch: plan ? planSearch : route === 'anthropic' ? search : id === 'gpt-6.2-astra',
+        ...(plan
+          ? {
+              fast:
+                rows(row.service_tiers).some(tier => tier.id === 'fast') ||
+                (Array.isArray(row.additional_speed_tiers) &&
+                  row.additional_speed_tiers.includes('fast')),
+              efforts: levels,
+            }
+          : {}),
         id,
         name: typeof row.display_name === 'string' ? row.display_name : model.name,
         images: model.input.includes('image'),
@@ -135,8 +164,8 @@ const fastModels = new Set([
   'gpt-6.2-astra',
   'gpt-6.2-sol',
 ]);
-export function supportsFastMode(route: Route, model: string) {
-  return route === 'openai' && fastModels.has(model);
+export function supportsFastMode(route: Route, model: CatalogItem) {
+  return route === 'plan' ? model.fast === true : route === 'openai' && fastModels.has(model.id);
 }
 
 export function offeredModels(c: Connection): AIModel[] {
@@ -147,19 +176,48 @@ export function offeredModels(c: Connection): AIModel[] {
       id: item.id,
       name: item.name,
       isDefault: index === 0,
-      speeds: supportsFastMode(c.route, item.id)
-        ? [{ id: 'fast', name: 'Fast', description: 'Lower latency at a higher API rate.' }]
+      speeds: supportsFastMode(c.route, item)
+        ? [
+            {
+              id: 'fast',
+              name: 'Fast',
+              description:
+                c.route === 'plan'
+                  ? 'Faster replies can use more of your plan allowance.'
+                  : 'Lower latency at a higher API rate.',
+            },
+          ]
         : [],
       efforts: model?.reasoning
-        ? ['low', 'medium', 'high'].filter(
-            level => model.thinkingLevelMap?.[level as 'low' | 'medium' | 'high'] !== null,
+        ? getSupportedThinkingLevels(model).filter(
+            level => !item.efforts || item.efforts.includes(level),
           )
         : [],
     };
   });
 }
 
-export function connectionModels(c: Connection) {
+// These subscription windows are optional. API request/token throughput
+// limits and token counts reveal nothing about plan usage.
+export function planLimit(headers: Record<string, string>): PlanLimit | undefined {
+  let busiest: PlanLimit | undefined;
+  for (const window of ['primary', 'secondary']) {
+    const prefix = 'x-codex-' + window;
+    const raw = headers[prefix + '-used-percent'];
+    const usedPercent = Number(raw);
+    if (!raw?.trim() || !Number.isFinite(usedPercent) || usedPercent < 0 || usedPercent > 100)
+      continue;
+    if (busiest && busiest.usedPercent >= usedPercent) continue;
+    const reset = Number(headers[prefix + '-reset-at']);
+    busiest = {
+      usedPercent,
+      resetsAt: Number.isSafeInteger(reset) && reset > 0 && reset < 8640000000000 ? reset : null,
+    };
+  }
+  return busiest && { ...busiest, usedPercent: Math.round(busiest.usedPercent) };
+}
+
+export function connectionModels(c: Connection, usage?: (limit: PlanLimit) => void) {
   const models = createModels({
     authContext: { env: async () => undefined, fileExists: async () => false },
   });
@@ -203,6 +261,18 @@ export function connectionModels(c: Connection) {
       auth,
       api: anthropic ? anthropicMessagesApi() : openAIResponsesApi(),
     });
+  }
+  if (c.route === 'plan' && usage) {
+    const stream = provider.streamSimple.bind(provider);
+    provider.streamSimple = (model, context, options) =>
+      stream(model, context, {
+        ...options,
+        onResponse(response, selected) {
+          const limit = planLimit(response.headers);
+          if (limit) usage(limit);
+          return options?.onResponse?.(response, selected);
+        },
+      });
   }
   models.setProvider(provider);
   return { models, provider: provider.id };

@@ -277,6 +277,8 @@ function keydown(e: KeyboardEvent) {
     focus();
     return;
   }
+  // InkLayer owns Escape while drawing, regardless of which listener mounted first.
+  if (e.key === 'Escape' && (e.defaultPrevented || (inking.value && inkView.value))) return;
   if (e.key === 'Escape' && props.shown && !inOtherField(e) && llm?.busy.value) {
     e.preventDefault();
     llm.stop();
