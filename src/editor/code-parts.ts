@@ -93,15 +93,28 @@ export class CodeParts {
     const sandbox = host.sandbox;
     const work = () => session.doc.value.id;
     const fromBuild = computed(() => !!sandbox && !!this.built.value);
-    const told = shallowRef<{ work: string; build: Built | null } | null>(null);
+    // A source-only edit can produce identical build files. Match the host's
+    // published settings, including the work, instead of the JS object's identity.
+    const publication = computed(() => {
+      const id = work();
+      const { origins, devices } = this.allowed.value;
+      const settings = {
+        origins,
+        devices,
+        files: served(session.doc.value.files),
+        build: this.built.value?.files ?? {},
+      };
+      return { id, settings, key: JSON.stringify([id, settings]) };
+    });
+    const published = ref<string | null>(null);
     this.source = {
       get available() {
         return !!sandbox && (pod.available || fromBuild.value);
       },
       baseUrl: computed(() => {
-        const t = told.value;
-        const serves = t?.work === work() && t.build && t.build === this.built.value;
-        return sandbox && serves ? `${sandbox.origin(work())}/` : null;
+        return sandbox && this.built.value && published.value === publication.value.key
+          ? `${sandbox.origin(work())}/`
+          : null;
       }),
       state: pod.state,
       // Without a pod, what to set up first; with one, why its parts still do not run here.
@@ -167,34 +180,27 @@ export class CodeParts {
       { immediate: true, flush: 'post' },
     );
     if (!sandbox) return;
-    let open: string | null = null,
-      sent = '';
+    let open: string | null = null;
+    let sent: typeof publication.value | null = null;
     watch(
-      () =>
-        [work(), this.allowed.value, served(session.doc.value.files), this.built.value] as const,
-      ([id, allowed, files, built]) => {
+      publication,
+      request => {
+        const { id, settings, key } = request;
+        if (sent?.key === key) return;
         if (open && open !== id) sandbox.close(open);
-        const settings = {
-          origins: allowed.origins,
-          devices: allowed.devices,
-          files,
-          build: built?.files ?? {},
-        };
-        const key = JSON.stringify([id, settings]);
-        if (open === id && key === sent) return;
         open = id;
-        sent = key;
-        told.value = null;
+        sent = request;
+        published.value = null;
         sandbox.open(id, settings).then(
           () => {
-            if (sent === key) {
-              told.value = { work: id, build: built };
+            if (sent === request) {
+              published.value = key;
               this.switches.value++;
             }
           },
           error => {
-            if (sent === key) {
-              sent = '';
+            if (sent === request) {
+              sent = null;
               pod.note(String(error));
             }
           },

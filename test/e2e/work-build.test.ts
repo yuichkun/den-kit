@@ -37,6 +37,24 @@ test(
       await page.getByTestId('file-keep').click();
       await plugin.click();
       await label('Tint');
+      // A comment changes the source fingerprint but can leave the built files identical.
+      const previous = await page.evaluate(() => window.__kit.codeParts!.built.value!.from);
+      await project.click();
+      await page.locator('[data-file="src/parts/wave.ts"]').click();
+      await editor.fill('// Wave colour\n' + (await editor.inputValue()));
+      await page.getByTestId('file-keep').click();
+      await page.waitForFunction(
+        before => {
+          const parts = window.__kit.codeParts!;
+          const from = parts.built.value?.from;
+          return from !== before && from === parts.builtFrom();
+        },
+        previous,
+        { timeout: 45_000 },
+      );
+      await plugin.click();
+      await page.waitForSelector('[data-code-state=ready]');
+      await label('Tint');
       await project.click();
       await shell.fill("sed -i 's/Tint/Shade/' " + file);
       await shell.press('Enter');

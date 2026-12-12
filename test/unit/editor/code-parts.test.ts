@@ -1,8 +1,5 @@
-// Where the editor's code parts come from (src/editor/code-parts.ts): the work's own
-// origin, which passes them through to the workspace's dev server while it runs, and
-// otherwise serves them as last built, when that build was made from the files the
-// work has now. What the person allowed them, and the build, are kept by work in
-// the host's storage.
+// Each work's origin serves its last completed build. The host keeps the build
+// and the person's choices about network and devices by work.
 import { describe, expect, it } from 'vite-plus/test';
 import { nextTick, ref } from 'vue';
 import type { Host, Sandbox, Storage } from '../../../src/host/index.ts';
@@ -61,7 +58,6 @@ function setup(
   session.commit([
     { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 1;\n' } },
   ]);
-  // A workspace that is there, with no dev server until a test starts one.
   const pod = {
     available: true,
     reloads: ref(0),
@@ -114,6 +110,25 @@ describe("the editor's code parts", () => {
     ]);
     await settled();
     expect(opened.at(-1)!.build).toEqual(build);
+  });
+
+  it('keeps a published part visible when a source edit produces the same output', async () => {
+    const { parts, session, opened } = setup();
+    await parts.keep(built(), parts.builtFrom());
+    await settled();
+    const before = parts.source.baseUrl.value;
+    expect(before).toBeTruthy();
+    const count = opened.length;
+    session.commit([
+      { op: 'setProjectFiles', files: { 'src/parts/meter.ts': '// A note\nexport default 1;\n' } },
+    ]);
+    const from = parts.builtFrom();
+    expect(parts.built.value?.from).not.toBe(from);
+    await parts.keep(built(), from);
+    await settled();
+    expect(parts.built.value?.from).toBe(from);
+    expect(opened.length).toBe(count);
+    expect(parts.source.baseUrl.value).toBe(before);
   });
 
   it("give a part the work's files under assets/: stored contents by URL, text files by their text", async () => {
