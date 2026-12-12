@@ -370,7 +370,7 @@ export const kitIO: NodeDef[] = [
         type: 'gate',
         binding: 'gate',
         merge: 'all',
-        doc: 'Voice finished. Unconnected: the voice frees at note-off. From copies (×N): when all of them are.',
+        doc: 'Voice finished. Unconnected: the voice frees at note-off after any Samplers gated by the note finish releasing. From copies (×N): when all of them are.',
       },
     ],
     outputs: [out()],

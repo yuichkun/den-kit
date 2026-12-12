@@ -4,10 +4,11 @@
 import { checkConfigValue, checkPortValue, type Catalog } from './catalog.ts';
 import { assetReadLines } from './codebox-assets.ts';
 import { COST_LIMITS, estimateCost, formatCpu, type Cost } from './cost.ts';
+import { delayTimingIssue } from './delay-timing.ts';
 import type { Issue } from './issues.ts';
 import { flatten, mapAnalysis, mapIssue, type FlattenOptions, type Flattened } from './parts.ts';
 import { analyze, type Analysis } from './scope.ts';
-import type { PatchDocument } from './schema.ts';
+import type { PatchDocument, PortRef } from './schema.ts';
 
 export const LIMITS = { voices: 16, heldNotes: 128 } as const;
 
@@ -179,7 +180,7 @@ function validateGraph(
         message: `Only one ${def.title} is allowed per patch.`,
       });
 
-  const drivers = new Map<string, string>();
+  const drivers = new Map<string, PortRef>();
   for (const edge of Object.values(doc.edges).sort((a, b) => a.id.localeCompare(b.id))) {
     const from = doc.nodes[edge.from.node],
       to = doc.nodes[edge.to.node];
@@ -220,7 +221,7 @@ function validateGraph(
         port: edge.to.port,
         message: `${key} has more than one cable; use a Mix or Add node.`,
       });
-    drivers.set(key, edge.id);
+    drivers.set(key, edge.from);
   }
 
   const analysis = analyze(doc, catalog);
@@ -257,11 +258,15 @@ function validateGraph(
         node: mix.id,
         port: 'done',
         message:
-          'Voices are freed at note-off because "done" is unconnected; connect the amp envelope\'s done to let releases ring.',
+          'With "done" unconnected, voices end at note-off after any Samplers gated by the note finish releasing. Connect the amp envelope\'s done to let its release ring.',
       });
   }
   for (const node of nodes) {
     const def = catalog.find(node.type);
+    if (def?.kind === 'block') {
+      const timing = delayTimingIssue(node, doc, catalog, drivers);
+      if (timing) issues.push(timing);
+    }
     if (!def || def.kind === 'comment' || def.kind === 'widget' || analysis.live.has(node.id))
       continue;
     issues.push({

@@ -1029,6 +1029,33 @@ describe('patch editor', () => {
     await page.close();
   });
 
+  it('shows a delay warning on the module and in the inspector until the rhythm fits', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => {
+      k.loadStarter('rhythmic');
+      k.select(['delay1']);
+    });
+    const badge = page.locator('[data-id="delay1"] .badge');
+    const warning = page.getByTestId('inspector').locator('.issue.warning');
+    await typeValue(page, 'beatsLeft', '4');
+    assert.equal(await badge.count(), 0);
+    await typeValue(page, 'bpm', '119');
+    assert.match((await badge.getAttribute('title'))!, /beatsLeft/);
+    assert.match(await warning.innerText(), /maxDelaySeconds/);
+    assert.ok(
+      await warning.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const panel = el.closest('.sidebar')!.getBoundingClientRect();
+        return box.top >= panel.top && box.bottom <= panel.bottom;
+      }),
+    );
+    await typeValue(page, 'bpm', '120');
+    assert.equal(await warning.count(), 0);
+    assert.equal(await badge.count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('reports invalid and out-of-range inspector values', async () => {
     const { page, errors } = await fresh();
     await kit(page, k => k.select(['cut1']));
