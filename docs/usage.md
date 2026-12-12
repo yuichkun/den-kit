@@ -214,8 +214,10 @@ MIDI permissions. These choices stay on this computer. New works, starters and i
 with fresh permissions. Undo returns to the previous work and its permissions.
 Click a code part to let it play sound.
 
-Saving a source file or keeping a terminal edit rebuilds the preview. While the project
-tools are stopped, the editor can display the last successful build.
+Saving a source file or keeping a terminal edit rebuilds the preview. If you change
+`package.json`, den-kit installs the dependencies once the work accepts the edit.
+If installation fails, correct the file or use Undo to restore the last working version.
+While the project tools are stopped, the editor can display the last successful build.
 
 ## Known limitations
 
