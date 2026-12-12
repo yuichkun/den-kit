@@ -1,6 +1,7 @@
 // The model can inspect the instrument and edit ordinary synthesis nodes.
 // Project execution and custom code use a separate capability.
 import {
+  MUSIC_ARRANGE_EXAMPLE,
   MUSIC_ELEMENT_GUIDE,
   MUSIC_UI_TOPICS,
   synthesisNodes,
@@ -220,6 +221,7 @@ const editGuide = [
   'connect takes from and to {node, port}, with replace:true to swap an existing cable. setValue takes node, port and value.',
   'addControl takes for:{node, port}, label and optionally id, type (ui.knob, ui.slider, ui.toggle, ui.button) and panel:{x,y,w,h}. Leave panel out for automatic placement.',
   MUSIC_ELEMENT_GUIDE,
+  MUSIC_ARRANGE_EXAMPLE,
   'setPanel takes node and panel. setRect takes id and rect. setPanelSize takes width and height. setBrief takes brief text. setLook takes look with tokens, background and skins. See kit_ui_reference for details.',
 ].join(' ');
 

@@ -113,6 +113,13 @@ it('gives the model the same decoration rules before edits and in the plugin ref
   expect(apply.description).toContain('textStyle.color');
   expect(apply.description).toContain('shape "line"');
   expect(apply.description).toContain('Omit fill, color, stroke and style directly on element');
+  for (const guide of [apply.description, reference]) {
+    expect(guide).toContain('1-32 ASCII letters and digits starting with a lowercase letter');
+    expect(guide).toContain('Omit element.id');
+    expect(guide).toContain('nonempty ids array');
+    expect(guide).toContain('"front", "back", "forward" or "backward"');
+    expect(guide).toContain('{"op":"arrange","ids":["title"],"to":"front"}');
+  }
   expect(uiReference(undefined, undefined, undefined, true)).not.toContain('a shape behind');
   expect(uiReference('elements')).toContain('style.stroke');
 });

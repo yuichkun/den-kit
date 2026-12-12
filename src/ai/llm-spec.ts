@@ -44,13 +44,16 @@ export const synthesisNodes = new Set([
   'kit.voiceMix',
 ]);
 export const MUSIC_UI_TOPICS = ['look', 'fonts', 'skins', 'elements', 'pictures', 'layout'];
+export const MUSIC_ARRANGE_EXAMPLE = '{"op":"arrange","ids":["title"],"to":"front"}';
 export const MUSIC_ELEMENT_GUIDE = [
   'addElement takes element {kind, rect:{x,y,w,h}, id?} plus only the fields for its kind.',
+  'Use unique IDs of 1-32 ASCII letters and digits starting with a lowercase letter (e.g. echoTime2). Omit element.id for automatic naming unless you need to reference it in this batch.',
   'Use kind "text" with text, optional textStyle.color and optional bind to a control id.',
   'Use kind "shape" with shape "line" for a visible divider. Shapes "rect" and "ellipse" have no fill or outline here.',
   'Use kind "led" with bind set to a control id or "@level".',
   'Omit fill, color, stroke and style directly on element. Use setLook.look.background for the whole panel only.',
   'updateElement takes id and set with only rect or, for text, a complete textStyle.',
+  'Use arrange only to change the stacking order of controls or elements already on the plugin. Supply a nonempty ids array and set "to" to "front", "back", "forward" or "backward". Patch nodes are placed automatically.',
 ].join(' ');
 
 export const KIT_TOOLS: ToolSpec[] = [
