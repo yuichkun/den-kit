@@ -17,6 +17,8 @@ import {
   COLOR_TOKENS,
   FONT_TOKENS,
   FONTS,
+  IMAGE_MIMES,
+  LIMITS,
   TOKEN_DOC,
   isFontAsset,
   isImageAsset,
@@ -34,6 +36,7 @@ import { partNames, partPath } from '../../work/files.ts';
 import { useKeys, useSession } from '../context.ts';
 import AssetPanel from './AssetPanel.vue';
 import ColorField from './ColorField.vue';
+import { backgroundLayers } from './colour-preview.ts';
 import FillList from './FillList.vue';
 import LayerList from './LayerList.vue';
 import NumberField from './NumberField.vue';
@@ -284,6 +287,60 @@ const KIND_TITLE: Record<string, string> = {
   code: 'Code part',
 };
 const pictures = computed(() => Object.values(assets.value).filter(isImageAsset));
+const palette = COLOR_TOKENS.filter(t => t !== 'bg');
+const background = computed(() => backgroundLayers(look.value));
+const fill = computed(() => background.value[0]);
+const modes = ['Solid', 'Gradient', 'Picture'] as const;
+const backgroundMode = computed(() => {
+  if (background.value.length > 1) return null;
+  if (!fill.value || fill.value.kind === 'color') return 'Solid';
+  return fill.value.kind === 'image' ? 'Picture' : 'Gradient';
+});
+const pictureInput = ref<HTMLInputElement>();
+function setBackground(fills: Fill[], done = true) {
+  commit(
+    [{ op: 'setLook', look: { background: fills.length ? fills : null } }],
+    'Background',
+    done ? undefined : 'bg',
+  );
+}
+function chooseBackground(mode: (typeof modes)[number]) {
+  if (backgroundMode.value === mode) return;
+  if (mode === 'Solid') setBackground([]);
+  else if (mode === 'Gradient')
+    setBackground([
+      {
+        kind: 'linear',
+        angle: 180,
+        stops: [
+          { color: fill.value?.kind === 'color' ? fill.value.color : 'bg', at: 0 },
+          { color: 'track', at: 1 },
+        ],
+      },
+    ]);
+  else if (pictures.value[0])
+    setBackground([{ kind: 'image', asset: pictures.value[0].id, fit: 'cover' }]);
+  else pictureInput.value?.click();
+}
+function loadPicture(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  input.value = '';
+  const image = fill.value?.kind === 'image' ? fill.value : { kind: 'image', fit: 'cover' };
+  void session.addAssetFile(file, {
+    label: 'Background picture',
+    intents: asset => [{ op: 'setLook', look: { background: [{ ...image, asset: asset.id }] } }],
+  });
+}
+function setBase(color: string | null, done: boolean) {
+  if (background.value.length) return lookTokens('bg', color, done);
+  commit(
+    [{ op: 'setLook', look: { tokens: { bg: color }, background: null } }],
+    'Background colour',
+    done ? undefined : 'bg-colour',
+  );
+}
 const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset));
 </script>
 
@@ -795,10 +852,72 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           </select>
         </div>
       </div>
+      <div class="section" data-testid="plugin-background">
+        <div class="background-heading">
+          <h3>Background</h3>
+          <button
+            type="button"
+            aria-label="Add background layer"
+            title="Add a layer above the background"
+            :disabled="background.length >= LIMITS.fills"
+            @click="
+              setBackground([...background, { kind: 'color', color: 'accent', opacity: 0.2 }])
+            "
+          >
+            +
+          </button>
+        </div>
+        <div v-if="backgroundMode" class="background-modes" role="group" aria-label="Background">
+          <button
+            v-for="mode in modes"
+            :key="mode"
+            type="button"
+            :aria-pressed="backgroundMode === mode"
+            @click="chooseBackground(mode)"
+          >
+            {{ mode }}
+          </button>
+        </div>
+        <input
+          ref="pictureInput"
+          hidden
+          type="file"
+          :accept="IMAGE_MIMES.join(',')"
+          @change="loadPicture"
+        />
+        <div
+          v-labelled
+          class="row"
+          data-look-color="bg"
+          :title="
+            background.length
+              ? 'Colour beneath the layers, also used by items that refer to bg'
+              : TOKEN_DOC.bg
+          "
+        >
+          <label>{{ background.length ? 'Base' : 'Colour' }}</label>
+          <ColorField
+            token="bg"
+            clearable
+            :tokens="look.tokens"
+            :value="look.tokens.bg"
+            :placeholder="THEME_TOKENS[doc.panel.theme].bg"
+            @update="setBase"
+          />
+        </div>
+        <FillList
+          v-if="background.length"
+          background
+          :fills="background"
+          :assets="assets"
+          @update="setBackground"
+          @pick="pictureInput?.click()"
+        />
+      </div>
       <div class="section">
         <h3>Colours</h3>
         <div
-          v-for="t in COLOR_TOKENS"
+          v-for="t in palette"
           v-labelled
           :key="t"
           class="row"
@@ -837,21 +956,6 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             <option v-for="a in fontAssets" :key="a.id" :value="a.id">{{ a.name }}</option>
           </select>
         </div>
-      </div>
-      <div class="section">
-        <h3>Background</h3>
-        <FillList
-          :fills="look.background ?? []"
-          :assets="assets"
-          @update="
-            (f: Fill[], done: boolean) =>
-              commit(
-                [{ op: 'setLook', look: { background: f.length ? f : null } }],
-                'Background',
-                done ? undefined : 'bg',
-              )
-          "
-        />
       </div>
       <div class="section">
         <h3>Controls</h3>
@@ -962,6 +1066,46 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
 .geometry :deep(input) {
   padding-inline-start: 20px;
   text-align: right;
+}
+.background-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -4px 0 4px;
+}
+.background-heading h3 {
+  margin: 0;
+}
+.background-heading button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  font-size: 16px;
+  background: transparent;
+  box-shadow: none;
+}
+.background-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-control);
+  clip-path: var(--clip-control);
+  background: var(--app-field);
+}
+.background-modes button {
+  min-height: 26px;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+}
+.background-modes button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--text-on-ink);
 }
 textarea {
   width: 100%;

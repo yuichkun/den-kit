@@ -489,7 +489,8 @@ export function uiReference(
           : 'The look: {"op":"setLook","look":{...}} merges into the current look (tokens and skins key by key, null removes one; background and css replace, null removes). "replace":true replaces the whole look.',
         'tokens (the colours and fonts every control and text uses; a colour anywhere may also name a token, e.g. "accent"):',
         ...[...COLOR_TOKENS, ...FONT_TOKENS].map(t => `  ${t}: ${TOKEN_DOC[t]}`),
-        `background: a list of fills, bottom first (up to ${LIMITS.fills}):`,
+        'Start with tokens.bg for a solid background, or one fill for a gradient or picture.',
+        `background takes up to ${LIMITS.fills} fills, bottom first. Keep unaffected layers and settings when editing. Use null to clear all fills.`,
         '  {"kind":"color","color":"#1b1d22"} · {"kind":"linear","angle":180,"stops":[{"color":"#000000","at":0},{"color":"#00000000","at":1}]} (angle: 180 = top to bottom)',
         '  {"kind":"radial","x":0.5,"y":0.4,"stops":[...]} · {"kind":"image","asset":"assets/den-kit/wood.jpg","fit":"cover"|"contain"|"stretch"|"tile","size":256}',
         '  any fill: "opacity":0..1, "blend":"multiply"|"screen"|"overlay"|"soft-light"|…',
@@ -577,7 +578,7 @@ export function uiReference(
     case 'pictures':
       return [
         musicEditsOnly
-          ? 'Bundled pictures for setLook background layers:'
+          ? 'Bundled pictures for the setLook background:'
           : 'Bundled pictures (use the id in a fill, an image element or a skin param; it is added to the patch when used):',
         ...Object.values(SHOWCASE_ASSETS)
           .filter(isImageAsset)

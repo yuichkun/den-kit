@@ -136,6 +136,129 @@ async function narrowInspector() {
 }
 
 describe('plugin inspector at minimum width', () => {
+  it('edits one background and undoes a picture import with its change of mode', async () => {
+    const { page, errors, inspector } = await narrowInspector();
+    const bg = inspector.getByTestId('plugin-background');
+    const mode = (name: string) => bg.getByRole('button', { name, exact: true });
+    const look = () => page.evaluate(() => (window as any).__kit.doc.value.ui.look);
+    assert.equal(await inspector.locator('[data-look-color=bg]').count(), 1);
+    const colour = bg.locator('input[type=text]');
+    await colour.fill('#123456');
+    await colour.press('Enter');
+    assert.equal((await look()).tokens.bg, '#123456');
+    await mode('Gradient').click();
+    assert.equal(await inspector.locator('[data-look-color=bg]').count(), 1);
+    const base = bg.locator('[data-look-color=bg] input[type=text]');
+    await base.fill('#223344');
+    await base.press('Enter');
+    assert.equal((await look()).tokens.bg, '#223344');
+    assert.equal((await look()).background[0].kind, 'linear');
+    await bg.getByLabel('Type', { exact: true }).selectOption('radial');
+    const radial = await look();
+    assert.equal(radial.background[0].kind, 'radial');
+    assert.ok(await inspector.evaluate(el => el.scrollWidth <= el.clientWidth));
+
+    const picker = page.waitForEvent('filechooser');
+    await mode('Picture').click();
+    assert.deepEqual(await look(), radial);
+    const chooser = await picker;
+    await chooser.setFiles({
+      name: 'dot.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR42mP4z8DwH4QZYAwAR8oH+Rq28akAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    });
+    const fit = bg.getByLabel('Fit', { exact: true });
+    await fit.waitFor();
+    const picture = [{ kind: 'image', asset: 'assets/dot.png', fit: 'cover' }];
+    assert.deepEqual((await look()).background, picture);
+    const thumb = inspector.locator('[data-asset="assets/dot.png"]');
+    await thumb.waitFor();
+    await page.keyboard.press('Control+KeyZ');
+    assert.deepEqual(await look(), radial);
+    assert.equal(await thumb.count(), 0);
+    await page.keyboard.press('Control+Shift+KeyZ');
+    assert.deepEqual((await look()).background, picture);
+    await fit.selectOption('tile');
+    assert.equal(await bg.getByLabel('Tile size').inputValue(), '256');
+    assert.ok(await inspector.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await mode('Solid').click();
+    assert.equal((await look()).background, undefined);
+    assert.equal(await colour.inputValue(), '#223344');
+    await mode('Picture').click();
+    assert.deepEqual((await look()).background, picture);
+    await thumb.click();
+    assert.equal(await inspector.getByRole('button', { name: 'Reference' }).count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('preserves layered backgrounds and a distinct base colour used by controls', async () => {
+    const { page, errors, inspector } = await narrowInspector();
+    const bg = inspector.getByTestId('plugin-background');
+    const look = () => page.evaluate(() => (window as any).__kit.doc.value.ui.look);
+    const layers = [
+      { kind: 'color', color: '#223344', opacity: 0.5 },
+      { kind: 'color', color: 'accent' },
+    ];
+    await page.evaluate(
+      background =>
+        (window as any).__kit.commit([
+          { op: 'setLook', look: { tokens: { bg: '#112233' }, background } },
+        ]),
+      layers,
+    );
+    assert.deepEqual((await look()).background, layers);
+    assert.equal(await bg.locator('[data-fill]').count(), 2);
+    await bg.getByRole('button', { name: 'Add background layer' }).click();
+    assert.equal((await look()).background.length, 3);
+    await bg.getByTitle('Remove this layer').last().click();
+    assert.deepEqual((await look()).background, layers);
+    await bg.getByTitle('Remove this layer').last().click();
+    const colour = bg.locator('[data-fill] input[type=text]');
+    await colour.fill('#445566');
+    await colour.press('Enter');
+    assert.deepEqual((await look()).background, [{ ...layers[0], color: '#445566' }]);
+    assert.equal((await look()).tokens.bg, '#112233');
+    assert.equal(await bg.getByLabel('Opacity').inputValue(), '0.5');
+    await bg.getByTitle('Remove this layer').click();
+    assert.equal((await look()).background, undefined);
+    assert.equal(await bg.locator('input[type=text]').inputValue(), '#112233');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('edits a solid background that repeats the base swatch only once', async () => {
+    const { page, errors, inspector } = await narrowInspector();
+    const bg = inspector.getByTestId('plugin-background');
+    const look = () => page.evaluate(() => (window as any).__kit.doc.value.ui.look);
+    await page.evaluate(() =>
+      (window as any).__kit.commit([
+        {
+          op: 'setLook',
+          look: { tokens: { bg: '#123456' }, background: [{ kind: 'color', color: '#123456' }] },
+        },
+      ]),
+    );
+    const before = await look();
+    assert.equal(before.background.length, 1);
+    const colour = bg.locator('input[type=text]');
+    assert.equal(await colour.count(), 1);
+    const layer = page.getByTestId('panel').locator(':scope > .fill');
+    assert.equal(await layer.count(), 1);
+    await colour.fill('#121212');
+    await colour.press('Enter');
+    assert.equal((await look()).tokens.bg, '#121212');
+    assert.equal((await look()).background, undefined);
+    await bg.getByRole('button', { name: 'Solid' }).focus();
+    await page.keyboard.press('Control+KeyZ');
+    assert.deepEqual(await look(), before);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('keeps all eight colour fields aligned when editing and clearing an override', async () => {
     const { page, errors, inspector } = await narrowInspector();
     const rows = inspector.locator('[data-look-color]');

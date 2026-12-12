@@ -56,6 +56,8 @@ includes.
    In **Inputs**, **×** removes the control and cable together if the control still
    serves just that input. **⌥-click** (Alt-click on Windows) keeps the control.
    For shared controls and manually wired cables, **×** just disconnects the input.
+   With nothing selected in Edit, choose **Solid**, **Gradient** or **Picture** under
+   **Background**. Use **+** there to layer fills over the base colour.
 
 In Patch and Plugin, drag the inspector's right edge to resize it. Use the arrow on
 the left panel to hide or show it. The editor remembers its width and visibility.
