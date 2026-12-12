@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The plugin view: the plugin window (Max's presentation mode), drawn by
 // PluginWindow. It fills the area it gets (or the whole screen) and the plugin
-// scales to it, the way a plugin fits any window size. Play operates the
-// controls; Edit (⌘E) lays out, styles and adds things, with design-tool keys:
+// scales to it. Play operates the controls. Edit (⌘E) shows the panel on a
+// neutral workspace for laying out, styling and adding things with design-tool keys:
 // click / Shift-click / drag a box to select (a group selects whole; ⌥-click
 // or double-click reaches inside), drag to move, handles to resize (Shift keeps
 // the shape), arrows nudge (Shift: 10), ⌥+arrows resize, Tab steps through,
@@ -811,6 +811,9 @@ const selectionBox = computed(() => {
         @change="onChange"
         @note="onNote"
       >
+        <template #backdrop="{ inset }">
+          <div class="artboard" :style="{ inset }" aria-hidden="true" />
+        </template>
         <template #cell="{ item }">
           <div
             v-if="edit"
@@ -866,7 +869,6 @@ const selectionBox = computed(() => {
           </div>
         </template>
         <template #overlay>
-          <div v-if="edit" class="frame" />
           <div
             v-if="selectionBox"
             class="sel-box"
@@ -1008,11 +1010,19 @@ kbd {
   flex: 1;
   min-height: 0;
 }
-.frame {
+.stage.editing {
+  background: var(--app-workspace);
+}
+.artboard {
   position: absolute;
-  inset: 0;
-  outline: 1px dashed color-mix(in srgb, var(--line-strong) 25%, transparent);
   pointer-events: none;
+  outline: 1px solid color-mix(in srgb, var(--text-primary) 28%, transparent);
+  box-shadow: var(--shadow-artboard);
+  background: repeating-conic-gradient(
+      var(--app-card) 0 25%,
+      color-mix(in srgb, var(--app-card), var(--ink) 14%) 25% 50%
+    )
+    0 0 / 16px 16px;
 }
 .edit-layer,
 .shield {

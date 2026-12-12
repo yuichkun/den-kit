@@ -1,13 +1,10 @@
 <script setup lang="ts">
-// The plugin window: the plugin at its design size, scaled to whatever window it
-// gets and centred on its background, the way a plugin fits any window size. It
-// draws everything on the plugin back to front: the look's background, the
-// widgets in their skins, and the decorations (text, shapes, pictures, SVG,
-// lamps, canvases, code parts), then the look's CSS, scoped to this plugin: its rules
-// reach only the panel and what is in it, and the window around the panel contains
-// what they paint, wherever they position it. Playing
-// happens here (widget changes and notes go out as events); editing does not: the
-// plugin view lays its edit layer over each item (`cell` slot) and the plugin (`overlay`).
+// The plugin window scales and centres the panel at its design aspect ratio.
+// It draws the background, widgets and decorations in stack order. The look's CSS
+// is scoped to the panel and its contents. The window contains what they paint,
+// wherever they position it. Widget changes and notes go out as events.
+// In Edit, PluginView draws the backdrop behind the panel and the edit layers
+// over each item (`cell`) and the panel (`overlay`). The margin leaves room for handles.
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { skinParams } from '../work/skins.ts';
 import { lookCss } from '../work/ui.ts';
@@ -59,11 +56,12 @@ provide(
 );
 const stage = ref<HTMLElement | null>(null);
 const box = ref({ w: 0, h: 0 });
-const scale = computed(() =>
-  box.value.w && box.value.h
-    ? Math.min(box.value.w / props.spec.width, box.value.h / props.spec.height)
-    : 1,
-);
+const scale = computed(() => {
+  const { w, h } = box.value;
+  if (!w || !h) return 1;
+  const margin = props.editing ? Math.min(24, w / 30, h / 30) : 0;
+  return Math.min((w - 2 * margin) / props.spec.width, (h - 2 * margin) / props.spec.height);
+});
 const placement = computed(() => ({
   left: `${(box.value.w - props.spec.width * scale.value) / 2}px`,
   top: `${(box.value.h - props.spec.height * scale.value) / 2}px`,
@@ -165,9 +163,10 @@ watch(
     ref="stage"
     class="plugin-window"
     :class="{ preview }"
-    :style="{ ...spec.vars, background: 'var(--dk-bg)' }"
+    :style="{ ...spec.vars, background: editing ? undefined : 'var(--dk-bg)' }"
     data-testid="plugin-window"
   >
+    <slot v-if="editing" name="backdrop" :inset="placement.top + ' ' + placement.left" />
     <div
       class="panel"
       :class="{ clip: !editing }"

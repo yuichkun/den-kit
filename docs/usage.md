@@ -56,8 +56,10 @@ includes.
    In **Inputs**, **×** removes the control and cable together if the control still
    serves just that input. **⌥-click** (Alt-click on Windows) keeps the control.
    For shared controls and manually wired cables, **×** just disconnects the input.
-   With nothing selected in Edit, choose **Solid**, **Gradient** or **Picture** under
-   **Background**. Use **+** there to layer fills over the base colour.
+   In **Edit**, the grey area is outside the plugin. A checkerboard shows through
+   transparent areas inside its outline. With nothing selected, choose **Solid**,
+   **Gradient** or **Picture** under **Background**. Use **+** there to layer fills
+   over the base colour.
    Hover over a colour to highlight the parts that use it, such as the knob cap or
    its pointer. Click to edit the actual colour. Canvas and code parts keep their own
    colours during the preview.
