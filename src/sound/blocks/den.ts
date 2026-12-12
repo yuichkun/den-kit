@@ -142,7 +142,7 @@ export const denBlocks: NodeDef[] = [
     title: 'Sampler',
     category: 'source',
     summary: 'Plays an audio asset of the work, once per gate or looped.',
-    doc: "sound is the path of an audio asset (assets/…); pointing at another one recompiles only when it is longer than the Sampler holds now. It plays the first 4,194,304 frames (about 87 s at 48 kHz): left and right are the sound's two channels (a mono sound is the same in both), out is their mean. gate starts it (in a voice: each note), and a sound that arrives while it is on plays from its start; trigger restarts it while the gate is on, rate is the speed (1 as recorded, 2 an octave up, negative backwards).",
+    doc: 'The gate starts playback (in a voice, on each note). When it closes, Release fades the sound out. Set it to 0 for an immediate stop. A trigger or a new sound restarts playback while the gate is open. Rate sets the speed (1 as recorded, 2 an octave up, negative for reverse). L and R play the first 4,194,304 frames (about 87 s) in stereo. Mono is their mean.',
     keywords: ['sample', 'sampler', 'player', 'one-shot', 'drum', 'audio file', 'wav', 'asset'],
     config: [
       {
@@ -150,16 +150,20 @@ export const denBlocks: NodeDef[] = [
         kind: 'asset',
         accepts: 'audio',
         default: '',
-        doc: 'The audio asset it plays.',
+        doc: 'Audio asset path (assets/…). Changing it recompiles only when the sound needs more space.',
       },
       { id: 'loop', kind: 'boolean', default: false, doc: 'Loop the sound while the gate is on.' },
+      num('releaseMs', 5, 0, 10000, {
+        label: 'Release (ms)',
+        doc: 'Fade time in milliseconds when the gate closes. Set to 0 to stop immediately.',
+      }),
     ],
     inputs: [
       {
         id: 'gate',
         type: 'gate',
         binding: 'gate',
-        doc: 'Plays while on; in a voice it follows the note.',
+        doc: 'Starts playback when on, releases when off. In a voice it follows the note.',
       },
       {
         id: 'trigger',
@@ -187,8 +191,8 @@ export const denBlocks: NodeDef[] = [
           right: 'right.output',
         },
       },
-      configKeys: [],
-      mapConfig: c => ({ loop: Boolean(c.loop) }),
+      configKeys: ['loop'],
+      msToFrames: { releaseMs: 'releaseFrames' },
       assets: { sound: 'sample' },
     },
   },
@@ -548,11 +552,14 @@ export const denBlocks: NodeDef[] = [
     title: 'Drive',
     category: 'fx',
     summary: 'Waveshaping distortion (hard/soft/asymmetric/fold) with dry/wet mix.',
+    doc: 'The asymmetric curve can add a DC offset and reduce headroom. Set dcBlockHz to 10–20 Hz to remove the offset.',
     keywords: ['distortion', 'saturation', 'overdrive', 'fold', 'dirty'],
     config: [
       enumConfig('curve', ['soft', 'hard', 'asymmetric', 'fold'], 'soft'),
       enumConfig('quality', ['direct', 'adaa'], 'direct'),
-      num('dcBlockHz', 0, 0, 200),
+      num('dcBlockHz', 0, 0, 200, {
+        doc: 'DC blocker cutoff in Hz. Use 10–20 for the asymmetric curve, or 0 to turn it off.',
+      }),
     ],
     inputs: [
       audio('input'),

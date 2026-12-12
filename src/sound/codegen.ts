@@ -5,7 +5,8 @@
 //   with the descriptor default; current values are applied at node creation, so a
 //   knob turn never recompiles.
 // - Voice In / Voice Mix replicate den's createInstrument loop (voice controls,
-//   deferred retrigger, CC120 capture, release at block end), with one addition: a
+//   deferred retrigger, CC120 capture, release at block end). Unless a patch drives
+//   done, a voice waits for its note-gated Samplers to finish releasing. A
 //   note that starts on a voice that is still audible (a mono retrigger, a reused or
 //   stolen poly voice) waits while the voice fades out, keeping the old note's gate,
 //   pitch and velocity; then the voice restarts as in den and fades in
@@ -527,6 +528,9 @@ export function generate(
     const fields = [
       ...(d.den.sampleRate === false ? [] : ['sampleRate']),
       ...Object.entries(mapped).map(([k, v]) => `${k}: ${lit(v)}`),
+      ...Object.entries(d.den.msToFrames ?? {}).map(
+        ([key, field]) => `${field}: Math.round(${lit(config[key])} * sampleRate / 1000)`,
+      ),
     ];
     const assetKeys = Object.entries(d.den.assets ?? {});
     if (!assetKeys.length)
@@ -844,7 +848,19 @@ export function generate(
                 done = inputExpr(mixNode, donePort!, 'voice');
             }
             writeHistories('voice');
-            w.push(`completed.write(n, ${done ?? 'gate.not()'});`);
+            if (!done) {
+              done = 'gate.not()';
+              // A Sampler's release can span several render blocks. A separate gate
+              // (e.g. a loop held by a toggle) must never keep a voice alive.
+              for (const id of voiceOrder) {
+                if (node(id).type !== 'den.samplePlayer') continue;
+                const gate = edgesInto(doc, id, 'gate')[0]?.from;
+                if (gate && (gate.node !== vid || gate.port !== 'gate')) continue;
+                const name = jsName(id);
+                done += `.and(${name}.left.active.or(${name}.right.active).not())`;
+              }
+            }
+            w.push(`completed.write(n, ${done});`);
             w.push('cleared.write(n, 0);');
           });
           w.push('});');

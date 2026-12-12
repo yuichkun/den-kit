@@ -127,6 +127,8 @@ export interface DenBinding {
   sampleRate?: boolean;
   /** Map kit config values to den constructor values (e.g. '4' → 4). */
   mapConfig?: (config: Record<string, ConfigValue>) => Record<string, unknown>;
+  /** Millisecond settings mapped to den constructor fields in output frames. */
+  msToFrames?: Readonly<Record<string, string>>;
   /** Approximate state bytes for one instance (validation budget). */
   memoryBytes?: (config: Record<string, ConfigValue>, sampleRate: number) => number;
   /**

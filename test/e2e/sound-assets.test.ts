@@ -441,8 +441,8 @@ describe('audio assets in the sound', () => {
     assert.deepEqual(
       made.map((n: any) => [n.label, n.config]),
       [
-        ['tone', { sound: 'assets/tone.wav', loop: false }],
-        ['quiet', { sound: 'assets/quiet.wav', loop: false }],
+        ['tone', { sound: 'assets/tone.wav', loop: false, releaseMs: 5 }],
+        ['quiet', { sound: 'assets/quiet.wav', loop: false, releaseMs: 5 }],
       ],
     );
     assert.deepEqual(await sounds(), ['assets/tone.wav', 'assets/quiet.wav']);
