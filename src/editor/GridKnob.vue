@@ -142,7 +142,8 @@ function reset() {
       class="label"
       :class="{ live: active || hover }"
     >
-      {{ active || hover ? shown : label }}
+      <span class="name">{{ label }}</span>
+      <span v-if="active || hover" class="value">{{ shown }}</span>
     </div>
   </div>
 </template>
@@ -191,6 +192,9 @@ function reset() {
   stroke-linecap: round;
 }
 .label {
+  position: relative;
+  display: flex;
+  justify-content: center;
   font-size: 12px;
   color: var(--mod-ink, var(--text-primary));
   white-space: nowrap;
@@ -201,6 +205,25 @@ function reset() {
 }
 .label.live {
   color: var(--mod-value, var(--accent-text));
+}
+/* Keep the name's space in the row, even when the value is wider than the dial. */
+.label.live .name {
+  visibility: hidden;
+}
+.value {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  letter-spacing: -0.05em;
+  background: var(--mod-fill);
+}
+/* An end dial has a neighbor on just one side. Let a long value extend outward,
+   leaving 2px of the 8px gap beside a full-width name on the next dial. */
+.big:first-child:not(:only-child) .value {
+  translate: min(0px, 29px - 50%) 0;
+}
+.big:last-child:not(:only-child) .value {
+  translate: max(0px, 50% - 29px) 0;
 }
 .active .disc-big {
   fill: var(--knob-arc, var(--accent));

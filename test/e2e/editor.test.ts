@@ -853,6 +853,76 @@ describe('patch editor', () => {
     const knob = (page: Page, node: string) =>
       page.locator(`.vue-flow__node[data-id="${node}"] .grid-knob.big svg`).first();
 
+    it('keeps both filter knobs in place as the cutoff changes from Hz to kHz', async () => {
+      const { page, errors } = await fresh();
+      await kit(page, k =>
+        k.commit([
+          { op: 'disconnectInput', to: { node: 'filter1', port: 'cutoff' } },
+          { op: 'setValue', node: 'filter1', port: 'cutoff', value: 800 },
+        ]),
+      );
+      const filter = page.locator('[data-node="filter1"]');
+      const labels = filter.locator('.grid-knob.big .label');
+      const layout = () =>
+        filter.evaluate(node => {
+          const { width, height } = node.getBoundingClientRect();
+          const knobs = Array.from(node.querySelectorAll('.grid-knob.big svg'), svg => {
+            const { x, y } = svg.getBoundingClientRect();
+            return { x, y };
+          });
+          return { width, height, knobs };
+        });
+      await page.mouse.move(0, 0);
+      await frames(page);
+      assert.deepEqual(await labels.allInnerTexts(), ['Cutoff', 'Res']);
+      const initial = await layout();
+      assert.equal(initial.knobs[0]!.y, initial.knobs[1]!.y);
+      const dial = knob(page, 'filter1');
+      await dial.hover();
+      assert.deepEqual(await labels.allInnerTexts(), ['800 Hz', 'Res']);
+      assert.deepEqual(await layout(), initial);
+      const box = (await dial.boundingBox())!;
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 100, { steps: 5 });
+      assert.deepEqual(await labels.allInnerTexts(), ['20.00 kHz', 'Res']);
+      assert.deepEqual(await layout(), initial);
+      await page.mouse.up();
+      await page.mouse.move(0, 0);
+      assert.deepEqual(await labels.allInnerTexts(), ['Cutoff', 'Res']);
+      assert.deepEqual(await layout(), initial);
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+
+    it('draws the Dynamics curve inside the graph across the full threshold range', async () => {
+      const { page, errors } = await fresh();
+      await kit(page, k =>
+        k.commit([{ op: 'addNode', node: { id: 'dyn1', type: 'den.dynamics' } }]),
+      );
+      const curve = page.locator('[data-node="dyn1"] .module-viz path:not([stroke-dasharray])');
+      let previousY = Infinity;
+      for (const value of [-120, -90, -60, -18, 0, 12, 24]) {
+        await page.evaluate(threshold => {
+          const k = (window as any).__kit;
+          k.commit([{ op: 'setValue', node: 'dyn1', port: 'thresholdDb', value: threshold }]);
+        }, value);
+        const { inside, endY } = await curve.evaluate(el => {
+          const path = el as SVGPathElement;
+          const { width, height } = path.ownerSVGElement!.viewBox.baseVal;
+          const b = path.getBBox();
+          return {
+            inside: b.x > 0 && b.y > 0 && b.x + b.width < width && b.y + b.height < height,
+            endY: path.getPointAtLength(path.getTotalLength()).y,
+          };
+        });
+        assert.ok(inside, `the curve fits at ${value} dB`);
+        assert.ok(endY < previousY, `the output rises as the threshold reaches ${value} dB`);
+        previousY = endY;
+      }
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+
     async function dragBy(page: Page, control: Locator, dx: number, dy: number) {
       await control.hover();
       const box = (await control.boundingBox())!;
