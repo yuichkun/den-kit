@@ -34,15 +34,19 @@ async function populate(canvas: HTMLElement) {
     ),
   ]);
   const view = within(canvas);
-  await waitFor(() => expect(view.getByText('1.50 s')).toBeVisible());
-  await expect(view.getByText('500 ms')).toBeVisible();
+  await waitFor(async () => {
+    await expect(view.getByText('1.50 s')).toBeVisible();
+    await expect(view.getByText('500 ms')).toBeVisible();
+  });
   return view;
 }
 
 export const Files: Story = {
   play: async ({ canvasElement }) => {
     const view = await populate(canvasElement);
-    await userEvent.click(view.getByRole('button', { name: 'Snare with a long reverb tail.wav' }));
+    await userEvent.click(
+      view.getByRole('button', { name: 'Snare with a long reverb tail.wav 1.50 s' }),
+    );
     await expect(view.getByTestId('asset-detail')).toHaveTextContent(
       'assets/Snare with a long reverb tail.wav',
     );

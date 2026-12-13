@@ -90,7 +90,6 @@ const info = computed(() => {
       type="button"
       class="thumb as-written"
       :title="`${asset.id} (${size}) — ${protectedBy || 'No known uses'}${problem ? ' — ' + problem : ''}`"
-      :aria-label="asset.name"
       :aria-pressed="selected"
       :data-asset="asset.id"
       :draggable="!inline"
@@ -108,6 +107,7 @@ const info = computed(() => {
       <span
         v-else-if="isFontAsset(asset) && url"
         class="font"
+        aria-hidden="true"
         :style="{ fontFamily: `'${assetFontFamily(asset.id)}'` }"
         >Aa</span
       >
