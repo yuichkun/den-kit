@@ -134,6 +134,12 @@ the sound to `screen`.
   second origin for the code parts.
 - `player` never changes a work's record. Values moved while playing are the player's own
   state.
+- The server for the browser editor and shared works reads the
+  [web ZIP](../RELEASE.md#what-the-release-workflow-does). Its manifest lists the supported
+  playable versions and each file's SHA-256. The server supplies the origins and file readers to
+  [`answerShare`](../sandbox/share.ts). The link page embeds the release's player on one
+  origin, and the player embeds the work's code parts on another. The sandbox sets the
+  response policy on both and requires revalidation of the uploaded files.
 - Conversations and settings are not part of a work. The agent runtime keeps each
   conversation. The host's storage keeps which conversation belongs to which work and what the
   person allowed for each work, the host keeps its own settings, such as the AI model, and the

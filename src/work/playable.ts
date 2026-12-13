@@ -49,7 +49,7 @@ const IN_PLACE: Record<PlayableFileKind, (path: string) => boolean> = {
   part: path => path.startsWith(PARTS_FOLDER),
 };
 // Names joined with "/", without a backslash or a control character, that no reader of the build resolves elsewhere.
-const isPlain = (path: string) =>
+export const isPlayablePath = (path: string) =>
   path
     .split('/')
     .every(
@@ -69,10 +69,49 @@ export function putPlayableFile(
   path: string,
   bytes: Uint8Array,
 ): void {
-  if (!isPlain(path) || !IN_PLACE[kind](path))
+  if (!isPlayablePath(path) || !IN_PLACE[kind](path))
     throw new Error(`${JSON.stringify(path)} is not a place for ${KIND_NAMES[kind]}.`);
   if (Object.hasOwn(build, path)) throw new Error(`Two files would be at ${path}.`);
   build[path] = bytes;
+}
+
+/** The player's files, from den-kit's own player/ folder (its build manifest lists them). */
+export async function playerFiles(
+  read: (path: string) => Promise<Uint8Array | null>,
+): Promise<PlayableBuild | null> {
+  const manifest = (await read('manifest.json')
+    .then(data => data && JSON.parse(new TextDecoder().decode(data)))
+    .catch(() => null)) as Record<
+    string,
+    {
+      file: string;
+      css?: string[];
+      assets?: string[];
+      imports?: string[];
+      dynamicImports?: string[];
+    }
+  > | null;
+  if (!manifest) return null;
+  const paths = new Set<string>(['player.html']);
+  // A Set visits newly added imports once, even in a cycle.
+  const chunks = new Set(['player.html']);
+  for (const key of chunks) {
+    const entry = manifest[key];
+    if (!entry) return null;
+    paths.add(entry.file);
+    for (const p of [...(entry.css ?? []), ...(entry.assets ?? [])]) paths.add(p);
+    for (const k of [...(entry.imports ?? []), ...(entry.dynamicImports ?? [])]) chunks.add(k);
+  }
+  const files: PlayableBuild = {};
+  for (const path of paths) {
+    if (path !== 'player.html' && (!isPlayablePath(path) || !IN_PLACE.player(path))) return null;
+    const bytes = await read(path);
+    if (!bytes) return null;
+    // The player's page is the build's own page.
+    if (path === 'player.html') putPlayableFile(files, 'den-kit', PLAYER_PAGE, bytes);
+    else putPlayableFile(files, 'player', path, bytes);
+  }
+  return files;
 }
 
 export interface PlayableManifest {

@@ -14,7 +14,7 @@ import {
   PLAYABLE_FORMAT,
   PLAYABLE_MANIFEST,
   PLAYABLE_VERSION,
-  PLAYER_PAGE,
+  playerFiles,
   PROCESSOR_MODULE,
   PROCESSOR_WASM,
   putPlayableFile,
@@ -26,45 +26,6 @@ import type { PatchDocument } from '../work/schema.ts';
 import { assetsOf } from '../work/ui.ts';
 import { generate } from '../sound/codegen.ts';
 import type { KitSession } from './session.ts';
-
-/** The player's files, from den-kit's own player/ folder (its build manifest lists them). */
-async function playerFiles(): Promise<PlayableBuild | null> {
-  const base = new URL('player/', location.href);
-  const manifest = (await fetch(new URL('manifest.json', base))
-    .then(r => (r.ok ? r.json() : null))
-    .catch(() => null)) as Record<
-    string,
-    {
-      file: string;
-      css?: string[];
-      assets?: string[];
-      imports?: string[];
-      dynamicImports?: string[];
-    }
-  > | null;
-  if (!manifest?.['player.html']) return null;
-  const paths = new Set<string>(['player.html']);
-  const seen = new Set<string>();
-  const visit = (key: string) => {
-    const entry = manifest[key];
-    if (!entry || seen.has(key)) return;
-    seen.add(key);
-    paths.add(entry.file);
-    for (const p of [...(entry.css ?? []), ...(entry.assets ?? [])]) paths.add(p);
-    for (const k of [...(entry.imports ?? []), ...(entry.dynamicImports ?? [])]) visit(k);
-  };
-  visit('player.html');
-  const files: PlayableBuild = {};
-  for (const path of paths) {
-    const r = await fetch(new URL(path, base));
-    if (!r.ok) return null;
-    const bytes = new Uint8Array(await r.arrayBuffer());
-    // The player's page is the build's own page.
-    if (path === 'player.html') putPlayableFile(files, 'den-kit', PLAYER_PAGE, bytes);
-    else putPlayableFile(files, 'player', path, bytes);
-  }
-  return files;
-}
 
 export async function buildPlayable(
   session: KitSession,
@@ -80,7 +41,11 @@ export async function buildPlayable(
     ? await session.compileApart(doc, generated).catch(() => null)
     : null;
   if (!artifact) throw new Error('The sound does not compile; fix it to make a playable build.');
-  const player = await playerFiles();
+  const base = new URL('player/', location.href);
+  const player = await playerFiles(async path => {
+    const response = await fetch(new URL(path, base));
+    return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+  });
   if (!player) throw new Error('This den-kit has no player to put in a playable build.');
   const build: PlayableBuild = { ...player };
   putPlayableFile(

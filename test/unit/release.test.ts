@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { createPackage } from '@electron/asar';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -84,7 +85,7 @@ describe('keyless desktop packages', () => {
 });
 
 describe('release checks', () => {
-  it('checks both builds at the reviewed commit before tagging and publishing', () => {
+  it('checks all builds at the reviewed commit before tagging and publishing', () => {
     const yaml = createRequire(import.meta.url)('js-yaml');
     const { jobs } = yaml.load(
       readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8'),
@@ -94,8 +95,9 @@ describe('release checks', () => {
       uses: './.github/workflows/ci.yml',
       with: { ref: '${{ github.sha }}', live: true },
     });
-    for (const job of ['build', 'build-windows']) {
+    for (const job of ['build', 'build-windows', 'build-web']) {
       expect(jobs[job].needs).toContain('verify');
+      expect(jobs[job].steps[0].with.ref).toBe('${{ github.sha }}');
       expect(jobs.publish.needs).toContain(job);
       expect(jobs[job].outputs.digest).toBe('${{ steps.assets.outputs.digest }}');
     }
@@ -119,6 +121,30 @@ describe('release checks', () => {
       expect.objectContaining({
         run: 'npm run desktop:check-artifacts -- release --windows-release',
         env: expect.objectContaining({ WINDOWS_SIGNING: '${{ vars.WINDOWS_SIGNING }}' }),
+      }),
+    );
+    const web = jobs['build-web'];
+    expect(web.permissions).toEqual({ contents: 'read' });
+    expect(web.environment).toBeUndefined();
+    expect(web.steps).toContainEqual({ run: 'vp run web:dist' });
+    expect(web.steps).toContainEqual(
+      expect.objectContaining({
+        id: 'assets',
+        run: 'node scripts/release-publish.ts release --digest web',
+      }),
+    );
+    expect(web.steps.at(-1).with).toMatchObject({
+      name: 'den-kit-release-web-${{ github.sha }}',
+      path: 'release/*-web.zip\nrelease/*-web.zip.sha256\n',
+    });
+    expect(jobs.publish.env.WEB_DIGEST).toBe('${{ needs.build-web.outputs.digest }}');
+    expect(jobs.publish.steps).toContainEqual(
+      expect.objectContaining({
+        with: expect.objectContaining({
+          pattern: 'den-kit-release-*-${{ github.sha }}',
+          'merge-multiple': true,
+          path: 'release-assets',
+        }),
       }),
     );
     const publish = jobs.publish.steps.map((step: { run?: string }) => step.run).join('\n');
@@ -214,10 +240,13 @@ describe('release publication', () => {
     name => `assets/${name}`,
   );
 
-  it('publishes only the packages and the update feed', () => {
+  it('publishes only the packages, the web checksum and the update feeds', () => {
     expect(
       releaseFiles([
         'den-kit-0.2.0-arm64.zip',
+        'den-kit-0.2.0-web.zip',
+        'den-kit-0.2.0-web.zip.sha256',
+        'helper.zip.sha256',
         'builder-debug.yml',
         'latest.yml',
         'den-kit-0.2.0-win-x64.exe',
@@ -231,6 +260,8 @@ describe('release publication', () => {
     ).toEqual([
       'den-kit-0.2.0-arm64.zip',
       'den-kit-0.2.0-arm64.zip.blockmap',
+      'den-kit-0.2.0-web.zip',
+      'den-kit-0.2.0-web.zip.sha256',
       'den-kit-0.2.0-win-x64.exe',
       'den-kit-0.2.0-win-x64.exe.blockmap',
       'den-kit-0.2.0-x64.dmg',
@@ -239,10 +270,13 @@ describe('release publication', () => {
     ]);
   });
 
-  it('binds both verified builds to one complete release before tagging', () => {
+  it('binds all verified builds to one complete release before tagging', () => {
     const dir = mkdtempSync(join(tmpdir(), 'release-assets-'));
     roots.push(dir);
     const version = '0.2.0';
+    const zip = 'den-kit-0.2.0-web.zip';
+    const checksum = (body: string) =>
+      `${createHash('sha256').update(body).digest('hex')}  ${zip}\n`;
     const names = [
       'latest-mac.yml',
       ...packageNames(version),
@@ -251,20 +285,32 @@ describe('release publication', () => {
       'latest.yml',
       'den-kit-0.2.0-win-x64.exe',
       'den-kit-0.2.0-win-x64.exe.blockmap',
+      zip,
+      zip + '.sha256',
     ];
-    for (const name of names) writeFileSync(join(dir, name), name);
+    for (const name of names)
+      writeFileSync(join(dir, name), name === zip + '.sha256' ? checksum(zip) : name);
     const mac = packageDigest(dir, version, 'mac').digest;
     const win = packageDigest(dir, version, 'win').digest;
-    const verify = () => verifiedAssets(dir, version, mac, win);
+    const web = packageDigest(dir, version, 'web').digest;
+    const verify = () => verifiedAssets(dir, version, mac, win, web);
     expect(verify()).toEqual(names.sort().map(name => join(dir, name)));
-    expect(() => verifiedAssets(dir, version, mac)).toThrow('verified build');
+    expect(() => verifiedAssets(dir, version, mac, undefined, web)).toThrow('verified build');
+    expect(() => verifiedAssets(dir, version, mac, win)).toThrow('verified build');
     for (const name of names) {
+      const bytes = readFileSync(join(dir, name));
       writeFileSync(join(dir, name), 'modified');
       expect(verify).toThrow('verified build');
       rmSync(join(dir, name));
       expect(verify).toThrow();
-      writeFileSync(join(dir, name), name);
+      writeFileSync(join(dir, name), bytes);
     }
+    writeFileSync(join(dir, zip), 'modified');
+    expect(() => packageDigest(dir, version, 'web')).toThrow('checksum');
+    writeFileSync(join(dir, zip + '.sha256'), checksum('modified'));
+    expect(verify).toThrow('verified build');
+    writeFileSync(join(dir, zip), zip);
+    writeFileSync(join(dir, zip + '.sha256'), checksum(zip));
     writeFileSync(join(dir, 'den-kit-0.1.0-win-x64.exe'), 'old');
     expect(verify).toThrow('Unexpected files');
   });

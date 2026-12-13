@@ -14,7 +14,8 @@
 // browser or device suspends it, and after the audio device closes; a build missing
 // one of its files, and a page on an origin the browser does not let play, say so
 // instead of offering to play, and a page opened as a file says how to open it. A
-// Sampler whose gate was left on plays its sound as the page starts. Needs den-kit's
+// Sampler whose gate was left on plays its sound as the page starts. A shared
+// build plays inside the link page and its code part reads the sound. Needs den-kit's
 // player build (vp run build makes dist/player/).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,12 +25,14 @@ import { createServer, type Server } from 'node:http';
 import { dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Page } from 'playwright';
+import { nodeSandbox } from '../../sandbox/node.ts';
+import { answerShare, type ShareFiles } from '../../sandbox/share.ts';
 import { toneWav } from '../../src/editor/story-tone.ts';
 import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { parseDocument } from '../../src/work/persistence.ts';
-import { PLAYER_FOLDER } from '../../src/work/playable.ts';
+import { PLAYER_FOLDER, PLAYER_PAGE } from '../../src/work/playable.ts';
 import { assetFontFamilies } from '../../src/work/ui.ts';
 import { readZip } from '../../src/work/zip.ts';
 
@@ -121,9 +124,75 @@ async function serve(
       })
       .end(Buffer.from(data));
   });
+  return listen(server);
+}
+
+async function listen(server: Server) {
   servers.push(server);
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+}
+
+/** Let Chromium send the frame and referrer headers and enforce the policy on both nested frames. */
+async function playShare(page: Page, build: Map<string, Uint8Array>) {
+  const isPlayer = (path: string) => path === PLAYER_PAGE || path.startsWith(PLAYER_FOLDER);
+  const files: ShareFiles = {
+    async player(path) {
+      if (!isPlayer(path)) return null;
+      const data = build.get(path);
+      return data
+        ? new Response(new Uint8Array(data), { headers: { 'content-type': TYPES[extname(path)] } })
+        : null;
+    },
+    async work(path) {
+      if (isPlayer(path)) return null;
+      const data = build.get(path);
+      if (!data) return null;
+      return {
+        status: 200,
+        body: new Blob([new Uint8Array(data)]).stream(),
+        contentType: TYPES[extname(path)],
+        size: data.length,
+        etag: '"work"',
+      };
+    },
+  };
+  const link = await listen(createServer((req, res) => nodeSandbox(handle, req, res)));
+  const port = new URL(link).port;
+  const origins = {
+    page: link,
+    player: `http://player.localhost:${port}`,
+    parts: `http://parts.localhost:${port}`,
+  };
+  async function handle(request: Request) {
+    const { origin } = new URL(request.url);
+    if (origin === link)
+      return new Response(
+        `<iframe width="900" height="650" allow="midi" src="${origins.player}/?parts=${origins.parts}/parts/"></iframe>`,
+        { headers: { 'content-type': 'text/html' } },
+      );
+    return answerShare(request, origin === origins.player ? 'player' : 'parts', origins, files);
+  }
+  await page.goto(link);
+  const player = page.frameLocator('iframe');
+  await player.getByTestId('player-start').click();
+  await player.locator('[data-testid=player][data-state=playing]').waitFor();
+  await player.locator('[data-element=meter1] [data-code-state=ready]').waitFor();
+  const meter = page
+    .frames()
+    .find(
+      f =>
+        f.url().startsWith(`${origins.parts}/parts/`) &&
+        new URL(f.url()).searchParams.get('part') === 'meter',
+    );
+  assert.ok(meter);
+  await page.keyboard.down('a');
+  await meter.waitForFunction(
+    () => Number(document.getElementById('level')?.dataset.level) > 0.001,
+    null,
+    { timeout: 10_000 },
+  );
+  await page.keyboard.up('a');
 }
 
 let h: Harness;
@@ -385,6 +454,7 @@ describe('the playable build', () => {
       );
       const manifest = await (await fetch(`${site}/build.json`)).text();
       assert.equal(manifest, new TextDecoder().decode(build.get('build.json')));
+      await playShare(player, build);
       assert.deepEqual(playerErrors, []);
       assert.deepEqual(errors, []);
       await player.close();

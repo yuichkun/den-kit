@@ -109,7 +109,7 @@ jobs:
         run: node scripts/release-publish.ts release --digest mac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-release-mac-${{ github.sha }}
+          name: den-kit-release-mac-${{ github.sha }}
           path: |
             release/*.dmg
             release/*.zip
@@ -166,7 +166,7 @@ jobs:
         run: node scripts/release-publish.ts release --digest win
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-release-win-${{ github.sha }}
+          name: den-kit-release-win-${{ github.sha }}
           path: |
             release/*.exe
             release/*.exe.blockmap
@@ -174,8 +174,41 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-web:
+    outputs:
+      digest: ${{ steps.assets.outputs.digest }}
+    needs: [validate, verify]
+    if: needs.validate.outputs.release == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm ci
+      - run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: vp run web:dist
+      - name: Check the web checksum and record the digest of both files
+        id: assets
+        run: node scripts/release-publish.ts release --digest web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: den-kit-release-web-${{ github.sha }}
+          path: |
+            release/*-web.zip
+            release/*-web.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
-    needs: [validate, build, build-windows]
+    needs: [validate, build, build-windows, build-web]
     if: needs.validate.outputs.release == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -194,6 +227,7 @@ jobs:
       BRANCH: ${{ needs.validate.outputs.branch }}
       MAC_DIGEST: ${{ needs.build.outputs.digest }}
       WINDOWS_DIGEST: ${{ needs.build-windows.outputs.digest }}
+      WEB_DIGEST: ${{ needs.build-web.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -208,10 +242,10 @@ jobs:
         run: node scripts/release-check.ts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: desktop-release-*-${{ github.sha }}
+          pattern: den-kit-release-*-${{ github.sha }}
           merge-multiple: true
           path: release-assets
-      - name: Verify both downloads against the build jobs before tagging
+      - name: Verify downloads against the build jobs before tagging
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: node scripts/release-publish.ts release-assets --verify

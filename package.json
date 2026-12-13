@@ -22,6 +22,7 @@
     "build": "vp run typecheck && vp run build:renderer",
     "build:renderer": "vp build && vp build --config vite.player.config.ts",
     "web:build": "vp build --mode web && vp build --config vite.player.config.ts --outDir dist-web/player",
+    "web:dist": "vp run web:build && node scripts/package-web.ts",
     "desktop:build": "vp run build && node scripts/build-desktop.ts",
     "desktop:run": "node scripts/run-desktop.ts",
     "desktop:try": "vp run desktop:package && vp run desktop:run",

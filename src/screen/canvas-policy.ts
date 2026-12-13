@@ -16,7 +16,9 @@ export function canvasWorkerPolicy(origin: string, paths: readonly string[]): st
   return `default-src 'none'; script-src ${paths.map(path => origin + path).join(' ')} blob:`;
 }
 
-/** Whether a request path is the canvas worker's script: its source in development, its build in assets/. */
+/** Whether a request path is the canvas worker's script: its source in development, its build in the editor or player. */
 export function isCanvasWorkerScript(path: string): boolean {
-  return /^\/(?:src\/screen\/canvas\.worker\.ts|assets\/canvas\.worker-[\w-]+\.js)$/.test(path);
+  return /^\/(?:src\/screen\/canvas\.worker\.ts|(?:assets|player)\/canvas\.worker-[\w-]+\.js)$/.test(
+    path,
+  );
 }
