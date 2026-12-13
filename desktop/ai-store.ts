@@ -1,39 +1,12 @@
-// Only a sealed credential is part of a saved route. Publish changes with a rename
-// so a failed write preserves the previously selected model and its credentials.
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
+// Only a sealed credential is part of a saved route.
+import { existsSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { readState as readRecord, writeState } from './state.ts';
 import { emptyRoutes, type HostSetup, type RouteState, type SavedWay } from '../bridge/pi/host.ts';
 
+export { writeState };
 export function readState<T>(path: string, initial: () => T): T {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8')) as T;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return initial();
-    throw Error('Could not read the saved AI settings.');
-  }
-}
-export function writeState(path: string, value: unknown) {
-  mkdirSync(dirname(path), { mode: 0o700, recursive: true });
-  const tmp = path + '.' + randomUUID() + '.tmp';
-  try {
-    writeFileSync(tmp, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
-    renameSync(tmp, path);
-  } catch (error) {
-    try {
-      unlinkSync(tmp);
-    } catch {
-      /* Preserve the original write error. */
-    }
-    throw error;
-  }
+  return readRecord(path, initial, 'Could not read the saved AI settings.');
 }
 export function readRoutes(path: string): RouteState {
   const state = readState(path, emptyRoutes);

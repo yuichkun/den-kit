@@ -10,6 +10,17 @@ look. In **Settings** → **Sound**, choose whether to clip output at ±0.98 and
 and reset a patch that produces runaway or invalid audio. Both start on. The choices apply
 across works and are included when you export a playable build.
 
+## Sign in for sharing
+
+Only sharing a work needs an account. You can create, play, save and export works
+and write code parts without signing in.
+
+In the app or on [den-kit.app](https://den-kit.app), open **Settings** → **Account**
+and choose **Sign in with Google**. Follow the steps in your browser. In the app,
+return to den-kit when the browser asks. On the web, the tab returns to Settings.
+Your email appears under **Account**. Choose **Sign out** there to end the session
+on this device. The app and each browser sign in separately.
+
 ## The desktop app
 
 Open **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust appearance, sound and AI connections.

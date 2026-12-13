@@ -1,6 +1,6 @@
 // The desktop app's main process: one window on the app's local server, which
 // serves den-kit's page and the works' sandbox;
-// the host interfaces the page asks for over IPC (storage, fetch, the sandbox,
+// the host interfaces the page asks for over IPC (account, storage, fetch, the sandbox,
 // settings, updates); the window's rules; the app menu, whose Help → Licenses opens
 // windows of their own (desktop/licenses.ts); and saving before the app quits.
 import {
@@ -11,6 +11,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  safeStorage,
   shell,
   session,
   type IpcMainInvokeEvent,
@@ -20,6 +21,8 @@ import { autoUpdater } from 'electron-updater';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { desktopAI } from './ai.ts';
+import { createAccount } from './account.ts';
+import { accountRequests } from './account-ipc.ts';
 import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo } from './page/api.ts';
 import type { AppBuild, PageRect } from '../src/host/index.ts';
@@ -231,6 +234,28 @@ async function start() {
       trusted(event);
       return action(arg);
     });
+  const environment =
+    !app.isPackaged || process.env.KIT_DESKTOP_USER_DATA ? process.env.KIT_ACCOUNT_ENV : undefined;
+  const account = createAccount({
+    api:
+      environment === 'local'
+        ? 'http://localhost:5173'
+        : environment === 'staging'
+          ? 'https://api-staging.suara.audio'
+          : 'https://api.suara.audio',
+    directory: join(data, 'account'),
+    safeStorage,
+    openExternal: url => shell.openExternal(url),
+  });
+  handle('den-kit:account-state', () => account.state());
+  handle('den-kit:account-sign-in', async () => {
+    await account.signIn();
+    window?.focus();
+  });
+  handle('den-kit:account-sign-out', () => account.signOut());
+  const requests = accountRequests(account);
+  handle('den-kit:account-fetch', requests.fetch);
+  handle('den-kit:account-abort', requests.abort);
   handle('den-kit:info', () => info());
   handle('den-kit:storage', value => {
     const r = value as {

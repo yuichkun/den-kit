@@ -1,6 +1,6 @@
 // The preload bridge between the desktop app's main process and its page
 // (desktop/preload.ts): what the page may ask the main process for.
-import type { AppBuild, PageRect, UpdateStatus } from '../../src/host/index.ts';
+import type { Account, AppBuild, PageRect, UpdateStatus } from '../../src/host/index.ts';
 
 export type { UpdateStatus };
 export interface DesktopInfo {
@@ -13,6 +13,10 @@ export interface DesktopRuntime {
 }
 export interface DesktopAPI {
   runtime: DesktopRuntime;
+  account: Pick<Account, 'state' | 'signIn' | 'signOut'> & {
+    abort(id: string): Promise<void>;
+    fetch(request: AccountRequest): Promise<AccountResponse>;
+  };
   capturePage(rect: PageRect): Promise<string>;
   info(): Promise<DesktopInfo>;
   checkForUpdates(): Promise<DesktopInfo>;
@@ -29,6 +33,10 @@ export interface DesktopAPI {
     listener: (refusal: { work: string; blocked: string; directive: string }) => void,
   ): () => void;
 }
+/** Only the body bytes and ordinary HTTP fields can cross the preload bridge. */
+type Message = { headers: [string, string][]; body: Uint8Array<ArrayBuffer> | null };
+export type AccountRequest = Message & { id: string; path: string; method: string };
+export type AccountResponse = Message & { status: number; statusText: string };
 export type StorageRequest =
   | { op: 'read' | 'remove'; key: string }
   | { op: 'write'; key: string; value: string }

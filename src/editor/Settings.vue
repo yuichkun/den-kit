@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// Settings for appearance and sound, plus the AI account, model and updates a host offers.
+// Settings for appearance and sound, plus the account, AI and updates a host offers.
 import { useSession } from './context.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { AIAccess, AISettings, AISettingsControl } from '../host/ai.ts';
 import type { AppBuild, Lifecycle } from '../host/index.ts';
+import type { accountSettings } from './account-settings.ts';
 import {
   effortLabel,
   settingsError,
@@ -18,6 +19,7 @@ import { THEMES, savedTheme, useTheme } from './theme.ts';
 import { holdKeys } from './keys.ts';
 
 const props = defineProps<{
+  account?: ReturnType<typeof accountSettings> | null;
   settings?: AISettingsControl | null;
   access?: AIAccess | null;
   build?: AppBuild;
@@ -28,7 +30,7 @@ const session = useSession();
 const { output } = session;
 const themeId = ref(savedTheme());
 const chooseTheme = () => useTheme(themeId.value, { keep: true });
-/** The host offers something besides theme and sound. */
+/** The host offers settings that need polling. */
 const managed = !!(props.settings || props.access || props.lifecycle);
 const api = {
   async info(): Promise<SettingsInfo> {
@@ -210,6 +212,7 @@ function keys(e: KeyboardEvent) {
 let releaseKeys: (() => void) | undefined;
 onMounted(() => {
   releaseKeys = holdKeys(keys);
+  void props.account?.run('check');
   if (!managed) {
     loading.value = false;
     void nextTick().then(() => dialog.value?.focus());
@@ -280,6 +283,33 @@ onBeforeUnmount(() => {
         </label>
         <p class="help">
           Mute and reset the patch if a sample is invalid or its magnitude exceeds 64.
+        </p>
+      </div>
+      <div v-if="account" class="settings-body">
+        <h3>Account</h3>
+        <p v-if="account.error" class="settings-error" role="alert">{{ account.error }}</p>
+        <div class="actions">
+          <template v-if="account.pending === 'sign-in'">
+            <span role="status">Continue in your browser.</span>
+            <button @click="account.run('cancel')">Cancel</button>
+          </template>
+          <span v-else-if="account.pending === 'cancel'" role="status">Canceling…</span>
+          <span v-else-if="account.pending === 'sign-out'" role="status">Signing out…</span>
+          <span v-else-if="account.pending === 'check'" role="status">Checking account…</span>
+          <button v-else-if="!account.info" @click="account.run('check')">Try again</button>
+          <template v-else-if="account.info.signedIn">
+            <span class="account-email" role="status">
+              <template v-if="account.info.email">
+                Signed in as <strong class="as-written">{{ account.info.email }}</strong>
+              </template>
+              <template v-else>Signed in</template>
+            </span>
+            <button @click="account.run('sign-out')">Sign out</button>
+          </template>
+          <button v-else @click="account.run('sign-in')">Sign in with Google</button>
+        </div>
+        <p v-if="!account.info?.signedIn" class="help">
+          You can make and save works without signing in.
         </p>
       </div>
       <div v-if="info?.access || info?.ai || update" class="settings-body">
@@ -455,6 +485,10 @@ onBeforeUnmount(() => {
 .ai-way {
   padding: 8px 0;
   border-bottom: 1px solid var(--line-subtle);
+}
+.account-email {
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .settings-shade {

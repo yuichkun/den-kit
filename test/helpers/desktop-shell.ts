@@ -8,6 +8,13 @@ export function nativeAPI(
   return `(() => {
     const fixture = window.__desktopTest = { info: ${JSON.stringify(initial)}, calls: [], captures: [], holdCapture: false, finishCapture: null, captureResult: null };
     window.denKitShell = {
+      account: {
+        state: async () => ({ signedIn: false, features: [] }),
+        signIn: async () => {},
+        signOut: async () => {},
+        abort: async () => {},
+        fetch: async () => ({ status: 401, headers: [], body: null }),
+      },
       runtime: { token: ${JSON.stringify(token)}, build: ${JSON.stringify({ version: initial.version, commit })} },
       info: async () => structuredClone(fixture.info),
       checkForUpdates: async () => {

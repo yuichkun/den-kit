@@ -65,7 +65,9 @@ and any npm package; a codebox uses the unworklet core API and the asset API; a 
 drawing code gets only the frame its worker passes in (`src/screen/canvas.worker.ts`).
 The desktop app (`desktop/`) and browser editor (`web/`) implement `host`. The desktop
 app and local development editor use a local bridge (`bridge/`) for AI connections
-and telemetry. The public browser build runs without the bridge.
+and telemetry. The public browser build runs without the bridge. Its [account requests](../web/account.ts)
+use the account site's HttpOnly cookie. Both hosts restrict account requests to
+[API paths](../account.ts).
 
 ## How a change moves
 
@@ -260,7 +262,7 @@ read-only.
 | Interface      | What the host provides                                                                                                                                                                         | In the desktop app                                                                                                       |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | AI             | Requests, model capabilities, settings and screen capture, or an explanation and link                                                                                                          | Host-managed connections and an isolated agent process                                                                   |
-| Account        | The person's account, apart from AI sign-in: its sign-in state, what is available to the person, and signing in and out                                                                        | Not provided                                                                                                             |
+| Account        | Sign-in, email, available features, authenticated requests and sign-out, separate from AI                                                                                                      | [Main process](../desktop/account.ts) with browser sign-in and OS-encrypted storage                                      |
 | Storage        | Work records, the person's saved parts, which conversation belongs to which work, and for each work what the person allowed and the code parts as last built                                   | The app's data folder                                                                                                    |
 | Workspace      | A workspace, or none                                                                                                                                                                           | BrowserPod with a separate disk for each work.                                                                           |
 | Sandbox        | An isolated origin for each work's code parts. Frames cannot navigate away. Requests and devices follow the work's permissions. See [Code in a work](#code-in-a-work) for browser limits.      | The app's local server under a host name for each work, and the window's settings for what response headers do not cover |
