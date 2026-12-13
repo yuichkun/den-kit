@@ -1,9 +1,9 @@
 // Only the trusted page may send an account request. Link its cancellation to
 // the main process request without passing Request or AbortSignal over IPC.
-import type { Account } from '../src/host/index.ts';
+import type { AccountSession } from '../src/host/index.ts';
 import type { AccountRequest, AccountResponse } from './page/api.ts';
 
-export function accountRequests(account: Account) {
+export function accountRequests(account: AccountSession) {
   const pending = new Map<string, AbortController>();
   return {
     abort(id: unknown) {

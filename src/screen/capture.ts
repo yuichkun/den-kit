@@ -2,8 +2,8 @@
 // the elements (the controls' shadow DOM included) are copied with the styles
 // the browser computed for them, canvases become pictures (canvases hand
 // over theirs from their workers), pictures and fonts are inlined, and the copy
-// is drawn through an SVG image onto a canvas. Nothing leaves the page. Used to
-// let the AI look at the plugin (look.ts); `hideText` draws it without any text,
+// is drawn through an SVG image onto a canvas. Used for the plugin checks and
+// shared links (look.ts). `hideText` draws it without any text,
 // to measure what is behind each text.
 import { fontCss, Inliner, toDataUrl } from './inline-assets.ts';
 import { canvasSnapshot } from './canvas-runtime.ts';

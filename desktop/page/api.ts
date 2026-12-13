@@ -13,7 +13,8 @@ export interface DesktopRuntime {
 }
 export interface DesktopAPI {
   runtime: DesktopRuntime;
-  account: Pick<Account, 'state' | 'signIn' | 'signOut'> & {
+  account: Pick<Account, 'state' | 'signIn' | 'signOut' | 'openShare'> & {
+    webOrigin: string;
     abort(id: string): Promise<void>;
     fetch(request: AccountRequest): Promise<AccountResponse>;
   };

@@ -3,12 +3,13 @@
 // they work, take a picture without text to see what is behind each text, and
 // run the screen checks (checks.ts) on all of it. The AI gets the problems (and
 // the picture, when its model accepts images); the plugin view shows the same
-// problems to the person.
-import { createApp, h, nextTick, type App } from 'vue';
+// problems to the person. A shared link's picture uses the same off-screen
+// window, fitted to the card size, without running the checks.
+import { createApp, h, nextTick } from 'vue';
 import type { Catalog } from '../work/catalog.ts';
+import type { Size } from '../work/ops.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import { workFontUrls } from './inline-assets.ts';
-import { assetsOf } from '../work/ui.ts';
 import { pluginSpec } from './build.ts';
 import { capture, pngBytes } from './capture.ts';
 import {
@@ -52,16 +53,17 @@ const frames = (n: number) =>
   });
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-/** The plugin drawn off-screen at scale 1 (its design size), playing nothing. */
+/** The plugin drawn off-screen, playing nothing. Checks need its design size. */
 async function mount(
   doc: PatchDocument,
   catalog: Catalog,
   options: LookOptions,
-): Promise<{ panel: HTMLElement; app: App; host: HTMLElement }> {
+  size: Size = doc.panel,
+) {
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
   host.dataset.lookHost = '';
-  host.style.cssText = `position:fixed;left:-30000px;top:0;width:${doc.panel.width}px;height:${doc.panel.height}px;pointer-events:none;overflow:hidden`;
+  host.style.cssText = `position:fixed;left:-30000px;top:0;width:${size.width}px;height:${size.height}px;pointer-events:none;overflow:hidden`;
   document.body.appendChild(host);
   const spec = pluginSpec(doc, catalog, options.generated);
   const app = createApp({
@@ -110,7 +112,30 @@ async function mount(
     await wait(300);
   }
   await frames(2);
-  return { panel, app, host };
+  const fontUrls = workFontUrls(spec.assets, id => options.assetUrls[id] ?? null);
+  return { panel, app, host, fontUrls };
+}
+
+/** The whole window, including the work's own background around the panel. */
+export async function pluginPicture(
+  doc: PatchDocument,
+  catalog: Catalog,
+  options: LookOptions,
+  size: Size,
+): Promise<Uint8Array> {
+  const { host, app, fontUrls } = await mount(doc, catalog, options, size);
+  try {
+    // Keep local diagnostics out of the public picture.
+    for (const message of host.querySelectorAll<HTMLElement>(
+      '[data-testid=code-status], [data-testid=canvas-error]',
+    ))
+      message.style.display = 'none';
+    const { canvas } = await capture(host, { ...size, fontUrls });
+    return await pngBytes(canvas);
+  } finally {
+    app.unmount();
+    host.remove();
+  }
 }
 
 /** Where `el` is, in design pixels of the panel (scale 1, at the panel's corner). */
@@ -326,12 +351,11 @@ export async function lookAt(
       height: 0,
       ms: Math.round(performance.now() - started),
     };
-  const { panel, app, host } = await mount(doc, catalog, options);
+  const { panel, app, host, fontUrls } = await mount(doc, catalog, options);
   try {
     const measured = measure(doc, panel);
     const W = doc.panel.width,
       H = doc.panel.height;
-    const fontUrls = workFontUrls(assetsOf(doc.files), id => options.assetUrls[id] ?? null);
     const base = { width: W, height: H, fontUrls, rootStyle: { transform: 'none' } };
     // With and without the letters (keeping their shadows, and not): the difference finds the letters, the rest is what is behind them.
     const full = await capture(panel, base);

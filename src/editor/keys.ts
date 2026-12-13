@@ -1,4 +1,4 @@
-// Who hears a key. A dialog open over the views (Settings) holds every key
+// Who hears a key. A dialog open over the views holds every key
 // except the shortcut that stops sound.
 // Who gets Enter. Enter outside an editing field jumps to the AI
 // prompt, but a view can claim it first: Enter on a selected text opens it for
@@ -66,7 +66,7 @@ export function holdKeys(handler: (e: KeyboardEvent) => void): () => void {
 /** The start screen is open and has the keys: a listener that hears them before it leaves them alone. */
 export const startScreenOpen = () => !!document.querySelector('[data-testid=start-screen]');
 
-/** A modal dialog (Settings) is open over the views and has the keys, the pen's included. */
+/** A modal dialog is open over the views and has the keys, the pen's included. */
 export const dialogOpen = () => !!document.querySelector('[aria-modal=true]');
 
 /** A code editor (a canvas's, a codebox's) is open over the views: they leave the keys alone until it closes. */

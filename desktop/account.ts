@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import type { SafeStorage } from 'electron';
 import { accountState, accountUrl } from '../account.ts';
-import type { Account } from '../src/host/index.ts';
+import type { AccountSession } from '../src/host/index.ts';
 import { browserCallback } from './account-callback.ts';
 import { readState, writeState } from './state.ts';
 
@@ -78,7 +78,7 @@ async function authorize(
   return { token, device: id };
 }
 
-export function createAccount(services: Services): Account {
+export function createAccount(services: Services): AccountSession {
   const { api, directory, safeStorage } = services;
   const file = join(directory, `account-${encodeURIComponent(api)}.json`);
   let pending: AbortController | undefined;
