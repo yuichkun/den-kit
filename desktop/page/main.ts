@@ -1,7 +1,7 @@
 // The desktop app's page: den-kit in the app's window. The preload bridge
 // (desktop/preload.ts) gives the page the local bridge token and the app's own services (account, updates,
-// pictures of the window, storage in the app's data folder, the works' sandbox
-// origins, files from URLs); this file turns them into the Host (src/host) and
+// pictures of the window, storage in the app's data folder, work permissions,
+// files from URLs); this file turns them into the Host (src/host) and
 // starts the editor.
 import configuredWorkspace from 'virtual:kit-workspace';
 import type { Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
@@ -10,7 +10,7 @@ import { editorAI } from './ai.ts';
 import { BridgeClient } from './bridge-client.ts';
 import { desktopStorage } from './storage.ts';
 import { desktopAccount } from './account.ts';
-import { desktopSandbox } from './sandbox.ts';
+import { workSandbox } from '../../sandbox/page.ts';
 import { windowCapture } from './window-capture.ts';
 import { browserKeys } from './keys.ts';
 import { desktopProjectError } from './project-errors.ts';
@@ -45,16 +45,26 @@ const lifecycle: Lifecycle = {
 // The main process runs this before the app quits or restarts (desktop/main.ts).
 (window as unknown as { __denKitBeforeQuit: () => Promise<void> }).__denKitBeforeQuit =
   async () => {
-    for (const task of quitTasks) await task();
+    try {
+      for (const task of quitTasks) await task();
+    } finally {
+      await sandbox.dispose();
+    }
   };
 const workspace: PodFactory = configuredWorkspace.kind
   ? { ...configuredWorkspace, explain: desktopProjectError }
   : configuredWorkspace;
 const bridge = new BridgeClient({ token: shell.runtime.token });
 bridge.start();
+const storage = desktopStorage(shell);
+const sandbox = workSandbox(
+  label => `http://${label}.localhost:${location.port}`,
+  storage,
+  shell.workPermissions,
+);
 const host: Host = {
   build: shell.runtime.build,
-  storage: desktopStorage(shell),
+  storage,
   ai: editorAI(
     bridge,
     windowCapture(rect => shell.capturePage(rect)),
@@ -64,7 +74,7 @@ const host: Host = {
   telemetry: record => bridge.telemetry(record),
   account: desktopAccount(shell.account),
   workspace,
-  sandbox: desktopSandbox(shell),
+  sandbox,
   fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },
   audio: null,
   consent: null,

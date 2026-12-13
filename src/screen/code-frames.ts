@@ -23,6 +23,8 @@ export interface CodePartReport {
 /** Where the code parts' pages come from, as their frames see it. */
 export interface CodePartSource {
   readonly available: boolean;
+  /** Embedded policy for frames that share a service worker with the work's boot page. */
+  framePolicy?(origin: string): string;
   /** The address the parts' pages load from; null while there is none. */
   readonly baseUrl: Readonly<Ref<string | null>>;
   readonly state: Readonly<Ref<string>>;

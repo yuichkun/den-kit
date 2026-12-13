@@ -141,6 +141,13 @@ describe("the editor's code parts", () => {
     expect(opened.at(-1)!.build).toEqual(build);
   });
 
+  it('keeps the frame closed when the project builds no files', async () => {
+    const { parts, session } = setup();
+    await parts.keep({}, parts.builtFrom());
+    await parts.beforeLook(session.doc.value);
+    expect(parts.source.baseUrl.value).toBeNull();
+  });
+
   it('keeps a published part visible when a source edit produces the same output', async () => {
     const { parts, session, opened, pod } = setup();
     await parts.keep(built(), parts.builtFrom());

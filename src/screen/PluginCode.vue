@@ -441,8 +441,9 @@ watch(
     state.value = 'loading';
     error.value = null;
     report({ state: 'loading', error: undefined });
-    // Load the cross-origin page without credentials.
-    f.setAttribute('credentialless', '');
+    // Only the editor's frames need the work origin's storage partition.
+    if (pod?.framePolicy) f.setAttribute('csp', pod.framePolicy(origin.value!));
+    else f.setAttribute('credentialless', '');
     CODE_FRAMES.set(f, picture);
     f.src = src.value;
     onCleanup(() => {

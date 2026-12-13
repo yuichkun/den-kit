@@ -1,9 +1,9 @@
 // The development page and the work origins share a loopback listener. A work
 // hostname always dispatches to the sandbox, including when its label is unknown.
 import type { Plugin } from 'vite-plus';
-import { sandboxService } from '../sandbox/service.ts';
+import { buildWorkFiles } from '../scripts/work-files.ts';
 import { nodeSandbox } from '../sandbox/node.ts';
-import { CONTROL_PATH } from '../sandbox/policy.ts';
+import { workOrigin } from './work-origin.ts';
 import {
   compileWorkerPolicy,
   isCompileWorkerScript,
@@ -21,9 +21,13 @@ export function browserServing(): Plugin {
     configResolved(config) {
       web = config.mode === 'web';
     },
-    configureServer(server) {
-      let handler: ReturnType<typeof sandboxService> | undefined;
-      server.httpServer?.once('close', () => handler?.dispose());
+    async configureServer(server) {
+      const assets = await buildWorkFiles();
+      const files = {
+        async file(path: string) {
+          return Object.hasOwn(assets, path) ? new Response(assets[path]) : null;
+        },
+      };
       server.httpServer?.prependListener('upgrade', (req, socket) => {
         if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) socket.destroy();
       });
@@ -41,13 +45,9 @@ export function browserServing(): Plugin {
           res.writeHead(307, { location: origin + path + url.search }).end();
           return;
         }
-        if (host?.endsWith('.localhost:' + port) || path === CONTROL_PATH) {
-          handler ??= sandboxService({
-            pageOrigin: origin,
-            workOrigin: label => 'http://' + label + '.localhost:' + port,
-          });
-          nodeSandbox(handler, req, res);
-        } else if (host !== '127.0.0.1:' + port && host !== 'localhost:' + port) {
+        if (host?.endsWith('.localhost:' + port)) {
+          nodeSandbox(files, req, res);
+        } else if (host !== '127.0.0.1:' + port) {
           res.writeHead(403).end();
         } else {
           if (
@@ -55,7 +55,7 @@ export function browserServing(): Plugin {
             path === '/index.html' ||
             req.headers['sec-fetch-dest'] === 'document'
           )
-            res.setHeader('content-security-policy', 'frame-src http://*.localhost:' + port);
+            res.setHeader('content-security-policy', 'frame-src ' + workOrigin(origin, true)!('*'));
           next();
         }
       });
@@ -63,15 +63,16 @@ export function browserServing(): Plugin {
     generateBundle(_options, bundle) {
       if (!web) return;
       const origin = 'https://den-kit.app';
+      const frames = '  Content-Security-Policy: frame-src ' + workOrigin(origin)!('*');
       const headers = [
         '/*',
         '  Cross-Origin-Opener-Policy: same-origin',
         '  Cross-Origin-Embedder-Policy: require-corp',
         '  X-Content-Type-Options: nosniff',
         '/',
-        "  Content-Security-Policy: frame-src 'none'",
+        frames,
         '/index.html',
-        "  Content-Security-Policy: frame-src 'none'",
+        frames,
       ];
       for (const name of Object.keys(bundle)) {
         const path = '/' + name;

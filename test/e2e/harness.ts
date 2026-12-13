@@ -106,7 +106,13 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
       ...(options.localBrowser ? { chromiumSandbox: true } : {}),
       args: options.localBrowser
         ? ['--autoplay-policy=no-user-gesture-required']
-        : ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'],
+        : [
+            '--no-sandbox',
+            '--autoplay-policy=no-user-gesture-required',
+            // Playwright disables third-party storage partitioning. Keep Chromium's
+            // default so a work can register its worker inside the editor.
+            '--disable-features=Translate,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled',
+          ],
     });
   } catch (error) {
     // A failed launch leaves no harness for the caller to close. Release the

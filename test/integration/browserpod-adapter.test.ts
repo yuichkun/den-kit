@@ -12,7 +12,7 @@ import { starterPart } from '../../src/workspace/template.ts';
 import { kitFiles } from '../../src/screen/kit-files.ts';
 import { framedWorkspace } from '../../web/framed-workspace.ts';
 import { testSession } from '../helpers/test-session.ts';
-import { serveWork } from '../../sandbox/policy.ts';
+import { answerPart } from '../../sandbox/part.ts';
 import type { BrowserPod, FetchInit } from '@leaningtech/browserpod';
 import {
   bootBrowserPod,
@@ -342,22 +342,22 @@ describe('the pod session through the BrowserPod adapter', () => {
     const editor = 'https://editor.example';
     const origin = 'https://work.example';
     const get = (path: string, dest: 'iframe' | 'script') =>
-      serveWork(
+      answerPart(
         new Request(origin + '/' + path, {
-          headers: { 'sec-fetch-dest': dest, referer: dest === 'iframe' ? editor : origin },
+          headers: { 'sec-fetch-dest': dest },
+          referrer: dest === 'iframe' ? editor : origin,
         }),
-        {
-          origins: [],
-          file: name =>
-            files[name]
-              ? {
-                  type: name.endsWith('.html') ? 'text/html' : 'text/javascript',
-                  bytes: files[name],
-                }
-              : null,
-          refused() {},
-        },
-        editor,
+        async name =>
+          files[name]
+            ? {
+                page: editor,
+                origins: [],
+                workers: 'blob:',
+                type: name.endsWith('.html') ? 'text/html' : 'text/javascript',
+                bytes: files[name],
+              }
+            : null,
+        () => {},
       );
     const page = await get('?part=meter', 'iframe');
     expect(page.status).toBe(200);

@@ -1,14 +1,10 @@
-// The sandbox in Electron (docs/architecture.md, Interfaces; sandbox/desktop.ts and
-// desktop/window-rules.ts): a work's code part reaches only the origins the person
-// allowed for that work, by every way a page has to reach out, and its frame never
-// navigates away; DNS prefetching, WebRTC's UDP and TURN to other hosts go nowhere;
-// the sandbox serves nothing without the window's secret header, and refusals come
-// back as reports; devices follow the frame's work. Runs test/desktop/app.ts.
+// Exercise work origins and the window rules in Electron. Only the embedded
+// frames see the work's files. The page receives reports of blocked requests.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createSocket, type Socket } from 'node:dgram';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { createServer as createTcpServer, type Server as TcpServer } from 'node:net';
@@ -18,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright';
 import { WebSocketServer } from 'ws';
+import { buildWorkFiles } from '../../scripts/work-files.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'den-kit-sandbox-test-'));
@@ -39,7 +36,16 @@ const listen = async (server: Server | TcpServer) => {
 const PART_JS = String.raw`
 const q = new URLSearchParams(location.search);
 const work = q.get('work');
-const out = { work };
+const out = { work, origin: location.origin, controlled: !!navigator.serviceWorker.controller, shell: typeof window.denKitShell };
+document.body.textContent = 'First build';
+out.text = document.body.innerText;
+localStorage.setItem('mark', work);
+const asset = q.get('asset');
+const response = await fetch(asset);
+out.asset = { status: response.status, type: response.headers.get('content-type'), body: await response.text() };
+out.head = await (await fetch(asset, { method: 'HEAD' })).text();
+out.missing = await Promise.all(['/assets/kick.wav', '/constructor', '/missing'].map(path => fetch(path).then(r => r.status)));
+out.registration = await navigator.serviceWorker.register('/assets/part.js').then(() => 'registered', () => 'refused');
 const settle = (p, ms = 3000) => Promise.race([p, new Promise(r => setTimeout(() => r('timeout'), ms))]);
 const tries = [];
 for (const name of ['allowed', 'blocked']) {
@@ -54,7 +60,7 @@ for (const name of ['allowed', 'blocked']) {
   try { navigator.sendBeacon(tag + '/beacon', 'x'); } catch {}
   const link = document.createElement('link');
   link.rel = 'prefetch'; link.href = tag + '/prefetch'; document.head.append(link);
-  new Worker('/worker.js?target=' + encodeURIComponent(tag + '/worker'));
+  new Worker('/assets/worker.js?target=' + encodeURIComponent(tag + '/worker'));
   try {
     new Worker(URL.createObjectURL(new Blob(['fetch(' + JSON.stringify(tag + '/blob-worker') + ').catch(() => {})'], { type: 'text/javascript' })));
   } catch {}
@@ -139,10 +145,10 @@ before(async () => {
     if (path === '/part.html')
       res
         .writeHead(200, { 'content-type': 'text/html' })
-        .end('<!doctype html><script type="module" src="/part.js"></script>');
-    else if (path === '/part.js')
+        .end('<!doctype html><script type="module" src="/assets/part.js"></script>');
+    else if (path === '/assets/part.js')
       res.writeHead(200, { 'content-type': 'text/javascript' }).end(PART_JS);
-    else if (path === '/worker.js')
+    else if (path === '/assets/worker.js')
       res
         .writeHead(200, { 'content-type': 'text/javascript' })
         .end("fetch(new URL(location.href).searchParams.get('target')).catch(() => {});");
@@ -157,8 +163,12 @@ before(async () => {
   };
   // The test app, bundled like the desktop app's main process.
   await build({
-    entryPoints: [join(root, 'test/desktop/app.ts')],
-    outfile: join(dir, 'main.cjs'),
+    entryPoints: {
+      main: join(root, 'test/desktop/app.ts'),
+      preload: join(root, 'desktop/preload.ts'),
+    },
+    outdir: dir,
+    outExtension: { '.js': '.cjs' },
     platform: 'node',
     format: 'cjs',
     bundle: true,
@@ -166,12 +176,22 @@ before(async () => {
     target: 'node24',
     logLevel: 'error',
   });
+  await build({
+    entryPoints: [join(root, 'test/desktop/page.ts')],
+    outfile: join(dir, 'renderer', 'page.js'),
+    bundle: true,
+    platform: 'browser',
+    format: 'esm',
+  });
+  mkdirSync(join(dir, 'work-origin'));
+  for (const [name, bytes] of Object.entries(await buildWorkFiles()))
+    writeFileSync(join(dir, 'work-origin', name), bytes);
   app = await electron.launch({
     args: [join(dir, 'main.cjs')],
     env: {
       ...process.env,
       DEV: `http://127.0.0.1:${ports.dev}`,
-      RECORD_PORT: String(ports.record),
+      KIT_DESKTOP_USER_DATA: join(dir, 'profile'),
       PART_QUERY: `record=${ports.record}&stun=${ports.stun}&turnAllowed=${ports.turnAllowed}&turnBlocked=${ports.turnBlocked}`,
       NETLOG: join(dir, 'netlog.json'),
     },
@@ -242,40 +262,86 @@ describe('the sandbox in Electron', () => {
     );
   });
 
-  it("the sandbox serves only the window's requests (the secret header), and hears what the browser refused", async () => {
-    const t = (await app.evaluate(() => (globalThis as any).sandboxTest)) as {
-      port: number;
-      secret: string;
-      refused: Array<{ work: string; blocked: string }>;
-    };
-    const status = (secret?: string, fromEditor = true) =>
-      new Promise<number>((resolve, reject) => {
-        const req = request(
-          {
-            host: '127.0.0.1',
-            port: t.port,
-            path: '/part.html?work=allowed',
-            headers: {
-              host: `allowed.localhost:${t.port}`,
-              'sec-fetch-dest': 'iframe',
-              ...(fromEditor ? { referer: `http://127.0.0.1:${t.port}/` } : {}),
-              ...(secret ? { 'x-den-kit-sandbox': secret } : {}),
-            },
-          },
-          res => {
-            res.resume();
-            resolve(res.statusCode ?? 0);
-          },
-        );
-        req.on('error', reject);
-        req.end();
-      });
-    assert.equal(await status(), 403);
-    assert.equal(await status(t.secret, false), 403);
-    assert.equal(await status(t.secret), 200);
-    assert.ok(
-      t.refused.some(r => r.work === 'allowed' && r.blocked.includes('blocked.test')),
-      JSON.stringify(t.refused),
-    );
+  it('serves each frame through its own worker and reports blocked requests', async () => {
+    const { results, refused, isolated } = await page.evaluate(() => ({
+      results: (window as any).results,
+      refused: (window as any).refused as Array<{
+        work: string;
+        blocked: string;
+        directive: string;
+      }>,
+      isolated: crossOriginIsolated,
+    }));
+    assert.equal(isolated, true);
+    assert.notEqual(results.allowed.origin, results.devices.origin);
+    for (const work of ['allowed', 'devices']) {
+      const result = results[work];
+      assert.equal(result.controlled, true);
+      assert.equal(result.shell, 'undefined');
+      assert.equal(result.registration, 'refused');
+      assert.deepEqual(result.missing, [404, 404, 404]);
+      assert.ok(
+        refused.some(
+          r =>
+            r.work === work && r.blocked.includes('blocked.test') && r.directive === 'connect-src',
+        ),
+        JSON.stringify(refused),
+      );
+    }
+    assert.deepEqual(results.allowed.asset, {
+      status: 200,
+      type: 'audio/wav',
+      body: 'RIFF....WAVE',
+    });
+    assert.equal(results.allowed.head, '');
+    assert.equal(results.devices.asset.status, 404);
+
+    // Direct requests never get a work's files, even with the correct host and referrer.
+    const { host, port } = new URL(results.allowed.origin);
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/part.html',
+          headers: { host, 'sec-fetch-dest': 'iframe', referer: page.url() },
+        },
+        res => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(status, 404);
+  });
+
+  it('renders the replacement build and clears the origin when the work closes', async () => {
+    const body = page.frameLocator('#allowed').locator('body');
+    assert.equal(await page.evaluate(() => (window as any).results.allowed.text), 'First build');
+    const origin = await page.evaluate(async () => {
+      await (window as any).rebuild();
+      return (window as any).results.allowed.origin;
+    });
+    await body.getByText('New build').waitFor();
+    assert.equal(await body.evaluate(() => localStorage.getItem('mark')), 'allowed');
+    await page.evaluate(async origin => {
+      await (window as any).sandbox.dispose();
+      const probe = document.createElement('iframe');
+      probe.id = 'cleanup';
+      probe.src = origin + '/boot.html';
+      document.body.appendChild(probe);
+    }, origin);
+    assert.equal(await page.locator('iframe[csp]').count(), 0);
+    const state = await page
+      .frameLocator('#cleanup')
+      .locator('script[src="/boot.js"]')
+      .evaluate(async () => ({
+        origin: location.origin,
+        mark: localStorage.getItem('mark'),
+        registrations: (await navigator.serviceWorker.getRegistrations()).length,
+      }));
+    assert.deepEqual(state, { origin, mark: null, registrations: 0 });
   });
 });

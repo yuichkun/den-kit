@@ -1,5 +1,5 @@
-// Package the browser build, the same player as a work export and a standalone
-// Fetch handler. Read back the ZIP and check every entry before recording its digest.
+// Package the browser build, the same player as a work export, the work origin
+// files and the standalone Fetch handlers. Check the ZIP before recording its digest.
 import { deepStrictEqual } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -10,11 +10,12 @@ import ts from 'typescript';
 import { PLAYABLE_VERSION, playerFiles } from '../src/work/playable.ts';
 import { readZip, writeZip, type ZipEntry } from '../src/work/zip.ts';
 import { webChecksum, webZipName } from './release-publish.ts';
+import { buildWorkFiles } from './work-files.ts';
 
 const kit = fileURLToPath(new URL('../', import.meta.url));
 
-async function sandbox(): Promise<ZipEntry[]> {
-  const source = join(kit, 'sandbox/share.ts');
+async function sandbox(name: 'share' | 'work'): Promise<ZipEntry[]> {
+  const source = join(kit, 'sandbox', name + '.ts');
   const module = await build({
     entryPoints: [source],
     bundle: true,
@@ -26,8 +27,8 @@ async function sandbox(): Promise<ZipEntry[]> {
   const types = ts.transpileDeclaration(readFileSync(source, 'utf8'), { fileName: source });
   if (types.diagnostics?.length) throw Error(String(types.diagnostics[0].messageText));
   return [
-    { path: 'sandbox/share.js', data: module.outputFiles[0].contents },
-    { path: 'sandbox/share.d.ts', data: Buffer.from(types.outputText) },
+    { path: `sandbox/${name}.js`, data: module.outputFiles[0].contents },
+    { path: `sandbox/${name}.d.ts`, data: Buffer.from(types.outputText) },
   ];
 }
 
@@ -58,7 +59,9 @@ export async function packageWeb(web: string, out: string, version: string) {
   if (!player) throw Error('The web build has no player.');
   for (const [path, data] of Object.entries(player))
     entries.push({ path: 'share-player/' + path, data });
-  entries.push(...(await sandbox()));
+  entries.push(...(await sandbox('share')), ...(await sandbox('work')));
+  for (const [path, data] of Object.entries(await buildWorkFiles()))
+    entries.push({ path: 'work-origin/' + path, data });
   entries.sort((a, b) => a.path.localeCompare(b.path, 'en'));
   const data = Buffer.from(JSON.stringify(manifest(version, entries), null, 2) + '\n');
   const zip = writeZip([...entries, { path: 'manifest.json', data }]);
@@ -82,6 +85,11 @@ export async function packageWeb(web: string, out: string, version: string) {
     'share-player/index.html',
     'sandbox/share.js',
     'sandbox/share.d.ts',
+    'sandbox/work.js',
+    'sandbox/work.d.ts',
+    'work-origin/boot.html',
+    'work-origin/boot.js',
+    'work-origin/worker.js',
   ])
     if (!saved.files[required]) throw Error('The web ZIP lacks ' + required);
   writeFileSync(path + '.sha256', webChecksum(name, bytes));

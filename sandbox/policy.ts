@@ -1,26 +1,15 @@
-// The sandbox serves only the files registered for a work. Both Node and a
-// Fetch-based host call this handler and supply their own storage.
+// Response policies shared by the work service worker and the playable build.
 export const FILES_PATH = '/__den-kit/files/';
 export const REPORT_PATH = '/__den-kit/csp-report';
-export const CONTROL_PATH = '/__kit/works';
 export interface Refusal {
   blocked: string;
   directive: string;
 }
-export interface SandboxFile {
-  type: string;
-  bytes: Uint8Array;
-}
-export interface WorkResponse {
-  origins: readonly string[];
-  file(path: string, asset: boolean): SandboxFile | null;
-  refused(report: Refusal): void;
-}
-
 export function validOrigin(value: string) {
   try {
     const url = new URL(value);
     return ['https:', 'wss:'].includes(url.protocol) &&
+      /^[a-z0-9.-]+$/.test(url.hostname) &&
       !url.username &&
       !url.password &&
       url.pathname === '/' &&
@@ -33,7 +22,7 @@ export function validOrigin(value: string) {
   }
 }
 
-export function workHeaders(origins: readonly string[], pageOrigin: string) {
+export function workHeaders(origins: readonly string[], pageOrigin: string, workers: string) {
   const allowed = new Set<string>();
   for (const candidate of origins) {
     const origin = validOrigin(candidate);
@@ -43,14 +32,25 @@ export function workHeaders(origins: readonly string[], pageOrigin: string) {
       allowed.add('wss://' + host);
     }
   }
-  return sandboxHeaders([pageOrigin], { connections: [...allowed], report: REPORT_PATH });
+  return sandboxHeaders([pageOrigin], { connections: [...allowed], report: REPORT_PATH, workers });
 }
+
+export const isolationHeaders = {
+  'origin-agent-cluster': '?1',
+  'cross-origin-embedder-policy': 'require-corp',
+  'cross-origin-resource-policy': 'cross-origin',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'origin',
+  'x-dns-prefetch-control': 'off',
+  'cache-control': 'no-store',
+};
 
 /** Shared works have no editor to grant connections or receive violation reports. */
 export function sandboxHeaders(
   ancestors: string[],
   options: {
     connections?: string[];
+    workers?: string;
     report?: string;
     player?: { scripts: string; parts: string };
   } = {},
@@ -60,7 +60,7 @@ export function sandboxHeaders(
     'content-security-policy': [
       "default-src 'self'",
       `script-src ${player ? player.scripts + ' blob:' : "'self'"} 'wasm-unsafe-eval'`,
-      player ? 'worker-src ' + player.scripts : "worker-src 'self' blob:",
+      'worker-src ' + (player?.scripts ?? options.workers ?? "'self' blob:"),
       ["connect-src 'self' blob:", ...(options.connections ?? [])].join(' '),
       "img-src 'self' data: blob:",
       "media-src 'self' data: blob:",
@@ -73,18 +73,12 @@ export function sandboxHeaders(
       'frame-ancestors ' + ancestors.join(' '),
       ...(options.report ? ['report-uri ' + options.report] : []),
     ].join('; '),
-    'origin-agent-cluster': '?1',
-    'cross-origin-embedder-policy': 'require-corp',
-    'cross-origin-resource-policy': 'cross-origin',
-    'x-content-type-options': 'nosniff',
-    'referrer-policy': 'origin',
-    'x-dns-prefetch-control': 'off',
-    'cache-control': 'no-store',
+    ...isolationHeaders,
   };
 }
 
 export function forbiddenDestination(req: Request) {
-  const dest = req.headers.get('sec-fetch-dest');
+  const dest = req.destination || req.headers.get('sec-fetch-dest');
   return (
     req.headers.has('upgrade') ||
     dest === 'serviceworker' ||
@@ -130,63 +124,4 @@ export async function limitedBytes(body: ReadableStream<Uint8Array> | null, max:
     offset += chunk.length;
   }
   return bytes;
-}
-
-export async function serveWork(
-  req: Request,
-  work: WorkResponse | null,
-  pageOrigin: string,
-): Promise<Response> {
-  const url = new URL(req.url);
-  const headers = workHeaders(work?.origins ?? [], pageOrigin);
-  const refuse = (status: number) => new Response(null, { status, headers });
-  if (!work) return refuse(404);
-  const dest = req.headers.get('sec-fetch-dest');
-  if (forbiddenDestination(req)) return refuse(403);
-  if (url.pathname === REPORT_PATH) {
-    if (
-      req.method !== 'POST' ||
-      req.headers.get('origin') !== url.origin ||
-      !req.headers.get('content-type')?.startsWith('application/csp-report')
-    )
-      return refuse(403);
-    try {
-      const report = JSON.parse(new TextDecoder().decode(await limitedBytes(req.body, 8192)))[
-        'csp-report'
-      ];
-      const effective = report?.['effective-directive'];
-      const directive = typeof effective === 'string' ? effective : report?.['violated-directive'];
-      if (typeof report?.['blocked-uri'] === 'string' && typeof directive === 'string')
-        work.refused({
-          blocked: report['blocked-uri'].slice(0, 512),
-          directive: directive.slice(0, 128),
-        });
-      return refuse(204);
-    } catch {
-      return refuse(400);
-    }
-  }
-  if (req.method !== 'GET' && req.method !== 'HEAD') return refuse(405);
-  const asset = url.pathname.startsWith(FILES_PATH);
-  let path: string;
-  try {
-    path = decodeURIComponent(url.pathname.slice(asset ? FILES_PATH.length : 1));
-  } catch {
-    return refuse(400);
-  }
-  if (!asset && (!path || path.endsWith('/'))) path += 'index.html';
-  const file = work.file(path, asset);
-  if (!file) return refuse(404);
-  // A document is embedded by the editor. Work subresources come from that work.
-  const from = req.headers.get('referer');
-  const origin = from ? URL.parse(from)?.origin : null;
-  if (dest === 'iframe' ? origin !== pageOrigin : origin !== url.origin) return refuse(403);
-  const body = req.method === 'HEAD' ? null : new Uint8Array(file.bytes);
-  return new Response(body, {
-    headers: {
-      ...headers,
-      'content-type': file.type,
-      'content-length': String(file.bytes.byteLength),
-    },
-  });
 }
