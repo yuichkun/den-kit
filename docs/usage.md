@@ -77,8 +77,9 @@ import a local copy.
    away lets go of the notes it held. Its All Notes Off lets go of every held note, and
    its All Sound Off stops everything, as `⌘.` does.
 4. In **Sound**, use **+** in the inspector’s **UI** column to publish an input.
-   Adjust it on the module or in **UI**. **✓** unpublishes it. **Hide control** keeps
-   the parameter available to code and XY pads.
+   Adjust it on the module or in **UI**. The faders icon beside a name means that
+   value is published. Click the icon in the inspector to unpublish it.
+   **Hide control** keeps the parameter available to code and XY pads.
    To share one number across inputs, add a **Float** or **Int** from **Values**
    and connect its output to each input. Drag its number or double-click to type.
    **Toggle** latches, **Button** stays on while held. **Monitors** shows a signal

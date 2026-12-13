@@ -76,10 +76,23 @@ export const PublishedInput: Story = {
     const canvas = context.canvasElement;
     const modules = () => canvas.querySelectorAll('.vue-flow__node').length;
     const before = modules();
+    const tab = canvas.querySelector('[data-testid=view-plugin] .ui-mark')!;
+    await expect(tab).toBeVisible();
+    await expect(canvas.querySelector('[data-published-port=frequency]')).toBeNull();
     canvas.querySelector<HTMLButtonElement>('[data-expose=frequency]')!.click();
     await waitFor(() =>
       expect(canvas.querySelector('[data-published-port=frequency]')).toBeVisible(),
     );
+    const icon = getComputedStyle(tab).maskImage;
+    await expect(icon).not.toBe('none');
+    for (const selector of [
+      '[data-published=frequency] .ui-mark',
+      '.name [data-published-port=frequency]',
+    ]) {
+      const mark = canvas.querySelector(selector)!;
+      await expect(mark).toBeVisible();
+      await expect(getComputedStyle(mark).maskImage).toBe(icon);
+    }
     await expect(modules()).toBe(before);
     await expect(canvas.querySelector('[data-node=osc1] .grid-knob')).toBeVisible();
   },

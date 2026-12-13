@@ -2,6 +2,7 @@
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { expect, userEvent } from 'storybook/test';
 import { h } from 'vue';
+import { controlFor } from '../screen/controls.ts';
 import { catalog } from '../sound/blocks/index.ts';
 import { applyIntents } from '../work/ops.ts';
 import { emptyDocument } from '../work/schema.ts';
@@ -16,6 +17,41 @@ const meta = {
 } satisfies Meta;
 
 export default meta;
+
+/** Only published names carry the UI mark, including controls hidden on the UI. */
+export const Published: StoryObj = {
+  render: () => {
+    const session = storySession(emptyDocument('Published controls'));
+    session.commit([
+      { op: 'addNode', node: { id: 'osc', type: 'den.oscillator', pos: { x: 0, y: 0 } } },
+      { op: 'addNode', node: { id: 'env', type: 'den.envelope', pos: { x: 264, y: 0 } } },
+      { op: 'addNode', node: { id: 'level', type: 'kit.value', pos: { x: 0, y: 192 } } },
+      { op: 'addNode', node: { id: 'hold', type: 'ui.toggle', pos: { x: 264, y: 192 } } },
+      { op: 'addNode', node: { id: 'sum', type: 'kit.add', pos: { x: 432, y: 192 } } },
+      { op: 'connect', from: { node: 'hold', port: 'out' }, to: { node: 'env', port: 'gate' } },
+    ]);
+    for (const [node, port] of [
+      ['osc', 'frequency'],
+      ['env', 'attack'],
+      ['env', 'release'],
+      ['level', 'value'],
+      ['sum', 'a'],
+    ] as const)
+      session.commit(controlFor(session.doc.value, catalog, { node, port, publish: true }).intents);
+    return mount(session, () => h(PatchView));
+  },
+  play: async ({ canvasElement }) => {
+    await patchDrawn(canvasElement);
+    const marks = (id: string, where: string) =>
+      Array.from(canvasElement.querySelectorAll(`[data-node="${id}"] ${where} .ui-mark`), el =>
+        el.getAttribute('data-published-port'),
+      );
+    await expect(marks('env', '.name')).toEqual(['attack', 'release']);
+    await expect(marks('sum', '.plabel')).toEqual(['a']);
+    for (const id of ['level', 'hold']) await expect(marks(id, '.title')).toEqual(['value']);
+    await expect(canvasElement.querySelectorAll('[data-published-port]')).toHaveLength(6);
+  },
+};
 
 export const Values: StoryObj = {
   render: () => {

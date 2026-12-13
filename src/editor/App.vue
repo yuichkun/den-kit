@@ -647,7 +647,7 @@ async function importPatch(e: Event) {
           :title="`${VIEW_LABELS.plugin} (${keyName('mod+alt+E')} switches)`"
           @click="switchView('plugin')"
         >
-          {{ VIEW_LABELS.plugin }}
+          <i class="ui-mark" aria-hidden="true"></i>{{ VIEW_LABELS.plugin }}
         </button>
         <button
           :class="{ active: view === 'code' }"

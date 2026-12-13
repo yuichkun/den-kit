@@ -52,7 +52,9 @@ function hide(unpublish = false) {
           Hide control
         </button>
         <button v-else class="small" @click="show">Show control</button>
-        <button v-if="!control.binding" class="small" @click="hide(true)">Unpublish</button>
+        <button v-if="!control.binding" class="small" @click="hide(true)">
+          <i class="ui-mark" aria-hidden="true"></i> Unpublish
+        </button>
       </div>
       <details v-if="control.binding" :data-control="control.id">
         <summary class="as-written">{{ control.label ?? control.id }}</summary>

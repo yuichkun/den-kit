@@ -192,6 +192,9 @@ const WAVE_ICONS: Record<string, string> = {
   fold: 'M1 6 L5 1 L10 11 L15 1 L19 6',
 };
 const isNumber = computed(() => node.value.type === 'kit.value');
+const publishedTitle = computed(
+  () => (isWidget.value || isNumber.value) && props.data.published?.includes('value'),
+);
 const numberField = computed(() => {
   const n = node.value;
   if (!isNumber.value && n.type !== 'ui.knob' && n.type !== 'ui.slider') return;
@@ -265,13 +268,10 @@ const voiceText = computed(() =>
       <span v-if="isPart" class="partmark" title="A part: Enter or double-click goes inside"
         >◇</span
       >
-      <span class="title" :title="title">{{ title }}</span>
-      <span
-        v-if="isWidget && data.published?.includes('value')"
-        class="published"
-        data-published-port="value"
-        title="Published to UI"
-      />
+      <span class="title" :title="publishedTitle ? `${title} · Published to UI` : title">
+        <i v-if="publishedTitle" class="ui-mark" data-published-port="value" aria-hidden="true"></i
+        >{{ title }}
+      </span>
       <span
         v-if="copies > 1"
         class="count"
@@ -301,12 +301,6 @@ const voiceText = computed(() =>
             class="ring"
             :class="{ on: connected.has(p.id) }"
           />
-          <span
-            v-if="data.published?.includes(p.id) && (!faceSet.has(p.id) || isNumber)"
-            class="published"
-            :data-published-port="p.id"
-            :title="`${p.label ?? p.id} is published to UI`"
-          />
           <GridKnob
             v-if="isSmallKnob(p)"
             size="small"
@@ -322,7 +316,13 @@ const voiceText = computed(() =>
             :class="{ on: !!node.values[p.id] }"
             @click.stop="commitValue(p, !node.values[p.id])"
           >
-            {{ portLabel(p, 'patch') }}
+            <i
+              v-if="data.published?.includes(p.id)"
+              class="ui-mark"
+              :data-published-port="p.id"
+              aria-hidden="true"
+            ></i
+            >{{ portLabel(p, 'patch') }}
           </button>
           <span
             v-else-if="p.binding && !connected.has(p.id)"
@@ -341,6 +341,12 @@ const voiceText = computed(() =>
               )
             "
             class="plabel"
+            ><i
+              v-if="data.published?.includes(p.id)"
+              class="ui-mark"
+              :data-published-port="p.id"
+              aria-hidden="true"
+            ></i
             >{{ portLabel(p, 'patch') }}</span
           >
         </div>
@@ -369,13 +375,19 @@ const voiceText = computed(() =>
               :class="{ on: stepOn(step), lead: k > 0 && k % 4 === 0 }"
               :style="{ width: `${STEP.width - 2}px` }"
               :data-step="step"
-              :data-published-port="data.published?.includes(step) ? step : undefined"
               :aria-label="`Step ${step}`"
               :aria-pressed="stepOn(step)"
               :disabled="connected.has(step)"
               :title="connected.has(step) ? `${step} follows its cable` : step"
               @click.stop="toggleStep(step)"
-            ></button>
+            >
+              <i
+                v-if="data.published?.includes(step)"
+                class="ui-mark"
+                :data-published-port="step"
+                aria-hidden="true"
+              ></i>
+            </button>
           </div>
         </div>
         <div v-if="enumConfig" class="seg nodrag">
@@ -443,7 +455,7 @@ const voiceText = computed(() =>
             :value="num(p)"
             :port="p"
             :label="`${paramOf(p) ? '◆ ' : ''}${portLabel(p, 'patch')}`"
-            :data-published-port="data.published?.includes(p.id) ? p.id : undefined"
+            :published="data.published?.includes(p.id)"
             :data-param="paramOf(p)?.id"
             @change="(v, g) => commitValue(p, v, g)"
           />
@@ -727,51 +739,32 @@ header {
 .xy::part(pad) {
   border-radius: var(--radius-control);
 }
-.knobs [data-published-port] {
-  position: relative;
+.title .ui-mark {
+  margin-right: 3px;
+  color: var(--mod-ink);
 }
-.knobs [data-published-port]::after {
-  content: '✓';
-  position: absolute;
-  right: -2px;
-  top: 0;
-  display: grid;
-  place-items: center;
-  width: 13px;
-  height: 13px;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-  border-radius: var(--radius-control);
+.port.in:has(.ui-mark) {
+  gap: 1px;
+  padding-left: 14px;
+}
+.port .ui-mark {
+  width: 11px;
+  height: 11px;
+  margin-right: 1px;
+}
+.tgl:has(.ui-mark) {
+  padding-inline: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.step .ui-mark {
+  width: 10px;
+  height: 10px;
+  color: var(--mod-ink);
+}
+.step.on .ui-mark {
   color: var(--mod-fill);
-  background: var(--mod-ink);
-  pointer-events: none;
-}
-.published,
-.step[data-published-port]::after {
-  position: absolute;
-  width: 9px;
-  height: 7px;
-  border: 1px solid var(--mod-ink);
-  border-top-width: 2px;
-  background: var(--mod-fill);
-  border-radius: var(--radius-control);
-}
-header .published {
-  left: 8px;
-  top: 10px;
-}
-.port .published {
-  left: 4px;
-  top: -2px;
-}
-.step[data-published-port] {
-  position: relative;
-}
-.step[data-published-port]::after {
-  content: '';
-  top: -4px;
-  left: 2px;
 }
 .soft {
   color: var(--mod-soft);

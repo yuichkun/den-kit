@@ -699,7 +699,7 @@ function updateMine() {
                 })
               "
             >
-              ✓
+              <i class="ui-mark" aria-hidden="true"></i>
             </button>
             <button
               v-else-if="!node.inside && !p.hidden"
@@ -888,7 +888,10 @@ function updateMine() {
 .action.published {
   color: var(--text-on-ink);
   background: var(--ink);
-  font-weight: 700;
+}
+.action.published .ui-mark {
+  width: 16px;
+  height: 16px;
 }
 .inputs .action.published:hover {
   color: var(--text-primary);

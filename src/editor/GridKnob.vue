@@ -16,6 +16,7 @@ const props = withDefaults(
     size?: 'big' | 'small';
     color?: string;
     label?: string;
+    published?: boolean;
     bipolar?: boolean;
     disabled?: boolean;
   }>(),
@@ -111,7 +112,7 @@ function reset() {
   <div
     class="grid-knob nodrag nowheel"
     :class="[size, { active, disabled }]"
-    :title="label ? `${label}: ${shown}` : shown"
+    :title="(label ? `${label}: ${shown}` : shown) + (published ? ' · Published to UI' : '')"
     @pointerenter="hover = true"
     @pointerleave="hover = false"
   >
@@ -150,7 +151,10 @@ function reset() {
       class="label"
       :class="{ live: active || hover }"
     >
-      <span class="name">{{ label }}</span>
+      <span class="name">
+        <i v-if="published" class="ui-mark" :data-published-port="port.id" aria-hidden="true"></i>
+        <span>{{ label }}</span>
+      </span>
       <span v-if="active || hover" class="value">{{ shown }}</span>
     </div>
   </div>
@@ -210,6 +214,22 @@ function reset() {
   min-width: 40px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+.name {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.big:not(:only-child) .name:has(.ui-mark) {
+  max-width: 46px;
+}
+.name .ui-mark {
+  width: 13px;
+  height: 13px;
+}
+.name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .label.live {
   color: var(--mod-value, var(--accent-text));
