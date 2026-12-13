@@ -287,7 +287,8 @@ export class AudioEngine {
   }
 
   get running() {
-    return this.state === 'running' && !!this.ctx;
+    // A suspend can take effect before the browser delivers its statechange event.
+    return this.state === 'running' && this.ctx?.state === 'running';
   }
   get hasNode() {
     return !!this.current;

@@ -172,6 +172,23 @@ async function handedOverInVain(engine: AudioEngine) {
   return master;
 }
 
+it('blocks previews and host readiness as soon as the audio context stops', async () => {
+  const engine = await running({});
+  const ctx = FakeContext.made[0]!;
+  expect(engine.running).toBe(true);
+  ctx.state = 'suspended';
+  expect(engine.running).toBe(false);
+  const done = vi.fn();
+  engine.preview('blob:sample', done);
+  expect(done).toHaveBeenCalledWith(expect.stringContaining('stopped'));
+  ctx.onstatechange!();
+  expect(engine.running).toBe(false);
+  await ctx.resume();
+  ctx.onstatechange!();
+  expect(engine.running).toBe(true);
+  await engine.dispose();
+});
+
 describe('replacing the audio context', () => {
   it('counts every node made, loads of a sound it compiled before included, up to the limit while a key is down', async () => {
     const engine = await running({ rotateAfterNodes: 4 });
