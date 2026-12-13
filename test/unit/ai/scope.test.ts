@@ -386,6 +386,101 @@ describe('what a screen sub-agent may change', () => {
   });
 });
 
+describe('values shared through published controls', () => {
+  const bass = starter('bass', catalog);
+  const publish = {
+    op: 'addControl',
+    id: 'cutoff',
+    for: { node: 'cut1', port: 'hz' },
+    publish: true,
+    panel: { x: 20, y: 20, w: 80, h: 80 },
+  };
+  const turn = { op: 'setValue', node: 'cutoff', port: 'value', value: 500 };
+  const doc = edit(bass, [publish]);
+  const sound = [{ name: 'Sound', holding: hold(doc, { sound: 'all' }) }];
+  it('lets the screen holder play its own control while the sound is held', () => {
+    const after = edit(doc, [turn]);
+    expect(after.nodes.cut1!.values.hz).toBe(500);
+    for (const screen of [
+      'all',
+      { elements: ['cutoff'] },
+      { area: { x: 0, y: 0, w: 120, h: 120 } },
+    ] as const)
+      expect(outside(doc, after, catalog, hold(doc, scopeOf(doc, { screen })))).toEqual([]);
+    expect(heldByOthers(doc, after, catalog, sound)).toEqual([]);
+    expect(outside(doc, after, catalog, hold(doc, { project: 'all' }))).toEqual([
+      'cut1 is outside your scope',
+    ]);
+    const elsewhere = hold(doc, { screen: { area: { x: 200, y: 0, w: 120, h: 120 } } });
+    expect(outside(doc, after, catalog, elsewhere)).toEqual(['cut1 is outside your scope']);
+  });
+  it('keeps other inputs and fields of the same module in the sound scope', () => {
+    for (const extra of [
+      { op: 'setValue', node: 'cut1', port: 'octaves', value: 1 },
+      { op: 'setLabel', node: 'cut1', label: 'Other' },
+    ]) {
+      const after = edit(doc, [turn, extra]);
+      expect(outside(doc, after, catalog, hold(doc, { screen: 'all' }))).toEqual([
+        expect.stringMatching(/^cut1 .*outside your scope$/),
+      ]);
+      expect(heldByOthers(doc, after, catalog, sound)).toEqual([
+        'cut1 is held by “Sound” while it works',
+      ]);
+    }
+  });
+  it('does not grant control of an input by publishing it in the same edit', () => {
+    const after = edit(bass, [publish, turn]);
+    expect(outside(bass, after, catalog, hold(bass, { screen: 'all' }))).toEqual([
+      'cut1 is outside your scope',
+    ]);
+    expect(heldByOthers(bass, after, catalog, sound)).toEqual([
+      'cut1 is held by “Sound” while it works',
+    ]);
+  });
+  it('does not grant access to a new axis by linking and playing a pad in one edit', () => {
+    const before = edit(doc, [
+      { op: 'addNode', node: { id: 'slider', type: 'ui.slider' } },
+      {
+        op: 'addNode',
+        node: { id: 'pad', type: 'ui.xy', panel: { x: 200, y: 20, w: 100, h: 100 } },
+      },
+    ]);
+    const pad = hold(before, { screen: { elements: ['pad'] } });
+    const after = edit(before, [
+      { op: 'setXYBindings', node: 'pad', bindings: { x: 'cutoff', y: 'slider' } },
+      { op: 'setValue', node: 'pad', port: 'x', value: 0.8 },
+      { op: 'setValue', node: 'pad', port: 'y', value: 0.5 },
+    ]);
+    expect(outside(before, after, catalog, pad)).toEqual([
+      'cut1 is outside your scope',
+      "slider's values is outside your scope",
+    ]);
+  });
+  it('allows a pad to play published and standalone axes, without granting the other axis to a knob', () => {
+    const before = edit(doc, [
+      { op: 'addNode', node: { id: 'slider', type: 'ui.slider' } },
+      {
+        op: 'addNode',
+        node: {
+          id: 'pad',
+          type: 'ui.xy',
+          xyBindings: { x: 'cutoff', y: 'slider' },
+          panel: { x: 200, y: 20, w: 100, h: 100 },
+        },
+      },
+    ]);
+    const x = { op: 'setValue', node: 'pad', port: 'x', value: 0.8 };
+    const y = { op: 'setValue', node: 'pad', port: 'y', value: 0.5 };
+    const both = edit(before, [x, y]);
+    const pad = hold(before, { screen: { elements: ['pad'] } });
+    const knob = hold(before, { screen: { elements: ['cutoff'] } });
+    expect(outside(before, both, catalog, pad)).toEqual([]);
+    expect(outside(before, edit(before, [x]), catalog, knob)).toEqual([]);
+    expect(outside(before, both, catalog, knob)).toEqual(["slider's values is outside your scope"]);
+    expect(heldByOthers(before, both, catalog, sound)).toEqual([]);
+  });
+});
+
 describe('control bindings and publication', () => {
   it('checks the pad owner when relinking an existing XY pad', () => {
     const doc = base();
