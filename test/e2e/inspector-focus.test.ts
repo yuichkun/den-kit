@@ -252,8 +252,14 @@ describe('keys after choosing an inspector value', () => {
     await page.keyboard.press('ControlOrMeta+Alt+KeyE');
     await playAfterChoice('[data-testid=test-signal]', 'drums');
     assert.equal(await kit(page, k => k.input.value), 'drums');
-    await page.keyboard.press('ArrowUp');
+    // On macOS ArrowUp opens the native menu. Type the first letter to change the choice.
+    const mac = process.platform === 'darwin';
+    await page.keyboard.press(mac ? 'c' : 'ArrowUp');
     assert.equal(await kit(page, k => k.input.value), 'chords');
+    if (mac) {
+      await page.keyboard.press('ArrowUp');
+      await page.locator('[data-testid=test-signal]:open').waitFor();
+    }
     assert.deepEqual(errors, []);
     await page.close();
   });
