@@ -8,6 +8,8 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import { formatCpu } from '../../src/work/cost.ts';
+import type { SpreadKind } from '../../src/work/schema.ts';
 import {
   openKit,
   outputPeak,
@@ -39,7 +41,20 @@ async function select(page: Page, id: string) {
 }
 async function openCopies(page: Page, id: string) {
   await select(page, id);
-  await page.getByTestId('stack-section').locator('summary').click();
+  await page.getByTestId('stack-toggle').click();
+}
+async function preset(page: Page, count: number) {
+  const section = page.getByTestId('stack-section');
+  await section.getByTestId('stack-presets').click();
+  await section.locator(`[data-count="${count}"]`).click();
+  assert.equal(await section.locator('[data-count]:visible').count(), 0);
+  assert.equal(await section.getByTestId('stack-count').inputValue(), String(count));
+}
+async function spread(page: Page, port: string, kind: 'same' | SpreadKind) {
+  const row = page.locator(`[data-spread="${port}"]`);
+  await row.locator(`button[data-spread-kind="${port}"]`).click();
+  await row.locator(`[data-kind="${kind}"]`).click();
+  assert.equal(await row.locator('[data-kind]:visible').count(), 0);
 }
 const compiles = (page: Page) => kit(page, k => k.compiler.stats.started);
 /** Wait until the compile for the latest edit has finished (the status may still read "ok" from before). */
@@ -53,29 +68,128 @@ describe('copies (×N)', () => {
     const { page, errors } = await fresh();
     try {
       const section = page.getByTestId('stack-section');
-      const summary = section.locator('summary');
+      const toggle = section.getByTestId('stack-toggle');
       const count = section.getByTestId('stack-count');
-      const title = async () => (await summary.textContent())?.trim().replace(/\s+/g, ' ');
+      const title = async () => (await toggle.textContent())?.trim().replace(/\s+/g, ' ');
       await select(page, 'osc1');
       assert.equal(await title(), 'Copies ×1');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
       assert.ok(await count.isHidden());
-      await summary.click();
+      await toggle.click();
+      assert.equal(await title(), 'Copies');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
       assert.ok(await count.isVisible());
       await select(page, 'filter1');
       assert.ok(await count.isHidden(), 'a different single module starts closed');
-      await summary.click();
-      await section.locator('[data-count="4"]').click();
+      await toggle.click();
+      await preset(page, 4);
+      assert.equal(await title(), 'Copies');
+      await toggle.press('Space');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
       assert.equal(await title(), 'Copies ×4');
-      await summary.press('Space');
       assert.ok(await count.isHidden(), 'multiple copies can be folded too');
       await select(page, 'osc1');
       assert.ok(await count.isHidden());
       await select(page, 'filter1');
       assert.ok(await count.isVisible(), 'reselecting a stacked module opens its settings');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
       assert.equal(await count.inputValue(), '4');
-      await section.locator('[data-count="1"]').click();
+      await preset(page, 1);
       assert.ok(await count.isVisible(), 'returning to one copy leaves the field open');
+      assert.equal(await title(), 'Copies');
+      await toggle.click();
       assert.equal(await title(), 'Copies ×1');
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('steps the count, shows its six presets on request and explains copies without editing the patch', async () => {
+    const { page, errors } = await fresh();
+    try {
+      await openCopies(page, 'osc1');
+      const section = page.getByTestId('stack-section');
+      const count = section.getByTestId('stack-count');
+      const depth = () => kit(page, k => k.history.size);
+      const before = await depth();
+      const help = section.getByTestId('stack-help');
+      await help.click();
+      assert.equal(await help.getAttribute('aria-expanded'), 'true');
+      await help.click();
+      assert.equal(await help.getAttribute('aria-expanded'), 'false');
+      const presets = section.getByTestId('stack-presets');
+      const choices = section.locator('[data-count]:visible');
+      assert.equal(await choices.count(), 0);
+      await presets.click();
+      assert.deepEqual(
+        await choices.evaluateAll(els => els.map(el => Number(el.getAttribute('data-count')))),
+        [1, 2, 4, 8, 16, 32],
+      );
+      await presets.click();
+      assert.equal(await choices.count(), 0);
+      assert.equal(await depth(), before);
+      await section.getByTestId('stack-plus').click();
+      assert.equal(await count.inputValue(), '2');
+      await section.getByTestId('stack-plus').click();
+      assert.equal(await count.inputValue(), '3');
+      await section.getByTestId('stack-minus').click();
+      assert.equal(await count.inputValue(), '2');
+      assert.equal(await kit(page, k => k.doc.value.nodes.osc1.count), 2);
+      await page.keyboard.press('Control+z');
+      assert.equal(await count.inputValue(), '3');
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('shows a preview for a cabled frequency only when a spread is applied', async () => {
+    const { page, errors } = await fresh();
+    try {
+      await openCopies(page, 'osc1');
+      await preset(page, 2);
+      const row = page.locator('[data-spread=frequency]');
+      const bars = row.locator('[data-bars=frequency]');
+      const trigger = row.locator('button[data-spread-kind=frequency]');
+      assert.ok(await row.getByRole('img', { name: 'Cable connected' }).isVisible());
+      assert.equal((await trigger.textContent())?.trim(), 'No spread');
+      assert.ok(await bars.isHidden());
+      await trigger.click();
+      assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+      assert.deepEqual(
+        await row
+          .locator('[data-kind]:visible')
+          .evaluateAll(els => els.map(el => el.getAttribute('data-kind')).sort()),
+        ['each', 'harmonic', 'random', 'range', 'same'],
+      );
+      const random = row.locator('[data-kind=random]');
+      await random.hover();
+      assert.equal(await row.locator('[data-stack-options] .hint').innerText(), 'Random');
+      await random.press('Escape');
+      assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+      assert.ok(await trigger.evaluate(el => el === document.activeElement));
+      assert.equal(await kit(page, k => k.doc.value.nodes.osc1.spread?.frequency), undefined);
+      await spread(page, 'frequency', 'harmonic');
+      assert.equal((await trigger.textContent())?.trim(), 'Harmonic');
+      assert.ok(await bars.isVisible());
+      assert.equal(await bars.locator('rect').count(), 2);
+      assert.match(await row.innerText(), /preview/i);
+      // With pitch coming from Voice In, the bar preview uses the oscillator's stored 220 Hz.
+      assert.deepEqual(
+        (await row.locator('.ends span').allTextContents()).map(parseFloat),
+        [220, 440],
+      );
+      await spread(page, 'frequency', 'each');
+      assert.equal((await trigger.textContent())?.trim(), 'Draw');
+      assert.ok(await bars.isVisible());
+      assert.deepEqual(
+        await kit(page, k => k.doc.value.nodes.osc1.spread.frequency.values),
+        [220, 440],
+      );
+      await spread(page, 'frequency', 'same');
+      assert.ok(await bars.isHidden());
+      assert.equal(await kit(page, k => k.doc.value.nodes.osc1.spread?.frequency), undefined);
       assert.deepEqual(errors, []);
     } finally {
       await page.close();
@@ -89,9 +203,9 @@ describe('copies (×N)', () => {
       await page.getByTestId('start-screen').waitFor({ state: 'detached' });
       await waitCompiled(page);
       await openCopies(page, 'filter1');
-      await page.click('[data-testid=stack-section] [data-count="4"]');
+      await preset(page, 4);
       for (const port of ['cutoff', 'resonance']) {
-        await page.selectOption(`[data-spread-kind=${port}]`, 'random');
+        await spread(page, port, 'random');
         const amount = page.locator(`[data-spread=${port}] .amount input.num`);
         await amount.fill('1');
         await amount.press('Enter');
@@ -130,14 +244,14 @@ describe('copies (×N)', () => {
     const { page, errors } = await fresh();
     try {
       await openCopies(page, 'filter1');
-      await page.click('[data-testid=stack-section] [data-count="4"]');
-      await page.selectOption('[data-spread-kind=cutoff]', 'random');
+      await preset(page, 4);
+      await spread(page, 'cutoff', 'random');
       await select(page, 'filter1');
       await page.keyboard.press('Control+KeyG');
       await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
       const use: string = await kit(page, k => k.selection.value[0]);
       await openCopies(page, use);
-      await page.click('[data-testid=stack-section] [data-count="2"]');
+      await preset(page, 2);
       assert.equal((await settled(page)).status, 'ok');
       await page.dblclick(`.vue-flow__node[data-id="${use}"] header`);
       await select(page, 'filter1');
@@ -164,7 +278,7 @@ describe('copies (×N)', () => {
   it('×8 on the oscillator: a badge and a stacked box, a thick cable summed (Σ) into the filter, and it still plays', async () => {
     const { page, errors } = await fresh();
     await openCopies(page, 'osc1');
-    await page.click('[data-testid=stack-section] [data-count="8"]');
+    await preset(page, 8);
     await page.waitForSelector(
       '.vue-flow__node[data-id="osc1"] [data-testid=stack-badge]:has-text("×8")',
     );
@@ -181,10 +295,19 @@ describe('copies (×N)', () => {
       1,
       'Σ where it meets the single filter',
     );
-    assert.match(
-      (await page.locator('[data-testid=stack-cost]').textContent()) ?? '',
-      /Load: .*CPU here/,
-    );
+    const cost = page.getByTestId('stack-cost');
+    const details = page.getByTestId('stack-cost-details');
+    assert.ok(await details.isHidden());
+    assert.match((await cost.getAttribute('aria-label'))!, /CPU/i);
+    assert.match(await cost.innerText(), /\d+%/);
+    await cost.click();
+    assert.ok(await details.isVisible());
+    const { byNode, cpu } = await kit(page, k => k.validation.value.cost);
+    const text = (await details.innerText()).replace(/\s+/g, ' ');
+    assert.ok(text.includes(`This module ${formatCpu(byNode.osc1)}`), text);
+    assert.ok(text.includes(`Whole patch ${formatCpu(cpu)}`), text);
+    await cost.click();
+    assert.ok(await details.isHidden());
     await kit(page, k => k.noteOn(45, 100));
     assert.ok((await outputPeak(page, 400)) > 0.001, 'eight oscillators per voice still sound');
     await kit(page, k => k.noteOff(45));
@@ -202,9 +325,9 @@ describe('copies (×N)', () => {
   it('a spread knob draws a bar per copy; its amount, a reroll and drawing the bars play live (no recompile); ⌘Z undoes a drawing in one step', async () => {
     const { page, errors } = await fresh();
     await openCopies(page, 'filter1');
-    await page.click('[data-testid=stack-section] [data-count="4"]');
+    await preset(page, 4);
     await settled(page);
-    await page.selectOption('[data-spread-kind=resonance]', 'random');
+    await spread(page, 'resonance', 'random');
     await page.waitForSelector('[data-bars=resonance] rect');
     assert.equal(await page.locator('[data-bars=resonance] rect').count(), 4);
     assert.equal((await settled(page)).status, 'ok');
@@ -254,14 +377,14 @@ describe('copies (×N)', () => {
   it('an emptied count or amount field leaves the value as it was; a typed number out of range shows what was set', async () => {
     const { page, errors } = await fresh();
     await openCopies(page, 'osc1');
-    await page.click('[data-testid=stack-section] [data-count="8"]');
+    await preset(page, 8);
     const count = page.locator('[data-testid=stack-count]');
     const osc = () => kit(page, k => k.doc.value.nodes.osc1);
     await count.fill('');
     await count.press('Enter');
     assert.equal((await osc()).count, 8, 'an empty count leaves ×8');
     assert.equal(await count.inputValue(), '8');
-    await page.click('[data-testid=stack-section] [data-count="1"]');
+    await preset(page, 1);
     await count.fill('-3');
     await count.press('Enter');
     assert.equal(await kit(page, k => k.doc.value.nodes.osc1.count ?? 1), 1);
@@ -271,8 +394,8 @@ describe('copies (×N)', () => {
     assert.equal((await osc()).count, 3);
     assert.equal(await count.inputValue(), '3');
 
-    await page.click('[data-testid=stack-section] [data-count="4"]');
-    await page.selectOption('[data-spread-kind=frequency]', 'range');
+    await preset(page, 4);
+    await spread(page, 'frequency', 'range');
     const amount = page.locator('[data-spread=frequency] .amount input.num');
     const before = (await osc()).spread.frequency.amount;
     assert.ok(before > 0, `a range spread starts with an amount (${before})`);
@@ -302,7 +425,7 @@ describe('copies (×N)', () => {
     );
     assert.equal((await settled(page)).status, 'error');
     assert.ok((await outputPeak(page, 500)) > 0.001, 'the last sound plays on');
-    await page.click('[data-testid=stack-section] [data-count="1"]');
+    await preset(page, 1);
     await page.waitForSelector('[data-testid=banner]', { state: 'detached' });
     assert.equal((await settled(page)).status, 'ok');
     await kit(page, k => k.noteOff(57));
@@ -373,7 +496,7 @@ describe('copies (×N)', () => {
     });
     assert.equal(await kit(page, k => k.partPath.value.length), 1, `inside ${use}`);
     await openCopies(page, 'filter1');
-    await page.click('[data-testid=stack-section] [data-count="4"]');
+    await preset(page, 4);
     assert.equal(
       await kit(
         page,

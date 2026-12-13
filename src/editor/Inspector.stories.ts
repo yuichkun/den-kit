@@ -70,6 +70,30 @@ export const Dynamics: Story = sidebar(() => {
   return session;
 }, '270px');
 
+/** An oscillator with sixteen copies and a pitch cable from Voice In. */
+function copies() {
+  const session = storySession(starter('bass', catalog));
+  session.commit([{ op: 'setCount', node: 'osc1', count: 16 }]);
+  session.select(['osc1']);
+  return session;
+}
+
+export const Copies: Story = sidebar(copies);
+
+/** The pattern choices fit at minimum width and take no space when closed. */
+export const SpreadOptions: Story = {
+  ...sidebar(copies, '270px'),
+  play: async ({ canvasElement }) => {
+    const panel = within(canvasElement).getByTestId('stack-section');
+    const button = panel.querySelector<HTMLButtonElement>('[data-spread-kind=frequency]')!;
+    await expect(panel.querySelector('[data-bars]')).toBeNull();
+    await userEvent.click(button);
+    await expect(panel.querySelectorAll('[data-kind]')).toHaveLength(5);
+    await expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
+    await expect(panel.querySelector('[data-kind=same]')).toHaveAttribute('aria-pressed', 'true');
+  },
+};
+
 /** A codebox with no code yet: the button that opens its code, and the problem. */
 export const Problem: Story = sidebar(() => {
   const { doc, created } = applyIntents(

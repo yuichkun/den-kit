@@ -315,7 +315,8 @@ describe('parts', () => {
         );
         assert.equal(made.ok, true);
         await pick(page, ['tone1']);
-        await page.getByTestId('stack-section').locator('summary').click();
+        await page.getByTestId('stack-toggle').click();
+        await page.getByTestId('stack-presets').click();
         await page.getByTestId('stack-section').locator('[data-count="2"]').click();
         await pick(page, ['tone1']);
         if (action === 'shortcut') await page.keyboard.press('Control+Shift+KeyG');
