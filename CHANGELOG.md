@@ -3,6 +3,42 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.6.0 — 2026-12-13
+
+Let anyone play your work in a browser. Choose **Patch → Share…** in the desktop
+app or on [den-kit.app](https://den-kit.app) and sign in with Google if asked.
+Your work stays private until you choose **Share**. The published copy can appear
+in search results.
+
+- Choose **Copy link** to share the address or **Open** to try it yourself.
+  The dialog lists any missing assets or code parts. Your code parts' project
+  files stay on your device.
+- Saving locally leaves the shared copy alone. From the original work, choose
+  **Update share** to put your edits at the same link. To disable the link,
+  choose **Stop sharing** before replacing the work.
+- **Settings → Account** shows your email and lets you sign out. You can create,
+  play, save and export works and write code parts without signing in. AI
+  connections are separate.
+
+### Code parts in the browser
+
+In a recent Chromium browser, the web editor displays saved code parts and
+refreshes the preview when you edit them. Open **Project** →
+**Network and devices for code parts** to see blocked connections and allow
+individual sites.
+Closing the work clears temporary preview data and keeps your saved work.
+
+**Open works from sources you trust.** A code part in the browser can use WebRTC
+even if you haven't allowed any connections. The desktop app restricts WebRTC.
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.6.0-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.6.0-web.zip` includes the browser editor,
+  share player and the files for serving code parts. Use `den-kit-0.6.0-web.zip.sha256`
+  to verify the download.
+
 ## 0.5.0 — 2026-12-13
 
 Open **Assets** on the left and use **+** to add several sounds. You can listen
