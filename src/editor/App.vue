@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// den-kit's shell: the toolbar, the Sound, UI, Code and Project views, the
+// den-kit's shell: the toolbar, the Sound, UI and Project views, the
 // inspector and assets, the AI panel, the keyboard bar, the dialogs and the app's shortcuts.
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch, watchEffect } from 'vue';
 import { VIEW_LABELS, type SeenView } from '../ai/seeing.ts';
@@ -11,7 +11,6 @@ import type { ColourPreview } from './plugin/colour-preview.ts';
 import { COST_LIMITS, formatCpu } from '../work/cost.ts';
 import PatchView from './PatchView.vue';
 import PluginView from './PluginView.vue';
-import CodeView from './CodeView.vue';
 import ProjectView from './ProjectView.vue';
 import Inspector from './Inspector.vue';
 import Sidebar from './Sidebar.vue';
@@ -136,12 +135,10 @@ const limitInspector = (width: number) => Math.max(INSPECTOR_MIN, Math.min(600, 
 const preferredWidth = ref(
   limitInspector(Number(stored('den-kit:inspector-width')) || INSPECTOR_DEFAULT),
 );
-// Code keeps its fixed column. Project has only a rail, with Assets over the files.
+// Project has only a rail, with Assets over the files.
 const project = computed(() => view.value === 'project');
 const inspectorOver = computed(
-  () =>
-    project.value ||
-    (view.value !== 'code' && windowWidth.value < INSPECTOR_MIN + CENTER_MIN_WIDTH),
+  () => project.value || windowWidth.value < INSPECTOR_MIN + CENTER_MIN_WIDTH,
 );
 const selectedTab = ref<'inspector' | 'assets'>('inspector');
 const inspectorOverOpen = ref(false);
@@ -151,14 +148,9 @@ watch([inspectorOver, project], () => {
   inspectorOverOpen.value = false;
   projectFocus = null;
 });
-const canToggleInspector = computed(
-  () => !focusMode.value && (view.value === 'patch' || view.value === 'plugin'),
-);
+const canToggleInspector = computed(() => !focusMode.value && !project.value);
 const panelShown = computed(
-  () =>
-    !focusMode.value &&
-    (view.value === 'code' ||
-      (inspectorOver.value ? inspectorOverOpen.value : inspectorOpen.value)),
+  () => !focusMode.value && (inspectorOver.value ? inspectorOverOpen.value : inspectorOpen.value),
 );
 const activeTab = computed(() => {
   if (!panelShown.value) return null;
@@ -171,7 +163,6 @@ const aiOver = computed(
   () => windowWidth.value - INSPECTOR_MIN - DOCK_MIN_WIDTH < CENTER_MIN_WIDTH,
 );
 const inspectorWidth = computed(() => {
-  if (view.value === 'code') return INSPECTOR_MIN;
   if (inspectorOver.value) return Math.min(preferredWidth.value, windowWidth.value);
   const reserved = !aiOver.value && aiOpen.value && session.requests ? DOCK_MIN_WIDTH : 0;
   return Math.min(preferredWidth.value, windowWidth.value - CENTER_MIN_WIDTH - reserved);
@@ -650,13 +641,6 @@ async function importPatch(e: Event) {
           <i class="ui-mark" aria-hidden="true"></i>{{ VIEW_LABELS.plugin }}
         </button>
         <button
-          :class="{ active: view === 'code' }"
-          data-testid="view-code"
-          @click="switchView('code')"
-        >
-          {{ VIEW_LABELS.code }}
-        </button>
-        <button
           v-if="session.pod"
           :class="{ active: view === 'project' }"
           data-testid="view-project"
@@ -723,12 +707,7 @@ async function importPatch(e: Event) {
             :style="{ width: (panelShown ? inspectorWidth : inspectorColumn) + 'px' }"
             data-testid="inspector-dock"
           >
-            <Sidebar
-              :active="activeTab"
-              :project="project"
-              :fixed="view === 'code'"
-              @select="showPanel"
-            >
+            <Sidebar :active="activeTab" :project="project" @select="showPanel">
               <PluginInspector
                 v-if="view === 'plugin' && pluginEdit"
                 @preview-color="previewColor = $event"
@@ -756,8 +735,7 @@ async function importPatch(e: Event) {
               @fullscreen="setFocus(!focusMode)"
               @edit-canvas="id => (editingCanvas = id)"
             />
-            <ProjectView v-else-if="view === 'project'" ref="projectView" :open="projectFile" />
-            <CodeView v-else />
+            <ProjectView v-else ref="projectView" :open="projectFile" />
             <div
               v-if="banner.length"
               class="banner"

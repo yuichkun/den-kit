@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import {
-  HIGHLIGHT_LIMIT,
-  highlight,
-  highlightLines,
-  languageFor,
-} from '../../../src/editor/highlight.ts';
+import { HIGHLIGHT_LIMIT, highlight, languageFor } from '../../../src/editor/highlight.ts';
 
 const text = (html: string) =>
   html
@@ -30,14 +25,13 @@ describe('syntax colours', () => {
     expect(html).not.toMatch(/<b>/);
     expect(text(html)).toBe(code);
   });
-  it("splits into lines with every line's spans closed (a comment over three lines stays coloured on each)", () => {
+  it('keeps multiline comments and template strings coloured and intact', () => {
     const code = 'const a = 1;\n/* one\n   two\n   three */\nconst b = `x\ny`;';
-    const lines = highlightLines(code, 'typescript');
-    expect(lines).toHaveLength(code.split('\n').length);
-    expect(lines.map(text)).toEqual(code.split('\n'));
-    for (const line of lines) expect(balanced(line), line).toBe(true);
-    expect(lines[2]).toMatch(/^<span class="hljs-comment">   two<\/span>$/);
-    expect(lines[5]).toMatch(/^<span class="hljs-string">y`<\/span>;$/);
+    const html = highlight(code, 'typescript');
+    expect(text(html)).toBe(code);
+    expect(balanced(html)).toBe(true);
+    expect(html).toContain('<span class="hljs-comment">/* one\n   two\n   three */</span>');
+    expect(html).toContain('<span class="hljs-string">`x\ny`</span>');
   });
   it('plain text, unknown files and very long code are escaped, not coloured', () => {
     expect(highlight('<a> & b', 'plaintext')).toBe('&lt;a&gt; &amp; b');

@@ -1978,7 +1978,7 @@ describe('patch editor', () => {
     );
     await page.close();
   });
-  it('import refuses broken files with a reason; export → import round-trips; code view highlights the selection', async () => {
+  it('import refuses broken files with a reason; export → import round-trips', async () => {
     const { page } = await fresh();
     // den-kit keeps one work: the menu says an import replaces it.
     await page.click('[data-testid=patch-menu]');
@@ -2026,12 +2026,9 @@ describe('patch editor', () => {
     });
     await page.waitForFunction(() => (window as any).__kit.doc.value.name === 'Bass');
     await page.locator('.vue-flow__node[data-id="filter1"] header').click();
-    await page.click('[data-testid=view-code]');
-    const hl = page.locator('[data-testid=code-view] .line.hl');
-    await hl.first().waitFor();
-    assert.match(await hl.first().innerText(), /filter1/);
-    // The generated processor is coloured, line by line.
-    assert.ok((await page.locator('[data-testid=code-view] .line .hljs-keyword').count()) > 10);
+    assert.deepEqual(await kit(page, k => k.selection.value), ['filter1']);
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.match(await kit(page, k => k.generated.value.source), /filter1/);
     await page.close();
   });
   it('an import that fails says why, and the same file can be chosen again', async () => {

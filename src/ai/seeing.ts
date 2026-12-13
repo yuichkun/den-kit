@@ -10,7 +10,6 @@ import type { PatchDocument } from '../work/schema.ts';
 export const VIEW_LABELS = {
   patch: 'Sound',
   plugin: 'UI',
-  code: 'Code',
   project: 'Project',
 } as const;
 export type SeenView = keyof typeof VIEW_LABELS;
@@ -66,8 +65,7 @@ export function seeingText(
         : '; no module in sight'
       : '';
     parts.push(`the patch${where}${s.zoom ? ` (zoom ${Math.round(s.zoom * 100)}%${sight})` : ''}`);
-  } else if (s.view === 'code') parts.push('the generated code');
-  else parts.push('the screen project (files and terminal)');
+  } else parts.push('the screen project (files and terminal)');
   if (extra.selection.length)
     parts.push(
       `selected: ${extra.selection

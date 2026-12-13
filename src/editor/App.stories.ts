@@ -74,6 +74,9 @@ export const PublishedInput: Story = {
   play: async context => {
     await meta.play(context);
     const canvas = context.canvasElement;
+    await expect(
+      Array.from(canvas.querySelectorAll('.toolbar .tabs button'), b => b.textContent?.trim()),
+    ).toEqual(['Sound', 'UI']);
     const modules = () => canvas.querySelectorAll('.vue-flow__node').length;
     const before = modules();
     const tab = canvas.querySelector('[data-testid=view-plugin] .ui-mark')!;

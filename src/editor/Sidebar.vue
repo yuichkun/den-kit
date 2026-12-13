@@ -1,16 +1,16 @@
 <script setup lang="ts">
 // The left column keeps each tab mounted and scrolled independently. The rail
-// opens either tab directly. Project has no inspector and Code keeps its column.
+// opens either tab directly. Project has no inspector.
 import { computed, nextTick, ref } from 'vue';
 import { useKeys } from './context.ts';
 import { composing } from './keys.ts';
 import AssetPanel from './plugin/AssetPanel.vue';
 
 type Tab = 'inspector' | 'assets';
-const props = defineProps<{ active: Tab | null; project: boolean; fixed: boolean }>();
+const props = defineProps<{ active: Tab | null; project: boolean }>();
 const emit = defineEmits<{ select: [tab: Tab | null] }>();
 const keyName = useKeys();
-const hint = computed(() => (props.fixed || props.project ? '' : ' (' + keyName('mod+B') + ')'));
+const hint = computed(() => (props.project ? '' : ' (' + keyName('mod+B') + ')'));
 const header = ref<HTMLElement | null>(null);
 
 function open(tab: Tab) {
@@ -99,7 +99,7 @@ function navigate(e: KeyboardEvent) {
           Assets
         </button>
       </div>
-      <div v-if="!fixed" class="tool close">
+      <div class="tool close">
         <button
           :aria-label="active === 'inspector' ? 'Hide inspector' : 'Hide assets'"
           :data-testid="active === 'inspector' ? 'inspector-close' : 'assets-close'"

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { generate, steppedParams } from '../../../src/sound/codegen.ts';
 import { inlineCodebox } from '../../../src/sound/codebox.ts';
+import { CODEBOX_TEMPLATE } from '../../../src/work/codebox-template.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import { emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
@@ -154,15 +155,22 @@ describe('codegen', () => {
       expect(stepped).not.toContain(name);
     }
   });
-  it('maps node lines for the code view', () => {
-    const g = generate(starter('bass', catalog), catalog);
+  it('maps each inlined codebox to its first generated line for compiler diagnostics', () => {
+    const code = (id: string) => `// ${id}\n${CODEBOX_TEMPLATE}`;
+    const doc = build(
+      node('box1', 'kit.codebox', { code: code('box1') }),
+      node('box2', 'kit.codebox', { code: code('box2') }),
+      node('out1', 'kit.out'),
+      wire('box1.out', 'box2.in'),
+      wire('box2.out', 'out1.left'),
+    );
+    const g = generate(doc, catalog);
     const lines = g.source.split('\n');
-    for (const [id, nums] of Object.entries(g.nodeLines))
-      expect(
-        nums.some(n => lines[n - 1]!.includes(id)),
-        id,
-      ).toBe(true);
-    expect(lines[g.nodeLines.filter1![0]! - 1]).toContain('filter1');
+    for (const id of ['box1', 'box2']) {
+      const start = g.codeboxes[id]! - 1;
+      const expected = inlineCodebox(id, code(id)).lines;
+      expect(lines.slice(start, start + expected.length)).toEqual(expected);
+    }
   });
 });
 

@@ -1,8 +1,7 @@
 // Syntax colours for the code den-kit shows and edits (colours only: no language
 // server). highlight.js with the languages a work has: TypeScript and JavaScript
-// (code parts, canvases, codeboxes, the generated processor), JSON, CSS, HTML and
-// SVG, Markdown (AGENTS.md) and shell. Its output is escaped text in spans, so it
-// is safe to put in the page as HTML.
+// (code parts, canvases, codeboxes), JSON, CSS, HTML and SVG, Markdown (AGENTS.md)
+// and shell. Its output is escaped text in spans, so it is safe to put in the page as HTML.
 import hljs from 'highlight.js/lib/core';
 import bash from 'highlight.js/lib/languages/bash';
 import css from 'highlight.js/lib/languages/css';
@@ -47,28 +46,6 @@ export function highlight(code: string, language: CodeLanguage): string {
   } catch {
     return escapeHtml(code);
   }
-}
-
-/** The coloured code line by line: spans open at a line's end are closed there and opened again on the next line. */
-export function highlightLines(code: string, language: CodeLanguage): string[] {
-  const lines: string[] = [];
-  const open: string[] = [];
-  let line = '';
-  for (const piece of highlight(code, language).split(/(<span[^>]*>|<\/span>|\n)/)) {
-    if (!piece) continue;
-    if (piece === '\n') {
-      lines.push(line + '</span>'.repeat(open.length));
-      line = open.join('');
-    } else if (piece.startsWith('<span')) {
-      open.push(piece);
-      line += piece;
-    } else if (piece === '</span>') {
-      open.pop();
-      line += piece;
-    } else line += piece;
-  }
-  lines.push(line + '</span>'.repeat(open.length));
-  return lines;
 }
 
 const BY_EXTENSION: Record<string, CodeLanguage> = {

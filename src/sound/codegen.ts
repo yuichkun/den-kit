@@ -53,8 +53,6 @@ export interface Generated {
   params: ParamInfo[];
   /** Current values for every param, from the document. */
   values: Record<string, number>;
-  /** Generated line ranges (1-based, inclusive) per node, for the code view. */
-  nodeLines: Record<NodeId, number[]>;
   /** First generated line of each inlined codebox (codebox line 1). */
   codeboxes: Record<NodeId, number>;
   probes: Array<{ node: NodeId; channel: number }>;
@@ -102,7 +100,6 @@ class Writer {
   private depth = 0;
   push(line = '') {
     this.lines.push(line ? '  '.repeat(this.depth) + line : '');
-    return this.lines.length;
   }
   indent<T>(fn: () => T): T {
     this.depth++;
@@ -176,7 +173,6 @@ export function generate(
     hash: '',
     params: [],
     values: {},
-    nodeLines: {},
     codeboxes: {},
     probes: [],
     voices: null,
@@ -311,11 +307,6 @@ export function generate(
 
   // ---- Emission --------------------------------------------------------------
   const w = new Writer();
-  // Line marks: body marks are relative to the forSample body writer, declaration marks are final.
-  const bodyMarks: Record<NodeId, number[]> = {};
-  const declMarks: Record<NodeId, number[]> = {};
-  const mark = (id: NodeId, line: number) => (bodyMarks[id] ??= []).push(line);
-  const markDecl = (id: NodeId, line: number) => (declMarks[id] ??= []).push(line);
   const outputs = new Map<string, OutRef>();
   const imports = new Map<string, Set<string>>();
   const need = (module: string, ...names: string[]) => {
@@ -387,15 +378,15 @@ export function generate(
     const count = uses.get(`${id}.${port}`) ?? 0;
     if (count > 1 && !isLeaf(expr)) {
       const read = slot(typeOfOutput(id, port), scope);
-      mark(id, w.push(writeOf(read, expr)));
+      w.push(writeOf(read, expr));
       outputs.set(`${id}.${port}`, { expr: read });
     } else outputs.set(`${id}.${port}`, { expr });
   };
 
-  const materializeInput = (id: NodeId, expr: string, type: 'signal' | 'gate', scope: Scope) => {
+  const materializeInput = (expr: string, type: 'signal' | 'gate', scope: Scope) => {
     if (isLeaf(expr)) return expr;
     const read = slot(type, scope);
-    mark(id, w.push(writeOf(read, expr)));
+    w.push(writeOf(read, expr));
     return read;
   };
 
@@ -583,7 +574,7 @@ export function generate(
     const n = node(id),
       d = def(id);
     // Labels stay out of the source so renaming never recompiles.
-    const start = () => mark(id, w.push(`at('${id}'); // ${d.title}`));
+    const start = () => w.push(`at('${id}'); // ${d.title}`);
     const inputsOf = () => catalog.inputs(n);
     switch (d.kind) {
       case 'widget':
@@ -605,12 +596,12 @@ export function generate(
         const [left, right] = inputsOf();
         const hasRight = edgesInto(doc, id, 'right').some(e => live(e.from.node));
         const l = slot('signal', 'global');
-        mark(id, w.push(writeOf(l, `select(reset, f32(0), ${inputExpr(n, left!, scope)})`)));
+        w.push(writeOf(l, `select(reset, f32(0), ${inputExpr(n, left!, scope)})`));
         if (hasRight) {
           const r = slot('signal', 'global');
-          mark(id, w.push(writeOf(r, `select(reset, f32(0), ${inputExpr(n, right!, scope)})`)));
-          mark(id, w.push(`const outL = ${l}, outR = ${r};`));
-        } else mark(id, w.push(`const outL = ${l}, outR = outL;`));
+          w.push(writeOf(r, `select(reset, f32(0), ${inputExpr(n, right!, scope)})`));
+          w.push(`const outL = ${l}, outR = ${r};`);
+        } else w.push(`const outL = ${l}, outR = outL;`);
         return;
       }
       case 'prim': {
@@ -620,7 +611,7 @@ export function generate(
         for (const port of inputsOf()) {
           let expr = inputExpr(n, port, scope);
           if (port.materialize || (multi[port.id] ?? 0) > 1)
-            expr = materializeInput(id, expr, port.type, scope);
+            expr = materializeInput(expr, port.type, scope);
           exprs[port.id] = expr;
         }
         for (const m of d.imports ?? []) need(m.module, ...m.names);
@@ -629,14 +620,11 @@ export function generate(
         exprVars.add(jsName(id));
         if (keys.length === 1) {
           const name = jsName(id);
-          mark(id, w.push(`const ${name} = ${result[keys[0]!]};`));
+          w.push(`const ${name} = ${result[keys[0]!]};`);
           bindOutput(id, keys[0]!, name, scope);
         } else {
           const name = jsName(id);
-          mark(
-            id,
-            w.push(`const ${name} = { ${keys.map(k => `${k}: ${result[k]}`).join(', ')} };`),
-          );
+          w.push(`const ${name} = { ${keys.map(k => `${k}: ${result[k]}`).join(', ')} };`);
           for (const k of keys) bindOutput(id, k, `${name}.${k}`, scope);
         }
         return;
@@ -658,7 +646,7 @@ export function generate(
           )
             expr = `select(clear, f32(0), ${expr})`;
           // den ticks read their arguments several times internally; pass slots, never big expressions.
-          const input = materializeInput(id, expr, port.type, scope);
+          const input = materializeInput(expr, port.type, scope);
           if (
             scope === 'voice' &&
             n.type === 'den.samplePlayer' &&
@@ -685,7 +673,7 @@ export function generate(
         }
         const name = jsName(id);
         exprVars.add(name);
-        mark(id, w.push(`const ${name} = ${call};`));
+        w.push(`const ${name} = ${call};`);
         if (d.kind === 'codebox')
           for (const p of n.ports?.outputs ?? []) bindOutput(id, p.id, `${name}.${p.id}`, scope);
         else if (d.kit)
@@ -705,7 +693,7 @@ export function generate(
             if (!meant.has(field)) return `${name}.${field}`;
             if (!fields.has(field)) {
               const read = slot('signal', scope);
-              mark(id, w.push(writeOf(read, `${name}.${field}`)));
+              w.push(writeOf(read, `${name}.${field}`));
               fields.set(field, read);
             }
             return fields.get(field)!;
@@ -729,23 +717,15 @@ export function generate(
   const readHistories = (scope: Scope) => {
     for (const id of histories[scope]) {
       const read = slot('signal', scope);
-      mark(
-        id,
-        w.push(
-          `at('${id}'); ${writeOf(read, `hist.read(${histRef(id)})`)} // History: last sample`,
-        ),
-      );
+      w.push(`at('${id}'); ${writeOf(read, `hist.read(${histRef(id)})`)} // History: last sample`);
       outputs.set(`${id}.out`, { expr: read });
     }
   };
   const writeHistories = (scope: Scope) => {
     for (const id of histories[scope]) {
       const n = node(id);
-      mark(
-        id,
-        w.push(
-          `hist.write(${histRef(id)}, ${inputExpr(n, catalog.inputs(n)[0]!, scope)}); // History: store for next sample`,
-        ),
+      w.push(
+        `hist.write(${histRef(id)}, ${inputExpr(n, catalog.inputs(n)[0]!, scope)}); // History: store for next sample`,
       );
     }
   };
@@ -762,28 +742,17 @@ export function generate(
           w.push('policy.voices.forEach((voice, n) => {');
           w.indent(() => {
             const vid = voiceInNode.id;
-            mark(vid, w.push(`at('${vid}'); // Voice In: den createInstrument voice controls`));
+            w.push(`at('${vid}'); // Voice In: den createInstrument voice controls`);
             if (voiceInstances.length) w.push('const p = parts[n];');
-            mark(vid, w.push('const v = voice.read();'));
-            mark(
-              vid,
-              w.push(
-                'voiceControls.write(n * 3, reset.or(rendered.read().and(live.read().not())).or(v.active.not()).or(cleared.read(n)));',
-              ),
+            w.push('const v = voice.read();');
+            w.push(
+              'voiceControls.write(n * 3, reset.or(rendered.read().and(live.read().not())).or(v.active.not()).or(cleared.read(n)));',
             );
-            mark(
-              vid,
-              w.push(
-                'voiceControls.write(n * 3 + 1, v.gate.and(voiceControls.read(n * 3).not()));',
-              ),
+            w.push('voiceControls.write(n * 3 + 1, v.gate.and(voiceControls.read(n * 3).not()));');
+            w.push(
+              'voiceControls.write(n * 3 + 2, voice.takeRetrigger().or(deferredRetrigger.read(n)));',
             );
-            mark(
-              vid,
-              w.push(
-                'voiceControls.write(n * 3 + 2, voice.takeRetrigger().or(deferredRetrigger.read(n)));',
-              ),
-            );
-            mark(vid, w.push('const clear = voiceControls.read(n * 3);'));
+            w.push('const clear = voiceControls.read(n * 3);');
             // Retrigger fade. voiceFade per voice: [position, gain, velocity, level].
             // Position 0 is idle; 1..fadeOut fades the old note out while the new one
             // waits (the voice keeps the old gate, note and velocity); then the voice
@@ -808,17 +777,11 @@ export function generate(
                 'voiceNote.write(n, select(voiceTake.read(n), voiceNote.read(n), v.note));',
                 'voiceFade.write(n * 4 + 2, select(voiceTake.read(n), voiceFade.read(n * 4 + 2), v.velocity));',
               ])
-                mark(vid, w.push(line));
-            mark(
-              vid,
-              w.push(
-                'const gate = voiceControls.read(n * 3 + 1), trigger = voiceControls.read(n * 3 + 2);',
-              ),
+                w.push(line);
+            w.push(
+              'const gate = voiceControls.read(n * 3 + 1), trigger = voiceControls.read(n * 3 + 2);',
             );
-            mark(
-              vid,
-              w.push('deferredRetrigger.write(n, clear.and(trigger).and(v.active).and(v.gate));'),
-            );
+            w.push('deferredRetrigger.write(n, clear.and(trigger).and(v.active).and(v.gate));');
             const note = fade ? 'voiceNote.read(n)' : 'v.note';
             bindOutput(vid, 'pitch', `tuning.read(${note}.max(0))`, 'voice');
             bindOutput(vid, 'note', `f32(${note})`, 'voice');
@@ -832,26 +795,19 @@ export function generate(
               const mixNode = node(m);
               const [inPort, donePort] = catalog.inputs(mixNode);
               const hasIn = edgesInto(doc, m, 'in').some(e => live(e.from.node));
-              mark(m, w.push(`at('${m}'); // Voice Mix: sum active voices`));
+              w.push(`at('${m}'); // Voice Mix: sum active voices`);
               if (hasIn) {
                 const input = materializeInput(
-                  m,
                   inputExpr(mixNode, inPort!, 'voice'),
                   'signal',
                   'voice',
                 );
-                mark(
-                  m,
-                  w.push(
-                    `${jsName(m)} = ${jsName(m)}.add(select(v.active.and(clear.not()), ${fade ? `${input}.mul(voiceFade.read(n * 4 + 1))` : input}, f32(0)));`,
-                  ),
+                w.push(
+                  `${jsName(m)} = ${jsName(m)}.add(select(v.active.and(clear.not()), ${fade ? `${input}.mul(voiceFade.read(n * 4 + 1))` : input}, f32(0)));`,
                 );
                 if (fade)
-                  mark(
-                    m,
-                    w.push(
-                      `voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).max(${input}.abs())));`,
-                    ),
+                  w.push(
+                    `voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).max(${input}.abs())));`,
                   );
               }
               if (!done && edgesInto(doc, m, 'done').some(e => live(e.from.node)))
@@ -873,11 +829,8 @@ export function generate(
                 const previous = slot('gate', 'voice');
                 const waiting = slot('gate', 'voice');
                 const tail = `${waiting}.and(${active}).and(${previous}.or(${input}.not()))`;
-                mark(
-                  id,
-                  w.push(writeOf(waiting, `clear.not().and(select(gate, ${input}, ${tail}))`)),
-                );
-                mark(id, w.push(writeOf(previous, input)));
+                w.push(writeOf(waiting, `clear.not().and(select(gate, ${input}, ${tail}))`));
+                w.push(writeOf(previous, input));
                 done += `.and(${waiting}.not().or(${input}))`;
               }
             }
@@ -903,11 +856,8 @@ export function generate(
           w.push('healthBad.write(bad);');
         }
         probeNodes.forEach((probe, channel) => {
-          mark(
-            probe.id,
-            w.push(
-              `probes.ch(${channel}).at(i).write(${inputExpr(probe, catalog.inputs(probe)[0]!, 'global')});`,
-            ),
+          w.push(
+            `probes.ch(${channel}).at(i).write(${inputExpr(probe, catalog.inputs(probe)[0]!, 'global')});`,
           );
         });
         w.push('panic.write(false);');
@@ -1047,13 +997,8 @@ export function generate(
         mode === 'mono'
           ? `{ mode: 'mono', capacity: 1, heldCapacity: ${Number(c.heldCapacity ?? 16)}, legato: ${Boolean(c.legato)} }`
           : `{ mode: 'poly', capacity: ${capacity}, heldCapacity: ${Number(c.heldCapacity ?? 16)} }`;
-      markDecl(voiceInNode.id, out.push(`at('${voiceInNode.id}');`));
-      markDecl(
-        voiceInNode.id,
-        out.push(
-          `const policy = instantiate(voicePolicy, ${policyConfig}, { name: 'kit_voices' });`,
-        ),
-      );
+      out.push(`at('${voiceInNode.id}');`);
+      out.push(`const policy = instantiate(voicePolicy, ${policyConfig}, { name: 'kit_voices' });`);
       out.push("const midi = event.midi({ from: 'main', name: 'midi' });");
       out.push("const rendered = state.bool(false).named('kit_rendered');");
       out.push(
@@ -1109,22 +1054,12 @@ export function generate(
     for (const line of assetLines) out.push(line);
     if (instanceLines.length) {
       out.push('const blocks = {');
-      out.indent(() =>
-        instanceLines.forEach(line => {
-          const id = line.slice(0, line.indexOf(':')).replace(/\$$/, '');
-          markDecl(id, out.push(line));
-        }),
-      );
+      out.indent(() => instanceLines.forEach(line => out.push(line)));
       out.push('};');
     }
     if (voiceInstances.length) {
       out.push('const parts = policy.voices.map((_, n) => ({');
-      out.indent(() =>
-        voiceInstances.forEach(line => {
-          const id = line.slice(0, line.indexOf(':')).replace(/\$$/, '');
-          markDecl(id, out.push(line));
-        }),
-      );
+      out.indent(() => voiceInstances.forEach(line => out.push(line)));
       out.push('}));');
     }
     out.push('return { process() {');
@@ -1144,10 +1079,7 @@ export function generate(
       }
       out.push('forSample(i => {');
     });
-    const bodyOffset = out.line;
     for (const line of body) out.lines.push(line);
-    for (const [id, lines] of Object.entries(bodyMarks))
-      (declMarks[id] ??= []).push(...lines.map(l => l + bodyOffset));
     out.indent(() => {
       out.push('});');
       if (voiceInNode)
@@ -1163,7 +1095,6 @@ export function generate(
     hash: hashString(source),
     params,
     values,
-    nodeLines: declMarks,
     codeboxes: codeboxLines,
     probes: probeNodes.map((p, channel) => ({ node: p.id, channel })),
     voices: voiceInNode ? { node: voiceInNode.id, capacity, mode } : null,

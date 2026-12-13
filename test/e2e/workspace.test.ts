@@ -296,15 +296,15 @@ describe('the UI view', () => {
   }
 
   for (const exit of ['Leave full screen', 'browser exit']) {
-    it(`returns to Code on ${exit}`, async () => {
+    it(`returns to Project on ${exit}`, async () => {
       const { page } = await openKit(h);
-      await page.getByTestId('view-code').click();
+      await page.getByTestId('view-project').click();
       await page.keyboard.press('Control+Shift+KeyF');
       await page.waitForFunction(() => document.fullscreenElement !== null);
       if (exit === 'browser exit') await page.evaluate(() => document.exitFullscreen());
       else await page.getByTestId('leave-focus').click();
       await page.getByTestId('leave-focus').waitFor({ state: 'hidden' });
-      assert.ok(await page.getByTestId('code-view').isVisible());
+      assert.ok(await page.getByTestId('project-view').isVisible());
       await page.close();
     });
   }

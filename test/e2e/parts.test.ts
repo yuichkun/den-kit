@@ -516,19 +516,16 @@ describe('parts', () => {
     await page.dblclick('.vue-flow__node[data-id="level1"] header');
     await page.waitForSelector('.vue-flow__node[data-id="box9"] .mod.error');
     assert.equal(await page.locator('.vue-flow__node[data-id="gain1"] .mod.error').count(), 0);
-    // The code view highlights what the part became.
+    // Removing the broken codebox clears the error and the part compiles again.
     await page.keyboard.press('Escape');
-    await page.click('.vue-flow__node[data-id="level1"] header');
+    await page.waitForSelector('.vue-flow__node[data-id="level1"] .mod.error');
     await kit(page, k => {
       const r = k.commit([{ op: 'removeNode', id: 'box9' }]);
       if (!r.ok) throw r.error;
     });
-    await waitCompiled(page);
-    await page.click('[data-testid=view-code]');
-    await page.waitForSelector('.code-view .line.hl');
-    assert.ok(
-      (await page.locator('.code-view .line.hl').first().textContent())!.includes('level1_gain1'),
-    );
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await page.waitForSelector('.vue-flow__node[data-id="level1"] .mod:not(.error)');
+    assert.match(await kit(page, k => k.generated.value.source), /level1_gain1/);
     assert.deepEqual(errors, []);
     await page.close();
   });

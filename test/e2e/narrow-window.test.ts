@@ -240,26 +240,6 @@ describe('the left inspector', () => {
     await page.close();
   });
 
-  it('keeps Code scrolled and offers its fixed inspector without a toggle shortcut', async () => {
-    const { page, errors } = await openKit(h);
-    await waitCompiled(page);
-    await page.getByTestId('view-code').click();
-    const code = page.getByTestId('code-view').locator('pre');
-    await code.evaluate(el => (el.scrollTop = 100));
-    const pos = await code.evaluate(el => el.scrollTop);
-    assert.ok(pos > 0);
-    assert.equal(await page.getByTestId('inspector-close').count(), 0);
-    await page.getByTestId('inspector-tab').hover();
-    assert.equal(await page.getByRole('tooltip').count(), 0);
-    await page.getByTestId('assets-tab').click();
-    assert.ok(await page.getByTestId('asset-panel').isVisible());
-    await page.getByTestId('inspector-tab').click();
-    assert.ok(await page.getByTestId('inspector').isVisible());
-    assert.equal(await code.evaluate(el => el.scrollTop), pos);
-    assert.deepEqual(errors, []);
-    await page.close();
-  });
-
   it('overlays Assets above the keyboard and gives way to the AI panel', async () => {
     const { page, errors } = await openKit(h, { viewport: { width: 720, height: 600 } });
     await waitCompiled(page);

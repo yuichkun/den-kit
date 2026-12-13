@@ -562,10 +562,11 @@ describe('sketching for the AI', () => {
       await page.keyboard.press('Escape');
       await page.keyboard.press('Backspace');
       assert.equal(await kit(page, (k, id) => k.doc.value.nodes[id].panel ?? null, knob), null);
-      // On a view the pen does not draw on (the code), the keys are that view's: Tab moves the focus.
+      // The pen does not draw in Project. Tab still moves the focus there.
       await page.keyboard.press('p');
       await page.waitForSelector('[data-testid=ink-bar]');
-      await page.click('[data-testid=view-code]');
+      await page.click('[data-testid=view-project]');
+      await page.waitForSelector('[data-testid=project-view]');
       assert.equal(await kit(page, k => k.inking.value), 'pen');
       await page.evaluate(() => ((window as any).__focused = document.activeElement));
       await page.keyboard.press('Tab');

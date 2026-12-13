@@ -48,7 +48,6 @@ const gen = (hash: string): Generated => ({
   hash,
   params: [],
   values: {},
-  nodeLines: {},
   codeboxes: {},
   probes: [],
   voices: null,

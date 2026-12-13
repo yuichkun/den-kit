@@ -53,13 +53,11 @@ describe('key names', () => {
     assert.doesNotMatch(await overlay.innerText(), /type a request/);
     assert.match(await overlay.innerText(), /play/);
     assert.match(await overlay.innerText(), /Sound ⇄ UI/);
-    for (const [id, name] of [
-      ['patch-menu', 'Patch ▾'],
-      ['view-patch', 'Sound'],
-      ['view-plugin', 'UI'],
-      ['view-code', 'Code'],
-    ] as const)
-      assert.equal((await page.getByTestId(id).textContent())?.trim(), name);
+    assert.equal((await page.getByTestId('patch-menu').textContent())?.trim(), 'Patch ▾');
+    assert.deepEqual(
+      (await page.locator('.toolbar .tabs button').allTextContents()).map(label => label.trim()),
+      ['Sound', 'UI', 'Project'],
+    );
     assert.deepEqual(errors, []);
     await page.close();
   });
