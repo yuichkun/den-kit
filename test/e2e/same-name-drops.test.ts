@@ -86,10 +86,10 @@ describe('two quick drops of files whose names give the same path', () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.waitForSelector('[data-testid=ui-view]');
     await page.keyboard.press('Control+KeyE');
     await page.waitForSelector('[data-testid=plugin-edit].active');
-    await dropOneByOne(page, '[data-testid=plugin-view] .stage', 'picture');
+    await dropOneByOne(page, '[data-testid=ui-view] .stage', 'picture');
     const pictures = () =>
       kit(page, k =>
         Object.values<any>(k.doc.value.ui.elements)
@@ -113,7 +113,7 @@ describe('two quick drops of files whose names give the same path', () => {
   it('on the patch: each sound gets its Sampler and its own file', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
-    await dropOneByOne(page, '[data-testid=patch-view]', 'sound');
+    await dropOneByOne(page, '[data-testid=sound-view]', 'sound');
     const samplers = () =>
       kit(page, k =>
         Object.values<any>(k.doc.value.nodes)

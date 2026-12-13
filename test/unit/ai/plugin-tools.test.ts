@@ -280,6 +280,15 @@ describe('kit_apply_ops shorthands', () => {
     expect(k1.panel!.x).toBeGreaterThanOrEqual(16);
   });
 
+  it('can publish an input for the plugin without adding a cable', () => {
+    const doc = starter('bass', catalog);
+    const target = { node: 'filter1', port: 'resonance' };
+    const { intents } = expandOps(doc, catalog, [{ op: 'addControl', for: target, publish: true }]);
+    const after = applyIntents(doc, intents, catalog).doc;
+    expect(after.nodes.knob1?.binding).toEqual(target);
+    expect(after.edges).toEqual(doc.edges);
+  });
+
   it('addControl refuses what cannot work, saying what to do', () => {
     const doc = starter('bass', catalog);
     const fail = (op: Record<string, unknown>) => {

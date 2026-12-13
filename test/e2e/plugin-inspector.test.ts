@@ -1,4 +1,4 @@
-// The plugin inspector reads the same work as the patch, including assets,
+// The UI inspector reads the same work as the patch, including assets,
 // controls added after a readout, and colour references.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ after(async () => {
 
 async function edit(page: Page) {
   await page.keyboard.press('Control+Alt+KeyE');
-  await page.getByTestId('plugin-view').waitFor();
+  await page.getByTestId('ui-view').waitFor();
   await page.keyboard.press('Control+KeyE');
   await page.waitForSelector('[data-testid=plugin-edit].active');
 }
@@ -25,7 +25,7 @@ async function edit(page: Page) {
 it('marks a dropped WAV as used until its Sampler lets it go', async () => {
   const { page, errors } = await openKit(h);
   await waitCompiled(page);
-  await page.getByTestId('patch-view').evaluate(target => {
+  await page.getByTestId('sound-view').evaluate(target => {
     // 16 silent samples at 48 kHz.
     const bytes = Uint8Array.from(
       atob(
@@ -321,7 +321,7 @@ async function narrowInspector() {
   return { page, errors, inspector };
 }
 
-describe('plugin inspector at minimum width', () => {
+describe('UI inspector at minimum width', () => {
   it('edits one background and undoes a picture import with its change of mode', async () => {
     const { page, errors, inspector } = await narrowInspector();
     const bg = inspector.getByTestId('plugin-background');

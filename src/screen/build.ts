@@ -1,6 +1,7 @@
 // From a patch to its plugin window: the look resolved to CSS variables, and
 // the widgets (with their values, ranges, probes and skins) and decorations in
 // stacking order, ready for PluginWindow to draw.
+import { controlWithValues } from '../work/bindings.ts';
 import { defaultValue, type Catalog, type PortDef } from '../work/catalog.ts';
 import type { PatchDocument, PatchNode } from '../work/schema.ts';
 import { CONTROL_OF, DEFAULT_SKIN } from '../work/skins.ts';
@@ -35,7 +36,9 @@ const CONTROL_KEYS: Partial<Record<WidgetType, ReadonlyArray<'value' | 'x' | 'y'
 };
 
 const isWidget = (n: PatchNode, catalog: Catalog) =>
-  (WIDGET_TYPES as readonly string[]).includes(n.type) && catalog.find(n.type)?.kind === 'widget';
+  !n.patchOnly &&
+  (WIDGET_TYPES as readonly string[]).includes(n.type) &&
+  catalog.find(n.type)?.kind === 'widget';
 /** Widgets on the plugin, in patch order. */
 export function panelWidgets(doc: PatchDocument, catalog: Catalog): PatchNode[] {
   return Object.values(doc.nodes).filter(n => n.panel && isWidget(n, catalog));
@@ -101,7 +104,8 @@ export function lookVars(doc: Pick<PatchDocument, 'panel' | 'ui'>): Record<strin
 export function pluginSpec(doc: PatchDocument, catalog: Catalog, generated: ProbeList): PluginSpec {
   const controls: PluginSpec['controls'] = {};
   for (const n of Object.values(doc.nodes))
-    if (isWidget(n, catalog)) controls[n.id] = widgetSpec(n, catalog, generated, doc);
+    if (isWidget(n, catalog))
+      controls[n.id] = widgetSpec(controlWithValues(doc, n, catalog), catalog, generated, doc);
   const placed = panelWidgets(doc, catalog);
   const items: PluginItem[] = [];
   for (const id of stackOrder(

@@ -16,9 +16,9 @@ test(
     const host = await startHarness({ bridge: false, pod: true });
     try {
       const { page } = await openKit(host);
-      const plugin = page.getByTestId('view-plugin');
-      const project = page.getByTestId('view-project');
-      await plugin.click();
+      const uiTab = page.getByTestId('view-ui');
+      const codeTab = page.getByTestId('view-code');
+      await uiTab.click();
       await page.keyboard.press('Control+KeyE');
       await page.waitForSelector('[data-testid=plugin-edit].active');
       await page.keyboard.press('Shift+Space');
@@ -30,16 +30,16 @@ test(
       const file = 'src/parts/wave.ts';
       const label = (value: string) =>
         page.getByText(value, { exact: true }).first().waitFor({ timeout: 45_000 });
-      await project.click();
+      await codeTab.click();
       await page.locator('[data-file="src/parts/wave.ts"]').click();
       const editor = page.getByTestId('file-text');
       await editor.fill((await editor.inputValue()).replace('Colour', 'Tint'));
       await page.getByTestId('file-keep').click();
-      await plugin.click();
+      await uiTab.click();
       await label('Tint');
       // A comment changes the source fingerprint but can leave the built files identical.
       const previous = await page.evaluate(() => window.__kit.codeParts!.built.value!.from);
-      await project.click();
+      await codeTab.click();
       await page.locator('[data-file="src/parts/wave.ts"]').click();
       await editor.fill('// Wave colour\n' + (await editor.inputValue()));
       await page.getByTestId('file-keep').click();
@@ -52,18 +52,18 @@ test(
         previous,
         { timeout: 45_000 },
       );
-      await plugin.click();
+      await uiTab.click();
       await page.waitForSelector('[data-code-state=ready]');
       await label('Tint');
-      await project.click();
+      await codeTab.click();
       await shell.fill("sed -i 's/Tint/Shade/' " + file);
       await shell.press('Enter');
-      await plugin.click();
+      await uiTab.click();
       await label('Shade');
-      await project.click();
+      await codeTab.click();
       await shell.fill("sed 's/Shade/Hue/' " + file + ' > wave.tmp && mv wave.tmp ' + file);
       await shell.press('Enter');
-      await plugin.click();
+      await uiTab.click();
       await label('Hue');
       await page.keyboard.press('Control+z');
       await label('Shade');
@@ -74,7 +74,7 @@ test(
         first,
         { timeout: 120_000 },
       );
-      await project.click();
+      await codeTab.click();
       await shell.fill("echo 'second work' > work-note.txt");
       await shell.press('Enter');
       await page.waitForFunction(
@@ -91,7 +91,7 @@ test(
         first,
         { timeout: 120_000 },
       );
-      await plugin.click();
+      await uiTab.click();
       await page.waitForSelector('[data-code-state=ready]', { timeout: 45_000 });
       await page.waitForFunction(() =>
         Object.values(window.__kit.pod!.parts.value).some(

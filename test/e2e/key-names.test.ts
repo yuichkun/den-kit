@@ -27,9 +27,9 @@ const shown = (page: Page): Promise<string[]> =>
     document.body.innerText,
   ]);
 
-async function pluginEdit(page: Page) {
+async function editUI(page: Page) {
   await page.keyboard.press('Control+Alt+KeyE');
-  await page.waitForSelector('[data-testid=plugin-view]');
+  await page.waitForSelector('[data-testid=ui-view]');
   await page.keyboard.press('Control+KeyE');
   await page.waitForSelector('[data-testid=plugin-edit].active');
 }
@@ -52,6 +52,22 @@ describe('key names', () => {
     await overlay.waitFor();
     assert.doesNotMatch(await overlay.innerText(), /type a request/);
     assert.match(await overlay.innerText(), /play/);
+    assert.match(await overlay.innerText(), /Sound ⇄ UI/);
+    assert.equal((await page.getByTestId('patch-menu').textContent())?.trim(), 'Patch ▾');
+    assert.deepEqual(
+      (await page.locator('.toolbar .tabs button').allTextContents()).map(label => label.trim()),
+      ['Sound', 'UI', 'Code'],
+    );
+    const masks = new Set<string>();
+    for (const view of ['sound', 'ui', 'code']) {
+      const icon = page.getByTestId(`view-${view}`).locator(`.${view}-mark`);
+      assert.ok(await icon.isVisible(), view);
+      assert.equal(await icon.getAttribute('aria-hidden'), 'true');
+      const mask = await icon.evaluate(el => getComputedStyle(el).maskImage);
+      assert.notEqual(mask, 'none');
+      masks.add(mask);
+    }
+    assert.equal(masks.size, 3, 'each tab has a distinct icon');
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -62,11 +78,11 @@ describe('key names', () => {
         start: false,
         initScript: onSystem(system),
       });
-      await page.waitForSelector('[data-testid=view-patch]');
+      await page.waitForSelector('[data-testid=view-sound]');
       const start = await shown(page);
       await page.click('[data-testid=start-overlay]');
       await waitCompiled(page);
-      await pluginEdit(page);
+      await editUI(page);
       const all = [...start, ...(await shown(page))];
       const dock = page.getByTestId('inspector-dock');
       assert.doesNotMatch(await dock.innerText(), /Ctrl\+B/);
@@ -81,7 +97,13 @@ describe('key names', () => {
         [],
       );
       const text = all.join('\n');
-      for (const name of ['Patch (Ctrl+Alt+E switches)', 'Ctrl+Z', 'Shift+Space', 'Ctrl+Shift+F'])
+      for (const name of [
+        'Sound (Ctrl+Alt+E switches)',
+        'UI (Ctrl+Alt+E switches)',
+        'Ctrl+Z',
+        'Shift+Space',
+        'Ctrl+Shift+F',
+      ])
         assert.ok(text.includes(name), `${name} is not shown`);
       assert.deepEqual(errors, []);
       await page.close();
@@ -146,7 +168,8 @@ describe('key names', () => {
     const { page, errors } = await openKit(h, { initScript: onSystem('macOS') });
     await waitCompiled(page);
     const text = (await shown(page)).join('\n');
-    assert.ok(text.includes('Patch (⌥⌘E switches)'), text);
+    assert.ok(text.includes('Sound (⌥⌘E switches)'), text);
+    assert.ok(text.includes('UI (⌥⌘E switches)'), text);
     assert.ok(!text.includes('Ctrl+'), text);
     await page.getByTestId('inspector-close').hover();
     assert.match(await page.getByTestId('inspector-dock').getByRole('tooltip').innerText(), /⌘B/);
@@ -157,7 +180,7 @@ describe('key names', () => {
   it('Ctrl+Alt+V spreads the selection down instead of pasting', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
-    await pluginEdit(page);
+    await editUI(page);
     for (const name of ['rect', 'rect', 'rect']) {
       await page.keyboard.press('Shift+Space');
       await page.keyboard.type(name);

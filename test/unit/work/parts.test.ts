@@ -19,7 +19,7 @@ import {
 import { flatten, MAX_EXPANDED, partIdFor, scopeHere, usesOf } from '../../../src/work/parts.ts';
 import { formatIssue } from '../../../src/work/issues.ts';
 import { documentHash, parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
-import { PATCH_VERSION, type PatchDocument } from '../../../src/work/schema.ts';
+import { BASE_PATCH_VERSION, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { validate } from '../../../src/work/validate.ts';
 
@@ -931,7 +931,7 @@ describe('saving and loading parts', () => {
     const doc = nestedDoc();
     const text = serializeDocument(doc);
     const data = JSON.parse(text);
-    expect(data.version).toBe(PATCH_VERSION);
+    expect(data.version).toBe(BASE_PATCH_VERSION);
     expect(Object.keys(data.parts).sort()).toEqual(['inner', 'tone']);
     expect(Object.values(data.nodes).some(n => (n as { iface?: unknown }).iface)).toBe(false);
     const read = parseDocument(text, catalog);

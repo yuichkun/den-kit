@@ -1,5 +1,5 @@
 // The shape of a node descriptor (NodeDef) and the Catalog of them; the
-// descriptors are in src/sound/blocks. The patch view, validation, code generation
+// descriptors are in src/sound/blocks. The Sound view, validation, code generation
 // and the AI-facing descriptions all derive from the descriptors, which absorb
 // den's differing tick signatures.
 import type { ConfigValue, PatchNode, PortId, SignalType, Value } from './schema.ts';
@@ -67,6 +67,8 @@ export interface PortDef {
   /** Absolute AudioParam bounds (what den accepts). */
   min?: number;
   max?: number;
+  /** The parameter moves in whole numbers. */
+  integer?: boolean;
   /** Comfortable knob range; defaults to min/max. */
   uiMin?: number;
   uiMax?: number;
@@ -243,7 +245,7 @@ export class Catalog {
   alwaysSteps(node: PatchNode, port: PortDef): boolean {
     const unit =
       port.unit ?? (this.find(node.type)?.kind === 'widget' ? node.config.unit : undefined);
-    return port.type === 'gate' || unit === 'note' || unit === 'st';
+    return port.type === 'gate' || !!port.integer || unit === 'note' || unit === 'st';
   }
 
   /** Inputs drawn as big knobs on the module (a part shows its first parameters). */
@@ -305,6 +307,7 @@ export function checkPortValue(port: PortDef, value: unknown): string | undefine
       : `${port.id} is a gate: use true or false`;
   if (typeof value !== 'number' || !Number.isFinite(value))
     return `${port.id} must be a finite number`;
+  if (port.integer && !Number.isInteger(value)) return `${port.id} must be an integer`;
   const { low, high } = boundsOf(port);
   if (value < low) return `${port.id} must be >= ${low}${port.unit ? ` ${port.unit}` : ''}`;
   if (value > high) return `${port.id} must be <= ${high}${port.unit ? ` ${port.unit}` : ''}`;
@@ -313,7 +316,7 @@ export function checkPortValue(port: PortDef, value: unknown): string | undefine
 
 export function clampPortValue(port: PortDef, value: number): number {
   const { low, high } = boundsOf(port);
-  return Math.min(high, Math.max(low, value));
+  return Math.min(high, Math.max(low, port.integer ? Math.round(value) : value));
 }
 
 /** The lowest and highest value a port takes. A control's min may be above its max: it then runs the other way. */

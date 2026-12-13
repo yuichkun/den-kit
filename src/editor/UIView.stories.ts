@@ -1,4 +1,4 @@
-// The plugin view (PluginView.vue) in Storybook: den-kit's bar and stage around a work's plugin
+// The UI view (UIView.vue) in Storybook: den-kit's bar and stage around a work's plugin
 // screen, which keeps the work's own look in every theme, and in Edit the plugin's inspector
 // (plugin/PluginInspector.vue) beside it, as in the window.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
@@ -7,13 +7,14 @@ import type { ColourPreview } from './plugin/colour-preview.ts';
 import { catalog } from '../sound/blocks/index.ts';
 import { WORKS } from '../screen/showcase/index.ts';
 import PluginInspector from './plugin/PluginInspector.vue';
-import PluginView from './PluginView.vue';
+import UIView from './UIView.vue';
 import { editorParameters, mount, storySession } from './story-frame.ts';
 
 const acid = () => WORKS.find(w => w.id === 'acid')!.build(catalog);
 
 const meta = {
-  title: 'Editor/Plugin',
+  id: 'editor-plugin',
+  title: 'Editor/UI',
   tags: ['editor', '!autodocs'],
   parameters: editorParameters,
 } satisfies Meta;
@@ -26,7 +27,7 @@ export const Play: Story = {
   render: () =>
     mount(storySession(acid()), () =>
       h('div', { class: 'main wide', style: 'height:100vh' }, [
-        h('div', { class: 'workspace' }, [h(PluginView, { edit: false })]),
+        h('div', { class: 'workspace' }, [h(UIView, { edit: false })]),
       ]),
     ),
 };
@@ -43,9 +44,7 @@ const edit = (selected: string[]): Story => ({
             onPreviewColor: (color: ColourPreview | null) => (preview.value = color),
           }),
         ]),
-        h('div', { class: 'workspace' }, [
-          h(PluginView, { edit: true, previewColor: preview.value }),
-        ]),
+        h('div', { class: 'workspace' }, [h(UIView, { edit: true, previewColor: preview.value })]),
       ]),
     );
   },

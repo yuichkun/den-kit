@@ -4,7 +4,8 @@
 // theme, background, colours, fonts, default skins and CSS). The layer list
 // is available for every selection.
 import { computed, ref, watch } from 'vue';
-import { THEMES, type PanelRect } from '../../work/schema.ts';
+import { CONTROL_TYPES, controlFamily } from '../../work/bindings.ts';
+import { edgesOf, THEMES, type PanelRect } from '../../work/schema.ts';
 import {
   CONTROL_KINDS,
   CONTROL_OF,
@@ -49,7 +50,7 @@ import { vLabelled } from '../labelled.ts';
 const emit = defineEmits<{
   (e: 'edit-canvas', id: string): void;
   (e: 'action', name: string): void;
-  (e: 'open-project', path?: string): void;
+  (e: 'open-code', path?: string): void;
   (e: 'preview-color', preview: ColourPreview | null): void;
 }>();
 const session = useSession();
@@ -78,17 +79,66 @@ const control = computed<ControlKind | undefined>(() =>
 const rect = computed<PanelRect | undefined>(() => element.value?.rect ?? node.value?.panel);
 const controls = computed(() =>
   Object.values(doc.value.nodes).filter(
-    n => CONTROL_OF[n.type] && !['ui.keyboard', 'ui.scope', 'ui.meter'].includes(n.type),
+    n => !n.patchOnly && (controlFamily(n.type) || n.type === 'ui.xy'),
   ),
 );
-// ---- a part's face: controls wired to one use's parameters (or its face on the plugin) can become the part's face ----
+const controlTypes = computed(() => {
+  const family = controlFamily(node.value?.type ?? '');
+  return CONTROL_TYPES.filter(type => controlFamily(type) === family);
+});
+function changeControl(event: Event) {
+  const field = event.target as HTMLSelectElement;
+  const type = controlTypes.value.find(t => t === field.value);
+  const n = node.value;
+  if (n && type && !commit([{ op: 'setControlType', node: n.id, type }], 'Change control').ok)
+    field.value = n.type;
+}
+
+// The first axis is a draft. Choosing the second links both in one undo step.
+const axes = ['x', 'y'] as const;
+const targets = computed(() =>
+  control.value === 'xy' ? controls.value.filter(n => controlFamily(n.type) === 'signal') : [],
+);
+const wiredPad = computed(
+  () => node.value?.type === 'ui.xy' && edgesOf(doc.value, node.value.id).length > 0,
+);
+const pair = ref({ x: '', y: '' });
+function resetPair() {
+  pair.value = { x: node.value?.xyBindings?.x ?? '', y: node.value?.xyBindings?.y ?? '' };
+}
+watch([() => node.value?.id, () => node.value?.xyBindings, wiredPad], resetPair, {
+  immediate: true,
+});
+watch(targets, options => {
+  if (axes.some(axis => pair.value[axis] && !options.some(n => n.id === pair.value[axis])))
+    resetPair();
+});
+function linkAxes(bindings: { x: string; y: string } | null) {
+  if (!node.value || wiredPad.value) return;
+  if (
+    !commit(
+      [{ op: 'setXYBindings', node: node.value.id, bindings }],
+      bindings ? 'Link XY pad' : 'Unlink XY pad',
+    ).ok
+  )
+    resetPair();
+}
+function chooseAxis(axis: 'x' | 'y', id: string) {
+  pair.value[axis] = id;
+  const { x, y } = pair.value;
+  if (x && y) linkAxes({ x, y });
+}
+// A part's face can be made from the controls of one use.
 const faceUse = computed(() => {
   const sel = selected.value,
     d = doc.value;
   if (!sel.length) return null;
   const uses = new Set<string>();
   for (const id of sel) {
-    if (!d.nodes[id]) continue;
+    const control = d.nodes[id];
+    if (!control) continue;
+    const bound = control.binding && d.nodes[control.binding.node];
+    if (bound?.type === 'kit.part' && !bound.inside) uses.add(bound.id);
     for (const e of Object.values(d.edges)) {
       const to = d.nodes[e.to.node];
       if (e.from.node === id && to?.type === 'kit.part' && to.inside === undefined) uses.add(to.id);
@@ -605,7 +655,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           <button
             type="button"
             data-testid="open-part-file"
-            @click="emit('open-project', partPath(element.part))"
+            @click="emit('open-code', partPath(element.part))"
           >
             Open its file
           </button>
@@ -660,7 +710,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     <!-- one control -->
     <template v-else-if="node && control">
       <div class="section">
-        <h3>{{ control }}</h3>
+        <h3>{{ controlTypes.length ? 'Parameter' : control === 'xy' ? 'XY pad' : control }}</h3>
         <div v-labelled class="row">
           <label>Label</label
           ><input
@@ -694,6 +744,45 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             @update="v => v !== null && setRect({ h: v })"
           />
         </div>
+        <div v-if="controlTypes.length" v-labelled class="row">
+          <label>Control</label>
+          <select :value="node.type" @change="changeControl">
+            <option v-for="type in controlTypes" :key="type" :value="type">
+              {{ session.catalog.get(type).title }}{{ type === 'ui.button' ? ' (hold)' : '' }}
+            </option>
+          </select>
+        </div>
+        <template v-else-if="control === 'xy'">
+          <div v-for="axis in axes" v-labelled :key="axis" class="row">
+            <label>{{ axis === 'x' ? 'X axis' : 'Y axis' }}</label>
+            <select
+              class="as-written"
+              :value="pair[axis]"
+              :disabled="wiredPad || targets.length < 2"
+              @change="chooseAxis(axis, ($event.target as HTMLSelectElement).value)"
+            >
+              <option value="" :disabled="!!node.xyBindings">Choose a parameter</option>
+              <option
+                v-for="c in targets"
+                :key="c.id"
+                :value="c.id"
+                :disabled="c.id === pair[axis === 'x' ? 'y' : 'x']"
+              >
+                {{ c.label ? `${c.label} · ${c.id}` : c.id }}
+              </option>
+            </select>
+          </div>
+          <div v-if="wiredPad" class="row muted small">
+            Disconnect this pad in Sound to link its axes.
+          </div>
+          <div v-else-if="targets.length < 2" class="row muted small">
+            This pad needs two knobs or sliders. Add them in UI or publish inputs in Sound.
+          </div>
+          <div v-else-if="node.xyBindings" class="row">
+            <button type="button" @click="linkAxes({ x: pair.y, y: pair.x })">Swap axes</button>
+            <button type="button" @click="linkAxes(null)">Unlink</button>
+          </div>
+        </template>
         <SkinEditor
           :control="control"
           :value="node.style?.skin"
@@ -827,7 +916,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     <!-- the plugin itself -->
     <template v-else>
       <div class="section">
-        <h3>Plugin</h3>
+        <h3>UI</h3>
         <div v-labelled class="row geometry">
           <label>Size</label
           ><NumberField
@@ -838,8 +927,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             label="Width"
             @update="
               v =>
-                v &&
-                commit([{ op: 'setPanelSize', width: v, height: doc.panel.height }], 'Plugin size')
+                v && commit([{ op: 'setPanelSize', width: v, height: doc.panel.height }], 'UI size')
             "
           /><NumberField
             :value="doc.panel.height"
@@ -849,8 +937,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             label="Height"
             @update="
               v =>
-                v &&
-                commit([{ op: 'setPanelSize', width: doc.panel.width, height: v }], 'Plugin size')
+                v && commit([{ op: 'setPanelSize', width: doc.panel.width, height: v }], 'UI size')
             "
           />
         </div>
@@ -1027,9 +1114,8 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     <div v-if="facePart" class="section" data-testid="face-section">
       <h3>Part face</h3>
       <div class="muted small">
-        Controls of {{ faceUse }} ({{ facePart.name }}). Saved as its face, every use of
-        {{ facePart.name }} can put the same screen on the plugin; uses whose face is on the plugin
-        now follow.
+        Save the controls of {{ faceUse }} as the face of {{ facePart.name }}. Every use of this
+        part with a face in the UI follows the same design.
       </div>
       <button class="primary as-written" data-testid="save-face" @click="saveFace">
         Save as {{ facePart.name }}'s face

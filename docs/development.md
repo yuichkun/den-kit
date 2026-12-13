@@ -24,7 +24,7 @@ Open [http://127.0.0.1:5180/](http://127.0.0.1:5180/).
 [Using den-kit](usage.md) covers the supported browser and the basic workflow.
 
 The development host saves works in this browser profile. To edit patches without
-project tools, run `KIT_POD_OFF=1 vp run dev` and open it in a fresh browser profile.
+code tools, run `KIT_POD_OFF=1 vp run dev` and open it in a fresh browser profile.
 
 The version at the bottom of Settings identifies the Git commit used for the build.
 Refresh the development page after switching branches. Rebuild a desktop app to pick up
@@ -44,15 +44,15 @@ module's audio, as a host such as a DAW does. The module runs before the page's 
 event. The development server bundles it once, with what it imports; restart
 `vp run dev` after you change it.
 
-### Project workspace
+### Code workspace
 
-Code parts and the Project workspace use
+Code parts and the **Code** tab use
 [BrowserPod](https://browserpod.io/), which runs a Linux environment in the
 browser. Each work uses a separate project disk. The page downloads BrowserPod's runtime
 on first use. Project commands run offline, and den-kit opens registry access for package
 installation.
 
-The Project tab shows startup progress and provides a terminal, source editor
+The **Code** tab shows startup progress and provides a terminal, source editor
 and checks. First startup includes package installation and requires internet access.
 
 The development server serves the editor on 127.0.0.1 and the fixed
@@ -236,4 +236,4 @@ Use `--real` for a longer exercise including live edits. These checks require ac
 and the npm registry.
 Run `vp run desktop:check --real --delay`
 separately to have a scripted local model build a delay and an interactive Three.js
-screen. This uses the app's project tools and needs port 11434 free on loopback.
+screen. This uses the app's code tools and needs port 11434 free on loopback.

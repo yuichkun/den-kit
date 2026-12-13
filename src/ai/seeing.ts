@@ -1,19 +1,28 @@
 // What the person is looking at: which view, the plugin's mode, the
-// patch view's zoom and the modules in sight, what is selected, the notes held.
+// Sound view's zoom and the modules in sight, what is selected, the notes held.
 // Every LLM request carries one short line of it, so "this", "here" and "what
 // I see" mean the same to the AI as to the person; with screen sharing on, the
 // AI can also see it as a picture (kit_look as "seen").
 import type { Catalog } from '../work/catalog.ts';
 import type { PatchDocument } from '../work/schema.ts';
 
-export type SeenView = 'patch' | 'plugin' | 'code' | 'project';
+export const VIEW_LABELS = { sound: 'Sound', ui: 'UI', code: 'Code' } as const;
+export type SeenView = keyof typeof VIEW_LABELS;
+
+/** Tools and sketches refer to the patch or plugin shown in the tab. */
+export const VIEW_TARGET = { sound: 'patch', ui: 'plugin', code: null } as const;
+export const TARGET_LABELS = {
+  [VIEW_TARGET.sound]: VIEW_LABELS.sound,
+  [VIEW_TARGET.ui]: VIEW_LABELS.ui,
+};
+
 export interface Seeing {
   view: SeenView;
   /** The plugin is being edited (not played). */
   edit: boolean;
   /** The plugin fills the screen. */
   full: boolean;
-  /** The patch view's zoom, and the modules in sight (ids). */
+  /** The Sound view's zoom, and the modules in sight (ids). */
   zoom?: number;
   inView?: string[];
   /** The plugin's scale on screen (1 = its design size). */
@@ -47,11 +56,11 @@ export function seeingText(
   },
 ): string {
   const parts: string[] = [];
-  if (s.view === 'plugin')
+  if (s.view === 'ui')
     parts.push(
       `the plugin, ${s.edit ? 'editing it' : 'playing it'}${s.full ? ' (full screen)' : ''}${s.scale ? ` at ${Math.round(s.scale * 100)}% of its design size` : ''}`,
     );
-  else if (s.view === 'patch') {
+  else if (s.view === 'sound') {
     const where = extra.inside ? ` inside part ${extra.inside}` : '';
     const sight = s.inView
       ? s.inView.length
@@ -59,8 +68,7 @@ export function seeingText(
         : '; no module in sight'
       : '';
     parts.push(`the patch${where}${s.zoom ? ` (zoom ${Math.round(s.zoom * 100)}%${sight})` : ''}`);
-  } else if (s.view === 'code') parts.push('the generated code');
-  else parts.push('the screen project (files and terminal)');
+  } else parts.push('the Code tab (files and terminal)');
   if (extra.selection.length)
     parts.push(
       `selected: ${extra.selection

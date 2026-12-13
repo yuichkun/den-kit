@@ -460,7 +460,7 @@ describe('finishing a plugin', () => {
       pictures.push(picture);
       return clean(doc, picture);
     };
-    deps.seen = async () => ({ looking: 'patch', text: 'Patch view' });
+    deps.seen = async () => ({ looking: 'patch', text: 'Sound view' });
     expect((await edit(ws)).success).toBe(true);
     expect((await ws.call('kit_look', { as: 'seen', view: 'patch' })).success).toBe(true);
     expect(pictures).toEqual([]);

@@ -105,7 +105,7 @@ describe('duplicating a selection', () => {
     await page.keyboard.press('ControlOrMeta+KeyA');
     assert.ok((await selected(page, 'node')).includes('osc1'));
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.getByTestId('plugin-view').waitFor();
+    await page.getByTestId('ui-view').waitFor();
     await page.keyboard.press('Control+KeyE');
     await page.waitForSelector('[data-testid=plugin-edit].active');
     const state = () =>
@@ -151,7 +151,7 @@ describe('the patch selection after an add', () => {
     assert.deepEqual(await edgeIds(page), before, 'the cable selected before is still there');
     // The same with Tab search.
     await page.evaluate(id => (window as any).__kit.selectEdges([id]), cable);
-    await page.locator('[data-testid=patch-view] .vue-flow__pane').hover();
+    await page.locator('[data-testid=sound-view] .vue-flow__pane').hover();
     await page.keyboard.press('Tab');
     await page.fill('[data-testid=palette-search]', 'reverb');
     await page.keyboard.press('Enter');
@@ -191,7 +191,7 @@ describe('undo on the patch', () => {
   it('clears the canvas and inspector selection when the selected copies disappear', async () => {
     const { page } = await openKit(h, { startScreen: true, start: false });
     await page.getByTestId('start-screen').locator('[data-card=bass]').click();
-    await page.getByTestId('view-patch').click();
+    await page.getByTestId('view-sound').click();
     await waitCompiled(page);
     await node(page, 'osc1').locator('header').click();
     await node(page, 'filter1')

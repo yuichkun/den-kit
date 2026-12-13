@@ -4,6 +4,7 @@
 // (addControl, putFace, makeScreenPart, placeMyPart, wearLook; bundled pictures by
 // id). Pure functions over the patch;
 // llm-workspace.ts calls them.
+import { controlWithValues } from '../work/bindings.ts';
 import type { Catalog } from '../work/catalog.ts';
 import type { Transaction } from '../work/history.ts';
 import { OpError, previewIntents, type Intent } from '../work/ops.ts';
@@ -54,7 +55,7 @@ const rectText = (r: { x: number; y: number; w: number; h: number }) =>
   `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}`;
 const isWidget = (doc: PatchDocument, catalog: Catalog, id: string) => {
   const n = doc.nodes[id];
-  return !!n && !!CONTROL_OF[n.type] && catalog.find(n.type)?.kind === 'widget';
+  return !!n && !n.patchOnly && !!CONTROL_OF[n.type] && catalog.find(n.type)?.kind === 'widget';
 };
 
 function fillText(f: Fill): string {
@@ -154,10 +155,14 @@ export function pluginSource(
       throw new Error(
         `No decoration or control "${id}". On the plugin: ${stackOrder(doc.ui, []).join(', ') || 'nothing'}.`,
       );
-    const { label, panel, style, values, config } = n;
+    const { label, panel, style, values, config, binding, xyBindings } = controlWithValues(
+      doc,
+      n,
+      catalog,
+    );
     return [
       {
-        text: `Control ${id} (${n.type}):\n${JSON.stringify({ label, panel: panel ?? null, style, values, config }, null, 1)}`,
+        text: `Control ${id} (${n.type}):\n${JSON.stringify({ label, panel: panel ?? null, style, values, config, binding, xyBindings }, null, 1)}`,
         covers: key =>
           within(key, `node:${id}`) &&
           (['', 'label', 'panel', 'style'].includes(fieldOf(key)) ||
@@ -422,7 +427,7 @@ function assetKind(a: AssetMeta): string {
 }
 
 function widgetLine(doc: PatchDocument, catalog: Catalog, id: string): string {
-  const n = doc.nodes[id]!;
+  const n = controlWithValues(doc, doc.nodes[id]!, catalog);
   const control = CONTROL_OF[n.type]!;
   const out: Record<string, unknown> = { id, control, label: n.label ?? id };
   if (n.panel) out.panel = n.panel;
@@ -442,7 +447,9 @@ function widgetLine(doc: PatchDocument, catalog: Catalog, id: string): string {
   const drives = Object.values(doc.edges)
     .filter(e => e.from.node === id)
     .map(e => `${e.from.port === 'out' ? '' : `${e.from.port} `}→ ${e.to.node}.${e.to.port}`);
-  if (drives.length) out.drives = drives;
+  if (n.binding) drives.push('→ ' + n.binding.node + '.' + n.binding.port);
+  if (n.xyBindings) out.axes = n.xyBindings;
+  else if (drives.length) out.drives = drives;
   else if (['ui.knob', 'ui.slider', 'ui.toggle', 'ui.button', 'ui.xy'].includes(n.type))
     out.drives = 'nothing (not wired)';
   return JSON.stringify(out);
@@ -545,7 +552,7 @@ export function uiReference(
       ].join('\n');
     case 'code':
       if (!workspace)
-        return 'Project tools are unavailable here. Keep existing code part builds and use updateElement to change their rect and props. For new drawing or interaction use kit_ui_reference "canvas".';
+        return 'Code tools are unavailable here. Keep existing code part builds and use updateElement to change their rect and props. For new drawing or interaction use kit_ui_reference "canvas".';
       return [
         "Code parts: parts of the work's screen project, a real web project (Vite + TypeScript, ESLint, git) in the pod — a Linux environment in the person's browser with bash, Node and npm. kit_bash runs commands in its folder; kit_read_file / kit_write_file read and write its files. Its AGENTS.md is the guide: read it first.",
         "A part is src/parts/<name>.ts (name: lowercase letters, digits, dashes) with export default part({ props?, interactive?, mount(root, kit) }). kit gives: kit.value(id) / kit.norm(id) / kit.on(id, fn) (the patch's controls; src/kit/controls.ts lists them with their ranges and is made by den-kit), kit.set(id, v) / kit.setNorm(id, n) with kit.begin() / kit.end() around a drag (one undo step), kit.audio.level / peak / wave (256) / spectrum (64), kit.frame(fn) (one animation loop), kit.props, kit.look and the --dk-* CSS variables, kit.size, kit.mode, kit.asset(id).",
@@ -656,6 +663,7 @@ export function expandOps(
           {
             node: String(target.node ?? ''),
             port: String(target.port ?? ''),
+            publish: op.publish === true,
             type: op.type as ControlType | undefined,
             label: typeof op.label === 'string' ? op.label : undefined,
             panel: op.panel as never,
@@ -841,6 +849,14 @@ export function describeUiOp(op: Intent): string | null {
       return `− ${op.id}`;
     case 'setRect':
       return `place ${op.id}`;
+    case 'setControlType':
+      return `${op.node} as ${op.type}`;
+    case 'setXYBindings':
+      return op.bindings
+        ? `${op.node} plays ${op.bindings.x} and ${op.bindings.y}`
+        : `unlink ${op.node}`;
+    case 'setPatchOnly':
+      return op.patchOnly ? `unpublish ${op.node}` : `publish ${op.node}`;
     case 'setPanel':
       return op.panel ? `${op.node} on the plugin` : `${op.node} off the plugin`;
     case 'setStyle':
@@ -974,7 +990,17 @@ export function screenChanged(
     return JSON.stringify(
       Object.values(doc.nodes)
         .filter(n => n.panel && isWidget(doc, catalog, n.id))
-        .map(n => [n.id, n.panel, n.style, n.label, n.config, wired.has(n.id)]),
+        .map(n => [
+          n.id,
+          n.type,
+          n.binding,
+          n.xyBindings,
+          n.panel,
+          n.style,
+          n.label,
+          n.config,
+          wired.has(n.id),
+        ]),
     );
   };
   return face(before) !== face(after);

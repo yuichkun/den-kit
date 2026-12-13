@@ -158,7 +158,7 @@ export function storySession(doc: PatchDocument = starter('bass', catalog)): Kit
 }
 
 /**
- * Waits until the patch view in `canvas` has fitted its modules and cables in view, which it does
+ * Waits until the Sound view in `canvas` has fitted its modules and cables in view, which it does
  * once they are drawn with the theme's fonts.
  */
 export async function patchDrawn(canvas: HTMLElement) {

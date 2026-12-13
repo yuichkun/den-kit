@@ -6,6 +6,8 @@
 // touches or points at (by the positions of the things on the view), so the AI
 // gets the marks in words as well as on the picture.
 
+import { TARGET_LABELS } from './seeing.ts';
+
 export type MarkKind = 'pen' | 'marker' | 'rect' | 'arrow' | 'note' | 'text';
 export type SketchView = 'plugin' | 'patch';
 export interface Box {
@@ -334,11 +336,12 @@ export function onlyPointing(readings: readonly MarkReading[]): boolean {
   );
 }
 
-/** "3 marks on the plugin", "a mark on the patch and 2 on the plugin". */
+/** "3 marks in UI", "a mark in Sound and 2 in UI". */
 export function sketchSummary(parts: readonly Pick<SketchPart, 'view' | 'marks'>[]): string {
   return parts
     .map(
-      (p, i) => `${p.marks === 1 ? 'a mark' : `${p.marks}${i ? '' : ' marks'}`} on the ${p.view}`,
+      (p, i) =>
+        `${p.marks === 1 ? 'a mark' : `${p.marks}${i ? '' : ' marks'}`} in ${TARGET_LABELS[p.view]}`,
     )
     .join(' and ');
 }

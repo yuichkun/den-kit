@@ -116,7 +116,7 @@ it('signs in, shares, updates the same link on request and stops sharing', async
   );
   await page.keyboard.press('Escape');
 
-  // With no project tools, the source stays private and the missing files are named after upload.
+  // With no code tools, the source stays private and the missing files are named after upload.
   await page.evaluate(() => {
     const edit = window.__kit.commit([
       { op: 'setName', name: 'Second bass' },

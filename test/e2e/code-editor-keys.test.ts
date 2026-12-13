@@ -1,7 +1,7 @@
-// Tab in den-kit's code editors (a codebox's, a canvas's and the Project tab's)
+// Tab in den-kit's code editors (a codebox's, a canvas's and the Code tab's)
 // indents as typing would: what is typed right after it lands after the indent,
 // and ⌘Z takes back the indent and what was typed before it, step by step.
-// In Project, leaving the view or creating a file asks before dropping a draft.
+// In Code, leaving the view or creating a file asks before dropping a draft.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Locator, Page } from 'playwright';
@@ -20,14 +20,12 @@ after(async () => {
 
 it('asks before deleting an empty project file and respects cancellation', async () => {
   const { page, errors } = await openKit(h);
-  await page.getByTestId('view-project').click();
+  await page.getByTestId('view-code').click();
   const path = 'src/parts/empty.ts';
   await page.getByPlaceholder('src/parts/new.ts').fill(path);
-  await page.getByTestId('project-files').getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByTestId('code-files').getByRole('button', { name: 'New', exact: true }).click();
   const file = page.locator(`[data-file="${path}"]`);
-  const remove = page
-    .getByTestId('project-view')
-    .getByRole('button', { name: 'Delete', exact: true });
+  const remove = page.getByTestId('code-view').getByRole('button', { name: 'Delete', exact: true });
   for (const accept of [false, true]) {
     let prompt = '';
     page.once('dialog', async dialog => {
@@ -45,12 +43,10 @@ it('asks before deleting an empty project file and respects cancellation', async
 
 it('asks before losing a project draft to another view or a new file', async () => {
   const { page, errors } = await openKit(h);
-  await page.getByTestId('view-project').click();
+  await page.getByTestId('view-code').click();
   const field = page.getByTestId('file-text');
   const path = 'src/parts/second.ts';
-  const create = page
-    .getByTestId('project-files')
-    .getByRole('button', { name: 'New', exact: true });
+  const create = page.getByTestId('code-files').getByRole('button', { name: 'New', exact: true });
   const file = page.locator(`[data-file="${path}"]`);
   const prompts: string[] = [];
   let discard = false;
@@ -60,27 +56,31 @@ it('asks before losing a project draft to another view or a new file', async () 
     else await dialog.dismiss();
   });
   await field.fill('my draft');
-  await page.getByTestId('view-patch').click();
+  await page.getByTestId('view-sound').click();
   assert.equal(await field.inputValue(), 'my draft');
   await page.keyboard.press('Control+Alt+KeyE');
+  assert.equal(await field.inputValue(), 'my draft');
+  await page.getByTestId('patch-menu').click();
+  await page.getByTestId('menu-new').click();
+  assert.equal(await page.getByTestId('start-screen').count(), 0);
   assert.equal(await field.inputValue(), 'my draft');
   await page.getByPlaceholder('src/parts/new.ts').fill(path);
   await create.click();
   assert.equal(await file.count(), 0);
   assert.equal(await field.inputValue(), 'my draft');
-  assert.equal(prompts.length, 3);
+  assert.equal(prompts.length, 4);
   assert.ok(prompts.every(message => message.includes('without keeping')));
   discard = true;
   await create.click();
   assert.equal(await file.count(), 1);
   assert.equal(await field.inputValue(), '');
-  assert.equal(prompts.length, 4);
+  assert.equal(prompts.length, 5);
   await field.fill('export const value = 1;');
   await page.getByTestId('file-keep').click();
-  await page.getByTestId('view-patch').click();
-  await page.getByTestId('patch-view').waitFor();
-  assert.equal(prompts.length, 4, 'leaving a kept file needs no confirmation');
-  await page.getByTestId('view-project').click();
+  await page.getByTestId('view-sound').click();
+  await page.getByTestId('sound-view').waitFor();
+  assert.equal(prompts.length, 5, 'leaving a kept file needs no confirmation');
+  await page.getByTestId('view-code').click();
   await file.click();
   assert.equal(await field.inputValue(), 'export const value = 1;');
   assert.deepEqual(errors, []);
@@ -91,7 +91,11 @@ it('asks before losing a project draft to another view or a new file', async () 
 async function indentAndUndo(page: Page, field: Locator) {
   const original = await field.inputValue();
   await field.click();
-  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
+  assert.equal(
+    await field.evaluate((el: HTMLTextAreaElement) => el.selectionStart),
+    original.length,
+  );
   await page.keyboard.type('abcdef');
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('Tab');
@@ -128,7 +132,7 @@ describe('Tab in the code editors', () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.waitForSelector('[data-testid=ui-view]');
     await page.keyboard.press('Control+KeyE');
     await page.waitForSelector('[data-testid=plugin-edit].active');
     await page.keyboard.press('Shift+Space');
@@ -146,43 +150,10 @@ describe('Tab in the code editors', () => {
   it("indents a project file's text as typing does", async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
-    await page.click('[data-testid=view-project]');
-    await page.waitForSelector('[data-testid=project-view]');
+    await page.click('[data-testid=view-code]');
+    await page.waitForSelector('[data-testid=code-view]');
     await indentAndUndo(page, page.locator('[data-testid=file-text]'));
     assert.deepEqual(errors, []);
     await page.close();
   });
-});
-
-it('reports whether copying the processor actually succeeds', async () => {
-  const { page, errors } = await openKit(h);
-  await waitCompiled(page);
-  await page.getByTestId('view-code').click();
-  const copy = page.getByTestId('code-view').getByRole('button', { name: 'Copy' });
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: () => Promise.reject(new DOMException('Denied', 'NotAllowedError')) },
-    });
-  });
-  await copy.click();
-  await page.getByTestId('toast').filter({ hasText: 'Could not copy' }).waitFor();
-  assert.equal(await page.getByText('Copied the generated processor.').count(), 0);
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      value: {
-        writeText: async (text: string) => {
-          (window as any).copied = text;
-        },
-      },
-    });
-  });
-  await copy.click();
-  await page.getByText('Copied the generated processor.').waitFor();
-  assert.equal(
-    await page.evaluate(() => (window as any).copied),
-    await kit(page, k => k.generated.value.source),
-  );
-  assert.deepEqual(errors, []);
-  await page.close();
 });

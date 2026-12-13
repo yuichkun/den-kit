@@ -291,7 +291,7 @@ export async function bootBrowserPod(options: BrowserPodOptions): Promise<PodHos
       'This work is open in another window.',
       'Close that window and try again.',
     );
-  options.log?.('Loading project tools…');
+  options.log?.('Loading code tools…');
   const { BrowserPod } = await import('@leaningtech/browserpod');
   if (!BrowserPod)
     throw new PodUnavailable(
@@ -325,7 +325,7 @@ export async function bootBrowserPod(options: BrowserPodOptions): Promise<PodHos
     installing?.abort();
     installing = open ? new AbortController() : undefined;
   });
-  options.log?.('Preparing the project terminal…');
+  options.log?.('Preparing the terminal…');
   await host.init();
   return host;
 }

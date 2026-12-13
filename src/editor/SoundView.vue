@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Patch canvas (Vue Flow). The document is the source of truth: Vue Flow only
+// The Sound view shows the patch on a Vue Flow canvas. The document is the source of truth: Vue Flow only
 // renders it; every user gesture becomes a session.commit() intent.
 import { useTouches } from './touches.ts';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
@@ -25,7 +25,7 @@ import { createsCycle } from '../work/scope.ts';
 import type { Intent } from '../work/ops.ts';
 import { assetsOf } from '../work/ui.ts';
 import { typeOfPath } from '../work/files.ts';
-import type { PatchEdge } from '../work/schema.ts';
+import { isPluginOnly, type PatchNode, type PatchEdge } from '../work/schema.ts';
 import { scopeHere } from '../work/parts.ts';
 import { copiesOf } from '../work/stacks.ts';
 import { useKeys, useSession } from './context.ts';
@@ -75,7 +75,7 @@ const gridAt = (screen: Point) => onGrid(flow.screenToFlowCoordinate(screen));
 const dragging = ref<Record<string, Point>>({});
 
 // Inside a part the view shows its nodes; problems found in the use we came through are shown on them.
-const here = (node: { inside?: string }) => node.inside === session.scope.value;
+const here = (node: PatchNode) => !isPluginOnly(node) && node.inside === session.scope.value;
 const issuesByNode = computed(() => {
   const map = new Map<string, typeof session.issues.value>();
   const path = session.partPath.value;
@@ -102,6 +102,18 @@ const nodes = computed(() => {
   const connected = new Map<string, string[]>();
   for (const e of Object.values(doc.edges))
     (connected.get(e.to.node) ?? connected.set(e.to.node, []).get(e.to.node)!).push(e.to.port);
+  const published = new Map<string, string[]>();
+  for (const n of Object.values(doc.nodes)) {
+    const target =
+      n.binding ??
+      (!n.patchOnly && session.catalog.find(n.type)?.kind === 'widget'
+        ? { node: n.id, port: 'value' }
+        : null);
+    if (target)
+      (published.get(target.node) ?? published.set(target.node, []).get(target.node)!).push(
+        target.port,
+      );
+  }
   const list = Object.values(doc.nodes)
     .filter(here)
     .map(node => ({
@@ -113,6 +125,7 @@ const nodes = computed(() => {
         node,
         issues: issuesByNode.value.get(node.id) ?? [],
         connected: connected.get(node.id) ?? [],
+        published: published.get(node.id),
         scope: scopeOf(node.id),
         touch: touches.value.get(node.id),
       },
@@ -339,7 +352,9 @@ function onNodesChange(changes: NodeChange[]) {
         if (node) node.selected = true;
       } else set.delete(c.id);
     }
-  session.select([...set].filter(id => session.doc.value.nodes[id]));
+  session.select(
+    [...set].filter(id => session.doc.value.nodes[id] && here(session.doc.value.nodes[id]!)),
+  );
 }
 function onEdgesChange(changes: EdgeChange[]) {
   const set = new Set(selectedEdges.value);
@@ -539,7 +554,8 @@ function onEnter(e: KeyboardEvent): boolean {
     composing(e) ||
     e.defaultPrevented ||
     typing(e) ||
-    (e.target instanceof Element && e.target.closest('button, [role=button], [role=switch]')) ||
+    (e.target instanceof Element &&
+      e.target.closest('button, summary, [role=button], [role=switch]')) ||
     palette.value ||
     startScreenOpen() ||
     codeEditorOpen() ||
@@ -555,7 +571,7 @@ function partName(id: string) {
   const part = session.doc.value.nodes[id]?.part;
   return (part && session.doc.value.parts[part]?.name) || id;
 }
-/** Breadcrumbs: Patch › Tone › Inner. */
+/** Breadcrumbs: Sound › Tone › Inner. */
 const crumbs = computed(() =>
   session.partPath.value.map((id, i) => ({ id, depth: i + 1, name: partName(id) })),
 );
@@ -591,7 +607,9 @@ function addAt(type: string, x: number, y: number) {
   }
   const node = type.startsWith('part:')
     ? { type: 'kit.part', part: type.slice(5), pos, inside }
-    : { type, pos, inside };
+    : type === 'kit.int'
+      ? { type: 'kit.value', pos, inside, config: { integer: true } }
+      : { type, pos, inside, ...(type.startsWith('ui.') && { patchOnly: true as const }) };
   const r = commit([{ op: 'addNode', node }], `Add ${type}`);
   if (r.ok) selectAdded(r.created);
 }
@@ -794,15 +812,24 @@ function keptBoxes() {
   const epoch = session.loadEpoch.value;
   return () =>
     Object.fromEntries(
-      Object.values(session.doc.value.nodes).map(n => {
-        const size = session.loadEpoch.value === epoch ? sizes[n.id] : undefined;
-        return [n.id, { x: n.pos.x, y: n.pos.y, w: size?.w ?? 160, h: size?.h ?? 100 }];
-      }),
+      Object.values(session.doc.value.nodes)
+        .filter(n => !isPluginOnly(n))
+        .map(n => {
+          const size = session.loadEpoch.value === epoch ? sizes[n.id] : undefined;
+          return [n.id, { x: n.pos.x, y: n.pos.y, w: size?.w ?? 160, h: size?.h ?? 100 }];
+        }),
     );
 }
 /** Drawing on the patch: the pen is in hand while the person looks at the patch. */
-const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'patch');
+const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'sound');
 onMounted(() => {
+  // Returning from UI Edit selects the module that owns the parameter.
+  const selected = session.selection.value;
+  const modules = session.doc.value.nodes;
+  if (selected.some(id => modules[id] && isPluginOnly(modules[id]!))) {
+    const owners = selected.map(id => modules[id]?.binding?.node ?? id);
+    session.select([...new Set(owners.filter(id => modules[id] && here(modules[id]!)))]);
+  }
   window.addEventListener('keydown', onKey);
   window.addEventListener('keydown', onEnter, true);
   session.viewDetails = viewDetails;
@@ -825,9 +852,9 @@ defineExpose({ openPalette, fit });
     <GridPalette @add="addAtCenter" />
     <div
       ref="wrapper"
-      class="patch-view"
+      class="sound-view"
       tabindex="0"
-      data-testid="patch-view"
+      data-testid="sound-view"
       @pointerdown.capture="startBox"
       @pointerup.capture="endBox"
       @lostpointercapture="releaseBox"
@@ -903,7 +930,7 @@ defineExpose({ openPalette, fit });
             title="The main patch"
             @click="session.leavePart(Infinity)"
           >
-            Patch
+            Sound
           </button>
           <template v-for="c in crumbs" :key="c.id"
             ><span class="sep">›</span
@@ -945,24 +972,24 @@ defineExpose({ openPalette, fit });
   display: flex;
   flex-direction: column;
 }
-.patch-view {
+.sound-view {
   position: relative;
   flex: 1;
   outline: none;
   background: var(--app-canvas);
 }
-.patch-view .vue-flow__node-kit {
+.sound-view .vue-flow__node-kit {
   padding: 0;
   border: 0;
   background: transparent;
   width: auto;
   border-radius: var(--radius-module);
 }
-.patch-view .replace-sound {
+.sound-view .replace-sound {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
-.patch-view .replace-sound::after {
+.sound-view .replace-sound::after {
   content: 'Replace sound';
   position: absolute;
   top: -8px;
@@ -977,36 +1004,36 @@ defineExpose({ openPalette, fit });
   pointer-events: none;
 }
 /* The canvas's rule in the theme's grid color (the Background draws it). */
-.patch-view .vue-flow__background path {
+.sound-view .vue-flow__background path {
   stroke: var(--app-grid);
 }
-.patch-view .vue-flow__background circle {
+.sound-view .vue-flow__background circle {
   fill: var(--app-grid);
 }
-.patch-view .vue-flow__node-kit.selected,
-.patch-view .vue-flow__node-kit:focus {
+.sound-view .vue-flow__node-kit.selected,
+.sound-view .vue-flow__node-kit:focus {
   box-shadow: none;
   outline: none;
 }
-.patch-view .vue-flow__connection-path {
+.sound-view .vue-flow__connection-path {
   stroke: var(--cable);
   stroke-width: var(--cable-width);
 }
-.patch-view .vue-flow__edge.selected .vue-flow__edge-path {
+.sound-view .vue-flow__edge.selected .vue-flow__edge-path {
   stroke: none;
 }
-.patch-view .vue-flow__selection {
+.sound-view .vue-flow__selection {
   border: 1px solid var(--selection);
   background: color-mix(in srgb, var(--selection) 12%, transparent);
 }
 /* The frame Vue Flow draws around modules selected with a box only shows them: the modules'
    knobs, ports and titles under it keep the mouse (dragging one of them moves the selection). */
-.patch-view .vue-flow__nodesselection-rect {
+.sound-view .vue-flow__nodesselection-rect {
   border: 1px dashed color-mix(in srgb, var(--selection) 60%, transparent);
   background: transparent;
   pointer-events: none;
 }
-.patch-view .crumbs {
+.sound-view .crumbs {
   position: absolute;
   top: 8px;
   left: 50%;
@@ -1023,17 +1050,17 @@ defineExpose({ openPalette, fit });
   font-size: 13px;
   box-shadow: var(--shadow-menu);
 }
-.patch-view .crumb-row {
+.sound-view .crumb-row {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-.patch-view .solo-name {
+.sound-view .solo-name {
   overflow-wrap: anywhere;
 }
-.patch-view .crumb {
+.sound-view .crumb {
   flex: none;
   background: transparent;
   border: 0;
@@ -1046,21 +1073,21 @@ defineExpose({ openPalette, fit });
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.patch-view .crumb.here {
+.sound-view .crumb.here {
   color: var(--text-primary);
   font-weight: 600;
   cursor: default;
 }
-.patch-view .crumbs .sep {
+.sound-view .crumbs .sep {
   color: var(--text-muted);
 }
-.patch-view .crumbs .hint {
+.sound-view .crumbs .hint {
   color: var(--text-muted);
   font-size: 11.5px;
   margin: 0 6px;
   white-space: nowrap;
 }
-.patch-view .crumbs .solo {
+.sound-view .crumbs .solo {
   flex: none;
   white-space: nowrap;
   font-size: 11.5px;
@@ -1070,7 +1097,7 @@ defineExpose({ openPalette, fit });
   color: var(--text-primary);
   border: 1px solid var(--line-subtle);
 }
-.patch-view .crumbs .solo.on {
+.sound-view .crumbs .solo.on {
   background: var(--accent);
   color: var(--text-on-accent);
   border-color: var(--accent);

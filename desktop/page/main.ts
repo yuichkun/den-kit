@@ -13,7 +13,7 @@ import { desktopAccount } from './account.ts';
 import { workSandbox } from '../../sandbox/page.ts';
 import { windowCapture } from './window-capture.ts';
 import { browserKeys } from './keys.ts';
-import { desktopProjectError } from './project-errors.ts';
+import { desktopCodeToolsError } from './code-tools-errors.ts';
 
 // A service worker another app left on this address would keep the page from being cross-origin isolated (see browserpod.ts).
 if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator)
@@ -52,7 +52,7 @@ const lifecycle: Lifecycle = {
     }
   };
 const workspace: PodFactory = configuredWorkspace.kind
-  ? { ...configuredWorkspace, explain: desktopProjectError }
+  ? { ...configuredWorkspace, explain: desktopCodeToolsError }
   : configuredWorkspace;
 const bridge = new BridgeClient({ token: shell.runtime.token });
 bridge.start();

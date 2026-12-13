@@ -1,6 +1,6 @@
 import buildProcess from './build-process.mjs?raw';
 // The work's pod: boots it when the work first needs it (the AI's first command,
-// a code part to show, the Project view), keeps its copy of the screen project,
+// a code part to show, the Code view), keeps its copy of the screen project,
 // the work's assets included so code can import them, in step with the document
 // (an undo, an edit in den-kit or another work loaded is written into the pod),
 // installs packages when package.json changes, keeps
@@ -125,7 +125,7 @@ export interface PartReport {
   /** When it last (re)loaded (ms since epoch). */
   at?: number;
 }
-/** How long the steps took (the Project view and the pod check show them). */
+/** How long the steps took (the Code view and the pod check show them). */
 export interface PodTimings {
   bootMs?: number;
   syncMs?: number;
@@ -155,7 +155,7 @@ const shown = (path: string) =>
   path.startsWith('src/') || path.startsWith('public/') || path === 'index.html';
 class ProjectRetryFailed extends PodUnavailable {
   constructor() {
-    super('Project tools could not restart.', 'Close and reopen den-kit, then try again.');
+    super('Code tools could not restart.', 'Close and reopen den-kit, then try again.');
   }
 }
 
@@ -283,7 +283,7 @@ export class PodSession {
       return Promise.reject(new PodUnavailable(this.factory.reason ?? 'No pod.', this.factory.fix));
     if (this.switching) return this.switching;
     if (this.otherWork()) {
-      this.set('syncing', 'Switching project tools to this work…');
+      this.set('syncing', 'Switching code tools to this work…');
       this.switching = (async () => {
         for (;;) {
           try {
@@ -372,7 +372,7 @@ export class PodSession {
       await this.builderStart;
       if (this.builder?.running) throw new ProjectRetryFailed();
       this.crashes = 0;
-      this.set('starting', 'Restarting project tools…');
+      this.set('starting', 'Restarting code tools…');
       this.builder = null;
       this.stopWatch?.();
       this.stopWatch = null;
@@ -404,7 +404,7 @@ export class PodSession {
   private async boot(): Promise<PodHost> {
     const started = performance.now();
     if (!this.host) {
-      this.set('booting', 'Preparing project tools…');
+      this.set('booting', 'Preparing code tools…');
       const work = this.session.doc.value.id;
       this.work = work;
       if (!this.factory.kind) throw new PodUnavailable(this.factory.reason, this.factory.fix);
@@ -899,7 +899,7 @@ export class PodSession {
     return result;
   }
 
-  /** The person's command (Project ▸ Terminal): what it changed lands as one undo step of theirs. */
+  /** The person's command (Code ▸ Terminal): what it changed lands as one undo step of theirs. */
   async runForYou(
     command: string,
   ): Promise<{ result: PodRunResult; changed: string[]; skipped: string[] }> {

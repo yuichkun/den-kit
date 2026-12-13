@@ -54,7 +54,7 @@ async function pluginKnob(page: Page) {
   );
   assert.ok(id);
   await waitCompiled(page);
-  await page.click('[data-testid=view-plugin]');
+  await page.click('[data-testid=view-ui]');
   const widget = page.locator(`[data-widget="${id}"] dk-knob`);
   const dial = widget.locator('.dial');
   await dial.waitFor({ state: 'visible' });
@@ -62,7 +62,11 @@ async function pluginKnob(page: Page) {
   return { id, widget, dial };
 }
 const knobValue = (page: Page, id: string) =>
-  page.evaluate(i => (window as any).__kit.doc.value.nodes[i].values.value, id);
+  page.evaluate(i => {
+    const nodes = (window as any).__kit.doc.value.nodes;
+    const { node, port } = nodes[i].binding;
+    return nodes[node].values[port];
+  }, id);
 
 describe('a drag ends when the pointer is let go', () => {
   it('plugin knob: a move with no button held ends the drag whose release was lost', async () => {

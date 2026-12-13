@@ -53,7 +53,7 @@ async function openCanvas() {
   const { page, errors } = await openKit(h);
   await waitCompiled(page);
   await page.keyboard.press('Control+Alt+KeyE');
-  await page.waitForSelector('[data-testid=plugin-view]');
+  await page.waitForSelector('[data-testid=ui-view]');
   await page.keyboard.press('Control+KeyE');
   await page.waitForSelector('[data-testid=plugin-edit].active');
   await page.keyboard.press('Shift+Space');

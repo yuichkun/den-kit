@@ -11,9 +11,11 @@ let next = 0;
 const watching = new WeakMap<HTMLElement, MutationObserver>();
 
 function tie(row: HTMLElement) {
-  const label = [...row.children].find(
-    (el): el is HTMLLabelElement => el instanceof HTMLLabelElement && !el.querySelector(FIELDS),
-  );
+  const label =
+    row.querySelector<HTMLLabelElement>(':scope > .help-label > label') ??
+    [...row.children].find(
+      (el): el is HTMLLabelElement => el instanceof HTMLLabelElement && !el.querySelector(FIELDS),
+    );
   if (!label) return;
   if (!label.id) label.id = `dk-label-${++next}`;
   for (const field of row.querySelectorAll<HTMLElement>(FIELDS)) {

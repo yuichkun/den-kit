@@ -2,6 +2,7 @@
 // (knobs, sliders, switches, buttons, XY pads). While editing, every move of one is
 // an operation on the work; in the player, a move changes only the player's own
 // state.
+import { controlWithValues } from './bindings.ts';
 import { defaultValue, type Catalog } from './catalog.ts';
 import type { NodeId, PatchDocument, PatchNode } from './schema.ts';
 
@@ -40,7 +41,7 @@ const KEYS: Readonly<Record<ParameterKind, readonly string[]>> = {
 /** One control's parameter, or null when the node is not a control. */
 export function parameterOf(node: PatchNode, catalog: Catalog): Parameter | null {
   const kind = KINDS[node.type];
-  if (!kind || catalog.find(node.type)?.kind !== 'widget') return null;
+  if (node.patchOnly || !kind || catalog.find(node.type)?.kind !== 'widget') return null;
   const ports = catalog.inputs(node);
   const out: Parameter = {
     id: node.id,
@@ -69,7 +70,7 @@ export function parameterOf(node: PatchNode, catalog: Catalog): Parameter | null
 export function parameters(doc: PatchDocument, catalog: Catalog): Record<NodeId, Parameter> {
   const out: Record<NodeId, Parameter> = {};
   for (const node of Object.values(doc.nodes)) {
-    const p = parameterOf(node, catalog);
+    const p = parameterOf(controlWithValues(doc, node, catalog), catalog);
     if (p) out[p.id] = p;
   }
   return out;

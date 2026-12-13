@@ -120,7 +120,7 @@ export default part({ mount(root, kit) {
       return { ok: result.ok, error: result.error?.message };
     });
     assert.equal(created.ok, true, created.error);
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     await page.waitForSelector('[data-element="movingPart"] [data-code-state=ready]', {
       timeout: 60000,
     });

@@ -26,7 +26,7 @@ const checkCode = computed(() => props.active && mayReadAssetsInCode(doc.value))
 function protectedBy(a: AssetMeta) {
   const refs = uses.value?.get(a.id);
   if (refs) return `used by ${refs.join(', ')}`;
-  return isText(files.value[a.id]) ? 'edit this text file in Project' : '';
+  return isText(files.value[a.id]) ? 'edit this text file in Code' : '';
 }
 
 const query = ref('');
@@ -160,7 +160,7 @@ function insert(a: AssetMeta) {
         },
       },
     ],
-    { label: `Put ${a.name} on the plugin` },
+    { label: `Add ${a.name} to the UI` },
   );
   if (r.ok) session.select(r.created);
 }
@@ -506,7 +506,7 @@ function keys(e: KeyboardEvent) {
           />
         </div>
         <div v-if="isImageAsset(asset) && session.screenFocus.value" class="row actions">
-          <button type="button" @click="insert(asset)">On the plugin</button>
+          <button type="button" @click="insert(asset)">Add to UI</button>
           <button type="button" @click="background(asset)">Background</button>
         </div>
         <div class="row actions">

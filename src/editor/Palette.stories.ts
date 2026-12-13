@@ -3,7 +3,7 @@
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, userEvent, waitFor } from 'storybook/test';
-import PatchView from './PatchView.vue';
+import SoundView from './SoundView.vue';
 import { editorParameters, mount, patchDrawn, storySession } from './story-frame.ts';
 
 /** Tab on the patch, once it is drawn, opens the search with its field ready to type in. */
@@ -19,7 +19,7 @@ const meta = {
   title: 'Editor/Palette',
   tags: ['editor', '!autodocs'],
   parameters: editorParameters,
-  render: () => mount(storySession(), () => h(PatchView)),
+  render: () => mount(storySession(), () => h(SoundView)),
 } satisfies Meta;
 
 export default meta;

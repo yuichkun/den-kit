@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The plugin view: the plugin window (Max's presentation mode), drawn by
+// The UI view: the plugin window (Max's presentation mode), drawn by
 // PluginWindow. It fills the area it gets (or the whole screen) and the plugin
 // scales to it. Play operates the controls. Edit (⌘E) shows the panel on a
 // neutral workspace for laying out, styling and adding things with design-tool keys:
@@ -27,7 +27,7 @@ import {
 import { hasAssetDrag, takeAssetDrop } from './asset-drag.ts';
 import { backgroundLayers, colourPreview, type ColourPreview } from './plugin/colour-preview.ts';
 import { freeSpot } from '../screen/controls.ts';
-import { pluginSpec } from '../screen/build.ts';
+import { panelWidgets, pluginSpec } from '../screen/build.ts';
 import {
   align,
   distribute,
@@ -97,15 +97,11 @@ const textDraft = ref('');
 const W = computed(() => doc.value.panel.width);
 const H = computed(() => doc.value.panel.height);
 const frame = computed<Rect>(() => ({ x: 0, y: 0, w: W.value, h: H.value }));
-const placed = computed(() =>
-  Object.values(doc.value.nodes)
-    .filter(n => n.panel && CONTROL_OF[n.type] && session.catalog.find(n.type)?.kind === 'widget')
-    .map(n => n.id),
-);
+const placed = computed(() => panelWidgets(doc.value, session.catalog).map(n => n.id));
 const hasInput = computed(() => Object.values(doc.value.nodes).some(n => n.type === 'kit.audioIn'));
 const hiddenWidgets = computed(() =>
   Object.values(doc.value.nodes).filter(
-    n => !n.panel && session.catalog.find(n.type)?.kind === 'widget',
+    n => !n.patchOnly && !n.panel && session.catalog.find(n.type)?.kind === 'widget',
   ),
 );
 const stack = computed(() => stackOrder(doc.value.ui, placed.value));
@@ -169,7 +165,7 @@ async function runCheck() {
     if (run !== checkRun) return;
     session.toast(
       'warn',
-      `Could not check the plugin: ${error instanceof Error ? error.message : String(error)}`,
+      `Could not check the UI: ${error instanceof Error ? error.message : String(error)}`,
     );
     checks.value = null;
   }
@@ -267,7 +263,7 @@ function startMove(id: string, e: PointerEvent, handle?: Handle) {
   // The focus moves as on a click, before the selection does: a field being typed in commits to what it was typed for.
   // The AI prompt keeps its cursor: what is pressed goes along with the request being written.
   if (!document.activeElement?.closest('[data-testid=ai-panel]'))
-    stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus();
+    stageEl.value?.closest<HTMLElement>('[data-testid=ui-view]')?.focus();
   menu.value = null;
   if (!handle) pick(id, e);
   const ids = handle ? [id] : [...selected.value];
@@ -311,7 +307,7 @@ function backgroundDown(e: PointerEvent) {
   )
     return;
   menu.value = null;
-  stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus(); // as in startMove
+  stageEl.value?.closest<HTMLElement>('[data-testid=ui-view]')?.focus(); // as in startMove
   const p0 = designPoint(e.clientX, e.clientY);
   const before = e.shiftKey ? [...selected.value] : [];
   if (!e.shiftKey) session.select([]);
@@ -369,7 +365,7 @@ function endText(save: boolean) {
   editingText.value = null;
   if (save && doc.value.ui.elements[id]?.kind === 'text')
     commit([{ op: 'updateElement', id, set: { text: textDraft.value } }], 'Text');
-  void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus());
+  void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=ui-view]')?.focus());
 }
 function textKey(e: KeyboardEvent) {
   if (composing(e)) return;
@@ -409,10 +405,9 @@ function insert(key: string, asset?: string) {
     `Add ${key}`,
   );
   if (r) session.select(r.created);
-  // A new text opens for typing (its field takes the focus); anything else hands the keys back to the plugin view.
+  // A new text opens for typing (its field takes the focus); anything else hands the keys back to the UI view.
   if (r && key === 'text') startText(r.created[0]!);
-  else
-    void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus());
+  else void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=ui-view]')?.focus());
 }
 function place(id: string) {
   const n = doc.value.nodes[id]!;
@@ -421,10 +416,10 @@ function place(id: string) {
     freeSpot(doc.value, session.catalog, w, h) ??
     freeSpot(doc.value, session.catalog, w, h, [], 0, 0);
   if (!panel) {
-    session.toast('warn', 'The plugin has no free space. Make it bigger or move things.');
+    session.toast('warn', 'The UI has no free space. Make it bigger or move things.');
     return;
   }
-  commit([{ op: 'setPanel', node: id, panel }], `Put ${n.label ?? id} on the plugin`);
+  commit([{ op: 'setPanel', node: id, panel }], `Add ${n.label ?? id} to the UI`);
 }
 async function dropFiles(e: DragEvent) {
   if (!props.edit || !e.dataTransfer) return;
@@ -444,7 +439,7 @@ async function dropFiles(e: DragEvent) {
       .filter(path => files[path] && isImageAsset(files[path]!))
       .map(path => files[path]!);
     if (!images.length) {
-      session.toast('warn', 'Drop pictures here to put them on the plugin.');
+      session.toast('warn', 'Drop pictures here to add them to the UI.');
       return;
     }
     const r = commit(images.flatMap(picture), images.length === 1 ? 'Add picture' : 'Add pictures');
@@ -457,7 +452,7 @@ async function dropFiles(e: DragEvent) {
   // Take a copy while the drop lasts. Registration and picture placement share one undo step.
   const unsupported = new Set<string>();
   const kept = await session.addAssetFiles(Array.from(e.dataTransfer.files), {
-    label: 'Add files to the plugin',
+    label: 'Add files to the UI',
     intents: (meta, _index, file) => {
       if (isOtherSound(meta.id, file.type)) unsupported.add(meta.id);
       return isImageAsset(meta) ? picture(meta) : [];
@@ -571,7 +566,7 @@ function removeSelection() {
         ? { op: 'removeElement' as const, id }
         : { op: 'setPanel' as const, node: id, panel: null },
     ),
-    'Remove from the plugin',
+    'Remove from the UI',
   );
   session.select([]);
 }
@@ -712,7 +707,7 @@ function onEnter(e: KeyboardEvent): boolean {
 // The AI panel offers Enter here before jumping to its prompt; without the panel, the window listener takes it.
 const releaseEnter = claimEnter(onEnter);
 /** Drawing on the plugin: the pen is in hand while the person looks at the plugin. */
-const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'plugin');
+const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'ui');
 /** What the person sees of the plugin: its scale on screen. */
 const viewDetails = () => {
   const panel = stageEl.value?.querySelector('[data-testid=panel]');
@@ -739,7 +734,7 @@ const selectionBox = computed(() => {
 </script>
 
 <template>
-  <div class="plugin-view" :class="{ focus }" tabindex="-1" data-testid="plugin-view">
+  <div class="ui-view" :class="{ focus }" tabindex="-1" data-testid="ui-view">
     <div v-if="!focus" class="bar">
       <div class="modes">
         <button
@@ -753,7 +748,7 @@ const selectionBox = computed(() => {
         <button
           :class="{ active: edit }"
           data-testid="plugin-edit"
-          :title="`Edit the plugin (${keyName('mod+E')} switches)`"
+          :title="`Edit the UI (${keyName('mod+E')} switches)`"
           @click="emit('update:edit', true)"
         >
           Edit
@@ -790,7 +785,7 @@ const selectionBox = computed(() => {
         v-if="edit"
         class="small"
         data-testid="plugin-check"
-        :title="`Look the plugin over: overlaps, things cut by the edge, text that does not fit or is hard to read, unlabelled or unwired controls (${keyName('mod+alt+K')})`"
+        :title="`Check the UI for overlaps, things cut by the edge, text that does not fit or is hard to read, unlabelled or unwired controls (${keyName('mod+alt+K')})`"
         @click="runCheck"
       >
         ✓ Check <kbd>{{ keyName('mod+alt+K') }}</kbd>
@@ -802,7 +797,7 @@ const selectionBox = computed(() => {
       }}</span>
       <span style="flex: 1" />
       <template v-if="edit && hiddenWidgets.length">
-        <span class="muted">Not on the plugin:</span>
+        <span class="muted">Hidden controls:</span>
         <button
           v-for="n in hiddenWidgets"
           :key="n.id"
@@ -887,14 +882,14 @@ const selectionBox = computed(() => {
         </template>
         <template #empty>
           <div class="empty" data-testid="plugin-empty">
-            <p v-if="focus">Nothing on the plugin yet. Exit full screen to edit.</p>
+            <p v-if="focus">The UI is empty. Exit full screen to edit.</p>
             <p v-else>
-              Nothing on the plugin yet. Press
+              The UI is empty. Press
               <template v-if="!edit"
                 ><kbd>{{ keyName('mod+E') }}</kbd> to edit, then</template
               >
               <kbd>{{ keyName('shift+Space') }}</kbd> to add text, shapes, pictures or controls — or
-              in the patch, press + in the inspector’s Plugin column.
+              in Sound, press + in the inspector’s UI column.
             </p>
           </div>
         </template>
@@ -975,7 +970,7 @@ const selectionBox = computed(() => {
 </template>
 
 <style scoped>
-.plugin-view {
+.ui-view {
   position: absolute;
   inset: 0;
   display: flex;

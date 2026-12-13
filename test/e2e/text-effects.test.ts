@@ -20,7 +20,7 @@ async function inspector(id: 'title' | 'dial', textStyle: TextStyle) {
     initScript: "localStorage.setItem('den-kit:inspector-width', '270')",
   });
   await waitCompiled(page);
-  await page.getByTestId('view-plugin').click();
+  await page.getByTestId('view-ui').click();
   await page.getByTestId('plugin-edit').click();
   await page.evaluate(
     ({ id, textStyle }) => {

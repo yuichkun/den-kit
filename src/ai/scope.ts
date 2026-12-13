@@ -234,6 +234,8 @@ export type Change =
       id: string;
       op: 'add' | 'remove' | 'change';
       fields: string[];
+      /** For each changed input, the controls that could move it before this edit. */
+      valueControls?: string[][];
       widget: boolean;
       node: PatchNode;
       rect?: Rect;
@@ -257,6 +259,9 @@ const NODE_FIELDS = [
   'config',
   'values',
   'panel',
+  'binding',
+  'xyBindings',
+  'patchOnly',
   'code',
   'ports',
   'text',
@@ -304,10 +309,32 @@ function keptOrder(a: string[], b: string[]): string[] {
   return b.filter((_, i) => !kept.has(i));
 }
 
+/** Publishing or relinking in this edit must not grant permission to change a new input. */
+function controlsByInput(before: PatchDocument) {
+  const controls = new Map<string, string[]>();
+  function link(id: string, target: PatchNode) {
+    const { node, port } = target.binding ?? { node: target.id, port: 'value' };
+    const key = node + '.' + port;
+    const ids = controls.get(key);
+    if (ids) ids.push(id);
+    else controls.set(key, [id]);
+  }
+  for (const n of Object.values(before.nodes)) {
+    if (n.binding) link(n.id, n);
+    if (!n.xyBindings) continue;
+    for (const id of [n.xyBindings.x, n.xyBindings.y]) {
+      const axis = before.nodes[id];
+      if (axis) link(n.id, axis);
+    }
+  }
+  return controls;
+}
+
 /** What `after` changed of `before`, object by object. */
 export function changes(before: PatchDocument, after: PatchDocument, catalog: Catalog): Change[] {
   const out: Change[] = [];
   const widget = (n: PatchNode) => catalog.find(n.type)?.kind === 'widget';
+  let controls: Map<string, string[]> | undefined;
   for (const id of new Set([...Object.keys(before.nodes), ...Object.keys(after.nodes)])) {
     const a = before.nodes[id],
       b = after.nodes[id];
@@ -333,17 +360,26 @@ export function changes(before: PatchDocument, after: PatchDocument, catalog: Ca
       });
     else if (a && b) {
       const fields = NODE_FIELDS.filter(f => !same(a[f], b[f]));
-      if (fields.length)
-        out.push({
-          kind: 'node',
-          id,
-          op: 'change',
-          fields,
-          widget: widget(b),
-          node: b,
-          rect: b.panel,
-          rectBefore: a.panel,
-        });
+      if (!fields.length) continue;
+      const change: Change = {
+        kind: 'node',
+        id,
+        op: 'change',
+        fields,
+        widget: widget(b),
+        node: b,
+        rect: b.panel,
+        rectBefore: a.panel,
+      };
+      if (fields.includes('values')) {
+        const byInput = (controls ??= controlsByInput(before));
+        const ports = [...new Set([...Object.keys(a.values), ...Object.keys(b.values)])].filter(
+          port => a.values[port] !== b.values[port],
+        );
+        if (ports.length)
+          change.valueControls = ports.map(port => byInput.get(id + '.' + port) ?? []);
+      }
+      out.push(change);
     }
   }
   for (const id of new Set([...Object.keys(before.edges), ...Object.keys(after.edges)])) {
@@ -441,6 +477,15 @@ function refusal(change: Change, c: Ctx, catalog: Catalog): string | null {
   switch (change.kind) {
     case 'node': {
       const id = change.id;
+      const playsValues = () =>
+        change.valueControls?.every(ids =>
+          ids.some(control =>
+            screenHolds(c, control, [
+              c.before.nodes[control]?.panel,
+              c.after.nodes[control]?.panel,
+            ]),
+          ),
+        );
       if (change.widget) {
         if (change.op === 'add')
           return scope.screen &&
@@ -460,7 +505,7 @@ function refusal(change: Change, c: Ctx, catalog: Catalog): string | null {
           if (f === 'pos') continue;
           if (
             f === 'values' &&
-            (scope.sound || screenHolds(c, id, [change.rect, change.rectBefore]))
+            (scope.sound || screenHolds(c, id, [change.rect, change.rectBefore]) || playsValues())
           )
             continue;
           if (!screenHolds(c, id, [change.rect, change.rectBefore]))
@@ -481,7 +526,11 @@ function refusal(change: Change, c: Ctx, catalog: Catalog): string | null {
           ? null
           : `adding module ${id}${n.inside ? ` inside part ${n.inside}` : ''} is outside your scope`;
       }
-      if (change.op === 'change' && change.fields.every(f => f === 'pos')) return null; // moving modules around the patch view is free
+      if (
+        change.op === 'change' &&
+        change.fields.every(f => f === 'pos' || (f === 'values' && playsValues()))
+      )
+        return null;
       return soundHolds(c, id, catalog)
         ? null
         : `${named(change.op === 'remove' ? c.before : c.after, id)} is outside your scope`;
@@ -570,11 +619,15 @@ export function outside(
   return [...new Set(reasons)];
 }
 
-/** Changes everyone may make while sub-agents work: moving modules in the patch view, control values, the name, pictures. */
+/** Changes everyone may make while sub-agents work: moving modules in the Sound view, control values, the name, pictures. */
 function shared(change: Change): boolean {
   if (change.kind === 'name' || change.kind === 'assets') return true;
   if (change.kind === 'node' && change.op === 'change')
-    return change.fields.every(f => f === 'pos' || (f === 'values' && change.widget));
+    return change.fields.every(
+      f =>
+        f === 'pos' ||
+        (f === 'values' && (change.widget || change.valueControls?.every(ids => ids.length > 0))),
+    );
   return false;
 }
 /** Whether this change touches what a sub-agent holds (what no other agent may change meanwhile). */

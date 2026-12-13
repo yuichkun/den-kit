@@ -107,7 +107,7 @@ describe('My parts', () => {
       'the new knob is there',
     );
     assert.equal((await settled(page)).status, 'ok');
-    await page.locator('[data-testid=patch-view]').click({ position: { x: 20, y: 20 } });
+    await page.locator('[data-testid=sound-view]').click({ position: { x: 20, y: 20 } });
     await page.keyboard.press('Control+KeyZ');
     assert.equal(
       await kit(

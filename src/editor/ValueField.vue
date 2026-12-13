@@ -11,14 +11,22 @@ import { useSession } from './context.ts';
 import { formatValue, parseValue } from './grid-style.ts';
 import { composing } from './keys.ts';
 
-const props = defineProps<{ node: string; port: PortDef; value: number | boolean | undefined }>();
+const props = defineProps<{
+  node: string;
+  port: PortDef;
+  value: number | boolean | undefined;
+  showNumber?: boolean;
+}>();
 const session = useSession();
 const editing = ref(false);
 const text = ref('');
 const input = ref<HTMLInputElement>();
 const shown = computed(() => {
   if (props.port.type === 'gate') return props.value ? 'on' : 'off';
-  return formatValue(Number(props.value ?? props.port.default ?? 0), props.port.unit);
+  const value = Number(props.value ?? props.port.default ?? 0);
+  if (props.port.integer) return props.port.unit ? `${value} ${props.port.unit}` : String(value);
+  if (props.showNumber && !props.port.unit) return String(Number(value.toPrecision(6)));
+  return formatValue(value, props.port.unit);
 });
 const set = (value: number | boolean, gesture?: string) => {
   const r = session.commit(
@@ -29,11 +37,11 @@ const set = (value: number | boolean, gesture?: string) => {
   return r.ok;
 };
 function down(e: PointerEvent) {
+  if (e.button !== 0) return;
   if (props.port.type === 'gate') {
     set(!props.value);
     return;
   }
-  if (e.button !== 0) return;
   e.stopPropagation();
   const el = e.currentTarget as HTMLElement;
   el.setPointerCapture(e.pointerId);
@@ -43,15 +51,21 @@ function down(e: PointerEvent) {
   const range = patchKnobRange(props.port);
   const u0 = range.position(v0);
   const move = (m: PointerEvent) => {
+    if (m.pointerId !== e.pointerId) return;
+    if ((m.buttons & 1) === 0) return up();
     const u = u0 + (m.clientX - startX) / (m.shiftKey ? 1200 : 240);
     set(range.valueAt(u, 5), gesture);
   };
   const up = () => {
     el.removeEventListener('pointermove', move);
     el.removeEventListener('pointerup', up);
+    el.removeEventListener('pointercancel', up);
+    el.removeEventListener('lostpointercapture', up);
   };
   el.addEventListener('pointermove', move);
   el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  el.addEventListener('lostpointercapture', up);
 }
 async function startEdit() {
   if (props.port.type === 'gate') return;
@@ -72,9 +86,10 @@ function finish() {
     session.toast('warn', `"${text.value}" is not a value for ${name}.`);
     return;
   }
-  const bounded = clampPortValue(port, value);
-  if (set(bounded) && bounded !== value) {
-    const direction = bounded < value ? 'up' : 'down';
+  const rounded = port.integer ? Math.round(value) : value;
+  const bounded = clampPortValue(port, rounded);
+  if (set(bounded) && bounded !== rounded) {
+    const direction = bounded < rounded ? 'up' : 'down';
     session.toast(
       'warn',
       `${name} goes ${direction} to ${formatValue(bounded, port.unit)}; it is set to that.`,
@@ -89,6 +104,7 @@ function finish() {
     ref="input"
     v-model="text"
     type="text"
+    :aria-label="port.label ?? port.id"
     class="value-input nodrag"
     @keydown.enter="!composing($event) && finish()"
     @keydown.escape="!composing($event) && (editing = false)"
@@ -129,6 +145,7 @@ function finish() {
   white-space: nowrap;
   color: var(--accent-text);
   cursor: ew-resize;
+  touch-action: none;
 }
 .value-field.gate {
   cursor: pointer;

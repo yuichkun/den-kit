@@ -1,4 +1,4 @@
-// Pointer gestures on controls rotated in the plugin inspector.
+// Pointer gestures on controls rotated in the UI inspector.
 import assert from 'node:assert/strict';
 import { after, before, it } from 'node:test';
 import type { Locator, Page } from 'playwright';
@@ -46,7 +46,7 @@ async function control(page: Page, type: string, w: number, h: number, skin: str
     { type, w, h, skin },
   );
   assert.ok(result);
-  await page.getByTestId('view-plugin').click();
+  await page.getByTestId('view-ui').click();
   await page.getByTestId('plugin-edit').click();
   await page.locator('[data-shield=turned]').click();
   const rotate = page.getByTestId('plugin-inspector').getByLabel('Rotate', { exact: true });
@@ -199,7 +199,7 @@ it('an interactive canvas reads its own pixels after rotation', async () => {
       ]).ok,
   );
   assert.ok(ok);
-  await page.getByTestId('view-plugin').click();
+  await page.getByTestId('view-ui').click();
   const canvas = page.locator('[data-element=surface] .canvas-box[data-interactive]');
   await canvas.waitFor();
   const r = await box(canvas);

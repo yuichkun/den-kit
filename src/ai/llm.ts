@@ -70,7 +70,7 @@ import {
   type TokenUsage,
   type ToolOutput,
 } from '../host/ai.ts';
-import { seeingText } from './seeing.ts';
+import { seeingText, VIEW_TARGET } from './seeing.ts';
 import type { SentSketch, SketchPart } from './sketch.ts';
 import CompilerWorker from '../sound/compile/compiler.worker.ts?worker';
 
@@ -750,9 +750,7 @@ export class LlmController {
             [...turn.agents.values()].filter(a => a.status === 'working').map(a => `“${a.name}”`),
       seen: async view => {
         const s = this.session;
-        const seeing = s.seeingNow();
-        const looking =
-          seeing.view === 'plugin' ? 'plugin' : seeing.view === 'patch' ? 'patch' : 'other';
+        const looking = VIEW_TARGET[s.seeingNow().view] ?? 'other';
         const text = this.seeingLine();
         if (!s.screen.source)
           return {

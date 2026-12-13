@@ -3,7 +3,8 @@
 // (×N), inputs, part, face and My parts actions, or what several selected modules share.
 import { computed, ref, watch } from 'vue';
 import { isParamInput, type ConfigDef, type PortDef } from '../work/catalog.ts';
-import type { ConfigValue, PatchEdge } from '../work/schema.ts';
+import { publishedInputs } from '../work/bindings.ts';
+import { isPluginOnly, type ConfigValue, type PatchEdge } from '../work/schema.ts';
 import {
   RANGE_UNITS,
   membersOf,
@@ -17,9 +18,14 @@ import { describeDiff } from '../work/library.ts';
 import { describeFace } from '../work/face.ts';
 import { faceOnPlugin } from '../screen/faces.ts';
 import { useKeys, useSession } from './context.ts';
-import { composing } from './keys.ts';
 import { vLabelled } from './labelled.ts';
 import { ControlError, controlFor, removableControl } from '../screen/controls.ts';
+import { typed, dropWhenChanged } from './inspector-draft.ts';
+import { typeGroup } from './grid-style.ts';
+import { inputHelp, moduleHelp, settingHelp } from './module-help.ts';
+import HelpLabel from './HelpLabel.vue';
+import ConfigFields from './ConfigFields.vue';
+import PublishedControl from './PublishedControl.vue';
 import ValueField from './ValueField.vue';
 import InputSelect from './InputSelect.vue';
 import StackSection from './StackSection.vue';
@@ -30,11 +36,12 @@ import { assetsOf } from '../work/ui.ts';
 const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
 const session = useSession();
 const keyName = useKeys();
-const node = computed(() =>
-  session.selection.value.length === 1
-    ? session.doc.value.nodes[session.selection.value[0]!]
-    : undefined,
-);
+const node = computed(() => {
+  if (session.selection.value.length !== 1) return;
+  const selected = session.doc.value.nodes[session.selection.value[0]!];
+  return selected && !isPluginOnly(selected) ? selected : undefined;
+});
+const published = computed(() => publishedInputs(session.doc.value, node.value?.id ?? ''));
 const def = computed(() => (node.value ? session.catalog.find(node.value.type) : undefined));
 const scope = computed(() =>
   node.value
@@ -47,6 +54,19 @@ const scope = computed(() =>
       )
     : 'global',
 );
+const panel = ref<HTMLElement>();
+const activeHelp = ref('');
+const help = computed(() => def.value && moduleHelp(def.value));
+const title = computed(() =>
+  node.value?.type === 'kit.value'
+    ? node.value.config.integer
+      ? 'Int'
+      : 'Float'
+    : def.value?.title,
+);
+function toggleHelp(field: string) {
+  activeHelp.value = activeHelp.value === field ? '' : field;
+}
 const label = ref('');
 watch(
   node,
@@ -55,39 +75,6 @@ watch(
   },
   { immediate: true },
 );
-/**
- * Text typed in a field, kept with the module or part it was typed for: a press on the
- * empty patch empties the selection before the field's change arrives, and the change saves it
- * there. Esc drops it, and the field shows what the work has again. So does a change of the
- * work to what the field shows (the AI's, an undo), which never leaves text the person no
- * longer sees to be saved over it.
- */
-function typed() {
-  let draft: { for: string; text: string } | null = null;
-  return {
-    input(id: string, e: Event) {
-      draft = { for: id, text: (e.target as HTMLInputElement | HTMLTextAreaElement).value };
-    },
-    take() {
-      const d = draft;
-      draft = null;
-      return d;
-    },
-    drop(id: string) {
-      if (draft?.for === id) draft = null;
-    },
-  };
-}
-/** Drops what was typed for a module or part when the work changes what its field shows (`shows`: its id and the text). */
-function dropWhenChanged(
-  field: ReturnType<typeof typed>,
-  shows: () => readonly [id: string | undefined, text: string | undefined],
-) {
-  watch(shows, ([id, text], [was, wasText]) => {
-    // Another module or part in the field is not a change of the work: the text stays for the one it was typed for.
-    if (id !== undefined && id === was && text !== wasText) field.drop(id);
-  });
-}
 const typedLabel = typed();
 dropWhenChanged(typedLabel, () => [node.value?.id, node.value?.label]);
 function saveLabel() {
@@ -104,12 +91,17 @@ function cancelLabel() {
 const issues = computed(() => {
   if (!node.value) return [];
   const path = session.partPath.value;
-  return session.issues.value.filter(i =>
-    path.length
-      ? i.path?.[path.length] === node.value!.id && path.every((p, k) => i.path![k] === p)
-      : i.node === node.value!.id,
-  );
+  const rank = { error: 0, warning: 1, info: 2 };
+  return session.issues.value
+    .filter(i =>
+      path.length
+        ? i.path?.[path.length] === node.value!.id && path.every((p, k) => i.path![k] === p)
+        : i.node === node.value!.id,
+    )
+    .sort((a, b) => rank[a.severity] - rank[b.severity]);
 });
+const issuesToFix = computed(() => issues.value.filter(i => i.severity !== 'info'));
+const notes = computed(() => issues.value.filter(i => i.severity === 'info'));
 /** The inputs listed here. A grid's steps are set on the module; one with a cable in is listed, so the cable can be taken out. */
 const inputGroups = computed(() => {
   const n = node.value;
@@ -142,15 +134,26 @@ const inputGroups = computed(() => {
       };
     });
   const params = rows.filter(row => row.editable);
+  const connections = rows.filter(row => !row.editable);
+  const face = session.catalog.face(n);
+  const more = n.type === 'den.dynamics' ? params.filter(row => !face.includes(row.p.id)) : [];
+  const main = more.length ? params.filter(row => !more.includes(row)) : params;
   return [
-    { title: 'Inputs', rows: rows.filter(row => !row.editable) },
+    { title: 'Parameters', rows: main, fold: '', note: '' },
+    { title: 'Fine tuning', rows: more, fold: 'fine-tuning', note: String(more.length) },
     {
-      title: 'Parameters',
-      rows: params,
-      glide: params.some(row => row.glide),
-      target: params.some(row => !row.p.hidden),
+      title: 'Connections',
+      rows: connections,
+      fold: 'connections',
+      note: incoming.size === 1 ? '1 input wired' : `${incoming.size} inputs wired`,
     },
-  ].filter(group => group.rows.length);
+  ]
+    .filter(group => group.rows.length)
+    .map(group => ({
+      ...group,
+      glide: group.rows.some(row => row.glide),
+      target: group.rows.some(row => row.editable && !row.p.hidden),
+    }));
 });
 
 function commit(...args: Parameters<typeof session.commit>) {
@@ -161,40 +164,13 @@ function commit(...args: Parameters<typeof session.commit>) {
 function setConfig(c: ConfigDef, value: ConfigValue | null, id = node.value!.id) {
   return commit([{ op: 'setConfig', node: id, key: c.id, value }]);
 }
-/** A number typed in a setting's field, saved for the module it was typed for (as a name is).
- * An incomplete number in an initially empty field blurs without a change event. */
-const typedConfig = typed();
-const savedConfig = computed(() => node.value && JSON.stringify(node.value.config));
-const effectiveConfig = computed(() => node.value && session.catalog.config(node.value));
-dropWhenChanged(typedConfig, () => [node.value?.id, savedConfig.value]);
-function restoreConfig(c: ConfigDef, e: Event, n = node.value) {
-  const field = e.target as HTMLInputElement;
-  field.value = String(n ? (session.catalog.config(n)[c.id] ?? '') : '');
-}
-function cancelConfig(c: ConfigDef, e: KeyboardEvent) {
-  if (composing(e)) return;
-  typedConfig.take();
-  restoreConfig(c, e);
-}
-function saveConfig(c: ConfigDef, e: Event) {
-  const d = typedConfig.take();
-  const n = d && session.doc.value.nodes[d.for];
-  if (!n) return;
-  const value = d.text.trim() === '' ? null : Number(d.text);
-  const valid =
-    value === null
-      ? c.default === undefined && !(e.target as HTMLInputElement).validity.badInput
-      : Number.isFinite(value);
-  if (valid && setConfig(c, value, n.id).ok) return;
-  restoreConfig(c, e, n);
-}
 function expose(port: string) {
   let made;
   try {
     made = controlFor(session.doc.value, session.catalog, {
       node: node.value!.id,
       port,
-      fromInspector: true,
+      publish: true,
     });
   } catch (error) {
     if (error instanceof ControlError) {
@@ -203,20 +179,20 @@ function expose(port: string) {
     }
     throw error;
   }
-  const r = commit(made.intents, { label: `Expose ${port} to panel` });
+  const r = commit(made.intents, { label: `Publish ${port}` });
   if (r.ok)
     session.toast(
       'info',
       made.placed
-        ? `Added "${session.doc.value.nodes[made.id]?.label}" to the plugin.`
-        : `Added "${session.doc.value.nodes[made.id]?.label}" in the corner: the plugin has no free space (make it bigger, or move things).`,
+        ? `Added "${session.doc.value.nodes[made.id]?.label}" to the UI.`
+        : `Added "${session.doc.value.nodes[made.id]?.label}" in the corner: the UI has no free space (make it bigger, or move things).`,
     );
 }
 function disconnect(cable: PatchEdge, keepControl: boolean) {
   const doc = session.doc.value;
   if (doc.edges[cable.id] !== cable) return;
   if (!keepControl && removableControl(doc, session.catalog, cable))
-    commit([{ op: 'removeNode', id: cable.from.node }], { label: 'Remove plugin control' });
+    commit([{ op: 'removeNode', id: cable.from.node }], { label: 'Remove UI control' });
   else commit([{ op: 'disconnect', id: cable.id }]);
 }
 const configDefs = computed(() => (def.value?.config ?? []).filter(c => c.kind !== 'asset'));
@@ -225,6 +201,38 @@ const assetDefs = computed(() => (def.value?.config ?? []).filter(c => c.kind ==
 const audioAssets = computed(() =>
   Object.keys(assetsOf(session.doc.value.files)).filter(p => typeOfPath(p).as === 'audio'),
 );
+
+// Initialize the disclosures on selection, not when an edit redraws the same module.
+const settingsOpen = ref(false);
+const connectionsOpen = ref(false);
+const selectionKey = computed(() => session.loadEpoch.value + ':' + (node.value?.id ?? ''));
+watch(
+  selectionKey,
+  () => {
+    activeHelp.value = '';
+    const groups = inputGroups.value;
+    const connections = groups.find(g => g.fold === 'connections');
+    connectionsOpen.value =
+      !!connections && (connections.rows.length <= 3 || connections.rows.some(row => row.cable));
+    settingsOpen.value =
+      !!configDefs.value.length &&
+      (def.value?.kind === 'widget' ||
+        node.value?.type === 'den.samplePlayer' ||
+        !groups.some(g => !g.fold));
+    const scroll = panel.value?.closest('.inspector-scroll, .sidebar');
+    if (scroll) scroll.scrollTop = 0;
+  },
+  { immediate: true },
+);
+
+const settingsHint = computed(() => {
+  const n = node.value;
+  if (!n) return '';
+  const choice =
+    configDefs.value.find(c => c.id === 'operation') ??
+    configDefs.value.find(c => c.kind === 'enum');
+  return choice ? String(session.catalog.config(n)[choice.id] ?? '') : '';
+});
 
 // ---- parts ---------------------------------------------------------------------------
 /** The part a selected use stands for. */
@@ -336,6 +344,20 @@ function sourceName(from: { node: string; port: string }) {
     return `the part's input "${session.doc.value.parts[n.inside]?.inputs.find(p => p.node === n.id)?.id ?? '?'}"`;
   return `${from.node}.${from.port}`;
 }
+/** Keep the precise port in the tooltip, and show the same name as on the module. */
+function sourceLabel(from: { node: string; port: string }) {
+  const source = session.doc.value.nodes[from.node];
+  if (!source || source.type === 'kit.partIn') return sourceName(from);
+  const name =
+    source.label ??
+    (source.part ? session.doc.value.parts[source.part]?.name : undefined) ??
+    session.catalog.find(source.type)?.title ??
+    source.id;
+  const outputs = session.catalog.outputs(source);
+  return outputs.length === 1
+    ? name
+    : `${name} · ${outputs.find(p => p.id === from.port)?.label ?? from.port}`;
+}
 function removeParam(id: string) {
   if (shown.value)
     commit([{ op: 'removeParam', part: shown.value.id, id }], { label: 'Hide a parameter' });
@@ -415,7 +437,83 @@ function updateMine() {
 </script>
 
 <template>
-  <div class="inspector" data-testid="inspector">
+  <div ref="panel" class="inspector" data-testid="inspector">
+    <div v-if="node && def && help" class="section overview" :class="'cat-' + typeGroup(def)">
+      <div class="identity">
+        <h2 class="mname">
+          {{ node.label ?? usedPart?.name ?? title }}
+          <span v-if="node.label && node.label !== title" class="muted"
+            >({{ usedPart ? 'part' : title }})</span
+          >
+        </h2>
+        <div class="msub">
+          <span class="mono">{{ node.id }}</span
+          >{{ scope === 'voice' ? ' · runs per voice' : ''
+          }}<template v-if="node.inside">
+            · inside {{ session.doc.value.parts[node.inside]?.name }}</template
+          >
+        </div>
+      </div>
+      <p class="summary">{{ usedPart?.doc || help.summary }}</p>
+      <details
+        v-if="help.tip || (def.doc && !usedPart)"
+        :key="selectionKey"
+        class="guide"
+        data-testid="module-guide"
+      >
+        <summary>
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            aria-hidden="true"
+          >
+            <path d="M8 4Q5 2 1.5 3V13Q5 12 8 14Q11 12 14.5 13V3Q11 2 8 4V14" />
+          </svg>
+          How it works
+        </summary>
+        <p v-if="help.tip">{{ help.tip }}</p>
+        <details v-if="def.doc && !usedPart" class="technical">
+          <summary>Technical notes</summary>
+          <p>{{ def.doc }}</p>
+        </details>
+      </details>
+      <div
+        v-if="node.type === 'kit.audioIn'"
+        v-labelled
+        class="row"
+        title="What this effect patch hears while you try it"
+      >
+        <label>Input</label><InputSelect />
+      </div>
+    </div>
+    <div
+      v-if="issues.length || def?.kind === 'codebox'"
+      class="section feedback"
+      :class="{
+        'timing-warning': issuesToFix.length === 1 && issuesToFix[0]?.code === 'delay-timing',
+      }"
+    >
+      <div v-for="(i, k) in issuesToFix" :key="k" class="issue" :class="i.severity">
+        <span class="sev">{{ i.severity === 'error' ? 'Error' : 'Warning' }}</span>
+        <span
+          >{{ i.message }}<template v-if="i.line"> (line {{ i.line }})</template></span
+        >
+      </div>
+      <button
+        v-if="node && def?.kind === 'codebox'"
+        class="primary"
+        @click="emit('edit-code', node.id)"
+      >
+        Edit code
+      </button>
+      <div v-for="(note, k) in notes" :key="note.code + k" class="issue info">
+        {{ note.message }}<template v-if="note.line"> (line {{ note.line }})</template>
+      </div>
+    </div>
     <div v-if="shown" class="section" data-testid="part-inspector">
       <h3>Part</h3>
       <div v-labelled class="row">
@@ -489,18 +587,18 @@ function updateMine() {
       </div>
       <div v-if="usedPart && node" class="face" data-testid="part-face">
         <div class="muted small-text">
-          Face: {{ faceText }}<template v-if="faceOn"> · on the plugin</template>
+          Face: {{ faceText }}<template v-if="faceOn"> · in the UI</template>
         </div>
         <div v-if="node.inside" class="muted small-text">
-          Faces go on the plugin from uses in the main patch.
+          Add faces to the UI from the main patch.
         </div>
         <div v-else class="buttons">
           <button
             data-testid="part-face-put"
-            :title="'Put this use\'s controls (its parameters) and decorations on the plugin, together; again puts the current face in place of the one there'"
+            :title="'Put this use\'s controls (its parameters) and decorations in the UI together; again puts the current face in place of the one there'"
             @click="putFace"
           >
-            {{ faceOn ? 'Update face on plugin' : 'Put face on plugin' }}
+            {{ faceOn ? 'Update face in UI' : 'Add face to UI' }}
           </button>
           <button
             v-if="usedPart.face"
@@ -607,47 +705,21 @@ function updateMine() {
       </div>
     </div>
     <template v-if="node && def">
-      <div class="section">
-        <h3>{{ usedPart ? 'This use' : 'Module' }}</h3>
-        <div class="mname">
-          {{ node.label ?? usedPart?.name ?? def.title }}
-          <span v-if="usedPart || (node.label && node.label !== def.title)" class="muted"
-            >({{ usedPart ? 'part' : def.title }})</span
-          >
-        </div>
-        <div class="msub">
-          <span class="mono">{{ node.id }}</span
-          >{{ scope === 'voice' ? ' · runs per voice' : ''
-          }}<template v-if="node.inside">
-            · inside {{ session.doc.value.parts[node.inside]?.name }}</template
-          >
-        </div>
-        <div v-labelled class="row">
-          <label>Label</label
-          ><input
-            v-model="label"
-            type="text"
-            @input="typedLabel.input(node.id, $event)"
-            @change="saveLabel"
-            @keydown.escape="cancelLabel"
-          />
-        </div>
-        <button v-if="def.kind === 'codebox'" class="primary" @click="emit('edit-code', node.id)">
-          Edit code
-        </button>
-        <div
-          v-if="node.type === 'kit.audioIn'"
-          v-labelled
-          class="row"
-          title="What this effect patch hears while you try it"
-        >
-          <label>Input</label><InputSelect />
-        </div>
+      <div v-if="def.kind === 'widget'" class="section">
+        <h3>UI</h3>
+        <PublishedControl :control="node" />
       </div>
       <div v-if="assetDefs.length" class="section">
         <h3>Files</h3>
         <div v-for="c in assetDefs" v-labelled :key="c.id" class="row" :title="c.doc">
-          <label>{{ c.label ?? c.id }}</label>
+          <HelpLabel
+            v-if="settingHelp(node.type, c)"
+            :name="c.label ?? c.id"
+            :field="'setting:' + c.id"
+            :expanded="activeHelp === 'setting:' + c.id"
+            @toggle="toggleHelp('setting:' + c.id)"
+          />
+          <label v-else>{{ c.label ?? c.id }}</label>
           <select
             :value="String(node.config[c.id] ?? '')"
             :data-config="c.id"
@@ -658,156 +730,188 @@ function updateMine() {
               {{ path.slice('assets/'.length) }}
             </option>
           </select>
+          <p v-if="activeHelp === 'setting:' + c.id" class="field-hint">
+            {{ settingHelp(node.type, c) }}
+          </p>
         </div>
       </div>
-      <div v-if="configDefs.length" class="section">
-        <h3>Construction (recompiles)</h3>
-        <!-- Keep native number drafts through unrelated redraws, such as a recompile finishing. -->
-        <div
-          v-for="c in configDefs"
-          :key="c.id"
-          v-memo="[node.id, savedConfig, c]"
-          v-labelled
-          class="row"
-          :title="c.doc"
-        >
-          <label>{{ c.label ?? c.id }}</label>
-          <select
-            v-if="c.kind === 'enum'"
-            :value="String(effectiveConfig?.[c.id])"
-            :data-config="c.id"
-            @change="setConfig(c, ($event.target as HTMLSelectElement).value)"
+      <component
+        v-for="group in inputGroups"
+        :key="selectionKey + group.title"
+        :is="group.fold ? 'details' : 'div'"
+        class="section"
+        :class="{ fold: !!group.fold }"
+        :data-testid="group.fold || 'parameters'"
+        :open="group.fold === 'connections' && connectionsOpen"
+      >
+        <summary v-if="group.fold">
+          {{ group.title }}<span>{{ group.note }}</span>
+        </summary>
+        <div class="inputs" :class="{ 'fold-body': !!group.fold }">
+          <h3 v-if="group.fold !== 'connections'">Parameters</h3>
+          <span v-if="group.glide" class="column glide">Glide</span>
+          <span v-if="group.target" class="column target">{{ node.inside ? 'Part' : 'UI' }}</span>
+          <div
+            v-for="{ p, words, cable, removeControl, editable, glide } in group.rows"
+            v-labelled
+            :key="p.id"
+            class="row"
+            :title="p.doc"
           >
-            <option v-for="o in c.options" :key="o" :value="o">{{ o || '—' }}</option>
-          </select>
-          <input
-            v-else-if="c.kind === 'boolean'"
-            type="checkbox"
-            :checked="Boolean(effectiveConfig?.[c.id])"
-            :data-config="c.id"
-            @change="setConfig(c, ($event.target as HTMLInputElement).checked)"
-          />
-          <input
-            v-else
-            type="number"
-            :value="effectiveConfig?.[c.id]"
-            :placeholder="c.placeholder"
-            :min="c.min"
-            :max="c.max"
-            :step="c.integer ? 1 : 'any'"
-            :data-config="c.id"
-            @input="typedConfig.input(node.id, $event)"
-            @keydown.escape="cancelConfig(c, $event)"
-            @change="saveConfig(c, $event)"
-            @blur="($event.target as HTMLInputElement).validity.badInput && saveConfig(c, $event)"
-          />
+            <HelpLabel
+              :name="p.label ?? p.id"
+              :field="p.id"
+              :expanded="activeHelp === p.id"
+              @toggle="toggleHelp(p.id)"
+              ><template v-for="(word, index) in words" :key="index"
+                ><wbr v-if="index" />{{ word }}</template
+              ></HelpLabel
+            >
+            <template v-if="cable">
+              <span class="source" :title="sourceName(cable.from)"
+                >← {{ sourceLabel(cable.from) }}</span
+              >
+              <button
+                class="action target"
+                :aria-label="
+                  removeControl
+                    ? `Remove ${cable.from.node} and disconnect ${p.label ?? p.id}`
+                    : `Disconnect ${p.label ?? p.id} from ${sourceName(cable.from)}`
+                "
+                :title="
+                  removeControl
+                    ? `Remove ${cable.from.node} from the patch and the UI. ${keyName('alt+click')} to disconnect only.`
+                    : 'Disconnect'
+                "
+                @click="disconnect(cable, !removeControl || $event.altKey)"
+              >
+                ×
+              </button>
+            </template>
+            <template v-else-if="editable">
+              <ValueField v-bind="valueField(p)" />
+              <button
+                v-if="glide"
+                class="action glide"
+                :aria-label="`Glide ${p.label ?? p.id}`"
+                :aria-pressed="!node.stepped?.includes(p.id)"
+                :data-glide="p.id"
+                title="Glide to a new value over 15 ms"
+                @click="
+                  commit([
+                    {
+                      op: 'setGlide',
+                      node: node.id,
+                      port: p.id,
+                      glide: !!node.stepped?.includes(p.id),
+                    },
+                  ])
+                "
+              >
+                <span aria-hidden="true"
+                  ><svg viewBox="0 0 16 16" width="14" height="14">
+                    <path
+                      d="M3 8l3 3 7-7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    /></svg
+                ></span>
+              </button>
+              <button
+                v-if="node.inside && !p.hidden"
+                class="action target ptoggle"
+                :aria-label="`Show ${p.label ?? p.id} on the part`"
+                :aria-pressed="!!paramOf(p)"
+                :data-param-toggle="p.id"
+                :title="
+                  paramOf(p)
+                    ? 'Shown on the part: each use has its own value. Click to hide.'
+                    : 'Show this knob on the part (each use gets its own value)'
+                "
+                @click="toggleParam(p)"
+              >
+                {{ paramOf(p) ? '◆' : '◇' }}
+              </button>
+              <button
+                v-else-if="published.has(p.id)"
+                class="action target published"
+                :data-published="p.id"
+                :aria-label="`Unpublish ${p.label ?? p.id}`"
+                :title="`Unpublish ${published.get(p.id)!.label ?? p.id} from the UI`"
+                @click="
+                  commit([{ op: 'removeNode', id: published.get(p.id)!.id }], {
+                    label: 'Unpublish input',
+                  })
+                "
+              >
+                <i class="ui-mark" aria-hidden="true"></i>
+              </button>
+              <button
+                v-else-if="!node.inside && !p.hidden"
+                class="action target"
+                :aria-label="`Add ${p.label ?? p.id} to UI`"
+                :data-expose="p.id"
+                title="Add a control for this input to the UI"
+                @click="expose(p.id)"
+              >
+                +
+              </button>
+            </template>
+            <span v-else class="muted fallback">{{
+              p.binding
+                ? `follows ${p.binding}`
+                : p.fallback
+                  ? `uses ${p.fallback}`
+                  : usedPart && p.role === 'audio'
+                    ? 'not connected'
+                    : p.role === 'audio'
+                      ? 'silent'
+                      : String(p.default)
+            }}</span>
+            <p v-if="activeHelp === p.id" class="field-hint" :data-help-for="p.id">
+              {{ inputHelp(node.type, p) }}
+              <template v-if="cable">Connected to {{ sourceName(cable.from) }}.</template>
+            </p>
+          </div>
         </div>
+      </component>
+      <div v-if="published.size" class="section">
+        <h3>UI</h3>
+        <PublishedControl
+          v-for="control of published.values()"
+          :key="control.id"
+          :control="control"
+        />
       </div>
-      <div v-for="group in inputGroups" :key="group.title" class="section inputs">
-        <h3>{{ group.title }}</h3>
-        <span v-if="group.glide" class="column glide">Glide</span>
-        <span v-if="group.target" class="column target">{{ node.inside ? 'Part' : 'Plugin' }}</span>
-        <div
-          v-for="{ p, words, cable, removeControl, editable, glide } in group.rows"
-          v-labelled
-          :key="p.id"
-          class="row"
-          :title="p.doc"
-        >
-          <label
-            ><template v-for="(word, index) in words" :key="index"
-              ><wbr v-if="index" />{{ word }}</template
-            ></label
-          >
-          <template v-if="cable">
-            <span class="source">← {{ sourceName(cable.from) }}</span>
-            <button
-              class="action target"
-              :aria-label="
-                removeControl
-                  ? `Remove ${cable.from.node} and disconnect ${p.label ?? p.id}`
-                  : `Disconnect ${p.label ?? p.id} from ${sourceName(cable.from)}`
-              "
-              :title="
-                removeControl
-                  ? `Remove ${cable.from.node} from the patch and plugin. ${keyName('alt+click')} to disconnect only.`
-                  : 'Disconnect'
-              "
-              @click="disconnect(cable, !removeControl || $event.altKey)"
-            >
-              ×
-            </button>
+      <details
+        :key="selectionKey"
+        class="section fold"
+        data-testid="module-settings"
+        :open="settingsOpen"
+      >
+        <summary>
+          Module settings <span class="as-written">{{ settingsHint }}</span>
+        </summary>
+        <div class="fold-body">
+          <div v-labelled class="row">
+            <label>Label</label
+            ><input
+              v-model="label"
+              type="text"
+              @input="typedLabel.input(node.id, $event)"
+              @change="saveLabel"
+              @keydown.escape="cancelLabel"
+            />
+          </div>
+
+          <template v-if="configDefs.length">
+            <div class="muted config-note">Changing these settings recompiles the sound.</div>
+            <ConfigFields :node="node" v-model:help="activeHelp" />
           </template>
-          <template v-else-if="editable">
-            <ValueField v-bind="valueField(p)" />
-            <button
-              v-if="glide"
-              class="action glide"
-              :aria-label="`Glide ${p.label ?? p.id}`"
-              :aria-pressed="!node.stepped?.includes(p.id)"
-              :data-glide="p.id"
-              title="Glide to a new value over 15 ms"
-              @click="
-                commit([
-                  {
-                    op: 'setGlide',
-                    node: node.id,
-                    port: p.id,
-                    glide: !!node.stepped?.includes(p.id),
-                  },
-                ])
-              "
-            >
-              <span aria-hidden="true"
-                ><svg viewBox="0 0 16 16" width="14" height="14">
-                  <path d="M3 8l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" /></svg
-              ></span>
-            </button>
-            <button
-              v-if="node.inside && !p.hidden"
-              class="action target ptoggle"
-              :aria-label="`Show ${p.label ?? p.id} on the part`"
-              :aria-pressed="!!paramOf(p)"
-              :data-param-toggle="p.id"
-              :title="
-                paramOf(p)
-                  ? 'Shown on the part: each use has its own value. Click to hide.'
-                  : 'Show this knob on the part (each use gets its own value)'
-              "
-              @click="toggleParam(p)"
-            >
-              {{ paramOf(p) ? '◆' : '◇' }}
-            </button>
-            <button
-              v-else-if="!node.inside && !p.hidden"
-              class="action target"
-              :aria-label="`Add ${p.label ?? p.id} to Plugin`"
-              :data-expose="p.id"
-              title="Put a control for this on the plugin"
-              @click="expose(p.id)"
-            >
-              +
-            </button>
-          </template>
-          <span v-else class="muted fallback">{{
-            p.binding
-              ? `follows ${p.binding}`
-              : p.fallback
-                ? `uses ${p.fallback}`
-                : usedPart && p.role === 'audio'
-                  ? 'not connected'
-                  : p.role === 'audio'
-                    ? 'silent'
-                    : String(p.default)
-          }}</span>
         </div>
-      </div>
+      </details>
       <StackSection v-if="stackable(session.catalog, node.type)" :node="node" />
-      <div v-if="!usedPart && (def.summary || def.doc)" class="section">
-        <h3>About</h3>
-        <div class="summary">{{ def.summary }}</div>
-        <div v-if="def.doc" class="muted doc">{{ def.doc }}</div>
-      </div>
     </template>
     <div v-else-if="session.selection.value.length > 1" class="section">
       <h3>{{ session.selection.value.length }} modules selected</h3>
@@ -820,20 +924,6 @@ function updateMine() {
     <div v-else-if="!shown" class="section empty">
       <div class="muted">Select a module to see all of its settings.</div>
     </div>
-    <!-- Keep a delay warning in view while the person turns a knob above it. -->
-    <div
-      v-if="issues.length"
-      class="section"
-      :class="{ 'timing-warning': issues.length === 1 && issues[0]?.code === 'delay-timing' }"
-    >
-      <h3>Issues</h3>
-      <div v-for="(i, k) in issues" :key="k" class="issue" :class="i.severity">
-        <span class="sev">{{ i.severity }}</span
-        ><span
-          >{{ i.message }}<template v-if="i.line"> (line {{ i.line }})</template></span
-        >
-      </div>
-    </div>
   </div>
 </template>
 
@@ -842,42 +932,136 @@ function updateMine() {
   --name-width: clamp(55px, 100% - 152px, 140px);
   overflow-wrap: anywhere;
 }
-@media (min-height: 560px) {
-  .timing-warning {
-    position: sticky;
-    bottom: 0;
-    background: var(--app-chrome);
-    border-top: 1px solid var(--line-strong);
-    overflow-wrap: anywhere;
-    max-height: 25vh;
-    overflow-y: auto;
-  }
-  .timing-warning .issue {
-    display: block;
-  }
-  .timing-warning .sev {
-    margin-right: 6px;
-  }
-}
-.doc {
-  margin-top: 4px;
-  font-size: 12px;
+
+.identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 10px;
 }
 .mname {
-  font-size: 15px;
+  min-width: 0;
+  margin: 0;
+  padding-left: 10px;
+  border-left: 5px solid var(--c);
   color: var(--text-primary);
-  font-weight: var(--weight-title);
+  font: var(--weight-title) 18px/1.22 var(--font-ui);
+}
+.mname .muted {
+  font-size: 13px;
+  font-weight: 500;
 }
 .msub {
   color: var(--text-muted);
+  min-width: 0;
   font-size: 12px;
-  margin: 2px 0 8px;
 }
 .mono {
   font-family: var(--font-mono);
 }
-.summary {
+.overview .summary {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.guide {
+  margin-top: 6px;
+}
+.guide summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  color: var(--accent-text);
   font-size: 12px;
+  font-weight: 600;
+  min-height: 24px;
+  font-family: var(--font-control);
+  text-transform: var(--case-control);
+  letter-spacing: var(--tracking-control);
+}
+.guide summary::-webkit-details-marker {
+  display: none;
+}
+.guide summary:hover {
+  text-decoration: underline;
+}
+.guide summary::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  margin: -3px 3px 0;
+}
+.guide[open] > summary::after,
+.technical[open] > summary::after {
+  transform: rotate(225deg);
+  margin-top: 3px;
+}
+.guide p {
+  margin: 5px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.technical summary {
+  color: var(--text-muted);
+}
+.technical p {
+  font-size: 13px;
+}
+.config-note {
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 10px 0 6px;
+}
+.feedback {
+  display: grid;
+  gap: 8px;
+  background: var(--app-chrome);
+}
+.feedback button {
+  justify-self: start;
+}
+.feedback .issue {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.feedback .issue .sev {
+  display: block;
+  width: auto;
+  font: 600 12px/1.4 var(--font-control);
+  text-transform: var(--case-control);
+  letter-spacing: var(--tracking-control);
+  margin-bottom: 3px;
+}
+.feedback .issue.info {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.feedback .issue:is(.error, .warning) {
+  --severity: var(--state-warn);
+  padding: 9px 10px;
+  border-left: 3px solid var(--severity);
+  background: color-mix(in srgb, var(--severity) 7%, var(--app-chrome));
+  border-radius: var(--radius-control);
+}
+.feedback .issue.error {
+  --severity: var(--state-danger);
+}
+@media (min-height: 560px) {
+  .timing-warning {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    max-height: 25vh;
+    overflow-y: auto;
+  }
 }
 .small {
   padding: 0 6px;
@@ -887,8 +1071,10 @@ function updateMine() {
    descriptions wrap, so the controls stay together even when the panel is narrow. */
 .row {
   column-gap: 3px;
+  flex-wrap: wrap;
 }
-.row > label {
+.row > label,
+.row > .help-label {
   width: var(--name-width);
 }
 .inputs {
@@ -921,7 +1107,7 @@ function updateMine() {
   min-height: 24px;
   margin: 0;
 }
-.inputs .row label {
+.inputs .row > .help-label {
   width: auto;
   overflow: visible;
   font-size: 12px;
@@ -953,6 +1139,17 @@ function updateMine() {
 }
 .inputs .action:hover {
   background: color-mix(in srgb, var(--text-primary) 8%, var(--app-chrome));
+}
+.action.published {
+  color: var(--text-on-ink);
+  background: var(--ink);
+}
+.action.published .ui-mark {
+  width: 16px;
+  height: 16px;
+}
+.inputs .action.published:hover {
+  color: var(--text-primary);
 }
 .action.glide span {
   display: grid;

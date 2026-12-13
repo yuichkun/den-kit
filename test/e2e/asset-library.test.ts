@@ -100,16 +100,16 @@ it('protects files in use, hidden files and patch selections when removing a bat
   await page.close();
 });
 
-it('imports mixed drops in Plugin Edit in one step and has no second asset panel', async () => {
+it('imports mixed drops in UI Edit in one step and has no second asset panel', async () => {
   const { page, errors } = await openKit(h);
   await waitCompiled(page);
-  await page.getByTestId('view-plugin').click();
+  await page.getByTestId('view-ui').click();
   await page.getByTestId('plugin-edit').click();
   const inspector = page.getByTestId('plugin-inspector');
   await inspector.waitFor();
   assert.equal(await inspector.getByTestId('asset-panel').count(), 0);
   assert.equal(await inspector.getByText('Assets', { exact: true }).count(), 0);
-  const stage = page.locator('[data-testid=plugin-view] .stage');
+  const stage = page.locator('[data-testid=ui-view] .stage');
   const drop = async (target: typeof stage) =>
     target.evaluate((el, bytes) => {
       const files = new DataTransfer();

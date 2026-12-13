@@ -3,7 +3,7 @@
 // It draws the background, widgets and decorations in stack order. The look's CSS
 // is scoped to the panel and its contents. The window contains what they paint,
 // wherever they position it. Widget changes and notes go out as events.
-// In Edit, PluginView draws the backdrop behind the panel and the edit layers
+// In Edit, UIView draws the backdrop behind the panel and the edit layers
 // over each item (`cell`) and the panel (`overlay`). The margin leaves room for handles.
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { skinParams } from '../work/skins.ts';

@@ -129,6 +129,36 @@ describe('the rules of a stack', () => {
       expect(x >= 0 && x < 1).toBe(true);
     }
   });
+  it('keeps spreads within edited Value limits before and after reopening, and undoes both', () => {
+    const before = apply(emptyDocument(), {
+      op: 'addNode',
+      node: {
+        id: 'v1',
+        type: 'kit.value',
+        count: 4,
+        config: { min: 0, max: 100 },
+        spread: { value: { kind: 'range', amount: 40 } },
+      },
+    }).doc;
+    const change = apply(before, { op: 'setConfig', node: 'v1', key: 'max', value: 10 });
+    const read = parseDocument(serializeDocument(change.doc), catalog);
+    if (!read.ok) throw Error(read.error);
+    expect(change.doc.nodes.v1!.spread?.value?.amount).toBe(10);
+    expect(read.doc.nodes.v1!.spread).toEqual(change.doc.nodes.v1!.spread);
+    undoes(before, change);
+  });
+  it('uses the full dial width for range and random spreads on descending inputs', () => {
+    const reversed = { ...port('kit.value', 'value'), uiMin: 8, uiMax: -3 };
+    expect(checkSpread({ kind: 'range', amount: 4 }, reversed)).toEqual({
+      kind: 'range',
+      amount: 4,
+    });
+    expect(checkSpread({ kind: 'random', amount: -12 }, reversed)).toEqual({
+      kind: 'random',
+      amount: -11,
+      seed: 1,
+    });
+  });
   it('a spread is checked: unknown kinds, bad numbers and too many values are refused; amounts and values are pulled into range', () => {
     const q = port('den.stateVariableFilter', 'q'),
       cutoff = port('den.stateVariableFilter', 'cutoffHz');
@@ -676,7 +706,7 @@ describe('parts as copies', () => {
     );
     expect(Math.round(sent[`${use}_0_svf1_cutoffHz`]!)).toBe(1000);
     expect(sent[`${use}_svf1_q`]).toBe(8);
-    // The view from inside the first copy, for the patch view.
+    // The view from inside the first copy, for the Sound view.
     expect(expandedId(spread, [use], 'svf1', catalog)).toBe(`${use}_0_svf1`);
   });
   it('hearing a stacked part alone sums its copies', () => {

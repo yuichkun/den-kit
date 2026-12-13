@@ -109,6 +109,27 @@ const CASES: Record<Intent['op'], Case> = {
     ],
     bad: () => [{ op: 'setText', node: 'osc1', text: 'not a comment' }],
   },
+  setControlType: {
+    ok: () => [{ op: 'setControlType', node: 'knob1', type: 'ui.slider' }],
+    bad: () => [{ op: 'setControlType', node: 'knob1', type: 'ui.toggle' }],
+  },
+  setXYBindings: {
+    ok: () => [
+      { op: 'addNode', node: { id: 'pad', type: 'ui.xy' } },
+      { op: 'setXYBindings', node: 'pad', bindings: { x: 'knob1', y: 'knob2' } },
+    ],
+    bad: () => [
+      { op: 'addNode', node: { id: 'pad', type: 'ui.xy' } },
+      { op: 'setXYBindings', node: 'pad', bindings: { x: 'knob1', y: 'knob1' } },
+    ],
+  },
+  setPatchOnly: {
+    ok: () => [
+      { op: 'setPanel', node: 'knob1', panel: null },
+      { op: 'setPatchOnly', node: 'knob1', patchOnly: true },
+    ],
+    bad: () => [{ op: 'setPatchOnly', node: 'knob1', patchOnly: true }],
+  },
   setPanel: {
     ok: () => [{ op: 'setPanel', node: 'knob1', panel: { x: 30, y: 30, w: 80, h: 90 } }],
     bad: () => [{ op: 'setPanel', node: 'osc1', panel: { x: 0, y: 0, w: 10, h: 10 } }],

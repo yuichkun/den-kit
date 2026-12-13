@@ -24,7 +24,7 @@ async function hold(page: Page, row: Locator, x: number, y: number) {
 it('drops a picture through the narrow overlay in Edit and leaves Play untouched', async () => {
   const { page, errors } = await openKit(h, { viewport: { width: 720, height: 600 } });
   await waitCompiled(page);
-  await page.getByTestId('view-plugin').click();
+  await page.getByTestId('view-ui').click();
   await page.getByTestId('assets-open').click();
   const assets = page.getByTestId('asset-panel');
   await assets.getByTestId('asset-input').setInputFiles({
@@ -99,17 +99,17 @@ it('places a Sampler inside a zoomed part and previews only a single-sound repla
   const kick = assets.locator('[data-asset="assets/kick.wav"]');
   const hat = assets.locator('[data-asset="assets/hat.wav"]');
   await hat.waitFor();
-  const patch = page.getByTestId('patch-view');
-  await patch.focus();
+  const sound = page.getByTestId('sound-view');
+  await sound.focus();
   const zoom = await page.evaluate(() => window.__kit.viewDetails!().zoom!);
   await page.keyboard.press('Control+Minus');
   await page.waitForFunction(before => window.__kit.viewDetails!().zoom! < before * 0.86, zoom);
   const cursor = { x: 95, y: 90 };
-  await kick.dragTo(patch, { targetPosition: cursor });
+  await kick.dragTo(sound, { targetPosition: cursor });
   const sampler = page.locator('.vue-flow__node:has(.title:text-is("kick"))');
   await sampler.waitFor();
   const drawn = (await sampler.boundingBox())!;
-  const canvas = (await patch.boundingBox())!;
+  const canvas = (await sound.boundingBox())!;
   assert.ok(drawn.x < canvas.x + cursor.x && drawn.x + drawn.width >= canvas.x + cursor.x);
   assert.ok(drawn.y < canvas.y + cursor.y && drawn.y + drawn.height >= canvas.y + cursor.y);
   const id = (await sampler.getAttribute('data-id'))!;

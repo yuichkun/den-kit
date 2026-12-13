@@ -205,7 +205,7 @@ export class KitSession {
   readonly selection = ref<string[]>([]);
   /** The runtime's id of the open work's AI conversation (null: none yet). */
   readonly conversation = ref<string | null>(null);
-  /** Cables selected in the patch view (they can be attached to an AI request too). */
+  /** Cables selected in the Sound view (they can be attached to an AI request too). */
   readonly edgeSelection = ref<string[]>([]);
   /** The person is editing the plugin screen (so "darker" means the screen, not the sound). */
   readonly screenFocus = ref(false);
@@ -213,7 +213,7 @@ export class KitSession {
   readonly partPath = ref<string[]>([]);
   /** Hear only this part (a chain of uses from the main patch), or everything (null). */
   readonly solo = ref<string[] | null>(null);
-  /** The part the patch view shows (undefined: the main patch). */
+  /** The part the Sound view shows (undefined: the main patch). */
   readonly scope = computed(() => {
     const last = this.partPath.value.at(-1);
     return last ? this.doc.value.nodes[last]?.part : undefined;
@@ -264,12 +264,12 @@ export class KitSession {
   /** Where the code parts run and what the person allowed them; null when not wired (unit tests). */
   codeParts: CodeParts | null = null;
   /** What the person is looking at: the view and the plugin's mode (the editor keeps it up to date). */
-  readonly seeing = shallowRef<Seeing>({ view: 'patch', edit: false, full: false });
-  /** The view on screen adds what only it knows (the patch view's zoom and the modules in sight; the plugin's scale). */
+  readonly seeing = shallowRef<Seeing>({ view: 'sound', edit: false, full: false });
+  /** The view on screen adds what only it knows (the Sound view's zoom and the modules in sight; the plugin's scale). */
   viewDetails: (() => Partial<Seeing>) | null = null;
   /** Give the current view a chance to protect an unkept draft before navigation. */
   canLeave = () => true;
-  /** The patch view adds where its modules are drawn (boxes in the patch's positions), for reading sketches; out of sight, where they are now at the sizes it last drew. */
+  /** The Sound view adds where its modules are drawn (boxes in the patch's positions), for reading sketches; out of sight, where they are now at the sizes it last drew. */
   patchBoxes: (() => Record<string, Box>) | null = null;
   /** Pictures of den-kit as the person sees it, once they let the AI see the screen. */
   readonly screen: ScreenShare;
@@ -763,11 +763,11 @@ export class KitSession {
       if (error instanceof FaceError) return { ok: false, message: error.message };
       throw error;
     }
-    const r = this.commit(made.intents, { label: `Face of ${useId} on the plugin` });
+    const r = this.commit(made.intents, { label: `Face of ${useId} in the UI` });
     if (!r.ok) return { ok: false, message: r.error.message };
     return {
       ok: true,
-      message: made.notes.length ? made.notes.join(' ') : `The face of ${useId} is on the plugin.`,
+      message: made.notes.length ? made.notes.join(' ') : `The face of ${useId} is in the UI.`,
     };
   }
   /**
@@ -1135,9 +1135,9 @@ export class KitSession {
       return { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
     const selector =
       which === 'plugin'
-        ? '[data-testid=plugin-view] [data-testid=panel]'
+        ? '[data-testid=ui-view] [data-testid=panel]'
         : which === 'patch'
-          ? '[data-testid=patch-view]'
+          ? '[data-testid=sound-view]'
           : '[data-testid=workspace]';
     const el = document.querySelector(selector);
     if (!el) return null;
@@ -1230,7 +1230,7 @@ export class KitSession {
     this.selection.value = this.selection.value.filter(
       id =>
         Object.hasOwn(ui.elements, id) ||
-        (this.seeing.value.view === 'plugin' ? Object.hasOwn(nodes, id) : here(id)),
+        (this.seeing.value.view === 'ui' ? Object.hasOwn(nodes, id) : here(id)),
     );
     this.edgeSelection.value = this.edgeSelection.value.filter(
       id => Object.hasOwn(edges, id) && here(edges[id]!.from.node),

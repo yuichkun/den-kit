@@ -6,7 +6,7 @@
 // its output. Its look comes from the theme's tokens (docs/design-system.md).
 import { computed, ref } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
-import type { PortDef } from '../work/catalog.ts';
+import { isParamInput, type PortDef } from '../work/catalog.ts';
 import { portLabel } from '../work/port-label.ts';
 import type { PatchNode } from '../work/schema.ts';
 import { membersOf, nodeInPartView, resolvePartValue, usesOf } from '../work/parts.ts';
@@ -14,9 +14,12 @@ import { formatCpu } from '../work/cost.ts';
 import { copiesOf } from '../work/stacks.ts';
 import type { Issue } from '../work/issues.ts';
 import { useSession } from './context.ts';
-import { formatValue, typeGroup, visibleInputs } from './grid-style.ts';
+import { typeGroup, visibleInputs } from './grid-style.ts';
+import { controlWriter } from './play.ts';
 import { hasViz as vizFor, moduleBox, STEP } from '../work/layout.ts';
 import GridKnob from './GridKnob.vue';
+import ValueField from './ValueField.vue';
+import PatchMonitor from './PatchMonitor.vue';
 import ModuleViz from './ModuleViz.vue';
 import CommentText from './CommentText.vue';
 
@@ -28,6 +31,7 @@ const props = defineProps<{
     node: PatchNode;
     issues: Issue[];
     connected: string[];
+    published?: string[];
     scope: 'global' | 'voice';
     /** An AI just changed it (a request with members). */ touch?: {
       color: string;
@@ -173,7 +177,7 @@ const isSmallKnob = (p: PortDef) =>
   !p.constant &&
   !p.fallback;
 const isToggle = (p: PortDef) =>
-  !connected.value.has(p.id) && p.type === 'gate' && !p.binding && !p.constant;
+  !connected.value.has(p.id) && p.type === 'gate' && isParamInput(p, props.data.scope);
 const WAVE_ICONS: Record<string, string> = {
   saw: 'M1 11 L10 1 L10 11 L19 1',
   sine: 'M1 6 C4 -2 7 -2 10 6 C13 14 16 14 19 6',
@@ -187,7 +191,34 @@ const WAVE_ICONS: Record<string, string> = {
   asymmetric: 'M1 9 C8 9 8 1 19 1',
   fold: 'M1 6 L5 1 L10 11 L15 1 L19 6',
 };
-const widgetValue = computed(() => node.value.values.value);
+const isNumber = computed(() => node.value.type === 'kit.value');
+const publishedTitle = computed(
+  () => (isWidget.value || isNumber.value) && props.data.published?.includes('value'),
+);
+const numberField = computed(() => {
+  const n = node.value;
+  if (!isNumber.value && n.type !== 'ui.knob' && n.type !== 'ui.slider') return;
+  if (connected.value.has('value')) return;
+  const { target, value } = resolvePartValue(session.doc.value, session.partPath.value, {
+    node: n.id,
+    port: 'value',
+  });
+  const source = session.doc.value.nodes[target.node];
+  const port = source && session.catalog.input(source, target.port);
+  if (port) return { node: target.node, port, value };
+});
+const write = controlWriter(session);
+function playWidget(event: Event, end: boolean) {
+  const { detail } = event as CustomEvent<boolean | { x: number; y: number }>;
+  write(props.id, typeof detail === 'boolean' ? { value: detail } : detail, end);
+}
+const title = computed(() => {
+  const n = node.value;
+  if (isPart.value) return n.label ?? part.value?.name ?? 'Missing part';
+  if (portName.value) return `${n.type === 'kit.partIn' ? 'in' : 'out'} · ${portName.value}`;
+  if (isNumber.value) return n.label ?? (n.config.integer ? 'Int' : 'Float');
+  return n.label ?? def.value?.title ?? n.type;
+});
 const voiceText = computed(() =>
   node.value.type === 'kit.voiceIn'
     ? `${node.value.config.mode === 'mono' ? 'MONO' : `POLY ×${node.value.config.capacity}`}${node.value.config.mode === 'mono' && node.value.config.legato ? ' · legato' : ''}`
@@ -237,13 +268,10 @@ const voiceText = computed(() =>
       <span v-if="isPart" class="partmark" title="A part: Enter or double-click goes inside"
         >◇</span
       >
-      <span class="title">{{
-        isPart
-          ? (node.label ?? part?.name ?? 'Missing part')
-          : portName
-            ? `${node.type === 'kit.partIn' ? 'in' : 'out'} · ${portName}`
-            : (node.label ?? def?.title ?? node.type)
-      }}</span>
+      <span class="title" :title="publishedTitle ? `${title} · Published to UI` : title">
+        <i v-if="publishedTitle" class="ui-mark" data-published-port="value" aria-hidden="true"></i
+        >{{ title }}
+      </span>
       <span
         v-if="copies > 1"
         class="count"
@@ -288,7 +316,13 @@ const voiceText = computed(() =>
             :class="{ on: !!node.values[p.id] }"
             @click.stop="commitValue(p, !node.values[p.id])"
           >
-            {{ portLabel(p, 'patch') }}
+            <i
+              v-if="data.published?.includes(p.id)"
+              class="ui-mark"
+              :data-published-port="p.id"
+              aria-hidden="true"
+            ></i
+            >{{ portLabel(p, 'patch') }}
           </button>
           <span
             v-else-if="p.binding && !connected.has(p.id)"
@@ -307,6 +341,12 @@ const voiceText = computed(() =>
               )
             "
             class="plabel"
+            ><i
+              v-if="data.published?.includes(p.id)"
+              class="ui-mark"
+              :data-published-port="p.id"
+              aria-hidden="true"
+            ></i
             >{{ portLabel(p, 'patch') }}</span
           >
         </div>
@@ -340,7 +380,14 @@ const voiceText = computed(() =>
               :disabled="connected.has(step)"
               :title="connected.has(step) ? `${step} follows its cable` : step"
               @click.stop="toggleStep(step)"
-            ></button>
+            >
+              <i
+                v-if="data.published?.includes(step)"
+                class="ui-mark"
+                :data-published-port="step"
+                aria-hidden="true"
+              ></i>
+            </button>
           </div>
         </div>
         <div v-if="enumConfig" class="seg nodrag">
@@ -388,26 +435,57 @@ const voiceText = computed(() =>
           :width="Math.max(76, Math.min(faceWidth, 150))"
           :height="node.type === 'den.envelope' || node.type === 'den.curvedAdsr' ? 46 : 36"
         />
-        <div v-if="faceKnobs.length" class="knobs">
+        <div v-if="numberField" class="number">
+          <GridKnob
+            v-if="isNumber && faceKnobs[0]"
+            size="small"
+            :port="numberField.port"
+            :value="Number(numberField.value ?? numberField.port.default ?? 0)"
+            :label="title"
+            :class="{ param: !!paramOf(faceKnobs[0]) }"
+            :data-param="paramOf(faceKnobs[0])?.id"
+            @change="(v, g) => commitValue(faceKnobs[0]!, v, g)"
+          />
+          <ValueField class="readout" v-bind="numberField" show-number />
+        </div>
+        <div v-else-if="faceKnobs.length" class="knobs">
           <GridKnob
             v-for="p in faceKnobs"
             :key="p.id"
             :value="num(p)"
             :port="p"
             :label="`${paramOf(p) ? '◆ ' : ''}${portLabel(p, 'patch')}`"
+            :published="data.published?.includes(p.id)"
             :data-param="paramOf(p)?.id"
             @change="(v, g) => commitValue(p, v, g)"
           />
         </div>
-        <template v-if="isWidget">
-          <div v-if="typeof widgetValue === 'number'" class="readout">
-            {{ formatValue(widgetValue, String(node.config.unit || '')) }}
-          </div>
-          <div v-else-if="typeof widgetValue === 'boolean'" class="readout">
-            {{ widgetValue ? 'ON' : 'OFF' }}
-          </div>
-          <div class="soft tiny">{{ node.panel ? 'on panel' : 'not on panel' }}</div>
-        </template>
+        <dk-toggle
+          v-if="node.type === 'ui.toggle' || node.type === 'ui.button'"
+          :key="node.type"
+          class="gate nodrag"
+          :label="node.type === 'ui.button' ? 'Hold' : node.values.value ? 'On' : 'Off'"
+          :title="node.type === 'ui.button' ? 'Hold to turn on' : 'Click to toggle'"
+          :momentary="node.type === 'ui.button' ? '' : undefined"
+          :value="!!node.values.value"
+          @input="playWidget($event, false)"
+          @change="playWidget($event, true)"
+        />
+        <dk-xy
+          v-if="node.type === 'ui.xy'"
+          class="xy nodrag"
+          :x="String(node.values.x ?? 0.5)"
+          :y="String(node.values.y ?? 0.5)"
+          :label="title"
+          params='{"label":"none","grid":true}'
+          @input="playWidget($event, false)"
+          @change="playWidget($event, true)"
+        />
+        <PatchMonitor
+          v-if="node.type === 'ui.scope' || node.type === 'ui.meter'"
+          :id="id"
+          :mode="node.type === 'ui.scope' ? 'scope' : 'meter'"
+        />
         <button
           v-if="def.kind === 'codebox'"
           class="code nodrag"
@@ -613,13 +691,80 @@ header {
   font-size: 12px;
   letter-spacing: 0.04em;
 }
+.number {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+}
 .readout {
-  font-size: 15px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--mod-value);
 }
-.tiny {
-  font-size: 10px;
+.number .readout.value-field {
+  border: 1px solid color-mix(in srgb, var(--mod-ink) 30%, transparent);
+  background: transparent;
+  overflow: hidden;
+  display: block;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.number .readout.value-field:hover {
+  border-color: var(--mod-ink);
+}
+.number .readout.value-input {
+  color: var(--text-primary);
+}
+.gate,
+.xy {
+  width: 100%;
+  --dk-bg: var(--mod-fill);
+  --dk-accent: var(--mod-ink);
+  --dk-fg: var(--mod-ink);
+  --dk-font: var(--font-control);
+  --dk-label-case: var(--case-control);
+}
+.gate {
+  --dk-track: var(--mod-ink);
+  height: 32px;
+  margin: 4px 0;
+}
+.xy {
+  height: 48px;
+  --dk-track: color-mix(in srgb, var(--mod-ink) 12%, var(--mod-fill));
+}
+.gate::part(button),
+.xy::part(pad) {
+  border-radius: var(--radius-control);
+}
+.title .ui-mark {
+  margin-right: 3px;
+  color: var(--mod-ink);
+}
+.port.in:has(.ui-mark) {
+  gap: 1px;
+  padding-left: 14px;
+}
+.port .ui-mark {
+  width: 11px;
+  height: 11px;
+  margin-right: 1px;
+}
+.tgl:has(.ui-mark) {
+  padding-inline: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.step .ui-mark {
+  width: 10px;
+  height: 10px;
+  color: var(--mod-ink);
+}
+.step.on .ui-mark {
+  color: var(--mod-fill);
 }
 .soft {
   color: var(--mod-soft);

@@ -186,7 +186,7 @@ describe("den-kit's sound inside a host's audio", () => {
     );
     const heard = await outputLoudest(page);
     assert.ok(Math.abs(heard.hz - 1000) < 60, `loudest at ${heard.hz} Hz`);
-    await page.click('[data-testid=view-plugin]');
+    await page.click('[data-testid=view-ui]');
     assert.equal(
       await page.locator('[data-testid=test-signal] option[value=input]').textContent(),
       'Audio input',

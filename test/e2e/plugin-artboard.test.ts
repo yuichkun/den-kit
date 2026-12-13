@@ -53,7 +53,7 @@ async function edit() {
     if (!result.ok) throw new Error(result.error.message);
     k.select([]);
   });
-  await page.getByTestId('view-plugin').click();
+  await page.getByTestId('view-ui').click();
   await page.getByTestId('plugin-edit').click();
   const win = page.getByTestId('plugin-window');
   const panel = win.getByTestId('panel');

@@ -4,6 +4,7 @@
 // overlay goes away. It comes back only when sound cannot run. Where a host runs
 // the audio, the sound starts on its own, and the overlay goes away once it runs.
 import { computed, onBeforeUnmount, onMounted } from 'vue';
+import { VIEW_LABELS } from '../ai/seeing.ts';
 import { useKeys, useSession } from './context.ts';
 
 const session = useSession();
@@ -49,7 +50,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', key, true));
             <kbd>{{ keyName('mod+Z') }}</kbd> undo
           </li>
           <li>
-            <kbd>{{ keyName('mod+alt+E') }}</kbd> patch ⇄ plugin
+            <kbd>{{ keyName('mod+alt+E') }}</kbd> {{ VIEW_LABELS.sound }} ⇄ {{ VIEW_LABELS.ui }}
           </li>
           <li>
             <kbd>{{ keyName('mod+alt+N') }}</kbd> new

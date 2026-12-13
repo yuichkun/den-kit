@@ -1,8 +1,8 @@
 // The workspace in the browser: the AI panel sits next to the canvas on a wide window
 // (never over it), work goes by keyboard (request, stop, undo, back to the canvas),
 // playing and editing go on while the AI works, nothing ever asks you to choose, the
-// patch keys (⌘A, nudge, duplicate, redo, fit, zoom), the plugin view that scales to
-// its window (Patch ⇄ Plugin, Play ⇄ Edit, full screen), the computer keys (octaves,
+// patch keys (⌘A, nudge, duplicate, redo, fit, zoom), the UI view that scales to
+// its window (Sound ⇄ UI, Play ⇄ Edit, full screen), the computer keys (octaves,
 // ⌘. stops every note) and the start screen that appears only when asked for. Fake
 // the model only.
 import { instrumentSession } from '../fakes/instrument-session.ts';
@@ -246,37 +246,37 @@ describe('patch keys', () => {
   });
 });
 
-describe('the plugin view', () => {
+describe('the UI view', () => {
   it('stays in Play on view shortcuts in full screen', async () => {
     const { page, errors } = await openKit(h);
     await page.keyboard.press('Control+Shift+KeyF');
     await page.getByTestId('leave-focus').waitFor();
     for (const shortcut of ['Control+KeyE', 'Control+Alt+KeyE']) {
       await page.keyboard.press(shortcut);
-      assert.ok(await page.locator('[data-testid=plugin-view] .stage:not(.editing)').isVisible());
+      assert.ok(await page.locator('[data-testid=ui-view] .stage:not(.editing)').isVisible());
       assert.ok(await page.getByTestId('leave-focus').isVisible());
     }
     await page.keyboard.press('Control+Alt+KeyN');
     await page.locator('[data-work=acid]').click();
     await page.getByTestId('start-screen').waitFor({ state: 'detached' });
-    assert.ok(await page.locator('[data-testid=plugin-view] .stage:not(.editing)').isVisible());
+    assert.ok(await page.locator('[data-testid=ui-view] .stage:not(.editing)').isVisible());
     await page.keyboard.press('Escape');
-    await page.getByTestId('patch-view').waitFor();
+    await page.getByTestId('sound-view').waitFor();
     assert.deepEqual(errors, []);
     await page.close();
   });
 
-  for (const origin of ['Patch', 'Edit', 'Play']) {
+  for (const origin of ['Sound', 'Edit', 'Play']) {
     it(`returns to ${origin} after toggling full screen twice`, async () => {
       const { page } = await openKit(h);
-      if (origin !== 'Patch') await page.getByTestId('view-plugin').click();
+      if (origin !== 'Sound') await page.getByTestId('view-ui').click();
       if (origin === 'Edit') {
         await page.getByTestId('plugin-edit').click();
         await page.getByTestId('ai-close').click();
       }
       const original = page.locator(
-        origin === 'Patch'
-          ? '[data-testid=patch-view]'
+        origin === 'Sound'
+          ? '[data-testid=sound-view]'
           : `[data-testid=plugin-${origin.toLowerCase()}].active`,
       );
       const ai = page.getByTestId('ai-dock');
@@ -285,7 +285,7 @@ describe('the plugin view', () => {
 
       await page.keyboard.press('Control+Shift+KeyF');
       await page.getByTestId('leave-focus').waitFor();
-      assert.ok(await page.locator('[data-testid=plugin-view] .stage:not(.editing)').isVisible());
+      assert.ok(await page.locator('[data-testid=ui-view] .stage:not(.editing)').isVisible());
       assert.ok(await ai.isHidden());
       await page.keyboard.press('Control+Shift+KeyF');
       await page.getByTestId('leave-focus').waitFor({ state: 'hidden' });
@@ -314,7 +314,7 @@ describe('the plugin view', () => {
     await waitCompiled(page);
     await page.evaluate(`(${KNOBS})(window.__kit)`);
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.waitForSelector('[data-testid=ui-view]');
     const win = await box(page, '[data-testid=plugin-window]'),
       panel = await box(page, '[data-testid=panel]');
     assert.ok(
@@ -359,7 +359,7 @@ describe('the plugin view', () => {
     await page.waitForSelector('[data-testid=leave-focus]', { state: 'detached' });
     assert.ok(await page.isVisible('[data-testid=ai-dock]'), 'the panel comes back as it was');
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=patch-view]');
+    await page.waitForSelector('[data-testid=sound-view]');
     assert.deepEqual(errors, []);
     await page.close();
   });

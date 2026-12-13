@@ -66,7 +66,7 @@ describe('sketching for the AI', () => {
     await page.getByTestId('ai-input').fill('slow please');
     await page.getByTestId('ai-input').press('Enter');
     await page.waitForFunction(() => window.__kit.llm?.busy.value);
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     await page.keyboard.press('p');
     await page.getByTestId('ink-bar').waitFor();
     await page.keyboard.press('Escape');
@@ -105,11 +105,11 @@ describe('sketching for the AI', () => {
           timeout: 30000,
         },
       );
-      // A cutoff knob on the plugin (the inspector's Plugin column).
+      // A cutoff knob on the plugin (the inspector's UI column).
       await kit(page, k => k.select(['cut1']));
       await page.click('[data-expose=hz]');
-      await page.click('[data-testid=view-plugin]');
-      const knob = page.locator('[data-testid=plugin-view] [data-widget]').first();
+      await page.click('[data-testid=view-ui]');
+      const knob = page.locator('[data-testid=ui-view] [data-widget]').first();
       await knob.waitFor();
       const knobId = await knob.getAttribute('data-widget');
       const revision = await kit(page, k => k.doc.value.revision);
@@ -136,7 +136,7 @@ describe('sketching for the AI', () => {
       await page.click('[data-testid=ink-bar] [data-color="#ffd166"]');
       await page.click('[data-testid=ink-bar] [data-tool=note]');
       const panel = (await page
-        .locator('[data-testid=plugin-view] [data-testid=panel]')
+        .locator('[data-testid=ui-view] [data-testid=panel]')
         .boundingBox())!;
       await page.mouse.click(panel.x + panel.width * 0.6, panel.y + panel.height * 0.55);
       await page.waitForSelector('[data-testid=ink-note-input]');
@@ -145,7 +145,7 @@ describe('sketching for the AI', () => {
       assert.equal(await marks(page, 'plugin').count(), 2);
       assert.match(
         (await page.locator('[data-testid=ai-sketch-chip]').textContent())!,
-        /2 marks on the plugin/,
+        /2 marks in UI/,
       );
       // Esc puts the pen down; the marks stay.
       await page.keyboard.press('Escape');
@@ -188,7 +188,7 @@ describe('sketching for the AI', () => {
       assert.equal(await page.locator('[data-testid=ai-sketch-chip]').count(), 0);
       assert.match(
         (await page.locator('[data-testid=ai-line-sketch]').last().textContent())!,
-        /2 marks on the plugin/,
+        /2 marks in UI/,
       );
       assert.deepEqual(errors, []);
       assert.deepEqual(fixture.errors, []);
@@ -212,7 +212,7 @@ describe('sketching for the AI', () => {
           timeout: 30000,
         },
       );
-      await page.waitForSelector('[data-testid=patch-view] .vue-flow__node[data-id=filter1]');
+      await page.waitForSelector('[data-testid=sound-view] .vue-flow__node[data-id=filter1]');
       await kit(page, k => k.select([]));
       const revision = await kit(page, k => k.doc.value.revision);
       // The ✎ in the AI panel picks up the pen too; then the box tool.
@@ -281,7 +281,7 @@ describe('sketching for the AI', () => {
           timeout: 30000,
         },
       );
-      await page.waitForSelector('[data-testid=patch-view] .vue-flow__node[data-id=fenv1]');
+      await page.waitForSelector('[data-testid=sound-view] .vue-flow__node[data-id=fenv1]');
       await kit(page, k => k.select([]));
       // From the lower part of the voice input to the lower part of the filter envelope, which the patch draws large.
       const v = (await page.locator('.vue-flow__node[data-id=voice1]').boundingBox())!;
@@ -294,8 +294,8 @@ describe('sketching for the AI', () => {
         [e.x + e.width / 2, e.y + e.height * 0.9],
       ]);
       await page.keyboard.press('Escape');
-      await page.click('[data-testid=view-plugin]');
-      await page.waitForSelector('[data-testid=plugin-view]');
+      await page.click('[data-testid=view-ui]');
+      await page.waitForSelector('[data-testid=ui-view]');
       const o = await send(page, 'sketch test: wire it like this', true);
       assert.match(
         o.reply,
@@ -375,8 +375,8 @@ describe('sketching for the AI', () => {
       await waitCompiled(page);
       await kit(page, k => k.select(['cut1']));
       await page.click('[data-expose=hz]');
-      await page.click('[data-testid=view-plugin]');
-      await page.locator('[data-testid=plugin-view] [data-widget]').first().waitFor();
+      await page.click('[data-testid=view-ui]');
+      await page.locator('[data-testid=ui-view] [data-widget]').first().waitFor();
       // A pen stroke (Playwright's mouse is not a pen): down on the element, moves and up on the window.
       const pen = (selector: string, dx: number, dy: number) =>
         page.evaluate(
@@ -400,15 +400,15 @@ describe('sketching for the AI', () => {
           },
           [selector, dx, dy],
         );
-      await pen('[data-testid=plugin-view] [data-widget]', 30, 0);
+      await pen('[data-testid=ui-view] [data-widget]', 30, 0);
       assert.equal(await marks(page, 'plugin').count(), 0, 'on a knob the pen is a pointer');
-      await pen('[data-testid=plugin-view] [data-testid=panel]', 140, 50);
+      await pen('[data-testid=ui-view] [data-testid=panel]', 140, 50);
       assert.equal(await marks(page, 'plugin').count(), 1);
       assert.equal(
         await page.locator('[data-testid=toast]', { hasText: 'Your pen draws for the AI' }).count(),
         1,
       );
-      await pen('[data-testid=plugin-view] [data-testid=panel]', 60, 90);
+      await pen('[data-testid=ui-view] [data-testid=panel]', 60, 90);
       assert.equal(
         await page.locator('[data-testid=toast]', { hasText: 'Your pen draws for the AI' }).count(),
         1,
@@ -419,7 +419,7 @@ describe('sketching for the AI', () => {
       await kit(page, k => {
         k.stylusDraws.value = false;
       });
-      await pen('[data-testid=plugin-view] [data-testid=panel]', 80, 20);
+      await pen('[data-testid=ui-view] [data-testid=panel]', 80, 20);
       assert.equal(await marks(page, 'plugin').count(), 2);
       assert.equal(await savedRecord(page, 'den-kit:editor:stylus-draws', 'off'), 'off');
       assert.deepEqual(errors, []);
@@ -443,11 +443,11 @@ describe('sketching for the AI', () => {
           timeout: 30000,
         },
       );
-      await page.click('[data-testid=view-plugin]');
-      const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
+      await page.click('[data-testid=view-ui]');
+      const panel = page.locator('[data-testid=ui-view] [data-testid=panel]');
       await panel.waitFor();
       assert.equal(
-        await page.locator('[data-testid=plugin-view] [data-item]').count(),
+        await page.locator('[data-testid=ui-view] [data-item]').count(),
         0,
         'nothing on the plugin yet',
       );
@@ -485,7 +485,7 @@ describe('sketching for the AI', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.waitForSelector('[data-testid=patch-view] .vue-flow__node[data-id=filter1]');
+      await page.waitForSelector('[data-testid=sound-view] .vue-flow__node[data-id=filter1]');
       const held = [
         'ArrowRight',
         'Backspace',
@@ -524,7 +524,7 @@ describe('sketching for the AI', () => {
       await page.keyboard.press('Control+z');
       await kit(page, k => k.select(['cut1']));
       await page.click('[data-expose=hz]');
-      await page.click('[data-testid=view-plugin]');
+      await page.click('[data-testid=view-ui]');
       await page.keyboard.press('Control+KeyE');
       await page.waitForSelector('[data-testid=plugin-edit].active');
       const knob: string = await kit(
@@ -562,10 +562,11 @@ describe('sketching for the AI', () => {
       await page.keyboard.press('Escape');
       await page.keyboard.press('Backspace');
       assert.equal(await kit(page, (k, id) => k.doc.value.nodes[id].panel ?? null, knob), null);
-      // On a view the pen does not draw on (the code), the keys are that view's: Tab moves the focus.
+      // The pen does not draw in Code. Tab still moves the focus there.
       await page.keyboard.press('p');
       await page.waitForSelector('[data-testid=ink-bar]');
       await page.click('[data-testid=view-code]');
+      await page.waitForSelector('[data-testid=code-view]');
       assert.equal(await kit(page, k => k.inking.value), 'pen');
       await page.evaluate(() => ((window as any).__focused = document.activeElement));
       await page.keyboard.press('Tab');
@@ -582,7 +583,7 @@ describe('sketching for the AI', () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.waitForSelector('[data-testid=ui-view]');
     await page.keyboard.press('Control+KeyE');
     await page.waitForSelector('[data-testid=plugin-edit].active');
     await page.keyboard.press('Shift+Space');
@@ -617,8 +618,8 @@ describe('sketching for the AI', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.click('[data-testid=view-plugin]');
-      const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
+      await page.click('[data-testid=view-ui]');
+      const panel = page.locator('[data-testid=ui-view] [data-testid=panel]');
       await panel.waitFor();
       const b = (await panel.boundingBox())!;
       const at = (x: number, y: number): [number, number] => [
@@ -752,8 +753,8 @@ describe('sketching for the AI', () => {
           timeout: 30000,
         },
       );
-      await page.click('[data-testid=view-plugin]');
-      const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
+      await page.click('[data-testid=view-ui]');
+      const panel = page.locator('[data-testid=ui-view] [data-testid=panel]');
       await panel.waitFor();
       await page.keyboard.press('p');
       const b = (await panel.boundingBox())!;
@@ -797,13 +798,13 @@ describe('sketching for the AI', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.click('[data-testid=view-plugin]');
+      await page.click('[data-testid=view-ui]');
       await page.click('[data-testid=plugin-edit]');
       const inspector = page.getByTestId('plugin-inspector');
       await inspector.waitFor();
       assert.equal(await inspector.getByText('Reference picture', { exact: true }).count(), 0);
       const before = await kit(page, k => k.doc.value);
-      const panel = page.locator('[data-testid=plugin-view] [data-testid=panel]');
+      const panel = page.locator('[data-testid=ui-view] [data-testid=panel]');
       await panel.waitFor();
       await page.keyboard.press('p');
       const b = (await panel.boundingBox())!;

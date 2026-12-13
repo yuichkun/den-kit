@@ -114,7 +114,10 @@ for (const route of ['plan', 'openai', 'anthropic', 'ollama'] as const)
         );
         const ops = kit.find((t: { name: string }) => t.name === 'kit_apply_ops').parameters
           .properties.ops.items.properties;
-        expect(ops.op.enum).toHaveLength(39);
+        expect(ops.op.enum).toHaveLength(42);
+        expect(ops.op.enum).toEqual(
+          expect.arrayContaining(['setControlType', 'setXYBindings', 'setPatchOnly']),
+        );
         expect(ops.op.enum).toEqual(APPLY_OPS);
         expect(ops.op.enum).not.toContain('setBrief');
         expect(ops).not.toHaveProperty('brief');

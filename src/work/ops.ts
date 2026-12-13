@@ -12,6 +12,7 @@ import {
   type Catalog,
   type ConfigDef,
 } from './catalog.ts';
+import { checkBindings, controlFamily, controlTarget, type ControlType } from './bindings.ts';
 import { createsCycle } from './scope.ts';
 import { OpError, fail } from './op-error.ts';
 import { CODEBOX_TEMPLATE } from './codebox-template.ts';
@@ -163,6 +164,9 @@ export type Intent =
   | { op: 'setLabel'; node: NodeId; label: string | null }
   | { op: 'setText'; node: NodeId; text: string }
   | { op: 'setPanel'; node: NodeId; panel: PanelRect | null }
+  | { op: 'setControlType'; node: NodeId; type: ControlType }
+  | { op: 'setXYBindings'; node: NodeId; bindings: { x: NodeId; y: NodeId } | null }
+  | { op: 'setPatchOnly'; node: NodeId; patchOnly: boolean }
   | { op: 'setName'; name: string }
   | { op: 'setTheme'; theme: ThemeId }
   // ---- the plugin's screen ----
@@ -255,6 +259,10 @@ export type Intent =
 
 type Field =
   | 'pos'
+  | 'type'
+  | 'patchOnly'
+  | 'binding'
+  | 'xyBindings'
   | 'label'
   | 'panel'
   | 'text'
@@ -348,6 +356,7 @@ const spreadKeys = (v: unknown) =>
     .join(',');
 /** Does this op change the compiled program? (values, positions, labels, panel, names, how copies spread do not.) */
 export function isStructural(op: ResolvedOp): boolean {
+  if ((op.op === 'addNode' || op.op === 'removeNode') && op.node.binding) return false;
   if (op.op === 'setPart') return partShape(op.from) !== partShape(op.to);
   if (op.op === 'setField' && op.field === 'iface') return portShape(op.from) !== portShape(op.to);
   if (op.op === 'setField' && op.field === 'spread')
@@ -657,6 +666,18 @@ export function applyIntents(
   // Every use of a part follows its definition; parts nothing uses go.
   try {
     syncParts(draft);
+    if (
+      draft.ops.some(
+        o =>
+          o.op === 'addNode' ||
+          o.op === 'removeNode' ||
+          o.op === 'addEdge' ||
+          o.op === 'setPart' ||
+          o.op === 'setConfig' ||
+          (o.op === 'setField' && !['label', 'pos', 'style'].includes(o.field)),
+      )
+    )
+      checkBindings(draft.doc, catalog);
   } catch (error) {
     throw new OpError(
       error instanceof Error ? error.message : String(error),
@@ -697,7 +718,7 @@ function requireNode(draft: Draft, id: unknown): PatchNode {
   return node!;
 }
 
-function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
+function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]): void {
   const { catalog } = draft;
   if (!intent || typeof intent !== 'object') fail('bad-intent', 'Each op must be an object.');
   switch (intent.op) {
@@ -754,6 +775,17 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         config,
         values: {},
       };
+      if (spec.binding !== undefined) {
+        if (typeof spec.binding?.node !== 'string' || typeof spec.binding?.port !== 'string')
+          fail('bad-binding', 'An input binding needs a module and port.');
+        node.binding = { node: spec.binding.node, port: spec.binding.port };
+      }
+      if (spec.xyBindings !== undefined) {
+        if (typeof spec.xyBindings?.x !== 'string' || typeof spec.xyBindings?.y !== 'string')
+          fail('bad-binding', 'An XY pad needs two control ids.');
+        node.xyBindings = { x: spec.xyBindings.x, y: spec.xyBindings.y };
+      }
+      if (spec.patchOnly === true) node.patchOnly = true;
       if (spec.label !== undefined && spec.label !== null && typeof spec.label !== 'string')
         fail('bad-intent', 'label is text.');
       if (spec.label) node.label = cutText(spec.label, 80);
@@ -823,6 +855,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
           spread[port] = checkedSpread(catalog, node, port, raw);
         if (Object.keys(spread).length) node.spread = spread;
       }
+      if (node.binding) node.values = {};
       if (node.panel && def.kind === 'widget') enterStack(draft, id);
       draft.apply({ op: 'addNode', node });
       created.push(id);
@@ -830,6 +863,12 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
     }
     case 'removeNode': {
       const node = requireNode(draft, intent.id);
+      for (const control of Object.values(draft.doc.nodes)) {
+        if (control.binding?.node === node.id && !node.binding)
+          resolveIntent(draft, { op: 'removeNode', id: control.id }, created);
+        if (control.xyBindings && [control.xyBindings.x, control.xyBindings.y].includes(node.id))
+          resolveIntent(draft, { op: 'setXYBindings', node: control.id, bindings: null }, created);
+      }
       for (const edge of edgesOf(draft.doc, node.id).sort((a, b) => a.id.localeCompare(b.id)))
         draft.apply({ op: 'removeEdge', edge });
       leaveStack(draft, [node.id]);
@@ -950,6 +989,12 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         const reason = checkPortValue(port, value);
         if (reason) fail('out-of-range', reason);
       }
+      if (node.binding || node.xyBindings) {
+        const target = controlTarget(draft.doc, catalog, node, port.id, value);
+        const source = requireNode(draft, target.node);
+        if (source.binding || source.xyBindings) fail('bad-binding', 'Invalid control target.');
+        return resolveIntent(draft, { op: 'setValue', ...target, clamp: true }, created);
+      }
       const from = node.values[port.id];
       if (from === value) return;
       draft.apply({ op: 'setValue', node: node.id, port: port.id, from, to: value });
@@ -979,7 +1024,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
         from: node.config[c.id],
         to,
       });
-      pruneAfterPortChange(draft, node.id);
+      if (!node.binding) pruneAfterPortChange(draft, node.id);
       return;
     }
     case 'setCode': {
@@ -1051,6 +1096,63 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       const to = cutText(intent.text, 2000);
       if (to === node.text) return;
       draft.apply({ op: 'setField', node: node.id, field: 'text', from: node.text, to });
+      return;
+    }
+    case 'setControlType': {
+      const node = requireNode(draft, intent.node);
+      const family = controlFamily(node.type);
+      if (!family || family !== controlFamily(intent.type))
+        fail('bad-control', 'Choose a control with the same kind of value.');
+      if (node.type === intent.type) return;
+      if (node.style?.skin) {
+        const { skin: _, ...rest } = node.style;
+        draft.apply({
+          op: 'setField',
+          field: 'style',
+          node: node.id,
+          from: node.style,
+          to: Object.keys(rest).length ? rest : undefined,
+        });
+      }
+      draft.apply({
+        op: 'setField',
+        field: 'type',
+        node: node.id,
+        from: node.type,
+        to: intent.type,
+      });
+      return;
+    }
+    case 'setXYBindings': {
+      const node = requireNode(draft, intent.node);
+      if (node.type !== 'ui.xy') fail('bad-binding', 'Select an XY pad.');
+      const pair = intent.bindings;
+      if (pair !== null && (typeof pair?.x !== 'string' || typeof pair?.y !== 'string'))
+        fail('bad-binding', 'Choose two controls.');
+      const to = pair ? { x: pair.x, y: pair.y } : undefined;
+      if (node.xyBindings?.x === to?.x && node.xyBindings?.y === to?.y) return;
+      draft.apply({
+        op: 'setField',
+        field: 'xyBindings',
+        node: node.id,
+        from: node.xyBindings,
+        to,
+      });
+      return;
+    }
+    case 'setPatchOnly': {
+      const node = requireNode(draft, intent.node);
+      if (typeof intent.patchOnly !== 'boolean')
+        fail('bad-binding', 'patchOnly must be true or false.');
+      const to = intent.patchOnly || undefined;
+      if (node.patchOnly !== to)
+        draft.apply({
+          op: 'setField',
+          field: 'patchOnly',
+          node: node.id,
+          from: node.patchOnly,
+          to,
+        });
       return;
     }
     case 'setPanel': {
@@ -1448,7 +1550,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       fail(
         'bad-intent',
         `Unknown op "${(intent as { op?: unknown }).op}".`,
-        'Valid ops: addNode, removeNode, connect, disconnect, disconnectInput, setValue, setConfig, setCode, move, setLabel, setText, setPanel, setName, setTheme, addElement, removeElement, updateElement, setRect, setStyle, arrange, group, ungroup, setLook, setPanelSize, addAsset, updateAsset, replaceAsset, removeAsset, setNetwork, setProjectFiles, makePart, unpackPart, detachPart, updatePart, addParam, removeParam, importPart, replacePart, setCount, setSpread, setGlide.',
+        'Valid ops: addNode, removeNode, connect, disconnect, disconnectInput, setValue, setConfig, setCode, move, setLabel, setText, setPanel, setControlType, setXYBindings, setPatchOnly, setName, setTheme, addElement, removeElement, updateElement, setRect, setStyle, arrange, group, ungroup, setLook, setPanelSize, addAsset, updateAsset, replaceAsset, removeAsset, setNetwork, setProjectFiles, makePart, unpackPart, detachPart, updatePart, addParam, removeParam, importPart, replacePart, setCount, setSpread, setGlide.',
       );
   }
 }
@@ -1760,6 +1862,17 @@ function checkRenames(
 function movePorts(draft: Draft, id: NodeId, renames: RenamePairs) {
   const ins = new Map(renames.inputs),
     outs = new Map(renames.outputs);
+  for (const n of Object.values(draft.doc.nodes)) {
+    const from = n.binding;
+    if (from?.node === id && ins.has(from.port))
+      draft.apply({
+        op: 'setField',
+        node: n.id,
+        field: 'binding',
+        from,
+        to: { node: id, port: ins.get(from.port) },
+      });
+  }
   const moved = Object.values(draft.doc.edges)
     .filter(
       e =>
@@ -1899,7 +2012,7 @@ function pruneAfterPortChange(draft: Draft, id: NodeId) {
   dropStaleSpreads(draft, id);
 }
 
-/** Spreads on knobs a node no longer has go. */
+/** Drop vanished knobs and fit the remaining spreads to the new input limits. */
 export function dropStaleSpreads(
   draft: { doc: PatchDocument; catalog: Catalog; apply(op: ResolvedOp): void },
   id: NodeId,
@@ -1907,10 +2020,14 @@ export function dropStaleSpreads(
   const node = draft.doc.nodes[id];
   if (!node?.spread) return;
   const inputs = draft.catalog.inputs(node);
-  const keep = Object.fromEntries(
-    Object.entries(node.spread).filter(([port]) => spreadable(inputs.find(p => p.id === port))),
-  );
-  if (Object.keys(keep).length === Object.keys(node.spread).length) return;
+  const keep: Record<PortId, Spread> = {};
+  for (const [port, spread] of Object.entries(node.spread)) {
+    const input = inputs.find(p => p.id === port);
+    if (!input || !spreadable(input)) continue;
+    const checked = checkSpread(spread, input);
+    if (typeof checked !== 'string') keep[port] = checked;
+  }
+  if (JSON.stringify(keep) === JSON.stringify(node.spread)) return;
   draft.apply({
     op: 'setField',
     node: id,

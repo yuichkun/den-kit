@@ -153,7 +153,7 @@ describe('release checks', () => {
     );
   });
 
-  it('runs project diagnostics and the AI delay scenario on both platforms for releases', () => {
+  it('runs code diagnostics and the AI delay scenario on both platforms for releases', () => {
     const yaml = createRequire(import.meta.url)('js-yaml');
     const ci = yaml.load(
       readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8'),

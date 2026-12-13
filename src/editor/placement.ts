@@ -1,7 +1,7 @@
 // Where a module added to the patch lands, so that it never sits exactly on another
 // module (it would hide it). Every add and paste in the patch asks here; the spot is
 // part of the addNode operation, so undo takes it back like any other add.
-import type { PatchDocument } from '../work/schema.ts';
+import { isPluginOnly, type PatchDocument } from '../work/schema.ts';
 
 export type Point = { x: number; y: number };
 
@@ -26,7 +26,7 @@ export function clearOffset(
 ): Point {
   const taken = new Set(
     Object.values(doc.nodes)
-      .filter(n => n.inside === inside)
+      .filter(n => !isPluginOnly(n) && n.inside === inside)
       .map(n => key(n.pos)),
   );
   // There are finitely many modules, so some offset is free.

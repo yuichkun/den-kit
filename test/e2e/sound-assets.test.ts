@@ -85,7 +85,7 @@ async function dropOnPatch(
             type: 'audio/wav',
           }),
         );
-      const target = document.querySelector('[data-testid=patch-view] .vue-flow__pane')!;
+      const target = document.querySelector('[data-testid=sound-view] .vue-flow__pane')!;
       for (const type of ['dragover', 'drop'])
         target.dispatchEvent(
           new DragEvent(type, {
@@ -522,7 +522,7 @@ describe('audio assets in the sound', () => {
       );
     const sounds = () =>
       kit(page, k => Object.keys(k.doc.value.files).filter(p => p.startsWith('assets/')));
-    const box = (await page.locator('[data-testid=patch-view]').boundingBox())!;
+    const box = (await page.locator('[data-testid=sound-view]').boundingBox())!;
     const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     await dropOnPatch(
       page,
@@ -602,7 +602,7 @@ describe('audio assets in the sound', () => {
     await page.evaluate(at => {
       const dt = new DataTransfer();
       dt.items.add(new File(['notes'], 'notes.txt', { type: 'text/plain' }));
-      document.querySelector('[data-testid=patch-view] .vue-flow__pane')!.dispatchEvent(
+      document.querySelector('[data-testid=sound-view] .vue-flow__pane')!.dispatchEvent(
         new DragEvent('drop', {
           dataTransfer: dt,
           clientX: at.x,

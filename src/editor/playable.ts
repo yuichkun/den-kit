@@ -77,7 +77,7 @@ export async function buildPlayable(
       notes.push(
         built === 'changed'
           ? 'The build omits code parts because the project changed while it was made. Try again when the project is ready.'
-          : 'The build omits code parts. Start the project tools, check for errors and try again.',
+          : 'The build omits code parts. Start the code tools, check for errors and try again.',
       );
   }
   const manifest: PlayableManifest = {

@@ -1,7 +1,7 @@
 # Using den-kit
 
-den-kit runs as a Windows or macOS app or in a current version of Chrome. The Plugin view is an
-instrument's interface inside den-kit.
+den-kit runs as a Windows or macOS app or in a current version of Chrome. In **Sound**,
+connect modules to build a patch. In **UI**, design and play the instrument or effect.
 
 Click the start overlay to enable audio and MIDI.
 
@@ -95,7 +95,7 @@ import a local copy.
 ## Basic workflow
 
 1. Choose an example on the start screen, or open a new work.
-2. In **Patch**, add modules from the palette or press `Tab` to search. Drag an
+2. In **Sound**, add modules from the palette or press `Tab` to search. Drag an
    output to an input to connect them. Drag the end of a cable at an input to
    another input to move it, or onto the empty patch to unplug it. Turn unconnected input knobs to change
    the sound without recompiling. In the inspector, turn **Glide** off beside an input to make
@@ -106,12 +106,23 @@ import a local copy.
    start screen. A MIDI controller that goes
    away lets go of the notes it held. Its All Notes Off lets go of every held note, and
    its All Sound Off stops everything, as `⌘.` does.
-4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
-   Use **+** in the patch inspector’s **Plugin** column to add a control wired to that input.
-   In **Inputs**, **×** removes the control and cable together if the control still
-   serves just that input. **⌥-click** (Alt-click on Windows) keeps the control.
-   For shared controls and manually wired cables, **×** just disconnects the input.
-   In **Edit**, the grey area is outside the plugin. A checkerboard shows through
+4. In **Sound**, use **+** in the inspector’s **UI** column to publish an input.
+   Adjust it on the module or in **UI**. The faders icon beside a name means that
+   value is published. Click the icon in the inspector to unpublish it.
+   **Hide control** keeps the parameter available to code and XY pads.
+   To share one number across inputs, add a **Float** or **Int** from **Values**
+   and connect its output to each input. Drag its number or double-click to type.
+   **Toggle** latches, **Button** stays on while held. **Monitors** shows a signal
+   as a waveform or level. Use **Add to UI** in the inspector for these controls.
+   In **Inputs**, **×** disconnects a cable. When it also removes a dedicated
+   control, the tooltip says so. **⌥-click** (Alt-click on Windows) keeps the control.
+5. Switch to **UI** and choose **Edit** to arrange controls and decorations.
+   Select a control to switch between a knob and slider or a switch and button.
+   Select an XY pad to choose two published numbers for its axes.
+   Copy a published control with its source to keep the copy linked to the copied
+   source. Copy the control alone to make an independent control at its current
+   value. An XY pad keeps its links when you copy both axis controls with it.
+   The grey area is outside the interface. A checkerboard shows through
    transparent areas inside its outline. With nothing selected, choose **Solid**,
    **Gradient** or **Picture** under **Background**. Use **+** there to layer fills
    over the base colour.
@@ -123,11 +134,21 @@ import a local copy.
    to a box. Label effects also apply to the value below the label. Use **×** to
    remove a fill or effect.
 
+In **Sound**, select a module to see what it does in the inspector. Open **How it works**
+for a patching tip or click a name marked **?** for help with that control.
+**Connections** shows what feeds each input. Open **Module settings** to rename the
+module or change its setup, and **Copies** to run several together.
+
+In **Copies**, type the count or open the arrow beside it for presets. Choose
+**No spread** beside a parameter to see the patterns. **Draw** lets you set
+each copy by dragging across the bars. On a wired input the bars preview the
+spread at the stored value. Click the CPU icon for the module and patch estimates.
+
 Use the **Inspector** and **Assets** tabs on the left to switch between the selection
-and the work's files. In Patch and Plugin, drag the panel's right edge to resize it.
+and the work's files. In **Sound** and **UI**, drag the panel's right edge to resize it.
 Collapse it with the arrow and open either tab from its icon on the left. The editor
 remembers the width and visibility. In a very narrow window the panel opens over the
-canvas. In Project, **Assets** opens over the files and the terminal.
+canvas. In **Code**, **Assets** opens over the files and the terminal.
 
 ## Common shortcuts
 
@@ -139,20 +160,20 @@ screen with `Esc` or `⇧⌘F` before switching views with `⌥⌘E` or editing 
 
 | Shortcut                          | Action                                        |
 | --------------------------------- | --------------------------------------------- |
-| `⌥⌘E`                             | Switch between Patch and Plugin.              |
-| `⌘B` in Patch or Plugin           | Show or hide the inspector.                   |
-| `⌘E`                              | Switch the Plugin view between Play and Edit. |
-| `⇧⌘F`                             | Toggle the full-screen Plugin view.           |
+| `⌥⌘E`                             | Switch between Sound and UI.                  |
+| `⌘B` in Sound or UI               | Show or hide the inspector.                   |
+| `⌘E`                              | Switch the UI view between Play and Edit.     |
+| `⇧⌘F`                             | Toggle the full-screen UI view.               |
 | `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo.                                  |
 | `⌥⌘N`                             | Open the start screen for a new work.         |
-| `⌥⌘K` in Plugin Edit mode         | Look the plugin over (✓ Check).               |
+| `⌥⌘K` in UI Edit mode             | Check the UI (✓ Check).                       |
 | `⌘A`                              | Select all.                                   |
 | Arrow keys / `Shift` + arrow keys | Move the selection / use larger steps.        |
 | `⌘C` / `⌘V` / `⌘D`                | Copy / paste / duplicate.                     |
 | `Delete`                          | Delete the selection.                         |
-| `⌘G` / `⇧⌘G` in Patch             | Create / unpack a part.                       |
-| `⇧Space` in Plugin Edit mode      | Add a control, decoration, or code part.      |
-| `P` in Patch or Plugin            | Sketch over the view for an AI request.       |
+| `⌘G` / `⇧⌘G` in Sound             | Create / unpack a part.                       |
+| `⇧Space` in UI Edit mode          | Add a control, decoration, or code part.      |
+| `P` in Sound or UI                | Sketch over the view for an AI request.       |
 | `⌘Z` / `⇧⌘Z` while sketching      | Undo / redo changes to the sketch (`⌘Y` too). |
 
 To edit a **Comment** on the patch, double-click it or select it and press `Enter`.
@@ -177,10 +198,10 @@ and click again to stop. Starting another preview stops the first. Previews foll
 output volume and mute. Closing Assets or pressing `⌘.` stops the preview.
 
 - Click a file for its details. Use `⌘`-click to select several or `Shift`-click for a range.
-  Drag sounds onto an empty spot in Patch to place one Sampler per sound, or drag one
+  Drag sounds onto an empty spot in **Sound** to place one Sampler per sound, or drag one
   sound onto a Sampler to change just its file. `⌘Z` undoes the placement and keeps the files.
-- Drag a picture onto the plugin in Edit mode to place it. In the picture's details,
-  **On the plugin** places it in the centre and **Background** fills the panel.
+- Drag a picture into **UI** in Edit mode to place it. In the picture's details,
+  **Add to UI** places it in the centre and **Background** fills the panel.
 - Hover over a row or focus it with `Tab` to remove a file with **×**. For a selection,
   check the files listed under **Remove…** before confirming. Hidden files and files
   with known uses stay in the work. Check paths in your own code before renaming or
@@ -190,7 +211,7 @@ output volume and mute. Closing Assets or pressing `⌘.` stops the preview.
   `kit.assets.onChange(refresh)`. Read a file with `await kit.asset(path)`.
   See the [kit guide](../pod-template/AGENTS.md) for details. If `'assets' in kit`
   is false in an older work, merge `src/kit/index.ts` and `src/kit/runtime.ts` from
-  a fresh code part project in Project. Keep any changes of your own.
+  a fresh code part project in **Code**. Keep any changes of your own.
 
 ## Sounds from files
 
@@ -214,7 +235,7 @@ Copying a Sampler to another work carries its sound with it. If a different file
 same name, den-kit gives the pasted file a new name. If the sound is missing, the
 Sampler pastes with its file setting empty. Choose another sound under **Files**.
 
-Drop an AIFF or another unsupported sound file on the plugin in Edit mode or on Assets to keep
+Drop an AIFF or another unsupported sound file into **UI** in Edit mode or on Assets to keep
 it in the work. A warning explains which formats a Sampler can play. Dropping the same
 file on the patch shows a warning and leaves the file out of the work.
 
@@ -277,24 +298,24 @@ work's assets in `build/assets/`, so no file of a work takes the place of one of
 Code parts run from another origin than the page, so that a part cannot reach the page.
 Serve `build/parts/` from a second origin, such as another host name or port, and add its
 address to the page's address: `index.html?parts=https://parts.example.com/`. den-kit builds
-the code parts when you export or share. If the project tools cannot run or the project
+the code parts when you export or share. If the code tools cannot run or the project
 changes during the build, den-kit leaves the code parts out of the playable build and
 tells you.
 
 ## Custom code parts
 
-A code part is part of the plugin screen written in code, in the web project that the
-Project workspace keeps for each work. The [code-part guide](../pod-template/AGENTS.md)
+A code part draws part of the plugin screen. Open **Code** to edit its source files
+and run commands in the work's web project. The [code-part guide](../pod-template/AGENTS.md)
 and the [API definitions](../pod-template/src/kit/index.ts) describe how to write one.
 
-Project tools run in BrowserPod without an account or key. On first use, den-kit
+Code tools run in BrowserPod without an account or key. On first use, den-kit
 downloads the runtime and installs the project's packages.
 
 Each work displays its code parts from its own address. A service worker reads the
 preview and its assets from your device. Closing the work clears that address's
 temporary storage. The saved work stays in den-kit.
 
-Open **Project** → **Network and devices for code parts** to see blocked connections
+Open **Code** → **Network and devices for code parts** to see blocked connections
 and allow the addresses, microphone, camera or MIDI access the work needs.
 These choices stay on this computer. New works, starters and imports begin
 with fresh permissions. Undo returns to the previous work and its permissions.
@@ -303,7 +324,7 @@ Click a code part to let it play sound.
 Saving a source file or keeping a terminal edit rebuilds the preview. If you change
 `package.json`, den-kit installs the dependencies once the work accepts the edit.
 If installation fails, correct the file or use Undo to restore the last working version.
-While the project tools are stopped, the editor can display the last successful build.
+While the code tools are stopped, the editor can display the last successful build.
 
 ## Known limitations
 
@@ -312,7 +333,7 @@ While the project tools are stopped, the editor can display the last successful 
   close the first one and reload the other.
 - Each work has its own project disk. Starting a new work can take time while
   den-kit installs its packages. You can keep editing the patch during setup.
-- The project tools reach the internet only while den-kit installs the packages
+- The code tools reach the internet only while den-kit installs the packages
   in `package.json`; commands in the project have no network. While den-kit
   installs, everything running in the project stops, and the code parts' preview
   comes back after.

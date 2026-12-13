@@ -1,7 +1,13 @@
 // Module footprint and a compact Grid-like auto layout: signal flow left to
 // right, modules packed side by side so straight chains line up port-to-port.
 import type { Catalog, PortDef } from './catalog.ts';
-import type { NodeId, PatchDocument, PatchNode, XY } from './schema.ts';
+import {
+  isPluginOnly,
+  type NodeId,
+  type PatchDocument,
+  type PatchNode,
+  type XY,
+} from './schema.ts';
 
 const VIZ = new Set([
   'den.envelope',
@@ -108,13 +114,22 @@ export function moduleBox(
       !p.constant &&
       !p.fallback,
   );
-  const left = small ? 70 : shown.length ? 54 : 8;
-  const right = outputs.length ? (outputs.some(o => (o.label ?? o.id).length > 4) ? 66 : 44) : 8;
+  const number = node.type === 'kit.value';
+  const monitor = node.type === 'ui.scope' || node.type === 'ui.meter';
+  const left = monitor || (number && knobs) ? 22 : small ? 70 : shown.length ? 54 : 8;
+  const right =
+    (widget || number) && outputs.length === 1
+      ? 22
+      : outputs.length
+        ? outputs.some(o => (o.label ?? o.id).length > 4)
+          ? 66
+          : 44
+        : 8;
   const faceW = Math.max(
     knobs * 54,
     viz ? 84 : 0,
     enumCfg ? (enumCfg.options?.length ?? 1) * 34 : 0,
-    widget ? 60 : 0,
+    number && knobs ? 108 : monitor ? 96 : widget ? 76 : 0,
     node.type === 'kit.voiceIn' ? 90 : 0,
     def?.kind === 'codebox' ? 96 : 0,
     node.type === 'kit.comment' ? 160 : 0,
@@ -129,7 +144,7 @@ export function moduleBox(
   const faceH =
     (enumCfg || node.type === 'kit.voiceIn' ? 20 : 0) +
     (viz ? (node.type === 'den.envelope' || node.type === 'den.curvedAdsr' ? 50 : 40) : 0) +
-    (knobs ? 64 : 0) +
+    (knobs ? (number ? 40 : 64) : 0) +
     (widget ? 40 : 0) +
     (def?.kind === 'codebox' ? 34 : 0) +
     (node.type === 'kit.comment' ? 40 : 0) +
@@ -139,25 +154,27 @@ export function moduleBox(
   return { width, height, left, right, face: faceW, rows };
 }
 
+/** Only cables drawn on the patch take up room there. */
+function patchCables(doc: PatchDocument) {
+  const visible = (id: NodeId) => doc.nodes[id] && !isPluginOnly(doc.nodes[id]!);
+  return Object.values(doc.edges).filter(e => visible(e.from.node) && visible(e.to.node));
+}
+
 /** Left-to-right layout by signal depth; each module tries to sit on its main source's row. */
 export function autoLayout(
   doc: PatchDocument,
   catalog: Catalog,
   origin: XY = { x: 0, y: 0 },
 ): Record<NodeId, XY> {
-  const ids = Object.keys(doc.nodes).sort();
-  const edges = Object.values(doc.edges)
+  const ids = Object.keys(doc.nodes)
+    .filter(id => !isPluginOnly(doc.nodes[id]!))
+    .sort();
+  const cables = patchCables(doc);
+  const edges = cables
     .filter(e => doc.nodes[e.to.node]?.type !== 'kit.history')
     .sort((a, b) => a.id.localeCompare(b.id));
   const connected = new Map<NodeId, Set<string>>(
-    ids.map(id => [
-      id,
-      new Set(
-        Object.values(doc.edges)
-          .filter(e => e.to.node === id)
-          .map(e => e.to.port),
-      ),
-    ]),
+    ids.map(id => [id, new Set(cables.filter(e => e.to.node === id).map(e => e.to.port))]),
   );
   const box = new Map(ids.map(id => [id, moduleBox(catalog, doc.nodes[id]!, connected.get(id))]));
   const depth = new Map<NodeId, number>();
@@ -226,17 +243,14 @@ export function withLayout(doc: PatchDocument, catalog: Catalog): PatchDocument 
 export function freeSpotNear(doc: PatchDocument, catalog: Catalog, node: PatchNode, near: XY): XY {
   const MARGIN = 12;
   const size = moduleBox(catalog, node);
+  const cables = patchCables(doc);
   const others = Object.values(doc.nodes)
-    .filter(n => n.id !== node.id && n.inside === node.inside)
+    .filter(n => n.id !== node.id && n.inside === node.inside && !isPluginOnly(n))
     .map(n => {
       const b = moduleBox(
         catalog,
         n,
-        new Set(
-          Object.values(doc.edges)
-            .filter(e => e.to.node === n.id)
-            .map(e => e.to.port),
-        ),
+        new Set(cables.filter(e => e.to.node === n.id).map(e => e.to.port)),
       );
       return { x: n.pos.x, y: n.pos.y, w: b.width, h: b.height };
     });
@@ -275,18 +289,14 @@ export function placeNewNodes(
   const MARGIN = 24,
     STEP_X = 60,
     STEP_Y = 48;
-  const inputsOf = (id: NodeId) =>
-    new Set(
-      Object.values(doc.edges)
-        .filter(e => e.to.node === id)
-        .map(e => e.to.port),
-    );
+  const edges = patchCables(doc);
+  const inputsOf = (id: NodeId) => new Set(edges.filter(e => e.to.node === id).map(e => e.to.port));
   const size = (id: NodeId) => moduleBox(catalog, doc.nodes[id]!, inputsOf(id));
-  const pending = new Set(ids.filter(id => doc.nodes[id]));
+  const pending = new Set(ids.filter(id => doc.nodes[id] && !isPluginOnly(doc.nodes[id]!)));
   // Each part (and the main patch) is its own canvas: only modules in the same one are in the way.
   const rects = new Map<NodeId, { x: number; y: number; w: number; h: number; scope?: string }>();
   for (const n of Object.values(doc.nodes))
-    if (!pending.has(n.id)) {
+    if (!pending.has(n.id) && !isPluginOnly(n)) {
       const b = size(n.id);
       rects.set(n.id, { x: n.pos.x, y: n.pos.y, w: b.width, h: b.height, scope: n.inside });
     }
@@ -300,7 +310,6 @@ export function placeNewNodes(
         r.y < q.y + q.h + MARGIN &&
         q.y < r.y + r.h + MARGIN,
     );
-  const edges = Object.values(doc.edges);
   const moves: Array<{ op: 'move'; node: NodeId; pos: XY }> = [];
   for (const id of ids) {
     if (!pending.has(id)) continue;
@@ -319,7 +328,10 @@ export function placeNewNodes(
     } else {
       const all = near();
       anchor = all.length
-        ? { x: Math.min(...all.map(r => r.x)), y: Math.max(...all.map(r => r.y + r.h)) + MARGIN }
+        ? {
+            x: Math.min(...all.map(r => r.x)),
+            y: Math.max(...all.map(r => r.y + r.h)) + MARGIN,
+          }
         : { x: 0, y: 0 };
     }
     let spot: XY | null = null;

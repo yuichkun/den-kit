@@ -1,4 +1,4 @@
-// Project diagnostics use the current work and its installed tools.
+// Code diagnostics use the current work and its installed tools.
 import { framePolicy } from '../host/part-frame.ts';
 import { ref } from 'vue';
 import type { PodSession } from './pod-session.ts';
@@ -19,7 +19,7 @@ export interface CheckStep {
 }
 
 const STEPS: Array<Pick<CheckStep, 'id' | 'title'>> = [
-  { id: 'boot', title: 'Start the project tools' },
+  { id: 'boot', title: 'Start the code tools' },
   { id: 'tools', title: 'Check bash, Git, Node and npm' },
   { id: 'check', title: 'TypeScript (npm run check)' },
   { id: 'lint', title: 'ESLint (npm run lint)' },

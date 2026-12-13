@@ -92,7 +92,7 @@ const ICON: Record<string, string> = {
         </button>
       </template>
     </div>
-    <div v-if="!rows.length" class="muted">Nothing on the plugin yet.</div>
+    <div v-if="!rows.length" class="muted">The UI is empty.</div>
   </div>
 </template>
 

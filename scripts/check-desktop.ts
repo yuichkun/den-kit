@@ -59,7 +59,7 @@ const launch = () =>
   });
 
 /** Exercise the actual project disk, dependency installation and command channel on a fresh profile. */
-async function checkProjectTools(page: Page) {
+async function checkCodeTools(page: Page) {
   console.log('Starting BrowserPod and installing the starter project dependencies…');
   let timer: NodeJS.Timeout | undefined;
   try {
@@ -68,7 +68,7 @@ async function checkProjectTools(page: Page) {
         const { pod } = (
           window as unknown as { __kit: import('../src/editor/session.ts').KitSession }
         ).__kit;
-        if (!pod) throw Error('The editor did not attach the project tools.');
+        if (!pod) throw Error('The editor did not attach the code tools.');
         const host = await pod.ensure();
         const command = await pod.bash(
           'bash --version && node --version && npm --version && git --version && test -f node_modules/vite/package.json && echo project-ready',
@@ -245,7 +245,7 @@ async function checkDesktop() {
       if (response.status() >= 400) networkFailure(response.url(), response.status());
     });
     page.on('console', message => {
-      if (message.text().startsWith('[den-kit] Project tools:'))
+      if (message.text().startsWith('[den-kit] Code tools'))
         console.error(message.text().slice(0, 1000));
     });
   }
@@ -349,7 +349,7 @@ async function checkDesktop() {
   assert.ok(await settings.getByRole('checkbox', { name: 'Mute runaway sound' }).isChecked());
   await page.screenshot({ path: join(profile, 'settings.png') });
   if (delay) {
-    // Only the provider is local and scripted. The packaged app runs its own project tools.
+    // Only the provider is local and scripted. The packaged app runs its own code tools.
     const { startDelayModel } = await import('../test/fakes/delay.ts');
     const { checkDelay } = await import('../test/e2e/delay.ts');
     const provider = await startDelayModel();
@@ -376,7 +376,7 @@ async function checkDesktop() {
     return;
   }
   await page.keyboard.press('Escape');
-  if (checkPod) await checkProjectTools(page);
+  if (checkPod) await checkCodeTools(page);
   if (real && !quick) {
     await page.keyboard.press('Escape');
     if (await page.locator('[data-testid=start-overlay]').count())
@@ -406,20 +406,17 @@ async function checkDesktop() {
     });
     assert.ok(signal > 0.001);
     console.log(JSON.stringify({ audioSignal: signal, audibleOutputMuted: true }));
-    await page.click('[data-testid=view-project]');
-    assert.equal(
-      await page.locator('[data-testid=project-diagnostics]').getAttribute('open'),
-      null,
-    );
+    await page.click('[data-testid=view-code]');
+    assert.equal(await page.locator('[data-testid=code-diagnostics]').getAttribute('open'), null);
     assert.equal(await page.locator('[data-testid=pod-check]').isVisible(), false);
-    const projectHeader = page.locator('[data-testid=project-view] .head');
-    const credit = projectHeader.getByRole('link', { name: 'Powered by BrowserPod', exact: true });
+    const codeHeader = page.locator('[data-testid=code-view] .head');
+    const credit = codeHeader.getByRole('link', { name: 'Powered by BrowserPod', exact: true });
     assert.equal(await credit.getAttribute('href'), 'https://browserpod.io/');
     assert.doesNotMatch(
-      (await projectHeader.innerText()).replace('Powered by BrowserPod', ''),
+      (await codeHeader.innerText()).replace('Powered by BrowserPod', ''),
       /BrowserPod|Escentier|API key|npm install|dev server/,
     );
-    await page.locator('[data-testid=project-diagnostics] summary').click();
+    await page.locator('[data-testid=code-diagnostics] summary').click();
     await page.click('[data-testid=pod-check]');
     const deadline = Date.now() + 20 * 60_000;
     while (Date.now() < deadline) {
@@ -571,7 +568,7 @@ async function checkDesktop() {
           'reopened the isolated app; work and installed packages were preserved, and screen sharing stayed off',
       }),
     );
-    await page.getByTestId('view-project').click();
+    await page.getByTestId('view-code').click();
     const command = page.getByTestId('pod-command');
     await command.fill('echo ready > terminal-check.txt && cat terminal-check.txt');
     await command.press('Enter');
@@ -581,7 +578,7 @@ async function checkDesktop() {
     });
     await page.locator('[data-file="terminal-check.txt"]').click();
     assert.equal(await page.getByTestId('file-text').inputValue(), 'ready\n');
-    await page.click('[data-testid=view-patch]');
+    await page.click('[data-testid=view-sound]');
     await page.evaluate(() =>
       (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.select([
         'cut1',
@@ -595,7 +592,7 @@ async function checkDesktop() {
             .value.nodes,
         ).find(n => n.type === 'ui.knob')!.id,
     );
-    await page.click('[data-testid=view-plugin]');
+    await page.click('[data-testid=view-ui]');
     await page.keyboard.press('ControlOrMeta+KeyE');
     await page.keyboard.press('Shift+Space');
     await page.waitForSelector('[data-testid=insert-menu]');

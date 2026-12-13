@@ -10,7 +10,7 @@ const digits = (v: number) => {
 };
 export function formatValue(value: number, unit: string) {
   const abs = Math.abs(value);
-  // Short times read as milliseconds and high frequencies as kHz, like the patch view.
+  // Short times read as milliseconds and high frequencies as kHz, like the Sound view.
   if (unit === 's' && abs < 1) return `${digits(value * 1000)} ms`;
   if (unit === 'Hz' && abs >= 1000) return `${digits(value / 1000)} kHz`;
   const text = abs >= 1000 ? `${(value / 1000).toFixed(abs >= 10000 ? 1 : 2)}k` : digits(value);

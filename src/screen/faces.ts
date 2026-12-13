@@ -14,7 +14,6 @@ import type { Intent, NewElement, NewNode } from '../work/ops.ts';
 import { partIdFor } from '../work/parts.ts';
 import {
   edgesInto,
-  edgesOf,
   nextNodeId,
   type FaceControl,
   type PartFace,
@@ -69,26 +68,18 @@ const rectOf = (doc: PatchDocument, id: string): Rect | undefined =>
 
 /** Move a wired control above the new backdrop. On a placed face, a saved design also updates its appearance. */
 function placeWiredControl(
-  doc: PatchDocument,
   source: PatchNode,
   panel: Rect,
-  appearance?: Pick<NewNode, 'type' | 'label' | 'style'>,
+  appearance?: Pick<FaceControl, 'type' | 'label' | 'style'>,
 ): Intent[] {
   const id = source.id;
-  if (appearance && appearance.type !== source.type) {
-    // Knob/slider and switch/button pairs share their ports and settings.
-    return [
-      { op: 'removeNode', id },
-      { op: 'addNode', node: { ...source, ...appearance, panel } },
-      ...edgesOf(doc, id).map(edge => ({ op: 'connect' as const, ...edge })),
-    ];
-  }
   const intents: Intent[] = [
     { op: 'setPanel', node: id, panel },
     { op: 'arrange', ids: [id], to: 'front' },
   ];
   if (appearance) {
     intents.push(
+      { op: 'setControlType', node: id, type: appearance.type },
       { op: 'setLabel', node: id, label: appearance.label ?? null },
       { op: 'setStyle', node: id, style: appearance.style ?? null },
     );
@@ -124,10 +115,14 @@ export function faceIntents(
     const source = doc.nodes[from.node];
     if (source && params.has(to.port)) sources.set(to.port, source);
   }
+  for (const source of Object.values(doc.nodes)) {
+    if (source.binding?.node === useId && params.has(source.binding.port))
+      sources.set(source.binding.port, source);
+  }
   const wired = new Set([...sources.values()].map(n => n.id));
   const reused = new Set(
     [...sources.values()]
-      .filter(n => n.panel && Object.hasOwn(CONTROL_SIZE, n.type))
+      .filter(n => (n.panel || n.binding) && Object.hasOwn(CONTROL_SIZE, n.type))
       .map(n => n.id),
   );
   const group = faceGroup(useId);
@@ -221,7 +216,7 @@ export function faceIntents(
       // One control can drive more than one parameter. Put it in the first slot it drives.
       if (!members.includes(source.id)) {
         controls.push(
-          ...placeWiredControl(doc, source, panel, styled.includes(c) ? appearance : undefined),
+          ...placeWiredControl(source, panel, styled.includes(c) ? appearance : undefined),
         );
         members.push(source.id);
       }
@@ -321,9 +316,12 @@ export function faceFromPlugin(
     const node = doc.nodes[id];
     if (node) {
       if (!node.panel || !CONTROL_OF[node.type]) continue;
-      const wire = Object.values(doc.edges).find(
-        e => e.from.node === id && e.to.node === use.id && params.has(e.to.port),
-      );
+      const wire =
+        node.binding?.node === use.id && params.has(node.binding.port)
+          ? { to: node.binding }
+          : Object.values(doc.edges).find(
+              e => e.from.node === id && e.to.node === use.id && params.has(e.to.port),
+            );
       const type = node.type as FaceControl['type'];
       if (!wire || !(type in CONTROL_SIZE)) {
         notes.push(

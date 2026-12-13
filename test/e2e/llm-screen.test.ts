@@ -97,9 +97,9 @@ describe('the LLM builds the plugin screen', () => {
       assert.deepEqual(looks[0]!.types, ['text', 'image']);
       assert.equal(looks[0]!.mime, 'image/png');
       assert.match(looks[0]!.prefix!, /^iVBORw0KGgo/);
-      // The panel offers to show the plugin; it shows the new screen.
-      await page.click('[data-testid=ai-show-plugin]');
-      await page.waitForSelector('[data-testid=plugin-view] [data-element=text1]');
+      // The panel links to the UI tab after a screen edit.
+      await page.getByRole('button', { name: /^Show UI/ }).click();
+      await page.waitForSelector('[data-testid=ui-view] [data-element=text1]');
       assert.equal(await page.locator('[data-element=text1]').innerText(), 'NIGHT BASS');
       await page.waitForSelector('[data-widget=knob3] dk-knob');
       // One ⌘Z: the whole request goes.
@@ -148,8 +148,8 @@ describe('the LLM builds the plugin screen', () => {
         screen: true,
       });
       assert.equal(await kit(page, k => k.doc.value.ui.look.tokens.accent), '#ff4d4d');
-      await page.click('[data-testid=ai-show-plugin]');
-      await page.waitForSelector('[data-testid=plugin-view]');
+      await page.click('[data-testid=ai-show-ui]');
+      await page.waitForSelector('[data-testid=ui-view]');
       // Editing the plugin: "darker" darkens the screen, the sound stays.
       await page.keyboard.press('Control+KeyE');
       await page.waitForSelector('[data-testid=plugin-edit].active');

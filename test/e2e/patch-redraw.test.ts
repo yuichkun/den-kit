@@ -1,4 +1,4 @@
-// The patch view draws again only the modules and cables a change touches, however large the work.
+// The Sound view draws again only the modules and cables a change touches, however large the work.
 import { after, before, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -67,7 +67,7 @@ async function redrawnBy(page: Page, change: string): Promise<string[]> {
 
 it('a knob, a move or a selection draws again only what it changes, among 212 modules', async () => {
   const { page, errors } = await openKit(h, { initScript: RECORD_UPDATES });
-  await page.click('[data-testid=view-patch]');
+  await page.click('[data-testid=view-sound]');
   await page.evaluate(`window.__kit.commit(${JSON.stringify(rows(50))})`);
   await page.waitForFunction(() => document.querySelectorAll('.vue-flow__node').length === 212);
   await waitCompiled(page, 120000);
@@ -107,7 +107,7 @@ it('draws the cables of a loop in an opened work, so the person can see and remo
   // The editor refuses to connect a loop; one comes only with a work that is opened, and the
   // work's checks name it ('cycle').
   const { page, errors } = await openKit(h);
-  await page.click('[data-testid=view-patch]');
+  await page.click('[data-testid=view-sound]');
   const back = (await page.evaluate(`(() => {
     const k = window.__kit;
     const doc = k.doc.value;

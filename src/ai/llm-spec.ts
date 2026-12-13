@@ -28,7 +28,7 @@ const rect = {
 export const MUSIC_WIRING_GUIDE =
   'To reroute a cable, set replace:true on connect, e.g. {"op":"connect","from":{"node":"echo","port":"left"},"to":{"node":"out1","port":"left"},"replace":true}. Use actual IDs from kit_get_patch. To leave an input empty use disconnectInput with to:{node, port}. Never guess cable IDs.';
 export const MUSIC_CONTROL_WIRING =
-  'addControl wires the input itself. Reuse an existing control. Use disconnectInput first only for an intended replacement. Never put replace on addControl.';
+  'Use publish:true on addControl to present the input directly. Otherwise addControl wires the input itself. Reuse an existing control. Use disconnectInput first only for an intended replacement. Never put replace on addControl.';
 export const MUSIC_CONTROL_TARGET =
   'Target a free non-audio input on an existing node by exact port ID from kit_describe_block, e.g. {"op":"addControl","for":{"node":"echo","port":"mix"},"label":"Mix"}. Omit type for ui.knob on numbers or ui.toggle on gates.';
 export const MUSIC_TEXT_STYLE =
@@ -66,6 +66,9 @@ export const APPLY_OPS: readonly string[] = [
   'setText',
   'setTheme',
   'addControl',
+  'setControlType',
+  'setXYBindings',
+  'setPatchOnly',
   'setPanel',
   'setRect',
   'setStyle',
@@ -162,6 +165,8 @@ export const KIT_TOOLS: ToolSpec[] = [
       '  {"op":"addNode","node":{"type":"den.seededNoise","count":16,"spread":{...}}}  (count and spread can come with a new module) · kit.copy inside a part used ×N gives each copy its index, count, position (−1…+1) and a fixed random number',
       'Screen edits (the plugin the user plays; kit_get_plugin shows it, kit_ui_reference explains every field):',
       '  {"op":"addControl","for":{"node":"filter1","port":"cutoff"},"label":"Cutoff","panel":{"x":24,"y":96,"w":84,"h":96}}  (a knob for a module input, wired, with the input\'s range and unit; "type":"ui.slider"|"ui.toggle"|"ui.button"; leave out "panel" to use the first free space)',
+      '  On addControl use "publish":true for an editable input without a patch cable. For a shared number use kit.value, connect its output to each input, and publish its value.',
+      '  {"op":"setControlType","node":"knob1","type":"ui.slider"} switches knob/slider or toggle/button. {"op":"setXYBindings","node":"xy1","bindings":{"x":"knob1","y":"knob2"}} links two numeric controls, null unlinks. {"op":"setPatchOnly","node":"toggle1","patchOnly":false} makes a standalone patch control available to the plugin.',
       '  {"op":"setPanel","node":"knob1","panel":{"x":24,"y":96,"w":84,"h":96}}  (put an existing control on the plugin; null takes it off) · {"op":"setRect","id":"knob1","rect":{...}}  (move or resize a control or an element)',
       '  {"op":"setStyle","node":"knob1","style":{"skin":{"name":"cap","params":{"shape":"chicken"}},"textStyle":{"font":"oswald","size":12,"color":"fg"}}}  (replaces the control\'s whole style)',
       '  {"op":"setLook","look":{"tokens":{"accent":"#ff7a59"},"background":[{"kind":"image","asset":"assets/den-kit/wood.jpg","fit":"cover"}],"skins":{"knob":{"name":"ring"}}}}  (merges)',
@@ -200,6 +205,9 @@ export const KIT_TOOLS: ToolSpec[] = [
               text: { type: 'string' },
               theme: { type: 'string' },
               for: portRef,
+              publish: { type: 'boolean' },
+              patchOnly: { type: 'boolean' },
+              bindings: {},
               type: { type: 'string' },
               panel: {},
               rect: rect,
@@ -360,7 +368,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_look',
     description:
-      'Look at the plugin screen as it is drawn now (code parts included, as they draw): checks for things off or cut by the edge, controls on top of each other or hidden, text that does not fit or is too small, text too faint against what is behind it (measured on the pixels), controls that drive nothing or have no label, missing pictures, failing canvases and code parts (with their errors); with a picture of the screen when your model accepts images. Use it after screen edits, and fix what it finds. With as "seen": a picture of exactly what the person sees now, their current view as on their screen (only when they share it; "view" asks for the plugin, the patch or the whole window) — use it when they say "look", "this here", or sketched on the screen; without sharing you get the plugin re-drawn, or the patch in words.',
+      'Look at the plugin screen as it is drawn now (code parts included, as they draw): checks for things off or cut by the edge, controls on top of each other or hidden, text that does not fit or is too small, text too faint against what is behind it (measured on the pixels), controls that drive nothing or have no label, missing pictures, failing canvases and code parts (with their errors); with a picture of the screen when your model accepts images. Use it after screen edits, and fix what it finds. With as "seen": a picture of exactly what the person sees now, their current view as on their screen (only when they share it; "view" takes "plugin" for UI, "patch" for Sound or "window" for the whole window) — use it when they say "look", "this here", or sketched on the screen; without sharing you get the plugin re-drawn, or the patch in words.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -476,7 +484,7 @@ export function toolsFor(ctx: ToolContext): ToolSpec[] {
           ...tool,
           description: tool.description.replace(
             'written with kit_write_file or kit_bash',
-            'use an existing build only, as project tools are unavailable',
+            'use an existing build only, as code tools are unavailable',
           ),
         }
       : tool,
@@ -523,12 +531,12 @@ Sub-agents
 const MUSIC_RULES = `- Use only the module types listed below, kit.comment for patch notes and kit.part for existing parts. Use kit_describe_block for their exact ports and ranges. Use kit.part for an existing part, makePart to group modules, addParam to expose an input and setCount with setSpread for copies. Edits inside a part affect every use. Keep controls in the main patch.
 - Group independent reads in one response. For a new plugin start with kit_get_patch, kit_get_plugin and kit_describe_block for the modules you expect to need together. Wait for their results before editing.
 - For an effect, reuse the existing Audio In and Out by their IDs in kit_get_patch. Route the intended signal through the effect and use connect with replace:true for occupied destinations. Preserve unrelated cables, controls and manual edits.
-- Make the first edit playable. Wire the sound and add labelled controls in one kit_apply_ops. Set initial values on the module. Each addControl keeps the current value and wires the input automatically. Reuse controls already driving the input.
+- Make the first edit playable. Wire the sound and add labelled controls in one kit_apply_ops. Set initial values on the module. Prefer addControl with "publish":true to keep the input editable on the module. Without publish, it creates a wired control. Reuse controls already driving the input.
 - Use setLook for colours and default skins. Keep text readable at 11 px or larger, with even spacing and 16–24 px margins. Use kit_view_picture when the person points to a picture.
 - After the last sound edit, including knob changes, call kit_listen. Check the edited plugin with kit_look using {}. Use as "seen" only to see the person’s view. When both change, request kit_look and kit_listen together after kit_apply_ops. Read their results and address problems before kit_finish.`;
 
 function baseInstructions(blocks: string, workspace: boolean): string {
-  return `You edit a modular synthesizer patch in den-kit. The patch compiles to an AudioWorklet. The user plays it live while you work.
+  return `You edit a modular synthesizer patch in den-kit. The Sound tab shows the patch and the UI tab shows the plugin screen. The patch compiles to an AudioWorklet. The user plays it live while you work.
 
 How to work
 - Use the kit_* tools for the work. ${workspace ? 'The screen project lives in the work’s browser pod. kit_bash runs commands there. kit_read_file and kit_write_file read and write its files. ' : ''}The patch and the plugin's den-kit controls are edited with kit_apply_ops, not with files.
@@ -579,7 +587,7 @@ The plugin screen (what the user plays)
 - After screen edits, look with kit_look and fix what it finds before you finish.
 - A ready look (wearLook) is a quick start. When the person points at a picture, look at it with kit_view_picture.
 - What the person changed by hand (kit_get_plugin lists it) stays as they made it unless the request is about it.
-- A control for a module input: addControl (wired, ranged and placed for you). Label every control; keep text at 11 px or more and readable against what is behind it; leave 16-24 px margins; line things up; nothing opaque over a control.
+- A control for a module input: addControl with publish:true (ranged and placed for you). Label every control; keep text at 11 px or more and readable against what is behind it; leave 16-24 px margins; line things up; nothing opaque over a control.
 - Colours: use the tokens (bg, fg, accent, track, knob, pointer, muted, glow) so the screen survives a change of look; fixed colours only for things printed on a picture or a plate.
 - Canvas elements draw with code; with a pointer handler they take the mouse and move controls (f.set), e.g. a curve whose points you drag.
 - Keep what the user built unless asked to change it; change the screen only when the request is about it (or a new sound needs controls).
@@ -593,7 +601,7 @@ const PROJECT_RULES = `The screen project (code parts: when den-kit's own pieces
 - Before your first code part, read the project's AGENTS.md (kit_read_file "AGENTS.md"): the part API (src/kit/index.ts), how parts reach the controls (src/kit/controls.ts, made from the patch), and the rules. A work without a project gets one from den-kit's template on your first kit_bash or kit_write_file.
 - Work as in any web project: write files, add the packages you need to package.json (den-kit installs them), run npm run check and npm run lint, fix what they report, and git diff to see your changes. Then put the part on the plugin with kit_apply_ops (addElement kind "code") and look with kit_look: it shows code parts as they draw and reports their errors.
 - For a screen that follows imports, use kit.assets.list and kit.assets.onChange (kit_ui_reference "code"). Check the work's src/kit/index.ts first. Preserve its own kit and guide.
-- A control a code part reads or moves must exist in the patch (a knob wired to the input it stands for; it need not be on the plugin). Use the look's colours (the --dk-* CSS variables) so the part belongs to the plugin, and keep parts light (one animation loop through kit.frame).
+- A code part reads or moves a published control by id, including controls hidden on the plugin. Use the look's colours (the --dk-* CSS variables) so the part belongs to the plugin, and keep parts light (one animation loop through kit.frame).
 - What you change in the project lands in the work at once (assets once den-kit has checked them; kit_bash says which files) and undoes with your request; node_modules, dist and .git stay in the pod.
 
 `;

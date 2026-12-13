@@ -18,6 +18,7 @@ import {
   decodeAudio,
   type Decoded,
 } from '../sound/assets.ts';
+import { TARGET_LABELS } from './seeing.ts';
 import { describePatch } from './describe.ts';
 import { formatIssue, type Issue } from '../work/issues.ts';
 import { applyIntents, droppedCables, isStructural, OpError, type Intent } from '../work/ops.ts';
@@ -396,7 +397,10 @@ export class LlmWorkspace {
       count: n.count,
       spread: n.spread,
       stepped: n.stepped,
-      pos: whole ? n.pos : undefined,
+      binding: n.binding,
+      xyBindings: n.xyBindings,
+      patchOnly: n.patchOnly,
+      pos: whole && !n.binding && !n.xyBindings ? n.pos : undefined,
       config: Object.keys(config).length ? config : undefined,
       values: Object.keys(n.values).length ? n.values : undefined,
       ports: n.ports,
@@ -1063,7 +1067,9 @@ export class LlmWorkspace {
     if (!seen) return this.look(deadline);
     if (seen.picture) {
       const p = seen.picture;
-      this.steps.push(`looked at what you see (${view ?? seen.looking})`);
+      const target = view ?? seen.looking;
+      const label = target === 'patch' || target === 'plugin' ? TARGET_LABELS[target] : 'window';
+      this.steps.push(`looked at what you see (${label})`);
       const from = p.source === 'shell' ? "den-kit's window" : 'their shared tab';
       return {
         success: true,
@@ -1290,7 +1296,7 @@ export class LlmWorkspace {
         `[${status} · ${(r.ms / 1000).toFixed(1)} s]`,
         kept.line,
         news,
-        project.state === 'ready' ? '' : `Project tools: ${project.state} — ${project.message}`,
+        project.state === 'ready' ? '' : `Code tools: ${project.state} — ${project.message}`,
       ]
         .filter(Boolean)
         .join('\n'),

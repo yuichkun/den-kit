@@ -38,6 +38,8 @@ const HASH = `sha256-${'d'.repeat(64)}`;
 export function fixture(): PatchDocument {
   const steps: Intent[][] = [
     [
+      { op: 'addNode', node: { id: 'pad', type: 'ui.xy' } },
+      { op: 'addNode', node: { id: 'trigger', type: 'ui.button' } },
       {
         op: 'addNode',
         node: { id: 'knob1', type: 'ui.knob', panel: { x: 10, y: 10, w: 80, h: 90 } },
@@ -288,6 +290,22 @@ export const SPECS: Record<Intent['op'], OpSpec> = {
   setText: {
     ok: () => ({ op: 'setText', node: 'note1', text: 'Turn that' }),
     fields: [f('node', ids(['osc1' /* not a comment */]))],
+  },
+  setControlType: {
+    ok: () => ({ op: 'setControlType', node: 'knob1', type: 'ui.slider' }),
+    fields: [f('node', ids(['osc1', 'trigger'])), f('type', ids(['ui.toggle', 'ui.xy']))],
+  },
+  setXYBindings: {
+    ok: () => ({ op: 'setXYBindings', node: 'pad', bindings: { x: 'knob1', y: 'knob2' } }),
+    fields: [
+      f('node', ids(['osc1'])),
+      f('bindings.x', ids(['trigger', 'knob2'])),
+      f('bindings.y', ids(['pad', 'knob1'])),
+    ],
+  },
+  setPatchOnly: {
+    ok: () => ({ op: 'setPatchOnly', node: 'trigger', patchOnly: true }),
+    fields: [f('node', ids(['osc1', 'knob1'])), f('patchOnly', [null, {}, 'no', 1])],
   },
   setPanel: {
     ok: () => ({ op: 'setPanel', node: 'knob1', panel: { x: 30, y: 30, w: 80, h: 90 } }),

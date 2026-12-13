@@ -160,7 +160,7 @@ async function checkCleanup(page: Page, origin: string) {
 }
 
 describe('code in a work', () => {
-  it('serves files through the service worker and shows refused connections in Project', async () => {
+  it('serves files through the service worker and shows refused connections in Code', async () => {
     const { page } = await openKit(h);
     try {
       const target = 'https://audio.example';
@@ -200,7 +200,7 @@ describe('code in a work', () => {
       });
       const [response] = await Promise.all([
         page.waitForResponse(r => r.url().includes('part=reader')),
-        page.getByTestId('view-plugin').click(),
+        page.getByTestId('view-ui').click(),
       ]);
       assert.ok(response.fromServiceWorker());
       assert.ok(await page.evaluate(() => crossOriginIsolated));
@@ -238,14 +238,14 @@ describe('code in a work', () => {
         fixed: false,
         reached: false,
       });
-      await page.getByTestId('view-project').click();
+      await page.getByTestId('view-code').click();
       await page.getByTestId('network-panel').locator('summary').click();
       const refused = page.getByTestId('network-refused');
       await refused.getByText(target).waitFor();
       assert.deepEqual(reached, []);
       await refused.getByRole('button', { name: 'Allow' }).click();
       await checkCleanup(page, origin);
-      await page.getByTestId('view-plugin').click();
+      await page.getByTestId('view-ui').click();
       assert.notEqual(await reader.evaluate(() => location.origin), origin);
       assert.equal(
         await reader.evaluate(async (_, url) => (await fetch(url)).text(), target + '/test'),
@@ -364,7 +364,7 @@ describe('code in a work', () => {
           };
         });
       await build('first');
-      await page.getByTestId('view-plugin').click();
+      await page.getByTestId('view-ui').click();
       await loaded(1);
       const first = await pending();
       await build('second');
@@ -445,7 +445,7 @@ describe('code in a work', () => {
           k.codeParts!.builtFrom(),
         );
       });
-      await page.getByTestId('view-plugin').click();
+      await page.getByTestId('view-ui').click();
       const part = page.frameLocator('[data-element=reader1] iframe');
       await part.getByText('First work').evaluate(() => {
         parent.postMessage({ denkit: 1, type: 'hello' }, '*');

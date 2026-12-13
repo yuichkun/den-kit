@@ -1,11 +1,14 @@
 // Copy, paste and duplicate for the selection: the same in the patch and in the
-// plugin view (a widget is a module there too; decorations are the plugin's
+// UI view (a widget is a module there too; decorations are the plugin's
 // own). Cables between copied modules come along, so do groups copied whole; a
 // lamp or readout copied with the control it points at points at the copy; pasted
 // things shift a little so they do not hide the originals, and in the patch further
 // on while a pasted module would land on another (placement.ts). File settings and
 // plugin layers carry asset metadata; the paste reads the contents from the session’s store.
 // A part use carries its definition, including the parts used inside it.
+import { controlWithValues } from '../work/bindings.ts';
+import { clampPortValue } from '../work/catalog.ts';
+import { freeSpotNear } from '../work/layout.ts';
 import { bundleHash, extractBundle, type PartBundle } from '../work/library.ts';
 import { applyIntents, ModuleLimitError, OpError, type Intent } from '../work/ops.ts';
 import { checkPlacement } from '../work/part-ops.ts';
@@ -65,7 +68,8 @@ export function copySelection(
     .filter(id => picked.has(id))
     .map(id => doc.ui.elements[id] ?? doc.nodes[id]!);
   if (!ids.size && !layers.length) return false;
-  const nodes = [...ids].map(id => doc.nodes[id]!);
+  // A control copied without its target needs the value it had when copied.
+  const nodes = [...ids].map(id => controlWithValues(doc, doc.nodes[id]!, session.catalog));
   const parts: Copied['parts'] = new Map();
   for (const { part, id } of nodes) {
     if (!part || !doc.parts[part] || parts.has(part)) continue;
@@ -139,7 +143,7 @@ function planParts(session: KitSession, selection: Copied) {
 }
 
 /**
- * Paste what was copied (into the part the patch view shows, or the main patch); the new things become the selection.
+ * Paste what was copied (into the part the Sound view shows, or the main patch); the new things become the selection.
  * Modules that cannot go there stay behind and the rest is pasted: the toast says why. A module the patch has one of,
  * such as Out, stays behind without a word.
  */
@@ -147,13 +151,14 @@ export async function paste(session: KitSession): Promise<boolean> {
   const selection = copied;
   if (!selection) return false;
   const epoch = session.loadEpoch.value;
-  const inside = session.scope.value;
+  const destination = () => (session.seeing.value.view === 'ui' ? undefined : session.scope.value);
+  const inside = destination();
   const available = new Map<string, boolean>();
   for (const meta of selection.assets.values()) {
     const source = assetSource(meta);
     if (!available.has(source)) {
       available.set(source, !!(await session.assets.read(meta).catch(() => null)));
-      if (session.loadEpoch.value !== epoch || session.scope.value !== inside) return false;
+      if (session.loadEpoch.value !== epoch || destination() !== inside) return false;
     }
   }
   // Resolve names and placement against the current work after the storage reads.
@@ -178,6 +183,12 @@ export async function paste(session: KitSession): Promise<boolean> {
     return id;
   };
   const nodes = clipboard.nodes.filter(n => !session.catalog.find(n.type)?.singleton);
+  // A control can come before its source in the selection.
+  for (const n of nodes) {
+    const imported = parts.imports.get(n.id);
+    if (imported) rename.set(n.id, imported.node);
+    else fresh(n.id);
+  }
   const shift = clearOffset(
     doc,
     inside,
@@ -221,6 +232,8 @@ export async function paste(session: KitSession): Promise<boolean> {
       item.textStyle.font = moved(item.textStyle.font);
   }
   const missing: string[] = [];
+  const layout = { ...doc, nodes: { ...doc.nodes } };
+  const detached: PatchNode[] = [];
   for (const n of nodes) {
     const pos = { x: n.pos.x + shift.x, y: n.pos.y + shift.y };
     const placedUse = parts.imports.get(n.id);
@@ -228,7 +241,7 @@ export async function paste(session: KitSession): Promise<boolean> {
       const { intent, node } = placedUse;
       intent.pos = pos;
       intent.inside = inside;
-      rename.set(n.id, node);
+      layout.nodes[node] = { ...n, id: node, pos, inside };
       // importPart creates the first use at its defaults.
       if (n.label) intents.push({ op: 'setLabel', node, label: n.label });
       if (n.count) intents.push({ op: 'setCount', node, count: n.count });
@@ -240,7 +253,7 @@ export async function paste(session: KitSession): Promise<boolean> {
         intents.push({ op: 'setGlide', node, port, glide: false });
       continue;
     }
-    const id = fresh(n.id);
+    const id = rename.get(n.id)!;
     const target = n.part && parts.matches.get(n.part);
     const { iface: _, ...rest } = n;
     if (rest.style && placed.size) {
@@ -260,19 +273,41 @@ export async function paste(session: KitSession): Promise<boolean> {
       config[key] = pastePath(path);
       if (!config[key]) missing.push(`${id}’s ${key} ("${path}")`);
     }
-    intents.push({
-      op: 'addNode',
-      node: {
-        ...rest,
-        config,
-        id,
-        inside,
-        pos,
-        ...(target ? { part: target } : {}),
-        panel: undefined,
-      },
-    });
+    const copy: PatchNode = {
+      ...rest,
+      config,
+      id,
+      inside,
+      pos,
+      ...(target ? { part: target } : {}),
+      panel: undefined,
+    };
+    if (n.binding) {
+      const source = rename.get(n.binding.node);
+      if (source) {
+        copy.binding = { node: source, port: n.binding.port };
+        copy.values = {};
+      } else {
+        delete copy.binding;
+        const value = n.values.value;
+        if (typeof value === 'number')
+          copy.values = { value: clampPortValue(session.catalog.input(copy, 'value')!, value) };
+        detached.push(copy);
+      }
+    } else if (n.xyBindings) {
+      const x = rename.get(n.xyBindings.x);
+      const y = rename.get(n.xyBindings.y);
+      if (x && y) copy.xyBindings = { x, y };
+      else {
+        delete copy.xyBindings;
+        detached.push(copy);
+      }
+    }
+    layout.nodes[id] = copy;
+    intents.push({ op: 'addNode', node: copy });
   }
+  // Standalone copies need real patch positions, including when several were at (0, 0).
+  for (const n of detached) n.pos = freeSpotNear(layout, session.catalog, n, n.pos);
   for (const e of clipboard.edges)
     if (rename.has(e.from.node) && rename.has(e.to.node))
       intents.push({

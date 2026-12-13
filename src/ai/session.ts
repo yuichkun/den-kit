@@ -39,7 +39,7 @@ export interface AiSession {
   readonly selection: Ref<string[]>;
   /** Notes held from the on-screen keyboard, the computer keyboard or MIDI. */
   readonly heldNotes: Ref<number[]>;
-  /** The part the patch view shows (undefined: the main patch). */
+  /** The part the Sound view shows (undefined: the main patch). */
   readonly scope: ComputedRef<string | undefined>;
   /** Pictures of den-kit as the person sees it, once they share the screen. */
   readonly screen: {

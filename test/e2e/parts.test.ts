@@ -57,7 +57,7 @@ async function groupPart(page: Page, ids: string[], name: string) {
   await pick(page, ids);
   await page.keyboard.press('Control+KeyG');
   await page.getByTestId('part-name').fill(name);
-  await page.getByTestId('patch-view').focus();
+  await page.getByTestId('sound-view').focus();
 }
 async function compiles(page: Page) {
   return kit(page, k => k.compiler.stats.started);
@@ -79,7 +79,7 @@ describe('parts', () => {
   it('Hear alone shows a warning on a part with no connected sound output until Hear everything', async () => {
     const { page, errors } = await fresh();
     await page.click('.grid-palette .tile[data-type="den.oscillator"]');
-    await page.getByTestId('patch-view').focus();
+    await page.getByTestId('sound-view').focus();
     await page.keyboard.press('Control+KeyG');
 
     const inspector = page.getByTestId('inspector');
@@ -91,7 +91,7 @@ describe('parts', () => {
     await inspector.getByRole('button', { name: 'Hear alone' }).click();
     await warning.waitFor();
     assert.equal(await badge.getAttribute('title'), message);
-    await page.getByTestId('patch-view').focus();
+    await page.getByTestId('sound-view').focus();
     await page.keyboard.down('a');
     assert.ok((await outputPeak(page, 400)) > 0.001, 'the bass still plays');
     await page.keyboard.up('a');
@@ -122,7 +122,7 @@ describe('parts', () => {
     assert.equal(await kit(page, k => k.solo.value), null);
     assert.equal(await bar.count(), 0);
     assert.equal((await waitCompiled(page)).status, 'ok');
-    await page.getByTestId('patch-view').focus();
+    await page.getByTestId('sound-view').focus();
     await page.keyboard.down('a');
     assert.ok((await outputPeak(page, 400)) > 0.001, 'the full patch plays');
     await page.keyboard.up('a');
@@ -315,6 +315,8 @@ describe('parts', () => {
         );
         assert.equal(made.ok, true);
         await pick(page, ['tone1']);
+        await page.getByTestId('stack-toggle').click();
+        await page.getByTestId('stack-presets').click();
         await page.getByTestId('stack-section').locator('[data-count="2"]').click();
         await pick(page, ['tone1']);
         if (action === 'shortcut') await page.keyboard.press('Control+Shift+KeyG');
@@ -390,7 +392,7 @@ describe('parts', () => {
     await page.click('[data-testid=part-enter]');
     await page.waitForSelector('[data-testid=part-crumbs]');
     // A module added inside (from the search palette) is in the part; widgets are not offered here.
-    await page.locator('[data-testid=patch-view]').focus();
+    await page.locator('[data-testid=sound-view]').focus();
     await page.keyboard.press('Tab');
     await page.fill('[data-testid=palette-search]', 'knob');
     assert.equal(
@@ -514,19 +516,16 @@ describe('parts', () => {
     await page.dblclick('.vue-flow__node[data-id="level1"] header');
     await page.waitForSelector('.vue-flow__node[data-id="box9"] .mod.error');
     assert.equal(await page.locator('.vue-flow__node[data-id="gain1"] .mod.error').count(), 0);
-    // The code view highlights what the part became.
+    // Removing the broken codebox clears the error and the part compiles again.
     await page.keyboard.press('Escape');
-    await page.click('.vue-flow__node[data-id="level1"] header');
+    await page.waitForSelector('.vue-flow__node[data-id="level1"] .mod.error');
     await kit(page, k => {
       const r = k.commit([{ op: 'removeNode', id: 'box9' }]);
       if (!r.ok) throw r.error;
     });
-    await waitCompiled(page);
-    await page.click('[data-testid=view-code]');
-    await page.waitForSelector('.code-view .line.hl');
-    assert.ok(
-      (await page.locator('.code-view .line.hl').first().textContent())!.includes('level1_gain1'),
-    );
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await page.waitForSelector('.vue-flow__node[data-id="level1"] .mod:not(.error)');
+    assert.match(await kit(page, k => k.generated.value.source), /level1_gain1/);
     assert.deepEqual(errors, []);
     await page.close();
   });

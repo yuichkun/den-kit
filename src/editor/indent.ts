@@ -1,4 +1,4 @@
-// Tab in den-kit's code editors (a codebox's, a canvas's, the Project tab's): the
+// Tab in den-kit's code editors (a codebox's, a canvas's, the Code tab's): the
 // indent goes in as typed text, so the field keeps its caret where the indent ends
 // and its own undo history (⌘Z takes the indent back, and what was typed before it).
 const INDENT = '  ';

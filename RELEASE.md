@@ -141,11 +141,11 @@ None of this is needed to open or test pull requests.
   The Mac check needs a Developer ID Application identity and shares updater caches with the
   installed app. It removes only caches it created.
 
-### Checking project tools
+### Checking code tools
 
 Every pull request runs BrowserPod in the packaged Mac and Windows apps, installs project
 dependencies, builds the starter project and verifies that the project disk survives a restart.
-Run **CI** manually with **live** enabled to also run project diagnostics and the AI delay
+Run **CI** manually with **live** enabled to also run code diagnostics and the AI delay
 scenario in the packaged Mac app and the installed Windows app. These checks run automatically
 before signing and publishing a release.
 

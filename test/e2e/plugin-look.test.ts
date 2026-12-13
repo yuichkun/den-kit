@@ -189,7 +189,7 @@ describe('looking the plugin over', () => {
     );
     // The same in the editor: ⌥⌘K in edit mode lists it; picking one selects what it is about.
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.waitForSelector('[data-testid=ui-view]');
     await page.keyboard.press('Control+KeyE');
     await page.waitForSelector('[data-testid=plugin-edit].active');
     await page.keyboard.press('Control+Alt+KeyK');
@@ -281,7 +281,7 @@ describe('looking the plugin over', () => {
       ]),
     );
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=plugin-view] [data-widget=sHz] dk-slider');
+    await page.waitForSelector('[data-testid=ui-view] [data-widget=sHz] dk-slider');
     // Each readout against the room it has (a centred row is as wide as its text), after the page has drawn.
     const overflowing = () =>
       page.evaluate(async () => {

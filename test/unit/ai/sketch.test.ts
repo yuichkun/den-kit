@@ -250,13 +250,13 @@ describe('the sketch, sent', () => {
     expect(markedThings(readings)).toEqual(['knob1', 'title1']);
   });
   it('says how many marks went where', () => {
-    expect(sketchSummary([{ view: 'plugin', marks: 3 }])).toBe('3 marks on the plugin');
+    expect(sketchSummary([{ view: 'plugin', marks: 3 }])).toBe('3 marks in UI');
     expect(
       sketchSummary([
         { view: 'plugin', marks: 1 },
         { view: 'patch', marks: 2 },
       ]),
-    ).toBe('a mark on the plugin and 2 on the patch');
+    ).toBe('a mark in UI and 2 in Sound');
   });
 });
 

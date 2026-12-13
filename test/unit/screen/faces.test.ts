@@ -258,24 +258,31 @@ describe('putting a face on the plugin', () => {
     expect(failure(() => faceIntents(doc, catalog, 'osc1'))).toBeInstanceOf(FaceError);
     expect(failure(() => faceIntents(doc, catalog, 'tone1')).message).toMatch(/inside a part/);
   });
-  it('refreshes a face knob as a slider with the same id, value and cables', () => {
+  it('refreshes a face knob as a slider with the same id, value, cables and XY links', () => {
     const doc = put(toned()).doc;
     const cable = Object.values(doc.edges).find(
       e => e.to.node === 'tone1' && e.to.port === 'resonance',
     )!;
     const id = cable.from.node;
+    const hz = Object.values(doc.edges).find(e => e.to.node === 'tone1' && e.to.port === 'hz')!;
+    const xyBindings = { x: id, y: hz.from.node };
     const face = defaultFace(doc.parts.tone!, catalog.inputs(doc.nodes.tone1!));
     face.controls.find(c => c.param === 'resonance')!.type = 'ui.slider';
     const edited = apply(
       doc,
       { op: 'setValue', node: id, port: 'value', value: 6 },
+      { op: 'addNode', node: { id: 'pad1', type: 'ui.xy', xyBindings } },
       { op: 'connect', from: cable.from, to: { node: 'gain1', port: 'gain' } },
       { op: 'updatePart', part: 'tone', face },
     ).doc;
-    const after = put(edited).doc;
+    const { doc: after, ops } = put(edited);
     expect(faceOnPlugin(after, 'tone1')).toContain(id);
     expect(after.nodes[id]).toMatchObject({ type: 'ui.slider', values: { value: 6 } });
     expect(after.edges).toEqual(edited.edges);
+    expect(after.nodes.pad1!.xyBindings).toEqual(xyBindings);
+    const played = apply(after, { op: 'setValue', node: 'pad1', port: 'x', value: 1 }).doc;
+    expect(played.nodes[id]!.values.value).toBe(after.nodes[id]!.config.max);
+    expect(applyResolvedOps(after, invertAll(ops)).nodes).toEqual(edited.nodes);
   });
 });
 

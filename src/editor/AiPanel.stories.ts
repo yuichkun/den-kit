@@ -22,7 +22,7 @@ const panel = (history: Outcome[] = [], selected: string[] = []): StoryObj => ({
             shown: true,
             requests: session.requests!,
             llm: session.llm,
-            view: 'patch',
+            view: 'sound',
           }),
         ]),
       'display:flex;justify-content:flex-end',

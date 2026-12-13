@@ -89,7 +89,7 @@ onMounted(() => {
       ref="input"
       v-model="query"
       type="text"
-      placeholder="Add to the plugin…"
+      placeholder="Add to UI…"
       spellcheck="false"
       data-testid="insert-search"
       @input="current = 0"

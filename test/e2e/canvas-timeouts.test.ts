@@ -1,5 +1,5 @@
 // Canvas startup and drawing have separate deadlines. Previews leave a failed canvas blank.
-// The plugin editor keeps the reason the work stopped.
+// The UI editor keeps the reason the work stopped.
 import assert from 'node:assert/strict';
 import { after, before, it } from 'node:test';
 import { openKit, startHarness, type Harness } from './harness.ts';
@@ -60,10 +60,10 @@ it('leaves a failed preview blank after it has drawn, including when its code is
   await page.close();
 });
 
-it('shows the load timeout and the frame timeout separately in the plugin editor', async () => {
+it('shows the load timeout and the frame timeout separately in the UI editor', async () => {
   const { page } = await openKit(h);
   await page.keyboard.press('Control+Alt+KeyE');
-  await page.getByTestId('plugin-view').waitFor();
+  await page.getByTestId('ui-view').waitFor();
   const started = Date.now();
   await page.evaluate(() =>
     (window as any).__kit.commit([

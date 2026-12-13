@@ -409,6 +409,55 @@ input[type='range'] {
 .sidebar .section {
   padding: 12px;
 }
+.inspector .section.fold {
+  padding: 0;
+}
+.inspector .fold > summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  cursor: pointer;
+  font: 600 12px/18px var(--font-control);
+  text-transform: var(--case-control);
+  letter-spacing: var(--tracking-control);
+}
+.inspector .fold > summary::-webkit-details-marker {
+  display: none;
+}
+.inspector .fold > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-right: 1.5px solid var(--text-muted);
+  border-bottom: 1.5px solid var(--text-muted);
+  transform: rotate(-45deg);
+}
+.inspector .fold[open] > summary::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+.inspector .fold > summary:hover {
+  background: var(--app-field);
+}
+.inspector .fold > summary span {
+  color: var(--text-muted);
+  margin-left: auto;
+  font-weight: 400;
+}
+.inspector .fold-body {
+  padding: 0 12px 12px;
+}
+.inspector .field-hint {
+  flex-basis: 100%;
+  grid-column: 1/-1;
+  font: 13px/1.5 var(--font-ui);
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent) 8%, var(--app-chrome));
+  margin: 5px 0;
+}
 .sidebar .section:last-child {
   border-bottom: 0;
 }
@@ -523,6 +572,31 @@ input[type='range'] {
   border-top: 1px solid var(--line-subtle);
   background: var(--app-chrome);
 }
+.sound-mark,
+.ui-mark,
+.code-mark {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: center / contain no-repeat;
+  vertical-align: -2px;
+  pointer-events: none;
+}
+.sound-mark {
+  mask-image: url('./sound-activity.svg');
+}
+/* The UI tab and the parameters published to it share the same mark. */
+.ui-mark {
+  mask-image: url('./ui-faders.svg');
+}
+.code-mark {
+  mask-image: url('./code-brackets.svg');
+}
+.tabs :is(.sound-mark, .ui-mark, .code-mark) {
+  margin-right: 4px;
+}
 .tabs {
   display: flex;
   gap: 2px;
@@ -543,7 +617,7 @@ input[type='range'] {
   color: var(--text-primary);
   box-shadow: inset 0 -2px 0 var(--ink);
 }
-/* The pod's state on the Project tab: muted off, warn working, ok ready, danger failed. */
+/* The Code tab signals work in progress or a failure. The full status is inside. */
 .pod-dot {
   display: inline-block;
   width: 7px;
@@ -551,19 +625,10 @@ input[type='range'] {
   border-radius: 50%;
   margin-left: 4px;
   vertical-align: 1px;
-  background: var(--text-muted);
-}
-.pod-dot.ready {
-  background: var(--state-ok);
+  background: var(--state-warn);
 }
 .pod-dot.failed {
   background: var(--state-danger);
-}
-.pod-dot.booting,
-.pod-dot.syncing,
-.pod-dot.installing,
-.pod-dot.starting {
-  background: var(--state-warn);
 }
 .toasts {
   position: fixed;

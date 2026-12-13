@@ -92,7 +92,7 @@ async function partReady(page: Page, element: string, timeout: number) {
               (e: any) =>
                 `${e.who} ${e.command.slice(0, 60)} → ${e.running ? 'running' : e.exitCode} (${e.ms} ms)`,
             ),
-          // What the part's page told den-kit (its console lines included), and what the project tools printed.
+          // What the part's page told den-kit (its console lines included), and what the code tools printed.
           report: k.pod.parts.value[id] ?? null,
           builder: k.pod.builderOutput.value.slice(-1500),
         };
@@ -186,7 +186,7 @@ describe('the pod: a free environment for the AI', () => {
           ]).ok,
       );
       assert.equal(placed, true);
-      await page.getByTestId('view-plugin').click();
+      await page.getByTestId('view-ui').click();
       const box = page.locator('[data-element=readout] [data-code-state=missing]');
       await box.waitFor({ timeout: 120000 });
       const message = 'No part "pad" (src/parts/pad.ts).';
@@ -257,7 +257,7 @@ describe('the pod: a free environment for the AI', () => {
       assert.match(gitLog, /den-kit AI: Created a meter code part and placed it on the plugin/);
 
       // On the plugin: the part's page from the work’s build, drawing the knob.
-      await page.click('[data-testid=ai-show-plugin]');
+      await page.click('[data-testid=ai-show-ui]');
       await partReady(page, 'meter1', 60000);
       const frame = await partFrame(page, 'meter');
       const height = () => frame.evaluate(() => document.getElementById('meter-bar')!.style.height);
@@ -327,9 +327,9 @@ describe('the pod: a free environment for the AI', () => {
       assert.ok(await meter.evaluate(el => document.activeElement !== el));
       assert.equal(await tab.evaluate(result => result.forwarded), false);
       // Click outside the part. The next undo goes through the editor and undoes only the turn.
-      const pluginTab = page.getByTestId('view-plugin');
-      await pluginTab.click();
-      assert.ok(await pluginTab.evaluate(el => document.activeElement === el));
+      const uiTab = page.getByTestId('view-ui');
+      await uiTab.click();
+      assert.ok(await uiTab.evaluate(el => document.activeElement === el));
       await page.keyboard.press('Control+z');
       await page.waitForFunction(
         v => (window as any).__kit.doc.value.nodes.knob1.values.value === v,
@@ -400,7 +400,7 @@ export default part({ mount(root, kit) {
         return { ok: result.ok, error: result.error?.message };
       });
       assert.equal(created.ok, true, JSON.stringify(created.error));
-      await page.click('[data-testid=view-plugin]');
+      await page.click('[data-testid=view-ui]');
       await partReady(page, 'subscribe1', 60000);
       const f = await partFrame(page, 'subscribed');
       const displayed = async (value: number, norm: number, calls: number) => {
@@ -495,7 +495,7 @@ export default part({ mount(root, kit) {
       // The kit the part imports carries den-kit's behaviors, and the part type-checks against it.
       const check = await kit(page, k => k.pod.bash('npm run check', { who: 'ai' }));
       assert.equal(check.exitCode, 0, check.output);
-      await page.click('[data-testid=view-plugin]');
+      await page.click('[data-testid=view-ui]');
       await partReady(page, 'own1', 60000);
       const f = await partFrame(page, 'own');
       const value = () => kit(page, k => k.doc.value.nodes.ownknob.values.value);
@@ -605,7 +605,7 @@ export default part({ mount(root, kit) {
         ]).ok,
     );
     assert.ok(ok);
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     await partReady(page, 'fader1', 60000);
     const frame = await partFrame(page, 'fader');
     const surface = (await page.locator('[data-element=fader1] iframe').boundingBox())!;
@@ -643,7 +643,7 @@ export default part({ mount(root, kit) {
         /The code part oops1 fails: mount: Error: oops: the canvas is missing/,
       );
       assert.doesNotMatch(looks.at(-1)!, /oops1 fails/);
-      await page.click('[data-testid=ai-show-plugin]');
+      await page.click('[data-testid=ai-show-ui]');
       await partReady(page, 'oops1', 60000);
       const frame = await partFrame(page, 'oops');
       assert.equal(
@@ -673,7 +673,7 @@ export default part({ mount(root, kit) {
     },
   );
 
-  it('shows the last built part when project tools stop', { timeout: 180000 }, async () => {
+  it('shows the last built part when code tools stop', { timeout: 180000 }, async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     const created = await kit(page, k => {
@@ -704,13 +704,13 @@ export default part({ mount(root, kit) {
       return { ok: result.ok, error: result.error?.message };
     });
     assert.equal(created.ok, true, JSON.stringify(created.error));
-    await page.click('[data-testid=view-plugin]');
+    await page.click('[data-testid=view-ui]');
     await partReady(page, 'again1', 60000);
     const frame = page.locator('[data-element=again1] iframe');
     const served = await frame.getAttribute('src');
     await kit(page, k => k.pod.dispose());
-    await page.getByTestId('view-project').click();
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-code').click();
+    await page.getByTestId('view-ui').click();
     await partReady(page, 'again1', 30000);
     assert.equal(await frame.getAttribute('src'), served);
     assert.equal(await frame.contentFrame().getByText('again', { exact: true }).count(), 1);
@@ -724,8 +724,8 @@ export default part({ mount(root, kit) {
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.click('[data-testid=view-plugin]');
-      await page.waitForSelector('[data-testid=plugin-view]');
+      await page.click('[data-testid=view-ui]');
+      await page.waitForSelector('[data-testid=ui-view]');
       await page.keyboard.press('Control+KeyE');
       await page.waitForSelector('[data-testid=plugin-edit].active');
       await page.keyboard.press('Shift+Space');
@@ -821,7 +821,7 @@ export default part({ mount(root, kit) {
       assert.equal(created.ok, true, JSON.stringify(created.error));
       const check = await kit(page, k => k.pod.bash('npm run check', { who: 'ai' }));
       assert.equal(check.exitCode, 0, check.output);
-      await page.click('[data-testid=view-plugin]');
+      await page.click('[data-testid=view-ui]');
       await partReady(page, 'example1', 60000);
       const f = await partFrame(page, 'example');
       const pixels = () => canvasPixels(page, 'example1', f);
@@ -906,23 +906,27 @@ export default part({ mount(root, kit) {
   );
 });
 
-describe('the Project view', () => {
+describe('the Code view', () => {
   it(
     "starts the pod, runs the person's commands into the work, keeps an edited file with ⌘S, and the pod check passes every step",
     { timeout: 420000 },
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      await page.click('[data-testid=view-project]');
-      await page.waitForSelector('[data-testid=project-view]');
+      await page.click('[data-testid=view-code]');
+      await page.waitForSelector('[data-testid=code-view]');
       // It takes the whole workspace (the module sidebar steps aside).
-      const box = (await page.locator('[data-testid=project-view]').boundingBox())!;
+      const box = (await page.locator('[data-testid=code-view]').boundingBox())!;
       assert.ok(box.width > 900, `width ${box.width}`);
       // A new page: its pod starts when asked (or when the work needs it).
+      const dot = page.getByTestId('view-code').locator('.pod-dot');
+      assert.equal(await dot.count(), 0);
       await page.click('[data-testid=pod-start]');
       await page.waitForFunction(() => (window as any).__kit.pod.state.value === 'ready', null, {
         timeout: 180000,
       });
+      assert.equal(await dot.count(), 0);
+      assert.equal(await page.getByTestId('pod-state').innerText(), 'Ready');
       await page.fill('[data-testid=pod-command]', 'echo hello > note.txt && cat note.txt');
       await page.press('[data-testid=pod-command]', 'Enter');
       await page.waitForFunction(
@@ -952,16 +956,13 @@ describe('the Project view', () => {
       );
       await waitForPodFile(page, 'note.txt', 'hello again\n', { interval: 300 });
       // Code is coloured by its kind of file (a text file is not).
-      assert.equal(await page.locator('[data-testid=project-view] .paint span').count(), 0);
+      assert.equal(await page.locator('[data-testid=code-view] .paint span').count(), 0);
       await page.click('[data-file="src/main.ts"]');
-      await page.waitForSelector('[data-testid=project-view] .paint .hljs-keyword');
+      await page.waitForSelector('[data-testid=code-view] .paint .hljs-keyword');
       // Diagnostics stay out of the ordinary workspace; expand them to run every check.
-      assert.equal(
-        await page.locator('[data-testid=project-diagnostics]').getAttribute('open'),
-        null,
-      );
+      assert.equal(await page.locator('[data-testid=code-diagnostics]').getAttribute('open'), null);
       assert.equal(await page.locator('[data-testid=pod-check]').isVisible(), false);
-      await page.locator('[data-testid=project-diagnostics] summary').click();
+      await page.locator('[data-testid=code-diagnostics] summary').click();
       const before = await snapshot(page);
       const beforeCheck = await kit(page, k => k.doc.value.files);
       const run = page.getByTestId('pod-check');
@@ -1023,7 +1024,7 @@ describe('the Project view', () => {
         await kit(page, async k => await k.pod.readFile('src/parts/_den-kit-check.ts')),
         null,
       );
-      await checkProjectTools(page);
+      await checkCodeTools(page);
       assert.equal(await snapshot(page), before);
       assert.deepEqual(errors, []);
       await page.close();
@@ -1031,7 +1032,7 @@ describe('the Project view', () => {
   );
 
   // Exercise the operations that would change a real project separately from its diagnostics.
-  async function checkProjectTools(page: Page) {
+  async function checkCodeTools(page: Page) {
     const command = (script: string) =>
       page.evaluate(script => (window as any).__kit.pod.bash(script, { who: 'den-kit' }), script);
     const installed = await kit(page, k => k.pod.installPackages('is-number@7.0.0'));
@@ -1054,7 +1055,7 @@ describe('the Project view', () => {
     assert.equal(git.exitCode, 0, git.output);
     assert.equal(git.output, '?? note.txt\nden-kit: start');
 
-    // Load a part in the work's published build, then save an edit through Project.
+    // Load a part in the work's published build, then save an edit through Code.
     const part = (word: string) =>
       `import { part } from '../kit';\nexport default part({ mount(root) { root.textContent = '${word}'; } });\n`;
     const created = await page.evaluate(source => {
@@ -1076,7 +1077,7 @@ describe('the Project view', () => {
     }, part('first'));
     assert.equal(created.ok, true, created.error);
     const show = async (word: string) => {
-      await page.getByTestId('view-plugin').click();
+      await page.getByTestId('view-ui').click();
       await partReady(page, 'probe1', 60000);
       const frame = page.locator('[data-element=probe1] iframe');
       await frame.contentFrame().getByText(word, { exact: true }).waitFor({ timeout: 60000 });
@@ -1089,9 +1090,9 @@ describe('the Project view', () => {
       return kit(page, k => k.codeParts.built.value.from);
     };
     const first = await show('first');
-    await page.getByTestId('view-project').click();
+    await page.getByTestId('view-code').click();
     // A long terminal log must leave the project files accessible above the two panels.
-    const files = await page.getByTestId('project-files').boundingBox();
+    const files = await page.getByTestId('code-files').boundingBox();
     const log = await page.getByTestId('pod-log').boundingBox();
     assert.ok(files && log && files.height > log.height, JSON.stringify({ files, log }));
     await page.click('[data-file="src/parts/probe.ts"]');
@@ -1107,7 +1108,7 @@ describe('the Project view', () => {
   }
 });
 
-describe('with project tools disabled', () => {
+describe('with code tools disabled', () => {
   let bare: Harness;
   before(async () => {
     bare = await startHarness({ bridge: false });
@@ -1122,7 +1123,7 @@ describe('with project tools disabled', () => {
       const { page, errors } = await openKit(bare);
       await waitCompiled(page);
       assert.equal(await kit(page, k => k.pod.state.value), 'unavailable');
-      assert.match(await kit(page, k => k.pod.fix.value), /project tools enabled/i);
+      assert.match(await kit(page, k => k.pod.fix.value), /code tools enabled/i);
       await kit(page, k =>
         k.commit(
           [
@@ -1141,18 +1142,15 @@ describe('with project tools disabled', () => {
           { label: 'add' },
         ),
       );
-      await page.click('[data-testid=view-plugin]');
+      await page.click('[data-testid=view-ui]');
       await page.waitForSelector('[data-element=code1] [data-code-state=off]');
       assert.match(
         await page.locator('[data-element=code1] [data-testid=code-status]').innerText(),
-        /Code part "x": no pod .*Project tools are off/,
+        /Code part "x": no pod .*Code tools are off/,
       );
-      // Browser developers get setup instructions in Project rather than in each code-part frame.
-      await page.click('[data-testid=view-project]');
-      assert.match(
-        await page.locator('[data-testid=pod-fix]').innerText(),
-        /project tools enabled/i,
-      );
+      // Browser developers get setup instructions in Code.
+      await page.click('[data-testid=view-code]');
+      assert.match(await page.locator('[data-testid=pod-fix]').innerText(), /code tools enabled/i);
       assert.equal((await waitCompiled(page)).status, 'ok');
       assert.deepEqual(errors, []);
       await page.close();

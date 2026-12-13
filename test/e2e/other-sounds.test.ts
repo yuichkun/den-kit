@@ -25,11 +25,11 @@ describe('a sound file den-kit does not play', () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.waitForSelector('[data-testid=ui-view]');
     await page.keyboard.press('Control+KeyE');
     await page.waitForSelector('[data-testid=plugin-edit].active');
     for (const [selector, name, type] of [
-      ['[data-testid=plugin-view] .stage', 'kick.aif', 'audio/aiff'],
+      ['[data-testid=ui-view] .stage', 'kick.aif', 'audio/aiff'],
       ['[data-testid=asset-panel]', 'snare.aiff', ''],
     ] as const) {
       if (selector === '[data-testid=asset-panel]') await page.getByTestId('assets-tab').click();

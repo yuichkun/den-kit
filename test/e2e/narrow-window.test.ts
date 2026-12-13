@@ -81,6 +81,7 @@ describe('a narrow window', () => {
       await categoriesWork(page, `${viewport.width}`);
       // The inspector shows the selected module.
       await page.locator('.vue-flow__node[data-id=filter1]').click();
+      await page.getByTestId('module-settings').locator(':scope > summary').click();
       assert.ok(
         await reachable(
           page.locator('[data-testid=inspector] input, [data-testid=inspector] select').first(),
@@ -102,15 +103,15 @@ describe('a narrow window', () => {
       await page.waitForSelector('[data-testid=ai-dock]', { state: 'hidden' });
       // The plugin is scaled to the workspace, large enough to read, in Play and in Edit
       // (a window 480 high limits it by its height).
-      await page.click('[data-testid=view-plugin]');
-      const panel = await box(page, '[data-testid=plugin-view] [data-testid=panel]');
+      await page.click('[data-testid=view-ui]');
+      const panel = await box(page, '[data-testid=ui-view] [data-testid=panel]');
       assert.ok(panel.width >= 380, JSON.stringify(panel));
       await page.click('[data-testid=plugin-edit]');
       await page.waitForSelector('[data-testid=plugin-edit].active');
       assert.ok(await reachable(page.locator('[data-testid=plugin-add]')));
       assert.ok(await reachable(page.locator('[data-testid=plugin-inspector] select').first()));
       assert.ok((await box(page, '[data-testid=plugin-inspector]')).width >= 240);
-      assert.ok((await box(page, '[data-testid=plugin-view] [data-testid=panel]')).width >= 380);
+      assert.ok((await box(page, '[data-testid=ui-view] [data-testid=panel]')).width >= 380);
       assert.deepEqual(errors, []);
       await page.close();
     });
@@ -121,7 +122,7 @@ describe('a narrow window', () => {
     await page.click('[data-testid=ai-open]');
     await page.waitForSelector('[data-testid=ai-dock]', { state: 'visible' });
     await page.keyboard.press('Escape'); // leave the prompt
-    await page.click('[data-testid=view-plugin]');
+    await page.click('[data-testid=view-ui]');
     await page.keyboard.press('Control+Shift+KeyF');
     await page.waitForSelector('[data-testid=leave-focus]');
     assert.equal(await page.locator('[data-testid=ai-dock]').isVisible(), false);
@@ -216,7 +217,7 @@ describe('the left inspector', () => {
     assert.ok(await list.isVisible());
     await assets.press('ArrowLeft');
     assert.equal(await inspector.getAttribute('aria-selected'), 'true');
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     await assets.click();
     assert.ok(await list.isVisible());
     await page.getByTestId('plugin-edit').click();
@@ -235,26 +236,6 @@ describe('the left inspector', () => {
     await page.getByTestId('assets-close').click();
     await page.getByTestId('inspector-open').click();
     assert.ok(await pluginInspector.isVisible());
-    assert.deepEqual(errors, []);
-    await page.close();
-  });
-
-  it('keeps Code scrolled and offers its fixed inspector without a toggle shortcut', async () => {
-    const { page, errors } = await openKit(h);
-    await waitCompiled(page);
-    await page.getByTestId('view-code').click();
-    const code = page.getByTestId('code-view').locator('pre');
-    await code.evaluate(el => (el.scrollTop = 100));
-    const pos = await code.evaluate(el => el.scrollTop);
-    assert.ok(pos > 0);
-    assert.equal(await page.getByTestId('inspector-close').count(), 0);
-    await page.getByTestId('inspector-tab').hover();
-    assert.equal(await page.getByRole('tooltip').count(), 0);
-    await page.getByTestId('assets-tab').click();
-    assert.ok(await page.getByTestId('asset-panel').isVisible());
-    await page.getByTestId('inspector-tab').click();
-    assert.ok(await page.getByTestId('inspector').isVisible());
-    assert.equal(await code.evaluate(el => el.scrollTop), pos);
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -280,7 +261,7 @@ describe('the left inspector', () => {
     await page.close();
   });
 
-  it('keeps the chosen width and visibility across Patch, Plugin and reloads', async () => {
+  it('keeps the chosen width and visibility across Sound, UI and reloads', async () => {
     const { page, errors } = await openKit(h, { clearStorage: false });
     await waitCompiled(page);
     const inspector = page.getByTestId('inspector-dock');
@@ -296,7 +277,7 @@ describe('the left inspector', () => {
     assert.equal(await width(), 270);
     await resize(375);
     assert.equal(await width(), 375);
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     await page.getByTestId('plugin-edit').click();
     assert.ok(await reachable(page.getByTestId('look-theme')));
     assert.equal(await width(), 375);

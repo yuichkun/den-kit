@@ -208,7 +208,7 @@ function kitVirtual(): Plugin {
         if (serving && process.env.KIT_FAKE_POD_URL)
           return `import {connectFakePod} from '/test/fakes/pod/client.ts'; export default {kind:'fake',create:work=>connectFakePod(${JSON.stringify(process.env.KIT_FAKE_POD_URL)},work)};`;
         if (serving && process.env.KIT_POD_OFF === '1')
-          return "export default {kind:null,reason:'Project tools are off.',fix:'Open den-kit with project tools enabled.'};";
+          return "export default {kind:null,reason:'Code tools are off.',fix:'Open den-kit with code tools enabled.'};";
         return "export {framedWorkspace as default} from '/web/framed-workspace.ts';";
       }
       // The audio the development host's sound runs inside (src/host, HostAudio): the default export of the module

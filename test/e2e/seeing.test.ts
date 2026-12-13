@@ -54,8 +54,8 @@ describe('the AI sees what the person sees', () => {
           timeout: 30000,
         },
       );
-      await page.click('[data-testid=view-plugin]');
-      await page.waitForSelector('[data-testid=plugin-view] [data-testid=panel]');
+      await page.click('[data-testid=view-ui]');
+      await page.waitForSelector('[data-testid=ui-view] [data-testid=panel]');
       // The eye in the AI panel: off until the person shares the tab.
       assert.equal(
         await page.locator('[data-testid=ai-screen]').getAttribute('aria-pressed'),
@@ -95,9 +95,9 @@ describe('the AI sees what the person sees', () => {
         /^picture: What the person sees now \(plugin, \d+×\d+, from their shared tab\)\. The person is looking at the plugin, playing it at \d+% of its design size; they let you see their screen/,
       );
       assert.deepEqual(fixture.pictures.at(-1), ['text', 'image']);
-      // In the patch view the line says what is in sight.
-      await page.click('[data-testid=view-patch]');
-      await page.waitForSelector('[data-testid=patch-view] .vue-flow__node');
+      // In the Sound view the line says what is in sight.
+      await page.click('[data-testid=view-sound]');
+      await page.waitForSelector('[data-testid=sound-view] .vue-flow__node');
       await ask(page, 'what do you see in the patch?');
       assert.match(
         fixture.requests.at(-1)!,

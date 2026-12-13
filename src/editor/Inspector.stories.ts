@@ -1,6 +1,7 @@
 // The patch's inspector (Inspector.vue) in Storybook, in the shell's sidebar: a selected module
 // and its settings, a module with a problem, and a part's use.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
+import { expect, userEvent, within } from 'storybook/test';
 import { h } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
 import { WORKS } from '../screen/showcase/index.ts';
@@ -36,6 +37,27 @@ export const Module: Story = sidebar(() => {
   return session;
 });
 
+/** The module guide and an input hint can be read together without editing the patch. */
+export const Help: Story = {
+  ...Module,
+  play: async ({ canvasElement }) => {
+    const inspector = within(canvasElement);
+    const guide = inspector.getByTestId('module-guide');
+    await expect(inspector.getByText(/Lower the cutoff/)).toBeVisible();
+    await expect(guide).not.toHaveAttribute('open');
+    await userEvent.click(inspector.getByText('How it works'));
+    await expect(guide).toHaveAttribute('open');
+    const resonance = inspector.getByRole('button', { name: 'About resonance' });
+    await userEvent.click(resonance);
+    await expect(resonance).toHaveAttribute('aria-expanded', 'true');
+    await expect(inspector.getByText(/more pronounced peak/)).toBeVisible();
+    await userEvent.click(inspector.getByRole('button', { name: 'About cutoff' }));
+    await expect(resonance).toHaveAttribute('aria-expanded', 'false');
+    await expect(inspector.getByText(/Connected to cut1.out/)).toBeVisible();
+    await expect(guide).toHaveAttribute('open');
+  },
+};
+
 /** Long parameter names, units, and both action columns at the narrowest width. */
 export const Dynamics: Story = sidebar(() => {
   const { doc, created } = applyIntents(
@@ -47,6 +69,30 @@ export const Dynamics: Story = sidebar(() => {
   session.select(created);
   return session;
 }, '270px');
+
+/** An oscillator with sixteen copies and a pitch cable from Voice In. */
+function copies() {
+  const session = storySession(starter('bass', catalog));
+  session.commit([{ op: 'setCount', node: 'osc1', count: 16 }]);
+  session.select(['osc1']);
+  return session;
+}
+
+export const Copies: Story = sidebar(copies);
+
+/** The pattern choices fit at minimum width and take no space when closed. */
+export const SpreadOptions: Story = {
+  ...sidebar(copies, '270px'),
+  play: async ({ canvasElement }) => {
+    const panel = within(canvasElement).getByTestId('stack-section');
+    const button = panel.querySelector<HTMLButtonElement>('[data-spread-kind=frequency]')!;
+    await expect(panel.querySelector('[data-bars]')).toBeNull();
+    await userEvent.click(button);
+    await expect(panel.querySelectorAll('[data-kind]')).toHaveLength(5);
+    await expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
+    await expect(panel.querySelector('[data-kind=same]')).toHaveAttribute('aria-pressed', 'true');
+  },
+};
 
 /** A codebox with no code yet: the button that opens its code, and the problem. */
 export const Problem: Story = sidebar(() => {

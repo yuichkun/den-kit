@@ -2,7 +2,7 @@
 // size, see where the browser put each text and label, ask canvases whether
 // they work, take a picture without text to see what is behind each text, and
 // run the screen checks (checks.ts) on all of it. The AI gets the problems (and
-// the picture, when its model accepts images); the plugin view shows the same
+// the picture, when its model accepts images); the UI view shows the same
 // problems to the person. A shared link's picture uses the same off-screen
 // window, fitted to the card size, without running the checks.
 import { createApp, h, nextTick } from 'vue';

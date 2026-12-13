@@ -44,7 +44,7 @@ async function metrics(context: Page | Frame, selector: string, family: string) 
 }
 
 it(
-  "uses the work's fonts at mount and after a change in the plugin inspector",
+  "uses the work's fonts at mount and after a change in the UI inspector",
   { timeout: 300000 },
   async () => {
     const { page, errors } = await openKit(h);
@@ -84,7 +84,7 @@ it(
       { specimen, sample },
     );
     assert.equal(ok, true);
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     await page.getByTestId('plugin-edit').click();
     const cell = page.locator('[data-element=specimen] [data-code-state=ready] iframe');
     const check = async (family: string) => {
