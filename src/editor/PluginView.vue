@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The plugin view: the plugin window (Max's presentation mode), drawn by
+// The UI view: the plugin window (Max's presentation mode), drawn by
 // PluginWindow. It fills the area it gets (or the whole screen) and the plugin
 // scales to it. Play operates the controls. Edit (⌘E) shows the panel on a
 // neutral workspace for laying out, styling and adding things with design-tool keys:
@@ -165,7 +165,7 @@ async function runCheck() {
     if (run !== checkRun) return;
     session.toast(
       'warn',
-      `Could not check the plugin: ${error instanceof Error ? error.message : String(error)}`,
+      `Could not check the UI: ${error instanceof Error ? error.message : String(error)}`,
     );
     checks.value = null;
   }
@@ -405,7 +405,7 @@ function insert(key: string, asset?: string) {
     `Add ${key}`,
   );
   if (r) session.select(r.created);
-  // A new text opens for typing (its field takes the focus); anything else hands the keys back to the plugin view.
+  // A new text opens for typing (its field takes the focus); anything else hands the keys back to the UI view.
   if (r && key === 'text') startText(r.created[0]!);
   else
     void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus());
@@ -417,10 +417,10 @@ function place(id: string) {
     freeSpot(doc.value, session.catalog, w, h) ??
     freeSpot(doc.value, session.catalog, w, h, [], 0, 0);
   if (!panel) {
-    session.toast('warn', 'The plugin has no free space. Make it bigger or move things.');
+    session.toast('warn', 'The UI has no free space. Make it bigger or move things.');
     return;
   }
-  commit([{ op: 'setPanel', node: id, panel }], `Put ${n.label ?? id} on the plugin`);
+  commit([{ op: 'setPanel', node: id, panel }], `Add ${n.label ?? id} to the UI`);
 }
 async function dropFiles(e: DragEvent) {
   if (!props.edit || !e.dataTransfer) return;
@@ -440,7 +440,7 @@ async function dropFiles(e: DragEvent) {
       .filter(path => files[path] && isImageAsset(files[path]!))
       .map(path => files[path]!);
     if (!images.length) {
-      session.toast('warn', 'Drop pictures here to put them on the plugin.');
+      session.toast('warn', 'Drop pictures here to add them to the UI.');
       return;
     }
     const r = commit(images.flatMap(picture), images.length === 1 ? 'Add picture' : 'Add pictures');
@@ -453,7 +453,7 @@ async function dropFiles(e: DragEvent) {
   // Take a copy while the drop lasts. Registration and picture placement share one undo step.
   const unsupported = new Set<string>();
   const kept = await session.addAssetFiles(Array.from(e.dataTransfer.files), {
-    label: 'Add files to the plugin',
+    label: 'Add files to the UI',
     intents: (meta, _index, file) => {
       if (isOtherSound(meta.id, file.type)) unsupported.add(meta.id);
       return isImageAsset(meta) ? picture(meta) : [];
@@ -567,7 +567,7 @@ function removeSelection() {
         ? { op: 'removeElement' as const, id }
         : { op: 'setPanel' as const, node: id, panel: null },
     ),
-    'Remove from the plugin',
+    'Remove from the UI',
   );
   session.select([]);
 }
@@ -749,7 +749,7 @@ const selectionBox = computed(() => {
         <button
           :class="{ active: edit }"
           data-testid="plugin-edit"
-          :title="`Edit the plugin (${keyName('mod+E')} switches)`"
+          :title="`Edit the UI (${keyName('mod+E')} switches)`"
           @click="emit('update:edit', true)"
         >
           Edit
@@ -786,7 +786,7 @@ const selectionBox = computed(() => {
         v-if="edit"
         class="small"
         data-testid="plugin-check"
-        :title="`Look the plugin over: overlaps, things cut by the edge, text that does not fit or is hard to read, unlabelled or unwired controls (${keyName('mod+alt+K')})`"
+        :title="`Check the UI for overlaps, things cut by the edge, text that does not fit or is hard to read, unlabelled or unwired controls (${keyName('mod+alt+K')})`"
         @click="runCheck"
       >
         ✓ Check <kbd>{{ keyName('mod+alt+K') }}</kbd>
@@ -798,7 +798,7 @@ const selectionBox = computed(() => {
       }}</span>
       <span style="flex: 1" />
       <template v-if="edit && hiddenWidgets.length">
-        <span class="muted">Not on the plugin:</span>
+        <span class="muted">Hidden controls:</span>
         <button
           v-for="n in hiddenWidgets"
           :key="n.id"
@@ -883,14 +883,14 @@ const selectionBox = computed(() => {
         </template>
         <template #empty>
           <div class="empty" data-testid="plugin-empty">
-            <p v-if="focus">Nothing on the plugin yet. Exit full screen to edit.</p>
+            <p v-if="focus">The UI is empty. Exit full screen to edit.</p>
             <p v-else>
-              Nothing on the plugin yet. Press
+              The UI is empty. Press
               <template v-if="!edit"
                 ><kbd>{{ keyName('mod+E') }}</kbd> to edit, then</template
               >
               <kbd>{{ keyName('shift+Space') }}</kbd> to add text, shapes, pictures or controls — or
-              in the patch, press + in the inspector’s Plugin column.
+              in Sound, press + in the inspector’s UI column.
             </p>
           </div>
         </template>

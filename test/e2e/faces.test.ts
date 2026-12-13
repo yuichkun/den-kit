@@ -37,8 +37,8 @@ describe('faces', () => {
     await waitCompiled(page);
     await page.waitForSelector('[data-testid=part-face]:has-text("the default")');
     await page.click('[data-testid=part-face-put]');
-    await page.waitForSelector('[data-testid=toast]:has-text("is on the plugin")');
-    await page.waitForSelector('[data-testid=part-face-put]:has-text("Update face on plugin")');
+    await page.waitForSelector('[data-testid=toast]:has-text("is in the UI")');
+    await page.waitForSelector('[data-testid=part-face-put]:has-text("Update face in UI")');
     const members: string[] = await kit(
       page,
       k => k.doc.value.ui.groups[`${k.selection.value[0]}Face`],

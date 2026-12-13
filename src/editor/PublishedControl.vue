@@ -21,25 +21,25 @@ function show() {
     freeSpot(session.doc.value, session.catalog, w, h) ??
     freeSpot(session.doc.value, session.catalog, w, h, [], 0, 0);
   if (!panel) {
-    session.toast('warn', 'The plugin has no free space. Make it bigger or move things.');
+    session.toast('warn', 'The UI has no free space. Make it bigger or move things.');
     return;
   }
   const intents: Intent[] = [];
   if (n.patchOnly) intents.push({ op: 'setPatchOnly', node: n.id, patchOnly: false });
   intents.push({ op: 'setPanel', node: n.id, panel });
-  commit(intents, 'Show control on plugin');
+  commit(intents, 'Show control in UI');
 }
 function hide(unpublish = false) {
   const n = props.control;
   const intents: Intent[] = [];
   if (n.panel) intents.push({ op: 'setPanel', node: n.id, panel: null });
   if (unpublish) intents.push({ op: 'setPatchOnly', node: n.id, patchOnly: true });
-  commit(intents, unpublish ? 'Unpublish control' : 'Hide control on plugin');
+  commit(intents, unpublish ? 'Unpublish control' : 'Hide control in UI');
 }
 </script>
 <template>
   <div class="publication">
-    <button v-if="control.patchOnly" @click="show">+ Add to Plugin</button>
+    <button v-if="control.patchOnly" @click="show">+ Add to UI</button>
     <template v-else>
       <div class="actions">
         <code class="as-written" :title="control.id">{{ control.id }}</code>

@@ -13,7 +13,8 @@ import { editorParameters, mount, storySession } from './story-frame.ts';
 const acid = () => WORKS.find(w => w.id === 'acid')!.build(catalog);
 
 const meta = {
-  title: 'Editor/Plugin',
+  id: 'editor-plugin',
+  title: 'Editor/UI',
   tags: ['editor', '!autodocs'],
   parameters: editorParameters,
 } satisfies Meta;

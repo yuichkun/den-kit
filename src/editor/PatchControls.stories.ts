@@ -9,7 +9,8 @@ import PatchView from './PatchView.vue';
 import { editorParameters, mount, patchDrawn, storySession } from './story-frame.ts';
 
 const meta = {
-  title: 'Editor/Patch controls',
+  id: 'editor-patch-controls',
+  title: 'Editor/Sound controls',
   tags: ['editor', '!autodocs'],
   parameters: editorParameters,
 } satisfies Meta;

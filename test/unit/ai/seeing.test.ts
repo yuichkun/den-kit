@@ -128,7 +128,7 @@ describe('kit_look as "seen"', () => {
       'What the person sees now (plugin, 800×450, from their shared tab). The person is looking at the plugin, playing it. The picture is attached.',
     );
     expect(r.imageDataUrl).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
-    expect(w.steps).toEqual(['looked at what you see (plugin)']);
+    expect(w.steps).toEqual(['looked at what you see (UI)']);
   });
   it('not shared, looking at the plugin: says so and looks at the plugin re-drawn instead', async () => {
     const { w, looks } = ws({

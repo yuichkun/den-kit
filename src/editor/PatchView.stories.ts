@@ -21,7 +21,8 @@ const patch = (open: () => KitSession): StoryObj => ({
 });
 
 const meta = {
-  title: 'Editor/Patch',
+  id: 'editor-patch',
+  title: 'Editor/Sound',
   tags: ['editor', '!autodocs'],
   parameters: editorParameters,
   play: async ({ canvasElement }) => {

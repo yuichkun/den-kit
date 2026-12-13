@@ -27,7 +27,7 @@ den-kit starts its sound on the first click or key press. What it shows, and wha
   patch, choose an **Input** or open another work, and the sound comes back.
 
 An instrument sounds while you play it ([Basic workflow](usage.md#basic-workflow) says how).
-An effect plays only what it hears. Choose that in **Input**, on the Plugin view or in the
+An effect plays only what it hears. Choose that in **Input**, on the **UI** tab or in the
 inspector of the **Audio In** module: **Silence** plays nothing, and **Audio input (mic /
 line)** uses your computer's audio input. On Windows, allow desktop apps to access your microphone in
 **Settings** → **Privacy & security** → **Microphone**. On macOS,

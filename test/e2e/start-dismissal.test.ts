@@ -1,4 +1,4 @@
-// Cancelling a new work keeps the editor where it was; starting one opens Patch.
+// Cancelling a new work keeps the editor where it was; starting one opens Sound.
 import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -54,7 +54,7 @@ describe('dismissing the start screen', () => {
   }
 
   for (const request of [false, true]) {
-    it(`starts a work in Patch${request ? ' and opens the AI panel for a request' : ''}`, async () => {
+    it(`starts a work in Sound${request ? ' and opens the AI panel for a request' : ''}`, async () => {
       const { page, errors } = await openKit(h);
       try {
         await waitCompiled(page);

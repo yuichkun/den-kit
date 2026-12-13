@@ -105,7 +105,7 @@ describe('sketching for the AI', () => {
           timeout: 30000,
         },
       );
-      // A cutoff knob on the plugin (the inspector's Plugin column).
+      // A cutoff knob on the plugin (the inspector's UI column).
       await kit(page, k => k.select(['cut1']));
       await page.click('[data-expose=hz]');
       await page.click('[data-testid=view-plugin]');
@@ -145,7 +145,7 @@ describe('sketching for the AI', () => {
       assert.equal(await marks(page, 'plugin').count(), 2);
       assert.match(
         (await page.locator('[data-testid=ai-sketch-chip]').textContent())!,
-        /2 marks on the plugin/,
+        /2 marks in UI/,
       );
       // Esc puts the pen down; the marks stay.
       await page.keyboard.press('Escape');
@@ -188,7 +188,7 @@ describe('sketching for the AI', () => {
       assert.equal(await page.locator('[data-testid=ai-sketch-chip]').count(), 0);
       assert.match(
         (await page.locator('[data-testid=ai-line-sketch]').last().textContent())!,
-        /2 marks on the plugin/,
+        /2 marks in UI/,
       );
       assert.deepEqual(errors, []);
       assert.deepEqual(fixture.errors, []);

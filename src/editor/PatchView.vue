@@ -570,7 +570,7 @@ function partName(id: string) {
   const part = session.doc.value.nodes[id]?.part;
   return (part && session.doc.value.parts[part]?.name) || id;
 }
-/** Breadcrumbs: Patch › Tone › Inner. */
+/** Breadcrumbs: Sound › Tone › Inner. */
 const crumbs = computed(() =>
   session.partPath.value.map((id, i) => ({ id, depth: i + 1, name: partName(id) })),
 );
@@ -822,7 +822,7 @@ function keptBoxes() {
 /** Drawing on the patch: the pen is in hand while the person looks at the patch. */
 const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'patch');
 onMounted(() => {
-  // Returning from Plugin Edit selects the module that owns the parameter.
+  // Returning from UI Edit selects the module that owns the parameter.
   const selected = session.selection.value;
   const modules = session.doc.value.nodes;
   if (selected.some(id => modules[id] && isPluginOnly(modules[id]!))) {
@@ -929,7 +929,7 @@ defineExpose({ openPalette, fit });
             title="The main patch"
             @click="session.leavePart(Infinity)"
           >
-            Patch
+            Sound
           </button>
           <template v-for="c in crumbs" :key="c.id"
             ><span class="sep">›</span

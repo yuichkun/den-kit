@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// den-kit's shell: the toolbar, the Patch, Plugin, Code and Project views, the
+// den-kit's shell: the toolbar, the Sound, UI, Code and Project views, the
 // inspector and assets, the AI panel, the keyboard bar, the dialogs and the app's shortcuts.
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch, watchEffect } from 'vue';
+import { VIEW_LABELS, type SeenView } from '../ai/seeing.ts';
 import { SESSION } from './context.ts';
 import { POD } from '../screen/code-frames.ts';
 import { KitSession, MY_PARTS_KEY, type AutosaveCopy } from './session.ts';
@@ -35,7 +36,7 @@ const keyName = (shortcut: string) => session.keys.name(shortcut);
 provide(SESSION, session);
 // Code parts on any plugin drawn in the editor come from the work's pod (through the host's sandbox when it has one).
 provide(POD, session.codeParts?.source ?? null);
-const view = ref<'patch' | 'plugin' | 'code' | 'project'>('patch');
+const view = ref<SeenView>('patch');
 const projectView = ref<InstanceType<typeof ProjectView> | null>(null);
 /** Leaving Project unmounts the editor and its unkept draft. */
 function switchView(next: typeof view.value) {
@@ -635,25 +636,25 @@ async function importPatch(e: Event) {
         <button
           :class="{ active: view === 'patch' }"
           data-testid="view-patch"
-          :title="`Patch (${keyName('mod+alt+E')} switches)`"
+          :title="`${VIEW_LABELS.patch} (${keyName('mod+alt+E')} switches)`"
           @click="switchView('patch')"
         >
-          Patch
+          {{ VIEW_LABELS.patch }}
         </button>
         <button
           :class="{ active: view === 'plugin' }"
           data-testid="view-plugin"
-          :title="`Plugin (${keyName('mod+alt+E')} switches)`"
+          :title="`${VIEW_LABELS.plugin} (${keyName('mod+alt+E')} switches)`"
           @click="switchView('plugin')"
         >
-          Plugin
+          {{ VIEW_LABELS.plugin }}
         </button>
         <button
           :class="{ active: view === 'code' }"
           data-testid="view-code"
           @click="switchView('code')"
         >
-          Code
+          {{ VIEW_LABELS.code }}
         </button>
         <button
           v-if="session.pod"
@@ -662,7 +663,7 @@ async function importPatch(e: Event) {
           title="Project files and tools for custom screen parts"
           @click="view = 'project'"
         >
-          Project <i class="pod-dot" :class="session.pod.state.value" />
+          {{ VIEW_LABELS.project }} <i class="pod-dot" :class="session.pod.state.value" />
         </button>
       </div>
       <span class="spacer" />

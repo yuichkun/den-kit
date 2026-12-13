@@ -368,7 +368,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_look',
     description:
-      'Look at the plugin screen as it is drawn now (code parts included, as they draw): checks for things off or cut by the edge, controls on top of each other or hidden, text that does not fit or is too small, text too faint against what is behind it (measured on the pixels), controls that drive nothing or have no label, missing pictures, failing canvases and code parts (with their errors); with a picture of the screen when your model accepts images. Use it after screen edits, and fix what it finds. With as "seen": a picture of exactly what the person sees now, their current view as on their screen (only when they share it; "view" asks for the plugin, the patch or the whole window) — use it when they say "look", "this here", or sketched on the screen; without sharing you get the plugin re-drawn, or the patch in words.',
+      'Look at the plugin screen as it is drawn now (code parts included, as they draw): checks for things off or cut by the edge, controls on top of each other or hidden, text that does not fit or is too small, text too faint against what is behind it (measured on the pixels), controls that drive nothing or have no label, missing pictures, failing canvases and code parts (with their errors); with a picture of the screen when your model accepts images. Use it after screen edits, and fix what it finds. With as "seen": a picture of exactly what the person sees now, their current view as on their screen (only when they share it; "view" takes "plugin" for UI, "patch" for Sound or "window" for the whole window) — use it when they say "look", "this here", or sketched on the screen; without sharing you get the plugin re-drawn, or the patch in words.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -536,7 +536,7 @@ const MUSIC_RULES = `- Use only the module types listed below, kit.comment for p
 - After the last sound edit, including knob changes, call kit_listen. Check the edited plugin with kit_look using {}. Use as "seen" only to see the person’s view. When both change, request kit_look and kit_listen together after kit_apply_ops. Read their results and address problems before kit_finish.`;
 
 function baseInstructions(blocks: string, workspace: boolean): string {
-  return `You edit a modular synthesizer patch in den-kit. The patch compiles to an AudioWorklet. The user plays it live while you work.
+  return `You edit a modular synthesizer patch in den-kit. The Sound tab shows the patch and the UI tab shows the plugin screen. The patch compiles to an AudioWorklet. The user plays it live while you work.
 
 How to work
 - Use the kit_* tools for the work. ${workspace ? 'The screen project lives in the work’s browser pod. kit_bash runs commands there. kit_read_file and kit_write_file read and write its files. ' : ''}The patch and the plugin's den-kit controls are edited with kit_apply_ops, not with files.

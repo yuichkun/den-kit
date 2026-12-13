@@ -760,11 +760,11 @@ export class KitSession {
       if (error instanceof FaceError) return { ok: false, message: error.message };
       throw error;
     }
-    const r = this.commit(made.intents, { label: `Face of ${useId} on the plugin` });
+    const r = this.commit(made.intents, { label: `Face of ${useId} in the UI` });
     if (!r.ok) return { ok: false, message: r.error.message };
     return {
       ok: true,
-      message: made.notes.length ? made.notes.join(' ') : `The face of ${useId} is on the plugin.`,
+      message: made.notes.length ? made.notes.join(' ') : `The face of ${useId} is in the UI.`,
     };
   }
   /**

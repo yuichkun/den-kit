@@ -280,7 +280,7 @@ describe('the left inspector', () => {
     await page.close();
   });
 
-  it('keeps the chosen width and visibility across Patch, Plugin and reloads', async () => {
+  it('keeps the chosen width and visibility across Sound, UI and reloads', async () => {
     const { page, errors } = await openKit(h, { clearStorage: false });
     await waitCompiled(page);
     const inspector = page.getByTestId('inspector-dock');

@@ -1994,6 +1994,7 @@ export default {
     });
     assert.ok(lines <= 2.5, `the hint takes ${lines.toFixed(1)} lines`);
     assert.match(await hint.innerText(), /to edit/);
+    assert.match(await hint.innerText(), /in Sound, press \+ in the inspector’s UI column/);
     await page.keyboard.press('Control+KeyE');
     await page.getByTestId('plugin-edit').and(page.locator('.active')).waitFor();
     assert.doesNotMatch(await hint.innerText(), /to edit/);

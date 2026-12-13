@@ -97,8 +97,8 @@ describe('the LLM builds the plugin screen', () => {
       assert.deepEqual(looks[0]!.types, ['text', 'image']);
       assert.equal(looks[0]!.mime, 'image/png');
       assert.match(looks[0]!.prefix!, /^iVBORw0KGgo/);
-      // The panel offers to show the plugin; it shows the new screen.
-      await page.click('[data-testid=ai-show-plugin]');
+      // The panel links to the UI tab after a screen edit.
+      await page.getByRole('button', { name: /^Show UI/ }).click();
       await page.waitForSelector('[data-testid=plugin-view] [data-element=text1]');
       assert.equal(await page.locator('[data-element=text1]').innerText(), 'NIGHT BASS');
       await page.waitForSelector('[data-widget=knob3] dk-knob');

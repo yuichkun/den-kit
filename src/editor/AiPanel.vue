@@ -15,6 +15,7 @@ import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
 import { useKeys, useSession } from './context.ts';
 import { offerEnter, sidebarTools, startScreenOpen } from './keys.ts';
+import { VIEW_LABELS } from '../ai/seeing.ts';
 import { sketchSummary, type SketchView } from '../ai/sketch.ts';
 import { takeSketch } from './sketch-send.ts';
 
@@ -358,7 +359,7 @@ defineExpose({ focus });
             ? 'Put the pen down (Esc); the marks stay for your next request'
             : inkView
               ? 'Sketch over the view for the AI (P): circle things, draw boxes and arrows, leave notes'
-              : 'Sketch on the patch or the plugin'
+              : `Sketch in ${VIEW_LABELS.patch} or ${VIEW_LABELS.plugin}`
         "
         @click="togglePen"
       >
@@ -428,7 +429,7 @@ defineExpose({ focus });
           <dt>
             <kbd>{{ keyName('mod+alt+E') }}</kbd>
           </dt>
-          <dd>patch ⇄ plugin</dd>
+          <dd>{{ VIEW_LABELS.patch }} ⇄ {{ VIEW_LABELS.plugin }}</dd>
           <dt><kbd>P</kbd></dt>
           <dd>sketch over the view for the AI</dd>
         </dl>
@@ -502,10 +503,10 @@ defineExpose({ focus });
               type="button"
               class="show"
               data-testid="ai-show-plugin"
-              :title="`The request changed the plugin screen (${keyName('mod+alt+E')} switches)`"
+              :title="`The request changed the UI (${keyName('mod+alt+E')} switches)`"
               @click="emit('show-plugin')"
             >
-              Show the plugin <kbd>{{ keyName('mod+alt+E') }}</kbd>
+              Show {{ VIEW_LABELS.plugin }} <kbd>{{ keyName('mod+alt+E') }}</kbd>
             </button>
             <ul
               v-if="o.steps?.length && (o.live || o.id === latestId)"

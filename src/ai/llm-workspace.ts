@@ -18,6 +18,7 @@ import {
   decodeAudio,
   type Decoded,
 } from '../sound/assets.ts';
+import { VIEW_LABELS } from './seeing.ts';
 import { describePatch } from './describe.ts';
 import { formatIssue, type Issue } from '../work/issues.ts';
 import { applyIntents, droppedCables, isStructural, OpError, type Intent } from '../work/ops.ts';
@@ -1066,7 +1067,9 @@ export class LlmWorkspace {
     if (!seen) return this.look(deadline);
     if (seen.picture) {
       const p = seen.picture;
-      this.steps.push(`looked at what you see (${view ?? seen.looking})`);
+      const target = view ?? seen.looking;
+      const label = target === 'patch' || target === 'plugin' ? VIEW_LABELS[target] : 'window';
+      this.steps.push(`looked at what you see (${label})`);
       const from = p.source === 'shell' ? "den-kit's window" : 'their shared tab';
       return {
         success: true,

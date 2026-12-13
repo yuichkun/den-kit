@@ -773,10 +773,10 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             </select>
           </div>
           <div v-if="wiredPad" class="row muted small">
-            Disconnect this pad in Patch to link its axes.
+            Disconnect this pad in Sound to link its axes.
           </div>
           <div v-else-if="targets.length < 2" class="row muted small">
-            This pad needs two knobs or sliders. Add them in Plugin or expose inputs in Patch.
+            This pad needs two knobs or sliders. Add them in UI or publish inputs in Sound.
           </div>
           <div v-else-if="node.xyBindings" class="row">
             <button type="button" @click="linkAxes({ x: pair.y, y: pair.x })">Swap axes</button>
@@ -916,7 +916,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     <!-- the plugin itself -->
     <template v-else>
       <div class="section">
-        <h3>Plugin</h3>
+        <h3>UI</h3>
         <div v-labelled class="row geometry">
           <label>Size</label
           ><NumberField
@@ -927,8 +927,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             label="Width"
             @update="
               v =>
-                v &&
-                commit([{ op: 'setPanelSize', width: v, height: doc.panel.height }], 'Plugin size')
+                v && commit([{ op: 'setPanelSize', width: v, height: doc.panel.height }], 'UI size')
             "
           /><NumberField
             :value="doc.panel.height"
@@ -938,8 +937,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             label="Height"
             @update="
               v =>
-                v &&
-                commit([{ op: 'setPanelSize', width: doc.panel.width, height: v }], 'Plugin size')
+                v && commit([{ op: 'setPanelSize', width: doc.panel.width, height: v }], 'UI size')
             "
           />
         </div>
@@ -1116,9 +1114,8 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     <div v-if="facePart" class="section" data-testid="face-section">
       <h3>Part face</h3>
       <div class="muted small">
-        Controls of {{ faceUse }} ({{ facePart.name }}). Saved as its face, every use of
-        {{ facePart.name }} can put the same screen on the plugin; uses whose face is on the plugin
-        now follow.
+        Save the controls of {{ faceUse }} as the face of {{ facePart.name }}. Every use of this
+        part with a face in the UI follows the same design.
       </div>
       <button class="primary as-written" data-testid="save-face" @click="saveFace">
         Save as {{ facePart.name }}'s face

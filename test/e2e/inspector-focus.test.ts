@@ -205,7 +205,7 @@ describe('keys after choosing an inspector value', () => {
     await page.close();
   });
 
-  it('leaves a toolbar select focused in Plugin Play mode and plays S without changing it', async () => {
+  it('leaves a toolbar select focused in UI Play mode and plays S without changing it', async () => {
     const { page, errors } = await patch();
     await page.keyboard.press('ControlOrMeta+Alt+KeyE');
     async function playAfterChoice(selector: string, value: string) {

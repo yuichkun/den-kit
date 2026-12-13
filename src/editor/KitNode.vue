@@ -270,7 +270,7 @@ const voiceText = computed(() =>
         v-if="isWidget && data.published?.includes('value')"
         class="published"
         data-published-port="value"
-        title="Published to Plugin"
+        title="Published to UI"
       />
       <span
         v-if="copies > 1"
@@ -305,7 +305,7 @@ const voiceText = computed(() =>
             v-if="data.published?.includes(p.id) && (!faceSet.has(p.id) || isNumber)"
             class="published"
             :data-published-port="p.id"
-            :title="`${p.label ?? p.id} is published to Plugin`"
+            :title="`${p.label ?? p.id} is published to UI`"
           />
           <GridKnob
             v-if="isSmallKnob(p)"

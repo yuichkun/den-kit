@@ -1322,14 +1322,14 @@ describe('patch editor', () => {
     await page.close();
   });
 
-  it("the inspector shows each input's value with its unit once, with Glide and Plugin inside the panel", async () => {
+  it("the inspector shows each input's value with its unit once, with Glide and UI inside the panel", async () => {
     const { page } = await fresh();
     await kit(page, k => k.select(['fenv1']));
     const rows = page.locator('[data-testid=inspector] .row:has(.value-field)');
     await rows.first().waitFor();
     assert.deepEqual(await page.getByTestId('inspector').locator('.column').allInnerTexts(), [
       'Glide',
-      'Plugin',
+      'UI',
     ]);
     assert.deepEqual(
       (await rows.allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()),
@@ -1337,7 +1337,7 @@ describe('patch editor', () => {
     );
     for (const [i, name] of ['attack', 'decay', 'sustain', 'release'].entries()) {
       const glide = rows.nth(i).getByRole('button', { name: `Glide ${name}`, pressed: true });
-      const add = rows.nth(i).getByRole('button', { name: `Add ${name} to Plugin` });
+      const add = rows.nth(i).getByRole('button', { name: `Add ${name} to UI` });
       assert.equal(await glide.getAttribute('data-glide'), name);
       assert.equal(await add.getAttribute('data-expose'), name);
     }

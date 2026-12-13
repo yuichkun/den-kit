@@ -52,6 +52,14 @@ describe('key names', () => {
     await overlay.waitFor();
     assert.doesNotMatch(await overlay.innerText(), /type a request/);
     assert.match(await overlay.innerText(), /play/);
+    assert.match(await overlay.innerText(), /Sound ⇄ UI/);
+    for (const [id, name] of [
+      ['patch-menu', 'Patch ▾'],
+      ['view-patch', 'Sound'],
+      ['view-plugin', 'UI'],
+      ['view-code', 'Code'],
+    ] as const)
+      assert.equal((await page.getByTestId(id).textContent())?.trim(), name);
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -81,7 +89,13 @@ describe('key names', () => {
         [],
       );
       const text = all.join('\n');
-      for (const name of ['Patch (Ctrl+Alt+E switches)', 'Ctrl+Z', 'Shift+Space', 'Ctrl+Shift+F'])
+      for (const name of [
+        'Sound (Ctrl+Alt+E switches)',
+        'UI (Ctrl+Alt+E switches)',
+        'Ctrl+Z',
+        'Shift+Space',
+        'Ctrl+Shift+F',
+      ])
         assert.ok(text.includes(name), `${name} is not shown`);
       assert.deepEqual(errors, []);
       await page.close();
@@ -146,7 +160,8 @@ describe('key names', () => {
     const { page, errors } = await openKit(h, { initScript: onSystem('macOS') });
     await waitCompiled(page);
     const text = (await shown(page)).join('\n');
-    assert.ok(text.includes('Patch (⌥⌘E switches)'), text);
+    assert.ok(text.includes('Sound (⌥⌘E switches)'), text);
+    assert.ok(text.includes('UI (⌥⌘E switches)'), text);
     assert.ok(!text.includes('Ctrl+'), text);
     await page.getByTestId('inspector-close').hover();
     assert.match(await page.getByTestId('inspector-dock').getByRole('tooltip').innerText(), /⌘B/);

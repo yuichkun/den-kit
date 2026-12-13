@@ -152,15 +152,15 @@ function expose(port: string) {
     session.toast(
       'info',
       made.placed
-        ? `Added "${session.doc.value.nodes[made.id]?.label}" to the plugin.`
-        : `Added "${session.doc.value.nodes[made.id]?.label}" in the corner: the plugin has no free space (make it bigger, or move things).`,
+        ? `Added "${session.doc.value.nodes[made.id]?.label}" to the UI.`
+        : `Added "${session.doc.value.nodes[made.id]?.label}" in the corner: the UI has no free space (make it bigger, or move things).`,
     );
 }
 function disconnect(cable: PatchEdge, keepControl: boolean) {
   const doc = session.doc.value;
   if (doc.edges[cable.id] !== cable) return;
   if (!keepControl && removableControl(doc, session.catalog, cable))
-    commit([{ op: 'removeNode', id: cable.from.node }], { label: 'Remove plugin control' });
+    commit([{ op: 'removeNode', id: cable.from.node }], { label: 'Remove UI control' });
   else commit([{ op: 'disconnect', id: cable.id }]);
 }
 const configDefs = computed(() => (def.value?.config ?? []).filter(c => c.kind !== 'asset'));
@@ -433,18 +433,18 @@ function updateMine() {
       </div>
       <div v-if="usedPart && node" class="face" data-testid="part-face">
         <div class="muted small-text">
-          Face: {{ faceText }}<template v-if="faceOn"> · on the plugin</template>
+          Face: {{ faceText }}<template v-if="faceOn"> · in the UI</template>
         </div>
         <div v-if="node.inside" class="muted small-text">
-          Faces go on the plugin from uses in the main patch.
+          Add faces to the UI from the main patch.
         </div>
         <div v-else class="buttons">
           <button
             data-testid="part-face-put"
-            :title="'Put this use\'s controls (its parameters) and decorations on the plugin, together; again puts the current face in place of the one there'"
+            :title="'Put this use\'s controls (its parameters) and decorations in the UI together; again puts the current face in place of the one there'"
             @click="putFace"
           >
-            {{ faceOn ? 'Update face on plugin' : 'Put face on plugin' }}
+            {{ faceOn ? 'Update face in UI' : 'Add face to UI' }}
           </button>
           <button
             v-if="usedPart.face"
@@ -589,7 +589,7 @@ function updateMine() {
         </div>
       </div>
       <div v-if="def.kind === 'widget'" class="section">
-        <h3>Plugin</h3>
+        <h3>UI</h3>
         <PublishedControl :control="node" />
       </div>
       <div v-if="assetDefs.length" class="section">
@@ -615,7 +615,7 @@ function updateMine() {
       <div v-for="group in inputGroups" :key="group.title" class="section inputs">
         <h3>{{ group.title }}</h3>
         <span v-if="group.glide" class="column glide">Glide</span>
-        <span v-if="group.target" class="column target">{{ node.inside ? 'Part' : 'Plugin' }}</span>
+        <span v-if="group.target" class="column target">{{ node.inside ? 'Part' : 'UI' }}</span>
         <div
           v-for="{ p, words, cable, removeControl, editable, glide } in group.rows"
           v-labelled
@@ -639,7 +639,7 @@ function updateMine() {
               "
               :title="
                 removeControl
-                  ? `Remove ${cable.from.node} from the patch and plugin. ${keyName('alt+click')} to disconnect only.`
+                  ? `Remove ${cable.from.node} from the patch and the UI. ${keyName('alt+click')} to disconnect only.`
                   : 'Disconnect'
               "
               @click="disconnect(cable, !removeControl || $event.altKey)"
@@ -692,7 +692,7 @@ function updateMine() {
               class="action target published"
               :data-published="p.id"
               :aria-label="`Unpublish ${p.label ?? p.id}`"
-              :title="`Unpublish ${published.get(p.id)!.label ?? p.id} from the plugin`"
+              :title="`Unpublish ${published.get(p.id)!.label ?? p.id} from the UI`"
               @click="
                 commit([{ op: 'removeNode', id: published.get(p.id)!.id }], {
                   label: 'Unpublish input',
@@ -704,9 +704,9 @@ function updateMine() {
             <button
               v-else-if="!node.inside && !p.hidden"
               class="action target"
-              :aria-label="`Add ${p.label ?? p.id} to Plugin`"
+              :aria-label="`Add ${p.label ?? p.id} to UI`"
               :data-expose="p.id"
-              title="Put a control for this on the plugin"
+              title="Add a control for this input to the UI"
               @click="expose(p.id)"
             >
               +
@@ -726,7 +726,7 @@ function updateMine() {
         </div>
       </div>
       <div v-if="published.size" class="section">
-        <h3>Plugin</h3>
+        <h3>UI</h3>
         <PublishedControl
           v-for="control of published.values()"
           :key="control.id"

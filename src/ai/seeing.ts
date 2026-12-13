@@ -6,7 +6,14 @@
 import type { Catalog } from '../work/catalog.ts';
 import type { PatchDocument } from '../work/schema.ts';
 
-export type SeenView = 'patch' | 'plugin' | 'code' | 'project';
+/** The names people see on the editor tabs, keyed by the view used in tools and sketches. */
+export const VIEW_LABELS = {
+  patch: 'Sound',
+  plugin: 'UI',
+  code: 'Code',
+  project: 'Project',
+} as const;
+export type SeenView = keyof typeof VIEW_LABELS;
 export interface Seeing {
   view: SeenView;
   /** The plugin is being edited (not played). */
