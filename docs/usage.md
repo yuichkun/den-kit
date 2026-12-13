@@ -65,8 +65,14 @@ includes.
 ## The browser editor
 
 Open [den-kit.app](https://den-kit.app) or the [local editor](development.md) in a recent
-Chromium browser. Both can preview [code parts](#custom-code-parts). Work is saved in
-this browser profile. Export a work from the Patch menu to move it to another device.
+Chromium browser. Both can preview [code parts](#custom-code-parts).
+
+**Open works from sources you trust.** In the browser, a code part can use WebRTC
+to contact a site even if you have allowed no network connections for the work.
+The desktop app restricts these connections.
+
+Work is saved in this browser profile. Export a work from the Patch menu to move
+it to another device.
 To import a file from a URL, open **Assets** on the left, paste
 the address and choose **Import URL**. The browser needs a public address and
 permission from the source site to read the file. If the site does not allow this,
@@ -291,8 +297,6 @@ While the project tools are stopped, the editor can display the last successful 
   close the first one and reload the other.
 - Each work has its own project disk. Starting a new work can take time while
   den-kit installs its packages. You can keep editing the patch during setup.
-- The browser cannot block WebRTC connections from code parts. Open works from
-  sources you trust. The desktop app restricts these connections.
 - The project tools reach the internet only while den-kit installs the packages
   in `package.json`; commands in the project have no network. While den-kit
   installs, everything running in the project stops, and the code parts' preview

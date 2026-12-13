@@ -1,4 +1,4 @@
-// The browser editor. Its entry configuration supplies the workspace, audio, AI and work origins.
+// The browser editor chooses the work site from its own origin.
 import bridgeConfig from 'virtual:kit-bridge';
 import audio from 'virtual:kit-host-audio';
 import workspace from 'virtual:kit-workspace';
