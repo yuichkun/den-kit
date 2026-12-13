@@ -3,6 +3,27 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.5.0 — 2026-12-13
+
+Open **Assets** on the left and use **+** to add several sounds. You can listen
+before placing anything on the patch. Each waveform scales to the sound's loudest
+peak, so even quiet sounds are easy to recognise.
+
+- Drag several sounds onto an empty spot in Patch to create one Sampler per sound.
+  Drop one sound onto an existing Sampler to replace its file and keep its settings
+  and cables.
+- In a code part, use `await kit.assets.list({ type: 'audio' })` to list the work's
+  sounds and `kit.assets.onChange(refresh)` to keep the list up to date, even on undo.
+  See the [Assets guide](https://github.com/yuichkun/den-kit/blob/main/docs/usage.md#assets)
+  if an older work doesn't have `kit.assets`.
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.5.0-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.5.0-web.zip` contains the browser editor,
+  share player and sandbox. Use `den-kit-0.5.0-web.zip.sha256` to verify the download.
+
 ## 0.4.0 — 2026-12-13
 
 Ask AI to build a stereo delay, then try “Keep the sound and give me an interactive
