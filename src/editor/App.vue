@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // den-kit's shell: the toolbar, the Patch, Plugin, Code and Project views, the
-// inspector, the AI panel, the keyboard bar, the dialogs and the app's shortcuts.
+// inspector and assets, the AI panel, the keyboard bar, the dialogs and the app's shortcuts.
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch, watchEffect } from 'vue';
 import { SESSION } from './context.ts';
 import { POD } from '../screen/code-frames.ts';
@@ -13,6 +13,8 @@ import PluginView from './PluginView.vue';
 import CodeView from './CodeView.vue';
 import ProjectView from './ProjectView.vue';
 import Inspector from './Inspector.vue';
+import Sidebar from './Sidebar.vue';
+import { assetDragging } from './asset-drag.ts';
 import KeyboardBar from './KeyboardBar.vue';
 import CodeboxEditor from './CodeboxEditor.vue';
 import AiPanel from './AiPanel.vue';
@@ -133,22 +135,36 @@ const limitInspector = (width: number) => Math.max(INSPECTOR_MIN, Math.min(600, 
 const preferredWidth = ref(
   limitInspector(Number(stored('den-kit:inspector-width')) || INSPECTOR_DEFAULT),
 );
-const inspectorOver = computed(() => windowWidth.value < INSPECTOR_MIN + CENTER_MIN_WIDTH);
+// Code keeps its fixed column. Project has only a rail, with Assets over the files.
+const project = computed(() => view.value === 'project');
+const inspectorOver = computed(
+  () =>
+    project.value ||
+    (view.value !== 'code' && windowWidth.value < INSPECTOR_MIN + CENTER_MIN_WIDTH),
+);
+const selectedTab = ref<'inspector' | 'assets'>('inspector');
 const inspectorOverOpen = ref(false);
 watch(inspectorOpen, open => store('den-kit:inspector-open', open ? '1' : '0'));
-watch(inspectorOver, () => (inspectorOverOpen.value = false));
+let projectFocus: HTMLElement | null = null;
+watch([inspectorOver, project], () => {
+  inspectorOverOpen.value = false;
+  projectFocus = null;
+});
 const canToggleInspector = computed(
   () => !focusMode.value && (view.value === 'patch' || view.value === 'plugin'),
 );
-const inspectorShown = computed(
+const panelShown = computed(
   () =>
     !focusMode.value &&
     (view.value === 'code' ||
-      (canToggleInspector.value &&
-        (inspectorOver.value ? inspectorOverOpen.value : inspectorOpen.value))),
+      (inspectorOver.value ? inspectorOverOpen.value : inspectorOpen.value)),
 );
+const activeTab = computed(() => {
+  if (!panelShown.value) return null;
+  return project.value ? 'assets' : selectedTab.value;
+});
 const previewColor = ref<ColourPreview | null>(null);
-watch([view, pluginEdit, inspectorShown], () => (previewColor.value = null));
+watch([view, pluginEdit, activeTab], () => (previewColor.value = null));
 // When both panels can't dock, ⌘J or ✦ AI opens the AI panel over the right side.
 const aiOver = computed(
   () => windowWidth.value - INSPECTOR_MIN - DOCK_MIN_WIDTH < CENTER_MIN_WIDTH,
@@ -160,9 +176,7 @@ const inspectorWidth = computed(() => {
   return Math.min(preferredWidth.value, windowWidth.value - CENTER_MIN_WIDTH - reserved);
 });
 const inspectorColumn = computed(() =>
-  !inspectorShown.value || (canToggleInspector.value && inspectorOver.value)
-    ? 30
-    : inspectorWidth.value,
+  !panelShown.value || inspectorOver.value ? 32 : inspectorWidth.value,
 );
 const dockWidth = computed(() => {
   const width = Math.min(
@@ -174,11 +188,19 @@ const dockWidth = computed(() => {
     : Math.min(width, windowWidth.value - inspectorColumn.value - CENTER_MIN_WIDTH);
 });
 const aiOverOpen = ref(false);
-function toggleInspector() {
+function rememberProjectFocus(e: FocusEvent) {
+  if (project.value && e.target instanceof HTMLElement) projectFocus = e.target;
+}
+function showPanel(tab: 'inspector' | 'assets' | null) {
+  if (!project.value && tab) selectedTab.value = tab;
   if (inspectorOver.value) {
-    inspectorOverOpen.value = !inspectorOverOpen.value;
-    if (inspectorOverOpen.value) aiOverOpen.value = false;
-  } else inspectorOpen.value = !inspectorOpen.value;
+    inspectorOverOpen.value = !!tab;
+    if (tab && aiOver.value) aiOverOpen.value = false;
+  } else if (canToggleInspector.value) inspectorOpen.value = !!tab;
+  if (project.value && !tab) projectFocus?.focus({ preventScroll: true });
+}
+function toggleInspector() {
+  showPanel(activeTab.value === 'inspector' ? null : 'inspector');
   backToCanvas();
 }
 watch(aiOver, over => {
@@ -342,6 +364,7 @@ function keys(e: KeyboardEvent) {
     !e.shiftKey &&
     e.code === 'KeyB' &&
     canToggleInspector.value &&
+    !composing(e) &&
     !codeEditorOpen()
   ) {
     e.preventDefault();
@@ -691,39 +714,20 @@ async function importPatch(e: Event) {
     </div>
     <div class="body">
       <div class="left">
-        <div
-          class="main"
-          :class="{ wide: view === 'project' }"
-          :style="{ '--inspector-w': inspectorColumn + 'px' }"
-        >
+        <div class="main" :style="{ '--inspector-w': inspectorColumn + 'px' }">
           <div
-            v-show="!focusMode && view !== 'project'"
+            v-show="!focusMode"
             class="inspector-dock"
-            :class="{ over: inspectorOver && inspectorShown && canToggleInspector }"
-            :style="{ width: (inspectorShown ? inspectorWidth : inspectorColumn) + 'px' }"
+            :class="{ over: inspectorOver && panelShown, dragging: assetDragging }"
+            :style="{ width: (panelShown ? inspectorWidth : inspectorColumn) + 'px' }"
             data-testid="inspector-dock"
           >
-            <div v-show="inspectorShown" class="sidebar">
-              <button
-                v-if="canToggleInspector"
-                class="inspector-toggle"
-                data-testid="inspector-close"
-                aria-label="Hide inspector"
-                :title="`Hide inspector (${keyName('mod+B')})`"
-                @click="toggleInspector"
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  aria-hidden="true"
-                >
-                  <path d="M10 3 5 8l5 5" />
-                </svg>
-              </button>
+            <Sidebar
+              :active="activeTab"
+              :project="project"
+              :fixed="view === 'code'"
+              @select="showPanel"
+            >
               <PluginInspector
                 v-if="view === 'plugin' && pluginEdit"
                 @preview-color="previewColor = $event"
@@ -732,35 +736,15 @@ async function importPatch(e: Event) {
                 @open-project="openProject"
               />
               <Inspector v-else @edit-code="id => (editing = id)" />
-            </div>
-            <button
-              v-if="!inspectorShown && canToggleInspector"
-              class="inspector-toggle"
-              data-testid="inspector-open"
-              aria-label="Show inspector"
-              :title="`Show inspector (${keyName('mod+B')})`"
-              @click="toggleInspector"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                aria-hidden="true"
-              >
-                <path d="m6 3 5 5-5 5" />
-              </svg>
-            </button>
+            </Sidebar>
             <div
-              v-if="inspectorShown && canToggleInspector"
+              v-if="panelShown && canToggleInspector"
               class="resizer"
               title="Drag to resize"
               @pointerdown="resizePanel($event, 'left')"
             />
           </div>
-          <div class="workspace" data-testid="workspace">
+          <div class="workspace" data-testid="workspace" @focusin="rememberProjectFocus">
             <PatchView v-if="view === 'patch'" @edit-code="id => (editing = id)" />
             <PluginView
               v-else-if="view === 'plugin'"
@@ -798,7 +782,7 @@ async function importPatch(e: Event) {
         v-if="session.requests"
         v-show="aiShown"
         class="ai-dock"
-        :class="{ over: aiOver }"
+        :class="{ over: aiOver, dragging: assetDragging }"
         data-testid="ai-dock"
         :style="{ width: `${dockWidth}px` }"
       >

@@ -17,6 +17,7 @@ async function pictures() {
   await waitCompiled(page);
   await page.getByTestId('view-plugin').click();
   await page.getByTestId('plugin-edit').click();
+  await page.getByTestId('assets-tab').click();
   const panel = page.getByTestId('asset-panel');
   await panel.getByTestId('asset-input').setInputFiles(
     ['dot.png', 'cover.png'].map(name => ({

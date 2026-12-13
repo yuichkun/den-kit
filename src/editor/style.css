@@ -360,6 +360,7 @@ input[type='range'] {
   color: var(--state-warn);
 }
 .main {
+  position: relative;
   display: grid;
   grid-template-columns: var(--inspector-w) minmax(0, 1fr);
   min-height: 0;
@@ -389,22 +390,11 @@ input[type='range'] {
   background: var(--app-canvas);
   box-shadow: var(--shadow-menu);
 }
-.inspector-toggle {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  margin: 8px auto;
-  background: transparent;
-  border: 0;
-  color: var(--text-muted);
-}
-.sidebar > .inspector-toggle {
-  position: absolute;
-  right: 6px;
-  top: 6px;
-  margin: 0;
+/* Leave the drag source mounted, but let the workspace receive the drop. */
+.inspector-dock.over.dragging,
+.ai-dock.over.dragging {
+  opacity: 0;
+  pointer-events: none;
 }
 .sidebar {
   position: relative;

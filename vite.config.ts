@@ -299,6 +299,7 @@ export default defineConfig(({ mode }) => ({
   optimizeDeps: {
     include: [
       'vue',
+      'acorn',
       '@vue-flow/core',
       '@vue-flow/background',
       '@unworklet/core',
@@ -346,6 +347,7 @@ export default defineConfig(({ mode }) => ({
             })),
           ]
       ).map(({ name, ...run }) => ({
+        optimizeDeps: { include: ['acorn'] },
         plugins: [storybookTest({ configDir: join(kit, '.storybook'), ...run })],
         // Another run (Storybook's) may hold the test port: take the next free one. `server`
         // above keeps only the editor to its own port.

@@ -13,6 +13,10 @@ type Claim = (e: KeyboardEvent) => boolean;
 /** An input method is composing: Esc cancels the conversion and Enter confirms it, so the key is not den-kit's. */
 export const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
 
+/** Asset and tab controls handle their own keys, including Enter and Escape in capture listeners. */
+export const sidebarTools = (e: KeyboardEvent) =>
+  e.target instanceof Element && !!e.target.closest('[data-sidebar-tools]');
+
 const ARROWS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 
 /** Tab and the arrows belong to the focused inspector control. */

@@ -842,10 +842,6 @@ function updateMine() {
   --name-width: clamp(55px, 100% - 152px, 140px);
   overflow-wrap: anywhere;
 }
-.section:first-child > h3,
-.inspector .section.empty {
-  padding-right: 30px;
-}
 @media (min-height: 560px) {
   .timing-warning {
     position: sticky;

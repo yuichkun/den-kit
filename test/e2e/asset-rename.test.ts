@@ -76,6 +76,7 @@ describe('renaming an asset', () => {
     );
     await page.click('[data-testid=view-plugin]');
     await page.click('[data-testid=plugin-edit]');
+    await page.getByTestId('assets-tab').click();
     await page.click('[data-asset="assets/tone.wav"]');
     const name = page.locator('[data-testid=asset-detail] [data-field=name]');
     assert.equal(await name.inputValue(), 'tone');
@@ -102,6 +103,7 @@ describe('renaming an asset', () => {
     // The Sampler's Files list offers the renamed sound, and not the picture.
     await page.click('[data-testid=view-patch]');
     await kit(page, k => k.select(['smp']));
+    await page.getByTestId('inspector-tab').click();
     const select = page.locator('[data-testid=inspector] select').first();
     assert.equal(await select.inputValue(), 'assets/kick.wav');
     assert.deepEqual(await select.locator('option').allTextContents(), ['—', 'kick.wav']);
@@ -113,6 +115,7 @@ describe('renaming an asset', () => {
     await addFiles(page);
     await page.click('[data-testid=view-plugin]');
     await page.click('[data-testid=plugin-edit]');
+    await page.getByTestId('assets-tab').click();
     await page.click('[data-asset="assets/tone.wav"]');
     const name = page.locator('[data-testid=asset-detail] [data-field=name]');
     // A name only in Japanese keeps nothing: refused, and the toast says what a name may hold.

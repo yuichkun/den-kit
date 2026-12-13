@@ -32,6 +32,7 @@ describe('a sound file den-kit does not play', () => {
       ['[data-testid=plugin-view] .stage', 'kick.aif', 'audio/aiff'],
       ['[data-testid=asset-panel]', 'snare.aiff', ''],
     ] as const) {
+      if (selector === '[data-testid=asset-panel]') await page.getByTestId('assets-tab').click();
       await page.locator(selector).evaluate(
         (target, { name, type }) => {
           const transfer = new DataTransfer();
@@ -63,6 +64,7 @@ describe('a sound file den-kit does not play', () => {
     });
     assert.ok(sampler);
     await page.keyboard.press('Control+Alt+KeyE');
+    await page.getByTestId('inspector-tab').click();
     await page.waitForSelector('[data-config=sound]');
     assert.deepEqual(await page.locator('[data-config=sound] option').allInnerTexts(), [
       'No audio assets yet',

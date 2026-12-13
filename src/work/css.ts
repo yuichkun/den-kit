@@ -14,9 +14,10 @@
 //
 // The page limits how far a rule inside `root` can paint (src/screen/PluginWindow.vue).
 
+type NameToken = { t: 'ident' | 'at' | 'str' | 'url' | 'delim'; v: string };
 type Token =
   | { t: 'ws' }
-  | { t: 'ident' | 'at' | 'str' | 'url' | 'delim'; v: string }
+  | NameToken
   | { t: 'fn'; v: string }
   | { t: 'hash'; v: string; id: boolean }
   | { t: 'num' | 'pct'; r: string }
@@ -335,7 +336,7 @@ export interface ScopedCssOptions {
 /** The first url() target or string of a url( … ) function's contents. */
 const urlTarget = (body: Node[]) => {
   const first = body.find(n => n.t !== 'ws');
-  return first?.t === 'str' ? first.v : null;
+  return first?.t === 'str' ? first : null;
 };
 const isCurly = (n: Node | undefined) => n?.t === 'block' && n.open === '{';
 const isPunct = (n: Node | undefined, v: string) => n?.t === 'p' && n.v === v;
@@ -410,37 +411,16 @@ function variablesOf(
 
 const FONT_PROPERTIES = new Set(['font', 'font-family']);
 
-/** Retarget font names in the author's CSS, preserving the source around each name. */
-export function renameFontFamilies(
-  css: string,
-  families: ReadonlyMap<string, string>,
-  fontVariables: readonly string[],
-): string {
-  const spans = new Map<Token, [number, number]>();
-  const tree = parse(
-    tokenize(css, (token, start, end) => {
-      if ((token.t === 'ident' || token.t === 'str') && families.has(token.v.toLowerCase()))
-        spans.set(token, [start, end]);
-    }),
-  );
-  if (!spans.size) return css;
+function cssFonts(tree: Node[], fontVariables: readonly string[], visit: (n: NameToken) => void) {
   const variables = variablesOf(tree, FONT_PROPERTIES, fontVariables);
-  // Token positions count a CRLF as one character. Keep the author's line endings in the edit.
-  const offsets = css.includes('\r\n')
-    ? Array.from(css.matchAll(/\r\n|[\s\S]/g), m => m.index).concat(css.length)
-    : null;
-  let out = '',
-    copied = 0;
-  const replace = (value: Node[], shorthand: boolean) => {
+  const scan = (value: Node[], shorthand: boolean) => {
     const nodes = value.filter(n => n.t !== 'ws');
     for (const [i, n] of nodes.entries()) {
       if (n.t === 'fn' && n.v.toLowerCase() === 'var') {
         const comma = n.body.findIndex(v => isPunct(v, ','));
-        if (comma >= 0) replace(n.body.slice(comma + 1), shorthand);
+        if (comma >= 0) scan(n.body.slice(comma + 1), shorthand);
       }
       if (n.t !== 'str' && n.t !== 'ident') continue;
-      const span = spans.get(n);
-      if (!span) continue;
       // Unquoted words separated by spaces make one family name. A shorthand
       // may start the family after a named size or a line height.
       const previous = nodes[i - 1],
@@ -455,17 +435,65 @@ export function renameFontFamilies(
         (nodes[i + 1]?.t === 'ident' || (previous?.t === 'ident' && !followsSize))
       )
         continue;
-      const start = offsets?.[span[0]] ?? span[0],
-        end = offsets?.[span[1]] ?? span[1];
-      const quote = n.t === 'str' ? css[start]! : '';
-      out += css.slice(copied, start + quote.length) + families.get(n.v.toLowerCase())!;
-      copied = quote && css[end - 1] === quote ? end - 1 : end;
+      visit(n);
     }
   };
   declarations(tree, (name, value) => {
     if (FONT_PROPERTIES.has(name.toLowerCase()) || variables.has(name))
-      replace(value, name.toLowerCase() !== 'font-family');
+      scan(value, name.toLowerCase() !== 'font-family');
   });
+}
+
+/** Family names in font declarations, including the variables they use. */
+export function cssFontFamilies(css: string, fontVariables: readonly string[]): Set<string> {
+  const families = new Set<string>();
+  cssFonts(parse(tokenize(css)), fontVariables, n => families.add(n.v.toLowerCase()));
+  return families;
+}
+
+/** Retarget exact url() and font references and preserve all other source text. */
+export function renameCssAsset(
+  css: string,
+  from: string,
+  to: string,
+  families: ReadonlyMap<string, string>,
+  fontVariables: readonly string[],
+): string {
+  const spans = new Map<NameToken, [number, number]>();
+  const tree = parse(
+    tokenize(css, (token, start, end) => {
+      if (token.t === 'url' || token.t === 'ident' || token.t === 'str')
+        spans.set(token, [start, end]);
+    }),
+  );
+  const edits = new Map<NameToken, string>();
+  visitUrls(tree, n => {
+    if (n.v.trim() === `asset:${from}`) edits.set(n, `asset:${to}`);
+  });
+  if (families.size)
+    cssFonts(tree, fontVariables, n => {
+      const next = families.get(n.v.toLowerCase());
+      if (next) edits.set(n, next);
+    });
+  if (!edits.size) return css;
+  // Token positions count a CRLF as one character. Keep the author's line endings in the edit.
+  const offsets = css.includes('\r\n')
+    ? Array.from(css.matchAll(/\r\n|[\s\S]/g), m => m.index).concat(css.length)
+    : null;
+  let out = '',
+    copied = 0;
+  for (const [token, span] of spans) {
+    const next = edits.get(token);
+    if (!next) continue;
+    const start = offsets?.[span[0]] ?? span[0],
+      end = offsets?.[span[1]] ?? span[1];
+    // A filename may acquire spaces. Quote the argument of a bare url().
+    const quote = token.t === 'str' ? css[start]! : '';
+    out +=
+      css.slice(copied, start + quote.length) +
+      (token.t === 'url' ? `url(${stringText(next)})` : next);
+    copied = quote && css[end - 1] === quote ? end - 1 : end;
+  }
   return out + css.slice(copied);
 }
 
@@ -562,7 +590,7 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
         break;
       case 'fn': {
         const kind = n.v.toLowerCase();
-        if (kind === 'url') writeUrl(urlTarget(n.body));
+        if (kind === 'url') writeUrl(urlTarget(n.body)?.v ?? null);
         else if (FUNCTIONS.has(kind)) {
           out.put(`${kind}(`);
           write(n.body, false, kind === 'var' && animation ? VAR_NAMING[animation] : null);
@@ -605,18 +633,19 @@ export function scopedCss(css: string, options: ScopedCssOptions): string {
   return `@scope (${options.root}) {\n${out.text()}\n}`;
 }
 
+function visitUrls(nodes: Node[], visit: (n: NameToken) => void) {
+  for (const n of nodes) {
+    if (n.t === 'url') visit(n);
+    else if (n.t === 'fn' && n.v.toLowerCase() === 'url') {
+      const target = urlTarget(n.body);
+      if (target) visit(target);
+    } else if (n.t === 'fn' || n.t === 'block') visitUrls(n.body, visit);
+  }
+}
+
 /** The target of every url() in the CSS, as written. */
 export function cssUrls(css: string): string[] {
   const found: string[] = [];
-  const walk = (nodes: Node[]) => {
-    for (const n of nodes) {
-      if (n.t === 'url') found.push(n.v);
-      else if (n.t === 'fn' && n.v.toLowerCase() === 'url') {
-        const target = urlTarget(n.body);
-        if (target !== null) found.push(target);
-      } else if (n.t === 'fn' || n.t === 'block') walk(n.body);
-    }
-  };
-  walk(parse(tokenize(css)));
+  visitUrls(parse(tokenize(css)), n => found.push(n.v));
   return found;
 }

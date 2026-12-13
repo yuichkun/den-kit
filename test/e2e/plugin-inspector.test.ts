@@ -51,6 +51,7 @@ it('marks a dropped WAV as used until its Sampler lets it go', async () => {
     ),
   );
   await edit(page);
+  await page.getByTestId('assets-tab').click();
   const thumb = page.locator('[data-asset="assets/kick.wav"]');
   await thumb.click();
   assert.match((await thumb.getAttribute('title')) ?? '', /used by .*'s sound/);
@@ -359,13 +360,15 @@ describe('plugin inspector at minimum width', () => {
     await fit.waitFor();
     const picture = [{ kind: 'image', asset: 'assets/dot.png', fit: 'cover' }];
     assert.deepEqual((await look()).background, picture);
-    const thumb = inspector.locator('[data-asset="assets/dot.png"]');
+    await page.getByTestId('assets-tab').click();
+    const thumb = page.locator('[data-asset="assets/dot.png"]');
     await thumb.waitFor();
     await page.keyboard.press('Control+KeyZ');
     assert.deepEqual(await look(), radial);
     assert.equal(await thumb.count(), 0);
     await page.keyboard.press('Control+Shift+KeyZ');
     assert.deepEqual((await look()).background, picture);
+    await page.getByTestId('inspector-tab').click();
     await fit.selectOption('tile');
     assert.equal(await bg.getByLabel('Tile size').inputValue(), '256');
     assert.ok(await inspector.evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -374,7 +377,12 @@ describe('plugin inspector at minimum width', () => {
     assert.equal(await colour.inputValue(), '#223344');
     await mode('Picture').click();
     assert.deepEqual((await look()).background, picture);
+    await page.getByTestId('assets-tab').click();
     await thumb.click();
+    assert.equal(
+      await page.getByTestId('asset-panel').getByRole('button', { name: 'Reference' }).count(),
+      0,
+    );
     assert.equal(await inspector.getByRole('button', { name: 'Reference' }).count(), 0);
     assert.deepEqual(errors, []);
     await page.close();

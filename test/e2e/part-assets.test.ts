@@ -24,10 +24,24 @@ export default part({ mount(root, kit) {
       return { url: true, error: String(error) };
     }
   };
+  const refresh = async () => {
+    const list = await kit.assets.list();
+    const images = await kit.assets.list({ type: 'image' });
+    const first = list.find(file => file.path === 'assets/notes.json');
+    const url = await kit.asset('assets/notes.json');
+    const notes = url ? await (await fetch(url)).text() : null;
+    const added = await read('assets/none.txt');
+    root.dataset.list = JSON.stringify({ first, notes, url, added, paths: list.map(a => a.path), images: images.map(a => a.path) });
+  };
+  void refresh();
+  const stop = kit.assets.onChange(refresh);
+  const cancel = kit.assets.onChange(() => { root.dataset.called = 'yes'; });
+  cancel();
   void Promise.all(['assets/notes.json', 'assets/logo.svg', 'assets/none.txt', 'src/parts/reader.ts'].map(read)).then(
     all => { root.dataset.read = JSON.stringify(all); },
     error => { root.dataset.read = String(error); },
   );
+  return stop;
 } });
 `;
 
@@ -103,6 +117,68 @@ describe("a code part reads the work's assets", () => {
         { url: null },
         { url: null },
       ]);
+      const listed = async (notes: string | null) => {
+        await frame.waitForFunction(
+          expected =>
+            JSON.parse(document.getElementById('root')?.dataset.list ?? '{}').notes === expected,
+          notes,
+        );
+        return frame.evaluate(() => {
+          const { list, called } = document.getElementById('root')!.dataset;
+          return { ...JSON.parse(list!), called };
+        });
+      };
+      const initial = await listed(NOTES);
+      assert.deepEqual(initial.first, {
+        path: 'assets/notes.json',
+        name: 'notes.json',
+        type: 'other',
+        mime: 'application/json',
+        bytes: Buffer.byteLength(NOTES),
+        duration: null,
+        available: true,
+      });
+      assert.deepEqual(initial.images, ['assets/logo.svg']);
+      assert.deepEqual(initial.paths, ['assets/logo.svg', 'assets/notes.json']);
+      assert.equal(initial.added.url, null);
+      const change = async (files: Record<string, string | null>) =>
+        assert.equal(
+          await page.evaluate(
+            files => (window as any).__kit.commit([{ op: 'setProjectFiles', files }]).ok,
+            files,
+          ),
+          true,
+        );
+      // Same path and byte length, another formerly absent file, and a new
+      // source outside assets/. Only the two asset URLs should change.
+      await frame.evaluate(() => {
+        const revoke = URL.revokeObjectURL;
+        URL.revokeObjectURL = url => {
+          document.getElementById('root')!.dataset.revoked = url;
+          revoke.call(URL, url);
+        };
+      });
+      const dusk = NOTES.replace('Dawn', 'Dusk');
+      await change({
+        'assets/notes.json': dusk,
+        'assets/none.txt': 'hello',
+        'src/private.ts': 'export const x = 1;',
+      });
+      const updated = await listed(dusk);
+      assert.equal(updated.called, undefined);
+      assert.equal(updated.added.text, 'hello');
+      assert.deepEqual(updated.paths, ['assets/logo.svg', 'assets/none.txt', 'assets/notes.json']);
+      assert.notEqual(updated.url, initial.url);
+      assert.equal(await frame.locator('#root').getAttribute('data-revoked'), initial.url);
+      await change({ 'assets/notes.json': null, 'assets/sub/notes.json': dusk });
+      const moved = await listed(null);
+      assert.deepEqual(moved.paths, [
+        'assets/logo.svg',
+        'assets/none.txt',
+        'assets/sub/notes.json',
+      ]);
+      assert.equal(moved.called, undefined);
+      assert.equal(frame.isDetached(), false);
       assert.deepEqual(errors, []);
       await page.close();
     },

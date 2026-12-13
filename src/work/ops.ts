@@ -15,9 +15,9 @@ import {
 import { createsCycle } from './scope.ts';
 import { OpError, fail } from './op-error.ts';
 import { CODEBOX_TEMPLATE } from './codebox-template.ts';
-import { renameFontFamilies } from './css.ts';
+import { renameCssAsset } from './css.ts';
 import { moveAssetReads } from './codebox-assets.ts';
-import { usesOfAsset } from './asset-uses.ts';
+import { workAssetUses } from './asset-uses.ts';
 import {
   addParam,
   checkPlacement,
@@ -32,7 +32,7 @@ import {
   unpackPart,
   updatePart,
 } from './part-ops.ts';
-import { faceGroup } from './face.ts';
+import { faceAssetUses, faceGroup } from './face.ts';
 import { partInterface } from './parts.ts';
 import {
   MAX_COUNT,
@@ -71,6 +71,7 @@ import {
   FILE_NAME_RULE,
   WORK_LIMITS,
   checkPath,
+  isContent,
   isTextPath,
   overLimits,
   plainFileName,
@@ -79,7 +80,7 @@ import {
   typeOfPath,
   type WorkFile,
 } from './files.ts';
-import { CONTROL_OF, type ControlKind } from './skins.ts';
+import { CONTROL_OF, skinDef, type ControlKind, type Skin } from './skins.ts';
 import {
   ELEMENT_FIELDS,
   FONT_TOKENS,
@@ -94,13 +95,16 @@ import {
   checkLook,
   checkRect,
   checkWidgetStyle,
+  isAssetPath,
   isFontAsset,
   stackOrder,
+  styleAssets,
   placedWidgets,
   tokenVar,
   type AssetMeta,
   type CheckContext,
   type ElementKind,
+  type Fill,
   type Look,
   type PluginUi,
   type UiElement,
@@ -404,6 +408,8 @@ const validPorts = (ports: unknown): ports is { inputs: PortSpec[]; outputs: Por
 class Draft {
   doc: PatchDocument;
   readonly ops: ResolvedOp[] = [];
+  // Successive removals leave references to the other files unchanged.
+  removalUses?: Map<string, string[]>;
   readonly catalog: Catalog;
   constructor(base: PatchDocument, catalog: Catalog) {
     this.catalog = catalog;
@@ -422,6 +428,7 @@ class Draft {
     }
   }
   apply(op: ResolvedOp) {
+    if (op.op !== 'setFile' || op.to !== undefined) this.removalUses = undefined;
     applyResolved(this.doc, op);
     this.ops.push(op);
     // A face belongs to one use. Release it on removal (including unpack),
@@ -1299,9 +1306,10 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]) {
       return;
     }
     case 'removeAsset': {
-      const old = own(assetsOf(draft.doc.files), intent.id);
-      if (!old) fail('unknown-asset', `No asset "${intent.id}".`);
-      const uses = usesOfAsset(draft.doc, intent.id);
+      if (!isAssetPath(intent.id) || !isContent(own(draft.doc.files, intent.id)))
+        fail('unknown-asset', `No asset "${intent.id}".`);
+      draft.removalUses ??= workAssetUses(draft.doc);
+      const uses = draft.removalUses.get(intent.id) ?? [];
       if (uses.length)
         fail(
           'asset-in-use',
@@ -1939,17 +1947,34 @@ const byteLength = (text: string) => new TextEncoder().encode(text).length;
 /** Point every reference to an asset at its new path: the look, decorations, widget styles, part faces, node settings and what codeboxes read. */
 function moveAssetRefs(draft: Draft, asset: AssetMeta, to: string) {
   const from = asset.id;
-  const move = <T>(value: T): T => {
-    const text = JSON.stringify(value ?? null);
-    const next = text
-      .split(JSON.stringify(from))
-      .join(JSON.stringify(to))
-      .split(`asset:${from}`)
-      .join(`asset:${to}`);
-    return next === text ? value : JSON.parse(next);
+  // Edit only asset fields. A label, a canvas program or a Code Part prop can
+  // contain the same text as the path without being a reference to the file.
+  const fills = (items: Fill[] | undefined) => {
+    for (const fill of items ?? [])
+      if (fill.kind === 'image' && fill.asset === from) fill.asset = to;
+  };
+  const skin = (s: Skin | undefined, control: ControlKind | undefined) => {
+    if (!s?.params || !control) return;
+    for (const p of skinDef(control, s.name)?.params ?? [])
+      if (p.kind === 'asset' && s.params[p.id] === from) s.params[p.id] = to;
+  };
+  const style = (s: WidgetStyle, type: string) => {
+    fills(s.style?.fill);
+    if (s.textStyle?.font === from) s.textStyle.font = to;
+    skin(s.skin, CONTROL_OF[type]);
+  };
+  const decoration = (el: UiElement) => {
+    fills(el.style?.fill);
+    if (el.kind === 'text' && el.textStyle?.font === from) el.textStyle.font = to;
+    if (el.kind === 'image' && el.asset === from) el.asset = to;
   };
   const before = draft.doc.ui.look;
-  let look = move(before);
+  const look = clone(before);
+  fills(look.background);
+  for (const key of FONT_TOKENS) if (look.tokens[key] === from) look.tokens[key] = to;
+  for (const [control, value] of Object.entries(look.skins)) skin(value, control as ControlKind);
+
+  const families = new Map<string, string>();
   if (look.css && isFontAsset(asset)) {
     const nextNames = assetFontFamilies(to);
     // A shared old alias still names the other font. If the new alias would be shared,
@@ -1959,7 +1984,6 @@ function moveAssetRefs(draft: Draft, asset: AssetMeta, to: string) {
         .filter(a => a.id !== to && isFontAsset(a))
         .flatMap(a => assetFontFamilies(a.id).map(name => name.toLowerCase())),
     );
-    const families = new Map<string, string>();
     assetFontFamilies(from).forEach((name, i) => {
       if (name !== nextNames[i] && !keptNames.has(name.toLowerCase()))
         families.set(
@@ -1967,35 +1991,51 @@ function moveAssetRefs(draft: Draft, asset: AssetMeta, to: string) {
           keptNames.has(nextNames[i]!.toLowerCase()) ? nextNames[0]! : nextNames[i]!,
         );
     });
-    const css = renameFontFamilies(look.css, families, FONT_TOKENS.map(tokenVar));
-    if (css.length > LIMITS.css)
+  }
+  if (look.css) {
+    look.css = renameCssAsset(look.css, from, to, families, FONT_TOKENS.map(tokenVar));
+    if (look.css.length > LIMITS.css)
       fail(
         'too-large',
-        `Renaming the font would take the look's CSS over ${LIMITS.css} characters.`,
+        `Renaming the asset would take the look's CSS over ${LIMITS.css} characters.`,
       );
-    if (css !== look.css) look = { ...look, css };
   }
-  if (look !== before) draft.apply({ op: 'setUi', field: 'look', from: before, to: look });
-  for (const el of Object.values(draft.doc.ui.elements))
-    for (const [field, before] of Object.entries(el)) {
-      const after = move(before);
-      if (after !== before)
-        draft.apply({ op: 'setElement', id: el.id, field, from: before, to: after });
+  if (JSON.stringify(look) !== JSON.stringify(before))
+    draft.apply({ op: 'setUi', field: 'look', from: before, to: look });
+  for (const el of Object.values(draft.doc.ui.elements)) {
+    const moved = clone(el);
+    decoration(moved);
+    for (const field of ['asset', 'style', 'textStyle']) {
+      const previous = (el as unknown as Record<string, unknown>)[field];
+      const next = (moved as unknown as Record<string, unknown>)[field];
+      if (JSON.stringify(next) !== JSON.stringify(previous))
+        draft.apply({ op: 'setElement', id: el.id, field, from: previous, to: next });
     }
+  }
   for (const node of Object.values(draft.doc.nodes)) {
-    const after = move(node.style);
-    if (after !== node.style)
+    if (node.style && styleAssets(node.style).includes(from)) {
+      const after = clone(node.style);
+      style(after, node.type);
       draft.apply({ op: 'setField', node: node.id, field: 'style', from: node.style, to: after });
+    }
     for (const [key, value] of Object.entries(node.config))
       if (value === from) draft.apply({ op: 'setConfig', node: node.id, key, from: value, to });
     if (node.code) {
       const code = moveAssetReads(node.code, from, to);
-      if (code !== node.code)
-        draft.apply({ op: 'setField', node: node.id, field: 'code', from: node.code, to: code });
+      if (code === node.code) continue;
+      if (code.length > MAX_CODE)
+        fail(
+          'too-large',
+          `Renaming the asset would take ${node.id}'s code over ${MAX_CODE} characters.`,
+        );
+      draft.apply({ op: 'setField', node: node.id, field: 'code', from: node.code, to: code });
     }
   }
   for (const part of Object.values(draft.doc.parts)) {
-    const after = move(part) as PartDef;
-    if (after !== part) draft.apply({ op: 'setPart', id: part.id, from: part, to: after });
+    if (!part.face || !faceAssetUses(part.face).has(from)) continue;
+    const face = clone(part.face);
+    for (const el of face.elements) decoration(el);
+    for (const c of face.controls) if (c.style) style(c.style, c.type);
+    draft.apply({ op: 'setPart', id: part.id, from: part, to: { ...part, face } });
   }
 }

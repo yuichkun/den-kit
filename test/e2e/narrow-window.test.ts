@@ -2,6 +2,7 @@
 // over the workspace, the palette keeps its categories and tiles in reach, and the
 // inspector, the plugin and its Edit inspector stay readable. Wide windows stay as they
 // were. Browser zoom is emulated by the CSS size it leaves (1280×720 at 125% is 1024×576).
+import { THEMES } from '../../src/editor/theme.ts';
 import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -172,6 +173,113 @@ describe('a narrow window', () => {
 });
 
 describe('the left inspector', () => {
+  it('switches tabs and opens either from the rail without editing the selection', async () => {
+    const { page, errors } = await openKit(h, {
+      viewport: { width: 853, height: 480 },
+      clearStorage: false,
+      initScript: "localStorage.setItem('den-kit:inspector-width','270')",
+    });
+    await waitCompiled(page);
+    await page.locator('.vue-flow__node[data-id=filter1]').click();
+    const dock = page.getByTestId('inspector-dock');
+    const inspector = page.getByTestId('inspector-tab');
+    const assets = page.getByTestId('assets-tab');
+    const list = page.getByTestId('asset-panel');
+    assert.equal((await dock.boundingBox())!.width, 270);
+    for (const { id } of THEMES) {
+      await page.evaluate(async theme => {
+        document.documentElement.dataset.theme = theme;
+        await document.fonts.ready;
+      }, id);
+      for (const button of [inspector, assets, page.getByTestId('inspector-close')])
+        assert.ok(await reachable(button), id);
+      const heading = dock.getByRole('tablist');
+      assert.ok(await heading.evaluate(el => el.scrollWidth <= el.clientWidth), id);
+      assert.ok(
+        !overlaps(
+          (await heading.boundingBox())!,
+          (await page.getByTestId('inspector-close').boundingBox())!,
+        ),
+        id,
+      );
+    }
+    await inspector.press('ArrowRight');
+    assert.equal(await assets.getAttribute('aria-selected'), 'true');
+    assert.ok(await list.isVisible());
+    await page.locator('.vue-flow__node[data-id=osc1]').click();
+    assert.ok(await list.isVisible());
+    await page.keyboard.press('Control+b');
+    assert.ok(await page.getByTestId('inspector').locator('[data-config=waveform]').isVisible());
+    await page.keyboard.press('Control+b');
+    assert.ok(await reachable(page.getByTestId('inspector-open')));
+    await page.getByTestId('assets-open').click();
+    assert.ok(await list.isVisible());
+    await assets.press('ArrowLeft');
+    assert.equal(await inspector.getAttribute('aria-selected'), 'true');
+    await page.getByTestId('view-plugin').click();
+    await assets.click();
+    assert.ok(await list.isVisible());
+    await page.getByTestId('plugin-edit').click();
+    assert.ok(await list.isVisible());
+    await inspector.click();
+    const pluginInspector = page.getByTestId('plugin-inspector');
+    assert.ok(await pluginInspector.isVisible());
+    assert.equal(await pluginInspector.getByText('Assets', { exact: true }).count(), 0);
+    assert.equal(await pluginInspector.getByTestId('asset-panel').count(), 0);
+    await assets.click();
+    await page.keyboard.press('Control+Shift+KeyF');
+    await page.getByTestId('leave-focus').waitFor();
+    assert.equal(await dock.isVisible(), false);
+    await page.keyboard.press('Escape');
+    await list.waitFor();
+    await page.getByTestId('assets-close').click();
+    await page.getByTestId('inspector-open').click();
+    assert.ok(await pluginInspector.isVisible());
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('keeps Code scrolled and offers its fixed inspector without a toggle shortcut', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.getByTestId('view-code').click();
+    const code = page.getByTestId('code-view').locator('pre');
+    await code.evaluate(el => (el.scrollTop = 100));
+    const pos = await code.evaluate(el => el.scrollTop);
+    assert.ok(pos > 0);
+    assert.equal(await page.getByTestId('inspector-close').count(), 0);
+    await page.getByTestId('inspector-tab').hover();
+    assert.equal(await page.getByRole('tooltip').count(), 0);
+    await page.getByTestId('assets-tab').click();
+    assert.ok(await page.getByTestId('asset-panel').isVisible());
+    await page.getByTestId('inspector-tab').click();
+    assert.ok(await page.getByTestId('inspector').isVisible());
+    assert.equal(await code.evaluate(el => el.scrollTop), pos);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('overlays Assets above the keyboard and gives way to the AI panel', async () => {
+    const { page, errors } = await openKit(h, { viewport: { width: 720, height: 600 } });
+    await waitCompiled(page);
+    const dock = page.getByTestId('inspector-dock');
+    const work = await box(page, '[data-testid=workspace]');
+    await page.getByTestId('assets-open').click();
+    assert.ok(await page.getByTestId('asset-panel').isVisible());
+    const over = (await dock.boundingBox())!;
+    assert.ok(overlaps(over, work));
+    assert.ok(!overlaps(over, await box(page, '[data-testid=keyboard]')));
+    assert.deepEqual(await box(page, '[data-testid=workspace]'), work);
+    await page.keyboard.press('Control+j');
+    assert.ok(await reachable(page.getByTestId('ai-input')));
+    assert.ok(await reachable(page.getByTestId('assets-open')));
+    await page.getByTestId('assets-open').click();
+    assert.ok(!(await page.getByTestId('ai-dock').isVisible()));
+    assert.ok(await page.getByTestId('asset-panel').isVisible());
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('keeps the chosen width and visibility across Patch, Plugin and reloads', async () => {
     const { page, errors } = await openKit(h, { clearStorage: false });
     await waitCompiled(page);

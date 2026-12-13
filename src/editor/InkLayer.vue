@@ -13,6 +13,7 @@ import {
   dialogOpen,
   heldByPen,
   inspectorNavigation,
+  sidebarTools,
   startScreenOpen,
 } from './keys.ts';
 import { useSession } from './context.ts';
@@ -248,7 +249,15 @@ function textKey(e: KeyboardEvent) {
 }
 // The same sketch shortcuts work with or without an AI panel.
 function penKey(e: KeyboardEvent) {
-  if (!here.value || composing(e) || startScreenOpen() || dialogOpen() || codeEditorOpen()) return;
+  if (
+    !here.value ||
+    composing(e) ||
+    sidebarTools(e) ||
+    startScreenOpen() ||
+    dialogOpen() ||
+    codeEditorOpen()
+  )
+    return;
   const target = e.target instanceof Element ? e.target : null;
   const prompt = target?.matches('[data-testid=ai-input]');
   if (!prompt && target?.closest('input, textarea, select, [role=listbox], [contenteditable]'))

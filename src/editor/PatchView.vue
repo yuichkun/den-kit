@@ -23,6 +23,8 @@ import '@vue-flow/core/dist/style.css';
 import '@vue-flow/core/dist/theme-default.css';
 import { createsCycle } from '../work/scope.ts';
 import type { Intent } from '../work/ops.ts';
+import { assetsOf } from '../work/ui.ts';
+import { typeOfPath } from '../work/files.ts';
 import type { PatchEdge } from '../work/schema.ts';
 import { scopeHere } from '../work/parts.ts';
 import { copiesOf } from '../work/stacks.ts';
@@ -34,7 +36,9 @@ import GridPalette from './GridPalette.vue';
 import { signalKind, typeGroup } from './grid-style.ts';
 import { theme } from './theme.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
-import { clearSpot } from './placement.ts';
+import { ADD_STEP, clearOffset, clearSpot } from './placement.ts';
+import { assetDragging, draggedPaths, hasAssetDrag, takeAssetDrop } from './asset-drag.ts';
+import { samplerNode } from './sampler.ts';
 import {
   claimEnter,
   codeEditorOpen,
@@ -599,13 +603,80 @@ function addAtCenter(type: string) {
   });
   addAt(type, p.x, p.y);
 }
+const soundTarget = ref<string>();
+watch(assetDragging, () => (soundTarget.value = undefined));
+
+function samplerAt(target: EventTarget | null) {
+  if (!(target instanceof Element)) return;
+  const id = target.closest<HTMLElement>('.vue-flow__node')?.dataset.id;
+  const node = id && session.doc.value.nodes[id];
+  if (node && here(node) && node.type === 'den.samplePlayer') return node;
+}
+
+function dragOver(e: DragEvent) {
+  if (!hasAssetDrag(e)) return;
+  e.dataTransfer!.dropEffect = 'copy';
+  const paths = draggedPaths(session);
+  soundTarget.value =
+    paths.length === 1 && typeOfPath(paths[0]!).as === 'audio'
+      ? samplerAt(e.target)?.id
+      : undefined;
+}
+
+function dropAssets(e: DragEvent, at: Point) {
+  const paths = takeAssetDrop(e, session);
+  if (!paths.length) return;
+  const doc = session.doc.value;
+  const assets = assetsOf(doc.files);
+  const sounds = paths.filter(path => assets[path] && typeOfPath(path).as === 'audio');
+  const target = samplerAt(e.target);
+  if (target) {
+    if (paths.length !== 1 || !sounds.length) {
+      session.toast('warn', 'Drop one sound on a Sampler to replace its sound.');
+      return;
+    }
+    if (target.config.sound !== sounds[0]) {
+      commit(
+        [{ op: 'setConfig', node: target.id, key: 'sound', value: sounds[0]! }],
+        'Replace sound',
+      );
+    }
+    return;
+  }
+  if (!sounds.length || !onEmptyPatch(e.target)) {
+    session.toast('warn', 'Drop sounds on an empty spot in the patch to add Samplers.');
+    return;
+  }
+  const inside = session.scope.value;
+  const added = sounds.map((path, i) => samplerNode(assets[path]!, at, i, inside));
+  const offset = clearOffset(
+    doc,
+    inside,
+    added.map(n => n.pos),
+    ADD_STEP,
+  );
+  const r = commit(
+    added.map(node => ({
+      op: 'addNode',
+      node: { ...node, pos: { x: node.pos.x + offset.x, y: node.pos.y + offset.y } },
+    })),
+    added.length === 1 ? 'Add Sampler' : 'Add Samplers',
+  );
+  if (r.ok) selectAdded(r.created);
+}
+
 function onDrop(e: DragEvent) {
   const p = gridAt({ x: e.clientX, y: e.clientY });
+  const at = onGrid({ x: p.x - 40, y: p.y - 20 });
+  if (hasAssetDrag(e)) {
+    dropAssets(e, at);
+    return;
+  }
   // The dropped files, taken while the drop lasts (the list empties after it).
   const files = Array.from(e.dataTransfer?.files ?? []);
   if (files.length) {
     e.preventDefault();
-    void addSounds(files, onGrid({ x: p.x - 40, y: p.y - 20 }));
+    void addSounds(files, at);
     return;
   }
   const type = e.dataTransfer?.getData('application/x-den-kit');
@@ -762,7 +833,8 @@ defineExpose({ openPalette, fit });
       @lostpointercapture="releaseBox"
       @selectstart="(event: Event) => onEmptyPatch(event.target) && event.preventDefault()"
       @mousedown.capture="onLift"
-      @dragover.prevent
+      @dragover.prevent="dragOver"
+      @dragleave="soundTarget = undefined"
       @drop="onDrop"
     >
       <!-- Like a drawing app: dragging on empty canvas selects; two fingers (or the wheel) pan, a pinch (or ⌘ + wheel) zooms,
@@ -799,6 +871,7 @@ defineExpose({ openPalette, fit });
         <template #node-kit="nodeProps">
           <KitNode
             v-bind="nodeProps"
+            :class="{ 'replace-sound': soundTarget === nodeProps.id }"
             :editing-comment="editingComment === nodeProps.id"
             @close-comment="editingComment = null"
             @edit-code="id => emit('edit-code', id)"
@@ -884,6 +957,24 @@ defineExpose({ openPalette, fit });
   background: transparent;
   width: auto;
   border-radius: var(--radius-module);
+}
+.patch-view .replace-sound {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.patch-view .replace-sound::after {
+  content: 'Replace sound';
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translate(-50%, -100%);
+  padding: 3px 8px;
+  color: var(--text-on-accent);
+  background: var(--accent);
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
 }
 /* The canvas's rule in the theme's grid color (the Background draws it). */
 .patch-view .vue-flow__background path {

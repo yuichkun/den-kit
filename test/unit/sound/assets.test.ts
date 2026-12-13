@@ -19,6 +19,7 @@ import { AudioEngine } from '../../../src/sound/audio-engine.ts';
 import { generate } from '../../../src/sound/codegen.ts';
 import { inlineCodebox } from '../../../src/sound/codebox.ts';
 import { sha256 } from '../../../src/work/files.ts';
+import { assetReads, moveAssetReads } from '../../../src/work/codebox-assets.ts';
 import { OpError } from '../../../src/work/op-error.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import type { PatchDocument } from '../../../src/work/schema.ts';
@@ -117,6 +118,22 @@ describe("a codebox's assets", () => {
     const removed = attempt(renamed, [{ op: 'removeAsset', id: 'assets/boom.wav' }]);
     expect(removed.ok).toBe(false);
     if (!removed.ok) expect(removed.error.message).toMatch(/box1's code/);
+  });
+
+  it('protects and moves only calls, leaving examples in strings and comments alone', () => {
+    const code = [
+      "import { audio as clip } from '@den-kit/assets';",
+      "// clip('assets/ignored.wav')",
+      "/* clip('assets/kick.wav') */",
+      'const example = "clip(\'assets/kick.wav\')";',
+      "export default clip('assets/kick.wav');",
+    ].join('\n');
+    expect(assetReads(code)).toEqual(new Set(['assets/kick.wav']));
+    const moved = moveAssetReads(code, 'assets/kick.wav', 'assets/new.wav');
+    expect(moved).toBe(
+      code.replace("default clip('assets/kick.wav')", "default clip('assets/new.wav')"),
+    );
+    expect(inlineCodebox('box', moved).assets.audio).toEqual(['assets/new.wav']);
   });
 
   it('that are not in the work are a warning on the codebox, with its line and the name the work has', async () => {
@@ -230,6 +247,24 @@ describe("a sampler's sound", () => {
   }
   const set = (value: unknown): Intent =>
     ({ op: 'setConfig', node: 'sampler1', key: 'sound', value }) as Intent;
+
+  it('refuses a rename that would take a codebox over the source limit without moving the sampler', async () => {
+    const code =
+      "import { audio } from '@den-kit/assets';\nexport default audio('assets/kick.wav');".padEnd(
+        64_000,
+      );
+    const { doc } = await work([
+      set('assets/kick.wav'),
+      { op: 'addNode', node: { id: 'box1', type: 'kit.codebox', code } },
+    ]);
+    const result = attempt(doc, [
+      { op: 'updateAsset', id: 'assets/kick.wav', set: { name: 'long kick' } },
+    ]);
+    expect(result).toMatchObject({ ok: false, error: { code: 'too-large' } });
+    expect(doc.files['assets/kick.wav']).toBeDefined();
+    expect(doc.nodes.sampler1!.config.sound).toBe('assets/kick.wav');
+    expect(doc.nodes.box1!.code).toBe(code);
+  });
 
   it('has a resident that holds its sound: only a sound longer than it holds changes the code', async () => {
     const { doc } = await work([

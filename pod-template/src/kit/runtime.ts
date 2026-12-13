@@ -2,11 +2,11 @@
 // opens this page in a frame on the plugin with ?part=<name>&el=<element id>
 // &host=<its origin>, and they talk with postMessage only:
 //   page → den-kit: hello (the part's settings), ready, set / end (moves), error,
-//                   log, picture (a PNG of the part), asset? (a file by path), key
+//                   log, picture (a PNG of the part), asset? (a file by path), durations, key
 //                   (keys the part does not use), missing (no such part)
 //   den-kit → page: init, props, controls, frame (sound + values), look, size, pixelRatio,
-//                   mode, picture? (asks for one), asset (a URL on the page's own origin, or bytes)
-import type { Audio, ControlValue, Kit, Part, PropSpecs, PropValues } from './index';
+//                   mode, picture? (asks for one), asset (a URL or bytes), assets (file changes), duration
+import type { AssetInfo, Audio, ControlValue, Kit, Part, PropSpecs, PropValues } from './index';
 import { CONTROLS, type ControlId } from './controls';
 import { picture } from './picture';
 
@@ -229,8 +229,42 @@ export function boot(modules: Modules) {
     // write() updates our local cache, so the host's later acknowledgment is not a new change.
     notify(id, before, values[id]);
   };
-  const assets = new Map<string, Promise<string | null>>();
+  const files = new Map<string, AssetInfo>();
+  const changes = new Set<() => void>();
+  let measuring = false;
+  let durationChanged = false;
+  const assets = new Map<string, { req: number; url: Promise<string | null> }>();
   const assetWaits = new Map<number, (url: string | null) => void>();
+  function forget(path: string) {
+    const pending = assets.get(path);
+    if (!pending) return;
+    assets.delete(path);
+    assetWaits.get(pending.req)?.(null);
+    assetWaits.delete(pending.req);
+    void pending.url.then(url => {
+      if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
+    });
+  }
+  function notifyAssets() {
+    durationChanged = false;
+    for (const listener of changes) {
+      try {
+        listener();
+      } catch (error) {
+        post({ type: 'error', message: `assets.onChange: ${text(error)}` });
+      }
+    }
+  }
+  function updateAssets(changed: AssetInfo[], removed: string[]) {
+    for (const path of removed) {
+      forget(path);
+      files.delete(path);
+    }
+    for (const file of changed) {
+      forget(file.path);
+      files.set(file.path, Object.freeze({ ...file, duration: null }));
+    }
+  }
   let assetReqs = 0,
     lastT = 0,
     mounted = false,
@@ -395,17 +429,32 @@ export function boot(modules: Modules) {
       listeners.mode.add(l);
       return () => listeners.mode.delete(l);
     },
+    assets: {
+      async list(filter) {
+        if (!measuring && (!filter?.type || filter.type === 'audio')) {
+          measuring = true;
+          post({ type: 'durations' });
+        }
+        return [...files.keys()]
+          .sort()
+          .map(path => files.get(path)!)
+          .filter(file => !filter?.type || file.type === filter.type);
+      },
+      onChange(listener) {
+        changes.add(listener);
+        return () => changes.delete(listener);
+      },
+    },
     asset: (id: string) => {
-      let p = assets.get(id);
-      if (!p) {
-        const req = ++assetReqs;
-        p = new Promise(resolve => {
-          assetWaits.set(req, resolve);
-          post({ type: 'asset', req, id });
-        });
-        assets.set(id, p);
-      }
-      return p;
+      const cached = assets.get(id);
+      if (cached) return cached.url;
+      const req = ++assetReqs;
+      const url = new Promise<string | null>(resolve => {
+        assetWaits.set(req, resolve);
+        post({ type: 'asset', req, id });
+      });
+      assets.set(id, { req, url });
+      return url;
     },
   };
 
@@ -430,6 +479,7 @@ export function boot(modules: Modules) {
     if (!m || m.denkit !== 1) return;
     switch (m.type) {
       case 'init': {
+        updateAssets((m.assets ?? []) as AssetInfo[], [...files.keys()]);
         props = withDefaults(def?.props, (m.props ?? {}) as Record<string, unknown>);
         size = (m.size ?? size) as typeof size;
         if (typeof m.pixelRatio === 'number') pixelRatio = m.pixelRatio;
@@ -465,6 +515,8 @@ export function boot(modules: Modules) {
         Object.assign(ranges, (m.ranges ?? {}) as Record<string, Range>);
         return;
       case 'frame': {
+        // Several lengths can arrive together. Refresh the part's list once.
+        if (durationChanged) notifyAssets();
         const f = m as unknown as FrameMsg;
         audio.level = f.level;
         audio.peak = f.peak;
@@ -503,6 +555,18 @@ export function boot(modules: Modules) {
         );
         return;
       }
+      case 'assets':
+        updateAssets(m.changed as AssetInfo[], m.removed as string[]);
+        notifyAssets();
+        return;
+      case 'duration': {
+        const file = files.get(String(m.path));
+        if (file && typeof m.duration === 'number' && file.duration !== m.duration) {
+          files.set(file.path, Object.freeze({ ...file, duration: m.duration }));
+          durationChanged = true;
+        }
+        return;
+      }
       case 'asset': {
         const done = assetWaits.get(Number(m.req));
         if (!done) return;
@@ -536,6 +600,7 @@ export function boot(modules: Modules) {
       post({
         type: 'hello',
         lookFonts: true,
+        assetList: true,
         part: partName,
         props: d.props ?? {},
         interactive: d.interactive !== false,
@@ -550,6 +615,8 @@ export function boot(modules: Modules) {
   );
 
   window.addEventListener('pagehide', () => {
+    changes.clear();
+    for (const path of assets.keys()) forget(path);
     try {
       if (typeof unmount === 'function') unmount();
     } catch {

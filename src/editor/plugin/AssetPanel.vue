@@ -1,78 +1,147 @@
 <script setup lang="ts">
-// The patch's assets: pictures, fonts and sounds. Drop files here (or on the
-// plugin), or add pictures and fonts with the button; each keeps where it came
-// from and its licence, and is renamed without its extension (which says what
-// the file is). A picture can go on the plugin or become its background.
-import { computed, ref, watch } from 'vue';
-import {
-  assetFontFamily,
-  isFontAsset,
-  isImageAsset,
-  type AssetMeta,
-  assetsOf,
-} from '../../work/ui.ts';
-import { workAssetUses } from '../../work/asset-uses.ts';
-import { splitFileName } from '../../work/files.ts';
+// One work's files, shared across views. Selection belongs to this list, independently
+// of the canvas. Only the visible part of a selection can be dragged or removed.
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { assetType, listAssets } from '../../work/asset-list.ts';
+import { mayReadAssetsInCode, workAssetUses } from '../../work/asset-uses.ts';
+import { isText, SOUND_FORMATS, splitFileName } from '../../work/files.ts';
+import { assetsOf, isImageAsset, type AssetMeta } from '../../work/ui.ts';
+import { stopsSound } from '../../screen/computer-keys.ts';
 import { placePicture } from '../../screen/edit.ts';
+import { endAssetDrag, startAssetDrag } from '../asset-drag.ts';
+import { useAudition } from '../audition.ts';
 import { useSession } from '../context.ts';
+import { composing } from '../keys.ts';
 import { vLabelled } from '../labelled.ts';
+import AssetRow from './AssetRow.vue';
 
+const props = defineProps<{ active: boolean }>();
 const session = useSession();
-const doc = computed(() => session.doc.value);
-const assets = computed(() => Object.values(assetsOf(doc.value.files)));
-const current = ref<string | null>(null);
-const asset = computed(() =>
-  current.value ? assetsOf(doc.value.files)[current.value] : undefined,
-);
-// The extension says what the file is, so the name is edited without it.
+const { playing, toggle, stop } = useAudition(session, () => props.active);
+const doc = session.doc;
+const files = computed(() => doc.value.files);
+const assets = computed(() => listAssets(files.value));
+const uses = computed(() => (props.active ? workAssetUses(doc.value) : null));
+const checkCode = computed(() => props.active && mayReadAssetsInCode(doc.value));
+function protectedBy(a: AssetMeta) {
+  const refs = uses.value?.get(a.id);
+  if (refs) return `used by ${refs.join(', ')}`;
+  return isText(files.value[a.id]) ? 'edit this text file in Project' : '';
+}
+
+const query = ref('');
+const kind = ref('all');
+const list = ref<HTMLElement>();
+const visible = computed(() => {
+  const search = query.value.trim().toLowerCase();
+  return assets.value.filter(
+    a =>
+      (kind.value === 'all' || kind.value === assetType(a.id)) &&
+      a.name.toLowerCase().includes(search),
+  );
+});
+const selected = shallowRef(new Set<string>());
+const picked = computed(() => visible.value.filter(a => selected.value.has(a.id)));
+const hidden = computed(() => selected.value.size - picked.value.length);
+const asset = computed(() => (picked.value.length === 1 ? picked.value[0] : undefined));
 const name = computed(() =>
   asset.value ? splitFileName(asset.value.name, asset.value.mime) : { stem: '', ext: '' },
 );
-const uses = computed(() => workAssetUses(doc.value));
-const input = ref<HTMLInputElement | null>(null);
-const over = ref(false);
-const address = ref('');
-const importing = ref(false);
-watch(session.loadEpoch, () => {
-  address.value = '';
+let anchor = '';
+function select(ids: string[]) {
+  selected.value = new Set(ids);
+  anchor = ids[0] ?? '';
+}
+function pick(id: string, e: MouseEvent | KeyboardEvent) {
+  const extend = e.ctrlKey || e.metaKey;
+  const from = visible.value.findIndex(a => a.id === anchor);
+  if (e.shiftKey && from >= 0) {
+    const to = visible.value.findIndex(a => a.id === id);
+    const range = visible.value.slice(Math.min(from, to), Math.max(from, to) + 1);
+    selected.value = new Set([...(extend ? selected.value : []), ...range.map(a => a.id)]);
+  } else if (extend) {
+    const next = new Set(selected.value);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    selected.value = next;
+    anchor = id;
+  } else {
+    select(e instanceof MouseEvent && asset.value?.id === id ? [] : [id]);
+  }
+}
+function selectVisible(all: boolean) {
+  const next = new Set(selected.value);
+  for (const a of visible.value) {
+    if (all) next.add(a.id);
+    else next.delete(a.id);
+  }
+  selected.value = next;
+  anchor = all ? (visible.value[0]?.id ?? '') : '';
+}
+watch(assets, () => {
+  const remaining = [...selected.value].filter(id => doc.value.files[id]);
+  if (selected.value.size !== remaining.length) select(remaining);
 });
+watch(visible, rows => {
+  if (playing.value && !rows.some(a => a.id === playing.value)) stop();
+});
+function drag(e: DragEvent, id: string) {
+  startAssetDrag(e, session, selected.value.has(id) ? picked.value.map(a => a.id) : [id]);
+}
+onBeforeUnmount(endAssetDrag);
 
 function commit(...args: Parameters<typeof session.commit>) {
   const r = session.commit(...args);
   if (!r.ok) session.toast('warn', r.error.message);
   return r;
 }
-async function addFiles(files: FileList | File[] | null) {
-  for (const file of Array.from(files ?? [])) {
-    const meta = await session.addAssetFile(file);
-    if (meta) current.value = meta.id;
-  }
+const input = ref<HTMLInputElement>();
+const over = ref(false);
+const address = ref('');
+const importing = ref(false);
+watch(session.loadEpoch, () => {
+  select([]);
+  kind.value = 'all';
+  query.value = address.value = '';
+  importing.value = over.value = false;
+  if (list.value) list.value.scrollTop = 0;
+});
+async function addFiles(files?: FileList | null) {
+  if (!files?.length) return;
+  const added = await session.addAssetFiles(Array.from(files));
+  const last = added.at(-1);
+  if (last)
+    select(added.length > 1 && added.every(a => assetType(a.id) === 'audio') ? [] : [last.id]);
 }
 async function importUrl() {
   if (importing.value || !address.value.trim()) return;
-  const epoch = session.loadEpoch.value;
+  const epoch = session.importEpoch;
+  const work = session.loadEpoch.value;
   importing.value = true;
   try {
     // A download address can contain credentials. Keep only the file, as for a drop.
     const { asset } = await session.importFromUrl(address.value.trim());
-    if (epoch !== session.loadEpoch.value) return;
+    if (epoch !== session.importEpoch) return;
     const meta = session.assets.place(asset, asset.name, path => !!doc.value.files[path]);
     const result = commit([{ op: 'addAsset', asset: meta }], { label: `Add ${meta.name}` });
     if (!result.ok) return;
-    current.value = meta.id;
+    select([meta.id]);
     address.value = '';
     await session.syncAssets();
   } catch {
-    if (epoch === session.loadEpoch.value)
+    if (epoch === session.importEpoch)
       session.toast('warn', 'Could not import this file. Check the URL or drop the file here.');
   } finally {
-    importing.value = false;
+    if (work === session.loadEpoch.value) importing.value = false;
   }
 }
-function drop(e: DragEvent) {
-  over.value = false;
-  e.preventDefault();
-  void addFiles(e.dataTransfer?.files ?? null);
+async function copyPath(path: string) {
+  try {
+    await navigator.clipboard.writeText(path);
+    session.toast('info', 'Asset path copied.');
+  } catch {
+    session.toast('warn', `Could not copy the asset path. Select and copy ${path}.`);
+  }
 }
 const size = (a: AssetMeta) =>
   `${a.bytes >= 1048576 ? `${(a.bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(a.bytes / 1024))} KB`}${a.width ? ` · ${a.width}×${a.height}` : ''}`;
@@ -115,23 +184,103 @@ function source(key: 'title' | 'author' | 'url' | 'license', value: string) {
     { label: 'Asset source' },
   );
 }
-function rename(a: AssetMeta, stem: string) {
-  const before = new Set(Object.keys(assetsOf(doc.value.files)));
-  const r = commit([{ op: 'updateAsset', id: a.id, set: { name: stem } }], {
+function rename(a: AssetMeta, field: HTMLInputElement) {
+  const before = assetsOf(doc.value.files);
+  const r = commit([{ op: 'updateAsset', id: a.id, set: { name: field.value } }], {
     label: 'Rename asset',
   });
-  // The renamed asset stays the one shown.
-  if (r.ok)
-    current.value =
-      Object.keys(assetsOf(doc.value.files)).find(id => !before.has(id)) ?? current.value;
+  if (!r.ok) {
+    field.value = name.value.stem;
+    return;
+  }
+  const path = Object.keys(assetsOf(doc.value.files)).find(id => !before[id]);
+  if (path) select([path]);
 }
-function remove(a: AssetMeta) {
-  const r = commit([{ op: 'removeAsset', id: a.id }], { label: `Remove ${a.name}` });
-  if (r.ok && current.value === a.id) current.value = null;
+
+// The prompt refers to these files only. Any edit or change in the visible
+// selection dismisses it, so a confirmation can never affect a replacement.
+const pending = shallowRef<AssetMeta[]>([]);
+const removable = computed(() => pending.value.filter(a => !protectedBy(a)));
+const cancel = ref<HTMLButtonElement>();
+const add = ref<HTMLButtonElement>();
+// The focused control can disappear on removal. Keep the next key in the list.
+function focusRow(index: number) {
+  void nextTick(() => {
+    const rows = list.value?.querySelectorAll<HTMLButtonElement>('[data-asset]');
+    if (props.active) (rows?.[Math.min(index, rows.length - 1)] ?? add.value)?.focus();
+  });
 }
-function usedBy(a: AssetMeta) {
-  const refs = uses.value.get(a.id);
-  return refs ? `Used by ${refs.join(', ')}` : '';
+function cancelRemoval() {
+  const index = visible.value.indexOf(pending.value[0]!);
+  pending.value = [];
+  focusRow(index);
+}
+watch(
+  [selected, query, kind, doc, () => props.active],
+  () => {
+    if (pending.value.length) pending.value = [];
+  },
+  { flush: 'sync' },
+);
+
+function askRemove(rows: AssetMeta[]) {
+  if (!rows.length) return;
+  if (rows.length === 1 && !protectedBy(rows[0]!) && !checkCode.value) {
+    remove(rows);
+    return;
+  }
+  pending.value = rows;
+  void nextTick(() => cancel.value?.focus());
+}
+function remove(rows: AssetMeta[]) {
+  if (!rows.length) return;
+  const index = visible.value.indexOf(rows[0]!);
+  commit(
+    rows.map(a => ({ op: 'removeAsset', id: a.id })),
+    {
+      label: rows.length === 1 ? `Remove ${rows[0]!.name}` : `Remove ${rows.length} files`,
+    },
+  );
+  focusRow(index);
+}
+function keys(e: KeyboardEvent) {
+  if (stopsSound(e)) return;
+  const target = e.target as HTMLElement;
+  const mod = e.ctrlKey || e.metaKey;
+  if (composing(e)) {
+    e.stopPropagation();
+    return;
+  }
+  if (target instanceof HTMLInputElement && target.type === 'text') {
+    e.stopPropagation();
+    if (e.key === 'Escape' || (e.key === 'Enter' && target.closest('.detail'))) {
+      e.preventDefault();
+      if (e.key === 'Escape' && target.dataset.committed !== undefined)
+        target.value = target.dataset.committed;
+      focusRow(asset.value ? visible.value.indexOf(asset.value) : 0);
+    }
+    return;
+  }
+  if (mod && e.code !== 'KeyA') return;
+  e.stopPropagation();
+  if (e.key === 'Escape') {
+    if (pending.value.length) cancelRemoval();
+    else select([]);
+  } else if (mod && e.code === 'KeyA') {
+    selectVisible(true);
+  } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (!pending.value.length && !e.repeat) askRemove(picked.value);
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const row = target.closest('.asset');
+    if (!row) return;
+    const next = e.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling;
+    const button = next?.querySelector<HTMLButtonElement>('[data-asset]');
+    if (button) {
+      button.focus();
+      pick(button.dataset.asset!, e);
+    }
+  } else return;
+  e.preventDefault();
 }
 </script>
 
@@ -140,250 +289,319 @@ function usedBy(a: AssetMeta) {
     class="assets"
     :class="{ over }"
     data-testid="asset-panel"
-    @dragover.prevent="over = true"
+    @keydown="keys"
+    @dragover.prevent="over = !!$event.dataTransfer?.types.includes('Files')"
     @dragleave="over = false"
-    @drop="drop"
+    @drop.prevent="
+      over = false;
+      addFiles($event.dataTransfer?.files);
+    "
   >
-    <div class="grid">
-      <div v-for="a in assets" :key="a.id" class="asset">
+    <div class="tools">
+      <div class="row">
+        <input
+          v-model="query"
+          type="text"
+          data-testid="asset-search"
+          aria-label="Search assets"
+          placeholder="Search files"
+          spellcheck="false"
+        />
+        <select v-model="kind" data-testid="asset-type" aria-label="Asset type">
+          <option value="all">All</option>
+          <option value="audio">Audio</option>
+          <option value="image">Images</option>
+          <option value="font">Fonts</option>
+          <option value="other">Other</option>
+        </select>
         <button
           type="button"
-          class="thumb"
-          :class="{ current: a.id === current, unused: !uses.get(a.id) }"
-          :title="`${a.name} (${size(a)})${uses.get(a.id) ? ` — used by ${uses.get(a.id)!.join(', ')}` : ' — not used'}`"
-          :aria-label="a.name"
-          :aria-expanded="a.id === current"
-          :data-asset="a.id"
-          @click="current = a.id === current ? null : a.id"
+          ref="add"
+          class="add"
+          :title="`Add audio (${SOUND_FORMATS}), pictures or fonts`"
+          aria-label="Add files"
+          data-testid="asset-add"
+          @click="input?.click()"
         >
-          <img
-            v-if="isImageAsset(a) && session.assetUrls.value[a.id]"
-            :src="session.assetUrls.value[a.id]"
-            alt=""
-            draggable="false"
-          />
-          <span
-            v-else-if="isFontAsset(a)"
-            class="font"
-            :style="{ fontFamily: `'${assetFontFamily(a.id)}'` }"
-            >Aa</span
-          >
-          <span v-else class="missing">?</span>
-        </button>
-        <button
-          type="button"
-          class="remove"
-          :aria-label="`Remove ${a.name}`"
-          :title="usedBy(a) || `Remove ${a.name}`"
-          :disabled="!!uses.get(a.id)"
-          @click="remove(a)"
-        >
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-            <path
-              d="M2 2l8 8M10 2l-8 8"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-            />
-          </svg>
+          +
         </button>
       </div>
-      <button
-        type="button"
-        class="thumb add"
-        title="Add pictures or fonts (or drop files here)"
-        data-testid="asset-add"
-        @click="input?.click()"
-      >
-        +
-      </button>
-    </div>
-    <input
-      ref="input"
-      type="file"
-      multiple
-      hidden
-      accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.woff2,.woff,.ttf,.otf"
-      data-testid="asset-input"
-      @change="
-        addFiles(($event.target as HTMLInputElement).files);
-        ($event.target as HTMLInputElement).value = '';
-      "
-    />
-    <div v-if="!assets.length" class="hint">
-      Drop pictures (PNG, JPEG, WebP, SVG) or fonts here or on the plugin.
-    </div>
-    <form v-if="session.host?.fetch" class="row" @submit.prevent="importUrl">
       <input
-        v-model="address"
-        type="text"
-        inputmode="url"
-        autocomplete="off"
-        spellcheck="false"
-        aria-label="Asset URL"
-        placeholder="https://…"
-        :disabled="importing"
-        @keydown.stop
+        ref="input"
+        type="file"
+        multiple
+        hidden
+        accept=".wav,.mp3,.ogg,.flac,.m4a,image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.woff2,.woff,.ttf,.otf"
+        data-testid="asset-input"
+        @change="
+          addFiles(($event.target as HTMLInputElement).files);
+          ($event.target as HTMLInputElement).value = '';
+        "
       />
-      <button type="submit" class="tiny" :disabled="importing || !address.trim()">
-        {{ importing ? 'Importing…' : 'Import URL' }}
-      </button>
-    </form>
-    <div v-if="asset" class="detail" data-testid="asset-detail">
-      <div v-labelled class="row">
-        <label>Name</label
-        ><input
+      <form v-if="session.host?.fetch" class="row" @submit.prevent="importUrl">
+        <input
+          v-model="address"
           type="text"
-          :value="name.stem"
-          data-field="name"
-          @change="rename(asset, ($event.target as HTMLInputElement).value)"
-        /><span v-if="name.ext" class="ext muted">{{ name.ext }}</span>
+          inputmode="url"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Asset URL"
+          placeholder="https://…"
+          :disabled="importing"
+        />
+        <button type="submit" :disabled="importing || !address.trim()">
+          {{ importing ? 'Importing…' : 'Import URL' }}
+        </button>
+      </form>
+      <div v-if="assets.length" class="selection">
+        <input
+          type="checkbox"
+          aria-label="Select all visible files"
+          :disabled="!visible.length"
+          :checked="!!visible.length && picked.length === visible.length"
+          :indeterminate="picked.length > 0 && picked.length < visible.length"
+          @change="selectVisible(($event.target as HTMLInputElement).checked)"
+        />
+        <span class="muted" aria-live="polite">
+          {{
+            picked.length ? `${picked.length} selected` : `${visible.length} of ${assets.length}`
+          }}
+          {{ hidden ? ` · ${hidden} hidden` : '' }}
+        </span>
+        <button
+          v-if="picked.length > 1"
+          type="button"
+          data-testid="asset-remove-selection"
+          @click="askRemove(picked)"
+        >
+          Remove…
+        </button>
+      </div>
+    </div>
+    <div ref="list" class="list">
+      <details v-if="session.importWarnings.value.length" class="warnings">
+        <summary>{{ session.importWarnings.value.length }} import warnings</summary>
+        <p v-for="(message, index) in session.importWarnings.value" :key="index">{{ message }}</p>
+        <button
+          type="button"
+          @click="
+            session.importWarnings.value = [];
+            focusRow(0);
+          "
+        >
+          Dismiss
+        </button>
+      </details>
+      <div v-if="!assets.length" class="hint">
+        Drop audio ({{ SOUND_FORMATS }}), pictures (PNG, JPEG, WebP, GIF, SVG) or fonts here.
+      </div>
+      <div v-else-if="!visible.length" class="hint">No matching files.</div>
+      <AssetRow
+        v-for="a in visible"
+        :key="a.id"
+        :asset="a"
+        :active="active"
+        :selected="selected.has(a.id)"
+        :playing="playing === a.id"
+        :size="size(a)"
+        :protected-by="protectedBy(a)"
+        :inline="isText(files[a.id])"
+        @select="pick(a.id, $event)"
+        @drag="drag($event, a.id)"
+        @preview="toggle(a)"
+        @remove="askRemove([a])"
+      />
+    </div>
+    <div v-if="pending.length" class="detail confirmation" role="group" aria-label="Remove files">
+      <strong v-if="removable.length"
+        >Remove {{ removable.length }} of {{ pending.length }}?</strong
+      >
+      <strong v-else>These files must stay.</strong>
+      <div class="pending-files" tabindex="0">
+        <div v-for="a in pending" :key="a.id">
+          {{ a.id }}{{ protectedBy(a) ? ` — kept, ${protectedBy(a)}` : '' }}
+        </div>
+      </div>
+      <p v-if="checkCode">Code may refer to these paths. Check it before removing files.</p>
+      <div class="row">
+        <button ref="cancel" type="button" @click="cancelRemoval">Cancel</button>
+        <button
+          v-if="removable.length"
+          type="button"
+          data-testid="asset-remove-confirm"
+          @click="remove(removable)"
+        >
+          Remove {{ removable.length }}
+        </button>
+      </div>
+    </div>
+    <div v-else-if="asset" :key="asset.id" class="detail" data-testid="asset-detail">
+      <div class="row">
+        <span class="path">{{ asset.id }}</span>
+        <button type="button" data-testid="asset-copy" @click="copyPath(asset.id)">
+          Copy path
+        </button>
       </div>
       <div class="muted small">
-        {{ asset.mime }} · {{ size(asset) }}{{ asset.url ? ' · ships with den-kit' : '' }}
+        {{ protectedBy(asset) || 'No known uses' }}
       </div>
-      <div v-labelled class="row">
-        <label>Source</label
-        ><input
-          type="text"
-          placeholder="title"
-          :value="asset.source?.title ?? ''"
-          @change="source('title', ($event.target as HTMLInputElement).value)"
-        />
+      <div v-if="isText(files[asset.id])" class="muted small">
+        {{ asset.mime }} · {{ size(asset) }}
       </div>
-      <div v-labelled class="row">
-        <label>Author</label
-        ><input
-          type="text"
-          :value="asset.source?.author ?? ''"
-          @change="source('author', ($event.target as HTMLInputElement).value)"
-        />
-      </div>
-      <div v-labelled class="row">
-        <label>Link</label
-        ><input
-          type="text"
-          placeholder="https://"
-          :value="asset.source?.url ?? ''"
-          @change="source('url', ($event.target as HTMLInputElement).value)"
-        />
-      </div>
-      <div v-labelled class="row">
-        <label>Licence</label
-        ><input
-          type="text"
-          placeholder="e.g. CC0, own work"
-          :value="asset.source?.license ?? ''"
-          data-field="license"
-          @change="source('license', ($event.target as HTMLInputElement).value)"
-        />
-      </div>
-      <div v-if="isImageAsset(asset)" class="row actions">
-        <button type="button" class="tiny" @click="insert(asset)">On the plugin</button
-        ><button type="button" class="tiny" @click="background(asset)">Background</button>
-      </div>
-      <div class="row actions">
-        <button
-          type="button"
-          class="tiny"
-          :disabled="!!uses.get(asset.id)"
-          :title="usedBy(asset)"
-          @click="remove(asset)"
-        >
-          Remove
-        </button>
-      </div>
+      <template v-else>
+        <div v-if="checkCode" class="caution">
+          Code may refer to this path. Check it before renaming or removing the file.
+        </div>
+        <div v-labelled class="row">
+          <label>Name</label
+          ><input
+            type="text"
+            :value="name.stem"
+            :data-committed="name.stem"
+            data-field="name"
+            @change="rename(asset, $event.target as HTMLInputElement)"
+          /><span v-if="name.ext" class="ext muted">{{ name.ext }}</span>
+        </div>
+        <div class="muted small">
+          {{ asset.mime }} · {{ size(asset) }}{{ asset.url ? ' · ships with den-kit' : '' }}
+        </div>
+        <div v-labelled class="row">
+          <label>Source</label
+          ><input
+            type="text"
+            placeholder="title"
+            :value="asset.source?.title ?? ''"
+            :data-committed="asset.source?.title ?? ''"
+            @change="source('title', ($event.target as HTMLInputElement).value)"
+          />
+        </div>
+        <div v-labelled class="row">
+          <label>Author</label
+          ><input
+            type="text"
+            :value="asset.source?.author ?? ''"
+            :data-committed="asset.source?.author ?? ''"
+            @change="source('author', ($event.target as HTMLInputElement).value)"
+          />
+        </div>
+        <div v-labelled class="row">
+          <label>Link</label
+          ><input
+            type="text"
+            placeholder="https://"
+            :value="asset.source?.url ?? ''"
+            :data-committed="asset.source?.url ?? ''"
+            @change="source('url', ($event.target as HTMLInputElement).value)"
+          />
+        </div>
+        <div v-labelled class="row">
+          <label>Licence</label
+          ><input
+            type="text"
+            placeholder="e.g. CC0, own work"
+            :value="asset.source?.license ?? ''"
+            :data-committed="asset.source?.license ?? ''"
+            data-field="license"
+            @change="source('license', ($event.target as HTMLInputElement).value)"
+          />
+        </div>
+        <div v-if="isImageAsset(asset) && session.screenFocus.value" class="row actions">
+          <button type="button" @click="insert(asset)">On the plugin</button>
+          <button type="button" @click="background(asset)">Background</button>
+        </div>
+        <div class="row actions">
+          <button
+            type="button"
+            :disabled="!!protectedBy(asset)"
+            :title="protectedBy(asset)"
+            @click="askRemove([asset])"
+          >
+            Remove
+          </button>
+        </div>
+      </template>
     </div>
   </div>
 </template>
-
 <style scoped>
 .assets {
-  border-radius: var(--radius-control);
-  outline: 1px dashed transparent;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font: 13px var(--font-ui);
+  outline: 2px dashed transparent;
+  outline-offset: -2px;
 }
 .assets.over {
   outline-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
-.grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+.tools {
+  flex: none;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line-subtle);
 }
-.asset {
-  position: relative;
-  min-width: 0;
-}
-.thumb {
-  width: 100%;
-  aspect-ratio: 1;
+.tools .add {
   padding: 0;
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  background: var(--app-field);
-  border: 1px solid var(--line-subtle);
+  width: 26px;
+  height: 26px;
+  line-height: 1;
+  font-size: 20px;
 }
-.thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.selection {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 26px;
+  font-size: 12px;
 }
-.thumb.current {
-  border-color: var(--accent);
+.selection button {
+  margin-left: auto;
 }
-.thumb.unused {
-  opacity: 0.75;
+.list {
+  min-height: 44px;
+  flex: 1;
+  overflow-y: auto;
+  padding: 5px 6px;
 }
-.thumb.add {
-  font-size: 22px;
-  color: var(--text-muted);
+.warnings {
+  padding: 5px;
+  overflow-wrap: anywhere;
+  color: var(--state-warn);
 }
-.remove {
-  visibility: hidden;
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 1px solid var(--app-card);
-  border-radius: 50%;
-  clip-path: none;
-  background: var(--ink);
-  color: var(--text-on-ink);
-}
-.asset:hover .remove,
-.asset:focus-within .remove {
-  visibility: visible;
-}
-.asset:not(:hover) .thumb:focus:not(:focus-visible) + .remove {
-  visibility: hidden;
-}
-.remove:hover:not(:disabled) {
-  background: var(--accent);
-  color: var(--text-on-accent);
-}
-.remove:disabled {
-  opacity: 1;
-  background: var(--app-card);
-  border-color: var(--line-subtle);
-  color: var(--text-muted);
-  cursor: not-allowed;
-}
-.font {
-  font-size: 22px;
+.warnings summary {
+  cursor: pointer;
 }
 .hint {
   color: var(--text-muted);
-  font-size: 13px;
-  margin-top: 6px;
+  line-height: 1.5;
+  padding: 12px 6px;
 }
 .detail {
-  margin-top: 8px;
+  padding: 8px 10px;
+  max-height: 48%;
+  min-height: 0;
+  border-top: 1px solid var(--line-subtle);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.confirmation {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pending-files {
+  min-height: 2.8em;
+  overflow-y: auto;
+}
+.confirmation p {
+  margin: 0;
+}
+.detail .path {
+  flex: 1;
+  font: 12px var(--font-mono);
+  user-select: text;
 }
 .row label {
   width: 56px;
@@ -392,18 +610,17 @@ function usedBy(a: AssetMeta) {
   flex: 1;
   min-width: 0;
 }
-.ext {
+.ext,
+.small {
   font-size: 12px;
 }
 .small {
-  font-size: 12px;
   margin: 2px 0 4px;
+}
+.caution {
+  color: var(--state-warn);
 }
 .actions {
   flex-wrap: wrap;
-}
-.tiny {
-  padding: 2px 8px;
-  font-size: 12px;
 }
 </style>

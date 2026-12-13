@@ -8,6 +8,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import { toneWav } from '../../src/editor/story-tone.ts';
 import {
   openKit,
   outputPeak,
@@ -49,30 +50,7 @@ async function settle(page: Page) {
 }
 /** A mono 16-bit WAV of a sine (or silence), in base64 (to hand to the page): `frames` long, silent before `from`. */
 function wav(amplitude: number, frames = 24000, from = 0): string {
-  const rate = 48000;
-  const view = new DataView(new ArrayBuffer(44 + frames * 2));
-  const text = (at: number, s: string) =>
-    [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
-  text(0, 'RIFF');
-  view.setUint32(4, 36 + frames * 2, true);
-  text(8, 'WAVE');
-  text(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, rate, true);
-  view.setUint32(28, rate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  text(36, 'data');
-  view.setUint32(40, frames * 2, true);
-  for (let i = from; i < frames; i++)
-    view.setInt16(
-      44 + i * 2,
-      Math.round(32767 * amplitude * Math.sin((2 * Math.PI * 220 * i) / rate)),
-      true,
-    );
-  return Buffer.from(view.buffer).toString('base64');
+  return Buffer.from(toneWav(amplitude, frames, from)).toString('base64');
 }
 /** Adds a mono 16-bit WAV of a sine (or silence) as an asset; returns its path. */
 async function addWav(
@@ -141,6 +119,100 @@ export default defineSubgraph((config: { sampleRate: number }) => {
 `;
 
 describe('audio assets in the sound', () => {
+  it('previews one file through the master without changing the patch or its inputs', async () => {
+    const page = await ready();
+    await addWav(page, 'tone.wav', 0.5, 48000 * 8);
+    await addWav(page, 'quiet.wav', 0, 48000 * 2);
+    const state = () =>
+      kit(page, k => ({
+        revision: k.doc.value.revision,
+        history: k.history.size,
+        swaps: k.engine.stats.swaps,
+        input: k.input.value,
+        midi: k.midiState.value,
+      }));
+    const initial = await state();
+    await page.getByTestId('assets-tab').click();
+    const tone = page.getByRole('button', { name: 'Preview tone.wav' });
+    const quiet = page.getByRole('button', { name: 'Preview quiet.wav' });
+    const silence = async () => {
+      await page.waitForTimeout(150);
+      assert.ok((await outputPeak(page)) < 0.001);
+    };
+    await silence();
+    await kit(page, k => k.engine.setVolume(0.5));
+    await tone.click();
+    const peak = await outputPeak(page, 600);
+    assert.ok(peak > 0.22 && peak < 0.28, `the master halves the level (peak ${peak})`);
+    await kit(page, k => k.engine.setVolume(0));
+    await silence();
+    await kit(page, k => k.engine.setVolume(1));
+    assert.ok((await outputPeak(page)) > 0.45);
+    await quiet.click();
+    await tone.waitFor();
+    await silence();
+    await tone.click();
+    await page.getByRole('button', { name: 'Stop tone.wav' }).click();
+    await silence();
+    await tone.click();
+    await page.getByTestId('assets-close').click();
+    await silence();
+    await page.getByTestId('assets-open').click();
+    await kit(page, k => k.noteOn(48, 80, 'external'));
+    await tone.click();
+    await page.getByTestId('inspector-tab').click();
+    assert.deepEqual(await kit(page, k => k.engine.heldNotes), [48]);
+    assert.ok((await outputPeak(page)) > 0.005, 'the patch still plays the held note');
+    await kit(page, k => k.noteOff(48, 'external'));
+    assert.deepEqual(await state(), initial);
+    await page.close();
+  });
+
+  it('cancels a loading preview on deletion, work switch or stop, even after sound resumes', async () => {
+    const page = await ready();
+    await addWav(page, 'tone.wav', 0.5, 48000 * 4);
+    await page.getByTestId('assets-tab').click();
+    const tone = page.getByRole('button', { name: 'Preview tone.wav' });
+    // Hold play until the action that cancels it. A stale attempt must lose
+    // its URL and its connection to the speakers as soon as it is cancelled.
+    await page.evaluate(() => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        return new Promise((resolve, reject) => {
+          (window as unknown as K).__kit.releaseAudio = () => {
+            if (this.hasAttribute('src')) void play.call(this).then(resolve, reject);
+            else reject(new DOMException('Stopped', 'AbortError'));
+            return this.hasAttribute('src');
+          };
+        });
+      };
+    });
+    const cancelled = async () => {
+      assert.equal(await kit(page, k => k.releaseAudio()), false, 'the loading sound was released');
+      await page.waitForTimeout(120);
+      assert.ok((await outputPeak(page)) < 0.001);
+    };
+    await tone.click();
+    await page.keyboard.press('Control+Period');
+    await tone.waitFor();
+    assert.equal(await kit(page, k => k.soundStopped.value), true);
+    await kit(page, k => k.engine.resume());
+    await cancelled();
+
+    await tone.click();
+    assert.equal(
+      await kit(page, k => k.commit([{ op: 'removeAsset', id: 'assets/tone.wav' }]).ok),
+      true,
+    );
+    await kit(page, k => k.undo());
+    await cancelled();
+
+    await tone.click();
+    await kit(page, k => k.replace(k.doc.value, 'Another work'));
+    await cancelled();
+    await page.close();
+  });
+
   it('shows the saved release time when opening and editing a Sampler', async () => {
     const page = await ready();
     await kit(page, k => {

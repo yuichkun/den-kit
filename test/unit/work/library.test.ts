@@ -40,6 +40,7 @@ import { documentHash, parseDocument, serializeDocument } from '../../../src/wor
 import { clone, emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { validate } from '../../../src/work/validate.ts';
+import { workAssetUses } from '../../../src/work/asset-uses.ts';
 
 const apply = (doc: PatchDocument, ...intents: Intent[]) => applyIntents(doc, intents, catalog);
 const failure = (fn: () => unknown): OpError => {
@@ -140,6 +141,30 @@ describe('a bundle: a part and what it needs', () => {
     const placed = place(blank(), kept.library, kept.entry.id).doc;
     expect(placed.files['assets/kick.wav']).toMatchObject({ hash: `sha256-${'1'.repeat(64)}` });
     expect(placed.files['assets/table.bin']).toBeTruthy();
+  });
+
+  it('follows renamed files in nested parts through undo, save and placement in another work', () => {
+    const doc = apply(kitWork(), { op: 'makePart', ids: ['box1', 'sampler1'], name: 'Beats' }).doc;
+    const renamed = apply(
+      doc,
+      { op: 'updateAsset', id: 'assets/kick.wav', set: { name: 'Kick 2' } },
+      { op: 'updateAsset', id: 'assets/table.bin', set: { name: 'wave' } },
+    );
+    undoes(doc, renamed);
+    const kick = 'assets/Kick 2.wav';
+    const table = 'assets/wave.bin';
+    const reopened = parseDocument(serializeDocument(renamed.doc), catalog);
+    if (!reopened.ok) throw new Error(reopened.error);
+    const saved = save(emptyLibrary(), reopened.doc, 'kit');
+    const placed = place(blank(), saved.library, saved.entry.id).doc;
+    expect(Object.keys(placed.files).sort()).toEqual([kick, table]);
+    expect(placed.nodes.sampler1?.config.sound).toBe(kick);
+    expect(placed.nodes.box1?.code).toContain("bytes('assets/wave.bin')");
+    const uses = workAssetUses(placed);
+    expect(uses.get(kick)).toEqual(["sampler1's sound"]);
+    expect(uses.get(table)).toEqual(["box1's code"]);
+    for (const id of [kick, table])
+      expect(failure(() => apply(placed, { op: 'removeAsset', id })).code).toBe('asset-in-use');
   });
 
   it('keeps a saved Sampler without a release setting at zero without changing its part hash', () => {

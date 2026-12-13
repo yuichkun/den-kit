@@ -261,6 +261,10 @@ describe('replacing the audio context', () => {
     sounding.runaway();
     sounding.runaway();
     engine.setVolume(0.8);
+    const done = vi.fn();
+    engine.preview('blob:tone', done);
+    expect(done).toHaveBeenCalledWith(expect.stringMatching(/muted/));
+    expect(engine.master!.gain.value).toBe(0);
     await new Promise(resolve => setTimeout(resolve, 300));
     expect(master.gain.value).toBe(0);
     engine.setOutput({ clip: false, mute: false });

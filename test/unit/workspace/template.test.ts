@@ -5,7 +5,12 @@ import { applyIntents } from '../../../src/work/ops.ts';
 import { checkPath as checkProjectPath, partNames } from '../../../src/work/files.ts';
 import { parameters } from '../../../src/work/parameters.ts';
 import { starter } from '../../../src/work/starters.ts';
-import { controlsSource, starterPart, templateFiles } from '../../../src/workspace/template.ts';
+import {
+  controlsSource,
+  starterPart,
+  templateFiles,
+  withTemplate,
+} from '../../../src/workspace/template.ts';
 import { kitFiles } from '../../../src/screen/kit-files.ts';
 import { createKnob } from '../../../src/behaviors/index.ts';
 import { checkPath } from '../../../src/work/files.ts';
@@ -81,6 +86,21 @@ describe('pod template', () => {
       "export * as behaviors from './behaviors/index';",
     );
     expect(templateFiles()['src/kit/behaviors/index.ts']).toBeUndefined();
+  });
+  it('ships the live asset API in new works and preserves a saved kit and custom guide', () => {
+    const fresh = withTemplate({}, {});
+    expect(fresh['src/kit/index.ts']).toContain('readonly assets:');
+    expect(fresh['src/kit/runtime.ts']).toContain('assetList: true');
+    expect(fresh['AGENTS.md']).toContain("kit.assets.list({ type: 'audio' })");
+    const existing = {
+      'src/kit/index.ts': {
+        text: 'export interface Kit { asset(path: string): Promise<string | null> }',
+      },
+      'src/kit/runtime.ts': { text: 'export function boot() {}' },
+      'AGENTS.md': { text: 'My own guide.' },
+    };
+    const edits = { 'src/parts/meter.ts': starterPart('meter') };
+    expect(withTemplate(existing, edits)).toEqual(edits);
   });
   it('the starter part is valid TypeScript', () => {
     expect(syntaxErrors(starterPart('meter'))).toEqual([]);

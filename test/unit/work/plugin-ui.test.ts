@@ -10,6 +10,7 @@ import {
   type Intent,
 } from '../../../src/work/ops.ts';
 import { commit, History } from '../../../src/work/history.ts';
+import { mayReadAssetsInCode, workAssetUses } from '../../../src/work/asset-uses.ts';
 import { documentHash, parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { PATCH_VERSION, emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
@@ -706,6 +707,108 @@ describe('the plugin screen: look, widget styles, size, assets', () => {
         'assets/wood.jpg'
       ],
     ).toBeUndefined();
+  });
+  it('uses the same CSS font references for usage, bulk removal and rename', () => {
+    const css = '.a { --family: "DK-ASSET-ASSETS_MY_WOFF2"; font: 14px var(--family); }';
+    const doc = apply(
+      base(),
+      { op: 'addAsset', asset: font },
+      { op: 'setLook', look: { css } },
+    ).doc;
+    expect(workAssetUses(doc).get(font.id)).toEqual(['css']);
+    expect(
+      failure(() =>
+        apply(doc, { op: 'removeAsset', id: wood.id }, { op: 'removeAsset', id: font.id }),
+      ).code,
+    ).toBe('asset-in-use');
+    expect(doc.files[wood.id]).toBeDefined();
+    const renamed = undoes(doc, { op: 'updateAsset', id: font.id, set: { name: 'hand' } }).doc;
+    expect(workAssetUses(renamed).get('assets/hand.woff2')).toEqual(['css']);
+    const freed = apply(doc, {
+      op: 'setLook',
+      look: { css: '.a { content: "dk-asset-assets_my_woff2"; }' },
+    }).doc;
+    expect(workAssetUses(freed).has(font.id)).toBe(false);
+    const removed = undoes(
+      freed,
+      { op: 'removeAsset', id: wood.id },
+      { op: 'removeAsset', id: font.id },
+    );
+    expect(removed.doc.files).toEqual({});
+    expect(applyResolvedOps(freed, removed.ops).files).toEqual({});
+    // Adding a reference between two removals makes the second one fail.
+    expect(
+      failure(() =>
+        apply(
+          freed,
+          { op: 'removeAsset', id: wood.id },
+          { op: 'setLook', look: { css } },
+          { op: 'removeAsset', id: font.id },
+        ),
+      ).code,
+    ).toBe('asset-in-use');
+  });
+  it('retargets only picture references in styles, backgrounds and CSS, preserving the source and labels', () => {
+    const css = [
+      '/* url(asset:assets/wood.jpg) */',
+      '.a { background: url(asset:assets/wood.jpg); }',
+      ".b { background: url('asset:assets/wood.jpg.bak'); }",
+      ".c { content: 'asset:assets/wood.jpg'; mask: url('asset:assets/w\\6fod.jpg'); }",
+    ].join('\r\n');
+    const rect = { x: 0, y: 0, w: 120, h: 60 };
+    const props = { path: wood.id };
+    const code = "export default () => 'asset:assets/wood.jpg'";
+    const doc = apply(
+      base(),
+      {
+        op: 'setLook',
+        look: {
+          css,
+          background: [{ kind: 'image', asset: wood.id, fit: 'cover' }],
+          skins: { knob: { name: 'image', params: { cap: wood.id } } },
+        },
+      },
+      {
+        op: 'setStyle',
+        node: 'k1',
+        style: {
+          skin: { name: 'image', params: { base: wood.id } },
+          style: { fill: [{ kind: 'image', asset: wood.id, fit: 'cover' }] },
+        },
+      },
+      {
+        op: 'addElement',
+        element: { kind: 'text', id: 'words', text: wood.id, name: wood.id, rect },
+      },
+      { op: 'addElement', element: { kind: 'canvas', id: 'draw', code, props, rect } },
+    ).doc;
+    const renamed = undoes(doc, { op: 'updateAsset', id: wood.id, set: { name: 'Light Oak' } }).doc;
+    const id = 'assets/Light Oak.jpg';
+    expect(renamed.ui.look.background).toMatchObject([{ asset: id }]);
+    expect(renamed.ui.look.skins.knob?.params?.cap).toBe(id);
+    expect(renamed.nodes.k1?.style?.skin?.params?.base).toBe(id);
+    expect(renamed.nodes.k1?.style?.style?.fill).toMatchObject([{ asset: id }]);
+    expect(renamed.ui.look.css).toBe(
+      [
+        '/* url(asset:assets/wood.jpg) */',
+        '.a { background: url("asset:assets/Light Oak.jpg"); }',
+        ".b { background: url('asset:assets/wood.jpg.bak'); }",
+        ".c { content: 'asset:assets/wood.jpg'; mask: url('asset:assets/Light Oak.jpg'); }",
+      ].join('\r\n'),
+    );
+    expect(workAssetUses(renamed).get(id)).toEqual(['background', 'knob skin', 'css', 'k1']);
+    expect(workAssetUses(renamed).has(wood.id)).toBe(false);
+    expect(renamed.ui.elements).toEqual(doc.ui.elements);
+  });
+  it('flags possible project reads without renaming user source or protecting every asset', () => {
+    expect(mayReadAssetsInCode(starter('bass', catalog))).toBe(false);
+    const files = { 'src/parts/show.ts': "const picture = kit.asset('assets/' + name)" };
+    const doc = apply(base(), { op: 'setProjectFiles', files }).doc;
+    expect(mayReadAssetsInCode(doc)).toBe(true);
+    expect(workAssetUses(doc).get(wood.id)).toBeUndefined();
+    const renamed = undoes(doc, { op: 'updateAsset', id: wood.id, set: { name: 'oak' } }).doc;
+    const removed = undoes(renamed, { op: 'removeAsset', id: 'assets/oak.jpg' }).doc;
+    expect(removed.files).toEqual({ 'src/parts/show.ts': { text: files['src/parts/show.ts'] } });
   });
   it('renames font families in the look along with the file, in one undoable edit', () => {
     const css = (legacy: string, unique: string) =>

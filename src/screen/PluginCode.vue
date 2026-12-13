@@ -15,7 +15,8 @@
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { typeOfPath } from '../work/files.ts';
 import { cutText } from '../work/text.ts';
-import { COLOR_TOKENS, FONT_TOKENS, tokenVar, type CodeElement } from '../work/ui.ts';
+import { COLOR_TOKENS, FONT_TOKENS, isAssetPath, tokenVar, type CodeElement } from '../work/ui.ts';
+import type { PartAsset } from './part-assets.ts';
 import { toUnit } from './format.ts';
 import { missingPartError, SCREEN_ERROR_LIMIT } from './diagnostics.ts';
 import { PIXEL_RATIO } from './pixel-ratio.ts';
@@ -52,6 +53,8 @@ let lookRevision = 0;
 let loadRevision = 0;
 let needsInit = false;
 let acceptsFonts = false;
+let acceptsAssets = false;
+let wantsDurations = false;
 const box = ref<HTMLElement | null>(null);
 const frame = ref<HTMLIFrameElement | null>(null);
 type State = 'off' | 'waiting' | 'loading' | 'ready' | 'missing' | 'error';
@@ -158,7 +161,7 @@ async function sendLook(next = readLook()) {
       async family => [family, await fontCss(new Set([family]), inliner, files)] as const,
     ),
   );
-  if (revision !== lookRevision || !hello) return;
+  if (revision !== lookRevision || !hello || (needsInit && pod?.loadingAssets?.value.size)) return;
   for (const family of changed) sentFonts.set(family, files[family]);
   const message = { look: next, fontStyles: Object.fromEntries(styles) };
   if (needsInit) {
@@ -169,6 +172,9 @@ async function sendLook(next = readLook()) {
       pixelRatio: pixelRatio.value,
       mode: mode(),
       ...controls(),
+      assets: acceptsAssets
+        ? Array.from(pod?.assets?.value.values() ?? [], entry => entry.info)
+        : undefined,
       ...message,
     });
     needsInit = false;
@@ -179,6 +185,39 @@ const mode = () => (props.play ? 'play' : 'edit');
 function report(patch: Parameters<NonNullable<typeof pod>['report']>[1]) {
   if (!props.preview) pod?.report(props.element.id, { part: props.element.part, ...patch });
 }
+
+// Each client gets its snapshot before mount, followed by deltas. Only
+// measure sounds if a part actually asks for audio metadata.
+function measure(assets: Iterable<PartAsset>) {
+  const revision = loadRevision;
+  for (const entry of assets) {
+    if (!entry.duration) continue;
+    const { path } = entry.info;
+    void entry.duration().then(duration => {
+      if (duration !== null && revision === loadRevision && pod?.assets?.value.get(path) === entry)
+        post({ type: 'duration', path, duration });
+    });
+  }
+}
+
+if (pod?.loadingAssets)
+  watch(pod.loadingAssets, loading => {
+    if (!loading.size && needsInit && hello) void sendLook();
+  });
+
+if (pod?.assets)
+  watch(pod.assets, (assets, before) => {
+    if (!hello || needsInit) return;
+    if (!acceptsAssets) {
+      // A saved kit without change notifications caches its URLs until reload.
+      generation.value++;
+      return;
+    }
+    const changed = [...assets.values()].filter(entry => before.get(entry.info.path) !== entry);
+    const removed = [...before.keys()].filter(path => !assets.has(path));
+    post({ type: 'assets', changed: changed.map(entry => entry.info), removed });
+    if (wantsDurations) measure(changed);
+  });
 
 function onMessage(e: MessageEvent) {
   if (!frame.value || e.source !== frame.value.contentWindow || e.origin !== origin.value) return;
@@ -202,6 +241,8 @@ function onMessage(e: MessageEvent) {
       sentFonts.clear();
       needsInit = true;
       acceptsFonts = m.lookFonts === true;
+      acceptsAssets = m.assetList === true;
+      wantsDurations = false;
       void sendLook();
       return;
     }
@@ -284,9 +325,24 @@ function onMessage(e: MessageEvent) {
       );
       return;
     }
+    case 'durations':
+      if (acceptsAssets && !wantsDurations && pod?.assets) {
+        wantsDurations = true;
+        measure(pod.assets.value.values());
+      }
+      return;
     case 'asset': {
       const req = m.req,
-        id = String(m.id ?? '');
+        id = m.id;
+      if (!isAssetPath(id)) {
+        post({ type: 'asset', req, bytes: null });
+        return;
+      }
+      const entry = pod?.assets?.value.get(id);
+      if (pod?.assets && !entry?.info.available) {
+        post({ type: 'asset', req, bytes: null });
+        return;
+      }
       // Served from the part's own origin, so ordinary loaders work with it; otherwise its bytes.
       const own = pod?.fileUrl?.(id);
       if (own) {
@@ -299,20 +355,30 @@ function onMessage(e: MessageEvent) {
         post({ type: 'asset', req, bytes, mime: `${typeOfPath(id).type};charset=utf-8` }, [bytes]);
         return;
       }
-      const url = props.url(id);
+      const url = entry?.url ?? props.url(id);
       if (!url) {
         post({ type: 'asset', req, bytes: null });
         return;
       }
       const revision = loadRevision;
+      const current = () => revision === loadRevision && pod?.assets?.value.get(id) === entry;
       void fetch(url)
         .then(async r => {
+          if (!r.ok) throw new Error('Missing asset');
           const bytes = await r.arrayBuffer();
-          if (revision !== loadRevision) return;
-          post({ type: 'asset', req, bytes, mime: r.headers.get('content-type') ?? '' }, [bytes]);
+          if (!current()) return;
+          post(
+            {
+              type: 'asset',
+              req,
+              bytes,
+              mime: entry?.info.mime ?? r.headers.get('content-type') ?? '',
+            },
+            [bytes],
+          );
         })
         .catch(() => {
-          if (revision === loadRevision) post({ type: 'asset', req, bytes: null });
+          if (current()) post({ type: 'asset', req, bytes: null });
         });
       return;
     }
