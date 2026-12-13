@@ -584,19 +584,15 @@ async function checkDesktop() {
     await page.locator('[data-file="terminal-check.txt"]').click();
     assert.equal(await page.getByTestId('file-text').inputValue(), 'ready\n');
     await page.click('[data-testid=view-sound]');
-    await page.evaluate(() =>
-      (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.select([
-        'cut1',
-      ]),
-    );
+    await page.evaluate(() => window.__kit.select(['cut1']));
     await page.click('[data-expose=hz]');
     const knob = await page.evaluate(
       () =>
-        Object.values(
-          (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit.doc
-            .value.nodes,
-        ).find(n => n.type === 'ui.knob')!.id,
+        Object.values(window.__kit.doc.value.nodes).find(
+          n => n.type === 'ui.knob' && n.binding?.node === 'cut1' && n.binding.port === 'hz',
+        )?.id,
     );
+    assert.ok(knob, 'The published cutoff knob must point to cut1.hz');
     await page.click('[data-testid=view-ui]');
     await page.keyboard.press('ControlOrMeta+KeyE');
     await page.keyboard.press('Shift+Space');
@@ -640,15 +636,9 @@ async function checkDesktop() {
     await page.click('[data-testid=plugin-play]');
     await inspectPart(partId, 'wave', p => p.mode === 'play');
     await page.locator(`[data-element=${partId}] iframe`).click();
+    // The bound input owns the value. The code part must see the same change through the knob.
     await page.waitForFunction(
-      knob =>
-        Math.abs(
-          Number(
-            (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit
-              .doc.value.nodes[knob]!.values.value,
-          ) - 200,
-        ) < 0.01,
-      knob,
+      () => Math.abs(Number(window.__kit.doc.value.nodes.cut1?.values.hz) - 200) < 0.01,
     );
     await inspectPart(partId, 'wave', p => p.value === '200');
     console.log(JSON.stringify({ codePartKnob: 'both directions passed' }));
