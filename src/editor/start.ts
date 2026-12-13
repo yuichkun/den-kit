@@ -78,15 +78,7 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   void pruneWorkState(host, session, saved).catch(() => {});
   session.pod = new PodSession(session, host.workspace, kitFiles());
   session.codeParts = new CodeParts(session, session.pod, host);
-  host.lifecycle?.beforeQuit(async () => {
-    await session.finishMyParts();
-    session.saveNow();
-    try {
-      await records.flush();
-    } finally {
-      await session.pod?.flush();
-    }
-  });
+  host.lifecycle?.beforeQuit(() => session.flush());
   createApp({ render: () => h(App, { session, firstRun }) }).mount(options.mount);
   session.startHostedSound();
   return session;

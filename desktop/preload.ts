@@ -13,6 +13,13 @@ const expectedOrigin =
 if (process.isMainFrame && location.origin === expectedOrigin) {
   const api: DesktopAPI = {
     runtime: ipcRenderer.sendSync('den-kit:runtime') as DesktopRuntime,
+    account: {
+      state: () => ipcRenderer.invoke('den-kit:account-state'),
+      signIn: () => ipcRenderer.invoke('den-kit:account-sign-in'),
+      signOut: () => ipcRenderer.invoke('den-kit:account-sign-out'),
+      fetch: request => ipcRenderer.invoke('den-kit:account-fetch', request),
+      abort: id => ipcRenderer.invoke('den-kit:account-abort', id),
+    },
     capturePage: rect => ipcRenderer.invoke('den-kit:capture', rect),
     info: () => ipcRenderer.invoke('den-kit:info'),
     checkForUpdates: () => ipcRenderer.invoke('den-kit:check-updates'),

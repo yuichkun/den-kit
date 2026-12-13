@@ -1,10 +1,11 @@
-// Settings for appearance, sound and app updates.
+// Settings for appearance, sound, accounts, AI and app updates.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
-import { expect, waitFor } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 import type { AIAccess, AISettingsInfo, AISettingsControl, AccessInfo } from '../host/ai.ts';
 import type { AppBuild, Lifecycle } from '../host/index.ts';
 import Settings from './Settings.vue';
+import { accountSettings } from './account-settings.ts';
 import { editorParameters, mount, storySession } from './story-frame.ts';
 import { theme, useTheme } from './theme.ts';
 
@@ -27,6 +28,7 @@ const lifecycle: Lifecycle = {
 type DialogHost = {
   build?: AppBuild;
   lifecycle: Lifecycle | null;
+  account?: ReturnType<typeof accountSettings>;
   access?: AIAccess;
   settings?: AISettingsControl;
 };
@@ -67,6 +69,45 @@ type Story = StoryObj;
 
 /** Theme and sound in a host without additional settings. */
 export const Theme: Story = dialog({ lifecycle: null });
+
+const email = 'studio@example.com';
+function account(): DialogHost {
+  let signedIn = false;
+  return {
+    lifecycle: null,
+    build,
+    account: accountSettings({
+      state: async () => ({ signedIn, email: signedIn ? email : undefined, features: [] }),
+      signIn: async () => {
+        signedIn = true;
+      },
+      signOut: async () => {
+        signedIn = false;
+      },
+      fetch: async () => new Response(null, { status: 404 }),
+    }),
+  };
+}
+export const SignedIn: Story = {
+  ...dialog(account),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole('button', { name: /Sign in with Google/i }));
+    await expect(await view.findByText(email)).toBeVisible();
+    await expect(view.getByRole('button', { name: /Sign out/i })).toBeEnabled();
+  },
+};
+
+export const SignedOut: Story = {
+  ...dialog(account),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole('button', { name: /Sign in with Google/i }));
+    await userEvent.click(await view.findByRole('button', { name: /Sign out/i }));
+    await expect(await view.findByRole('button', { name: /Sign in with Google/i })).toBeEnabled();
+    await expect(view.queryByText(email)).toBeNull();
+  },
+};
 
 export const UpdateReady: Story = dialog({ lifecycle, build });
 
