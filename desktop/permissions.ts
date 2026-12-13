@@ -3,15 +3,19 @@
 import { APP_ORIGIN } from './renderer-server.ts';
 import type { Device } from '../src/host/index.ts';
 
+// Electron asks for midiSysex even when requestMIDIAccess() omits SysEx.
+function isMidiPermission(name: string): boolean {
+  return name === 'midi' || name === 'midiSysex';
+}
+
 /** den-kit's own page: the devices and features its screens use. */
 export function allowedPermission(url: string, name: string, mainFrame: boolean): boolean {
   if (!mainFrame) return false;
   try {
     return (
       new URL(url).origin === APP_ORIGIN &&
-      ['media', 'midi', 'persistent-storage', 'clipboard-sanitized-write', 'fullscreen'].includes(
-        name,
-      )
+      (isMidiPermission(name) ||
+        ['media', 'persistent-storage', 'clipboard-sanitized-write', 'fullscreen'].includes(name))
     );
   } catch {
     return false;
@@ -24,8 +28,7 @@ export function workPermission(
   name: string,
   mediaTypes: readonly string[] = [],
 ): boolean {
-  // Electron asks for midiSysex for every Web MIDI request, SysEx or not.
-  if (name === 'midi' || name === 'midiSysex') return devices.includes('midi');
+  if (isMidiPermission(name)) return devices.includes('midi');
   if (name !== 'media') return false;
   const wanted = mediaTypes.length ? mediaTypes : ['audio', 'video'];
   return wanted.every(t =>

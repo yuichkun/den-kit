@@ -330,6 +330,11 @@ async function checkDesktop() {
   await page.keyboard.press('Escape');
   if (await page.locator('[data-testid=start-overlay]').count())
     await page.click('[data-testid=start-overlay]');
+  // The MIDI permission query can succeed even when the editor's requestMIDIAccess() fails.
+  await page.waitForFunction(() => window.__kit.midiState.value !== 'off');
+  const midiState = await page.evaluate(() => window.__kit.midiState.value);
+  assert.equal(midiState, 'on');
+  console.log(JSON.stringify({ midiState }));
   await page.click('[data-testid=desktop-settings-open]');
   await page.getByTestId('settings-theme').waitFor();
   const settings = page.getByTestId('desktop-settings');
