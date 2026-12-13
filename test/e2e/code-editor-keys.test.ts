@@ -91,7 +91,11 @@ it('asks before losing a project draft to another view or a new file', async () 
 async function indentAndUndo(page: Page, field: Locator) {
   const original = await field.inputValue();
   await field.click();
-  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
+  assert.equal(
+    await field.evaluate((el: HTMLTextAreaElement) => el.selectionStart),
+    original.length,
+  );
   await page.keyboard.type('abcdef');
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('Tab');
