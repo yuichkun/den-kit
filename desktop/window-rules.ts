@@ -1,20 +1,13 @@
-// What the sandbox's response headers cannot cover, set on the app and its window
-// (docs/architecture.md, Interfaces and Code in a work): no DNS prefetching (a <link rel="dns-prefetch">
-// looks names up whatever the CSP says), WebRTC only through the proxy (so no UDP
-// at all), a proxy rule that sends every connection except den-kit's own hosts and
-// the hosts the person allowed for the open works to a port that closes at once
-// (WebRTC's TCP included), the sandbox's secret header on requests to the works'
-// origins, frames that cannot navigate away from their work, and devices by the
-// frame's work. A code part also makes no sound before the person touches it
-// (autoplayPolicy, set where the window is made).
+// The desktop window's rules outside the frame's CSP: disable DNS prefetching,
+// block UDP and proxy WebRTC's TCP except to allowed hosts, keep code parts on
+// their origin and grant devices by origin. The server has no part in grants.
 import type { App, Session, WebContents } from 'electron';
-import {
-  mayNavigate,
-  proxyConfig,
-  refusingPort,
-  SECRET_HEADER,
-  type SandboxServer,
-} from '../sandbox/desktop.ts';
+import { createServer } from 'node:net';
+import { BOOT_PATH } from '../sandbox/paths.ts';
+import { isLocalWorkHost } from '../sandbox/node.ts';
+import { validOrigin } from '../sandbox/policy.ts';
+import type { Allowed } from '../src/host/index.ts';
+import { allowedPermission, workPermission } from './permissions.ts';
 
 /** Before the app is ready: the switches that hold for every page. */
 export function beforeReady(app: App) {
@@ -23,45 +16,98 @@ export function beforeReady(app: App) {
 
 export const AUTOPLAY_POLICY = 'document-user-activation-required';
 
+export function proxyConfig(refusePort: number, direct: readonly string[]) {
+  return {
+    proxyRules: `http=127.0.0.1:${refusePort};https=127.0.0.1:${refusePort}`,
+    proxyBypassRules: [...direct].join(','),
+  };
+}
+
+function workOrigin(url: string, appOrigin: string) {
+  const u = URL.parse(url);
+  return u?.protocol === 'http:' && isLocalWorkHost(u.host, new URL(appOrigin).port)
+    ? u.origin
+    : null;
+}
+
+/** Keep a work's frame on its origin, including while its grants are being removed. */
+export function mayNavigate(
+  grants: ReadonlyMap<string, Allowed>,
+  from: { url: string; origin: string },
+  url: string,
+  own: { origin: string; hosts: readonly string[] },
+): boolean {
+  const current = workOrigin(from.origin, own.origin) ?? workOrigin(from.url, own.origin);
+  const target = URL.parse(url);
+  if (!target) return false;
+  if (current) return target.origin === current;
+  if (url === 'about:blank' || url === 'about:srcdoc') return true;
+  if (target.origin === own.origin || grants.has(target.origin)) return true;
+  // A boot frame also clears an abandoned origin on startup, without any grants.
+  if (workOrigin(url, own.origin)) return target.pathname === BOOT_PATH;
+  return (
+    target.protocol === 'https:' &&
+    own.hosts.some(h =>
+      h.startsWith('*.') ? target.hostname.endsWith(h.slice(1)) : target.hostname === h,
+    )
+  );
+}
+
 export async function applyWindowRules(options: {
   session: Session;
   contents: WebContents;
-  sandbox: SandboxServer;
-  /** den-kit's own page. */
   appOrigin: string;
   /** The hosts den-kit's own page connects to directly (`*.` for subdomains). */
   direct: readonly string[];
-  /** Whether a frame at `url` may use `name` (media types for media). */
-  permitted(url: string, name: string, mainFrame: boolean, media: string[]): boolean;
 }) {
-  const { session, contents, sandbox } = options;
-  const refuse = await refusingPort();
-  const rules = () =>
-    session.setProxy(proxyConfig(refuse.port, [...options.direct, ...sandbox.allowedHosts()]));
+  const { session, contents, appOrigin, direct } = options;
+  const grants = new Map<string, Allowed>();
+  const refuse = createServer(socket => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    refuse.once('error', reject);
+    refuse.listen(0, '127.0.0.1', resolve);
+  });
+  const port = (refuse.address() as { port: number }).port;
+  function rules() {
+    const hosts = new Set(direct);
+    for (const { origins } of grants.values()) {
+      for (const origin of origins) {
+        const safe = validOrigin(origin);
+        if (safe) hosts.add(new URL(safe).hostname);
+      }
+    }
+    return session.setProxy(proxyConfig(port, [...hosts]));
+  }
   await rules();
-  const stop = sandbox.onChange(() => void rules());
+  // The editor can disappear before its permission revocations arrive.
+  function revokeAll() {
+    if (!grants.size) return;
+    grants.clear();
+    void rules();
+  }
+  contents.on('did-navigate', revokeAll);
+  contents.on('render-process-gone', revokeAll);
+  contents.once('destroyed', () => {
+    revokeAll();
+    refuse.close();
+  });
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-  session.webRequest.onBeforeSendHeaders(
-    { urls: ['http://*.localhost/*', 'ws://*.localhost/*'] },
-    (details, callback) =>
-      callback({ requestHeaders: { ...details.requestHeaders, [SECRET_HEADER]: sandbox.secret } }),
-  );
   contents.on('will-frame-navigate', event => {
     if (event.isMainFrame) return;
     const frame = event.frame;
-    if (
-      !frame ||
-      !mayNavigate(sandbox, { url: frame.url, origin: frame.origin }, event.url, {
-        origin: options.appOrigin,
-        hosts: options.direct,
-      })
-    )
+    if (!frame || !mayNavigate(grants, frame, event.url, { origin: appOrigin, hosts: direct }))
       event.preventDefault();
   });
+  function permitted(url: string, name: string, mainFrame: boolean, media: string[]) {
+    if (mainFrame) return allowedPermission(url, name, mainFrame);
+    const origin = workOrigin(url, appOrigin);
+    const allowed = origin && grants.get(origin);
+    return !!allowed && workPermission(allowed.devices, name, media);
+  }
   session.setPermissionCheckHandler(
     (wc, name, origin, details) =>
       wc === contents &&
-      options.permitted(
+      permitted(
         details.requestingUrl ?? origin,
         name,
         details.isMainFrame,
@@ -71,7 +117,7 @@ export async function applyWindowRules(options: {
   session.setPermissionRequestHandler((wc, name, callback, details) =>
     callback(
       wc === contents &&
-        options.permitted(
+        permitted(
           details.requestingUrl,
           name,
           details.isMainFrame,
@@ -79,10 +125,16 @@ export async function applyWindowRules(options: {
         ),
     ),
   );
-  return {
-    close() {
-      stop();
-      refuse.server.close();
-    },
+  return function permissions(value: unknown) {
+    const { origin, allowed } = value as { origin: string; allowed: Allowed | null };
+    if (typeof origin !== 'string' || workOrigin(origin, appOrigin) !== origin)
+      throw new Error('Invalid work origin.');
+    if (allowed === null) grants.delete(origin);
+    else {
+      if (!Array.isArray(allowed.origins) || !Array.isArray(allowed.devices))
+        throw new Error('Invalid work permissions.');
+      grants.set(origin, { origins: allowed.origins, devices: allowed.devices });
+    }
+    return rules();
   };
 }

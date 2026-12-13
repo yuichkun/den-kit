@@ -1,4 +1,5 @@
 // Project diagnostics use the current work and its installed tools.
+import { framePolicy } from '../host/part-frame.ts';
 import { ref } from 'vue';
 import type { PodSession } from './pod-session.ts';
 import type { PodRunResult } from '../host/workspace.ts';
@@ -196,7 +197,7 @@ export const secs = (ms: number) =>
 /** Wait for the same mount handshake as an ordinary part and the word from this exact build. */
 async function displayPart(origin: string, name: string, word: string) {
   const frame = document.createElement('iframe');
-  frame.setAttribute('credentialless', '');
+  frame.setAttribute('csp', framePolicy(origin));
   frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
   frame.setAttribute('aria-hidden', 'true');
   frame.style.cssText =

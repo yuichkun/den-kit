@@ -1,5 +1,6 @@
 // The host serves the last successful build on this work’s origin. Builds and permissions are stored by work ID.
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import { framePolicy } from '../host/part-frame.ts';
 import type { Allowed, Device, Host } from '../host/index.ts';
 import type { CodePartSource } from '../screen/code-frames.ts';
 import { partAssets } from '../screen/part-assets.ts';
@@ -100,7 +101,9 @@ export class CodeParts {
     this.host = host;
     const sandbox = host.sandbox;
     const work = () => session.doc.value.id;
-    const fromBuild = computed(() => !!sandbox && !!this.built.value);
+    const fromBuild = computed(
+      () => !!sandbox && !!Object.keys(this.built.value?.files ?? {}).length,
+    );
     // A source-only edit can produce identical build files. Match the host's
     // published settings, including the work, instead of the JS object's identity.
     const publication = computed(() => {
@@ -119,11 +122,12 @@ export class CodeParts {
     // origin or permission change always retires it before the next publication.
     const published = shallowRef<typeof publication.value | null>(null);
     this.source = {
+      framePolicy,
       get available() {
         return !!sandbox && (pod.available || fromBuild.value);
       },
       baseUrl: computed(() => {
-        return sandbox && this.built.value && published.value?.frame === publication.value.frame
+        return sandbox && fromBuild.value && published.value?.frame === publication.value.frame
           ? `${sandbox.origin(work())}/`
           : null;
       }),
@@ -146,7 +150,7 @@ export class CodeParts {
       ),
       fileUrl: path => {
         // Until publication succeeds, serve the new bytes directly.
-        if (!isAssetPath(path) || this.publishing.value) return null;
+        if (!fromBuild.value || !isAssetPath(path) || this.publishing.value) return null;
         if (published.value?.key !== publication.value.key) return null;
         const file = session.doc.value.files[path];
         return sandbox && isContent(file) && file.hash ? sandbox.fileUrl(work(), path) : null;
@@ -271,7 +275,7 @@ export class CodeParts {
       throw new Error(
         'The latest code parts are not available. Check the project build and try again.',
       );
-    if (this.built.value && !this.source.baseUrl.value)
+    if (Object.keys(this.built.value?.files ?? {}).length && !this.source.baseUrl.value)
       throw new Error('The code parts could not be published. Check the project and try again.');
   }
 

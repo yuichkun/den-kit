@@ -25,7 +25,7 @@ import { createServer, type Server } from 'node:http';
 import { dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Page } from 'playwright';
-import { nodeSandbox } from '../../sandbox/node.ts';
+import { nodeFetch } from '../../sandbox/node.ts';
 import { answerShare, type ShareFiles } from '../../sandbox/share.ts';
 import { toneWav } from '../../src/editor/story-tone.ts';
 import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
@@ -157,7 +157,7 @@ async function playShare(page: Page, build: Map<string, Uint8Array>) {
       };
     },
   };
-  const link = await listen(createServer((req, res) => nodeSandbox(handle, req, res)));
+  const link = await listen(createServer((req, res) => nodeFetch(handle, req, res)));
   const port = new URL(link).port;
   const origins = {
     page: link,

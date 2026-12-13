@@ -11,7 +11,8 @@ import { BridgeClient, fetchBridgeToken } from '../desktop/page/bridge-client.ts
 import { browserStorage } from '../desktop/page/storage.ts';
 import { tabCapture } from './tab-capture.ts';
 import { browserKeys } from '../desktop/page/keys.ts';
-import { browserSandbox } from './sandbox.ts';
+import { workSandbox } from '../sandbox/page.ts';
+import { workOrigin } from './work-origin.ts';
 
 // A service worker another app left on this address would keep the page from being cross-origin isolated (see browserpod.ts).
 if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator)
@@ -27,7 +28,7 @@ bridge?.start();
 const storage = browserStorage();
 void navigator.storage?.persist?.().catch(() => false);
 const version = document.querySelector<HTMLMetaElement>('meta[name="den-kit-version"]');
-const { workOrigin } = bridgeConfig;
+const originFor = workOrigin(location.origin, import.meta.env.DEV);
 const host: Host = {
   build: version ? { version: version.content, commit: version.dataset.commit || null } : undefined,
   telemetry: record => bridge?.telemetry(record),
@@ -50,12 +51,7 @@ const host: Host = {
     );
   }),
   workspace,
-  sandbox: workOrigin
-    ? browserSandbox(
-        label => workOrigin.replace('{label}', label).replace('{port}', location.port),
-        storage,
-      )
-    : null,
+  sandbox: originFor ? workSandbox(originFor, storage) : null,
   fetch: browserFetch,
   audio,
   consent: null,

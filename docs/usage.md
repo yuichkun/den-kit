@@ -64,10 +64,9 @@ includes.
 
 ## The browser editor
 
-Open the [local editor](development.md) in a recent Chromium browser. Work is saved
-in this browser profile. Export a work from the Patch menu to move it to another device.
-The local editor can preview code parts with or without an
-[AI connection configured at startup](development.md#ai-configuration).
+Open [den-kit.app](https://den-kit.app) or the [local editor](development.md) in a recent
+Chromium browser. Both can preview [code parts](#custom-code-parts). Work is saved in
+this browser profile. Export a work from the Patch menu to move it to another device.
 To import a file from a URL, open **Assets** on the left, paste
 the address and choose **Import URL**. The browser needs a public address and
 permission from the source site to read the file. If the site does not allow this,
@@ -270,9 +269,13 @@ and the [API definitions](../pod-template/src/kit/index.ts) describe how to writ
 Project tools run in BrowserPod without an account or key. On first use, den-kit
 downloads the runtime and installs the project's packages.
 
-Each work displays its code parts from its own address. **Network and devices for code parts**
-in the Project tab controls the addresses a part may request and its microphone, camera and
-MIDI permissions. These choices stay on this computer. New works, starters and imports begin
+Each work displays its code parts from its own address. A service worker reads the
+preview and its assets from your device. Closing the work clears that address's
+temporary storage. The saved work stays in den-kit.
+
+Open **Project** → **Network and devices for code parts** to see blocked connections
+and allow the addresses, microphone, camera or MIDI access the work needs.
+These choices stay on this computer. New works, starters and imports begin
 with fresh permissions. Undo returns to the previous work and its permissions.
 Click a code part to let it play sound.
 

@@ -1,6 +1,6 @@
 // The preload bridge between the desktop app's main process and its page
 // (desktop/preload.ts): what the page may ask the main process for.
-import type { Account, AppBuild, PageRect, UpdateStatus } from '../../src/host/index.ts';
+import type { Account, Allowed, AppBuild, PageRect, UpdateStatus } from '../../src/host/index.ts';
 
 export type { UpdateStatus };
 export interface DesktopInfo {
@@ -26,12 +26,8 @@ export interface DesktopAPI {
   storage(request: StorageRequest): Promise<unknown>;
   /** A file from a public URL (desktop/fetch.ts). */
   fetch(url: string, maxBytes: number): Promise<{ bytes: Uint8Array; type: string; url: string }>;
-  /** Open or close a work's sandbox origin (sandbox/desktop.ts). */
-  sandbox(request: SandboxRequest): Promise<void>;
-  /** A work's code part tried to reach something it may not. */
-  onSandboxRefused(
-    listener: (refusal: { work: string; blocked: string; directive: string }) => void,
-  ): () => void;
+  /** The active frame's network and device permissions (desktop/window-rules.ts). */
+  workPermissions(origin: string, allowed: Allowed | null): Promise<void>;
 }
 /** Only the body bytes and ordinary HTTP fields can cross the preload bridge. */
 type Message = { headers: [string, string][]; body: Uint8Array<ArrayBuffer> | null };
@@ -44,18 +40,6 @@ export type StorageRequest =
   | { op: 'readContent' | 'removeContent'; hash: string }
   | { op: 'writeContent'; hash: string; bytes: Uint8Array }
   | { op: 'listContents' };
-export type SandboxRequest =
-  | {
-      op: 'open';
-      work: string;
-      settings: {
-        origins: string[];
-        devices: string[];
-        files: Record<string, { hash: string; type: string }>;
-        build: Record<string, { hash: string; type: string }>;
-      };
-    }
-  | { op: 'close'; work: string };
 
 declare global {
   interface Window {

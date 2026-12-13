@@ -203,7 +203,7 @@ function kitVirtual(): Plugin {
       // Whether scripts/dev.ts (or the e2e harness) started the bridge, and its port. Not its token: any script on
       // this origin can import this module, so the page reads the token with fetch() (bridge/server.ts, TOKEN_PATH).
       if (id === '\0virtual:kit-bridge')
-        return `export default ${JSON.stringify({ bridge: serving && !!process.env.KIT_BRIDGE_TOKEN, port: bridgePort, workOrigin: serving ? 'http://{label}.localhost:{port}' : null })};`;
+        return `export default ${JSON.stringify({ bridge: serving && !!process.env.KIT_BRIDGE_TOKEN, port: bridgePort })};`;
       if (id === '\0virtual:kit-workspace') {
         if (serving && process.env.KIT_FAKE_POD_URL)
           return `import {connectFakePod} from '/test/fakes/pod/client.ts'; export default {kind:'fake',create:work=>connectFakePod(${JSON.stringify(process.env.KIT_FAKE_POD_URL)},work)};`;

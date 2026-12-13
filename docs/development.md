@@ -55,16 +55,17 @@ installation.
 The Project tab shows startup progress and provides a terminal, source editor
 and checks. First startup includes package installation and requires internet access.
 
-The development server serves the browser editor on 127.0.0.1 and built code parts on a
-random `*.localhost` origin for each work and page.
+The development server serves the editor on 127.0.0.1 and the fixed
+[work origin files](architecture.md#code-in-a-work) on `*.localhost`.
 
 ### Browser build
 
 Run `vp run web:build` to build the browser editor and player into `dist-web/`.
 Apply the isolation and worker policies in `dist-web/_headers` when serving the files.
-This static build uses IndexedDB, requests persistent storage and has no AI connection
-or server for code part previews. Use `vp run dev` to preview code parts locally.
-The browser passes work assets directly to the frame on request.
+The browser build uses IndexedDB, requests persistent storage and has no AI connection.
+Run `vp run web:dist` to include the work origin files and Fetch handlers in the
+[web ZIP](../RELEASE.md#what-the-release-workflow-does). Serve the work files on the
+[site paired with the editor](../web/work-origin.ts). For local previews, use `vp run dev`.
 
 ### Check sign-in locally
 

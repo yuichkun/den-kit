@@ -1,6 +1,7 @@
-// den-kit's built page on the app's local server: only for 127.0.0.1 on the app's
+// The local server serves fixed files to work origins. The editor comes from 127.0.0.1 on the app's
 // port, cross-origin isolated (COOP, COEP), with frames only from the works'
 // sandbox origins, and the compile and canvas workers' scripts with their own policies.
+import { nodeSandbox, workFiles } from '../sandbox/node.ts';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { resolve, sep, extname } from 'node:path';
@@ -42,20 +43,23 @@ const TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
-export function rendererServer(root: string) {
+export function rendererServer(root: string, origin = APP_ORIGIN) {
+  const { host, port } = new URL(origin);
   const base = resolve(root);
+  const files = workFiles(resolve(root, '../work-origin'));
   return (req: IncomingMessage, res: ServerResponse) => {
+    if (req.headers.host?.endsWith('.localhost:' + port)) {
+      nodeSandbox(files, req, res);
+      return;
+    }
     void (async () => {
-      if (
-        req.headers.host !== `127.0.0.1:${APP_PORT}` ||
-        !['GET', 'HEAD'].includes(req.method ?? '')
-      ) {
+      if (req.headers.host !== host || !['GET', 'HEAD'].includes(req.method ?? '')) {
         res.writeHead(403).end();
         return;
       }
       let name: string;
       try {
-        name = decodeURIComponent(new URL(req.url ?? '/', APP_ORIGIN).pathname);
+        name = decodeURIComponent(new URL(req.url ?? '/', origin).pathname);
       } catch {
         res.writeHead(400).end();
         return;
@@ -79,13 +83,13 @@ export function rendererServer(root: string) {
         'content-length': size,
         'cross-origin-opener-policy': 'same-origin',
         'cross-origin-embedder-policy': 'require-corp',
-        // Frames come only from the works' sandbox origins (sandbox/desktop.ts); the
+        // Frames come only from the works' sandbox origins. The
         // workers that run code in a work have their own policies.
         'content-security-policy': isCompileWorkerScript(name)
-          ? compileWorkerPolicy(APP_ORIGIN, WORKER_SCRIPTS.build)
+          ? compileWorkerPolicy(origin, WORKER_SCRIPTS.build)
           : isCanvasWorkerScript(name)
-            ? canvasWorkerPolicy(APP_ORIGIN, CANVAS_WORKER_SCRIPTS.build)
-            : `frame-src http://*.localhost:${APP_PORT}`,
+            ? canvasWorkerPolicy(origin, CANVAS_WORKER_SCRIPTS.build)
+            : `frame-src http://*.localhost:${port}`,
         'x-content-type-options': 'nosniff',
         'cache-control': 'no-cache',
       });
