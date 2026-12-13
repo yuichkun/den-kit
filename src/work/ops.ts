@@ -2012,7 +2012,7 @@ function pruneAfterPortChange(draft: Draft, id: NodeId) {
   dropStaleSpreads(draft, id);
 }
 
-/** Spreads on knobs a node no longer has go. */
+/** Drop vanished knobs and fit the remaining spreads to the new input limits. */
 export function dropStaleSpreads(
   draft: { doc: PatchDocument; catalog: Catalog; apply(op: ResolvedOp): void },
   id: NodeId,
@@ -2020,10 +2020,14 @@ export function dropStaleSpreads(
   const node = draft.doc.nodes[id];
   if (!node?.spread) return;
   const inputs = draft.catalog.inputs(node);
-  const keep = Object.fromEntries(
-    Object.entries(node.spread).filter(([port]) => spreadable(inputs.find(p => p.id === port))),
-  );
-  if (Object.keys(keep).length === Object.keys(node.spread).length) return;
+  const keep: Record<PortId, Spread> = {};
+  for (const [port, spread] of Object.entries(node.spread)) {
+    const input = inputs.find(p => p.id === port);
+    if (!input || !spreadable(input)) continue;
+    const checked = checkSpread(spread, input);
+    if (typeof checked !== 'string') keep[port] = checked;
+  }
+  if (JSON.stringify(keep) === JSON.stringify(node.spread)) return;
   draft.apply({
     op: 'setField',
     node: id,

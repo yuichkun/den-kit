@@ -142,12 +142,14 @@ function values(p: PortDef, spread: Spread | undefined = spreadOf(p)): number[] 
 }
 const lo = (p: PortDef) => p.uiMin ?? p.min ?? 0,
   hi = (p: PortDef) => p.uiMax ?? p.max ?? 1;
-const logScale = (p: PortDef) => p.scale === 'log' && lo(p) > 0;
+const logScale = (p: PortDef) => p.scale === 'log' && lo(p) > 0 && hi(p) > 0 && lo(p) !== hi(p);
 /** A value as a bar height in 0..1 of the knob's range (log on a frequency knob). */
 function height(p: PortDef, v: number) {
   const a = lo(p),
     b = hi(p);
-  const u = logScale(p) ? Math.log(Math.max(v, a) / a) / Math.log(b / a) : (v - a) / (b - a || 1);
+  const u = logScale(p)
+    ? Math.log(Math.max(v, Math.min(a, b)) / a) / Math.log(b / a)
+    : (v - a) / (b - a || 1);
   return Math.min(1, Math.max(0.02, u));
 }
 function fromHeight(p: PortDef, u: number) {

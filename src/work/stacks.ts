@@ -138,7 +138,7 @@ export function spreadReach(port: PortDef): number {
   const lo = port.uiMin ?? port.min,
     hi = port.uiMax ?? port.max;
   return lo !== undefined && hi !== undefined && Number.isFinite(hi - lo)
-    ? Math.max(hi - lo, 1e-6)
+    ? Math.max(Math.abs(hi - lo), 1e-6)
     : 1e6;
 }
 

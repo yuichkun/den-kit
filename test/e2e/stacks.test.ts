@@ -64,6 +64,37 @@ async function settled(page: Page) {
 }
 
 describe('copies (×N)', () => {
+  it('draws descending logarithmic values at the start, middle and end of the dial', async () => {
+    const { page, errors } = await fresh();
+    try {
+      await kit(page, k => {
+        const result = k.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'v1',
+              type: 'kit.value',
+              config: { min: 100, max: 1, scale: 'log' },
+              count: 3,
+              spread: { value: { kind: 'each', values: [100, 10, 1] } },
+            },
+          },
+        ]);
+        if (!result.ok) throw result.error;
+        k.select(['v1']);
+      });
+      await page.waitForSelector('[data-bars=value] rect');
+      const bars = await page
+        .locator('[data-bars=value] rect')
+        .evaluateAll(rects => rects.map(rect => Number(rect.getAttribute('height'))));
+      assert.equal(bars.length, 3);
+      assert.ok(bars[0]! < 1 && Math.abs(bars[1]! - 12) < 0.01 && bars[2]! === 24);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('opens by default only for multiple copies and keeps the chosen state while editing', async () => {
     const { page, errors } = await fresh();
     try {

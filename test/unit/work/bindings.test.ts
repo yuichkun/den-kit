@@ -74,6 +74,25 @@ describe('published inputs', () => {
     expect(parameters(unpublish, catalog)[cutoff.id]).toBeUndefined();
     expect(unpublish.edges).toEqual(base.edges);
   });
+  it('keeps a descending dial, its reset value and its current value when published', () => {
+    const doc = edit(base, {
+      op: 'addNode',
+      node: {
+        type: 'kit.value',
+        id: 'notes',
+        config: { integer: true, min: 8, max: -3, initial: 6 },
+        values: { value: 4 },
+      },
+    });
+    const k = publish(doc, 'notes', 'value');
+    const published = reopen(edit(doc, ...k.intents));
+    expect(spec(published).controls[k.id]).toMatchObject({
+      config: { min: 8, max: -3, default: 6 },
+      values: { value: 4 },
+    });
+    const moved = edit(published, { op: 'setValue', node: k.id, port: 'value', value: -3 });
+    expect(moved.nodes.notes!.values.value).toBe(-3);
+  });
   it('rounds integer parameters on playback and leaves decimal parameters alone', () => {
     const doc = edit(base, {
       op: 'addNode',

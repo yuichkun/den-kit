@@ -192,14 +192,17 @@ export function controlFor(
   };
   if (!req.publish) widget.pos = freeSpotNear(doc, catalog, widget, widget.pos);
   if (!gate) {
-    // The dial range can be narrower than the input's legal range.
+    // Include the current value without changing which way the dial runs.
     const config = knobConfig(port);
-    config.min = Math.min(config.min, Number(current));
-    config.max = Math.max(config.max, Number(current));
-    if (config.min <= 0) config.scale = 'linear';
+    const reversed = config.min > config.max;
+    const low = Math.min(config.min, config.max, Number(current));
+    const high = Math.max(config.min, config.max, Number(current));
+    config.min = reversed ? high : low;
+    config.max = reversed ? low : high;
+    if (low <= 0) config.scale = 'linear';
     widget.config = config;
     if (typeof port.default === 'number')
-      widget.config.initial = Math.min(config.max, Math.max(config.min, port.default));
+      widget.config.initial = Math.min(high, Math.max(low, port.default));
   }
   if (req.style) widget.style = req.style;
   if (req.publish) {
