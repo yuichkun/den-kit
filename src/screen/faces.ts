@@ -14,7 +14,6 @@ import type { Intent, NewElement, NewNode } from '../work/ops.ts';
 import { partIdFor } from '../work/parts.ts';
 import {
   edgesInto,
-  edgesOf,
   nextNodeId,
   type FaceControl,
   type PartFace,
@@ -69,26 +68,18 @@ const rectOf = (doc: PatchDocument, id: string): Rect | undefined =>
 
 /** Move a wired control above the new backdrop. On a placed face, a saved design also updates its appearance. */
 function placeWiredControl(
-  doc: PatchDocument,
   source: PatchNode,
   panel: Rect,
-  appearance?: Pick<NewNode, 'type' | 'label' | 'style'>,
+  appearance?: Pick<FaceControl, 'type' | 'label' | 'style'>,
 ): Intent[] {
   const id = source.id;
-  if (appearance && appearance.type !== source.type) {
-    // Knob/slider and switch/button pairs share their ports and settings.
-    return [
-      { op: 'removeNode', id },
-      { op: 'addNode', node: { ...source, ...appearance, panel } },
-      ...edgesOf(doc, id).map(edge => ({ op: 'connect' as const, ...edge })),
-    ];
-  }
   const intents: Intent[] = [
     { op: 'setPanel', node: id, panel },
     { op: 'arrange', ids: [id], to: 'front' },
   ];
   if (appearance) {
     intents.push(
+      { op: 'setControlType', node: id, type: appearance.type },
       { op: 'setLabel', node: id, label: appearance.label ?? null },
       { op: 'setStyle', node: id, style: appearance.style ?? null },
     );
@@ -225,7 +216,7 @@ export function faceIntents(
       // One control can drive more than one parameter. Put it in the first slot it drives.
       if (!members.includes(source.id)) {
         controls.push(
-          ...placeWiredControl(doc, source, panel, styled.includes(c) ? appearance : undefined),
+          ...placeWiredControl(source, panel, styled.includes(c) ? appearance : undefined),
         );
         members.push(source.id);
       }
