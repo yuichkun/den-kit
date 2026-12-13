@@ -28,6 +28,28 @@ async function publishCutoff(page: Page) {
   await page.locator('[data-expose="hz"]').click();
 }
 
+it('duplicates a published knob in UI Edit without taking the source input from the original', async () => {
+  const { page, errors } = await openKit(h);
+  await waitCompiled(page);
+  await publishCutoff(page);
+  const inspector = await edit(page);
+  await inspector.locator('[data-layer="knob1"]').click();
+  await page.keyboard.press('Control+KeyD');
+  const duplicate = page.locator('[data-widget=knob2] dk-knob');
+  await duplicate.waitFor();
+  assert.equal(Number(await duplicate.getAttribute('value')), 300);
+  const controls = await page.evaluate(() => {
+    const { knob1, knob2 } = (window as any).__kit.doc.value.nodes;
+    return [knob1.binding, knob2.binding ?? null];
+  });
+  assert.deepEqual(controls, [{ node: 'cut1', port: 'hz' }, null]);
+  await page.keyboard.press('Control+KeyZ');
+  await duplicate.waitFor({ state: 'detached' });
+  assert.ok(await page.locator('[data-widget=knob1] dk-knob').isVisible());
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 it('changes the presentation of a published number and a standalone switch within their families', async () => {
   const { page, errors } = await openKit(h);
   await waitCompiled(page);

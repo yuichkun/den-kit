@@ -100,6 +100,9 @@ import a local copy.
 5. Switch to **UI** and choose **Edit** to arrange controls and decorations.
    Select a control to switch between a knob and slider or a switch and button.
    Select an XY pad to choose two published numbers for its axes.
+   Copy a published control with its source to keep the copy linked to the copied
+   source. Copy the control alone to make an independent control at its current
+   value. An XY pad keeps its links when you copy both axis controls with it.
    The grey area is outside the interface. A checkerboard shows through
    transparent areas inside its outline. With nothing selected, choose **Solid**,
    **Gradient** or **Picture** under **Background**. Use **+** there to layer fills

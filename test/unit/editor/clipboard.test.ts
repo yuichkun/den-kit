@@ -4,6 +4,8 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { copySelection, duplicate, paste } from '../../../src/editor/clipboard.ts';
 import { KitSession } from '../../../src/editor/session.ts';
+import { controlFor } from '../../../src/screen/controls.ts';
+import { controlWithValues } from '../../../src/work/bindings.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { workAssetUses } from '../../../src/work/asset-uses.ts';
 import { bundleHash, extractBundle } from '../../../src/work/library.ts';
@@ -43,6 +45,66 @@ const inside = (session: KitSession, part: string | undefined) =>
 const toasts = (session: KitSession) => session.toasts.value.map(t => t.text);
 
 describe('paste', () => {
+  it('copies the displayed value independently when a published control is pasted alone', async () => {
+    const session = withPart();
+    const knob = controlFor(session.doc.value, catalog, {
+      node: 'cut1',
+      port: 'hz',
+      publish: true,
+    });
+    expect(session.commit(knob.intents).ok).toBe(true);
+    expect(copySelection(session, [knob.id])).toBe(true);
+    expect(session.commit([{ op: 'setValue', node: 'cut1', port: 'hz', value: 500 }]).ok).toBe(
+      true,
+    );
+    // UI edits stay at the top level even if Sound is showing a part.
+    expect(session.enterPart('tone1')).toBe(true);
+    session.seeing.value = { view: 'ui', edit: true, full: false };
+    expect(await paste(session)).toBe(true);
+    const [id] = session.selection.value;
+    const copy = session.doc.value.nodes[id!]!;
+    expect(copy.inside).toBeUndefined();
+    expect(copy.binding).toBeUndefined();
+    expect(copy.values.value).toBe(300);
+    expect(copy.panel).toBeDefined();
+    expect(session.commit([{ op: 'setValue', node: id!, port: 'value', value: 440 }]).ok).toBe(
+      true,
+    );
+    expect(session.doc.value.nodes.cut1!.values.hz).toBe(500);
+    expect(session.doc.value.nodes[knob.id]!.binding?.node).toBe('cut1');
+  });
+
+  it('remaps a published control and both XY axes even when their targets are copied last', async () => {
+    const session = makeSession();
+    const knob = controlFor(session.doc.value, catalog, {
+      node: 'cut1',
+      port: 'hz',
+      publish: true,
+    });
+    const result = session.commit([
+      ...knob.intents,
+      { op: 'addNode', node: { id: 'slider1', type: 'ui.slider', values: { value: 0.6 } } },
+      {
+        op: 'addNode',
+        node: { id: 'pad1', type: 'ui.xy', xyBindings: { x: knob.id, y: 'slider1' } },
+      },
+    ]);
+    if (!result.ok) throw result.error;
+    const before = session.doc.value;
+    expect(await duplicate(session, ['pad1', knob.id, 'slider1', 'cut1'])).toBe(true);
+    const nodes = session.doc.value.nodes;
+    expect(nodes.pad2!.xyBindings).toEqual({ x: 'knob2', y: 'slider2' });
+    expect(nodes.knob2!.binding).toEqual({ node: 'cut2', port: 'hz' });
+    session.undo();
+    expect(session.doc.value.nodes).toEqual(before.nodes);
+    const values = controlWithValues(before, before.nodes.pad1!, catalog).values;
+    expect(await duplicate(session, ['pad1', knob.id])).toBe(true);
+    const partial = session.doc.value.nodes;
+    expect(partial.pad2!.xyBindings).toBeUndefined();
+    expect(partial.pad2!.values).toEqual(values);
+    expect(partial.pad2!.pos).not.toEqual(partial.knob2!.pos);
+  });
+
   it('preserves a mixed group’s layers through paste and reload, regardless of selection order', async () => {
     const session = makeSession();
     const rect = { x: 10, y: 10, w: 80, h: 90 };
