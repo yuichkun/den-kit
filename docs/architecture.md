@@ -134,9 +134,9 @@ the sound to `screen`.
   second origin for the code parts.
 - `player` never changes a work's record. Values moved while playing are the player's own
   state.
-- The web server (den-kit-web) uses the [web release](../RELEASE.md#what-the-release-workflow-does)
-  for the browser editor and shared works. Its manifest lists the supported playable versions
-  and each file's SHA-256. The server supplies the origins and file readers to
+- The server for the browser editor and shared works reads the
+  [web ZIP](../RELEASE.md#what-the-release-workflow-does). Its manifest lists the supported
+  playable versions and each file's SHA-256. The server supplies the origins and file readers to
   [`answerShare`](../sandbox/share.ts). The link page embeds the release's player on one
   origin, and the player embeds the work's code parts on another. The sandbox sets the
   response policy on both and requires revalidation of the uploaded files.
