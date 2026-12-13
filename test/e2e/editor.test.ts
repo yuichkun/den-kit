@@ -60,6 +60,36 @@ async function fresh() {
   await waitCompiled(page);
   return { page, errors };
 }
+/** A work with a dedicated control connected to its input by an inspector cable. */
+async function wireKnob(page: Page, id: string, node: string, port: string) {
+  await page.evaluate(
+    ({ id, node, port }) => {
+      const k = (window as any).__kit;
+      const value = k.doc.value.nodes[node].values[port];
+      const result = k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id,
+            type: 'ui.knob',
+            values: { value },
+            config: { min: 0, max: Math.max(value, 1) },
+            panel: { x: id === 'knob1' ? 16 : 104, y: 16, w: 72, h: 96 },
+            pos: { x: -220, y: 160 },
+          },
+        },
+        {
+          op: 'connect',
+          from: { node: id, port: 'out' },
+          to: { node, port },
+          inspectorControl: true,
+        },
+      ]);
+      if (!result.ok) throw new Error(result.error.message);
+    },
+    { id, node, port },
+  );
+}
 /** Choose a real work file and pause its first asset write until the test releases it. */
 async function startSlowImport(page: Page, whileChoosing?: () => Promise<void>) {
   const data = Uint8Array.of(1, 2, 3);
@@ -1408,9 +1438,8 @@ describe('patch editor', () => {
 
   it('removes a dedicated plugin control and its cable together after reopening, with one undo', async () => {
     const { page, errors } = await fresh();
-    await page.locator('.vue-flow__node[data-id=cut1] header').click();
     const before = await snapshot(page);
-    await page.click('[data-expose=hz]');
+    await wireKnob(page, 'knob1', 'cut1', 'hz');
     const withControl = await snapshot(page);
     await kit(page, k => k.saveNow());
     await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
@@ -1441,7 +1470,7 @@ describe('patch editor', () => {
     const { page, errors } = await fresh();
     await page.locator('.vue-flow__node[data-id=cut1] header').click();
     const cables = await edgeCount(page);
-    await page.click('[data-expose=hz]');
+    await wireKnob(page, 'knob1', 'cut1', 'hz');
     const count = await nodeCount(page);
     await page
       .getByRole('button', { name: /^Remove knob1 and disconnect / })
@@ -1457,7 +1486,7 @@ describe('patch editor', () => {
     await disconnect.click();
     assert.equal(await nodeCount(page), count);
     assert.equal(await edgeCount(page), cables);
-    await page.click('[data-expose=hz]');
+    await wireKnob(page, 'knob2', 'cut1', 'hz');
     await kit(page, k =>
       k.commit([
         {
@@ -1482,62 +1511,80 @@ describe('patch editor', () => {
     await page.close();
   });
 
-  it('exposes an input to the plugin and plays it from there; theme and layout edits are undoable', async () => {
-    const { page } = await fresh();
+  it('publishes an input without changing the patch and unpublishes it after reopening', async () => {
+    const { page, errors } = await fresh();
     await page.locator('.vue-flow__node[data-id="cut1"] header').click();
+    const before = await snapshot(page);
     await page.click('[data-expose="hz"]');
-    const knobId = await kit(
-      page,
-      k => Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob')?.id,
-    );
-    assert.ok(knobId);
-    assert.ok(
-      await kit(page, k =>
-        Object.values<any>(k.doc.value.edges).some(
-          (e: any) => e.to.node === 'cut1' && e.to.port === 'hz',
-        ),
-      ),
-    );
+    const published = await snapshot(page);
+    const { n, e } = JSON.parse(published);
+    const { knob1, ...patch } = n;
+    assert.equal(knob1.type, 'ui.knob');
+    assert.deepEqual(knob1.binding, { node: 'cut1', port: 'hz' });
+    assert.deepEqual(knob1.values, {});
+    assert.deepEqual({ n: patch, e }, JSON.parse(before));
+    assert.ok(await page.locator('[data-published=hz]').isVisible());
+    assert.equal(await page.locator('.vue-flow__node[data-id=knob1]').count(), 0);
+    await kit(page, k => k.saveNow());
+    await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
+    await reloadKit(page);
+    await startAudio(page);
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.equal(await snapshot(page), published);
+    await page.locator('.vue-flow__node[data-id=cut1] header').click();
+    await page.locator('[data-published=hz]').click();
+    assert.equal(await snapshot(page), before);
+    assert.ok(await page.locator('[data-expose=hz]').isVisible());
+    await page.keyboard.press('ControlOrMeta+z');
+    assert.equal(await snapshot(page), published);
+    assert.ok(await page.locator('[data-published=hz]').isVisible());
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    assert.equal(await snapshot(page), before);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('shares one value between patch and plugin and lets the user move the control and undo', async () => {
+    const { page, errors } = await fresh();
+    await page.locator('.vue-flow__node[data-id=cut1] header').click();
+    const edges = () => kit(page, k => k.doc.value.edges);
+    const hz = () => kit(page, k => k.doc.value.nodes.cut1.values.hz);
+    const cables = await edges();
+    const originalHz = await hz();
+    await page.click('[data-expose=hz]');
+    assert.equal(await hz(), originalHz);
+    await typeValue(page, 'hz', '440');
+    assert.equal(await hz(), 440);
     assert.equal((await waitCompiled(page)).status, 'ok');
     await page.click('[data-testid=view-plugin]');
-    const widget = page.locator(`[data-widget="${knobId}"] dk-knob`);
+    const widget = page.locator('[data-widget=knob1] dk-knob');
     // Drag the dial that handles pointerdown, after its shadow DOM is visible.
     // The host also contains the label and value rows.
     const dial = widget.locator('.dial');
     await dial.waitFor({ state: 'visible' });
     await dial.hover(); // waits for the scaled plugin layout and pointer target to settle
-    const before = await kit(
-      page,
-      k =>
-        Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').values.value,
-    );
+    const before = await hz();
+    assert.equal(Number(await widget.getAttribute('aria-valuenow')), before);
     const box = (await dial.boundingBox())!;
     await dragBetween(
       page,
       { x: box.x + box.width / 2, y: box.y + box.height / 2 },
       { x: box.x + box.width / 2, y: box.y - 40 },
     );
-    const after = await kit(
-      page,
-      k =>
-        Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').values.value,
-    );
+    const after = await hz();
     assert.ok(after > before, `${before} → ${after}`);
     // A double-click returns it to the input's default (1000 Hz), not the bottom of its range.
     await dial.dblclick();
-    const reset = await kit(
-      page,
-      k =>
-        Object.values<any>(k.doc.value.nodes).find((n: any) => n.type === 'ui.knob').values.value,
-    );
+    const reset = await hz();
     assert.ok(Math.abs(reset - 1000) < 1e-6, String(reset));
+    assert.deepEqual(await edges(), cables);
+    assert.deepEqual(await kit(page, k => k.doc.value.nodes.knob1.values), {});
     await page.selectOption('[data-testid=plugin-theme]', 'neon');
     assert.equal(await kit(page, k => k.doc.value.panel.theme), 'neon');
     // Edit layout: drag the widget.
     await page.click('[data-testid=plugin-edit]');
-    const cell = page.locator(`[data-widget="${knobId}"]`);
-    const panelRect = () =>
-      page.evaluate(id => (window as any).__kit.doc.value.nodes[id].panel, knobId);
+    const cell = page.locator('[data-widget=knob1]');
+    const panelRect = () => kit(page, k => k.doc.value.nodes.knob1.panel);
     const original = await panelRect();
     const cb = (await cell.boundingBox())!;
     const scale = cb.width / original.w;
@@ -1547,6 +1594,15 @@ describe('patch editor', () => {
     assert.ok(Math.abs(moved.y - original.y - 40 / scale) <= 1, JSON.stringify(moved));
     await page.keyboard.press('Control+z');
     assert.deepEqual(await panelRect(), original);
+    await page.getByTestId('view-patch').click();
+    await frames(page);
+    await page.locator('.vue-flow__node[data-id=cut1] header').click();
+    // The selection on the plugin must leave the patch inspector free for this module.
+    assert.deepEqual(await kit(page, k => k.selection.value), ['cut1']);
+    await page.locator('[data-published=hz]').click();
+    assert.equal(await hz(), reset);
+    assert.deepEqual(await edges(), cables);
+    assert.deepEqual(errors, []);
     await page.close();
   });
 
@@ -1659,9 +1715,7 @@ describe('patch editor', () => {
       [box('in amt')],
     );
     assert.equal((await waitCompiled(page)).status, 'ok');
-    // amt goes on the plugin as a knob, as a person does it.
-    await kit(page, k => k.select(['box1']));
-    await page.click('[data-testid=inspector] [data-expose=amt]');
+    await wireKnob(page, 'knob1', 'box1', 'amt');
     const into = () =>
       kit(page, k =>
         Object.values(k.doc.value.edges)

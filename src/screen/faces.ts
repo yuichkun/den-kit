@@ -124,10 +124,14 @@ export function faceIntents(
     const source = doc.nodes[from.node];
     if (source && params.has(to.port)) sources.set(to.port, source);
   }
+  for (const source of Object.values(doc.nodes)) {
+    if (source.binding?.node === useId && params.has(source.binding.port))
+      sources.set(source.binding.port, source);
+  }
   const wired = new Set([...sources.values()].map(n => n.id));
   const reused = new Set(
     [...sources.values()]
-      .filter(n => n.panel && Object.hasOwn(CONTROL_SIZE, n.type))
+      .filter(n => (n.panel || n.binding) && Object.hasOwn(CONTROL_SIZE, n.type))
       .map(n => n.id),
   );
   const group = faceGroup(useId);
@@ -321,9 +325,12 @@ export function faceFromPlugin(
     const node = doc.nodes[id];
     if (node) {
       if (!node.panel || !CONTROL_OF[node.type]) continue;
-      const wire = Object.values(doc.edges).find(
-        e => e.from.node === id && e.to.node === use.id && params.has(e.to.port),
-      );
+      const wire =
+        node.binding?.node === use.id && params.has(node.binding.port)
+          ? { to: node.binding }
+          : Object.values(doc.edges).find(
+              e => e.from.node === id && e.to.node === use.id && params.has(e.to.port),
+            );
       const type = node.type as FaceControl['type'];
       if (!wire || !(type in CONTROL_SIZE)) {
         notes.push(

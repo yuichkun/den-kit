@@ -77,10 +77,17 @@ import a local copy.
    away lets go of the notes it held. Its All Notes Off lets go of every held note, and
    its All Sound Off stops everything, as `⌘.` does.
 4. Switch to **Plugin**, enter Edit mode, and arrange controls and decorations.
-   Use **+** in the patch inspector’s **Plugin** column to add a control wired to that input.
-   In **Inputs**, **×** removes the control and cable together if the control still
-   serves just that input. **⌥-click** (Alt-click on Windows) keeps the control.
-   For shared controls and manually wired cables, **×** just disconnects the input.
+   Use **+** in the patch inspector’s **Plugin** column to publish an input. Adjust
+   it on the module or on the plugin. **✓** unpublishes it. **Hide control** keeps
+   the parameter available to code and XY pads. In Plugin Edit, select a control
+   to switch between a knob and slider or a switch and button. Select an XY pad
+   to choose two published numbers for its axes.
+   To share one number across inputs, add a **Float** or **Int** from **Values**
+   and connect its output to each input. Drag its number or double-click to type.
+   **Toggle** latches, **Button** stays on while held. **Monitors** shows a signal
+   as a waveform or level. Use **Add to Plugin** in the inspector for these controls.
+   In **Inputs**, **×** disconnects a cable. When it also removes a dedicated
+   control, the tooltip says so. **⌥-click** (Alt-click on Windows) keeps the control.
    In **Edit**, the grey area is outside the plugin. A checkerboard shows through
    transparent areas inside its outline. With nothing selected, choose **Solid**,
    **Gradient** or **Picture** under **Background**. Use **+** there to layer fills

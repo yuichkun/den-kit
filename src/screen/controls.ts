@@ -1,7 +1,5 @@
-// A control on the plugin for a module input: a knob (or a switch for an on/off
-// input) whose range, scale, unit, starting value and the value a double-click
-// returns it to come from the input, put in free space on the plugin. The inspector's
-// Plugin column and the AI's addControl both use ordinary intents.
+// A plugin control can present an input directly, or drive it over a cable. Both
+// take their range, starting value and reset value from the input.
 import { defaultValue, isParamInput, type Catalog, type PortDef } from '../work/catalog.ts';
 import { portLabel } from '../work/port-label.ts';
 import { freeSpotNear } from '../work/layout.ts';
@@ -21,7 +19,8 @@ import { intersects } from './edit.ts';
 import { CANVAS_TEMPLATE } from './inserts.ts';
 import type { Rect } from './spec.ts';
 
-export type ControlType = 'ui.knob' | 'ui.slider' | 'ui.toggle' | 'ui.button';
+import type { ControlType } from '../work/bindings.ts';
+export type { ControlType };
 export { CONTROL_SIZE };
 const UNITS = ['Hz', 's', 'dB', 'oct', 'st', 'mix', 'gain', 'ratio', 'note'];
 
@@ -56,6 +55,8 @@ export function knobConfig(port: PortDef): {
 export interface ControlRequest {
   node: string;
   port: string;
+  /** Bind directly to the input and leave its patch wiring alone. */
+  publish?: boolean;
   /** The inspector's + and × are paired on this cable. */
   fromInspector?: true;
   /** Knob by default (a switch for an on/off input). */
@@ -127,7 +128,7 @@ export function freshId(
   }
 }
 
-/** The intents that add the control and wire it to the input (throws ControlError with what to do instead). */
+/** The intents that put the requested control on the plugin. */
 export function controlFor(
   doc: PatchDocument,
   catalog: Catalog,
@@ -189,7 +190,7 @@ export function controlFor(
     values: { value: gate ? Boolean(current) : Number(current) },
     pos: { x: node.pos.x - 220, y: node.pos.y + 40 },
   };
-  widget.pos = freeSpotNear(doc, catalog, widget, widget.pos);
+  if (!req.publish) widget.pos = freeSpotNear(doc, catalog, widget, widget.pos);
   if (!gate) {
     // The dial range can be narrower than the input's legal range.
     const config = knobConfig(port);
@@ -201,6 +202,14 @@ export function controlFor(
       widget.config.initial = Math.min(config.max, Math.max(config.min, port.default));
   }
   if (req.style) widget.style = req.style;
+  if (req.publish) {
+    widget.binding = { node: node.id, port: port.id };
+    widget.values = {};
+    widget.pos = { x: 0, y: 0 };
+    if (node.type === 'kit.value' && !req.label)
+      widget.label = node.label ?? (node.config.integer ? 'Int' : 'Float');
+    return { intents: [{ op: 'addNode', node: widget }], id, widget, placed: !!spot };
+  }
   return {
     intents: [
       { op: 'addNode', node: widget },

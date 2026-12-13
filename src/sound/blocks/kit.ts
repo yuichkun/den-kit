@@ -2,7 +2,7 @@
 // IO, History, codebox, comments and UI widgets. Primitives emit unworklet core
 // expressions directly; den helpers (modulatePitch/modulateCutoff) are reused so
 // starter patches match den's own engines.
-import type { NodeDef, PortDef } from '../../work/catalog.ts';
+import { clampPortValue, type NodeDef, type PortDef } from '../../work/catalog.ts';
 import { MAX_COUNT, type PatchNode } from '../../work/schema.ts';
 import { position, random01 } from '../../work/stacks.ts';
 
@@ -25,6 +25,34 @@ const BIG = 1e6;
 
 const LFO = { module: '@denaudio/den/lfo', names: ['modulatePitch', 'modulateCutoff'] } as const;
 
+const units = ['', 'Hz', 's', 'dB', 'oct', 'st', 'mix', 'gain', 'ratio', 'note'] as const;
+const valueUnit = (node: PatchNode) => units.find(u => u === node.config.unit) || undefined;
+const displayOptions = [
+  { id: 'scale', kind: 'enum', options: ['linear', 'log'], default: 'linear' },
+  { id: 'unit', kind: 'enum', options: units, default: '' },
+] as const;
+
+/** Each end left open keeps the full input range and a shorter turn of the dial. */
+function numberInput(node: PatchNode): PortDef {
+  const { min, max, initial, scale } = node.config;
+  const integer = node.config.integer === true;
+  const endpoint = (v: number) => (integer ? Math.round(v) : v);
+  const lo = typeof min === 'number' ? endpoint(min) : -BIG;
+  const hi = typeof max === 'number' ? endpoint(max) : BIG;
+  const start = integer ? 0 : -1;
+  const end = integer ? 127 : 1;
+  const span = end - start;
+  const port = sig('value', 0, lo, hi, {
+    integer,
+    scale: scale === 'log' ? 'log' : 'linear',
+    unit: valueUnit(node),
+    uiMin: min === undefined ? (hi > start ? start : Math.max(-BIG, hi - span)) : lo,
+    uiMax: max === undefined ? (lo < end ? end : Math.min(BIG, lo + span)) : hi,
+  });
+  port.default = clampPortValue(port, typeof initial === 'number' ? initial : 0);
+  return port;
+}
+
 export const kitPrimitives: NodeDef[] = [
   {
     type: 'kit.value',
@@ -32,12 +60,32 @@ export const kitPrimitives: NodeDef[] = [
     kind: 'prim',
     title: 'Value',
     category: 'math',
-    summary: 'A constant you can turn (an AudioParam).',
-    keywords: ['constant', 'number', 'knob', 'offset'],
-    config: [],
-    inputs: [sig('value', 0, -BIG, BIG, { uiMin: -1, uiMax: 1 })],
+    summary: 'A number you can turn or type. Integer mode rounds the input to whole numbers.',
+    keywords: ['constant', 'number', 'knob', 'offset', 'float', 'value'],
+    config: [
+      {
+        id: 'integer',
+        kind: 'boolean',
+        default: false,
+        doc: 'Round the value, limits and reset value to whole numbers.',
+      },
+      { id: 'min', kind: 'number', placeholder: '−1000000', min: -BIG, max: BIG },
+      { id: 'max', kind: 'number', placeholder: '1000000', min: -BIG, max: BIG },
+      ...displayOptions,
+      {
+        id: 'initial',
+        kind: 'number',
+        placeholder: '0',
+        min: -BIG,
+        max: BIG,
+        doc: 'The value a double-click returns to, kept within the range.',
+      },
+    ],
+    inputs: node => [numberInput(node)],
     outputs: [out()],
-    prim: i => ({ out: i.value! }),
+    prim: (i, node) => ({
+      out: node.config.integer === true ? `${i.value}.add(0.5).floor()` : i.value!,
+    }),
   },
   {
     type: 'kit.add',
@@ -668,18 +716,13 @@ const valuePort = (node: PatchNode, id = 'value'): PortDef => {
     min,
     max,
     scale: node.config.scale === 'log' ? 'log' : 'linear',
+    unit: valueUnit(node),
   };
 };
 const widgetRange = [
   { id: 'min', kind: 'number', default: 0, min: -BIG, max: BIG },
   { id: 'max', kind: 'number', default: 1, min: -BIG, max: BIG },
-  { id: 'scale', kind: 'enum', options: ['linear', 'log'], default: 'linear' },
-  {
-    id: 'unit',
-    kind: 'enum',
-    options: ['', 'Hz', 's', 'dB', 'oct', 'st', 'mix', 'gain', 'ratio', 'note'],
-    default: '',
-  },
+  ...displayOptions,
   {
     id: 'initial',
     kind: 'number',

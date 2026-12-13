@@ -25,7 +25,7 @@ import { createsCycle } from '../work/scope.ts';
 import type { Intent } from '../work/ops.ts';
 import { assetsOf } from '../work/ui.ts';
 import { typeOfPath } from '../work/files.ts';
-import type { PatchEdge } from '../work/schema.ts';
+import { isPluginOnly, type PatchNode, type PatchEdge } from '../work/schema.ts';
 import { scopeHere } from '../work/parts.ts';
 import { copiesOf } from '../work/stacks.ts';
 import { useKeys, useSession } from './context.ts';
@@ -75,7 +75,7 @@ const gridAt = (screen: Point) => onGrid(flow.screenToFlowCoordinate(screen));
 const dragging = ref<Record<string, Point>>({});
 
 // Inside a part the view shows its nodes; problems found in the use we came through are shown on them.
-const here = (node: { inside?: string }) => node.inside === session.scope.value;
+const here = (node: PatchNode) => !isPluginOnly(node) && node.inside === session.scope.value;
 const issuesByNode = computed(() => {
   const map = new Map<string, typeof session.issues.value>();
   const path = session.partPath.value;
@@ -102,6 +102,18 @@ const nodes = computed(() => {
   const connected = new Map<string, string[]>();
   for (const e of Object.values(doc.edges))
     (connected.get(e.to.node) ?? connected.set(e.to.node, []).get(e.to.node)!).push(e.to.port);
+  const published = new Map<string, string[]>();
+  for (const n of Object.values(doc.nodes)) {
+    const target =
+      n.binding ??
+      (!n.patchOnly && session.catalog.find(n.type)?.kind === 'widget'
+        ? { node: n.id, port: 'value' }
+        : null);
+    if (target)
+      (published.get(target.node) ?? published.set(target.node, []).get(target.node)!).push(
+        target.port,
+      );
+  }
   const list = Object.values(doc.nodes)
     .filter(here)
     .map(node => ({
@@ -113,6 +125,7 @@ const nodes = computed(() => {
         node,
         issues: issuesByNode.value.get(node.id) ?? [],
         connected: connected.get(node.id) ?? [],
+        published: published.get(node.id),
         scope: scopeOf(node.id),
         touch: touches.value.get(node.id),
       },
@@ -339,7 +352,9 @@ function onNodesChange(changes: NodeChange[]) {
         if (node) node.selected = true;
       } else set.delete(c.id);
     }
-  session.select([...set].filter(id => session.doc.value.nodes[id]));
+  session.select(
+    [...set].filter(id => session.doc.value.nodes[id] && here(session.doc.value.nodes[id]!)),
+  );
 }
 function onEdgesChange(changes: EdgeChange[]) {
   const set = new Set(selectedEdges.value);
@@ -591,7 +606,9 @@ function addAt(type: string, x: number, y: number) {
   }
   const node = type.startsWith('part:')
     ? { type: 'kit.part', part: type.slice(5), pos, inside }
-    : { type, pos, inside };
+    : type === 'kit.int'
+      ? { type: 'kit.value', pos, inside, config: { integer: true } }
+      : { type, pos, inside, ...(type.startsWith('ui.') && { patchOnly: true as const }) };
   const r = commit([{ op: 'addNode', node }], `Add ${type}`);
   if (r.ok) selectAdded(r.created);
 }
@@ -794,15 +811,24 @@ function keptBoxes() {
   const epoch = session.loadEpoch.value;
   return () =>
     Object.fromEntries(
-      Object.values(session.doc.value.nodes).map(n => {
-        const size = session.loadEpoch.value === epoch ? sizes[n.id] : undefined;
-        return [n.id, { x: n.pos.x, y: n.pos.y, w: size?.w ?? 160, h: size?.h ?? 100 }];
-      }),
+      Object.values(session.doc.value.nodes)
+        .filter(n => !isPluginOnly(n))
+        .map(n => {
+          const size = session.loadEpoch.value === epoch ? sizes[n.id] : undefined;
+          return [n.id, { x: n.pos.x, y: n.pos.y, w: size?.w ?? 160, h: size?.h ?? 100 }];
+        }),
     );
 }
 /** Drawing on the patch: the pen is in hand while the person looks at the patch. */
 const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'patch');
 onMounted(() => {
+  // Returning from Plugin Edit selects the module that owns the parameter.
+  const selected = session.selection.value;
+  const modules = session.doc.value.nodes;
+  if (selected.some(id => modules[id] && isPluginOnly(modules[id]!))) {
+    const owners = selected.map(id => modules[id]?.binding?.node ?? id);
+    session.select([...new Set(owners.filter(id => modules[id] && here(modules[id]!)))]);
+  }
   window.addEventListener('keydown', onKey);
   window.addEventListener('keydown', onEnter, true);
   session.viewDetails = viewDetails;

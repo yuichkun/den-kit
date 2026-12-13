@@ -3,7 +3,8 @@
 // (×N), inputs, part, face and My parts actions, or what several selected modules share.
 import { computed, ref, watch } from 'vue';
 import { isParamInput, type ConfigDef, type PortDef } from '../work/catalog.ts';
-import type { ConfigValue, PatchEdge } from '../work/schema.ts';
+import { publishedInputs } from '../work/bindings.ts';
+import { isPluginOnly, type ConfigValue, type PatchEdge } from '../work/schema.ts';
 import {
   RANGE_UNITS,
   membersOf,
@@ -17,9 +18,11 @@ import { describeDiff } from '../work/library.ts';
 import { describeFace } from '../work/face.ts';
 import { faceOnPlugin } from '../screen/faces.ts';
 import { useKeys, useSession } from './context.ts';
-import { composing } from './keys.ts';
 import { vLabelled } from './labelled.ts';
 import { ControlError, controlFor, removableControl } from '../screen/controls.ts';
+import { typed, dropWhenChanged } from './inspector-draft.ts';
+import ConfigFields from './ConfigFields.vue';
+import PublishedControl from './PublishedControl.vue';
 import ValueField from './ValueField.vue';
 import InputSelect from './InputSelect.vue';
 import StackSection from './StackSection.vue';
@@ -30,11 +33,12 @@ import { assetsOf } from '../work/ui.ts';
 const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
 const session = useSession();
 const keyName = useKeys();
-const node = computed(() =>
-  session.selection.value.length === 1
-    ? session.doc.value.nodes[session.selection.value[0]!]
-    : undefined,
-);
+const node = computed(() => {
+  if (session.selection.value.length !== 1) return;
+  const selected = session.doc.value.nodes[session.selection.value[0]!];
+  return selected && !isPluginOnly(selected) ? selected : undefined;
+});
+const published = computed(() => publishedInputs(session.doc.value, node.value?.id ?? ''));
 const def = computed(() => (node.value ? session.catalog.find(node.value.type) : undefined));
 const scope = computed(() =>
   node.value
@@ -55,39 +59,6 @@ watch(
   },
   { immediate: true },
 );
-/**
- * Text typed in a field, kept with the module or part it was typed for: a press on the
- * empty patch empties the selection before the field's change arrives, and the change saves it
- * there. Esc drops it, and the field shows what the work has again. So does a change of the
- * work to what the field shows (the AI's, an undo), which never leaves text the person no
- * longer sees to be saved over it.
- */
-function typed() {
-  let draft: { for: string; text: string } | null = null;
-  return {
-    input(id: string, e: Event) {
-      draft = { for: id, text: (e.target as HTMLInputElement | HTMLTextAreaElement).value };
-    },
-    take() {
-      const d = draft;
-      draft = null;
-      return d;
-    },
-    drop(id: string) {
-      if (draft?.for === id) draft = null;
-    },
-  };
-}
-/** Drops what was typed for a module or part when the work changes what its field shows (`shows`: its id and the text). */
-function dropWhenChanged(
-  field: ReturnType<typeof typed>,
-  shows: () => readonly [id: string | undefined, text: string | undefined],
-) {
-  watch(shows, ([id, text], [was, wasText]) => {
-    // Another module or part in the field is not a change of the work: the text stays for the one it was typed for.
-    if (id !== undefined && id === was && text !== wasText) field.drop(id);
-  });
-}
 const typedLabel = typed();
 dropWhenChanged(typedLabel, () => [node.value?.id, node.value?.label]);
 function saveLabel() {
@@ -161,40 +132,13 @@ function commit(...args: Parameters<typeof session.commit>) {
 function setConfig(c: ConfigDef, value: ConfigValue | null, id = node.value!.id) {
   return commit([{ op: 'setConfig', node: id, key: c.id, value }]);
 }
-/** A number typed in a setting's field, saved for the module it was typed for (as a name is).
- * An incomplete number in an initially empty field blurs without a change event. */
-const typedConfig = typed();
-const savedConfig = computed(() => node.value && JSON.stringify(node.value.config));
-const effectiveConfig = computed(() => node.value && session.catalog.config(node.value));
-dropWhenChanged(typedConfig, () => [node.value?.id, savedConfig.value]);
-function restoreConfig(c: ConfigDef, e: Event, n = node.value) {
-  const field = e.target as HTMLInputElement;
-  field.value = String(n ? (session.catalog.config(n)[c.id] ?? '') : '');
-}
-function cancelConfig(c: ConfigDef, e: KeyboardEvent) {
-  if (composing(e)) return;
-  typedConfig.take();
-  restoreConfig(c, e);
-}
-function saveConfig(c: ConfigDef, e: Event) {
-  const d = typedConfig.take();
-  const n = d && session.doc.value.nodes[d.for];
-  if (!n) return;
-  const value = d.text.trim() === '' ? null : Number(d.text);
-  const valid =
-    value === null
-      ? c.default === undefined && !(e.target as HTMLInputElement).validity.badInput
-      : Number.isFinite(value);
-  if (valid && setConfig(c, value, n.id).ok) return;
-  restoreConfig(c, e, n);
-}
 function expose(port: string) {
   let made;
   try {
     made = controlFor(session.doc.value, session.catalog, {
       node: node.value!.id,
       port,
-      fromInspector: true,
+      publish: true,
     });
   } catch (error) {
     if (error instanceof ControlError) {
@@ -203,7 +147,7 @@ function expose(port: string) {
     }
     throw error;
   }
-  const r = commit(made.intents, { label: `Expose ${port} to panel` });
+  const r = commit(made.intents, { label: `Publish ${port}` });
   if (r.ok)
     session.toast(
       'info',
@@ -644,6 +588,10 @@ function updateMine() {
           <label>Input</label><InputSelect />
         </div>
       </div>
+      <div v-if="def.kind === 'widget'" class="section">
+        <h3>Plugin</h3>
+        <PublishedControl :control="node" />
+      </div>
       <div v-if="assetDefs.length" class="section">
         <h3>Files</h3>
         <div v-for="c in assetDefs" v-labelled :key="c.id" class="row" :title="c.doc">
@@ -662,46 +610,7 @@ function updateMine() {
       </div>
       <div v-if="configDefs.length" class="section">
         <h3>Construction (recompiles)</h3>
-        <!-- Keep native number drafts through unrelated redraws, such as a recompile finishing. -->
-        <div
-          v-for="c in configDefs"
-          :key="c.id"
-          v-memo="[node.id, savedConfig, c]"
-          v-labelled
-          class="row"
-          :title="c.doc"
-        >
-          <label>{{ c.label ?? c.id }}</label>
-          <select
-            v-if="c.kind === 'enum'"
-            :value="String(effectiveConfig?.[c.id])"
-            :data-config="c.id"
-            @change="setConfig(c, ($event.target as HTMLSelectElement).value)"
-          >
-            <option v-for="o in c.options" :key="o" :value="o">{{ o || '—' }}</option>
-          </select>
-          <input
-            v-else-if="c.kind === 'boolean'"
-            type="checkbox"
-            :checked="Boolean(effectiveConfig?.[c.id])"
-            :data-config="c.id"
-            @change="setConfig(c, ($event.target as HTMLInputElement).checked)"
-          />
-          <input
-            v-else
-            type="number"
-            :value="effectiveConfig?.[c.id]"
-            :placeholder="c.placeholder"
-            :min="c.min"
-            :max="c.max"
-            :step="c.integer ? 1 : 'any'"
-            :data-config="c.id"
-            @input="typedConfig.input(node.id, $event)"
-            @keydown.escape="cancelConfig(c, $event)"
-            @change="saveConfig(c, $event)"
-            @blur="($event.target as HTMLInputElement).validity.badInput && saveConfig(c, $event)"
-          />
-        </div>
+        <ConfigFields :node="node" />
       </div>
       <div v-for="group in inputGroups" :key="group.title" class="section inputs">
         <h3>{{ group.title }}</h3>
@@ -779,6 +688,20 @@ function updateMine() {
               {{ paramOf(p) ? '◆' : '◇' }}
             </button>
             <button
+              v-else-if="published.has(p.id)"
+              class="action target published"
+              :data-published="p.id"
+              :aria-label="`Unpublish ${p.label ?? p.id}`"
+              :title="`Unpublish ${published.get(p.id)!.label ?? p.id} from the plugin`"
+              @click="
+                commit([{ op: 'removeNode', id: published.get(p.id)!.id }], {
+                  label: 'Unpublish input',
+                })
+              "
+            >
+              ✓
+            </button>
+            <button
               v-else-if="!node.inside && !p.hidden"
               class="action target"
               :aria-label="`Add ${p.label ?? p.id} to Plugin`"
@@ -801,6 +724,14 @@ function updateMine() {
                     : String(p.default)
           }}</span>
         </div>
+      </div>
+      <div v-if="published.size" class="section">
+        <h3>Plugin</h3>
+        <PublishedControl
+          v-for="control of published.values()"
+          :key="control.id"
+          :control="control"
+        />
       </div>
       <StackSection v-if="stackable(session.catalog, node.type)" :node="node" />
       <div v-if="!usedPart && (def.summary || def.doc)" class="section">
@@ -953,6 +884,14 @@ function updateMine() {
 }
 .inputs .action:hover {
   background: color-mix(in srgb, var(--text-primary) 8%, var(--app-chrome));
+}
+.action.published {
+  color: var(--text-on-ink);
+  background: var(--ink);
+  font-weight: 700;
+}
+.inputs .action.published:hover {
+  color: var(--text-primary);
 }
 .action.glide span {
   display: grid;

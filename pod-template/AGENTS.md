@@ -92,8 +92,8 @@ The same part can be placed several times with different props.
   id is a type error.
 - `kit.set(id, v)`, `kit.setNorm(id, n)`, `kit.begin()` / `kit.end()` — move a
   control; the sound follows at once and the musician can undo it. To move a
-  sound parameter that has no control yet, add one in the patch first (a knob
-  wired to that input; it need not be on the plugin).
+  sound parameter that has no control yet, publish its input in the patch
+  inspector. The control can stay hidden on the plugin.
 - `behaviors` — how den-kit's own controls respond to input, without their look:
   `createKnob`, `createSlider`, `createButton`, `createSwitch`, `createXYPad`,
   `createKeyboard`, `createMeter`. `behaviors.listen(element, behavior)` feeds a

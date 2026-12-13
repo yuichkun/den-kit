@@ -9,6 +9,7 @@ import { partUses } from '../work/parts.ts';
 import { latest } from '../work/library.ts';
 import { useKeys, useSession } from './context.ts';
 import { typeGroup } from './grid-style.ts';
+import { patchBlocks, patchCategory } from './patch-palette.ts';
 
 const emit = defineEmits<{ (e: 'add', type: string): void }>();
 const session = useSession();
@@ -23,7 +24,8 @@ const CATEGORIES = [
   ['dynamics', 'Dynamics'],
   ['math', 'Math'],
   ['io', 'I/O'],
-  ['ui', 'Plugin UI'],
+  ['values', 'Values'],
+  ['monitors', 'Monitors'],
   ['code', 'Code'],
   ['part', 'Parts'],
   ['mine', 'My parts'],
@@ -68,19 +70,8 @@ const mine = computed<Tile[]>(() =>
 const list = computed<Tile[]>(() => {
   const q = query.value.trim().toLowerCase();
   const inside = !!session.scope.value;
-  const all: Tile[] = [
-    ...parts.value,
-    ...mine.value,
-    ...session.catalog
-      .list()
-      .filter(
-        d =>
-          d.palette !== 'never' &&
-          (d.palette !== 'inside' || inside) &&
-          !(inside && (d.kind === 'widget' || d.singleton)),
-      ),
-  ];
-  if (!q) return all.filter(d => d.category === category.value);
+  const all: Tile[] = [...parts.value, ...mine.value, ...patchBlocks(session.catalog, inside, !!q)];
+  if (!q) return all.filter(d => patchCategory(d) === category.value);
   return all.filter(d =>
     [d.title, d.type, d.summary, ...(d.keywords ?? [])].join(' ').toLowerCase().includes(q),
   );
@@ -93,7 +84,11 @@ function drag(e: DragEvent, type: string) {
 const added = (d: Tile) => ({ id: '', type: d.type, pos: { x: 0, y: 0 }, config: {}, values: {} });
 const ins = (d: Tile) =>
   (typeof d.inputs === 'function' ? d.inputs(added(d)) : d.inputs)
-    .filter(p => p.role === 'audio' || p.type === 'gate')
+    .filter(
+      p =>
+        !p.hidden &&
+        (p.role === 'audio' || p.type === 'gate' || d.type === 'kit.value' || d.type === 'kit.int'),
+    )
     .slice(0, 2);
 const outs = (d: Tile) => (typeof d.outputs === 'function' ? [] : d.outputs).slice(0, 2);
 /** A tile looks like a small module of its type; parts and My parts carry no type color. */

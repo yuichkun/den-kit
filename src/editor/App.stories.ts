@@ -3,6 +3,7 @@
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, waitFor } from 'storybook/test';
+import { emptyDocument } from '../work/schema.ts';
 import { kitFiles } from '../screen/kit-files.ts';
 import type { PodFactory } from '../host/index.ts';
 import { PodSession } from '../workspace/pod-session.ts';
@@ -51,6 +52,38 @@ type Story = StoryObj;
 
 /** A work open in the patch view, with the sound running and the AI panel beside it. */
 export const Window: Story = shell(true);
+
+/** A published frequency stays on the oscillator, with the same knob on the plugin. */
+export const PublishedInput: Story = {
+  render: () => {
+    const session = storySession(emptyDocument('Oscillator'));
+    session.engineState.value = 'running';
+    session.commit([
+      { op: 'addNode', node: { id: 'osc1', type: 'den.oscillator', pos: { x: 0, y: 0 } } },
+      {
+        op: 'addNode',
+        node: { id: 'gain1', type: 'kit.gain', pos: { x: 252, y: 0 }, values: { gain: 0.1 } },
+      },
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out', pos: { x: 456, y: 0 } } },
+      { op: 'connect', from: { node: 'osc1', port: 'out' }, to: { node: 'gain1', port: 'in' } },
+      { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+    ]);
+    session.select(['osc1']);
+    return mount(session, () => h(App, { session }));
+  },
+  play: async context => {
+    await meta.play(context);
+    const canvas = context.canvasElement;
+    const modules = () => canvas.querySelectorAll('.vue-flow__node').length;
+    const before = modules();
+    canvas.querySelector<HTMLButtonElement>('[data-expose=frequency]')!.click();
+    await waitFor(() =>
+      expect(canvas.querySelector('[data-published-port=frequency]')).toBeVisible(),
+    );
+    await expect(modules()).toBe(before);
+    await expect(canvas.querySelector('[data-node=osc1] .grid-knob')).toBeVisible();
+  },
+};
 
 /** The work's Assets, reached directly from the rail. */
 export const Assets: Story = {

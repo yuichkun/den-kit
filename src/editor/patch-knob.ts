@@ -18,6 +18,7 @@ export function patchKnobRange(port: PortDef) {
     position: (value: number) => (span === 0 ? 0 : (toAxis(value) - start) / span),
     valueAt(position: number, digits: number) {
       const value = fromAxis(start + position * span);
+      if (port.integer) return clampPortValue(port, value);
       // Outside the dial, a small step can be much smaller than the displayed precision.
       const precision = position < 0 || position > 1 ? 15 : digits;
       return clampPortValue(port, Number(value.toPrecision(precision)));

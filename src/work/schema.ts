@@ -7,8 +7,9 @@ import type { WorkFile } from './files.ts';
 import { emptyUi, type PluginUi, type UiElement, type WidgetStyle } from './ui.ts';
 
 export const PATCH_SCHEMA = 'den-kit/patch';
-/** The document version den-kit reads and writes; documents of other versions are not read. */
-export const PATCH_VERSION = 5;
+/** The base document format and the version required by input bindings and configurable values. */
+export const BASE_PATCH_VERSION = 5;
+export const PATCH_VERSION = 6;
 
 export type NodeId = string;
 export type EdgeId = string;
@@ -48,6 +49,12 @@ export interface PatchNode {
   values: Record<PortId, Value>;
   /** Position in the panel (presentation) view. Only widgets are shown there. */
   panel?: PanelRect;
+  /** A plugin control for a patch input. The input owns the value. */
+  binding?: PortRef;
+  /** The two numeric controls a plugin pad operates, in their own ranges. */
+  xyBindings?: { x: NodeId; y: NodeId };
+  /** A standalone patch control the plugin cannot see. */
+  patchOnly?: true;
   /** Codebox source (core API module). */
   code?: string;
   /** Codebox-declared ports. */
@@ -150,6 +157,11 @@ export interface PartDef {
 export interface PortRef {
   node: NodeId;
   port: PortId;
+}
+
+/** These presentations have no position or cables on the patch. */
+export function isPluginOnly(node: PatchNode): boolean {
+  return !!(node.binding || node.xyBindings || node.type === 'ui.keyboard');
 }
 export interface PatchEdge {
   id: EdgeId;

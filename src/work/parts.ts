@@ -184,7 +184,17 @@ export function partInterface(
     };
     const label = p.label ?? port.label;
     if (label) d.label = label;
-    for (const key of ['min', 'max', 'uiMin', 'uiMax', 'scale', 'unit', 'roles', 'doc'] as const)
+    for (const key of [
+      'min',
+      'max',
+      'uiMin',
+      'uiMax',
+      'integer',
+      'scale',
+      'unit',
+      'roles',
+      'doc',
+    ] as const)
       if (port[key] !== undefined)
         (d as unknown as Record<string, unknown>)[key] = clone(port[key]);
     if (p.range && port.type !== 'gate') {

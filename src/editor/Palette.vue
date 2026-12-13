@@ -8,6 +8,7 @@ import { partUses } from '../work/parts.ts';
 import { useSession } from './context.ts';
 import { composing } from './keys.ts';
 import { fitPopupStyle } from './popup-fit.ts';
+import { patchBlocks, patchCategory } from './patch-palette.ts';
 
 /**
  * `at`: where its top left corner goes in the patch, which it moves to fit the patch. `rise`: it
@@ -39,7 +40,8 @@ const order = [
   'fx',
   'dynamics',
   'math',
-  'ui',
+  'values',
+  'monitors',
   'code',
   'io',
 ];
@@ -71,16 +73,9 @@ const mine = computed<Entry[]>(() =>
 const matches = computed<Entry[]>(() => {
   const q = query.value.trim().toLowerCase();
   const inside = !!session.scope.value;
-  // Inside a part: no controls or singletons (they stay in the main patch), and its inputs and outputs can be added.
-  const blocks = session.catalog
-    .list()
-    .filter(
-      d =>
-        d.palette !== 'never' &&
-        (d.palette !== 'inside' || inside) &&
-        !(inside && (d.kind === 'widget' || d.singleton)) &&
-        !(d.singleton && Object.values(session.doc.value.nodes).some(n => n.type === d.type)),
-    );
+  const blocks = patchBlocks(session.catalog, inside, !!q).filter(
+    d => !(d.singleton && Object.values(session.doc.value.nodes).some(n => n.type === d.type)),
+  );
   const all: Entry[] = [...parts.value, ...mine.value, ...blocks];
   const scored = all
     .map(d => {
@@ -101,7 +96,7 @@ const matches = computed<Entry[]>(() => {
     .sort(
       (a, b) =>
         b.score - a.score ||
-        order.indexOf(a.d.category) - order.indexOf(b.d.category) ||
+        order.indexOf(patchCategory(a.d)) - order.indexOf(patchCategory(b.d)) ||
         a.d.title.localeCompare(b.d.title),
     )
     .map(x => x.d);
@@ -157,7 +152,7 @@ function key(e: KeyboardEvent) {
       ref="input"
       v-model="query"
       type="text"
-      placeholder="Add a block… (osc, filter, delay, knob)"
+      placeholder="Add a block… (osc, filter, delay, float)"
       role="combobox"
       aria-label="Add a block"
       aria-autocomplete="list"
@@ -176,7 +171,7 @@ function key(e: KeyboardEvent) {
     >
       <!-- prettier-ignore -->
       <li v-for="(d, i) in matches" :id="optionId(i)" :key="d.type" role="option" :aria-selected="i === active" :class="{ active: i === active }" :data-type="d.type" @mousemove="active = i" @click="emit('pick', d.type)">
-        <b>{{ d.title }}</b> <span class="cat">{{ d.category === 'mine' ? 'my part' : d.category }}</span>
+        <b>{{ d.title }}</b> <span class="cat">{{ d.category === 'mine' ? 'my part' : patchCategory(d) }}</span>
         <div class="muted">{{ d.summary }}</div>
       </li>
       <li v-if="!matches.length" class="muted" role="option" aria-disabled="true">

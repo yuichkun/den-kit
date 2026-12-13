@@ -234,6 +234,8 @@ export function checkPlugin(doc: PatchDocument, catalog: Catalog): PluginIssue[]
   for (const w of widgets) {
     if (
       PLAYED.has(w.type) &&
+      !w.binding &&
+      !w.xyBindings &&
       !Object.values(doc.edges).some(e => e.from.node === w.id) &&
       !new RegExp(`['"\`]${w.id}['"\`]`).test(canvasCode)
     ) {

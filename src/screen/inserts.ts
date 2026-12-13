@@ -135,6 +135,7 @@ export function insertIntents(
   const rect: Rect = { x: Math.round(at.x - w / 2), y: Math.round(at.y - h / 2), w, h };
   const controls = Object.values(doc.nodes).filter(
     n =>
+      !n.patchOnly &&
       n.type.startsWith('ui.') &&
       n.type !== 'ui.keyboard' &&
       n.type !== 'ui.scope' &&
@@ -178,7 +179,7 @@ export function insertIntents(
     case 'svg':
       return element({ kind: 'svg', svg: SVG_TEMPLATE });
     case 'led': {
-      const toggle = Object.values(doc.nodes).find(n => n.type === 'ui.toggle');
+      const toggle = Object.values(doc.nodes).find(n => !n.patchOnly && n.type === 'ui.toggle');
       return element({
         kind: 'led',
         bind: options.bind ?? toggle?.id ?? '@level',

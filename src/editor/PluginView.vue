@@ -27,7 +27,7 @@ import {
 import { hasAssetDrag, takeAssetDrop } from './asset-drag.ts';
 import { backgroundLayers, colourPreview, type ColourPreview } from './plugin/colour-preview.ts';
 import { freeSpot } from '../screen/controls.ts';
-import { pluginSpec } from '../screen/build.ts';
+import { panelWidgets, pluginSpec } from '../screen/build.ts';
 import {
   align,
   distribute,
@@ -97,15 +97,11 @@ const textDraft = ref('');
 const W = computed(() => doc.value.panel.width);
 const H = computed(() => doc.value.panel.height);
 const frame = computed<Rect>(() => ({ x: 0, y: 0, w: W.value, h: H.value }));
-const placed = computed(() =>
-  Object.values(doc.value.nodes)
-    .filter(n => n.panel && CONTROL_OF[n.type] && session.catalog.find(n.type)?.kind === 'widget')
-    .map(n => n.id),
-);
+const placed = computed(() => panelWidgets(doc.value, session.catalog).map(n => n.id));
 const hasInput = computed(() => Object.values(doc.value.nodes).some(n => n.type === 'kit.audioIn'));
 const hiddenWidgets = computed(() =>
   Object.values(doc.value.nodes).filter(
-    n => !n.panel && session.catalog.find(n.type)?.kind === 'widget',
+    n => !n.patchOnly && !n.panel && session.catalog.find(n.type)?.kind === 'widget',
   ),
 );
 const stack = computed(() => stackOrder(doc.value.ui, placed.value));

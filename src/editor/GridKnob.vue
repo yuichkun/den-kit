@@ -5,7 +5,7 @@
 // when it is let go, also when the release is lost: on a move with the main button up,
 // or when the browser takes the pointer capture away.
 import { computed, ref } from 'vue';
-import type { PortDef } from '../work/catalog.ts';
+import { clampPortValue, type PortDef } from '../work/catalog.ts';
 import { patchKnobRange } from './patch-knob.ts';
 import { formatValue } from './grid-style.ts';
 
@@ -86,11 +86,19 @@ function down(e: PointerEvent) {
 }
 function wheel(e: WheelEvent) {
   if (props.disabled) return;
+  if (e.ctrlKey || e.metaKey) return;
+  const direction = Math.sign(e.deltaY || (e.shiftKey ? e.deltaX : 0));
+  if (!direction) return;
   e.preventDefault();
   e.stopPropagation();
   emit(
     'change',
-    range.value.valueAt(u.value - Math.sign(e.deltaY) * (e.shiftKey ? 0.005 : 0.02), 6),
+    props.port.integer
+      ? clampPortValue(
+          props.port,
+          props.value - direction * Math.sign(range.value.max - range.value.min),
+        )
+      : range.value.valueAt(u.value - direction * (e.shiftKey ? 0.005 : 0.02), 6),
     `wheel-${Math.floor(Date.now() / 600)}`,
   );
 }

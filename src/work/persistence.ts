@@ -1,6 +1,7 @@
 // The document as JSON (in a work file, see work-file.ts, and in saved records).
 // Imports require the patch's main sections. Recovery reads what it can.
 // Unknown versions are refused, and individual repairs are reported.
+import { checkBindings } from './bindings.ts';
 import type { Catalog } from './catalog.ts';
 import { hashString, canonicalJson } from './hash.ts';
 import type { Issue } from './issues.ts';
@@ -10,6 +11,7 @@ import {
   PART_ID_PATTERN,
   PATCH_SCHEMA,
   PATCH_VERSION,
+  BASE_PATCH_VERSION,
   PORT_ID_PATTERN,
   THEMES,
   isControlOutput,
@@ -61,9 +63,16 @@ export function serializeDocument(doc: PatchDocument): string {
       return [id, rest];
     }),
   );
-  return (
-    JSON.stringify({ ...doc, nodes, schema: PATCH_SCHEMA, version: PATCH_VERSION }, null, 2) + '\n'
-  );
+  const version = Object.values(doc.nodes).some(
+    n =>
+      n.binding ||
+      n.xyBindings ||
+      n.patchOnly ||
+      (n.type === 'kit.value' && Object.keys(n.config).length > 0),
+  )
+    ? PATCH_VERSION
+    : BASE_PATCH_VERSION;
+  return JSON.stringify({ ...doc, nodes, schema: PATCH_SCHEMA, version }, null, 2) + '\n';
 }
 
 export function parseDocument(
@@ -94,7 +103,7 @@ export function parseDocument(
       ok: false,
       error: `This patch was made by a newer den-kit (version ${data.version}; this app reads up to ${PATCH_VERSION}).`,
     };
-  if ((data.version as number) < PATCH_VERSION)
+  if ((data.version as number) < BASE_PATCH_VERSION)
     return {
       ok: false,
       error: `This work was made by an earlier preview of den-kit (version ${data.version}); this version cannot open it.`,
@@ -182,6 +191,25 @@ export function parseDocument(
       config: {},
       values: {},
     };
+    if (raw.binding !== undefined) {
+      if (
+        !isObject(raw.binding) ||
+        typeof raw.binding.node !== 'string' ||
+        typeof raw.binding.port !== 'string'
+      )
+        return { ok: false, error: 'Invalid plugin input binding.' };
+      node.binding = { node: raw.binding.node, port: raw.binding.port };
+    }
+    if (raw.xyBindings !== undefined) {
+      if (
+        !isObject(raw.xyBindings) ||
+        typeof raw.xyBindings.x !== 'string' ||
+        typeof raw.xyBindings.y !== 'string'
+      )
+        return { ok: false, error: 'Invalid XY pad binding.' };
+      node.xyBindings = { x: raw.xyBindings.x, y: raw.xyBindings.y };
+    }
+    if (raw.patchOnly === true) node.patchOnly = true;
     const def = catalog.find(raw.type);
     if (!def)
       report.push({
@@ -329,6 +357,16 @@ export function parseDocument(
       code: 'dropped-node',
       message: `${omitted} ${omitted === 1 ? 'module was' : 'modules were'} left out: a work holds at most ${WORK_LIMITS.modules} modules.`,
     });
+  for (const n of Object.values(doc.nodes)) {
+    if (n.binding) {
+      n.binding.node = rename.get(n.binding.node) ?? n.binding.node;
+      n.values = {};
+    }
+    if (n.xyBindings) {
+      n.xyBindings.x = rename.get(n.xyBindings.x) ?? n.xyBindings.x;
+      n.xyBindings.y = rename.get(n.xyBindings.y) ?? n.xyBindings.y;
+    }
+  }
   const faces = readParts(data.parts, doc, report, rename);
   const orphans = Object.values(doc.nodes).filter(
     n => n.inside !== undefined && !doc.parts[n.inside],
@@ -485,6 +523,14 @@ export function parseDocument(
   }
   if (isObject(data.ui)) readUi(data.ui, doc, report, rename);
   function finish(loaded: PatchDocument): ParseResult {
+    try {
+      checkBindings(loaded, catalog);
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'Invalid plugin binding.',
+      };
+    }
     // stackOrder draws unlisted controls in patch order. Keep those layers when undo reinserts a node.
     loaded.ui.order = [...new Set([...loaded.ui.order, ...placedWidgets(loaded, catalog)])];
     return { ok: true, doc: loaded, report };
