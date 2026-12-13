@@ -9,6 +9,8 @@ export function nativeAPI(
     const fixture = window.__desktopTest = { info: ${JSON.stringify(initial)}, calls: [], captures: [], holdCapture: false, finishCapture: null, captureResult: null };
     window.denKitShell = {
       account: {
+        webOrigin: 'https://den-kit.app',
+        openShare: async id => { fixture.calls.push('openShare:' + id); },
         state: async () => ({ signedIn: false, features: [] }),
         signIn: async () => {},
         signOut: async () => {},

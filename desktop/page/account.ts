@@ -1,6 +1,7 @@
 // The page's half of account IPC. Let Request encode bodies such as forms and blobs
 // and supply their content type before sending bytes through the preload bridge.
 import type { Account } from '../../src/host/index.ts';
+import { shareUrl } from '../../src/host/share.ts';
 import type { DesktopAPI } from './api.ts';
 
 export function desktopAccount(api: DesktopAPI['account']): Account {
@@ -8,6 +9,8 @@ export function desktopAccount(api: DesktopAPI['account']): Account {
     state: () => api.state(),
     signIn: () => api.signIn(),
     signOut: () => api.signOut(),
+    shareUrl: id => shareUrl(api.webOrigin, id),
+    openShare: id => api.openShare(id),
     async fetch(path, init) {
       const request = new Request(location.href, init);
       request.signal.throwIfAborted();

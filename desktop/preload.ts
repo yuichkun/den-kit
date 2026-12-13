@@ -11,9 +11,14 @@ const expectedOrigin =
     ? originArgument
     : 'http://127.0.0.1:5247';
 if (process.isMainFrame && location.origin === expectedOrigin) {
+  const { webOrigin, build, token } = ipcRenderer.sendSync('den-kit:runtime') as DesktopRuntime & {
+    webOrigin: string;
+  };
   const api: DesktopAPI = {
-    runtime: ipcRenderer.sendSync('den-kit:runtime') as DesktopRuntime,
+    runtime: { build, token },
     account: {
+      webOrigin,
+      openShare: id => ipcRenderer.invoke('den-kit:open-share', id),
       state: () => ipcRenderer.invoke('den-kit:account-state'),
       signIn: () => ipcRenderer.invoke('den-kit:account-sign-in'),
       signOut: () => ipcRenderer.invoke('den-kit:account-sign-out'),

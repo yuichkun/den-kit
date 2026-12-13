@@ -26,6 +26,7 @@ import { accountRequests } from './account-ipc.ts';
 import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo } from './page/api.ts';
 import type { AppBuild, PageRect } from '../src/host/index.ts';
+import { shareUrl } from '../src/host/share.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
 import { FileStorage } from './storage.ts';
 import { FetchRefused, fetchPublic } from './fetch.ts';
@@ -209,10 +210,18 @@ async function start() {
     handleHttp: renderer,
   });
 
+  const environment =
+    !app.isPackaged || process.env.KIT_DESKTOP_USER_DATA ? process.env.KIT_ACCOUNT_ENV : undefined;
+  const { api, webOrigin } =
+    environment === 'local'
+      ? { api: 'http://localhost:5173', webOrigin: 'http://localhost:4173' }
+      : environment === 'staging'
+        ? { api: 'https://api-staging.suara.audio', webOrigin: 'https://staging.den-kit.app' }
+        : { api: 'https://api.suara.audio', webOrigin: 'https://den-kit.app' };
   ipcMain.on('den-kit:runtime', event => {
     try {
       trusted(event);
-      event.returnValue = { build, token: bridge!.token };
+      event.returnValue = { build, token: bridge!.token, webOrigin };
     } catch {
       event.returnValue = null;
     }
@@ -222,15 +231,8 @@ async function start() {
       trusted(event);
       return action(arg);
     });
-  const environment =
-    !app.isPackaged || process.env.KIT_DESKTOP_USER_DATA ? process.env.KIT_ACCOUNT_ENV : undefined;
   const account = createAccount({
-    api:
-      environment === 'local'
-        ? 'http://localhost:5173'
-        : environment === 'staging'
-          ? 'https://api-staging.suara.audio'
-          : 'https://api.suara.audio',
+    api,
     directory: join(data, 'account'),
     safeStorage,
     openExternal: url => shell.openExternal(url),
@@ -241,6 +243,7 @@ async function start() {
     window?.focus();
   });
   handle('den-kit:account-sign-out', () => account.signOut());
+  handle('den-kit:open-share', id => shell.openExternal(shareUrl(webOrigin, id)));
   const requests = accountRequests(account);
   handle('den-kit:account-fetch', requests.fetch);
   handle('den-kit:account-abort', requests.abort);

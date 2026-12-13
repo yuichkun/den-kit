@@ -335,6 +335,8 @@ describe('code in a work', () => {
                     parent.postMessage({ denkit: 1, type: 'ready' }, '*');
                     parent.postMessage({ denkit: 1, type: 'log', text: '${name}' }, '*');
                   }
+                  if (e.data.type === 'picture')
+                    parent.postMessage({ denkit: 1, type: 'picture', seq: e.data.seq }, '*');
                 });
                 parent.postMessage({ denkit: 1, type: 'hello' }, '*');
               `),
@@ -369,6 +371,20 @@ describe('code in a work', () => {
       await loaded(2);
       assert.equal(await first.evaluate(deliver => deliver()), false);
       assert.equal(await frame.getAttribute('allow'), "microphone 'src'");
+      // A link preview must not inherit the permission to use the microphone.
+      const preview = await page.evaluate(async () => {
+        const { sharePicture } = await import('/src/editor/share-picture.ts' as string);
+        let allow: string | undefined;
+        const read = (e: MessageEvent) => {
+          const part = document.querySelector<HTMLIFrameElement>('[data-look-host] iframe');
+          if (part && e.source === part.contentWindow) allow = part.allow;
+        };
+        window.addEventListener('message', read);
+        await sharePicture(window.__kit, window.__kit.doc.value, true);
+        window.removeEventListener('message', read);
+        return allow;
+      });
+      assert.equal(preview, '');
       const allowed = await pending();
       await page.evaluate(() => window.__kit.codeParts!.set({ device: 'microphone', on: false }));
       await loaded(3);

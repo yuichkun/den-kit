@@ -1,6 +1,6 @@
 // What a host provides to den-kit (docs/architecture.md, "Interfaces"): types only; the
-// AI interface's size limits (ai.ts) and the ways of naming keys a host picks from
-// (keys.ts) are imported from their own files. den-kit's modules use a Host and never ask
+// AI interface's size limits (ai.ts), key names (keys.ts) and share links (share.ts)
+// are imported from their own files. den-kit's modules use a Host and never ask
 // which host they run in (docs/principles.md, principle 4). A feature some hosts lack
 // is a null here (for the workspace, a null `kind`), never a check for a host. Each
 // host implements these outside src/.
@@ -67,13 +67,20 @@ export interface Storage {
   removeContent(hash: string): Promise<void>;
 }
 
-export interface Account {
+export interface AccountSession {
   state(): Promise<{ signedIn: boolean; email?: string; features: string[] }>;
-  signIn(): Promise<void>;
+  /** Where to return if signing in takes the person away from the editor. */
+  signIn(returnTo?: 'settings' | 'share'): Promise<void>;
   /** Also cancels a sign-in still waiting for the browser. */
   signOut(): Promise<void>;
   /** A /v1/ request with the host's session. A signed-out request returns the service's 401. */
   fetch(path: string, init?: RequestInit): Promise<Response>;
+}
+
+export interface Account extends AccountSession {
+  /** The public link to a shared work and how to open it in a browser. */
+  shareUrl(id: string): string;
+  openShare(id: string): Promise<void>;
 }
 
 /** What a work's code parts may use, as the person allowed it for that work (kept in the host's storage, never in the work). */

@@ -148,6 +148,19 @@ it('confines authenticated requests to the API and forgets an expired session wh
   expect(requests.at(-1)!.headers.has('authorization')).toBe(false);
 });
 
+it('sends the file bytes and preserves encoded asset names in an upload', async () => {
+  const { open, requests } = setup();
+  const host = open();
+  await host.signIn();
+  const path = '/v1/shares/a123456789bc/uploads/new/files/assets/kick%20%40%2B.wav';
+  const body = new Uint8Array([0, 127, 255]);
+  await host.fetch(path, { method: 'PUT', body });
+  const upload = requests.at(-1)!;
+  expect(upload.url).toBe(api + path);
+  expect(upload.headers.get('authorization')).toBe('Bearer ' + token);
+  expect(new Uint8Array(await upload.arrayBuffer())).toEqual(body);
+});
+
 it('can cancel a pending sign-in and start again after a failed exchange', async () => {
   const { open, openExternal, request } = setup();
   const host = open();
