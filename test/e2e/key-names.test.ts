@@ -68,6 +68,14 @@ describe('key names', () => {
       await waitCompiled(page);
       await pluginEdit(page);
       const all = [...start, ...(await shown(page))];
+      const dock = page.getByTestId('inspector-dock');
+      assert.doesNotMatch(await dock.innerText(), /Ctrl\+B/);
+      await page.getByTestId('inspector-tab').hover();
+      assert.match(await dock.getByRole('tooltip').innerText(), /Ctrl\+B/);
+      await page.getByTestId('inspector-close').click();
+      await page.keyboard.press('Tab');
+      await page.getByTestId('inspector-open').focus();
+      assert.match(await dock.getByRole('tooltip').innerText(), /Ctrl\+B/);
       assert.deepEqual(
         all.filter(text => /[⌘⌥⇧⌃]/.test(text)),
         [],
@@ -140,6 +148,8 @@ describe('key names', () => {
     const text = (await shown(page)).join('\n');
     assert.ok(text.includes('Patch (⌥⌘E switches)'), text);
     assert.ok(!text.includes('Ctrl+'), text);
+    await page.getByTestId('inspector-close').hover();
+    assert.match(await page.getByTestId('inspector-dock').getByRole('tooltip').innerText(), /⌘B/);
     assert.deepEqual(errors, []);
     await page.close();
   });

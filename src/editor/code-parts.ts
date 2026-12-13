@@ -2,11 +2,13 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import type { Allowed, Device, Host } from '../host/index.ts';
 import type { CodePartSource } from '../screen/code-frames.ts';
+import { partAssets } from '../screen/part-assets.ts';
+import { soundDuration } from '../sound/duration.ts';
 import type { PodSession } from '../workspace/pod-session.ts';
 import { assetText, isContent, typeOfPath, type WorkFile } from '../work/files.ts';
 import { canonicalJson, hashString } from '../work/hash.ts';
 import type { PatchDocument } from '../work/schema.ts';
-import { networkOrigin } from '../work/ui.ts';
+import { isAssetPath, networkOrigin } from '../work/ui.ts';
 import type { KitSession } from './session.ts';
 
 const KEY = 'den-kit:allowed:';
@@ -34,7 +36,7 @@ function parse(text: string | null): Allowed {
 function served(files: Record<string, WorkFile>) {
   const out: Record<string, { hash: string; type: string }> = {};
   for (const [path, f] of Object.entries(files))
-    if (isContent(f) && f.hash) out[path] = { hash: f.hash, type: f.type };
+    if (isAssetPath(path) && isContent(f) && f.hash) out[path] = { hash: f.hash, type: f.type };
   return out;
 }
 
@@ -104,21 +106,24 @@ export class CodeParts {
     const publication = computed(() => {
       const id = work();
       const { origins, devices } = this.allowed.value;
-      const settings = {
-        origins,
-        devices,
-        files: served(session.doc.value.files),
-        build: this.built.value?.files ?? {},
+      const frame = { origins, devices, build: this.built.value?.files ?? {} };
+      const settings = { ...frame, files: served(session.doc.value.files) };
+      return {
+        id,
+        settings,
+        key: JSON.stringify([id, settings]),
+        frame: JSON.stringify([id, frame]),
       };
-      return { id, settings, key: JSON.stringify([id, settings]) };
     });
-    const published = ref<string | null>(null);
+    // Keep the frame alive for file changes within the same work. A build,
+    // origin or permission change always retires it before the next publication.
+    const published = shallowRef<typeof publication.value | null>(null);
     this.source = {
       get available() {
         return !!sandbox && (pod.available || fromBuild.value);
       },
       baseUrl: computed(() => {
-        return sandbox && this.built.value && published.value === publication.value.key
+        return sandbox && this.built.value && published.value?.frame === publication.value.frame
           ? `${sandbox.origin(work())}/`
           : null;
       }),
@@ -133,7 +138,16 @@ export class CodeParts {
       devices: computed(() => this.allowed.value.devices),
       ensure: () => pod.ensure(),
       report: (element, patch) => pod.report(element, patch),
+      loadingAssets: session.loadingAssets,
+      assets: partAssets(
+        () => session.doc.value.files,
+        () => session.assetUrls.value,
+        url => soundDuration(url, session.assets),
+      ),
       fileUrl: path => {
+        // Until publication succeeds, serve the new bytes directly.
+        if (!isAssetPath(path) || this.publishing.value) return null;
+        if (published.value?.key !== publication.value.key) return null;
         const file = session.doc.value.files[path];
         return sandbox && isContent(file) && file.hash ? sandbox.fileUrl(work(), path) : null;
       },
@@ -201,20 +215,21 @@ export class CodeParts {
         if (open && open !== id) sandbox.close(open);
         open = id;
         sent = request;
-        published.value = null;
+        if (published.value?.frame !== request.frame) published.value = null;
         this.publishing.value = true;
         sandbox.open(id, settings).then(
           () => {
             if (sent === request) {
               this.publishing.value = false;
-              published.value = key;
-              this.switches.value++;
+              if (!published.value) this.switches.value++;
+              published.value = request;
             }
           },
           error => {
             if (sent === request) {
               this.publishing.value = false;
               sent = null;
+              published.value = null;
               pod.note(String(error));
             }
           },

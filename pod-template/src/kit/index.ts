@@ -58,6 +58,19 @@ export interface Audio {
   spectrum: Float32Array;
 }
 
+/** One file in this work's assets/ folder. Identify it by path, since names can repeat. */
+export interface AssetInfo {
+  readonly path: string;
+  readonly name: string;
+  readonly type: 'audio' | 'image' | 'font' | 'other';
+  readonly mime: string;
+  readonly bytes: number;
+  /** False while the file is loading or when its contents are missing. */
+  readonly available: boolean;
+  /** Audio length in seconds. Null for other files and until the length is known. */
+  readonly duration: number | null;
+}
+
 export interface Kit<P extends PropSpecs = PropSpecs> {
   /** This part's settings now. */
   readonly props: PropValues<P>;
@@ -100,6 +113,12 @@ export interface Kit<P extends PropSpecs = PropSpecs> {
   /** 'play': the musician plays it. 'edit': it is being laid out (it gets no mouse then). */
   readonly mode: 'play' | 'edit';
   onMode(listener: (mode: 'play' | 'edit') => void): () => void;
+  readonly assets: {
+    /** A snapshot sorted by work-relative path. Omit the filter for all files under assets/. */
+    list(filter?: { type?: AssetInfo['type'] }): Promise<readonly AssetInfo[]>;
+    /** Called after the list, contents, availability or duration change. List again to refresh. Returns a stop function. */
+    onChange(listener: () => void): () => void;
+  };
   /** A file of the work, by its path (assets/…, text files included), as a URL you can fetch or load, or null when there is none. */
   asset(path: string): Promise<string | null>;
 }

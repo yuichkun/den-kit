@@ -14,7 +14,7 @@ import { attachmentsOf, type Attachment } from '../ai/attachments.ts';
 import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
 import { useKeys, useSession } from './context.ts';
-import { offerEnter, startScreenOpen } from './keys.ts';
+import { offerEnter, sidebarTools, startScreenOpen } from './keys.ts';
 import { sketchSummary, type SketchView } from '../ai/sketch.ts';
 import { takeSketch } from './sketch-send.ts';
 
@@ -277,6 +277,7 @@ function keydown(e: KeyboardEvent) {
     focus();
     return;
   }
+  if (sidebarTools(e)) return;
   // InkLayer owns Escape while drawing, regardless of which listener mounted first.
   if (e.key === 'Escape' && (e.defaultPrevented || (inking.value && inkView.value))) return;
   if (e.key === 'Escape' && props.shown && !inOtherField(e) && llm?.busy.value) {

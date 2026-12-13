@@ -123,3 +123,72 @@ describe('sound files dropped on the patch', () => {
     expect(samplers(k).map(n => n.inside)).toEqual([k.scope.value]);
   });
 });
+
+describe('adding files to the work', () => {
+  it('keeps the valid files together, without creating modules or overwriting names', async () => {
+    const k = session();
+    const sounds = await k.addAssetFiles([
+      wav('hat.wav', 1),
+      new File(['no audio'], 'broken.wav'),
+      wav('hat.wav', 2),
+      wav('other.wav', 1),
+      new File(['FORM'], 'drum.aiff'),
+    ]);
+    expect(sounds.map(s => s.id)).toEqual([
+      'assets/hat.wav',
+      'assets/hat-2.wav',
+      'assets/other.wav',
+      'assets/drum.aiff',
+    ]);
+    expect(sounds[0].hash).not.toBe(sounds[1].hash);
+    expect(sounds[0].hash).toBe(sounds[2].hash);
+    expect(samplers(k)).toEqual([]);
+    expect(k.toasts.value.map(t => t.text)).toEqual([
+      expect.stringContaining('broken.wav'),
+      expect.stringContaining('drum.aiff'),
+    ]);
+    expect(k.history.size).toBe(1);
+    k.undo();
+    expect(assets(k)).toEqual([]);
+    k.redo();
+    expect(assets(k)).toEqual(sounds.map(s => s.id));
+    expect(samplers(k)).toEqual([]);
+  });
+
+  it('leaves the redo stack intact if someone undoes an ordinary edit during a read', async () => {
+    const k = session();
+    await k.addAssetFile(wav('first.wav'));
+    const late = wav('late.wav');
+    const read = late.arrayBuffer.bind(late);
+    late.arrayBuffer = () => {
+      k.undo();
+      return read();
+    };
+    expect(await k.addAssetFiles([wav('second.wav'), late])).toEqual([]);
+    expect(assets(k)).toEqual([]);
+    expect(k.history.canRedo).toBe(true);
+    k.redo();
+    expect(assets(k)).toEqual(['assets/first.wav']);
+  });
+
+  it('keeps an intervening edit at the path and resolves the whole batch against it', async () => {
+    const k = session();
+    const late = wav('kick.wav', 3);
+    const read = late.arrayBuffer.bind(late);
+    late.arrayBuffer = async () => {
+      await k.addAssetFile(wav('kick.wav', 1));
+      return read();
+    };
+    await k.addAssetFiles([wav('kick.wav', 2), late]);
+    expect(assets(k)).toEqual(['assets/kick.wav', 'assets/kick-2.wav', 'assets/kick-3.wav']);
+    k.undo();
+    expect(assets(k)).toEqual(['assets/kick.wav']);
+  });
+
+  it('adds no history for an empty or fully rejected selection', async () => {
+    const k = session();
+    expect(await k.addAssetFiles([])).toEqual([]);
+    expect(await k.addAssetFiles([new File(['no audio'], 'broken.wav')])).toEqual([]);
+    expect(k.history.size).toBe(0);
+  });
+});

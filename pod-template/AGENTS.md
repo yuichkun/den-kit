@@ -112,8 +112,31 @@ The same part can be placed several times with different props.
 - `kit.pixelRatio`, `kit.onPixelRatio(fn)` — screen pixels per design pixel. The ratio
   follows both the plugin scale and the display density.
 - `kit.mode` — `'play'` or `'edit'` (being laid out; no mouse then).
-- `await kit.asset(path)` — a file of the work (assets/…), text files such as
-  .json included, as a URL you can fetch or load, or null when there is none.
+- `await kit.assets.list()` — the work's files under `assets/`, sorted by path,
+  including bundled and text assets. Filter by `type` (audio, image, font or other).
+  Use `path` for identity and `name` for display. `available` is false while the
+  contents are loading or missing. `duration` is seconds for audio, null when
+  unknown. Read `mime` and `bytes` without fetching the file.
+- `await kit.asset(path)` — the file as a URL or null. Read again after
+  changes, since the old URL can expire. Audio played on the page stays
+  outside the patch. Use a Sampler or codebox for sound in the patch.
+- A list that follows imports, edits, undo and duration updates inside `mount`:
+
+  ```ts
+  const refresh = async () => {
+    const sounds = await kit.assets.list({ type: 'audio' });
+    root.replaceChildren(
+      ...sounds.map(sound => {
+        const row = document.createElement('div');
+        row.textContent = sound.name;
+        return row;
+      }),
+    );
+  };
+  void refresh();
+  return kit.assets.onChange(refresh);
+  ```
+
 - The browser permits requests to the part’s own origin and the origins the musician allowed
   for this work. To need one (an API, a live stream), list it with its reason:
   kit_apply_ops `{"op":"setNetwork","network":[{"origin":"https://api.example.com","reason":"…"}]}`;

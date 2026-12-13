@@ -52,6 +52,20 @@ type Story = StoryObj;
 /** A work open in the patch view, with the sound running and the AI panel beside it. */
 export const Window: Story = shell(true);
 
+/** The work's Assets, reached directly from the rail. */
+export const Assets: Story = {
+  ...shell(true),
+  play: async context => {
+    await meta.play(context);
+    const find = (id: string) =>
+      context.canvasElement.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    find('inspector-close')?.click();
+    await waitFor(() => expect(find('assets-open')).toBeVisible());
+    find('assets-open')!.click();
+    await waitFor(() => expect(find('asset-panel')).toBeVisible());
+  },
+};
+
 /** den-kit opens behind this overlay: the first click or key starts the sound. */
 export const Start: Story = {
   ...shell(false),

@@ -4,7 +4,7 @@
 // export into a return, and keep line numbers stable so diagnostics map back
 // onto the codebox. Assets are named by their path written out, so the
 // processor knows which ones to hold before it runs.
-import { assetApiNames } from '../work/codebox-assets.ts';
+import { assetApiNames, assetCalls } from '../work/codebox-assets.ts';
 import type { Issue } from '../work/issues.ts';
 
 export interface InlinedCodebox {
@@ -129,21 +129,17 @@ export function inlineCodebox(node: string, code: string): InlinedCodebox {
     });
   // Each use of the asset API names its asset by a path written out.
   const assets = { audio: new Set<string>(), bytes: new Set<string>() };
-  for (const [local, api] of assetNames)
-    for (const call of body.matchAll(
-      new RegExp(`(?<![\\w$.])${local.replace('$', '\\$')}\\s*\\(`, 'g'),
-    )) {
-      const literal = /^\s*(['"])([^'"\n]+)\1\s*\)/.exec(body.slice(call.index + call[0].length));
-      if (literal) assets[api].add(literal[2]!);
-      else
-        issues.push({
-          severity: 'error',
-          code: 'codebox-asset',
-          node,
-          line: body.slice(0, call.index).split('\n').length,
-          message: `${api}() takes the asset's path written out in quotes, such as ${api}('assets/${api === 'audio' ? 'kick.wav' : 'table.bin'}').`,
-        });
-    }
+  for (const { api, path, line } of assetCalls(body, assetNames)) {
+    if (path) assets[api].add(path);
+    else
+      issues.push({
+        severity: 'error',
+        code: 'codebox-asset',
+        node,
+        line,
+        message: `${api}() takes the asset's path written out in quotes, such as ${api}('assets/${api === 'audio' ? 'kick.wav' : 'table.bin'}').`,
+      });
+  }
   const destructure = names.filter(n => !n.startsWith('__ns:'));
   const namespaces = names.filter(n => n.startsWith('__ns:')).map(n => n.slice(5));
   const head = [

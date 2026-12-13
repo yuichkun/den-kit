@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// The sidebar while editing the plugin: what is selected (place and size, its
+// The inspector while editing the plugin: what is selected (place and size, its
 // look, text, binding, code), or with nothing selected the plugin itself (size,
-// theme, background, colours, fonts, default skins and CSS). Assets and layers
-// are available for every selection.
+// theme, background, colours, fonts, default skins and CSS). The layer list
+// is available for every selection.
 import { computed, ref, watch } from 'vue';
 import { THEMES, type PanelRect } from '../../work/schema.ts';
 import {
@@ -35,7 +35,6 @@ import {
 import type { Intent } from '../../work/ops.ts';
 import { partNames, partPath } from '../../work/files.ts';
 import { useKeys, useSession } from '../context.ts';
-import AssetPanel from './AssetPanel.vue';
 import ColorField from './ColorField.vue';
 import { backgroundLayers, previewInk, type ColourPreview } from './colour-preview.ts';
 import FillList from './FillList.vue';
@@ -1037,10 +1036,6 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
       </button>
     </div>
     <div class="section">
-      <h3>Assets</h3>
-      <AssetPanel />
-    </div>
-    <div class="section">
       <h3>Layers</h3>
       <LayerList />
     </div>
@@ -1051,9 +1046,6 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
 .small,
 .as-written {
   overflow-wrap: anywhere;
-}
-.section:first-child h3 {
-  padding-inline-end: 30px;
 }
 .row > label,
 .plugin-inspector :deep(.skin-editor .row > label) {

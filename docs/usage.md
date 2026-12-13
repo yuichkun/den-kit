@@ -57,7 +57,7 @@ Open the [local editor](development.md) in a recent Chromium browser. Work is sa
 in this browser profile. Export a work from the Patch menu to move it to another device.
 The local editor can preview code parts with or without an
 [AI connection configured at startup](development.md#ai-configuration).
-To import a file from a URL, choose **Plugin** → **Edit**, open **Assets**, paste
+To import a file from a URL, open **Assets** on the left, paste
 the address and choose **Import URL**. The browser needs a public address and
 permission from the source site to read the file. If the site does not allow this,
 import a local copy.
@@ -92,12 +92,12 @@ import a local copy.
    **Effects** adds a glow, engraving or outline to text, or a shadow, glow or blur
    to a box. Label effects also apply to the value below the label. Use **×** to
    remove a fill or effect.
-   In **Assets**, hover over a thumbnail or focus it with `Tab` to remove an unused
-   file with **×**. `⌘Z` restores it.
 
-In Patch and Plugin, drag the inspector's right edge to resize it. Use the arrow on
-the left panel to hide or show it. The editor remembers its width and visibility.
-In a very narrow window the inspector opens over the canvas.
+Use the **Inspector** and **Assets** tabs on the left to switch between the selection
+and the work's files. In Patch and Plugin, drag the panel's right edge to resize it.
+Collapse it with the arrow and open either tab from its icon on the left. The editor
+remembers the width and visibility. In a very narrow window the panel opens over the
+canvas. In Project, **Assets** opens over the files and the terminal.
 
 ## Common shortcuts
 
@@ -138,6 +138,30 @@ With the sticky note or text tool, click an unsent note or text to edit it, or d
 last change to the sketch, `Esc` puts the pen down, and the keys that edit the patch or the
 plugin do nothing.
 
+## Assets
+
+To try sounds before placing them, drop several files on **Assets** or choose **+**.
+Search by name or filter by file type. The waveform behind each sound shows its shape,
+scaled to its loudest peak. Click the play button beside a sound to listen
+and click again to stop. Starting another preview stops the first. Previews follow the
+output volume and mute. Closing Assets or pressing `⌘.` stops the preview.
+
+- Click a file for its details. Use `⌘`-click to select several or `Shift`-click for a range.
+  Drag sounds onto an empty spot in Patch to place one Sampler per sound, or drag one
+  sound onto a Sampler to change just its file. `⌘Z` undoes the placement and keeps the files.
+- Drag a picture onto the plugin in Edit mode to place it. In the picture's details,
+  **On the plugin** places it in the centre and **Background** fills the panel.
+- Hover over a row or focus it with `Tab` to remove a file with **×**. For a selection,
+  check the files listed under **Remove…** before confirming. Hidden files and files
+  with known uses stay in the work. Check paths in your own code before renaming or
+  removing a file. A name built by code can be missed.
+- **Copy path** gives the path within the work, such as `assets/kick.wav`. A code part
+  can request `await kit.assets.list({ type: 'audio' })` and subscribe with
+  `kit.assets.onChange(refresh)`. Read a file with `await kit.asset(path)`.
+  See the [kit guide](../pod-template/AGENTS.md) for details. If `'assets' in kit`
+  is false in an older work, merge `src/kit/index.ts` and `src/kit/runtime.ts` from
+  a fresh code part project in Project. Keep any changes of your own.
+
 ## Sounds from files
 
 Drop audio files (WAV, MP3, OGG, FLAC or M4A) on the patch: each becomes an asset of the
@@ -160,7 +184,7 @@ Copying a Sampler to another work carries its sound with it. If a different file
 same name, den-kit gives the pasted file a new name. If the sound is missing, the
 Sampler pastes with its file setting empty. Choose another sound under **Files**.
 
-Drop an AIFF or another unsupported sound file on the plugin or its Assets panel to keep
+Drop an AIFF or another unsupported sound file on the plugin in Edit mode or on Assets to keep
 it in the work. A warning explains which formats a Sampler can play. Dropping the same
 file on the patch shows a warning and leaves the file out of the work.
 

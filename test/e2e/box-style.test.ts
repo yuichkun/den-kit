@@ -106,6 +106,7 @@ it('opens each menu by its own button and edits, moves and removes fill layers o
   await gradientType.selectOption('linear');
   await enter(layer(1).getByLabel('Angle'), '45');
   await layer(1).getByLabel('Blend').selectOption('multiply');
+  await page.getByTestId('assets-tab').click();
   await page.getByTestId('asset-input').setInputFiles({
     name: 'dot.png',
     mimeType: 'image/png',
@@ -114,7 +115,8 @@ it('opens each menu by its own button and edits, moves and removes fill layers o
       'base64',
     ),
   });
-  await inspector.locator('[data-asset="assets/dot.png"]').waitFor();
+  await page.locator('[data-asset="assets/dot.png"]').waitFor();
+  await page.getByTestId('inspector-tab').click();
   await add(fill, 'Picture');
   await layer(2).getByLabel('Fit').selectOption('contain');
   const colour = { kind: 'color', color: '#abcdef99' };

@@ -124,6 +124,7 @@ it(
 
     const oldWindow = await cell.evaluateHandle(el => (el as HTMLIFrameElement).contentWindow);
     const path = 'assets/Display.woff2';
+    await page.getByTestId('assets-tab').click();
     await page.getByTestId('asset-input').setInputFiles({
       name: 'Display.woff2',
       mimeType: 'font/woff2',
@@ -131,8 +132,26 @@ it(
         kitRoot + '/node_modules/@fontsource/bebas-neue/files/bebas-neue-latin-400-normal.woff2',
       ),
     });
+    await page.locator('[data-asset="assets/Display.woff2"]').waitFor();
+    await page.getByTestId('inspector-tab').click();
     await font.selectOption(path);
+    // Asset changes reach the same page. A different build still has to
+    // retire it and ignore messages from its window, even on the same origin.
+    assert.equal(await check(assetFontFamily(path)), frame);
+    const retired = page.waitForEvent('framedetached', f => f === frame);
+    assert.equal(
+      await page.evaluate(
+        source =>
+          (window as any).__kit.commit([
+            { op: 'setProjectFiles', files: { 'src/parts/specimen.ts': source } },
+          ]).ok,
+        specimen.replace('root.style.font', "root.dataset.updated = 'yes'; root.style.font"),
+      ),
+      true,
+    );
+    await retired;
     const current = await check(assetFontFamily(path));
+    assert.equal(await current.locator('#root').getAttribute('data-updated'), 'yes');
     assert.ok(frame.isDetached(), 'A new publication must retire the old frame.');
     // Even with the correct work origin, a late message from the old window
     // must not mark the freshly mounted part as broken.

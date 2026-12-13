@@ -740,6 +740,21 @@ describe("a face's pictures", () => {
     expect(e).toBeInstanceOf(OpError);
     expect(e.message).toMatch(/used by Tone's face/);
   });
+  it('retargets face pictures and fills when the file moves, leaving labels alone', () => {
+    const doc = apply(withPictures(), { op: 'updatePart', part: 'tone', name: logo }).doc;
+    const renamed = apply(doc, { op: 'updateAsset', id: logo, set: { name: 'mark' } });
+    const def = renamed.doc.parts.tone!;
+    expect(def.name).toBe(logo);
+    expect(def.face?.elements[1]).toMatchObject({ asset: 'assets/mark.png' });
+    expect(def.face?.elements[2]).toMatchObject({
+      style: { fill: [{ asset: 'assets/mark.png' }] },
+    });
+    expect(extractBundle(renamed.doc, 'tone').assets?.['assets/mark.png']).toBeDefined();
+    expect(
+      failure(() => apply(renamed.doc, { op: 'removeAsset', id: 'assets/mark.png' })).message,
+    ).toContain('face');
+    expect(applyResolvedOps(renamed.doc, invertAll(renamed.ops)).parts).toEqual(doc.parts);
+  });
   it('a bundle carries them; placed in another patch they come in with the part (one undo), and its face shows them', () => {
     const bundle = extractBundle(withPictures(), 'tone');
     expect(Object.keys(bundle.assets ?? {}).sort()).toEqual(

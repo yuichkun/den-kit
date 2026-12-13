@@ -26,6 +26,8 @@ import { pluginSpec } from '../screen/build.ts';
 import { POD, type CodePartReport, type CodePartSource } from '../screen/code-frames.ts';
 import { computerKeys } from '../screen/computer-keys.ts';
 import { applyIntents, type Intent } from '../work/ops.ts';
+import { partAssets } from '../screen/part-assets.ts';
+import { soundDuration } from '../sound/duration.ts';
 import { assetText } from '../work/files.ts';
 import { parseDocument } from '../work/persistence.ts';
 import type { PatchDocument } from '../work/schema.ts';
@@ -118,6 +120,15 @@ const parts: CodePartSource = {
   reloads: ref(0),
   ensure: async () => undefined,
   report: partReport,
+  assets: partAssets(
+    () => doc.value?.files ?? {},
+    () => {
+      const urls = { ...assetUrls.value };
+      for (const path of missing.value) delete urls[path];
+      return urls;
+    },
+    soundDuration,
+  ),
   fileText: path => assetText(doc.value?.files ?? {}, path),
 };
 provide(POD, parts);

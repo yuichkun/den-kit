@@ -86,17 +86,27 @@ import {
 } from '../work/persistence.ts';
 import CompilerWorker from '../sound/compile/compiler.worker.ts?worker';
 import { AssetStore, assetName } from '../work/asset-store.ts';
-import { SOUND_FORMATS, WORK_LIMITS, isContent, isOtherSound, typeOfPath } from '../work/files.ts';
+import {
+  SOUND_FORMATS,
+  WORK_LIMITS,
+  overLimits,
+  totalBytes,
+  isContent,
+  isOtherSound,
+  typeOfPath,
+} from '../work/files.ts';
 import {
   readWorkFile,
   writeAutosaveCopy,
   writeWorkFile,
   type PlayableBuild,
 } from '../work/work-file.ts';
+import { samplerNode } from './sampler.ts';
 import { buildPlayable } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
 import { lookAt, type LookResult } from '../screen/look.ts';
 import {
+  assetFile,
   assetFontFamilies,
   assetSource,
   isFontAsset,
@@ -145,8 +155,13 @@ function newWorkId() {
   const uuid = globalThis.crypto?.randomUUID?.();
   return uuid ? `patch-${uuid}` : randomId('patch');
 }
-/** How far below the one before each next Sampler of one drop lands: clear of it, on the patch's grid. */
-const SAMPLER_STEP = 144;
+type NamedBlob = Blob & { name?: string };
+interface AssetPlacement {
+  label?: string;
+  soundsOnly?: boolean;
+  intents: (asset: AssetMeta, index: number, file: NamedBlob) => Intent[];
+  onCreated?: (ids: string[]) => void;
+}
 /** My parts: saved parts every patch can place (kept apart from any one patch). */
 export const MY_PARTS_KEY = `${RECORD_PREFIX}my-parts`;
 const MY_PARTS_NOT_SAVED =
@@ -273,7 +288,14 @@ export class KitSession {
   );
   /** Increments whenever the whole document is replaced (load, import, recall, and undoing or redoing one) so views can re-fit. */
   readonly loadEpoch = ref(0);
+  /** Undo, redo and changing works cancel unfinished file imports. Ordinary edits can coexist. */
+  private historyMoves = 0;
+  get importEpoch() {
+    return this.loadEpoch.value + this.historyMoves;
+  }
   readonly importing = ref(false);
+  readonly importWarnings = shallowRef<string[]>([]);
+  readonly loadingAssets = shallowRef<ReadonlySet<string>>(new Set());
   /** Where the bytes of the work's assets are kept (the host's storage), and the URLs the page shows them with. */
   readonly assets: AssetStore;
   readonly assetUrls = shallowRef<Record<string, string>>({});
@@ -890,6 +912,7 @@ export class KitSession {
     this.sentMarks.value = {};
     this.markSteps.value = {};
     this.inking.value = null;
+    this.importWarnings.value = [];
     this.loadEpoch.value++;
   }
   /** The first stroke a stylus draws by itself says so (someone using a pen as their mouse may not want it). */
@@ -1171,6 +1194,7 @@ export class KitSession {
       this.toast('warn', r.error);
       return null;
     }
+    this.historyMoves++;
     this.doc.value = this.otherSide(r.tx, r.doc);
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
@@ -1187,6 +1211,7 @@ export class KitSession {
   redo() {
     const r = this.history.redo(this.doc.value, { catalog });
     if (r) {
+      this.historyMoves++;
       this.doc.value = this.otherSide(r.tx, r.doc);
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
@@ -1707,6 +1732,8 @@ export class KitSession {
     const stale = Object.values(assetsOf(this.doc.value.files)).filter(
       a => this.assetSources.get(a.id) !== assetSource(a),
     );
+    const loading = new Set(stale.map(asset => asset.id));
+    this.loadingAssets.value = loading;
     if (!stale.length) return;
     const urls = await Promise.all(stale.map(a => this.assets.url(a).catch(() => null)));
     // A path that changed again meanwhile is left to the call that change made.
@@ -1730,6 +1757,7 @@ export class KitSession {
       if (isFontAsset(asset)) fonts.push(asset);
     });
     this.assetUrls.value = next;
+    if (this.loadingAssets.value === loading) this.loadingAssets.value = new Set();
     for (const asset of fonts) await this.registerFont(asset, next[asset.id]!);
   }
   /** The work's files whose contents the storage does not hold (a read that fails counts as missing), sorted. */
@@ -1769,110 +1797,111 @@ export class KitSession {
     else this.fontFaces.delete(asset.id);
   }
 
-  /** Add a file and its uses to the work in one undo step. Return null if refused. */
-  async addAssetFile(
-    file: Blob & { name?: string },
-    then?: {
-      label: string;
-      intents: (asset: AssetMeta) => Intent[];
-    },
-  ): Promise<AssetMeta | null> {
-    let meta: AssetMeta;
-    try {
-      const taken = (path: string) => !!this.doc.value.files[path];
-      // Placed again once kept, with nothing awaited between that and adding it to the work below.
-      meta = this.assets.place(await this.assets.add(file, taken), file.name ?? 'file', taken);
-    } catch (error) {
-      this.toast('warn', error instanceof Error ? error.message : String(error));
-      return null;
-    }
-    const intents: Intent[] = [
-      ...(assetsOf(this.doc.value.files)[meta.id]
-        ? []
-        : [{ op: 'addAsset' as const, asset: meta }]),
-      ...(then?.intents(meta) ?? []),
-    ];
-    if (intents.length) {
-      const r = this.commit(intents, { label: then?.label ?? `Add ${meta.name}` });
-      if (!r.ok) {
-        this.toast('warn', r.error.message);
-        return null;
-      }
-    }
-    await this.syncAssets();
-    if (isOtherSound(meta.id, file.type))
-      this.toast(
-        'warn',
-        `"${meta.name}" was added to the work's files. A Sampler can't play it (${SOUND_FORMATS} only).`,
-      );
-    return assetsOf(this.doc.value.files)[meta.id] ?? meta;
+  /** Add one file and its uses in one undo step. Return null if refused. */
+  async addAssetFile(file: NamedBlob, then?: AssetPlacement): Promise<AssetMeta | null> {
+    const [asset] = await this.addAssetFiles([file], then);
+    return asset ?? null;
   }
-  /**
-   * Add dropped sound files as assets of the patch, each with a Sampler that plays it and takes the file's name as
-   * its label: one undo step for the whole drop. The first Sampler lands at `at` and each next one below the one
-   * before; a file that is refused is said in a toast and left out. Returns the Samplers' ids.
-   */
-  async addSamplers(
-    files: ReadonlyArray<Blob & { name?: string }>,
-    at: XY,
-    inside?: string,
-  ): Promise<string[]> {
-    const epoch = this.loadEpoch.value;
-    const kept: Array<{ meta: AssetMeta; name: string; label: string }> = [];
+
+  /** Read a batch serially so only one file needs a decoder at a time. Resolve the paths
+   * together at commit time, since another edit can take a name while the bytes arrive. */
+  async addAssetFiles(files: readonly NamedBlob[], then?: AssetPlacement): Promise<AssetMeta[]> {
+    const epoch = this.importEpoch;
+    const kept: { meta: AssetMeta; file: NamedBlob }[] = [];
+    const failed: string[] = [];
     for (const file of files) {
       const name = file.name ?? 'file';
-      if (typeOfPath(assetName(name)).as !== 'audio') {
-        this.toast('warn', `"${name}" is not a sound file den-kit reads (${SOUND_FORMATS}).`);
+      if (then?.soundsOnly && typeOfPath(assetName(name)).as !== 'audio') {
+        failed.push(`"${name}" is not a sound file den-kit reads (${SOUND_FORMATS}).`);
         continue;
       }
       try {
-        const meta = await this.assets.add(
-          file,
-          path => !!this.doc.value.files[path] || kept.some(k => k.meta.id === path),
-        );
-        kept.push({ meta, name, label: name.trim().replace(/\.[^.]+$/, '') || meta.name });
+        const meta = await this.assets.add(file, path => !!this.doc.value.files[path]);
+        kept.push({ meta, file });
       } catch (error) {
-        this.toast('warn', error instanceof Error ? error.message : String(error));
+        failed.push(error instanceof Error ? error.message : String(error));
       }
-      if (this.loadEpoch.value !== epoch) {
-        this.toast('info', 'The work changed. Drop the sound files again to add them here.');
+      if (epoch !== this.importEpoch) {
+        this.toast('info', 'The work changed. Add the files again to keep them here.');
         return [];
       }
     }
-    if (!kept.length) return [];
-    // Placed again once all are kept, with nothing awaited between that and the commit below: another drop may have
-    // taken a path meanwhile.
-    kept.forEach((k, i) => {
-      k.meta = this.assets.place(
-        k.meta,
-        k.name,
-        path => !!this.doc.value.files[path] || kept.some((o, j) => j < i && o.meta.id === path),
-      );
-    });
-    const r = this.commit(
-      kept.flatMap(({ meta, label }, i): Intent[] => [
-        { op: 'addAsset', asset: meta },
-        {
-          op: 'addNode',
-          node: {
-            type: 'den.samplePlayer',
-            config: { sound: meta.id, loop: false },
-            label,
-            pos: { x: at.x, y: at.y + i * SAMPLER_STEP },
-            inside,
-          },
-        },
-      ]),
-      { label: kept.length === 1 ? `Add ${kept[0]!.meta.name}` : `Add ${kept.length} sounds` },
-    );
-    if (!r.ok) {
-      this.toast('warn', r.error.message);
+
+    const filesAtCommit = { ...this.doc.value.files };
+    // The final operation checks the whole work. Only recheck it file by file if
+    // this batch might exceed a limit, so a large project is not measured N times.
+    const checkEach =
+      Object.keys(filesAtCommit).length + kept.length > WORK_LIMITS.files ||
+      totalBytes(filesAtCommit) + kept.reduce((sum, entry) => sum + entry.meta.bytes, 0) >
+        WORK_LIMITS.workBytes;
+    const accepted: AssetMeta[] = [];
+    const warnings: string[] = [];
+    const intents: Intent[] = [];
+    for (const { meta, file } of kept) {
+      const placed = this.assets.place(meta, file.name ?? 'file', path => !!filesAtCommit[path]);
+      filesAtCommit[placed.id] = assetFile(placed);
+      const reason = checkEach && overLimits(filesAtCommit);
+      if (reason) {
+        delete filesAtCommit[placed.id];
+        failed.push(`"${placed.name}" was left out. ${reason}`);
+        continue;
+      }
+      intents.push({ op: 'addAsset', asset: placed });
+      if (then) intents.push(...then.intents(placed, accepted.length, file));
+      accepted.push(placed);
+      if (isOtherSound(placed.id, file.type))
+        warnings.push(
+          `"${placed.name}" was added to the work's files. A Sampler can't play it (${SOUND_FORMATS} only).`,
+        );
+    }
+    // Many notices would crowd each other out. Keep a large batch's reasons in Assets.
+    const report = (messages: string[]) => {
+      this.importWarnings.value = messages.length > 3 ? messages : [];
+      if (this.importWarnings.value.length)
+        this.toast('warn', `${messages.length} import warnings. Open Assets for details.`);
+      else for (const message of messages) this.toast('warn', message);
+    };
+    if (!accepted.length) {
+      report(failed);
       return [];
     }
+    const label =
+      then?.label ??
+      (accepted.length === 1
+        ? `Add ${accepted[0]!.name}`
+        : `Add ${accepted.length} ${then?.soundsOnly ? 'sounds' : 'files'}`);
+    const result = this.commit(intents, { label });
+    if (!result.ok) {
+      report([...failed, result.error.message]);
+      return [];
+    }
+    then?.onCreated?.(result.created);
+    report([...failed, ...warnings]);
     await this.syncAssets();
-    return this.loadEpoch.value === epoch ? r.created : [];
+    return epoch === this.importEpoch ? accepted : [];
   }
 
+  /** Drop sound files onto the patch with a Sampler for each, all in one undo step. */
+  async addSamplers(files: readonly NamedBlob[], at: XY, inside?: string): Promise<string[]> {
+    let created: string[] = [];
+    const added = await this.addAssetFiles(files, {
+      soundsOnly: true,
+      intents: (meta, index, file) => [
+        {
+          op: 'addNode',
+          node: samplerNode(
+            meta,
+            at,
+            index,
+            inside,
+            file.name?.trim().replace(/\.[^.]+$/, '') || meta.name,
+          ),
+        },
+      ],
+      onCreated: ids => (created = ids),
+    });
+    return added.length ? created : [];
+  }
   /**
    * A file from a public URL, fetched by the host and kept as an asset would be when dropped (its type and size
    * checked); not yet in the work (the caller adds it). Throws with the reason it cannot.

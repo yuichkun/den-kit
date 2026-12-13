@@ -147,6 +147,7 @@ export class AudioEngine {
   /** Goes up each time the audio input is opened or let go of: an opening that finishes after that is dropped. */
   private liveInputSerial = 0;
   private guitar: AudioBuffer | null = null;
+  private finishPreview: ((error?: string) => void) | null = null;
   private phraseTimers: Array<ReturnType<typeof setTimeout>> = [];
   private healthTimes: number[] = [];
   /** The node being swapped in (not yet `current`): it may run away in its very first render quanta. */
@@ -251,6 +252,7 @@ export class AudioEngine {
   }
 
   private attachContext(ctx: AudioContext) {
+    this.stopPreview();
     this.ctx = ctx;
     this.urls.clear();
     this.stats.registrations = 0;
@@ -271,6 +273,7 @@ export class AudioEngine {
     this.inputBus = new GainNode(ctx, { gain: 0 });
     ctx.onstatechange = () => {
       if (this.ctx !== ctx) return;
+      if (ctx.state !== 'running') this.stopPreview();
       if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted')
         this.setState(
           'suspended',
@@ -284,7 +287,8 @@ export class AudioEngine {
   }
 
   get running() {
-    return this.state === 'running' && !!this.ctx;
+    // A suspend can take effect before the browser delivers its statechange event.
+    return this.state === 'running' && this.ctx?.state === 'running';
   }
   get hasNode() {
     return !!this.current;
@@ -699,6 +703,42 @@ export class AudioEngine {
     return used();
   }
 
+  /**
+   * Audition one file through volume, mute and clipping, without feeding the patch,
+   * touching its inputs or holding decoded samples. Only the engine plays this element.
+   */
+  preview(url: string, done: (error?: string) => void) {
+    this.stopPreview();
+    if (!this.ctx || !this.master || !this.running || this.healthMuted || this.stopped) {
+      done('Sound is stopped or muted. Resume sound to preview this file.');
+      return;
+    }
+    const audio = new Audio();
+    const source = this.ctx.createMediaElementSource(audio);
+    source.connect(this.master);
+    const finish = (error?: string) => {
+      // An old play() can reject after a stop or a switch to a new preview.
+      if (this.finishPreview !== finish) return;
+      this.finishPreview = null;
+      audio.onended = audio.onerror = null;
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      source.disconnect();
+      done(error);
+    };
+    this.finishPreview = finish;
+    audio.onended = () => finish();
+    const failed = () => finish('Could not preview this sound.');
+    audio.onerror = failed;
+    audio.src = url;
+    void audio.play().catch(failed);
+  }
+
+  stopPreview() {
+    this.finishPreview?.();
+  }
+
   setOutput(output: OutputSettings) {
     const previous = this.output;
     this.output = { ...output };
@@ -783,6 +823,7 @@ export class AudioEngine {
    * change what brings it back, change who calls `resume`.
    */
   panic() {
+    this.stopPreview();
     this.stopPhrase();
     this.allNotesOff();
     for (const live of [this.current, ...this.fading])
@@ -822,6 +863,7 @@ export class AudioEngine {
 
   private onHealth() {
     if (!this.output.mute || !this.ctx || !this.master) return;
+    this.stopPreview();
     this.stats.healthEvents++;
     const now = performance.now();
     this.healthTimes = [...this.healthTimes.filter(t => now - t < 5000), now];
@@ -1069,6 +1111,7 @@ export class AudioEngine {
   }
 
   async dispose() {
+    this.stopPreview();
     this.stopPhrase();
     this.stopTestSignal();
     for (const live of Array.from(this.fading)) this.retire(live);

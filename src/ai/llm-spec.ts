@@ -303,7 +303,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_ui_reference',
     description:
-      'How to build the plugin screen, by topic: "look" (tokens, background fills, css), "fonts", "skins" (every control skin and its parameters; narrow with "control": knob, slider, toggle, button, xy, keyboard, scope, meter), "elements" (text, shape, image, svg, led, canvas, code; style and textStyle fields), "canvas" (drawing code, including taking the mouse to move controls), "code" (code parts: the screen project in the pod), "pictures" (bundled pictures by id), "looks" (ready looks from the showcase works), "layout" (what reads well). No topic: an overview.',
+      'How to build the plugin screen, by topic: "look" (tokens, background fills, css), "fonts", "skins" (every control skin and its parameters; narrow with "control": knob, slider, toggle, button, xy, keyboard, scope, meter), "elements" (text, shape, image, svg, led, canvas, code; style and textStyle fields), "canvas" (drawing code, including taking the mouse to move controls), "code" (code parts, live asset lists and the screen project in the pod), "pictures" (bundled pictures by id), "looks" (ready looks from the showcase works), "layout" (what reads well). No topic: an overview.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -592,6 +592,7 @@ const PROJECT_RULES = `The screen project (code parts: when den-kit's own pieces
 - Each work can have a web project (Vite + TypeScript, ESLint, git) that lives in the pod; its code parts show on the plugin in their own box, fed with the controls' values and the sound, and can move controls (one drag is one undo step for the person). Use it when the screen needs what controls, skins, decorations and canvases do not do: a look of its own, 3D (three.js), motion and physics, a display of the sound, a control that behaves its own way, a whole custom screen.
 - Before your first code part, read the project's AGENTS.md (kit_read_file "AGENTS.md"): the part API (src/kit/index.ts), how parts reach the controls (src/kit/controls.ts, made from the patch), and the rules. A work without a project gets one from den-kit's template on your first kit_bash or kit_write_file.
 - Work as in any web project: write files, add the packages you need to package.json (den-kit installs them), run npm run check and npm run lint, fix what they report, and git diff to see your changes. Then put the part on the plugin with kit_apply_ops (addElement kind "code") and look with kit_look: it shows code parts as they draw and reports their errors.
+- For a screen that follows imports, use kit.assets.list and kit.assets.onChange (kit_ui_reference "code"). Check the work's src/kit/index.ts first. Preserve its own kit and guide.
 - A control a code part reads or moves must exist in the patch (a knob wired to the input it stands for; it need not be on the plugin). Use the look's colours (the --dk-* CSS variables) so the part belongs to the plugin, and keep parts light (one animation loop through kit.frame).
 - What you change in the project lands in the work at once (assets once den-kit has checked them; kit_bash says which files) and undoes with your request; node_modules, dist and .git stay in the pod.
 

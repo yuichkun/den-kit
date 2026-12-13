@@ -22,6 +22,7 @@ import {
   type UiElement,
   type WidgetStyle,
 } from '../work/ui.ts';
+import { sidebarTools } from './keys.ts';
 import type { KitSession } from './session.ts';
 import { clearOffset, PASTE_STEP } from './placement.ts';
 
@@ -384,6 +385,7 @@ export async function duplicate(
   return copySelection(session, selection) && paste(session);
 }
 
-/** Keys that should not trigger editor shortcuts: typing in a field. */
+/** Keep view shortcuts out of text fields and the sidebar's own controls. */
 export const typing = (e: KeyboardEvent) =>
+  sidebarTools(e) ||
   !!(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]');

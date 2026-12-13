@@ -3,6 +3,7 @@
 // origin cannot be read; the part's page makes the picture itself and sends it).
 // capture.ts draws the picture where the frame is.
 import type { InjectionKey, Ref } from 'vue';
+import type { PartAsset } from './part-assets.ts';
 import type { Size } from '../work/ops.ts';
 
 /** What a code part reported about itself. */
@@ -30,6 +31,10 @@ export interface CodePartSource {
   readonly reloads: Readonly<Ref<number>>;
   /** The devices the person allowed the parts (permission policy names: microphone, camera, midi). */
   readonly devices?: Readonly<Ref<readonly string[]>>;
+  /** Wait for the initial file reads before mounting parts that only request a URL once. */
+  readonly loadingAssets?: Readonly<Ref<ReadonlySet<string>>>;
+  /** A stable record per asset until its bytes or availability change. */
+  readonly assets?: Readonly<Ref<ReadonlyMap<string, PartAsset>>>;
   /** A file of the work (assets/…) served from the parts' own origin, or null where it is not. */
   fileUrl?(path: string): string | null;
   /** A text file of the work (assets/…): its text, or null. */

@@ -27,6 +27,7 @@ async function openAssets() {
   await waitCompiled(page);
   await page.getByTestId('view-plugin').click();
   await page.getByTestId('plugin-edit').click();
+  await page.getByTestId('assets-tab').click();
   const panel = page.getByTestId('asset-panel');
   const address = panel.getByRole('textbox', { name: 'Asset URL' });
   const submit = panel.getByRole('button', { name: 'Import URL' });

@@ -24,6 +24,7 @@ import { createServer, type Server } from 'node:http';
 import { dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Page } from 'playwright';
+import { toneWav } from '../../src/editor/story-tone.ts';
 import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
@@ -97,33 +98,6 @@ const withoutText = (doc: { files: Record<string, object> }) => ({
     ),
   ),
 });
-/** A mono 16-bit WAV of a 220 Hz sine at 48 kHz, half a second unless `frames` says otherwise, silent before `from`. */
-function toneWav(amplitude: number, frames = 24000, from = 0): number[] {
-  const rate = 48000;
-  const view = new DataView(new ArrayBuffer(44 + frames * 2));
-  const text = (at: number, s: string) =>
-    [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
-  text(0, 'RIFF');
-  view.setUint32(4, 36 + frames * 2, true);
-  text(8, 'WAVE');
-  text(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, rate, true);
-  view.setUint32(28, rate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  text(36, 'data');
-  view.setUint32(40, frames * 2, true);
-  for (let i = from; i < frames; i++)
-    view.setInt16(
-      44 + i * 2,
-      Math.round(32767 * amplitude * Math.sin((2 * Math.PI * 220 * i) / rate)),
-      true,
-    );
-  return Array.from(new Uint8Array(view.buffer));
-}
 const servers: Server[] = [];
 /** Serves the files; a path in `stalled` is never answered. */
 async function serve(
@@ -462,11 +436,169 @@ describe('the playable build', () => {
     },
   );
 
+  it(
+    'carries a live sound list from a batch import to the reopened work and its player',
+    { timeout: 300000 },
+    async () => {
+      const { page, errors } = await openKit(h, { startScreen: true, start: false });
+      await page.locator('[data-card=empty]').click();
+      await waitCompiled(page);
+      await page.getByTestId('assets-tab').click();
+      const list = page.getByTestId('asset-panel');
+      const file = (n: number) => ({
+        name: `tone-${n}.wav`,
+        mimeType: 'audio/wav',
+        buffer: Buffer.from(toneWav(0.02, n * 4800)),
+      });
+      const eight = Array.from({ length: 8 }, (_, i) => file(i + 1));
+      const picker = page.waitForEvent('filechooser');
+      await list.getByTestId('asset-add').click();
+      const chooser = await picker;
+      assert.equal(chooser.isMultiple(), true);
+      const accept = (await chooser.element().getAttribute('accept'))!.split(',');
+      for (const ext of ['.wav', '.mp3', '.ogg', '.flac', '.m4a', '.ttf', 'image/png'])
+        assert.ok(accept.includes(ext), ext);
+      await chooser.setFiles(eight);
+      const row = (n: number) => list.locator(`[data-asset="assets/tone-${n}.wav"]`);
+      const sounds = () =>
+        page.evaluate(() =>
+          Object.values(window.__kit.doc.value.nodes)
+            .filter(n => n.type === 'den.samplePlayer')
+            .map(n => n.config.sound)
+            .sort(),
+        );
+      await row(8).waitFor();
+      assert.deepEqual(await sounds(), []);
+      assert.equal(await list.locator('[data-asset]').count(), 8);
+      await page.keyboard.press('Control+z');
+      await row(8).waitFor({ state: 'detached' });
+      assert.equal(await list.locator('[data-asset]').count(), 0);
+      await page.keyboard.press('Control+Shift+z');
+      await row(8).waitFor();
+      for (const n of [1, 2])
+        await list.getByRole('button', { name: 'Preview tone-' + n + '.wav' }).click();
+      await row(1).click();
+      await row(2).click({ modifiers: ['Control'] });
+      const patch = page.getByTestId('patch-view');
+      await row(1).dragTo(patch, { targetPosition: { x: 100, y: 110 } });
+      const target = page.locator('.vue-flow__node:has(.title:text-is("tone-1"))');
+      await target.waitFor();
+      assert.deepEqual(await sounds(), ['assets/tone-1.wav', 'assets/tone-2.wav']);
+      await page.keyboard.press('Control+z');
+      assert.deepEqual(await sounds(), []);
+      assert.equal(await list.locator('[data-asset]').count(), 8);
+      await page.keyboard.press('Control+Shift+z');
+      await row(3).dragTo(target);
+      assert.deepEqual(await sounds(), ['assets/tone-2.wav', 'assets/tone-3.wav']);
+      assert.equal(await list.locator('[data-asset]').count(), 8);
+
+      // A part written without any file names can use the same code in the exported player.
+      const part = `import { part } from '../kit';
+export default part({ mount(root, kit) {
+  let version = 0;
+  const refresh = async () => {
+    const pass = ++version;
+    const sounds = await kit.assets.list({ type: 'audio' });
+    if (sounds.some(s => !s.available || s.duration === null)) return;
+    const rows = await Promise.all(sounds.map(async s => {
+      const url = await kit.asset(s.path);
+      const data = url && await (await fetch(url)).arrayBuffer();
+      return [s.name, s.duration, data ? data.byteLength : 0];
+    }));
+    if (version === pass) root.textContent = JSON.stringify(rows);
+  };
+  void refresh();
+  return kit.assets.onChange(refresh);
+} });`;
+      const placed = await page.evaluate(source => {
+        const kit = window.__kit;
+        const files = Object.fromEntries(
+          [...kit.pod!.wanted()].filter(
+            ([path]) => !path.startsWith('src/kit/behaviors/') && path !== 'src/kit/controls.ts',
+          ),
+        );
+        const result = kit.commit([
+          { op: 'setProjectFiles', files: { ...files, 'src/parts/sounds.ts': source } },
+          {
+            op: 'addElement',
+            element: {
+              id: 'sounds',
+              kind: 'code',
+              part: 'sounds',
+              rect: { x: 0, y: 0, w: 320, h: 120 },
+              props: {},
+            },
+          },
+        ]);
+        return result.ok ? null : result.error.message;
+      }, part);
+      assert.equal(placed, null);
+      const check = async (p: Page, count: number) => {
+        const root = p.frameLocator('[data-element=sounds] iframe').locator('#root');
+        // Opening an imported work can swap its bundled frame for the local build.
+        // Read one complete snapshot from whichever frame is current.
+        const current = root.filter({
+          hasText: 'tone-' + count + '.wav',
+          hasNotText: 'tone-' + (count + 1) + '.wav',
+        });
+        const rows = JSON.parse((await current.textContent({ timeout: 90000 }))!);
+        assert.equal(rows.length, count);
+        for (let i = 1; i <= count; i++) {
+          const [name, seconds, bytes] = rows[i - 1];
+          assert.equal(name, file(i).name);
+          assert.ok(Math.abs(seconds - i / 10) < 0.001);
+          assert.equal(bytes, file(i).buffer.byteLength);
+        }
+      };
+      await page.getByTestId('view-plugin').click();
+      await check(page, 8);
+      await list.getByTestId('asset-input').setInputFiles(file(9));
+      await check(page, 9);
+      await page.keyboard.press('Control+z');
+      await check(page, 8);
+
+      const bytes = await exportBytes(page);
+      const build = new Map<string, Uint8Array>();
+      const parts = new Map<string, Uint8Array>();
+      for (const [path, data] of entriesOf(bytes)) {
+        if (path.startsWith('build/parts/')) parts.set(path.slice('build/parts/'.length), data);
+        else if (path.startsWith('build/')) build.set(path.slice('build/'.length), data);
+      }
+      const site = await serve(build, ISOLATED);
+      const partsSite = await serve(parts, {
+        'cross-origin-resource-policy': 'cross-origin',
+        'cross-origin-embedder-policy': 'require-corp',
+      });
+      const player = await h.browser.newPage();
+      await player.goto(`${site}/index.html?parts=${encodeURIComponent(partsSite + '/')}`);
+      await player.getByTestId('player-start').click();
+      await check(player, 8);
+      await player.close();
+      const { page: other, errors: importErrors } = await openKit(h);
+      await other.getByTestId('patch-menu').click();
+      const choice = other.waitForEvent('filechooser');
+      await other.getByTestId('menu-import').click();
+      await (
+        await choice
+      ).setFiles({ name: 'tones.denkit', mimeType: 'application/zip', buffer: Buffer.from(bytes) });
+      await other.waitForFunction(
+        () => !window.__kit.importing.value && !!window.__kit.doc.value.ui.elements.sounds,
+      );
+      await other.getByTestId('view-plugin').click();
+      await check(other, 8);
+      assert.deepEqual(importErrors, []);
+      assert.deepEqual(errors, []);
+      await other.close();
+      await page.close();
+    },
+  );
+
   it('keeps the CSS font in the exported player and the reopened work when its asset is renamed', async () => {
     const { page } = await openKit(h, { startScreen: true, start: false });
     await page.getByTestId('start-screen').locator('[data-card=bass]').click();
     await page.getByTestId('view-plugin').click();
     await page.getByTestId('plugin-edit').click();
+    await page.getByTestId('assets-tab').click();
     await page.getByTestId('asset-input').setInputFiles({
       name: 'caveat.woff2',
       mimeType: 'font/woff2',
@@ -494,10 +626,12 @@ describe('the playable build', () => {
           ]).ok,
       ),
     );
+    await page.getByTestId('inspector-tab').click();
     const css = page.getByTestId('look-css');
     const rule =
       '[data-element=title] .text { font-family: "dk-asset-assets_caveat_woff2", monospace !important; }';
     await css.fill(rule);
+    await page.getByTestId('assets-tab').click();
     await name.fill('hand');
     await name.press('Enter');
     await page.locator('[data-asset="assets/hand.woff2"]').waitFor();

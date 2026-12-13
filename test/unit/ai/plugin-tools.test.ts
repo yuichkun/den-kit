@@ -238,6 +238,11 @@ describe('kit_ui_reference', () => {
       /assets\/den-kit\/wood\.jpg: Warm mid-brown wood grain/,
     );
     expect(uiReference('fonts')).toContain('orbitron');
+    const code = uiReference('code');
+    expect(code).toContain("await kit.assets.list({ type: 'audio' })");
+    expect(code).toContain('kit.assets.onChange(refresh)');
+    expect(code).toContain('kit.asset(entry.path)');
+    expect(code).toContain('src/kit/runtime.ts');
   });
 });
 

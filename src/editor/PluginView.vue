@@ -15,7 +15,16 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Intent } from '../work/ops.ts';
 import { THEMES } from '../work/schema.ts';
 import { CONTROL_OF } from '../work/skins.ts';
-import { groupOf, isFontAsset, stackOrder, withGroups, assetsOf } from '../work/ui.ts';
+import {
+  groupOf,
+  isFontAsset,
+  isImageAsset,
+  stackOrder,
+  withGroups,
+  assetsOf,
+  type AssetMeta,
+} from '../work/ui.ts';
+import { hasAssetDrag, takeAssetDrop } from './asset-drag.ts';
 import { backgroundLayers, colourPreview, type ColourPreview } from './plugin/colour-preview.ts';
 import { freeSpot } from '../screen/controls.ts';
 import { pluginSpec } from '../screen/build.ts';
@@ -418,42 +427,63 @@ function place(id: string) {
   commit([{ op: 'setPanel', node: id, panel }], `Put ${n.label ?? id} on the plugin`);
 }
 async function dropFiles(e: DragEvent) {
-  if (!props.edit || !e.dataTransfer?.files.length) return;
-  e.preventDefault();
+  if (!props.edit || !e.dataTransfer) return;
   const at = designPoint(e.clientX, e.clientY);
-  const created: string[] = [];
-  // The dropped files, taken while the drop lasts (the list empties after it).
-  for (const file of Array.from(e.dataTransfer.files)) {
-    const meta = await session.addAssetFile(file);
-    if (!meta) continue;
-    if (!meta.mime.startsWith('image/')) {
-      if (isOtherSound(meta.id, file.type)) continue; // addAssetFile showed the warning.
-      session.toast(
-        'info',
-        isFontAsset(meta)
-          ? `Font "${meta.name}" added: pick it in a text's Font.`
-          : typeOfPath(meta.id).as === 'audio'
-            ? `Sound "${meta.name}" added: pick it in a Sampler's Files, in the patch.`
-            : `"${meta.name}" added to the work's files.`,
-      );
-      continue;
-    }
-    const r = commit(
-      insertIntents(
-        'picture',
-        { x: at.x + created.length * 16, y: at.y + created.length * 16 },
-        doc.value,
-        session.catalog,
-        { asset: meta },
-      ),
-      `Add ${meta.name}`,
-    );
-    if (r) created.push(...r.created);
+  let offset = 0;
+  function picture(asset: AssetMeta) {
+    const point = { x: at.x + offset, y: at.y + offset };
+    offset += 16;
+    return insertIntents('picture', point, doc.value, session.catalog, { asset });
   }
-  if (created.length) session.select(created);
+
+  if (hasAssetDrag(e)) {
+    const paths = takeAssetDrop(e, session);
+    if (!paths.length) return;
+    const files = assetsOf(doc.value.files);
+    const images = paths
+      .filter(path => files[path] && isImageAsset(files[path]!))
+      .map(path => files[path]!);
+    if (!images.length) {
+      session.toast('warn', 'Drop pictures here to put them on the plugin.');
+      return;
+    }
+    const r = commit(images.flatMap(picture), images.length === 1 ? 'Add picture' : 'Add pictures');
+    if (r) session.select(r.created);
+    return;
+  }
+
+  if (!e.dataTransfer.files.length) return;
+  e.preventDefault();
+  // Take a copy while the drop lasts. Registration and picture placement share one undo step.
+  const unsupported = new Set<string>();
+  const kept = await session.addAssetFiles(Array.from(e.dataTransfer.files), {
+    label: 'Add files to the plugin',
+    intents: (meta, _index, file) => {
+      if (isOtherSound(meta.id, file.type)) unsupported.add(meta.id);
+      return isImageAsset(meta) ? picture(meta) : [];
+    },
+    onCreated: ids => {
+      if (ids.length) session.select(ids);
+    },
+  });
+  const added = kept.filter(meta => !isImageAsset(meta) && !unsupported.has(meta.id));
+  if (added.length > 1) {
+    session.toast('info', `${added.length} files added to Assets.`);
+    return;
+  }
+  for (const meta of added) {
+    session.toast(
+      'info',
+      isFontAsset(meta)
+        ? `Font "${meta.name}" added: pick it in a text's Font.`
+        : typeOfPath(meta.id).as === 'audio'
+          ? `Sound "${meta.name}" added: pick it in a Sampler's Files, in the patch.`
+          : `"${meta.name}" added to the work's files.`,
+    );
+  }
 }
 function dragOver(e: DragEvent) {
-  if (props.edit && e.dataTransfer?.types.includes('Files')) {
+  if (props.edit && e.dataTransfer && (e.dataTransfer.types.includes('Files') || hasAssetDrag(e))) {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
   }
