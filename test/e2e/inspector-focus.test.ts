@@ -1,4 +1,4 @@
-// Keyboard focus and editing shortcuts in the patch and plugin inspectors.
+// Keyboard focus and editing shortcuts in the Sound and UI inspectors.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -76,7 +76,7 @@ describe('keys after choosing an inspector value', () => {
     const { page, errors } = await patch();
     await choose(page, waveform, 'sine');
     assert.equal((await waitCompiled(page)).status, 'ok');
-    const inView = await focused(page, '[data-testid=patch-view]');
+    const inView = await focused(page, '[data-testid=sound-view]');
     await page.keyboard.down('s');
     const state = await kit(page, k => ({
       waveform: k.doc.value.nodes.osc1.config.waveform,
@@ -98,7 +98,7 @@ describe('keys after choosing an inspector value', () => {
     assert.ok(after.x > before.x, 'the selected oscillator moved right');
     assert.equal(after.y, before.y);
     assert.equal(await page.inputValue(waveform), 'sine');
-    assert.ok(await focused(page, '[data-testid=patch-view]'));
+    assert.ok(await focused(page, '[data-testid=sound-view]'));
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -110,7 +110,7 @@ describe('keys after choosing an inspector value', () => {
     await page.keyboard.press('ArrowRight');
     assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.rect.x), 101);
     assert.equal(await kit(page, k => k.doc.value.panel.theme), 'paper');
-    assert.ok(await focused(page, '[data-testid=plugin-view]'));
+    assert.ok(await focused(page, '[data-testid=ui-view]'));
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -170,7 +170,7 @@ describe('keys after choosing an inspector value', () => {
     const checked = await page.isChecked(legato);
     await page.setChecked(legato, !checked);
     assert.equal(await kit(page, k => k.doc.value.nodes.voice1.config.legato), !checked);
-    assert.ok(await focused(page, '[data-testid=patch-view]'));
+    assert.ok(await focused(page, '[data-testid=sound-view]'));
     const capacity = '[data-testid=inspector] input[data-config=heldCapacity]';
     await page.fill(capacity, '24');
     await page.keyboard.press('Enter');
@@ -194,7 +194,7 @@ describe('keys after choosing an inspector value', () => {
     assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.rect.x), 101);
     await inspector.getByLabel('hidden', { exact: true }).check();
     assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.hidden), true);
-    assert.ok(await focused(page, '[data-testid=plugin-view]'));
+    assert.ok(await focused(page, '[data-testid=ui-view]'));
     await page.keyboard.press('ControlOrMeta+KeyZ');
     assert.ok(!(await kit(page, k => k.doc.value.ui.elements.shape1.hidden)));
     const opacity = inspector.getByLabel('Opacity', { exact: true });
@@ -209,7 +209,7 @@ describe('keys after choosing an inspector value', () => {
     await page.mouse.up();
     const value = await kit(page, k => k.doc.value.ui.elements.shape1.style.opacity);
     assert.ok(value > 0 && value < 1, 'the range saved its value');
-    assert.ok(await focused(page, '[data-testid=plugin-view]'));
+    assert.ok(await focused(page, '[data-testid=ui-view]'));
     await page.keyboard.press('ArrowRight');
     assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.rect.x), 102);
     assert.equal(await kit(page, k => k.doc.value.ui.elements.shape1.style.opacity), value);
@@ -293,7 +293,7 @@ describe('navigation from inspector controls', () => {
     await page.close();
   });
 
-  it('tabs through the patch inspector in both directions', async () => {
+  it('tabs through the Sound inspector in both directions', async () => {
     const page = await bass();
     await editAttack(page);
     await page.keyboard.press('Tab');
@@ -337,7 +337,7 @@ describe('navigation from inspector controls', () => {
     await page.getByTestId('module-settings').locator(':scope > summary').click();
     await page.getByTestId('inspector').getByLabel('Label', { exact: true }).click();
     await page.keyboard.press('Escape');
-    assert.ok(await focused(page, '[data-testid=patch-view]'));
+    assert.ok(await focused(page, '[data-testid=sound-view]'));
     const before = await position(page);
     await page.keyboard.press('ArrowRight');
     assert.ok((await position(page)).x > before.x);
@@ -350,7 +350,7 @@ describe('navigation from inspector controls', () => {
     await page.close();
   });
 
-  it('keeps tab and arrow keys in the plugin inspector while editing a canvas', async () => {
+  it('keeps tab and arrow keys in the UI inspector while editing a canvas', async () => {
     const page = await bass();
     await page.keyboard.press('ControlOrMeta+KeyE');
     await page.waitForSelector('[data-testid=plugin-edit].active');

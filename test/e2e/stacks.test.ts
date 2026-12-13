@@ -312,7 +312,7 @@ describe('copies (×N)', () => {
     assert.ok((await outputPeak(page, 400)) > 0.001, 'eight oscillators per voice still sound');
     await kit(page, k => k.noteOff(45));
     // ⌘Z puts it back to one.
-    await page.locator('[data-testid=patch-view]').click({ position: { x: 20, y: 20 } });
+    await page.locator('[data-testid=sound-view]').click({ position: { x: 20, y: 20 } });
     await page.keyboard.press('Control+KeyZ');
     await page.waitForSelector('.vue-flow__node[data-id="osc1"] [data-testid=stack-badge]', {
       state: 'detached',

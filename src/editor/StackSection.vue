@@ -84,7 +84,7 @@ function typeCount(e: Event) {
 const spreadOf = (p: PortDef) => props.node.spread?.[p.id];
 /** The node as the patch has it right after a commit (the prop catches up on the next render). */
 const latest = () => session.doc.value.nodes[props.node.id] ?? props.node;
-/** The node as the patch view shows it: inside a part, a knob that is one of its parameters has the value of the use we came through, which is what plays. */
+/** The node as the Sound view shows it: inside a part, a knob that is one of its parameters has the value of the use we came through, which is what plays. */
 const shown = computed(
   () => partView(session.doc.value, session.partPath.value).nodes[props.node.id] ?? props.node,
 );
@@ -128,7 +128,7 @@ function reroll(p: PortDef) {
   const old = spreadOf(p);
   if (old) setSpread(p, { ...old, seed: ((old.seed ?? 1) * 7919 + 13) % 2147483647 });
 }
-/** Preview the first copy of each enclosing stacked use, as the patch view does. */
+/** Preview the first copy of each enclosing stacked use, as the Sound view does. */
 const outerCopies = computed(() =>
   session.partPath.value.flatMap(id =>
     copiesOf(session.catalog, session.doc.value.nodes[id]) > 1 ? [0] : [],

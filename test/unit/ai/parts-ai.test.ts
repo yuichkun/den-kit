@@ -190,7 +190,7 @@ describe('the LLM and parts', () => {
     session.llm = llm;
     session.commit([{ op: 'makePart', ids: ['osc1', 'filter1'], name: 'Drop' }]);
     session.enterPart('drop1');
-    session.seeing.value = { view: 'plugin', edit: false, full: false };
+    session.seeing.value = { view: 'ui', edit: false, full: false };
     llm.run('a darker screen');
     const context = String(t.last('llm.start')!.context);
     expect(context).not.toMatch(/inside part "Drop"/);

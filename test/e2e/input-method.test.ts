@@ -39,7 +39,7 @@ describe('typing with an input method', () => {
     await waitCompiled(page);
     const cdp = await page.context().newCDPSession(page);
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.waitForSelector('[data-testid=ui-view]');
     await page.keyboard.press('Control+KeyE');
     await page.waitForSelector('[data-testid=plugin-edit].active');
 
@@ -96,7 +96,7 @@ describe('typing with an input method', () => {
     const cdp = await page.context().newCDPSession(page);
     const nodes = () => kit(page, k => Object.keys(k.doc.value.nodes).length);
     const n0 = await nodes();
-    await page.locator('[data-testid=patch-view]').click({ position: { x: 20, y: 20 } });
+    await page.locator('[data-testid=sound-view]').click({ position: { x: 20, y: 20 } });
     await page.keyboard.press('Tab');
     await page.waitForSelector('[data-testid=palette-search]');
     await page.keyboard.type('reverb');

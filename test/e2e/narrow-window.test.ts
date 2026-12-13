@@ -103,15 +103,15 @@ describe('a narrow window', () => {
       await page.waitForSelector('[data-testid=ai-dock]', { state: 'hidden' });
       // The plugin is scaled to the workspace, large enough to read, in Play and in Edit
       // (a window 480 high limits it by its height).
-      await page.click('[data-testid=view-plugin]');
-      const panel = await box(page, '[data-testid=plugin-view] [data-testid=panel]');
+      await page.click('[data-testid=view-ui]');
+      const panel = await box(page, '[data-testid=ui-view] [data-testid=panel]');
       assert.ok(panel.width >= 380, JSON.stringify(panel));
       await page.click('[data-testid=plugin-edit]');
       await page.waitForSelector('[data-testid=plugin-edit].active');
       assert.ok(await reachable(page.locator('[data-testid=plugin-add]')));
       assert.ok(await reachable(page.locator('[data-testid=plugin-inspector] select').first()));
       assert.ok((await box(page, '[data-testid=plugin-inspector]')).width >= 240);
-      assert.ok((await box(page, '[data-testid=plugin-view] [data-testid=panel]')).width >= 380);
+      assert.ok((await box(page, '[data-testid=ui-view] [data-testid=panel]')).width >= 380);
       assert.deepEqual(errors, []);
       await page.close();
     });
@@ -122,7 +122,7 @@ describe('a narrow window', () => {
     await page.click('[data-testid=ai-open]');
     await page.waitForSelector('[data-testid=ai-dock]', { state: 'visible' });
     await page.keyboard.press('Escape'); // leave the prompt
-    await page.click('[data-testid=view-plugin]');
+    await page.click('[data-testid=view-ui]');
     await page.keyboard.press('Control+Shift+KeyF');
     await page.waitForSelector('[data-testid=leave-focus]');
     assert.equal(await page.locator('[data-testid=ai-dock]').isVisible(), false);
@@ -217,7 +217,7 @@ describe('the left inspector', () => {
     assert.ok(await list.isVisible());
     await assets.press('ArrowLeft');
     assert.equal(await inspector.getAttribute('aria-selected'), 'true');
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     await assets.click();
     assert.ok(await list.isVisible());
     await page.getByTestId('plugin-edit').click();
@@ -277,7 +277,7 @@ describe('the left inspector', () => {
     assert.equal(await width(), 270);
     await resize(375);
     assert.equal(await width(), 375);
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     await page.getByTestId('plugin-edit').click();
     assert.ok(await reachable(page.getByTestId('look-theme')));
     assert.equal(await width(), 375);

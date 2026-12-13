@@ -1,5 +1,5 @@
 // Copy, paste and duplicate for the selection: the same in the patch and in the
-// plugin view (a widget is a module there too; decorations are the plugin's
+// UI view (a widget is a module there too; decorations are the plugin's
 // own). Cables between copied modules come along, so do groups copied whole; a
 // lamp or readout copied with the control it points at points at the copy; pasted
 // things shift a little so they do not hide the originals, and in the patch further
@@ -139,7 +139,7 @@ function planParts(session: KitSession, selection: Copied) {
 }
 
 /**
- * Paste what was copied (into the part the patch view shows, or the main patch); the new things become the selection.
+ * Paste what was copied (into the part the Sound view shows, or the main patch); the new things become the selection.
  * Modules that cannot go there stay behind and the rest is pasted: the toast says why. A module the patch has one of,
  * such as Out, stays behind without a word.
  */

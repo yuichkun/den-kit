@@ -190,7 +190,7 @@ describe('code in a work', () => {
           };
         });
       await build('first');
-      await page.getByTestId('view-plugin').click();
+      await page.getByTestId('view-ui').click();
       await loaded(1);
       const first = await pending();
       await build('second');
@@ -255,7 +255,7 @@ describe('code in a work', () => {
           k.codeParts!.builtFrom(),
         );
       });
-      await page.getByTestId('view-plugin').click();
+      await page.getByTestId('view-ui').click();
       const part = page.frameLocator('[data-element=reader1] iframe');
       await part.getByText('First work').evaluate(() => {
         parent.postMessage({ denkit: 1, type: 'hello' }, '*');

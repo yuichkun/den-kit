@@ -9,7 +9,7 @@
 export { formatValue, toUnit, fromUnit } from '../format.ts';
 
 // Each control is a stacking context of its own (isolation): what it layers inside, such as a keyboard's black keys,
-// stays under what is laid over the control, such as the plugin view's edit layer.
+// stays under what is laid over the control, such as the UI view's edit layer.
 export const BASE_CSS = `:host(:focus-visible){outline:2px solid var(--dk-accent,#5ec4ff);outline-offset:2px;border-radius:4px}
 :host{display:block;isolation:isolate;box-sizing:border-box;width:100%;height:100%;color:var(--dk-fg,#e6e8ec);font-family:var(--dk-label-font,var(--dk-font,system-ui,sans-serif));font-size:var(--dk-label-size,11px);user-select:none;-webkit-user-select:none;touch-action:none}
 *{box-sizing:border-box}

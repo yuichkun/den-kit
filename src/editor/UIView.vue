@@ -263,7 +263,7 @@ function startMove(id: string, e: PointerEvent, handle?: Handle) {
   // The focus moves as on a click, before the selection does: a field being typed in commits to what it was typed for.
   // The AI prompt keeps its cursor: what is pressed goes along with the request being written.
   if (!document.activeElement?.closest('[data-testid=ai-panel]'))
-    stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus();
+    stageEl.value?.closest<HTMLElement>('[data-testid=ui-view]')?.focus();
   menu.value = null;
   if (!handle) pick(id, e);
   const ids = handle ? [id] : [...selected.value];
@@ -307,7 +307,7 @@ function backgroundDown(e: PointerEvent) {
   )
     return;
   menu.value = null;
-  stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus(); // as in startMove
+  stageEl.value?.closest<HTMLElement>('[data-testid=ui-view]')?.focus(); // as in startMove
   const p0 = designPoint(e.clientX, e.clientY);
   const before = e.shiftKey ? [...selected.value] : [];
   if (!e.shiftKey) session.select([]);
@@ -365,7 +365,7 @@ function endText(save: boolean) {
   editingText.value = null;
   if (save && doc.value.ui.elements[id]?.kind === 'text')
     commit([{ op: 'updateElement', id, set: { text: textDraft.value } }], 'Text');
-  void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus());
+  void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=ui-view]')?.focus());
 }
 function textKey(e: KeyboardEvent) {
   if (composing(e)) return;
@@ -407,8 +407,7 @@ function insert(key: string, asset?: string) {
   if (r) session.select(r.created);
   // A new text opens for typing (its field takes the focus); anything else hands the keys back to the UI view.
   if (r && key === 'text') startText(r.created[0]!);
-  else
-    void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=plugin-view]')?.focus());
+  else void nextTick(() => stageEl.value?.closest<HTMLElement>('[data-testid=ui-view]')?.focus());
 }
 function place(id: string) {
   const n = doc.value.nodes[id]!;
@@ -708,7 +707,7 @@ function onEnter(e: KeyboardEvent): boolean {
 // The AI panel offers Enter here before jumping to its prompt; without the panel, the window listener takes it.
 const releaseEnter = claimEnter(onEnter);
 /** Drawing on the plugin: the pen is in hand while the person looks at the plugin. */
-const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'plugin');
+const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'ui');
 /** What the person sees of the plugin: its scale on screen. */
 const viewDetails = () => {
   const panel = stageEl.value?.querySelector('[data-testid=panel]');
@@ -735,7 +734,7 @@ const selectionBox = computed(() => {
 </script>
 
 <template>
-  <div class="plugin-view" :class="{ focus }" tabindex="-1" data-testid="plugin-view">
+  <div class="ui-view" :class="{ focus }" tabindex="-1" data-testid="ui-view">
     <div v-if="!focus" class="bar">
       <div class="modes">
         <button
@@ -971,7 +970,7 @@ const selectionBox = computed(() => {
 </template>
 
 <style scoped>
-.plugin-view {
+.ui-view {
   position: absolute;
   inset: 0;
   display: flex;

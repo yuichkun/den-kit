@@ -55,7 +55,7 @@ it(
       { part, initial },
     );
     assert.equal(placed, true);
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     const cell = page.locator('[data-element=readout] [data-code-state=ready] iframe');
     await cell.waitFor({ timeout: 120000 });
     const display = cell.contentFrame().locator('output');

@@ -253,15 +253,15 @@ describe('the UI view', () => {
     await page.getByTestId('leave-focus').waitFor();
     for (const shortcut of ['Control+KeyE', 'Control+Alt+KeyE']) {
       await page.keyboard.press(shortcut);
-      assert.ok(await page.locator('[data-testid=plugin-view] .stage:not(.editing)').isVisible());
+      assert.ok(await page.locator('[data-testid=ui-view] .stage:not(.editing)').isVisible());
       assert.ok(await page.getByTestId('leave-focus').isVisible());
     }
     await page.keyboard.press('Control+Alt+KeyN');
     await page.locator('[data-work=acid]').click();
     await page.getByTestId('start-screen').waitFor({ state: 'detached' });
-    assert.ok(await page.locator('[data-testid=plugin-view] .stage:not(.editing)').isVisible());
+    assert.ok(await page.locator('[data-testid=ui-view] .stage:not(.editing)').isVisible());
     await page.keyboard.press('Escape');
-    await page.getByTestId('patch-view').waitFor();
+    await page.getByTestId('sound-view').waitFor();
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -269,14 +269,14 @@ describe('the UI view', () => {
   for (const origin of ['Sound', 'Edit', 'Play']) {
     it(`returns to ${origin} after toggling full screen twice`, async () => {
       const { page } = await openKit(h);
-      if (origin !== 'Sound') await page.getByTestId('view-plugin').click();
+      if (origin !== 'Sound') await page.getByTestId('view-ui').click();
       if (origin === 'Edit') {
         await page.getByTestId('plugin-edit').click();
         await page.getByTestId('ai-close').click();
       }
       const original = page.locator(
         origin === 'Sound'
-          ? '[data-testid=patch-view]'
+          ? '[data-testid=sound-view]'
           : `[data-testid=plugin-${origin.toLowerCase()}].active`,
       );
       const ai = page.getByTestId('ai-dock');
@@ -285,7 +285,7 @@ describe('the UI view', () => {
 
       await page.keyboard.press('Control+Shift+KeyF');
       await page.getByTestId('leave-focus').waitFor();
-      assert.ok(await page.locator('[data-testid=plugin-view] .stage:not(.editing)').isVisible());
+      assert.ok(await page.locator('[data-testid=ui-view] .stage:not(.editing)').isVisible());
       assert.ok(await ai.isHidden());
       await page.keyboard.press('Control+Shift+KeyF');
       await page.getByTestId('leave-focus').waitFor({ state: 'hidden' });
@@ -296,15 +296,15 @@ describe('the UI view', () => {
   }
 
   for (const exit of ['Leave full screen', 'browser exit']) {
-    it(`returns to Project on ${exit}`, async () => {
+    it(`returns to Code on ${exit}`, async () => {
       const { page } = await openKit(h);
-      await page.getByTestId('view-project').click();
+      await page.getByTestId('view-code').click();
       await page.keyboard.press('Control+Shift+KeyF');
       await page.waitForFunction(() => document.fullscreenElement !== null);
       if (exit === 'browser exit') await page.evaluate(() => document.exitFullscreen());
       else await page.getByTestId('leave-focus').click();
       await page.getByTestId('leave-focus').waitFor({ state: 'hidden' });
-      assert.ok(await page.getByTestId('project-view').isVisible());
+      assert.ok(await page.getByTestId('code-view').isVisible());
       await page.close();
     });
   }
@@ -314,7 +314,7 @@ describe('the UI view', () => {
     await waitCompiled(page);
     await page.evaluate(`(${KNOBS})(window.__kit)`);
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.waitForSelector('[data-testid=ui-view]');
     const win = await box(page, '[data-testid=plugin-window]'),
       panel = await box(page, '[data-testid=panel]');
     assert.ok(
@@ -359,7 +359,7 @@ describe('the UI view', () => {
     await page.waitForSelector('[data-testid=leave-focus]', { state: 'detached' });
     assert.ok(await page.isVisible('[data-testid=ai-dock]'), 'the panel comes back as it was');
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=patch-view]');
+    await page.waitForSelector('[data-testid=sound-view]');
     assert.deepEqual(errors, []);
     await page.close();
   });

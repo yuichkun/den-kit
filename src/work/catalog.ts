@@ -1,5 +1,5 @@
 // The shape of a node descriptor (NodeDef) and the Catalog of them; the
-// descriptors are in src/sound/blocks. The patch view, validation, code generation
+// descriptors are in src/sound/blocks. The Sound view, validation, code generation
 // and the AI-facing descriptions all derive from the descriptors, which absorb
 // den's differing tick signatures.
 import type { ConfigValue, PatchNode, PortId, SignalType, Value } from './schema.ts';

@@ -6,7 +6,7 @@
 // touches or points at (by the positions of the things on the view), so the AI
 // gets the marks in words as well as on the picture.
 
-import { VIEW_LABELS } from './seeing.ts';
+import { TARGET_LABELS } from './seeing.ts';
 
 export type MarkKind = 'pen' | 'marker' | 'rect' | 'arrow' | 'note' | 'text';
 export type SketchView = 'plugin' | 'patch';
@@ -341,7 +341,7 @@ export function sketchSummary(parts: readonly Pick<SketchPart, 'view' | 'marks'>
   return parts
     .map(
       (p, i) =>
-        `${p.marks === 1 ? 'a mark' : `${p.marks}${i ? '' : ' marks'}`} in ${VIEW_LABELS[p.view]}`,
+        `${p.marks === 1 ? 'a mark' : `${p.marks}${i ? '' : ' marks'}`} in ${TARGET_LABELS[p.view]}`,
     )
     .join(' and ');
 }

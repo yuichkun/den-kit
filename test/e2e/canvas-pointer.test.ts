@@ -15,7 +15,7 @@ after(async () => {
 
 async function showCanvas(page: Page, code: string) {
   await page.getByTestId('start-screen').locator('[data-card=bass]').click();
-  await page.getByTestId('view-plugin').click();
+  await page.getByTestId('view-ui').click();
   await page.getByTestId('plugin-edit').click();
   await page.getByTestId('plugin-add').click();
   await page.keyboard.type('canvas');

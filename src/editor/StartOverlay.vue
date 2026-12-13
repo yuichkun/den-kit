@@ -50,7 +50,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', key, true));
             <kbd>{{ keyName('mod+Z') }}</kbd> undo
           </li>
           <li>
-            <kbd>{{ keyName('mod+alt+E') }}</kbd> {{ VIEW_LABELS.patch }} ⇄ {{ VIEW_LABELS.plugin }}
+            <kbd>{{ keyName('mod+alt+E') }}</kbd> {{ VIEW_LABELS.sound }} ⇄ {{ VIEW_LABELS.ui }}
           </li>
           <li>
             <kbd>{{ keyName('mod+alt+N') }}</kbd> new

@@ -19,7 +19,7 @@ after(async () => {
 
 /** Pick up a writing tool on the patch and start a mark. */
 async function startNote(page: Page, tool: 'note' | 'text' = 'note') {
-  const view = page.locator('[data-testid=patch-view]');
+  const view = page.locator('[data-testid=sound-view]');
   await view.click({ position: { x: 30, y: 30 } });
   await page.keyboard.press('p');
   await page.waitForSelector('[data-testid=ink-bar]');

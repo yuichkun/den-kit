@@ -1,4 +1,4 @@
-// The patch (PatchView.vue) in Storybook: modules in their types' colors, cables in the line of
+// The patch (SoundView.vue) in Storybook: modules in their types' colors, cables in the line of
 // what they carry along the theme's route, the theme's canvas, and the palette of modules
 // beside it (docs/design-system.md).
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
@@ -9,15 +9,15 @@ import { WORKS } from '../screen/showcase/index.ts';
 import { applyIntents } from '../work/ops.ts';
 import { emptyDocument } from '../work/schema.ts';
 import { starter } from '../work/starters.ts';
-import PatchView from './PatchView.vue';
+import SoundView from './SoundView.vue';
 import type { KitSession } from './session.ts';
 import { editorParameters, mount, patchDrawn, storySession } from './story-frame.ts';
 
 const bass = () => starter('bass', catalog);
 const supersaw = () => WORKS.find(w => w.id === 'supersaw')!.build(catalog);
-/** The patch view of the session `open` makes. */
+/** The Sound view of the session `open` makes. */
 const patch = (open: () => KitSession): StoryObj => ({
-  render: () => mount(open(), () => h(PatchView)),
+  render: () => mount(open(), () => h(SoundView)),
 });
 
 const meta = {
@@ -90,7 +90,7 @@ export const Narrow: Story = {
     // The patch fills its positioned container, as the workspace in App.vue is.
     mount(
       storySession(bass()),
-      () => h(PatchView),
+      () => h(SoundView),
       'display:block;position:relative;height:100vh;width:520px',
     ),
   play: async ({ canvasElement }) => {

@@ -26,7 +26,7 @@ const checkCode = computed(() => props.active && mayReadAssetsInCode(doc.value))
 function protectedBy(a: AssetMeta) {
   const refs = uses.value?.get(a.id);
   if (refs) return `used by ${refs.join(', ')}`;
-  return isText(files.value[a.id]) ? 'edit this text file in Project' : '';
+  return isText(files.value[a.id]) ? 'edit this text file in Code' : '';
 }
 
 const query = ref('');

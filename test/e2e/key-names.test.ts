@@ -27,9 +27,9 @@ const shown = (page: Page): Promise<string[]> =>
     document.body.innerText,
   ]);
 
-async function pluginEdit(page: Page) {
+async function editUI(page: Page) {
   await page.keyboard.press('Control+Alt+KeyE');
-  await page.waitForSelector('[data-testid=plugin-view]');
+  await page.waitForSelector('[data-testid=ui-view]');
   await page.keyboard.press('Control+KeyE');
   await page.waitForSelector('[data-testid=plugin-edit].active');
 }
@@ -56,8 +56,18 @@ describe('key names', () => {
     assert.equal((await page.getByTestId('patch-menu').textContent())?.trim(), 'Patch ▾');
     assert.deepEqual(
       (await page.locator('.toolbar .tabs button').allTextContents()).map(label => label.trim()),
-      ['Sound', 'UI', 'Project'],
+      ['Sound', 'UI', 'Code'],
     );
+    const masks = new Set<string>();
+    for (const view of ['sound', 'ui', 'code']) {
+      const icon = page.getByTestId(`view-${view}`).locator(`.${view}-mark`);
+      assert.ok(await icon.isVisible(), view);
+      assert.equal(await icon.getAttribute('aria-hidden'), 'true');
+      const mask = await icon.evaluate(el => getComputedStyle(el).maskImage);
+      assert.notEqual(mask, 'none');
+      masks.add(mask);
+    }
+    assert.equal(masks.size, 3, 'each tab has a distinct icon');
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -68,11 +78,11 @@ describe('key names', () => {
         start: false,
         initScript: onSystem(system),
       });
-      await page.waitForSelector('[data-testid=view-patch]');
+      await page.waitForSelector('[data-testid=view-sound]');
       const start = await shown(page);
       await page.click('[data-testid=start-overlay]');
       await waitCompiled(page);
-      await pluginEdit(page);
+      await editUI(page);
       const all = [...start, ...(await shown(page))];
       const dock = page.getByTestId('inspector-dock');
       assert.doesNotMatch(await dock.innerText(), /Ctrl\+B/);
@@ -170,7 +180,7 @@ describe('key names', () => {
   it('Ctrl+Alt+V spreads the selection down instead of pasting', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
-    await pluginEdit(page);
+    await editUI(page);
     for (const name of ['rect', 'rect', 'rect']) {
       await page.keyboard.press('Shift+Space');
       await page.keyboard.type(name);

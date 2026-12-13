@@ -112,7 +112,7 @@ export async function buildPlayable(
       notes.push(
         built === 'changed'
           ? 'The code parts are not in the playable build: the project changed while it was made (export again).'
-          : 'The code parts are not in the playable build: they could not be built (start the project tools, then export again).',
+          : 'The code parts are not in the playable build: they could not be built (start the code tools, then export again).',
       );
   }
   const manifest: PlayableManifest = {

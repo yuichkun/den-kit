@@ -149,7 +149,7 @@ async function dragBetween(page: Page, a: { x: number; y: number }, b: { x: numb
   await page.mouse.up();
 }
 
-describe('patch editor', () => {
+describe('the Sound view', () => {
   it('adds modules from the docked palette (click and drag) and from the search popup', async () => {
     const { page, errors } = await fresh();
     const n0 = await nodeCount(page);
@@ -162,10 +162,10 @@ describe('patch editor', () => {
     );
     await page
       .locator('.grid-palette .tile[data-type="den.characterFilter"]')
-      .dragTo(page.locator('[data-testid=patch-view]'), { targetPosition: { x: 200, y: 500 } });
+      .dragTo(page.locator('[data-testid=sound-view]'), { targetPosition: { x: 200, y: 500 } });
     assert.equal(await nodeCount(page), n0 + 2);
     // Search popup: Tab on the canvas, type, Enter.
-    await page.locator('[data-testid=patch-view]').click({ position: { x: 20, y: 20 } });
+    await page.locator('[data-testid=sound-view]').click({ position: { x: 20, y: 20 } });
     await page.keyboard.press('Tab');
     await page.fill('[data-testid=palette-search]', 'reverb');
     await page.keyboard.press('Enter');
@@ -200,11 +200,11 @@ describe('patch editor', () => {
   for (const gesture of ['Tab and pan', 'Tab', 'double-click']) {
     it(`places Noise at the block search corner after ${gesture}`, async () => {
       const { page } = await fresh();
-      const patch = page.getByTestId('patch-view');
+      const sound = page.getByTestId('sound-view');
       if (gesture === 'double-click') {
-        await patch.dblclick({ position: { x: 50, y: 32 } });
+        await sound.dblclick({ position: { x: 50, y: 32 } });
       } else {
-        await patch.focus();
+        await sound.focus();
         await page.keyboard.press('Tab');
       }
       const search = page.getByRole('combobox', { name: 'Add a block' });
@@ -213,7 +213,7 @@ describe('patch editor', () => {
       if (gesture === 'Tab and pan') {
         const gain = page.locator('.vue-flow__node[data-id="gain1"]');
         const start = (await gain.boundingBox())!;
-        await patch.hover({ position: { x: 30, y: 30 } });
+        await sound.hover({ position: { x: 30, y: 30 } });
         for (let i = 0; i < 5; i++) await page.mouse.wheel(0, 300);
         await frames(page);
         assert.ok(
@@ -236,7 +236,7 @@ describe('patch editor', () => {
   it('closes the block search when a module is clicked and lets Delete remove it', async () => {
     const { page } = await fresh();
     const gain = page.locator('.vue-flow__node[data-id="gain1"]');
-    await page.getByTestId('patch-view').focus();
+    await page.getByTestId('sound-view').focus();
     await page.keyboard.press('Tab');
     const search = page.getByRole('combobox', { name: 'Add a block' });
     await search.waitFor();
@@ -254,9 +254,9 @@ describe('patch editor', () => {
 
   it('dismisses the block search with Escape in the matches or field, and when focus leaves', async () => {
     const { page } = await fresh();
-    const patch = page.getByTestId('patch-view');
+    const sound = page.getByTestId('sound-view');
     const search = page.getByRole('combobox', { name: 'Add a block' });
-    await patch.focus();
+    await sound.focus();
     await page.keyboard.press('Tab');
     await search.press('Tab');
     assert.ok(
@@ -278,9 +278,9 @@ describe('patch editor', () => {
 
   it('closes the block search on a category or the canvas and adds a clicked match', async () => {
     const { page } = await fresh();
-    const patch = page.getByTestId('patch-view');
+    const sound = page.getByTestId('sound-view');
     const search = page.getByRole('combobox', { name: 'Add a block' });
-    await patch.focus();
+    await sound.focus();
     await page.keyboard.press('Tab');
     await search.waitFor();
     await page
@@ -292,10 +292,10 @@ describe('patch editor', () => {
       await page.locator('.grid-palette .tile[data-type="den.characterFilter"]').isVisible(),
     );
 
-    await patch.focus();
+    await sound.focus();
     await page.keyboard.press('Tab');
     await search.waitFor();
-    await patch.click({ position: { x: 20, y: 20 } });
+    await sound.click({ position: { x: 20, y: 20 } });
     assert.equal(await search.count(), 0);
 
     const before = await nodeCount(page);
@@ -313,7 +313,7 @@ describe('patch editor', () => {
 
   it('uses the arrow keys and Enter to add a match while the block search list has focus', async () => {
     const { page } = await fresh();
-    await page.getByTestId('patch-view').focus();
+    await page.getByTestId('sound-view').focus();
     await page.keyboard.press('Tab');
     const search = page.getByRole('combobox', { name: 'Add a block' });
     await search.fill('filter');
@@ -337,7 +337,7 @@ describe('patch editor', () => {
 
   it('the search popup adds the top match after typing, even with the mouse resting over the list; moving the mouse still picks a row', async () => {
     const { page, errors } = await fresh();
-    await page.locator('[data-testid=patch-view]').click({ position: { x: 20, y: 20 } });
+    await page.locator('[data-testid=sound-view]').click({ position: { x: 20, y: 20 } });
     await page.keyboard.press('Tab');
     await page.waitForSelector('[data-testid=palette-search]');
     const list = (await page.locator('.palette ul').boundingBox())!;
@@ -529,7 +529,7 @@ describe('patch editor', () => {
     const second = await pos();
     assert.deepEqual(second, { x: first.x + 40, y: first.y + 40 });
     // Tab search twice without moving the view.
-    await page.locator('[data-testid=patch-view]').click({ position: { x: 400, y: 30 } });
+    await page.locator('[data-testid=sound-view]').click({ position: { x: 400, y: 30 } });
     for (const q of ['reverb', 'delay']) {
       await page.keyboard.press('Tab');
       await page.fill('[data-testid=palette-search]', q);
@@ -661,7 +661,7 @@ describe('patch editor', () => {
     await page.waitForSelector('.vue-flow__node[data-id="far9"]');
     const outside = () =>
       page.evaluate(() => {
-        const view = document.querySelector('[data-testid=patch-view]')!.getBoundingClientRect();
+        const view = document.querySelector('[data-testid=sound-view]')!.getBoundingClientRect();
         return [...document.querySelectorAll<HTMLElement>('.vue-flow__node')]
           .filter(n => {
             const b = n.getBoundingClientRect();
@@ -680,7 +680,7 @@ describe('patch editor', () => {
     // Zoomed in, the view zooms out again as far as the fit, and no further.
     await page.keyboard.press('Shift+Digit0');
     await page.waitForTimeout(400);
-    const pane = page.locator('[data-testid=patch-view]');
+    const pane = page.locator('[data-testid=sound-view]');
     const box = (await pane.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.keyboard.down('Control');
@@ -1203,7 +1203,7 @@ describe('patch editor', () => {
       await page.keyboard.press('ControlOrMeta+KeyA');
       await page.keyboard.type(text);
     };
-    const pane = page.locator('[data-testid=patch-view]');
+    const pane = page.locator('[data-testid=sound-view]');
     const empty = { x: 500, y: 600 };
     await select('filter1');
     await openModuleSettings(page);
@@ -1274,7 +1274,7 @@ describe('patch editor', () => {
       await page.keyboard.press('ControlOrMeta+KeyA');
       await page.keyboard.type(text);
     };
-    const pane = page.locator('[data-testid=patch-view]');
+    const pane = page.locator('[data-testid=sound-view]');
     const empty = { x: 500, y: 600 };
     const named = (name: string) =>
       page.evaluate(
@@ -1476,7 +1476,7 @@ describe('patch editor', () => {
     await remove.click();
     assert.equal(await snapshot(page), before);
     assert.ok(await page.locator('[data-expose=hz]').isVisible());
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     const knob = page.locator('[data-widget=knob1]');
     assert.equal(await knob.count(), 0);
     await page.keyboard.press('ControlOrMeta+z');
@@ -1579,7 +1579,7 @@ describe('patch editor', () => {
     await typeValue(page, 'hz', '440');
     assert.equal(await hz(), 440);
     assert.equal((await waitCompiled(page)).status, 'ok');
-    await page.click('[data-testid=view-plugin]');
+    await page.click('[data-testid=view-ui]');
     const widget = page.locator('[data-widget=knob1] dk-knob');
     // Drag the dial that handles pointerdown, after its shadow DOM is visible.
     // The host also contains the label and value rows.
@@ -1617,10 +1617,10 @@ describe('patch editor', () => {
     assert.ok(Math.abs(moved.y - original.y - 40 / scale) <= 1, JSON.stringify(moved));
     await page.keyboard.press('Control+z');
     assert.deepEqual(await panelRect(), original);
-    await page.getByTestId('view-patch').click();
+    await page.getByTestId('view-sound').click();
     await frames(page);
     await page.locator('.vue-flow__node[data-id=cut1] header').click();
-    // The selection on the plugin must leave the patch inspector free for this module.
+    // The selection on the plugin must leave the Sound inspector free for this module.
     assert.deepEqual(await kit(page, k => k.selection.value), ['cut1']);
     await page.locator('[data-published=hz]').click();
     assert.equal(await hz(), reset);

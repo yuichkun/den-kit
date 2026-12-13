@@ -54,7 +54,7 @@ async function pluginKnob(page: Page) {
   );
   assert.ok(id);
   await waitCompiled(page);
-  await page.click('[data-testid=view-plugin]');
+  await page.click('[data-testid=view-ui]');
   const widget = page.locator(`[data-widget="${id}"] dk-knob`);
   const dial = widget.locator('.dial');
   await dial.waitFor({ state: 'visible' });

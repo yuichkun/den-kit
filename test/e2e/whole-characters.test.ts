@@ -48,7 +48,7 @@ describe('whole characters', () => {
     });
     assert.ok(seen.png > 0, 'the look has a picture of the plugin');
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=plugin-view]');
+    await page.waitForSelector('[data-testid=ui-view]');
     await page.keyboard.press('Control+KeyE');
     await page.waitForSelector('[data-testid=plugin-edit].active');
     await page.keyboard.press('Control+Alt+KeyK');

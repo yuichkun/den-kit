@@ -1,5 +1,5 @@
 // Construction number fields show the value kept in the work after an edit.
-// The patch inspector shows a module's name as written at its top: a long name
+// The Sound inspector shows a module's name as written at its top: a long name
 // with no spaces, such as a file's name a Sampler takes, breaks inside the
 // inspector instead of running past its edge.
 import { after, before, describe, it } from 'node:test';
@@ -29,7 +29,7 @@ after(async () => {
   await h?.close();
 });
 
-describe('long names in the patch inspector', () => {
+describe('long names in the Sound inspector', () => {
   it('break inside the inspector, in the heading and in the line saying which part a module is in', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
@@ -63,7 +63,7 @@ describe('long names in the patch inspector', () => {
   });
 });
 
-describe('construction numbers in the patch inspector', () => {
+describe('construction numbers in the Sound inspector', () => {
   async function voiceIn() {
     const { page } = await openKit(h, { startScreen: true, start: false });
     await page.locator('[data-card=bass]').click();
@@ -206,7 +206,7 @@ describe('construction numbers in the patch inspector', () => {
     const min = settings.getByRole('spinbutton', { name: 'min', exact: true });
     await min.fill('0.25');
     await min.press('Enter');
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     const knob = page.locator('[data-widget=knob1] dk-knob');
     await knob.press('End');
     assert.equal(await knob.getAttribute('aria-valuenow'), '1');

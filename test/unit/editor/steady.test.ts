@@ -1,4 +1,4 @@
-// What the patch view hands Vue Flow keeps its objects where their content did not change.
+// What the Sound view hands Vue Flow keeps its objects where their content did not change.
 import { describe, expect, it } from 'vite-plus/test';
 import { sameContent, steady, steadyList } from '../../../src/editor/steady.ts';
 

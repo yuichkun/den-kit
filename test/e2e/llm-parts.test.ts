@@ -112,7 +112,7 @@ describe('parts with the LLM', () => {
       await kit(page, k => {
         k.select(['osc1', 'filter1']);
       });
-      await page.locator('[data-testid=patch-view]').focus();
+      await page.locator('[data-testid=sound-view]').focus();
       await page.keyboard.press('Control+KeyG');
       await page.keyboard.press('Enter');
       await page.waitForSelector('[data-testid=part-crumbs]');

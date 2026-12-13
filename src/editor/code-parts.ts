@@ -246,7 +246,7 @@ export class CodeParts {
     });
   }
 
-  /** Inspect the current build without starting idle project tools for a preview. */
+  /** Inspect the current build without starting idle code tools for a preview. */
   async beforeLook(doc: PatchDocument): Promise<void> {
     if (!this.host.sandbox) return;
     const from = doc === this.session.doc.value ? this.fingerprint.value : this.builtFrom(doc);

@@ -936,13 +936,13 @@ describe('pod session without a pod', () => {
       kit,
       {
         kind: null,
-        reason: 'Project tools are off.',
-        fix: 'Open the editor with project tools enabled.',
+        reason: 'Code tools are off.',
+        fix: 'Open the editor with code tools enabled.',
       },
       kitFiles(),
     );
     expect(pod.state.value).toBe('unavailable');
-    expect(pod.fix.value).toContain('project tools enabled');
+    expect(pod.fix.value).toContain('code tools enabled');
     await expect(pod.bash('ls', { who: 'ai' })).rejects.toThrow(/tools are off/);
   });
   it('a pod that fails to start says so, and the next try starts again', async () => {

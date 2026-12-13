@@ -100,7 +100,7 @@ describe("a code part reads the work's assets", () => {
         [READER, NOTES, LOGO] as const,
       );
       assert.equal(placed.ok, true, placed.error);
-      await page.click('[data-testid=view-plugin]');
+      await page.click('[data-testid=view-ui]');
       await page.waitForSelector('[data-element=reader1] [data-code-state=ready]', {
         timeout: 120000,
       });

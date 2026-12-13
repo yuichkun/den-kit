@@ -200,10 +200,10 @@ function onStatus(_element: string, error: string | null, line?: number) {
 }
 const analyser = (probe: number) =>
   probe >= 0 ? (session.engine.probeAnalysers[probe] ?? null) : session.engine.outAnalyser;
-// Opened from the keyboard (Enter on the canvas): the code takes the keys at once, and gives them back to the plugin view on close.
+// Opened from the keyboard (Enter on the canvas): the code takes the keys at once, and gives them back to the UI view on close.
 const source = ref<InstanceType<typeof CodeArea> | null>(null);
 onMounted(() => void nextTick(() => source.value?.focus()));
-onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=plugin-view]')?.focus());
+onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=ui-view]')?.focus());
 </script>
 
 <template>

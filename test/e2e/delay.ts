@@ -1,5 +1,5 @@
-// One scenario for a browser with test project tools and an installed desktop
-// app with real project tools. Start with Empty open and the AI connected.
+// One scenario for a browser with test code tools and an installed desktop
+// app with real code tools. Start with Empty open and the AI connected.
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { delayPrompt, screenPrompt, repairPrompt } from '../fakes/code-requests.ts';
@@ -43,7 +43,7 @@ const snapshot = (page: Page) =>
     const { nodes, edges, panel, ui, files, id, name, parts } = window.__kit.doc.value;
     return { nodes, edges, panel, ui, files, id, name, parts };
   });
-const plugin = (page: Page) => page.getByTestId('view-plugin').click();
+const openUI = (page: Page) => page.getByTestId('view-ui').click();
 const scene = (page: Page) =>
   page.locator('[data-element=echo1] iframe').contentFrame().locator('svg');
 export async function checkDelay(
@@ -73,8 +73,8 @@ export async function checkDelay(
   const delay = await snapshot(page);
   assert.equal(delay.nodes.delay1!.type, 'den.delayFx');
   assert.equal(delay.nodes.mix1!.values.value, 0.32);
-  await plugin(page);
-  await page.getByTestId('plugin-view').getByTestId('test-signal').selectOption('drums');
+  await openUI(page);
+  await page.getByTestId('ui-view').getByTestId('test-signal').selectOption('drums');
   assert.ok((await outputPeak(page, 1000)) > 0.001, 'The delay plays the drums.');
 
   await ask(page, screenPrompt, 'Added an interactive Three.js view.');
@@ -93,7 +93,7 @@ export async function checkDelay(
   assert.notEqual(await mesh(shape), shape);
 
   // Undo the knob gesture, then the entire screen edit, including its project.
-  await plugin(page);
+  await openUI(page);
   await page.keyboard.press('ControlOrMeta+KeyZ');
   assert.deepEqual(await snapshot(page), designed);
   await page.keyboard.press('ControlOrMeta+KeyZ');
@@ -111,12 +111,12 @@ export async function checkDelay(
   if (await page.getByTestId('start-overlay').isVisible())
     await page.getByTestId('start-overlay').click();
   assert.deepEqual(await snapshot(page), designed);
-  await plugin(page);
+  await openUI(page);
   assert.equal(await mesh(), shape);
 
   // Start from the saved work and break the part by hand. The next request
   // must see the actual mount error and repair the source in the same work.
-  await page.getByTestId('view-project').click();
+  await page.getByTestId('view-code').click();
   const start = page.getByTestId('pod-start');
   if (await start.isVisible()) await start.click();
   await page.waitForFunction(() => window.__kit.pod?.state.value === 'ready', undefined, {
@@ -130,10 +130,10 @@ export async function checkDelay(
     original.replace('const scene =', "throw new Error('Missing echo mesh'); const scene ="),
   );
   await page.getByTestId('file-keep').click();
-  await plugin(page);
+  await openUI(page);
   await page.locator('[data-element=echo1] [data-code-state=error]').waitFor({ timeout: 120_000 });
   await ask(page, repairPrompt, 'Repaired the Three.js view.');
-  await plugin(page);
+  await openUI(page);
   assert.equal(await mesh(), shape);
   const repaired = await snapshot(page);
   assert.deepEqual(repaired.nodes, delay.nodes);

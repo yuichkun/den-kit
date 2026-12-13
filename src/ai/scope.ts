@@ -481,7 +481,7 @@ function refusal(change: Change, c: Ctx, catalog: Catalog): string | null {
           ? null
           : `adding module ${id}${n.inside ? ` inside part ${n.inside}` : ''} is outside your scope`;
       }
-      if (change.op === 'change' && change.fields.every(f => f === 'pos')) return null; // moving modules around the patch view is free
+      if (change.op === 'change' && change.fields.every(f => f === 'pos')) return null; // moving modules around the Sound view is free
       return soundHolds(c, id, catalog)
         ? null
         : `${named(change.op === 'remove' ? c.before : c.after, id)} is outside your scope`;
@@ -570,7 +570,7 @@ export function outside(
   return [...new Set(reasons)];
 }
 
-/** Changes everyone may make while sub-agents work: moving modules in the patch view, control values, the name, pictures. */
+/** Changes everyone may make while sub-agents work: moving modules in the Sound view, control values, the name, pictures. */
 function shared(change: Change): boolean {
   if (change.kind === 'name' || change.kind === 'assets') return true;
   if (change.kind === 'node' && change.op === 'change')

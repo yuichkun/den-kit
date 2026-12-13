@@ -676,7 +676,7 @@ describe('parts as copies', () => {
     );
     expect(Math.round(sent[`${use}_0_svf1_cutoffHz`]!)).toBe(1000);
     expect(sent[`${use}_svf1_q`]).toBe(8);
-    // The view from inside the first copy, for the patch view.
+    // The view from inside the first copy, for the Sound view.
     expect(expandedId(spread, [use], 'svf1', catalog)).toBe(`${use}_0_svf1`);
   });
   it('hearing a stacked part alone sums its copies', () => {

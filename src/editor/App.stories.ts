@@ -1,7 +1,7 @@
 // den-kit's whole window (App.vue) in Storybook: the toolbar, the inspector, the patch, the
 // keyboard bar and the AI panel around a work, and the overlay den-kit opens behind.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
-import { h } from 'vue';
+import { h, nextTick } from 'vue';
 import { expect, waitFor } from 'storybook/test';
 import { emptyDocument } from '../work/schema.ts';
 import { kitFiles } from '../screen/kit-files.ts';
@@ -17,11 +17,11 @@ import {
   withAI,
 } from './story-frame.ts';
 
-/** A host without a workspace: the Project view is there, and its tools never start. */
+/** A host without a workspace: the Code view is there, and its tools never start. */
 const noWorkspace: PodFactory = {
   kind: null,
-  reason: 'Storybook has no project workspace.',
-  fix: 'Open the editor to use project tools.',
+  reason: 'Storybook has no code workspace.',
+  fix: 'Open the editor to use code tools.',
 };
 
 /** den-kit's window on the Bass starter, with the sound `running` or not started yet. */
@@ -50,8 +50,35 @@ const meta = {
 export default meta;
 type Story = StoryObj;
 
-/** A work open in the patch view, with the sound running and the AI panel beside it. */
-export const Window: Story = shell(true);
+/** A work open in the Sound view, with the sound running and the AI panel beside it. */
+export const Window: Story = {
+  ...shell(true),
+  play: async context => {
+    await meta.play(context);
+    const canvas = context.canvasElement;
+    const tab = canvas.querySelector('[data-testid=view-code]')!;
+    const { state } = canvas.querySelector<StoryPart>('story-part')!.session!.pod!;
+    const initial = state.value;
+    try {
+      for (const status of ['off', 'unavailable', 'ready'] as const) {
+        state.value = status;
+        await nextTick();
+        await expect(tab.querySelector('.pod-dot')).toBeNull();
+      }
+      for (const status of ['booting', 'syncing', 'installing', 'starting', 'failed'] as const) {
+        state.value = status;
+        await nextTick();
+        await expect(tab.querySelector('.pod-dot')).toBeVisible();
+        await expect(tab).toHaveAttribute(
+          'title',
+          status === 'failed' ? 'Code tools need attention' : 'Preparing code tools',
+        );
+      }
+    } finally {
+      state.value = initial;
+    }
+  },
+};
 
 /** A published frequency stays on the oscillator, with the same knob on the plugin. */
 export const PublishedInput: Story = {
@@ -79,7 +106,7 @@ export const PublishedInput: Story = {
     ).toEqual(['Sound', 'UI']);
     const modules = () => canvas.querySelectorAll('.vue-flow__node').length;
     const before = modules();
-    const tab = canvas.querySelector('[data-testid=view-plugin] .ui-mark')!;
+    const tab = canvas.querySelector('[data-testid=view-ui] .ui-mark')!;
     await expect(tab).toBeVisible();
     await expect(canvas.querySelector('[data-published-port=frequency]')).toBeNull();
     canvas.querySelector<HTMLButtonElement>('[data-expose=frequency]')!.click();

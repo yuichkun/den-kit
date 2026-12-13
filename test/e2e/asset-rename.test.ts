@@ -74,7 +74,7 @@ describe('renaming an asset', () => {
         },
       ]),
     );
-    await page.click('[data-testid=view-plugin]');
+    await page.click('[data-testid=view-ui]');
     await page.click('[data-testid=plugin-edit]');
     await page.getByTestId('assets-tab').click();
     await page.click('[data-asset="assets/tone.wav"]');
@@ -101,7 +101,7 @@ describe('renaming an asset', () => {
     assert.deepEqual(Object.keys(await assets(page)).sort(), ['assets/kick.wav', 'assets/pic.png']);
 
     // The Sampler's Files list offers the renamed sound, and not the picture.
-    await page.click('[data-testid=view-patch]');
+    await page.click('[data-testid=view-sound]');
     await kit(page, k => k.select(['smp']));
     await page.getByTestId('inspector-tab').click();
     const select = page.locator('[data-testid=inspector] select').first();
@@ -113,7 +113,7 @@ describe('renaming an asset', () => {
     const { page } = await openKit(h, {});
     await waitCompiled(page);
     await addFiles(page);
-    await page.click('[data-testid=view-plugin]');
+    await page.click('[data-testid=view-ui]');
     await page.click('[data-testid=plugin-edit]');
     await page.getByTestId('assets-tab').click();
     await page.click('[data-asset="assets/tone.wav"]');

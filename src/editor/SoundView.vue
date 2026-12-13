@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Patch canvas (Vue Flow). The document is the source of truth: Vue Flow only
+// The Sound view shows the patch on a Vue Flow canvas. The document is the source of truth: Vue Flow only
 // renders it; every user gesture becomes a session.commit() intent.
 import { useTouches } from './touches.ts';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
@@ -821,7 +821,7 @@ function keptBoxes() {
     );
 }
 /** Drawing on the patch: the pen is in hand while the person looks at the patch. */
-const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'patch');
+const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'sound');
 onMounted(() => {
   // Returning from UI Edit selects the module that owns the parameter.
   const selected = session.selection.value;
@@ -852,9 +852,9 @@ defineExpose({ openPalette, fit });
     <GridPalette @add="addAtCenter" />
     <div
       ref="wrapper"
-      class="patch-view"
+      class="sound-view"
       tabindex="0"
-      data-testid="patch-view"
+      data-testid="sound-view"
       @pointerdown.capture="startBox"
       @pointerup.capture="endBox"
       @lostpointercapture="releaseBox"
@@ -972,24 +972,24 @@ defineExpose({ openPalette, fit });
   display: flex;
   flex-direction: column;
 }
-.patch-view {
+.sound-view {
   position: relative;
   flex: 1;
   outline: none;
   background: var(--app-canvas);
 }
-.patch-view .vue-flow__node-kit {
+.sound-view .vue-flow__node-kit {
   padding: 0;
   border: 0;
   background: transparent;
   width: auto;
   border-radius: var(--radius-module);
 }
-.patch-view .replace-sound {
+.sound-view .replace-sound {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
-.patch-view .replace-sound::after {
+.sound-view .replace-sound::after {
   content: 'Replace sound';
   position: absolute;
   top: -8px;
@@ -1004,36 +1004,36 @@ defineExpose({ openPalette, fit });
   pointer-events: none;
 }
 /* The canvas's rule in the theme's grid color (the Background draws it). */
-.patch-view .vue-flow__background path {
+.sound-view .vue-flow__background path {
   stroke: var(--app-grid);
 }
-.patch-view .vue-flow__background circle {
+.sound-view .vue-flow__background circle {
   fill: var(--app-grid);
 }
-.patch-view .vue-flow__node-kit.selected,
-.patch-view .vue-flow__node-kit:focus {
+.sound-view .vue-flow__node-kit.selected,
+.sound-view .vue-flow__node-kit:focus {
   box-shadow: none;
   outline: none;
 }
-.patch-view .vue-flow__connection-path {
+.sound-view .vue-flow__connection-path {
   stroke: var(--cable);
   stroke-width: var(--cable-width);
 }
-.patch-view .vue-flow__edge.selected .vue-flow__edge-path {
+.sound-view .vue-flow__edge.selected .vue-flow__edge-path {
   stroke: none;
 }
-.patch-view .vue-flow__selection {
+.sound-view .vue-flow__selection {
   border: 1px solid var(--selection);
   background: color-mix(in srgb, var(--selection) 12%, transparent);
 }
 /* The frame Vue Flow draws around modules selected with a box only shows them: the modules'
    knobs, ports and titles under it keep the mouse (dragging one of them moves the selection). */
-.patch-view .vue-flow__nodesselection-rect {
+.sound-view .vue-flow__nodesselection-rect {
   border: 1px dashed color-mix(in srgb, var(--selection) 60%, transparent);
   background: transparent;
   pointer-events: none;
 }
-.patch-view .crumbs {
+.sound-view .crumbs {
   position: absolute;
   top: 8px;
   left: 50%;
@@ -1050,17 +1050,17 @@ defineExpose({ openPalette, fit });
   font-size: 13px;
   box-shadow: var(--shadow-menu);
 }
-.patch-view .crumb-row {
+.sound-view .crumb-row {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-.patch-view .solo-name {
+.sound-view .solo-name {
   overflow-wrap: anywhere;
 }
-.patch-view .crumb {
+.sound-view .crumb {
   flex: none;
   background: transparent;
   border: 0;
@@ -1073,21 +1073,21 @@ defineExpose({ openPalette, fit });
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.patch-view .crumb.here {
+.sound-view .crumb.here {
   color: var(--text-primary);
   font-weight: 600;
   cursor: default;
 }
-.patch-view .crumbs .sep {
+.sound-view .crumbs .sep {
   color: var(--text-muted);
 }
-.patch-view .crumbs .hint {
+.sound-view .crumbs .hint {
   color: var(--text-muted);
   font-size: 11.5px;
   margin: 0 6px;
   white-space: nowrap;
 }
-.patch-view .crumbs .solo {
+.sound-view .crumbs .solo {
   flex: none;
   white-space: nowrap;
   font-size: 11.5px;
@@ -1097,7 +1097,7 @@ defineExpose({ openPalette, fit });
   color: var(--text-primary);
   border: 1px solid var(--line-subtle);
 }
-.patch-view .crumbs .solo.on {
+.sound-view .crumbs .solo.on {
   background: var(--accent);
   color: var(--text-on-accent);
   border-color: var(--accent);

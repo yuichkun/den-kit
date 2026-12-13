@@ -115,7 +115,7 @@ Use the **Inspector** and **Assets** tabs on the left to switch between the sele
 and the work's files. In **Sound** and **UI**, drag the panel's right edge to resize it.
 Collapse it with the arrow and open either tab from its icon on the left. The editor
 remembers the width and visibility. In a very narrow window the panel opens over the
-canvas. In Project, **Assets** opens over the files and the terminal.
+canvas. In **Code**, **Assets** opens over the files and the terminal.
 
 ## Common shortcuts
 
@@ -178,7 +178,7 @@ output volume and mute. Closing Assets or pressing `⌘.` stops the preview.
   `kit.assets.onChange(refresh)`. Read a file with `await kit.asset(path)`.
   See the [kit guide](../pod-template/AGENTS.md) for details. If `'assets' in kit`
   is false in an older work, merge `src/kit/index.ts` and `src/kit/runtime.ts` from
-  a fresh code part project in Project. Keep any changes of your own.
+  a fresh code part project in **Code**. Keep any changes of your own.
 
 ## Sounds from files
 
@@ -265,20 +265,20 @@ work's assets in `build/assets/`, so no file of a work takes the place of one of
 Code parts run from another origin than the page, so that a part cannot reach the page.
 Serve `build/parts/` from a second origin, such as another host name or port, and add its
 address to the page's address: `index.html?parts=https://parts.example.com/`. den-kit builds
-the code parts when it exports the work; when the project tools cannot run, or the project
+the code parts when it exports the work; when the code tools cannot run, or the project
 changes while den-kit builds them, the work file has no code parts and den-kit says so.
 
 ## Custom code parts
 
-A code part is part of the plugin screen written in code, in the web project that the
-Project workspace keeps for each work. The [code-part guide](../pod-template/AGENTS.md)
+A code part draws part of the plugin screen. Open **Code** to edit its source files
+and run commands in the work's web project. The [code-part guide](../pod-template/AGENTS.md)
 and the [API definitions](../pod-template/src/kit/index.ts) describe how to write one.
 
-Project tools run in BrowserPod without an account or key. On first use, den-kit
+Code tools run in BrowserPod without an account or key. On first use, den-kit
 downloads the runtime and installs the project's packages.
 
 Each work displays its code parts from its own address. **Network and devices for code parts**
-in the Project tab controls the addresses a part may request and its microphone, camera and
+in the **Code** tab controls the addresses a part may request and its microphone, camera and
 MIDI permissions. These choices stay on this computer. New works, starters and imports begin
 with fresh permissions. Undo returns to the previous work and its permissions.
 Click a code part to let it play sound.
@@ -286,7 +286,7 @@ Click a code part to let it play sound.
 Saving a source file or keeping a terminal edit rebuilds the preview. If you change
 `package.json`, den-kit installs the dependencies once the work accepts the edit.
 If installation fails, correct the file or use Undo to restore the last working version.
-While the project tools are stopped, the editor can display the last successful build.
+While the code tools are stopped, the editor can display the last successful build.
 
 ## Known limitations
 
@@ -297,7 +297,7 @@ While the project tools are stopped, the editor can display the last successful 
   den-kit installs its packages. You can keep editing the patch during setup.
 - The browser cannot block WebRTC connections from code parts. Open works from
   sources you trust. The desktop app restricts these connections.
-- The project tools reach the internet only while den-kit installs the packages
+- The code tools reach the internet only while den-kit installs the packages
   in `package.json`; commands in the project have no network. While den-kit
   installs, everything running in the project stops, and the code parts' preview
   comes back after.

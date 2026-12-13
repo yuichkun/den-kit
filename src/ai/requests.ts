@@ -165,7 +165,7 @@ export class AiRequests {
 
   /** The part the person is inside: only while they look at the patch, the one place a part shows its insides. */
   where(): Outcome['where'] {
-    if (this.session.seeingNow().view !== 'patch') return undefined;
+    if (this.session.seeingNow().view !== 'sound') return undefined;
     const path = this.session.partPath.value,
       doc = this.session.doc.value;
     const part = path.length ? doc.nodes[path.at(-1)!]?.part : undefined;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The work's screen project and its pod: how the pod is doing (and how long
+// The Code view and its workspace: how the pod is doing (and how long
 // its steps took), the project's files (edit one; ⌘S keeps it in the work, as
 // an undo step), a terminal into the pod (the AI's commands show here too, with
 // their output), and the pod check (what working in the pod feels like, measured).
@@ -178,7 +178,7 @@ watch(
 );
 const WHO: Record<string, string> = { ai: 'AI', you: 'you', 'den-kit': 'den-kit' };
 
-// ---- project tools ---------------------------------------------------------------------
+// ---- code tools ---------------------------------------------------------------------
 const state = computed(() => pod?.state.value ?? 'unavailable');
 const STATE_LABEL = {
   off: 'Not started',
@@ -227,7 +227,7 @@ async function runCheck() {
   });
   session.toast(
     check.ok ? 'info' : 'warn',
-    `Project diagnostics: ${check.ok ? 'every step passed' : 'some steps failed'} in ${secs(check.totalMs.value)}.`,
+    `Code diagnostics: ${check.ok ? 'every step passed' : 'some steps failed'} in ${secs(check.totalMs.value)}.`,
   );
 }
 async function copySummary() {
@@ -250,10 +250,10 @@ export function podCheck(): PodCheck {
 </script>
 
 <template>
-  <div class="project-view" data-testid="project-view">
+  <div class="code-view" data-testid="code-view">
     <div class="head">
       <span class="dot" :class="state" />
-      <b>Project tools</b>
+      <b>Code tools</b>
       <span class="state" data-testid="pod-state" :data-state="state">{{
         STATE_LABEL[state]
       }}</span>
@@ -273,14 +273,12 @@ export function podCheck(): PodCheck {
         @click="start"
       >
         {{
-          state === 'failed' || state === 'unavailable'
-            ? 'Retry project tools'
-            : 'Start project tools'
+          state === 'failed' || state === 'unavailable' ? 'Retry code tools' : 'Start code tools'
         }}
       </button>
     </div>
     <div class="cols">
-      <div class="files" data-testid="project-files">
+      <div class="files" data-testid="code-files">
         <div class="muted small note">
           {{
             project
@@ -348,12 +346,12 @@ export function podCheck(): PodCheck {
       </div>
     </div>
     <NetworkPanel />
-    <details class="diagnostics" data-testid="project-diagnostics">
+    <details class="diagnostics" data-testid="code-diagnostics">
       <summary>Diagnostics</summary>
       <div class="diagnostic-body">
         <div class="diagnostic-tools">
           <p class="muted small">
-            Run technical checks when troubleshooting project tools. These checks do not change your
+            Run technical checks when troubleshooting code tools. These checks do not change your
             work.
           </p>
           <p v-if="timings" class="muted small">{{ timings }}</p>
@@ -413,7 +411,7 @@ export function podCheck(): PodCheck {
           }}</pre>
         </div>
         <div v-if="!log.length" class="muted small">
-          Project commands run by you, the AI and den-kit appear here with their output.
+          Commands run by you, the AI and den-kit appear here with their output.
         </div>
       </div>
       <div class="input">
@@ -434,7 +432,7 @@ export function podCheck(): PodCheck {
 </template>
 
 <style scoped>
-.project-view {
+.code-view {
   position: absolute;
   inset: 0;
   display: grid;

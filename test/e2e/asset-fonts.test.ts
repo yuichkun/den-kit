@@ -80,13 +80,13 @@ describe("a work's own fonts", () => {
     });
     assert.equal(ok, true);
     await page.keyboard.press('Control+Alt+KeyE');
-    await page.waitForSelector('[data-testid=plugin-view] [data-element=named]');
+    await page.waitForSelector('[data-testid=ui-view] [data-element=named]');
     // The width of each text's letters, once every font on the page has loaded.
     const widths: Record<string, number> = await page.evaluate(async () => {
       await document.fonts.ready;
       const out: Record<string, number> = {};
       for (const id of ['spaced', 'underscored', 'caveat', 'bebas', 'capital', 'small', 'named']) {
-        const el = document.querySelector(`[data-testid=plugin-view] [data-element=${id}] .text`)!;
+        const el = document.querySelector(`[data-testid=ui-view] [data-element=${id}] .text`)!;
         const range = document.createRange();
         range.selectNodeContents(el);
         out[id] = Math.round(range.getBoundingClientRect().width * 10) / 10;

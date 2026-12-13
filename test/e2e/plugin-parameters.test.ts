@@ -13,7 +13,7 @@ after(async () => {
 });
 
 async function edit(page: Page) {
-  await page.getByTestId('view-plugin').click();
+  await page.getByTestId('view-ui').click();
   await page.getByTestId('plugin-edit').click();
   return page.getByTestId('plugin-inspector');
 }

@@ -50,7 +50,7 @@ import { vLabelled } from '../labelled.ts';
 const emit = defineEmits<{
   (e: 'edit-canvas', id: string): void;
   (e: 'action', name: string): void;
-  (e: 'open-project', path?: string): void;
+  (e: 'open-code', path?: string): void;
   (e: 'preview-color', preview: ColourPreview | null): void;
 }>();
 const session = useSession();
@@ -655,7 +655,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           <button
             type="button"
             data-testid="open-part-file"
-            @click="emit('open-project', partPath(element.part))"
+            @click="emit('open-code', partPath(element.part))"
           >
             Open its file
           </button>

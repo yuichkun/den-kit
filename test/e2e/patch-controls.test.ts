@@ -125,7 +125,7 @@ it('plays a switch, momentary button and pad, and edits the numbers of placed co
     await typeNumber(node, '0.375');
     assert.equal((await read(page, id)).values.value, 0.375);
   }
-  await page.getByTestId('view-plugin').click();
+  await page.getByTestId('view-ui').click();
   for (const kind of ['knob', 'slider']) {
     const el = page.locator(`[data-widget="${kind}"] dk-${kind}`);
     assert.equal(Number(await el.getAttribute('value')), 0.375);

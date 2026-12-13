@@ -479,8 +479,8 @@ describe('the playable build', () => {
         await list.getByRole('button', { name: 'Preview tone-' + n + '.wav' }).click();
       await row(1).click();
       await row(2).click({ modifiers: ['Control'] });
-      const patch = page.getByTestId('patch-view');
-      await row(1).dragTo(patch, { targetPosition: { x: 100, y: 110 } });
+      const sound = page.getByTestId('sound-view');
+      await row(1).dragTo(sound, { targetPosition: { x: 100, y: 110 } });
       const target = page.locator('.vue-flow__node:has(.title:text-is("tone-1"))');
       await target.waitFor();
       assert.deepEqual(await sounds(), ['assets/tone-1.wav', 'assets/tone-2.wav']);
@@ -550,7 +550,7 @@ export default part({ mount(root, kit) {
           assert.equal(bytes, file(i).buffer.byteLength);
         }
       };
-      await page.getByTestId('view-plugin').click();
+      await page.getByTestId('view-ui').click();
       await check(page, 8);
       await list.getByTestId('asset-input').setInputFiles(file(9));
       await check(page, 9);
@@ -584,7 +584,7 @@ export default part({ mount(root, kit) {
       await other.waitForFunction(
         () => !window.__kit.importing.value && !!window.__kit.doc.value.ui.elements.sounds,
       );
-      await other.getByTestId('view-plugin').click();
+      await other.getByTestId('view-ui').click();
       await check(other, 8);
       assert.deepEqual(importErrors, []);
       assert.deepEqual(errors, []);
@@ -596,7 +596,7 @@ export default part({ mount(root, kit) {
   it('keeps the CSS font in the exported player and the reopened work when its asset is renamed', async () => {
     const { page } = await openKit(h, { startScreen: true, start: false });
     await page.getByTestId('start-screen').locator('[data-card=bass]').click();
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     await page.getByTestId('plugin-edit').click();
     await page.getByTestId('assets-tab').click();
     await page.getByTestId('asset-input').setInputFiles({
@@ -689,7 +689,7 @@ export default part({ mount(root, kit) {
       mimeType: 'application/zip',
       buffer: file,
     });
-    await reopened.getByTestId('view-plugin').click();
+    await reopened.getByTestId('view-ui').click();
     const inEditor = await widths(reopened);
     assert.notEqual(inEditor.caveat, inEditor.fallback);
     assert.equal(inEditor.shown, inEditor.caveat);

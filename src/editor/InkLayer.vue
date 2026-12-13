@@ -17,6 +17,7 @@ import {
   startScreenOpen,
 } from './keys.ts';
 import { useSession } from './context.ts';
+import { VIEW_TARGET } from '../ai/seeing.ts';
 import type { Mark, Point, SketchView } from '../ai/sketch.ts';
 
 const props = defineProps<{
@@ -30,7 +31,7 @@ const svg = ref<SVGSVGElement | null>(null);
 const layer = ref<SVGGElement | null>(null);
 const marks = computed(() => session.marksHere(props.view));
 const sent = computed(() => session.sentMarks.value);
-const here = computed(() => session.seeing.value.view === props.view);
+const here = computed(() => VIEW_TARGET[session.seeing.value.view] === props.view);
 const tool = computed(() => (here.value ? session.inking.value : null));
 const zoom = computed(() => props.viewport?.zoom ?? 1);
 type Draft = Mark & { start?: Point };
@@ -160,7 +161,7 @@ function stylus(e: PointerEvent) {
   )
     return;
   const target = e.target as Element | null;
-  const container = svg.value?.closest('[data-testid=plugin-view], [data-testid=patch-view]');
+  const container = svg.value?.closest('[data-testid=ui-view], [data-testid=sound-view]');
   if (
     !target ||
     !container?.contains(target) ||

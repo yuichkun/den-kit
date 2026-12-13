@@ -15,7 +15,7 @@ import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
 import { useKeys, useSession } from './context.ts';
 import { offerEnter, sidebarTools, startScreenOpen } from './keys.ts';
-import { VIEW_LABELS } from '../ai/seeing.ts';
+import { VIEW_LABELS, VIEW_TARGET, type SeenView } from '../ai/seeing.ts';
 import { sketchSummary, type SketchView } from '../ai/sketch.ts';
 import { takeSketch } from './sketch-send.ts';
 
@@ -23,13 +23,13 @@ const props = defineProps<{
   requests: AiRequests;
   shown: boolean;
   llm?: LlmController | null;
-  /** The view next to the panel (a request that changed the screen offers to show the plugin). */ view?: string;
+  /** The view next to the panel (a request that changed the screen offers to show the plugin). */ view?: SeenView;
 }>();
 const emit = defineEmits<{
   (e: 'request'): void;
   (e: 'leave'): void;
   (e: 'close'): void;
-  (e: 'show-plugin'): void;
+  (e: 'show-ui'): void;
 }>();
 const requests = props.requests;
 const llm = props.llm ?? null;
@@ -92,11 +92,7 @@ async function toggleScreen() {
 }
 // ---- the sketch ----
 /** The view the pen draws on: the one the person looks at, when it is the patch or the plugin. */
-const inkView = computed<SketchView | null>(() =>
-  session.seeing.value.view === 'plugin' || session.seeing.value.view === 'patch'
-    ? session.seeing.value.view
-    : null,
-);
+const inkView = computed<SketchView | null>(() => VIEW_TARGET[session.seeing.value.view]);
 const inking = computed(() => !!session.inking.value);
 function togglePen() {
   session.inking.value = session.inking.value || !inkView.value ? null : 'pen';
@@ -359,7 +355,7 @@ defineExpose({ focus });
             ? 'Put the pen down (Esc); the marks stay for your next request'
             : inkView
               ? 'Sketch over the view for the AI (P): circle things, draw boxes and arrows, leave notes'
-              : `Sketch in ${VIEW_LABELS.patch} or ${VIEW_LABELS.plugin}`
+              : `Sketch in ${VIEW_LABELS.sound} or ${VIEW_LABELS.ui}`
         "
         @click="togglePen"
       >
@@ -429,7 +425,7 @@ defineExpose({ focus });
           <dt>
             <kbd>{{ keyName('mod+alt+E') }}</kbd>
           </dt>
-          <dd>{{ VIEW_LABELS.patch }} ⇄ {{ VIEW_LABELS.plugin }}</dd>
+          <dd>{{ VIEW_LABELS.sound }} ⇄ {{ VIEW_LABELS.ui }}</dd>
           <dt><kbd>P</kbd></dt>
           <dd>sketch over the view for the AI</dd>
         </dl>
@@ -499,14 +495,14 @@ defineExpose({ focus });
             <div v-if="o.fix" class="fix" data-testid="ai-fix">{{ o.fix }}</div>
             <div v-if="o.note" class="note">{{ o.note }}</div>
             <button
-              v-if="o.screen && !o.undone && view !== 'plugin' && o.id === latestId"
+              v-if="o.screen && !o.undone && view !== 'ui' && o.id === latestId"
               type="button"
               class="show"
-              data-testid="ai-show-plugin"
+              data-testid="ai-show-ui"
               :title="`The request changed the UI (${keyName('mod+alt+E')} switches)`"
-              @click="emit('show-plugin')"
+              @click="emit('show-ui')"
             >
-              Show {{ VIEW_LABELS.plugin }} <kbd>{{ keyName('mod+alt+E') }}</kbd>
+              Show {{ VIEW_LABELS.ui }} <kbd>{{ keyName('mod+alt+E') }}</kbd>
             </button>
             <ul
               v-if="o.steps?.length && (o.live || o.id === latestId)"

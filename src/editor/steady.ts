@@ -1,4 +1,4 @@
-// Keeps what the patch view hands Vue Flow the same from one change of the work to the next
+// Keeps what the Sound view hands Vue Flow the same from one change of the work to the next
 // wherever its content did not change. Vue Flow draws a module again when one of its fields is
 // another object than before, and every cable again when it is given a new list of cables: so one
 // change, such as a knob's value, draws only the module it changed.

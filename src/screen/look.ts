@@ -2,7 +2,7 @@
 // size, see where the browser put each text and label, ask canvases whether
 // they work, take a picture without text to see what is behind each text, and
 // run the screen checks (checks.ts) on all of it. The AI gets the problems (and
-// the picture, when its model accepts images); the plugin view shows the same
+// the picture, when its model accepts images); the UI view shows the same
 // problems to the person.
 import { createApp, h, nextTick, type App } from 'vue';
 import type { Catalog } from '../work/catalog.ts';

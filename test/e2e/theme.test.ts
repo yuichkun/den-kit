@@ -34,11 +34,11 @@ const cables = (page: Page) =>
     })),
   );
 async function pluginLook(page: Page) {
-  await page.click('[data-testid=view-plugin]');
+  await page.click('[data-testid=view-ui]');
   const look = await page
     .locator('[data-testid=plugin-window]')
     .evaluate(el => getComputedStyle(el).backgroundColor);
-  await page.click('[data-testid=view-patch]');
+  await page.click('[data-testid=view-sound]');
   return look;
 }
 
@@ -125,10 +125,10 @@ describe("den-kit's theme", () => {
     await page.close();
   });
 
-  it('shows the work’s colours and makes room for text effects in the plugin inspector', async () => {
+  it('shows the work’s colours and makes room for text effects in the UI inspector', async () => {
     const { page, errors } = await openKit(h, { viewport: { width: 1366, height: 768 } });
     await waitCompiled(page);
-    await page.getByTestId('view-plugin').click();
+    await page.getByTestId('view-ui').click();
     await page.getByTestId('plugin-edit').click();
     const field = (name: string) =>
       page

@@ -15,7 +15,7 @@ describe('what the person is looking at, in one line', () => {
   const doc = starter('bass', catalog);
   it('the patch: zoom, what is in sight, what is selected, the notes held, whether the screen is shared', () => {
     const text = seeingText(
-      { view: 'patch', edit: false, full: false, zoom: 0.85, inView: ['osc1', 'filter1', 'cut1'] },
+      { view: 'sound', edit: false, full: false, zoom: 0.85, inView: ['osc1', 'filter1', 'cut1'] },
       doc,
       catalog,
       { selection: ['filter1'], held: [48, 52, 55], shared: false },
@@ -26,7 +26,7 @@ describe('what the person is looking at, in one line', () => {
   });
   it('the plugin: playing or editing, full screen, its scale; inside a part; shared', () => {
     expect(
-      seeingText({ view: 'plugin', edit: false, full: true, scale: 1.25 }, doc, catalog, {
+      seeingText({ view: 'ui', edit: false, full: true, scale: 1.25 }, doc, catalog, {
         selection: [],
         held: [],
         shared: true,
@@ -35,14 +35,14 @@ describe('what the person is looking at, in one line', () => {
       'The person is looking at the plugin, playing it (full screen) at 125% of its design size; they let you see their screen (kit_look with as "seen" shows it as they see it).',
     );
     expect(
-      seeingText({ view: 'plugin', edit: true, full: false }, doc, catalog, {
+      seeingText({ view: 'ui', edit: true, full: false }, doc, catalog, {
         selection: [],
         held: [],
         shared: false,
       }),
     ).toMatch(/^The person is looking at the plugin, editing it;/);
     expect(
-      seeingText({ view: 'patch', edit: false, full: false, zoom: 1, inView: [] }, doc, catalog, {
+      seeingText({ view: 'sound', edit: false, full: false, zoom: 1, inView: [] }, doc, catalog, {
         selection: [],
         held: [],
         inside: 'drop',
@@ -52,12 +52,12 @@ describe('what the person is looking at, in one line', () => {
       /^The person is looking at the patch inside part drop \(zoom 100%; no module in sight\)/,
     );
     expect(
-      seeingText({ view: 'project', edit: false, full: false }, doc, catalog, {
+      seeingText({ view: 'code', edit: false, full: false }, doc, catalog, {
         selection: [],
         held: [],
         shared: false,
       }),
-    ).toMatch(/the screen project \(files and terminal\)/);
+    ).toMatch(/the Code tab \(files and terminal\)/);
   });
   it('names notes the usual way', () => {
     expect([60, 61, 69, 21, 127].map(noteName)).toEqual(['C4', 'C♯4', 'A4', 'A0', 'G9']);

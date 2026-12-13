@@ -19,7 +19,7 @@ async function editCanvas() {
   const { page, errors } = await openKit(h);
   await waitCompiled(page);
   await page.keyboard.press('Control+Alt+KeyE');
-  await page.getByTestId('plugin-view').waitFor();
+  await page.getByTestId('ui-view').waitFor();
   await page.keyboard.press('Control+KeyE');
   await page.locator('[data-testid=plugin-edit].active').waitFor();
   await page.keyboard.press('Shift+Space');
@@ -54,10 +54,10 @@ for (const [name, code, message] of [
       assert.equal(await status.innerText(), message);
       await page.getByTestId('canvas-apply').click();
       await page.keyboard.press('Escape');
-      const plugin = page.getByTestId('plugin-view');
-      assert.equal(await plugin.getByTestId('canvas-error').innerText(), message);
+      const ui = page.getByTestId('ui-view');
+      assert.equal(await ui.getByTestId('canvas-error').innerText(), message);
       assert.equal(
-        await plugin.locator('[data-canvas-error]').getAttribute('data-canvas-error'),
+        await ui.locator('[data-canvas-error]').getAttribute('data-canvas-error'),
         message,
       );
       assert.deepEqual(errors, []);
@@ -73,7 +73,7 @@ it('reports the same syntax error through kit_look', async () => {
     await source.fill(broken);
     await page.getByTestId('canvas-apply').click();
     await page.keyboard.press('Escape');
-    const visible = await page.getByTestId('plugin-view').getByTestId('canvas-error').innerText();
+    const visible = await page.getByTestId('ui-view').getByTestId('canvas-error').innerText();
     await page.waitForFunction(() => (window as any).__kit.llm.ready);
     await page.keyboard.press('Control+k');
     await page.keyboard.type('what do you see?');

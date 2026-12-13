@@ -89,6 +89,6 @@ A shortcut is named with the host's names of the keys (`useKeys` in
 their own keyboard's names.
 
 The development host is for contributors and also shows the technical details. A host says
-which it is for, as the AI's wording (`AIWording.technical`) and the project tools' failures
+which it is for, as the AI's wording (`AIWording.technical`) and the code tools' failures
 (BrowserPod's `audience`) do, so den-kit's code never checks which host it runs in
 ([principle 4](principles.md#4-host-and-os-differences-sit-behind-interfaces)).

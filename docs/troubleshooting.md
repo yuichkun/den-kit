@@ -1,8 +1,8 @@
 # Troubleshooting
 
-What to try when den-kit makes no sound, cannot connect to AI, cannot start its project
-tools, or cannot save or update. This page is for the desktop app; running den-kit from source
-is covered in [development.md](development.md).
+What to try when den-kit makes no sound, cannot connect to AI, cannot start its code
+tools, or cannot save or update. For help running den-kit from source, see
+[development.md](development.md).
 
 ## No sound
 
@@ -53,17 +53,17 @@ Your instrument and manual edits stay available. If you removed the selected
 connection, choose **Use** on the one you want in Settings. See
 [Using den-kit](usage.md) for the choices about sharing previous messages.
 
-## The project tools do not start
+## The code tools do not start
 
-Code parts and the terminal in the **Project** tab run on the project tools, which use
-BrowserPod. They start by themselves when a code part needs them, and the top of the
-**Project** tab shows how they are doing:
+Code parts and the terminal use BrowserPod. The tools start when a code part needs
+them. A dot on the **Code** tab signals setup in progress or a failure. Open the
+tab to see the status and what to do next.
 
-- **Not started**: **Start project tools** starts them.
-- **Preparing** or **Starting**: wait. The first start takes a few minutes, because den-kit
-  installs the project's packages, and it needs an internet connection.
-- **Needs attention** or **Unavailable**: do what the tab says next to the message.
-  **Retry project tools** tries again; it does not change your work.
+- If you see **Not started**, choose **Start code tools**.
+- If you see **Preparing** or **Starting**, wait. Installing the project's packages
+  can take a few minutes.
+- If you see **Needs attention** or **Unavailable**, follow the instructions next to
+  the message. **Retry code tools** leaves your work intact.
 
 The first start needs a connection to BrowserPod and the npm registry. The last successful
 build can still appear while the tools are stopped. See [Custom code parts](usage.md#custom-code-parts).

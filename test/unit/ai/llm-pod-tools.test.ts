@@ -381,16 +381,16 @@ describe('pod tools', () => {
       /Screen project \(in the pod; kit_bash, kit_read_file, kit_write_file\): 1 files; code parts it offers: meter \(src\/parts\/meter\.ts\)/,
     );
   });
-  it('without a pod (project tools off), the tools say why and how to fix it, and change nothing', async () => {
+  it('without a pod (code tools off), the tools say why and how to fix it, and change nothing', async () => {
     const { pod, state } = fakePod({});
     state.off = {
-      reason: 'Project tools are off.',
-      fix: 'Enable project tools in the host.',
+      reason: 'Code tools are off.',
+      fix: 'Enable code tools in the host.',
     };
     const { ws, landed } = workspace(pod);
     const r = await ws.call('kit_bash', { command: 'ls' });
     expect(r.success).toBe(false);
-    expect(r.text).toMatch(/Project tools are off.*Enable project tools/i);
+    expect(r.text).toMatch(/Code tools are off.*Enable code tools/i);
     expect(state.commands).toEqual([]);
     expect(landed).toEqual([]);
     const none = workspace(undefined);

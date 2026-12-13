@@ -943,7 +943,7 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
     assert.ok(peak > 0.005, 'the test material sounds through the effect');
     assert.ok((await outputLoudest(page)).hz < 800, 'the test material is lower than the tone');
     assert.deepEqual(await asked(page), { audio: [], live: 0, midi: 1 });
-    await page.click('[data-testid=view-plugin]');
+    await page.click('[data-testid=view-ui]');
     assert.equal(
       await page.locator('[data-testid=test-signal] option[value=input]').textContent(),
       'Audio input (mic / line)',

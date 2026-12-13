@@ -69,9 +69,9 @@ function look(page: Page, s: { list: string; area: string; row: string; chosen: 
   }, s);
 }
 
-async function pluginEdit(page: Page) {
+async function editUI(page: Page) {
   await page.keyboard.press('Control+Alt+KeyE');
-  await page.waitForSelector('[data-testid=plugin-view]');
+  await page.waitForSelector('[data-testid=ui-view]');
   await page.keyboard.press('Control+KeyE');
   await page.waitForSelector('[data-testid=plugin-edit].active');
 }
@@ -87,14 +87,14 @@ describe('the lists for adding on small windows', () => {
       // Tab on the patch, then double-click near the bottom right corner of the canvas.
       const patch = {
         list: '.palette',
-        area: '[data-testid=patch-view]',
+        area: '[data-testid=sound-view]',
         row: 'li',
         chosen: 'li.active',
       };
-      const pane = (await page.locator('[data-testid=patch-view]').boundingBox())!;
+      const pane = (await page.locator('[data-testid=sound-view]').boundingBox())!;
       for (const open of ['tab', 'corner'] as const) {
         if (open === 'tab') {
-          await page.locator('[data-testid=patch-view]').focus();
+          await page.locator('[data-testid=sound-view]').focus();
           await page.keyboard.press('Tab');
         } else {
           await page.keyboard.press('Escape');
@@ -116,7 +116,7 @@ describe('the lists for adding on small windows', () => {
       await page.keyboard.press('Escape');
 
       // Shift+Space on the plugin, then double-click near the stage's bottom right corner.
-      await pluginEdit(page);
+      await editUI(page);
       const plugin = {
         list: '[data-testid=insert-menu]',
         area: '.stage',

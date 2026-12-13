@@ -552,7 +552,7 @@ export function uiReference(
       ].join('\n');
     case 'code':
       if (!workspace)
-        return 'Project tools are unavailable here. Keep existing code part builds and use updateElement to change their rect and props. For new drawing or interaction use kit_ui_reference "canvas".';
+        return 'Code tools are unavailable here. Keep existing code part builds and use updateElement to change their rect and props. For new drawing or interaction use kit_ui_reference "canvas".';
       return [
         "Code parts: parts of the work's screen project, a real web project (Vite + TypeScript, ESLint, git) in the pod — a Linux environment in the person's browser with bash, Node and npm. kit_bash runs commands in its folder; kit_read_file / kit_write_file read and write its files. Its AGENTS.md is the guide: read it first.",
         "A part is src/parts/<name>.ts (name: lowercase letters, digits, dashes) with export default part({ props?, interactive?, mount(root, kit) }). kit gives: kit.value(id) / kit.norm(id) / kit.on(id, fn) (the patch's controls; src/kit/controls.ts lists them with their ranges and is made by den-kit), kit.set(id, v) / kit.setNorm(id, n) with kit.begin() / kit.end() around a drag (one undo step), kit.audio.level / peak / wave (256) / spectrum (64), kit.frame(fn) (one animation loop), kit.props, kit.look and the --dk-* CSS variables, kit.size, kit.mode, kit.asset(id).",

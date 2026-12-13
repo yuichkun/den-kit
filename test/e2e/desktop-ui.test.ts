@@ -269,18 +269,15 @@ describe('desktop interface', () => {
         pod.message.value = 'The project builder did not start.';
         pod.fix.value = 'Close and reopen den-kit, then try again.';
       });
-      await page.click('[data-testid=view-project]');
-      await page.locator('[data-testid=project-view]').waitFor();
+      await page.click('[data-testid=view-code]');
+      await page.locator('[data-testid=code-view]').waitFor();
       assert.equal(await page.locator('[data-testid=pod-start]').count(), 0);
       assert.match(
         await page.locator('[data-testid=pod-fix]').innerText(),
         /Close and reopen den-kit/,
       );
       assert.equal(await page.evaluate(() => (window as any).__kit.pod.builder.running), true);
-      assert.equal(
-        await page.locator('[data-testid=project-diagnostics]').getAttribute('open'),
-        null,
-      );
+      assert.equal(await page.locator('[data-testid=code-diagnostics]').getAttribute('open'), null);
       assert.deepEqual(errors, []);
     } finally {
       await page.close();

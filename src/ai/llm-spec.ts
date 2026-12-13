@@ -484,7 +484,7 @@ export function toolsFor(ctx: ToolContext): ToolSpec[] {
           ...tool,
           description: tool.description.replace(
             'written with kit_write_file or kit_bash',
-            'use an existing build only, as project tools are unavailable',
+            'use an existing build only, as code tools are unavailable',
           ),
         }
       : tool,

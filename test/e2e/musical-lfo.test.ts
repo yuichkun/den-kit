@@ -24,7 +24,7 @@ describe('Musical LFO', () => {
     await page.waitForSelector('[data-testid=start-screen]');
     await page.click('[data-work=toy]');
     await page.waitForSelector('[data-testid=start-screen]', { state: 'detached' });
-    await page.click('[data-testid=view-patch]');
+    await page.click('[data-testid=view-sound]');
     const knob = page.locator('.vue-flow__node[data-id="beat1"] .grid-knob').first();
     await knob.waitFor();
     const rate = () => kit(page, k => k.doc.value.nodes.beat1.values.rate);
@@ -45,7 +45,7 @@ describe('Musical LFO', () => {
   it('its tile in the module list shows its gate inputs', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
-    await page.click('[data-testid=view-patch]');
+    await page.click('[data-testid=view-sound]');
     await page.fill('[data-testid=palette-filter]', 'Musical LFO');
     const tile = page.locator('[data-testid=grid-palette] [data-type="den.musicalLfo"]');
     await tile.waitFor();

@@ -1,23 +1,23 @@
 <script setup lang="ts">
 // The left column keeps each tab mounted and scrolled independently. The rail
-// opens either tab directly. Project has no inspector.
+// opens either tab directly. Code has no inspector.
 import { computed, nextTick, ref } from 'vue';
 import { useKeys } from './context.ts';
 import { composing } from './keys.ts';
 import AssetPanel from './plugin/AssetPanel.vue';
 
 type Tab = 'inspector' | 'assets';
-const props = defineProps<{ active: Tab | null; project: boolean }>();
+const props = defineProps<{ active: Tab | null; assetsOnly: boolean }>();
 const emit = defineEmits<{ select: [tab: Tab | null] }>();
 const keyName = useKeys();
-const hint = computed(() => (props.project ? '' : ' (' + keyName('mod+B') + ')'));
+const hint = computed(() => (props.assetsOnly ? '' : ' (' + keyName('mod+B') + ')'));
 const header = ref<HTMLElement | null>(null);
 
 function open(tab: Tab) {
   emit('select', tab);
   void nextTick(() =>
     header.value
-      ?.querySelector<HTMLElement>(props.project ? 'button' : '[aria-selected=true]')
+      ?.querySelector<HTMLElement>(props.assetsOnly ? 'button' : '[aria-selected=true]')
       ?.focus(),
   );
 }
@@ -37,7 +37,7 @@ function navigate(e: KeyboardEvent) {
 
 <template>
   <div v-if="!active" class="rail" data-sidebar-tools>
-    <div v-if="!project" class="tool">
+    <div v-if="!assetsOnly" class="tool">
       <button
         aria-label="Show inspector"
         data-testid="inspector-open"
@@ -68,7 +68,7 @@ function navigate(e: KeyboardEvent) {
   </div>
   <div v-show="active" class="sidebar">
     <div ref="header" class="heading" data-sidebar-tools>
-      <h3 v-if="project" id="project-assets">Assets</h3>
+      <h3 v-if="assetsOnly" id="code-assets">Assets</h3>
       <div v-else role="tablist" aria-label="Sidebar" class="tabs" @keydown="navigate">
         <div class="tool">
           <button
@@ -118,7 +118,7 @@ function navigate(e: KeyboardEvent) {
       class="inspector-scroll"
       id="inspector-content"
       role="tabpanel"
-      :aria-labelledby="project ? undefined : 'inspector-tab'"
+      :aria-labelledby="assetsOnly ? undefined : 'inspector-tab'"
     >
       <slot />
     </div>
@@ -127,8 +127,8 @@ function navigate(e: KeyboardEvent) {
       class="assets-content"
       id="assets-content"
       data-sidebar-tools
-      :role="project ? 'region' : 'tabpanel'"
-      :aria-labelledby="project ? 'project-assets' : 'assets-tab'"
+      :role="assetsOnly ? 'region' : 'tabpanel'"
+      :aria-labelledby="assetsOnly ? 'code-assets' : 'assets-tab'"
     >
       <AssetPanel :active="active === 'assets'" />
     </div>

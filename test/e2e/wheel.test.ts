@@ -45,7 +45,7 @@ async function withControls(page: Page) {
     ),
   );
   await page.keyboard.press('Control+Alt+KeyE');
-  await page.waitForSelector('[data-testid=plugin-view]');
+  await page.waitForSelector('[data-testid=ui-view]');
 }
 
 /** Wheel events of a given deltaY and wheelDeltaY (at a device pixel ratio of 1). */

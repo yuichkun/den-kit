@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// den-kit's shell: the toolbar, the Sound, UI and Project views, the
+// den-kit's shell: the toolbar, the Sound, UI and Code views, the
 // inspector and assets, the AI panel, the keyboard bar, the dialogs and the app's shortcuts.
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch, watchEffect } from 'vue';
 import { VIEW_LABELS, type SeenView } from '../ai/seeing.ts';
@@ -9,9 +9,9 @@ import { KitSession, MY_PARTS_KEY, type AutosaveCopy } from './session.ts';
 import { workFileName } from '../work/work-file.ts';
 import type { ColourPreview } from './plugin/colour-preview.ts';
 import { COST_LIMITS, formatCpu } from '../work/cost.ts';
-import PatchView from './PatchView.vue';
-import PluginView from './PluginView.vue';
-import ProjectView from './ProjectView.vue';
+import SoundView from './SoundView.vue';
+import UIView from './UIView.vue';
+import CodeView from './CodeView.vue';
 import Inspector from './Inspector.vue';
 import Sidebar from './Sidebar.vue';
 import { assetDragging } from './asset-drag.ts';
@@ -35,28 +35,33 @@ const keyName = (shortcut: string) => session.keys.name(shortcut);
 provide(SESSION, session);
 // Code parts on any plugin drawn in the editor come from the work's pod (through the host's sandbox when it has one).
 provide(POD, session.codeParts?.source ?? null);
-const view = ref<SeenView>('patch');
-const projectView = ref<InstanceType<typeof ProjectView> | null>(null);
-/** Leaving Project unmounts the editor and its unkept draft. */
+const view = ref<SeenView>('sound');
+const codeView = ref<InstanceType<typeof CodeView> | null>(null);
+const codeStatus = computed(() => {
+  const state = session.pod?.state.value;
+  if (!state || state === 'ready' || state === 'off' || state === 'unavailable') return;
+  return state === 'failed' ? 'Code tools need attention' : 'Preparing code tools';
+});
+/** Leaving Code unmounts the editor and its unkept draft. */
 function switchView(next: typeof view.value) {
-  if (next !== view.value && projectView.value && !projectView.value.canLeave()) return false;
+  if (next !== view.value && codeView.value && !codeView.value.canLeave()) return false;
   view.value = next;
   return true;
 }
-/** A file of the screen project to open in the Project view. */
-const projectFile = ref<string | null>(null);
-function openProject(path?: string) {
-  if (path) projectFile.value = path;
-  view.value = 'project';
+/** A file of the screen project to open in the Code view. */
+const codeFile = ref<string | null>(null);
+function openCode(path?: string) {
+  if (path) codeFile.value = path;
+  view.value = 'code';
 }
-const pluginEdit = ref(false);
+const uiEdit = ref(false);
 const focusMode = ref(false);
 watchEffect(() => {
-  props.session.screenFocus.value = view.value === 'plugin' && pluginEdit.value;
+  props.session.screenFocus.value = view.value === 'ui' && uiEdit.value;
 });
 const editing = ref<string | null>(null);
 const editingCanvas = ref<string | null>(null);
-const pluginView = ref<InstanceType<typeof PluginView> | null>(null);
+const uiView = ref<InstanceType<typeof UIView> | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const menu = ref(false);
 const name = ref(session.doc.value.name);
@@ -135,29 +140,29 @@ const limitInspector = (width: number) => Math.max(INSPECTOR_MIN, Math.min(600, 
 const preferredWidth = ref(
   limitInspector(Number(stored('den-kit:inspector-width')) || INSPECTOR_DEFAULT),
 );
-// Project has only a rail, with Assets over the files.
-const project = computed(() => view.value === 'project');
+// Code has only a rail, with Assets over the files.
+const inCode = computed(() => view.value === 'code');
 const inspectorOver = computed(
-  () => project.value || windowWidth.value < INSPECTOR_MIN + CENTER_MIN_WIDTH,
+  () => inCode.value || windowWidth.value < INSPECTOR_MIN + CENTER_MIN_WIDTH,
 );
 const selectedTab = ref<'inspector' | 'assets'>('inspector');
 const inspectorOverOpen = ref(false);
 watch(inspectorOpen, open => store('den-kit:inspector-open', open ? '1' : '0'));
-let projectFocus: HTMLElement | null = null;
-watch([inspectorOver, project], () => {
+let codeFocus: HTMLElement | null = null;
+watch([inspectorOver, inCode], () => {
   inspectorOverOpen.value = false;
-  projectFocus = null;
+  codeFocus = null;
 });
-const canToggleInspector = computed(() => !focusMode.value && !project.value);
+const canToggleInspector = computed(() => !focusMode.value && !inCode.value);
 const panelShown = computed(
   () => !focusMode.value && (inspectorOver.value ? inspectorOverOpen.value : inspectorOpen.value),
 );
 const activeTab = computed(() => {
   if (!panelShown.value) return null;
-  return project.value ? 'assets' : selectedTab.value;
+  return inCode.value ? 'assets' : selectedTab.value;
 });
 const previewColor = ref<ColourPreview | null>(null);
-watch([view, pluginEdit, activeTab], () => (previewColor.value = null));
+watch([view, uiEdit, activeTab], () => (previewColor.value = null));
 // When both panels can't dock, ⌘J or ✦ AI opens the AI panel over the right side.
 const aiOver = computed(
   () => windowWidth.value - INSPECTOR_MIN - DOCK_MIN_WIDTH < CENTER_MIN_WIDTH,
@@ -180,16 +185,16 @@ const dockWidth = computed(() => {
     : Math.min(width, windowWidth.value - inspectorColumn.value - CENTER_MIN_WIDTH);
 });
 const aiOverOpen = ref(false);
-function rememberProjectFocus(e: FocusEvent) {
-  if (project.value && e.target instanceof HTMLElement) projectFocus = e.target;
+function rememberCodeFocus(e: FocusEvent) {
+  if (inCode.value && e.target instanceof HTMLElement) codeFocus = e.target;
 }
 function showPanel(tab: 'inspector' | 'assets' | null) {
-  if (!project.value && tab) selectedTab.value = tab;
+  if (!inCode.value && tab) selectedTab.value = tab;
   if (inspectorOver.value) {
     inspectorOverOpen.value = !!tab;
     if (tab && aiOver.value) aiOverOpen.value = false;
   } else if (canToggleInspector.value) inspectorOpen.value = !!tab;
-  if (project.value && !tab) projectFocus?.focus({ preventScroll: true });
+  if (inCode.value && !tab) codeFocus?.focus({ preventScroll: true });
 }
 function toggleInspector() {
   showPanel(activeTab.value === 'inspector' ? null : 'inspector');
@@ -228,9 +233,7 @@ function resizePanel(e: PointerEvent, side: 'left' | 'right') {
 /** Leaving an editor field: keys go to the patch or the plugin again. */
 function backToCanvas() {
   (
-    document.querySelector(
-      '[data-testid=patch-view], [data-testid=plugin-view]',
-    ) as HTMLElement | null
+    document.querySelector('[data-testid=sound-view], [data-testid=ui-view]') as HTMLElement | null
   )?.focus();
 }
 
@@ -244,7 +247,7 @@ function controlChanged(e: Event) {
     return;
   if (
     field.closest('[data-testid=inspector], [data-testid=plugin-inspector]') ||
-    (pluginEdit.value && field.matches('[data-testid=plugin-view] > .bar select'))
+    (uiEdit.value && field.matches('[data-testid=ui-view] > .bar select'))
   ) {
     field.blur();
     backToCanvas();
@@ -254,21 +257,21 @@ function controlChanged(e: Event) {
 // ---- full screen: only the plugin -------------------------------------------------------
 // What the person is looking at goes with every AI request.
 watchEffect(() => {
-  props.session.seeing.value = { view: view.value, edit: pluginEdit.value, full: focusMode.value };
+  props.session.seeing.value = { view: view.value, edit: uiEdit.value, full: focusMode.value };
 });
 let aiWasOpen = true;
 let viewBeforeFocus = view.value;
-let pluginWasEditing = false;
+let uiWasEditing = false;
 async function setFocus(on: boolean) {
   if (on === focusMode.value) return;
   if (on) {
     const previous = view.value;
-    if (!switchView('plugin')) return;
+    if (!switchView('ui')) return;
     aiWasOpen = aiOpen.value;
     viewBeforeFocus = previous;
-    pluginWasEditing = pluginEdit.value;
+    uiWasEditing = uiEdit.value;
     aiOpen.value = false;
-    pluginEdit.value = false;
+    uiEdit.value = false;
     focusMode.value = true;
     try {
       await document.documentElement.requestFullscreen?.();
@@ -279,7 +282,7 @@ async function setFocus(on: boolean) {
     focusMode.value = false;
     aiOpen.value = aiWasOpen;
     view.value = viewBeforeFocus;
-    pluginEdit.value = pluginWasEditing;
+    uiEdit.value = uiWasEditing;
     if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
   }
 }
@@ -372,10 +375,10 @@ function keys(e: KeyboardEvent) {
   if (mod && e.code === 'KeyE' && (e.altKey || !e.shiftKey)) {
     e.preventDefault();
     if (focusMode.value) return;
-    if (e.altKey) switchView(view.value === 'plugin' ? 'patch' : 'plugin');
-    else if (view.value !== 'plugin') {
-      if (switchView('plugin')) pluginEdit.value = true;
-    } else pluginEdit.value = !pluginEdit.value;
+    if (e.altKey) switchView(view.value === 'ui' ? 'sound' : 'ui');
+    else if (view.value !== 'ui') {
+      if (switchView('ui')) uiEdit.value = true;
+    } else uiEdit.value = !uiEdit.value;
     return;
   }
   if (mod && e.shiftKey && !e.altKey && e.code === 'KeyF') {
@@ -425,7 +428,7 @@ function focused() {
 /**
  * A pod whose first start takes minutes starts by itself the first time den-kit opens (after the start overlay):
  * that first start installs the project's packages, so it is out of the way before the AI or a code part needs
- * the pod. The pod check is a button in the Project view (run while working, its
+ * the pod. The pod check is a button in the Code view (run while working, its
  * commands would queue ahead of the AI's).
  */
 const POD_STARTED = 'den-kit:pod-started';
@@ -438,7 +441,7 @@ function firstPodStart() {
   } catch {
     return;
   }
-  session.toast('info', 'Preparing project tools. The first setup may take a few minutes.');
+  session.toast('info', 'Preparing code tools. The first setup may take a few minutes.');
   void pod.ensure().catch(() => undefined);
 }
 watch(
@@ -491,13 +494,13 @@ onBeforeUnmount(() => window.removeEventListener('pagehide', keepTypedName));
 function openNew() {
   if (session.importing.value) return;
   menu.value = false;
-  if (projectView.value && !projectView.value.canLeave()) return;
+  if (codeView.value && !codeView.value.canLeave()) return;
   newAsked.value = true;
   starting.value = true;
 }
 function started(asked: boolean) {
   starting.value = false;
-  if (!focusMode.value) view.value = 'patch';
+  if (!focusMode.value) view.value = 'sound';
   if (asked) aiShown.value = true;
 }
 async function exportPatch() {
@@ -625,29 +628,35 @@ async function importPatch(e: Event) {
       </div>
       <div class="tabs">
         <button
-          :class="{ active: view === 'patch' }"
-          data-testid="view-patch"
-          :title="`${VIEW_LABELS.patch} (${keyName('mod+alt+E')} switches)`"
-          @click="switchView('patch')"
+          :class="{ active: view === 'sound' }"
+          data-testid="view-sound"
+          :title="`${VIEW_LABELS.sound} (${keyName('mod+alt+E')} switches)`"
+          @click="switchView('sound')"
         >
-          {{ VIEW_LABELS.patch }}
+          <i class="sound-mark" aria-hidden="true"></i>{{ VIEW_LABELS.sound }}
         </button>
         <button
-          :class="{ active: view === 'plugin' }"
-          data-testid="view-plugin"
-          :title="`${VIEW_LABELS.plugin} (${keyName('mod+alt+E')} switches)`"
-          @click="switchView('plugin')"
+          :class="{ active: view === 'ui' }"
+          data-testid="view-ui"
+          :title="`${VIEW_LABELS.ui} (${keyName('mod+alt+E')} switches)`"
+          @click="switchView('ui')"
         >
-          <i class="ui-mark" aria-hidden="true"></i>{{ VIEW_LABELS.plugin }}
+          <i class="ui-mark" aria-hidden="true"></i>{{ VIEW_LABELS.ui }}
         </button>
         <button
           v-if="session.pod"
-          :class="{ active: view === 'project' }"
-          data-testid="view-project"
-          title="Project files and tools for custom screen parts"
-          @click="view = 'project'"
+          :class="{ active: view === 'code' }"
+          data-testid="view-code"
+          :title="codeStatus ?? 'Edit files for custom UI parts and run commands'"
+          @click="switchView('code')"
         >
-          {{ VIEW_LABELS.project }} <i class="pod-dot" :class="session.pod.state.value" />
+          <i class="code-mark" aria-hidden="true"></i>{{ VIEW_LABELS.code }}
+          <i
+            v-if="codeStatus"
+            class="pod-dot"
+            :class="session.pod.state.value"
+            aria-hidden="true"
+          />
         </button>
       </div>
       <span class="spacer" />
@@ -707,13 +716,13 @@ async function importPatch(e: Event) {
             :style="{ width: (panelShown ? inspectorWidth : inspectorColumn) + 'px' }"
             data-testid="inspector-dock"
           >
-            <Sidebar :active="activeTab" :project="project" @select="showPanel">
+            <Sidebar :active="activeTab" :assets-only="inCode" @select="showPanel">
               <PluginInspector
-                v-if="view === 'plugin' && pluginEdit"
+                v-if="view === 'ui' && uiEdit"
                 @preview-color="previewColor = $event"
                 @edit-canvas="id => (editingCanvas = id)"
-                @action="name => pluginView?.action(name)"
-                @open-project="openProject"
+                @action="name => uiView?.action(name)"
+                @open-code="openCode"
               />
               <Inspector v-else @edit-code="id => (editing = id)" />
             </Sidebar>
@@ -724,22 +733,22 @@ async function importPatch(e: Event) {
               @pointerdown="resizePanel($event, 'left')"
             />
           </div>
-          <div class="workspace" data-testid="workspace" @focusin="rememberProjectFocus">
-            <PatchView v-if="view === 'patch'" @edit-code="id => (editing = id)" />
-            <PluginView
-              v-else-if="view === 'plugin'"
-              ref="pluginView"
-              v-model:edit="pluginEdit"
+          <div class="workspace" data-testid="workspace" @focusin="rememberCodeFocus">
+            <SoundView v-if="view === 'sound'" @edit-code="id => (editing = id)" />
+            <UIView
+              v-else-if="view === 'ui'"
+              ref="uiView"
+              v-model:edit="uiEdit"
               :focus="focusMode"
               :preview-color="previewColor"
               @fullscreen="setFocus(!focusMode)"
               @edit-canvas="id => (editingCanvas = id)"
             />
-            <ProjectView v-else ref="projectView" :open="projectFile" />
+            <CodeView v-else ref="codeView" :open="codeFile" />
             <div
               v-if="banner.length"
               class="banner"
-              :class="{ below: view === 'patch' }"
+              :class="{ below: view === 'sound' }"
               data-testid="banner"
             >
               <div v-for="(line, i) in banner" :key="i">{{ line }}</div>
@@ -776,7 +785,7 @@ async function importPatch(e: Event) {
           @request="aiShown = true"
           @leave="backToCanvas"
           @close="aiShown = false"
-          @show-plugin="switchView('plugin')"
+          @show-ui="switchView('ui')"
         />
       </div>
     </div>

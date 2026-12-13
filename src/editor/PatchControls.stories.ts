@@ -6,7 +6,7 @@ import { controlFor } from '../screen/controls.ts';
 import { catalog } from '../sound/blocks/index.ts';
 import { applyIntents } from '../work/ops.ts';
 import { emptyDocument } from '../work/schema.ts';
-import PatchView from './PatchView.vue';
+import SoundView from './SoundView.vue';
 import { editorParameters, mount, patchDrawn, storySession } from './story-frame.ts';
 
 const meta = {
@@ -38,7 +38,7 @@ export const Published: StoryObj = {
       ['sum', 'a'],
     ] as const)
       session.commit(controlFor(session.doc.value, catalog, { node, port, publish: true }).intents);
-    return mount(session, () => h(PatchView));
+    return mount(session, () => h(SoundView));
   },
   play: async ({ canvasElement }) => {
     await patchDrawn(canvasElement);
@@ -119,7 +119,7 @@ export const Values: StoryObj = {
       ],
       catalog,
     );
-    return mount(storySession(doc), () => h(PatchView));
+    return mount(storySession(doc), () => h(SoundView));
   },
   play: async ({ canvasElement }) => {
     await patchDrawn(canvasElement);

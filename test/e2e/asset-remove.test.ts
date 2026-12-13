@@ -15,7 +15,7 @@ after(async () => {
 async function pictures() {
   const { page, errors } = await openKit(h);
   await waitCompiled(page);
-  await page.getByTestId('view-plugin').click();
+  await page.getByTestId('view-ui').click();
   await page.getByTestId('plugin-edit').click();
   await page.getByTestId('assets-tab').click();
   const panel = page.getByTestId('asset-panel');
