@@ -298,6 +298,11 @@ describe("the development host's storage", () => {
   it('keeps records in localStorage where IndexedDB cannot be opened', async () => {
     const local = records();
     const storage = browserStorage(local, null);
+    expect(storage.hasTemporaryFiles()).toBe(false);
+    await storage.writeContent('sha256-a', new Uint8Array([1]));
+    expect(storage.hasTemporaryFiles()).toBe(true);
+    await storage.removeContent('sha256-a');
+    expect(storage.hasTemporaryFiles()).toBe(false);
     await storage.write('den-kit:editor:work', 'a');
     expect(local.getItem('den-kit:editor:work')).toBe('a');
     expect(await storage.keys('den-kit:editor:')).toEqual(['den-kit:editor:work']);

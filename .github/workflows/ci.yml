@@ -53,6 +53,8 @@ jobs:
           vp check
           vp run build
           vp run web:build
+          node scripts/package-web.ts
+          node scripts/release-publish.ts release --digest web
           vp run test:unit
           vp run test:stories
       # The checks runner already type-checks this commit. Build just the files needed here.

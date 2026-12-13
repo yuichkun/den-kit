@@ -188,6 +188,7 @@ export interface StorageLike {
   refresh?(key: string): Promise<void>;
   /** Whether the last change to a key reached the storage, for a storage that writes later (a setItem that does not throw). */
   kept?(key: string): Promise<boolean>;
+  flush?(): Promise<void>;
 }
 
 export class KitSession {
@@ -266,6 +267,8 @@ export class KitSession {
   readonly seeing = shallowRef<Seeing>({ view: 'sound', edit: false, full: false });
   /** The view on screen adds what only it knows (the Sound view's zoom and the modules in sight; the plugin's scale). */
   viewDetails: (() => Partial<Seeing>) | null = null;
+  /** Give the current view a chance to protect an unkept draft before navigation. */
+  canLeave = () => true;
   /** The Sound view adds where its modules are drawn (boxes in the patch's positions), for reading sketches; out of sight, where they are now at the sizes it last drew. */
   patchBoxes: (() => Record<string, Box>) | null = null;
   /** Pictures of den-kit as the person sees it, once they let the AI see the screen. */
@@ -1946,6 +1949,15 @@ export class KitSession {
     // Coalesce a drag's moves, but keep saving while changes continue.
     this.saveTimer = setTimeout(() => this.saveNow(), 250);
     this.saveMaxTimer ??= setTimeout(() => this.saveNow(), 2000);
+  }
+  async flush() {
+    await this.finishMyParts();
+    this.saveNow();
+    try {
+      await this.storage?.flush?.();
+    } finally {
+      await this.pod?.flush();
+    }
   }
   saveNow() {
     if (this.saveTimer) {

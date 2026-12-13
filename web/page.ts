@@ -3,6 +3,7 @@ import bridgeConfig from 'virtual:kit-bridge';
 import audio from 'virtual:kit-host-audio';
 import workspace from 'virtual:kit-workspace';
 import { browserFetch } from './fetch.ts';
+import { browserAccount, returningToSettings } from './account.ts';
 import type { Host } from '../src/host/index.ts';
 import { startEditor } from '../src/editor/start.ts';
 import { editorAI } from '../desktop/page/ai.ts';
@@ -38,7 +39,16 @@ const host: Host = {
         message: 'Use the den-kit app to make music with AI.',
         link: { label: 'Get the app', url: 'https://github.com/yuichkun/den-kit/releases/latest' },
       },
-  account: null,
+  account: browserAccount(async () => {
+    if (session.importing.value || !session.canLeave()) return false;
+    await session.flush();
+    return (
+      !storage.hasTemporaryFiles() ||
+      confirm(
+        'This browser can only keep some files until you leave the page. Cancel and export your work to keep them. Continue to sign in and lose those files?',
+      )
+    );
+  }),
   workspace,
   sandbox: workOrigin
     ? browserSandbox(
@@ -60,3 +70,4 @@ const session = await startEditor(host, {
 });
 // Tests drive the same session.
 (window as unknown as { __kit: typeof session }).__kit = session;
+if (host.account && returningToSettings()) window.dispatchEvent(new Event('den-kit:open-settings'));

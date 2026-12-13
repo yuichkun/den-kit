@@ -2,7 +2,7 @@
 
 den-kit follows the release-PR model of [den](https://github.com/yuichkun/den/blob/main/RELEASE.md)
 and [unworklet](https://github.com/yuichkun/unworklet/blob/main/RELEASE.md): you prepare and review a
-release pull request, and merging it publishes both apps to one GitHub Release.
+release pull request, and merging it publishes both apps and the web bundle to one GitHub Release.
 Mac builds are signed and notarized. The Windows x64 installer is unsigned by default, so Windows
 may warn that the publisher is unknown. Mention this in the release notes for unsigned builds.
 Ordinary pull requests and merges never publish anything.
@@ -50,10 +50,13 @@ unworklet publish without such secrets, so they run on the pull request event.
    identity and GitHub feed, the version, file size, SHA-512 and blockmap. When Azure signing is
    enabled, it also verifies the publisher and the Authenticode signatures of both the app and
    the installer. Any failure stops the release.
-5. **publish** runs without signing secrets. It rechecks the source and tags and matches the
-   downloaded files against the digests of both builds before tagging the commit. It attaches
+5. **build-web** packages the [browser editor, share player and sandbox](docs/architecture.md#the-work)
+   as `den-kit-<version>-web.zip` and writes its SHA-256 to `den-kit-<version>-web.zip.sha256`.
+   It reads the ZIP back and checks each file against the manifest.
+6. **publish** runs without signing secrets. It rechecks the source, tags and web checksum and matches the
+   downloaded files against all three build digests before tagging the commit. It attaches
    both Mac architectures' DMGs, ZIPs and ZIP blockmaps, the Windows installer and its blockmap,
-   `latest.yml` and `latest-mac.yml` to a draft and publishes it as the latest release.
+   both update feeds, the web ZIP and its checksum to a draft and publishes it as the latest release.
 
 The publish job reads the pull request's title and description through the GitHub API. They become the
 release title and notes as data, never as shell code.
@@ -114,6 +117,8 @@ None of this is needed to open or test pull requests.
 
 ## Building and checking locally
 
+- `vp run web:dist` builds and checks the web bundle in `release/`. Run
+  `node scripts/release-publish.ts release --digest web` to check its checksum and compute the release digest.
 - `vp run desktop:dist` on macOS builds the `.dmg` and `.zip` packages for both architectures. It signs them
   when a Developer ID Application identity is in your keychain and never publishes. It notarizes and
   staples the signed apps when `APPLE_API_KEY` (the path of the `.p8` file), `APPLE_API_KEY_ID` and

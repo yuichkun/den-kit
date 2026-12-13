@@ -260,7 +260,7 @@ export function browserStorage(
   store: globalThis.Storage = localStorage,
   factory: IDBFactory | null = globalThis.indexedDB ?? null,
   page: EventTarget | null = typeof window === 'undefined' ? null : window,
-): Storage {
+): Storage & { hasTemporaryFiles(): boolean } {
   const db = openDatabase(factory, DB, STORE);
   const records = Promise.all([
     openDatabase(factory, RECORDS_DB, RECORDS),
@@ -284,6 +284,7 @@ export function browserStorage(
     });
   };
   return {
+    hasTemporaryFiles: () => memory.size > 0,
     read: async key => (await records).read(key),
     write: async (key, value) => (await records).write(key, value),
     remove: async key => (await records).remove(key),

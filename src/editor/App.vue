@@ -23,6 +23,7 @@ import StartScreen from './StartScreen.vue';
 import PluginInspector from './plugin/PluginInspector.vue';
 import CanvasEditor from './plugin/CanvasEditor.vue';
 import Settings from './Settings.vue';
+import { accountSettings } from './account-settings.ts';
 import { codeEditorOpen, composing } from './keys.ts';
 
 const props = defineProps<{
@@ -37,6 +38,7 @@ provide(SESSION, session);
 provide(POD, session.codeParts?.source ?? null);
 const view = ref<SeenView>('sound');
 const codeView = ref<InstanceType<typeof CodeView> | null>(null);
+session.canLeave = () => codeView.value?.canLeave() ?? true;
 const codeStatus = computed(() => {
   const state = session.pod?.state.value;
   if (!state || state === 'ready' || state === 'off' || state === 'unavailable') return;
@@ -44,7 +46,7 @@ const codeStatus = computed(() => {
 });
 /** Leaving Code unmounts the editor and its unkept draft. */
 function switchView(next: typeof view.value) {
-  if (next !== view.value && codeView.value && !codeView.value.canLeave()) return false;
+  if (next !== view.value && !session.canLeave()) return false;
   view.value = next;
   return true;
 }
@@ -82,7 +84,8 @@ const recovery = computed(() => (props.firstRun ? session.autosaveRecovery.value
 const toasts = computed(() =>
   session.toasts.value.filter(t => !recovery.value || t.recordKey !== recovery.value.key),
 );
-// What the host lets the person manage here: the AI's settings and account, and updates.
+// Keep a sign-in in progress when the person closes Settings to keep playing.
+const account = session.host?.account ? accountSettings(session.host.account) : null;
 const hostAI = session.host?.ai;
 const aiSettings = hostAI?.kind === 'ai' ? hostAI.settings : null;
 const access = hostAI?.kind === 'ai' ? hostAI.access : null;
@@ -494,7 +497,7 @@ onBeforeUnmount(() => window.removeEventListener('pagehide', keepTypedName));
 function openNew() {
   if (session.importing.value) return;
   menu.value = false;
-  if (codeView.value && !codeView.value.canLeave()) return;
+  if (!session.canLeave()) return;
   newAsked.value = true;
   starting.value = true;
 }
@@ -796,6 +799,7 @@ async function importPatch(e: Event) {
     />
     <Settings
       v-if="settingsOpen"
+      :account="account"
       :settings="aiSettings"
       :access="access"
       :build="session.host?.build"

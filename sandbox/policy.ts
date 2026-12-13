@@ -43,22 +43,35 @@ export function workHeaders(origins: readonly string[], pageOrigin: string) {
       allowed.add('wss://' + host);
     }
   }
+  return sandboxHeaders([pageOrigin], { connections: [...allowed], report: REPORT_PATH });
+}
+
+/** Shared works have no editor to grant connections or receive violation reports. */
+export function sandboxHeaders(
+  ancestors: string[],
+  options: {
+    connections?: string[];
+    report?: string;
+    player?: { scripts: string; parts: string };
+  } = {},
+) {
+  const { player } = options;
   return {
     'content-security-policy': [
       "default-src 'self'",
-      "script-src 'self' 'wasm-unsafe-eval'",
-      "worker-src 'self' blob:",
-      ["connect-src 'self' blob:", ...allowed].join(' '),
+      `script-src ${player ? player.scripts + ' blob:' : "'self'"} 'wasm-unsafe-eval'`,
+      player ? 'worker-src ' + player.scripts : "worker-src 'self' blob:",
+      ["connect-src 'self' blob:", ...(options.connections ?? [])].join(' '),
       "img-src 'self' data: blob:",
       "media-src 'self' data: blob:",
-      "font-src 'self' data:",
+      player ? "font-src 'self' data: blob:" : "font-src 'self' data:",
       "style-src 'self' 'unsafe-inline'",
-      "frame-src 'none'",
+      'frame-src ' + (player?.parts ?? "'none'"),
       "form-action 'none'",
       "base-uri 'none'",
       "object-src 'none'",
-      'frame-ancestors ' + pageOrigin,
-      'report-uri ' + REPORT_PATH,
+      'frame-ancestors ' + ancestors.join(' '),
+      ...(options.report ? ['report-uri ' + options.report] : []),
     ].join('; '),
     'origin-agent-cluster': '?1',
     'cross-origin-embedder-policy': 'require-corp',
@@ -68,6 +81,19 @@ export function workHeaders(origins: readonly string[], pageOrigin: string) {
     'x-dns-prefetch-control': 'off',
     'cache-control': 'no-store',
   };
+}
+
+export function forbiddenDestination(req: Request) {
+  const dest = req.headers.get('sec-fetch-dest');
+  return (
+    req.headers.has('upgrade') ||
+    dest === 'serviceworker' ||
+    req.headers.get('service-worker') === 'script' ||
+    dest === 'document' ||
+    dest === 'frame' ||
+    dest === 'object' ||
+    dest === 'embed'
+  );
 }
 
 /** Reject oversized requests before retaining their whole bodies. */
@@ -116,16 +142,7 @@ export async function serveWork(
   const refuse = (status: number) => new Response(null, { status, headers });
   if (!work) return refuse(404);
   const dest = req.headers.get('sec-fetch-dest');
-  if (
-    req.headers.has('upgrade') ||
-    dest === 'serviceworker' ||
-    req.headers.get('service-worker') === 'script' ||
-    dest === 'document' ||
-    dest === 'frame' ||
-    dest === 'object' ||
-    dest === 'embed'
-  )
-    return refuse(403);
+  if (forbiddenDestination(req)) return refuse(403);
   if (url.pathname === REPORT_PATH) {
     if (
       req.method !== 'POST' ||

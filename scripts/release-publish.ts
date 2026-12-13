@@ -1,4 +1,4 @@
-// Publishes the verified desktop packages as a GitHub Release. Safe to re-run: a draft is completed, a published
+// Publishes the verified desktop and web packages as a GitHub Release. Safe to re-run: a draft is completed, a published
 // release is only verified. Assets go to a draft first because published releases are immutable.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -16,11 +16,20 @@ export type PublishStep =
   | { kind: 'upload'; files: string[] }
   | { kind: 'publish' };
 
+export function webZipName(version: string) {
+  return `den-kit-${version}-web.zip`;
+}
+
+export function webChecksum(name: string, bytes: Uint8Array) {
+  return `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`;
+}
+
 export function releaseFiles(names: string[]): string[] {
   return names
     .filter(
       name =>
         /\.(dmg|zip|blockmap)$/.test(name) ||
+        /^den-kit-\d+\.\d+\.\d+-web\.zip\.sha256$/.test(name) ||
         name === 'latest-mac.yml' ||
         name === 'latest.yml' ||
         /^den-kit-\d+\.\d+\.\d+-win-x64\.exe$/.test(name),
@@ -29,32 +38,47 @@ export function releaseFiles(names: string[]): string[] {
 }
 
 // Verify exactly what each read-only job checked before the publishing job creates a tag.
-export function packageDigest(dir: string, version: string, platform: 'mac' | 'win') {
+export function packageDigest(dir: string, version: string, platform: 'mac' | 'win' | 'web') {
   const prefix = `den-kit-${version}-`;
-  const names =
-    platform === 'win'
-      ? ['latest.yml', prefix + 'win-x64.exe', prefix + 'win-x64.exe.blockmap']
-      : [
-          'latest-mac.yml',
-          ...MAC_ARCHES.flatMap(arch =>
-            ['.dmg', '.zip', '.zip.blockmap'].map(suffix => prefix + arch + suffix),
-          ),
-        ];
+  const names: string[] = [];
   const digest = createHash('sha512');
-  for (const name of names) {
+  function include(name: string) {
     const bytes = readFileSync(join(dir, name));
     if (!bytes.length) throw new Error(`${name} is empty.`);
+    names.push(name);
     digest.update(name).update(createHash('sha512').update(bytes).digest());
+    return bytes;
+  }
+  if (platform === 'web') {
+    const name = webZipName(version);
+    const expected = webChecksum(name, include(name));
+    if (include(name + '.sha256').toString() !== expected)
+      throw new Error(`The checksum for ${name} does not match the verified build.`);
+  } else if (platform === 'win') {
+    include('latest.yml');
+    include(prefix + 'win-x64.exe');
+    include(prefix + 'win-x64.exe.blockmap');
+  } else {
+    include('latest-mac.yml');
+    for (const arch of MAC_ARCHES)
+      for (const suffix of ['.dmg', '.zip', '.zip.blockmap']) include(prefix + arch + suffix);
   }
   return { digest: digest.digest('hex'), names };
 }
 
-export function verifiedAssets(dir: string, version: string, mac?: string, win?: string) {
+export function verifiedAssets(
+  dir: string,
+  version: string,
+  mac?: string,
+  win?: string,
+  web?: string,
+) {
   const macAssets = packageDigest(dir, version, 'mac');
   const windowsAssets = packageDigest(dir, version, 'win');
-  if (macAssets.digest !== mac || windowsAssets.digest !== win)
+  const webAssets = packageDigest(dir, version, 'web');
+  if (macAssets.digest !== mac || windowsAssets.digest !== win || webAssets.digest !== web)
     throw new Error('Release assets differ from the verified build outputs.');
-  const expected = [...macAssets.names, ...windowsAssets.names].sort();
+  const expected = [...macAssets.names, ...windowsAssets.names, ...webAssets.names].sort();
   const files = releaseFiles(readdirSync(dir));
   if (files.length !== expected.length || files.some((file, index) => file !== expected[index]))
     throw new Error('Unexpected files in the release assets.');
@@ -105,10 +129,18 @@ export function planPublish(
 
 function main() {
   const dir = process.argv[2];
-  const { VERSION = '', PR = '', MAC_DIGEST, WINDOWS_DIGEST, GITHUB_OUTPUT } = process.env;
+  const {
+    VERSION = '',
+    PR = '',
+    MAC_DIGEST,
+    WINDOWS_DIGEST,
+    WEB_DIGEST,
+    GITHUB_OUTPUT,
+  } = process.env;
   if (process.argv[3] === '--digest') {
     const platform = process.argv[4];
-    if (!dir || (platform !== 'win' && platform !== 'mac')) throw Error('Choose mac or win.');
+    if (!dir || (platform !== 'win' && platform !== 'mac' && platform !== 'web'))
+      throw Error('Choose mac, win or web.');
     const { version } = JSON.parse(
       readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
     );
@@ -119,7 +151,7 @@ function main() {
   }
   if (!dir || !/^\d+\.\d+\.\d+$/.test(VERSION))
     throw Error('A version and assets directory are required.');
-  const files = verifiedAssets(dir, VERSION, MAC_DIGEST, WINDOWS_DIGEST);
+  const files = verifiedAssets(dir, VERSION, MAC_DIGEST, WINDOWS_DIGEST, WEB_DIGEST);
   if (process.argv[3] === '--verify') return;
   if (process.argv[3] || !/^\d+$/.test(PR)) throw Error('Expected a release pull request number.');
   const tag = `v${VERSION}`;

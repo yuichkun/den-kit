@@ -68,10 +68,12 @@ export interface Storage {
 }
 
 export interface Account {
-  /** Signed in or not, and what is available to the person. */
-  state(): Promise<{ signedIn: boolean; features: string[] }>;
+  state(): Promise<{ signedIn: boolean; email?: string; features: string[] }>;
   signIn(): Promise<void>;
+  /** Also cancels a sign-in still waiting for the browser. */
   signOut(): Promise<void>;
+  /** A /v1/ request with the host's session. A signed-out request returns the service's 401. */
+  fetch(path: string, init?: RequestInit): Promise<Response>;
 }
 
 /** What a work's code parts may use, as the person allowed it for that work (kept in the host's storage, never in the work). */

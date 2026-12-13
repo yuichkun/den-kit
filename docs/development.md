@@ -66,6 +66,18 @@ This static build uses IndexedDB, requests persistent storage and has no AI conn
 or server for code part previews. Use `vp run dev` to preview code parts locally.
 The browser passes work assets directly to the frame on request.
 
+### Check sign-in locally
+
+With the account development service running on `http://localhost:5173`, run
+`vp run web:build`, `vp run desktop:build`, then `node --test test/accounts.test.ts`.
+The check uses the local test account, Chromium, Electron and a fresh profile.
+The app needs a working OS keychain.
+
+For a manual check, use `vp preview --mode web` and open its port on `http://localhost`.
+The development bridge uses a different origin. An unpackaged app or an
+[isolated test app](#build-the-desktop-app) accepts `KIT_ACCOUNT_ENV=local` or
+`KIT_ACCOUNT_ENV=staging`. The web build selects the service by page origin.
+
 ## AI configuration
 
 AI is optional. The development host reads `KIT_AI_ROUTE` and `KIT_AI_API_KEY` at startup.

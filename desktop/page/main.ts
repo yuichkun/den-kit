@@ -1,5 +1,5 @@
 // The desktop app's page: den-kit in the app's window. The preload bridge
-// (desktop/preload.ts) gives the page the local bridge token and the app's own services (updates,
+// (desktop/preload.ts) gives the page the local bridge token and the app's own services (account, updates,
 // pictures of the window, storage in the app's data folder, the works' sandbox
 // origins, files from URLs); this file turns them into the Host (src/host) and
 // starts the editor.
@@ -9,6 +9,7 @@ import { startEditor } from '../../src/editor/start.ts';
 import { editorAI } from './ai.ts';
 import { BridgeClient } from './bridge-client.ts';
 import { desktopStorage } from './storage.ts';
+import { desktopAccount } from './account.ts';
 import { desktopSandbox } from './sandbox.ts';
 import { windowCapture } from './window-capture.ts';
 import { browserKeys } from './keys.ts';
@@ -61,7 +62,7 @@ const host: Host = {
     false,
   ),
   telemetry: record => bridge.telemetry(record),
-  account: null,
+  account: desktopAccount(shell.account),
   workspace,
   sandbox: desktopSandbox(shell),
   fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },
