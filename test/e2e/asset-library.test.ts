@@ -1,7 +1,15 @@
 // Operations on the visible files affect neither hidden files nor the current patch selection.
 import { after, before, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  openKit,
+  reloadKit,
+  savedRecord,
+  startAudio,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 import { toneWav } from '../../src/editor/story-tone.ts';
 
 let h: Harness;
@@ -173,6 +181,88 @@ it('keeps all import warnings available even when the batch exceeds the toast li
   await panel.getByRole('button', { name: 'Dismiss' }).click();
   assert.equal(await panel.locator('[data-asset]').count(), 1);
   assert.equal(await panel.locator('[data-asset]').getAttribute('data-asset'), 'assets/good.wav');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+it('draws each sound behind its label and reuses the import decode until reload', async () => {
+  const sounds = ['full.wav', 'late.wav'].map((name, i) => ({
+    name,
+    mimeType: 'audio/wav',
+    buffer: Buffer.from(toneWav(0.4, 24000, i * 12000)),
+  }));
+  const { page, errors } = await openKit(h, {
+    initScript: `const decode = BaseAudioContext.prototype.decodeAudioData;
+      BaseAudioContext.prototype.decodeAudioData = function (bytes, ...args) {
+        if (bytes.byteLength === ${sounds[0]!.buffer.length}) performance.mark('asset-decode');
+        return decode.call(this, bytes, ...args);
+      };`,
+  });
+  const decodes = () => page.evaluate(() => performance.getEntriesByName('asset-decode').length);
+  const list = page.getByTestId('asset-panel');
+  const row = (name: string) => list.locator(`button[data-asset="assets/${name}"]`);
+  const paths = () =>
+    Promise.all(
+      sounds.map(({ name }) =>
+        row(name).getByTestId('asset-waveform').locator('path[d]').getAttribute('d'),
+      ),
+    );
+  await waitCompiled(page);
+  await page.getByTestId('assets-tab').click();
+  await list.getByTestId('asset-input').setInputFiles([
+    ...sounds,
+    {
+      name: 'face.svg',
+      mimeType: 'image/svg+xml',
+      buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>'),
+    },
+  ]);
+  const shapes = await paths();
+  assert.ok(shapes[0] && shapes[1] && shapes[0] !== shapes[1]);
+  assert.equal(await list.getByTestId('asset-waveform').count(), 2);
+  assert.equal(await decodes(), 2);
+  const full = row('full.wav');
+  await full.getByText('500 ms').waitFor();
+  for (const theme of ['tile-light', 'tile-dark']) {
+    await page.evaluate(id => (document.documentElement.dataset.theme = id), theme);
+    const style = await full.getByTestId('asset-waveform').evaluate(svg => {
+      const css = getComputedStyle(svg);
+      const play = svg.closest('.asset')!.querySelector('[data-testid=asset-preview]')!;
+      const area = svg.getBoundingClientRect();
+      return {
+        behindText: ['.name', '.info'].every(selector => {
+          const label = svg.parentElement!.querySelector(selector)!.getBoundingClientRect();
+          return area.left <= label.left && area.right >= label.right && area.height > 0;
+        }),
+        opacity: Number(css.opacity),
+        events: css.pointerEvents,
+        color: css.color,
+        play: getComputedStyle(play).color,
+      };
+    });
+    assert.ok(style.behindText);
+    assert.ok(style.opacity > 0 && style.opacity < 0.25);
+    assert.equal(style.events, 'none');
+    assert.equal(style.color, style.play);
+  }
+  await full.click();
+  await list.getByTestId('asset-type').selectOption('image');
+  assert.equal(await list.getByTestId('asset-waveform').count(), 0);
+  await list.getByTestId('asset-type').selectOption('all');
+  await page.getByTestId('inspector-tab').click();
+  await page.getByTestId('assets-tab').click();
+  assert.deepEqual(await paths(), shapes);
+  assert.equal(await decodes(), 2);
+
+  await savedRecord(page, 'den-kit:editor:work', 'assets/late.wav');
+  await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
+  await reloadKit(page);
+  await startAudio(page);
+  await waitCompiled(page);
+  assert.equal(await decodes(), 0);
+  await page.getByTestId('assets-tab').click();
+  assert.deepEqual(await paths(), shapes);
+  assert.equal(await decodes(), 2);
   assert.deepEqual(errors, []);
   await page.close();
 });

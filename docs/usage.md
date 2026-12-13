@@ -141,7 +141,8 @@ plugin do nothing.
 ## Assets
 
 To try sounds before placing them, drop several files on **Assets** or choose **+**.
-Search by name or filter by file type. Click the play button beside a sound to listen
+Search by name or filter by file type. The waveform behind each sound shows its shape,
+scaled to its loudest peak. Click the play button beside a sound to listen
 and click again to stop. Starting another preview stops the first. Previews follow the
 output volume and mute. Closing Assets or pressing `⌘.` stops the preview.
 

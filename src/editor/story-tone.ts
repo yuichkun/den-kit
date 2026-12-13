@@ -1,5 +1,9 @@
 /** A mono 16-bit WAV of a 220 Hz sine at 48 kHz, half a second unless `frames` says otherwise, silent before `from`. */
-export function toneWav(amplitude: number, frames = 24000, from = 0): number[] {
+export function toneWav(
+  amplitude: number | ((progress: number) => number),
+  frames = 24000,
+  from = 0,
+): number[] {
   const rate = 48000;
   const view = new DataView(new ArrayBuffer(44 + frames * 2));
   const text = (at: number, s: string) =>
@@ -17,11 +21,13 @@ export function toneWav(amplitude: number, frames = 24000, from = 0): number[] {
   view.setUint16(34, 16, true);
   text(36, 'data');
   view.setUint32(40, frames * 2, true);
-  for (let i = from; i < frames; i++)
+  for (let i = from; i < frames; i++) {
+    const level = typeof amplitude === 'number' ? amplitude : amplitude(i / frames);
     view.setInt16(
       44 + i * 2,
-      Math.round(32767 * amplitude * Math.sin((2 * Math.PI * 220 * i) / rate)),
+      Math.round(32767 * level * Math.sin((2 * Math.PI * 220 * i) / rate)),
       true,
     );
+  }
   return Array.from(new Uint8Array(view.buffer));
 }

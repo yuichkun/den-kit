@@ -24,8 +24,15 @@ type Story = StoryObj;
 async function populate(canvas: HTMLElement) {
   const session = canvas.querySelector<StoryPart>('story-part')!.session!;
   await session.addAssetFiles([
-    new File([new Uint8Array(toneWav(0.1))], 'Kick.wav'),
-    new File([new Uint8Array(toneWav(0.1, 72000))], 'Snare with a long reverb tail.wav'),
+    new File([new Uint8Array(toneWav(t => 0.1 * Math.exp(-7 * t)))], 'Kick.wav'),
+    new File(
+      [
+        new Uint8Array(
+          toneWav(t => 0.1 * Math.exp(-4 * t) * (0.7 + 0.3 * Math.cos(91 * t)), 72000),
+        ),
+      ],
+      'Snare with a long reverb tail.wav',
+    ),
     new File(
       [
         '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"><circle cx="36" cy="36" r="32"/></svg>',
@@ -37,6 +44,7 @@ async function populate(canvas: HTMLElement) {
   await waitFor(async () => {
     await expect(view.getByText('1.50 s')).toBeVisible();
     await expect(view.getByText('500 ms')).toBeVisible();
+    await expect(view.getAllByTestId('asset-waveform')).toHaveLength(2);
   });
   return view;
 }

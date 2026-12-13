@@ -56,6 +56,42 @@ const problem = computed(() => {
   if (badImage.value) return 'Unreadable image';
   return '';
 });
+// A reopened work can have hundreds of sounds. Ask for peaks only for the
+// rows in view and drop pending requests when a row scrolls away or changes.
+const thumb = ref<HTMLButtonElement>();
+const peaks = ref<Uint8Array | null>(null);
+watch(
+  [thumb, () => props.active && audio.value && !problem.value && url.value],
+  ([row, src], _, onCleanup) => {
+    peaks.value = null;
+    if (!row || !src) return;
+    let request: AbortController | undefined;
+    const observer = new IntersectionObserver(entries => {
+      request?.abort();
+      if (!entries.at(-1)?.isIntersecting) return;
+      const controller = new AbortController();
+      request = controller;
+      void session.assets.waveform(props.asset, controller.signal).then(result => {
+        if (controller.signal.aborted) return;
+        peaks.value = result;
+        observer.disconnect();
+      });
+    });
+    observer.observe(row);
+    onCleanup(() => {
+      request?.abort();
+      observer.takeRecords();
+      observer.disconnect();
+    });
+  },
+);
+const waveform = computed(() =>
+  Array.from(peaks.value ?? [], (peak, i) => {
+    const height = Math.max(8, peak);
+    return `M${i + 0.5} -${height}V${height}`;
+  }).join(''),
+);
+
 const info = computed(() => {
   if (problem.value) return problem.value;
   if (!props.inline && !url.value) return 'Loading…';
@@ -88,6 +124,7 @@ const info = computed(() => {
     </button>
     <button
       type="button"
+      ref="thumb"
       class="thumb as-written"
       :title="`${asset.id} (${size}) — ${protectedBy || 'No known uses'}${problem ? ' — ' + problem : ''}`"
       :aria-pressed="selected"
@@ -121,6 +158,16 @@ const info = computed(() => {
         aria-hidden="true"
       >
         <path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h5" />
+      </svg>
+      <svg
+        v-if="peaks"
+        class="waveform"
+        data-testid="asset-waveform"
+        :viewBox="`0 -255 ${peaks.length} 510`"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <path :d="waveform" stroke="currentColor" stroke-width=".78" />
       </svg>
       <span class="name">{{ asset.name }}</span>
       <span class="info" :class="{ problem }">{{ info }}</span>
@@ -180,6 +227,8 @@ const info = computed(() => {
   border: 0;
 }
 .thumb {
+  position: relative;
+  isolation: isolate;
   flex: 1;
   min-width: 0;
   min-height: 36px;
@@ -187,6 +236,16 @@ const info = computed(() => {
   padding: 4px 28px 4px 5px;
   font-family: var(--font-ui);
   font-size: 13px;
+}
+.waveform {
+  position: absolute;
+  inset: 4px;
+  width: calc(100% - 8px);
+  height: calc(100% - 8px);
+  color: var(--accent-text);
+  opacity: 0.17;
+  pointer-events: none;
+  z-index: -1;
 }
 .thumb[draggable='true'] {
   cursor: grab;
@@ -241,6 +300,9 @@ const info = computed(() => {
   flex: none;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.waveform ~ .info {
+  color: color-mix(in srgb, var(--text-muted) 56%, var(--text-primary));
 }
 .info.problem {
   color: var(--state-warn);

@@ -6,7 +6,7 @@
 // bring back, are read from the storage again when they are wanted. Without
 // storage (tests) the bytes stay in memory for the session. At a start,
 // `sweepContents` removes from the storage the contents no record names.
-import { checkFile, plainFileName, sha256, shippedPath, typeOfPath } from './files.ts';
+import { checkFile, plainFileName, sha256, shippedPath, typeOfPath, WORK_LIMITS } from './files.ts';
 import { MAX_ASSET_BYTES, type AssetMeta } from './ui.ts';
 
 /** Where contents are kept: the host's storage. */
@@ -47,14 +47,32 @@ async function imageSize(blob: Blob, mime: string): Promise<{ width?: number; he
   }
 }
 
-/** Whether the browser reads the bytes as sound; true where there is no decoder to ask (Node). */
-async function soundReads(bytes: Uint8Array): Promise<boolean> {
-  if (typeof OfflineAudioContext === 'undefined') return true;
+/** The peak across channels in each time slice. A sound shorter than the
+ * thumbnail repeats frames so even a single sample spans its width. */
+async function decodeWaveform(bytes: Uint8Array): Promise<Uint8Array | null> {
   try {
-    await new OfflineAudioContext(1, 1, 48000).decodeAudioData(bytes.slice().buffer as ArrayBuffer);
-    return true;
+    const audio = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(
+      bytes.slice().buffer as ArrayBuffer,
+    );
+    const peaks = new Float32Array(160);
+    let loudest = 0;
+    for (let c = 0; c < audio.numberOfChannels; c++) {
+      const samples = audio.getChannelData(c);
+      for (let i = 0; i < peaks.length; i++) {
+        const start = Math.floor((i * samples.length) / peaks.length);
+        const end = Math.max(start + 1, Math.floor(((i + 1) * samples.length) / peaks.length));
+        let peak = peaks[i]!;
+        for (let j = start; j < end; j++) {
+          const value = Math.abs(samples[j]!);
+          if (value > peak && Number.isFinite(value)) peak = value;
+        }
+        peaks[i] = peak;
+        loudest = Math.max(loudest, peak);
+      }
+    }
+    return Uint8Array.from(peaks, peak => (loudest ? Math.round((255 * peak) / loudest) : 0));
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -88,6 +106,8 @@ function svgUrl(bytes: Uint8Array): string {
 export class AssetStore {
   private readonly storage: ContentStorage | null;
   private memory = new Map<string, Uint8Array>();
+  private waveforms = new Map<string, Uint8Array>();
+  private measuring: Promise<Uint8Array | null> = Promise.resolve(null);
   private urls = new Map<string, { hash: string; url: Promise<string | null> }>();
   /** The object URLs made here that are not let go of: one let go of shows nothing. */
   private readonly live = new Set<string>();
@@ -170,10 +190,15 @@ export class AssetStore {
     // A picture the browser cannot decode would only ever show as a gap: say so instead of keeping it.
     if (as === 'image' && type !== 'image/svg+xml' && !size.width)
       throw new AssetError(`"${name}" could not be read as a picture (the file may be damaged).`);
-    // A sound the browser cannot decode would only ever play as silence: the same.
-    if (as === 'audio' && !(await soundReads(bytes)))
+    // Keep only the peaks from the browser's validation decode. Node has no decoder.
+    const peaks =
+      as === 'audio' && typeof OfflineAudioContext !== 'undefined'
+        ? await decodeWaveform(bytes)
+        : undefined;
+    if (peaks === null)
       throw new AssetError(`"${name}" could not be read as sound (the file may be damaged).`);
     const hash = await this.put(bytes);
+    if (peaks) this.cacheWaveform(hash, peaks);
     return {
       id: path,
       name: path.split('/').at(-1)!,
@@ -182,6 +207,34 @@ export class AssetStore {
       hash,
       ...size,
     };
+  }
+
+  private cacheWaveform(key: string, peaks: Uint8Array) {
+    this.waveforms.set(key, peaks);
+    if (this.waveforms.size > WORK_LIMITS.files)
+      this.waveforms.delete(this.waveforms.keys().next().value!);
+  }
+
+  /** A visible sound's 160 relative peaks (0–255). Read saved and shipped
+   * files one at a time, checking the cache again when each row gets its turn. */
+  async waveform(meta: AssetMeta, signal: AbortSignal): Promise<Uint8Array | null> {
+    const key = meta.hash ?? (meta.url && shippedPath(meta.url));
+    if (!key || signal.aborted || typeOfPath(meta.id).as !== 'audio') return null;
+    const known = this.waveforms.get(key);
+    if (known) return known.slice();
+    if (typeof OfflineAudioContext === 'undefined') return null;
+    this.measuring = this.measuring.then(async () => {
+      if (signal.aborted) return null;
+      const cached = this.waveforms.get(key);
+      if (cached) return cached;
+      const bytes = await this.read(meta).catch(() => null);
+      if (!bytes || signal.aborted) return null;
+      const peaks = await decodeWaveform(bytes);
+      if (peaks) this.cacheWaveform(key, peaks);
+      return peaks;
+    });
+    const peaks = await this.measuring;
+    return signal.aborted || !peaks ? null : peaks.slice();
   }
 
   /** Keep contents; returns their hash. */
