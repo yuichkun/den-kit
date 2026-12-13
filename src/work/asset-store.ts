@@ -109,8 +109,8 @@ export class AssetStore {
   private waveforms = new Map<string, Uint8Array>();
   private measuring: Promise<Uint8Array | null> = Promise.resolve(null);
   private urls = new Map<string, { hash: string; url: Promise<string | null> }>();
-  /** The object URLs made here that are not let go of: one let go of shows nothing. */
-  private readonly live = new Set<string>();
+  /** Only URLs in the open work accept new readers. */
+  private readonly live = new Map<string, { readers: number }>();
   /** The hashes the open work names (`use`); null until told, when memory keeps every content. */
   private inUse: Set<string> | null = null;
   /** Every hash kept, read or named by the open work this session: a start's sweep leaves them, as a record may not name them yet. */
@@ -146,7 +146,10 @@ export class AssetStore {
       if (!inUse.has(hash)) {
         this.urls.delete(key);
         void url.then(made => {
-          if (made && this.live.delete(made)) URL.revokeObjectURL(made);
+          if (!made) return;
+          const entry = this.live.get(made);
+          this.live.delete(made);
+          if (entry?.readers === 0) URL.revokeObjectURL(made);
         });
       }
   }
@@ -297,7 +300,7 @@ export class AssetStore {
         if (!bytes || this.urls.get(key)?.url !== url) return null;
         if (type === 'image/svg+xml') return svgUrl(bytes);
         const made = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
-        this.live.add(made);
+        this.live.set(made, { readers: 0 });
         return made;
       });
       this.urls.set(key, { hash, url });
@@ -308,6 +311,18 @@ export class AssetStore {
       url.then(made => made || forget(), forget);
     }
     return url;
+  }
+
+  /** Keep a URL readable until an in-flight media request finishes. Undo can
+   * remove its file between setting audio.src and the browser opening it. */
+  holdUrl(url: string): (() => void) | null {
+    if (!url.startsWith('blob:')) return () => {};
+    const entry = this.live.get(url);
+    if (!entry) return null;
+    entry.readers++;
+    return () => {
+      if (--entry.readers === 0 && !this.live.has(url)) URL.revokeObjectURL(url);
+    };
   }
 
   /** Whether a URL `url` gave still shows its contents: one let go of, as the work stopped naming them, does not. */

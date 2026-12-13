@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test';
+import { AssetStore } from '../../../src/work/asset-store.ts';
 import { soundDuration } from '../../../src/sound/duration.ts';
 
 const readers = new Set<Metadata>();
@@ -70,7 +71,7 @@ it('skips queued URLs released by Undo without blocking the next read', async ()
   const live = new Set(['blob:undo']);
   const one = soundDuration('blob:first');
   const two = soundDuration('blob:second');
-  const undo = soundDuration('blob:undo', { shows: url => live.has(url) });
+  const undo = soundDuration('blob:undo', { holdUrl: url => (live.has(url) ? () => {} : null) });
   const next = soundDuration('blob:redo');
   live.clear();
   [...readers][0]!.onloadedmetadata!();
@@ -78,4 +79,34 @@ it('skips queued URLs released by Undo without blocking the next read', async ()
   expect([...readers].map(r => r.src)).toEqual(['blob:second', 'blob:redo']);
   for (const reader of readers) reader.onloadedmetadata!();
   expect(await Promise.all([one, two, next])).toEqual([2.5, 2.5, 2.5]);
+});
+
+it('keeps an active metadata read alive through Undo and releases it on completion', async () => {
+  vi.stubGlobal('Audio', Metadata);
+  const bytes = Uint8Array.of(1, 2, 3);
+  const store = new AssetStore({ readContent: async () => bytes, writeContent: async () => {} });
+  const hash = await store.put(bytes);
+  store.use([hash]);
+  const asset = {
+    id: 'assets/one.wav',
+    name: 'one.wav',
+    hash,
+    bytes: bytes.length,
+    mime: 'audio/wav',
+  };
+  const url = (await store.url(asset))!;
+  const result = soundDuration(url, store);
+  store.use([]);
+  await Promise.resolve();
+  expect(store.shows(url)).toBe(false);
+  expect(store.holdUrl(url)).toBeNull();
+  expect((await fetch(url)).ok).toBe(true);
+  store.use([hash]);
+  const restored = (await store.url(asset))!;
+  expect(restored).not.toBe(url);
+  [...readers][0]!.onloadedmetadata!();
+  expect(await result).toBe(2.5);
+  await expect(fetch(url)).rejects.toThrow();
+  expect((await fetch(restored)).ok).toBe(true);
+  store.use([]);
 });

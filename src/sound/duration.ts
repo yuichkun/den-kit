@@ -12,7 +12,7 @@ let reading = 0;
 /** Seconds, or null for unreadable audio. Use the URL resolved for these contents, not the work path. */
 export function soundDuration(
   url: string,
-  store?: Pick<AssetStore, 'shows'>,
+  store?: Pick<AssetStore, 'holdUrl'>,
 ): Promise<number | null> {
   if (!url || typeof Audio === 'undefined') return Promise.resolve(null);
   const cached = known.get(url);
@@ -20,7 +20,8 @@ export function soundDuration(
   const duration = new Promise<number | null>(resolve => {
     function start() {
       // Undo may release the URL while its metadata read is still in the queue.
-      if (store && !store.shows(url)) {
+      const release = store?.holdUrl(url);
+      if (release === null) {
         resolve(null);
         return;
       }
@@ -32,6 +33,7 @@ export function soundDuration(
         audio.onloadedmetadata = audio.onerror = null;
         audio.removeAttribute('src');
         audio.load();
+        release?.();
         resolve(seconds);
         reading--;
         while (reading < READERS && waiting.length) waiting.shift()!();
