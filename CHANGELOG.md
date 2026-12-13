@@ -3,6 +3,48 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.7.0 — 2026-12-13
+
+Adjust a value while you patch, then put it on your instrument's screen without
+adding a module or cable. In **Sound**, click **+** in the inspector's **UI**
+column. The module and its control in **UI** share one value. Click the faders
+icon in the inspector to unpublish it.
+
+- To feed the same number to several inputs, add a **Float** or **Int** from
+  **Values** and connect it to each input. Drag the number or double-click to
+  type. You can also play switches, buttons and XY pads directly in Sound.
+- In **UI**, switch between a knob and a slider or between a switch and a
+  button. Link an XY pad to two published parameters. You can hide their
+  individual controls and still play them from the pad or from code.
+- Duplicate a published control on its own to get an independent copy. Copy it
+  with its source to keep the new pair linked.
+- The Sound inspector puts the module description first. Open **How it works**
+  for patching tips. In **Copies**, choose a count, preview a spread or draw
+  the values for individual copies.
+
+### Finding your way around
+
+The editor tabs are **Sound**, **UI** and **Code**. Open **Code** for the files
+and terminal formerly under **Project**. The read-only generated processor
+viewer and its copy button are gone. **Patch** still opens the menu for
+creating, importing, exporting and sharing works.
+
+### File compatibility
+
+This release opens v5 and v6 patches. Works with published input bindings,
+linked XY pads, Sound-only controls or configured Float or Int modules save
+as v6. Earlier versions of den-kit cannot open those files. If you need to
+keep using an earlier version, export a backup before editing. Other patches
+still save as v5.
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.7.0-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.7.0-web.zip` includes the browser editor,
+  share player and the files for serving code parts. Use `den-kit-0.7.0-web.zip.sha256`
+  to verify the download.
+
 ## 0.6.0 — 2026-12-13
 
 Let anyone play your work in a browser. Choose **Patch → Share…** in the desktop
