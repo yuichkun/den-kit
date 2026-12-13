@@ -6,6 +6,7 @@ import {
   PLAYABLE_FORMAT,
   PLAYER_FOLDER,
   PLAYER_PAGE,
+  playerFiles,
   putPlayableFile,
   readPlayableManifest,
   type PlayableFileKind,
@@ -14,6 +15,19 @@ import { emptyDocument } from '../../../src/work/schema.ts';
 import type { PlayableBuild } from '../../../src/work/work-file.ts';
 
 const processor = { hash: 'h', meta: {}, processorName: 'p', sampleRate: 48000 };
+
+it('refuses a player with a missing import or a file outside its folder', async () => {
+  for (const entry of [
+    { file: 'player/main.js', imports: ['missing'] },
+    { file: 'player/main.js', assets: ['player/../build.json'] },
+    { file: 'assets/main.js' },
+  ]) {
+    const metadata = new TextEncoder().encode(JSON.stringify({ 'player.html': entry }));
+    expect(
+      await playerFiles(async path => (path === 'manifest.json' ? metadata : new Uint8Array())),
+    ).toBeNull();
+  }
+});
 
 describe('a playable build’s manifest', () => {
   it('is read when it is one, and refused with a reason otherwise', () => {
