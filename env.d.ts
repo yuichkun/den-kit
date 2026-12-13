@@ -8,7 +8,7 @@ declare module 'virtual:kit-runtime' {
   export default runtime;
 }
 declare module 'virtual:kit-bridge' {
-  const bridge: { bridge: boolean; workOrigin: string | null; port: number };
+  const bridge: { bridge: boolean; port: number };
   export default bridge;
 }
 declare module 'virtual:kit-workspace' {

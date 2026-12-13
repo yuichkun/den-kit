@@ -1,0 +1,68 @@
+// Sharing an open work in a host with accounts.
+import type { Meta, StoryObj } from '@storybook/web-components-vite';
+import { h } from 'vue';
+import { expect, userEvent, within } from 'storybook/test';
+import type { Account } from '../host/index.ts';
+import { shareUrl } from '../host/share.ts';
+import { accountSettings } from './account-settings.ts';
+import ShareDialog from './ShareDialog.vue';
+import { editorParameters, mount, storySession } from './story-frame.ts';
+
+export default {
+  title: 'Editor/Share',
+  tags: ['editor', '!autodocs'],
+  parameters: editorParameters,
+} satisfies Meta;
+
+const render = (initial: 'signed-out' | 'shared') => () => {
+  const session = storySession();
+  const share = { id: 'abcdefgh1234', work_id: session.doc.value.id, live: true };
+  let signedIn = initial !== 'signed-out';
+  const account: Account = {
+    state: async () => ({ signedIn, features: [] }),
+    signIn: async () => {
+      signedIn = true;
+    },
+    signOut: async () => {
+      signedIn = false;
+    },
+    fetch: async () =>
+      signedIn
+        ? Response.json({ shares: initial === 'shared' ? [share] : [] })
+        : new Response(null, { status: 401 }),
+    shareUrl: id => shareUrl('https://den-kit.app', id),
+    openShare: async () => {},
+  };
+  const login = accountSettings(account);
+  return mount(session, () => h(ShareDialog, { account, login }));
+};
+
+export const SignedOut: StoryObj = {
+  render: render('signed-out'),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await expect(await view.findByRole('button', { name: /sign in with google/i })).toBeEnabled();
+  },
+};
+
+export const BeforeSharing: StoryObj = {
+  render: render('signed-out'),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole('button', { name: /sign in with google/i }));
+    await expect(await view.findByRole('button', { name: /^share$/i })).toBeEnabled();
+    await expect(view.getByText(/search results/)).toBeVisible();
+  },
+};
+
+export const Shared: StoryObj = {
+  render: render('shared'),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await expect(await view.findByLabelText('Share link')).toHaveValue(
+      'https://den-kit.app/s/abcdefgh1234',
+    );
+    await expect(view.getByRole('button', { name: /update share/i })).toBeEnabled();
+    await expect(view.getByRole('button', { name: /stop sharing/i })).toBeEnabled();
+  },
+};

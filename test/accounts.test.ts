@@ -38,7 +38,15 @@ async function checkAccount(page: Page, signedIn: boolean) {
     !/access_token|code_verifier|\b[\da-f]{64}\b|Bearer [\w-]+/i.test(JSON.stringify(result)),
   );
   if (result.exposed.length)
-    assert.deepEqual(result.exposed, ['abort', 'fetch', 'signIn', 'signOut', 'state']);
+    assert.deepEqual(result.exposed, [
+      'abort',
+      'fetch',
+      'openShare',
+      'signIn',
+      'signOut',
+      'state',
+      'webOrigin',
+    ]);
   assert.equal(result.status, signedIn ? 200 : 401);
   if (signedIn) {
     assert.deepEqual(result.state, { signedIn: true, email, features: [] });

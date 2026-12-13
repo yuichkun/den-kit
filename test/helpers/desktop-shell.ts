@@ -9,6 +9,8 @@ export function nativeAPI(
     const fixture = window.__desktopTest = { info: ${JSON.stringify(initial)}, calls: [], captures: [], holdCapture: false, finishCapture: null, captureResult: null };
     window.denKitShell = {
       account: {
+        webOrigin: 'https://den-kit.app',
+        openShare: async id => { fixture.calls.push('openShare:' + id); },
         state: async () => ({ signedIn: false, features: [] }),
         signIn: async () => {},
         signOut: async () => {},
@@ -23,7 +25,7 @@ export function nativeAPI(
         return structuredClone(fixture.info);
       },
       installUpdate: async () => { fixture.calls.push('installUpdate'); },
-      // The app's storage, its works' sandbox origins and files from URLs, kept in the page here.
+      // The app's storage, work permissions and files from URLs, kept in the page here.
       storage: (() => {
         const records = new Map(), contents = new Map();
         return async r => {
@@ -39,8 +41,7 @@ export function nativeAPI(
           }
         };
       })(),
-      sandbox: async r => { (fixture.sandbox ??= []).push(r.op); },
-      onSandboxRefused: () => () => {},
+      workPermissions: async () => {},
       fetch: async () => { throw new Error('No network in this test.'); },
       capturePage: async rect => {
         fixture.captures.push(structuredClone(rect));

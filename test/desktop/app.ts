@@ -1,13 +1,15 @@
 // Electron fixture for the sandbox window rules. Each work registers its own
 // origins and devices and reads the same stored fixture build.
-import { app, BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, ipcMain, session } from 'electron';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fixtureBuild } from '../helpers/fixture-build.ts';
-import { SandboxServer } from '../../sandbox/desktop.ts';
+import { rendererServer } from '../../desktop/renderer-server.ts';
 import { applyWindowRules, AUTOPLAY_POLICY, beforeReady } from '../../desktop/window-rules.ts';
-import { workPermission } from '../../desktop/permissions.ts';
 
 const env = process.env;
+app.setPath('userData', env.KIT_DESKTOP_USER_DATA!);
 beforeReady(app);
 // Chromium's WebRTC resolver uses absolute DNS names with a trailing dot.
 // Keep both spellings of the allowed and blocked hosts on this machine.
@@ -24,75 +26,55 @@ app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('ignore-certificate-errors');
 
 void app.whenReady().then(async () => {
-  const refused: Array<{ work: string; blocked: string }> = [];
   const source = env.DEV;
   if (!source || !/^http:\/\/127\.0\.0\.1:\d+$/.test(source))
     throw new Error('Expected the local test file server.');
   const { build, content } = await fixtureBuild(name =>
     fetch(`${source}/${name}`, { redirect: 'error', signal: AbortSignal.timeout(5000) }),
   );
-  const sandbox = new SandboxServer({
-    port: 0,
-    content,
-    refused: (work, r) => refused.push({ work, blocked: r.blocked }),
-  });
-  const server = createServer((req, res) => {
-    if (sandbox.handle(req, res)) return;
-    if (req.headers.host !== `127.0.0.1:${sandbox.port}`) {
-      res.writeHead(403).end();
-      return;
-    }
-    res.writeHead(200, {
-      'content-type': 'text/html',
-      'cross-origin-opener-policy': 'same-origin',
-      'cross-origin-embedder-policy': 'require-corp',
-      'content-security-policy': `frame-src http://*.localhost:${sandbox.port}`,
-    });
-    res.end(`<!doctype html><title>den-kit test page</title><body>
-<script>
-  window.results = {};
-  addEventListener('message', e => { if (e.data && e.data.work) window.results[e.data.work] = e.data; });
-  for (const work of ['allowed', 'devices']) {
-    const f = document.createElement('iframe');
-    f.src = 'http://' + work + '.localhost:${sandbox.port}/part.html?work=' + work + '&${env.PART_QUERY}';
-    f.allow = work === 'devices' ? "microphone 'src'; midi 'src'" : '';
-    f.sandbox = 'allow-scripts allow-same-origin';
-    document.body.appendChild(f);
-  }
-</script>`);
-  });
+  const renderer = join(__dirname, 'renderer');
+  writeFileSync(
+    join(renderer, 'desktop.html'),
+    `<!doctype html><title>den-kit test page</title><body>
+<script>window.build = ${JSON.stringify(build)}</script>
+<script type="module" src="/page.js"></script>`,
+  );
+  const server = createServer();
   server.on('upgrade', (_req, socket) => socket.destroy());
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
-  sandbox.port = (server.address() as { port: number }).port;
-  const record = `https://allowed.test:${env.RECORD_PORT}`;
-  sandbox.open('allowed', { origins: [record], devices: [], files: {}, build });
-  sandbox.open('devices', {
-    origins: [],
-    devices: ['microphone', 'midi'],
-    files: {},
-    build,
-  });
-  const appOrigin = `http://127.0.0.1:${sandbox.port}`;
+  const port = (server.address() as { port: number }).port;
+  const appOrigin = `http://127.0.0.1:${port}`;
+  server.on('request', rendererServer(renderer, appOrigin));
   const win = new BrowserWindow({
     show: false,
-    webPreferences: { sandbox: true, contextIsolation: true, autoplayPolicy: AUTOPLAY_POLICY },
-  });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  await applyWindowRules({
-    session: session.defaultSession,
-    contents: win.webContents,
-    sandbox,
-    appOrigin,
-    direct: [],
-    permitted: (url, name, mainFrame, media) => {
-      const work = mainFrame ? null : sandbox.workOf(url);
-      return !!work && workPermission(sandbox.devices(work), name, media);
+    webPreferences: {
+      preload: join(__dirname, 'preload.cjs'),
+      additionalArguments: [`--den-kit-origin=${appOrigin}`],
+      sandbox: true,
+      contextIsolation: true,
+      autoplayPolicy: AUTOPLAY_POLICY,
     },
   });
-  (globalThis as unknown as { sandboxTest: unknown }).sandboxTest = {
-    port: sandbox.port,
-    secret: sandbox.secret,
-    refused,
-  };
-  await win.loadURL(`${appOrigin}/`);
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const permissions = await applyWindowRules({
+    session: session.defaultSession,
+    contents: win.webContents,
+    appOrigin,
+    direct: [],
+  });
+  ipcMain.on('den-kit:runtime', event => {
+    event.returnValue = {};
+  });
+  ipcMain.handle('den-kit:storage', (event, request) => {
+    if (event.senderFrame !== win.webContents.mainFrame || request.op !== 'readContent')
+      throw Error('Unexpected storage request.');
+    if (request.hash === 'kick') return new TextEncoder().encode('RIFF....WAVE');
+    if (request.hash === 'changed') return new TextEncoder().encode('<p>New build</p>');
+    return content(request.hash);
+  });
+  ipcMain.handle('den-kit:work-permissions', (event, request) => {
+    if (event.senderFrame !== win.webContents.mainFrame) throw Error('Unexpected frame.');
+    return permissions(request);
+  });
+  await win.loadURL(`${appOrigin}/?${env.PART_QUERY}`);
 });

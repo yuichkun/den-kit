@@ -1,8 +1,40 @@
-// Adapt the shared Fetch handler to the desktop and Vite loopback servers.
+// The desktop and Vite loopback servers use the same work handler as the web bundle.
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-export function nodeSandbox(
+import { answerWork, type WorkFiles } from './work.ts';
+import { isWorkLabel } from './paths.ts';
+
+export function isLocalWorkHost(host: string, port: string | number) {
+  const suffix = '.localhost:' + port;
+  return host.endsWith(suffix) && isWorkLabel(host.slice(0, -suffix.length));
+}
+
+export function workFiles(directory: string): WorkFiles {
+  return {
+    async file(path) {
+      try {
+        return new Response(await readFile(join(directory, path)));
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+export function nodeSandbox(files: WorkFiles, request: IncomingMessage, response: ServerResponse) {
+  const port = request.socket.localPort!;
+  if (!isLocalWorkHost(request.headers.host ?? '', port)) {
+    response.writeHead(404).end();
+    return;
+  }
+  const page = 'http://127.0.0.1:' + port;
+  nodeFetch(req => answerWork(req, { page }, files), request, response);
+}
+
+export function nodeFetch(
   handle: (request: Request) => Promise<Response>,
   request: IncomingMessage,
   response: ServerResponse,

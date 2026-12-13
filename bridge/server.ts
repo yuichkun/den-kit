@@ -98,6 +98,10 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
   // The page reads its per-launch token from its own origin with fetch().
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (options.handleHttp && !isLoopbackHost(req.headers.host)) {
+      options.handleHttp(req, res);
+      return;
+    }
     if (req.method === 'GET' && url.pathname === TOKEN_PATH) {
       const site = req.headers['sec-fetch-site'];
       const dest = req.headers['sec-fetch-dest'];

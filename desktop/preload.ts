@@ -11,9 +11,14 @@ const expectedOrigin =
     ? originArgument
     : 'http://127.0.0.1:5247';
 if (process.isMainFrame && location.origin === expectedOrigin) {
+  const { webOrigin, build, token } = ipcRenderer.sendSync('den-kit:runtime') as DesktopRuntime & {
+    webOrigin: string;
+  };
   const api: DesktopAPI = {
-    runtime: ipcRenderer.sendSync('den-kit:runtime') as DesktopRuntime,
+    runtime: { build, token },
     account: {
+      webOrigin,
+      openShare: id => ipcRenderer.invoke('den-kit:open-share', id),
       state: () => ipcRenderer.invoke('den-kit:account-state'),
       signIn: () => ipcRenderer.invoke('den-kit:account-sign-in'),
       signOut: () => ipcRenderer.invoke('den-kit:account-sign-out'),
@@ -26,13 +31,8 @@ if (process.isMainFrame && location.origin === expectedOrigin) {
     installUpdate: () => ipcRenderer.invoke('den-kit:install-update'),
     storage: request => ipcRenderer.invoke('den-kit:storage', request),
     fetch: (url, maxBytes) => ipcRenderer.invoke('den-kit:fetch', { url, maxBytes }),
-    sandbox: request => ipcRenderer.invoke('den-kit:sandbox', request),
-    onSandboxRefused: listener => {
-      const handler = (_event: unknown, refusal: Parameters<typeof listener>[0]) =>
-        listener(refusal);
-      ipcRenderer.on('den-kit:sandbox-refused', handler);
-      return () => ipcRenderer.off('den-kit:sandbox-refused', handler);
-    },
+    workPermissions: (origin, allowed) =>
+      ipcRenderer.invoke('den-kit:work-permissions', { origin, allowed }),
   };
   contextBridge.exposeInMainWorld('denKitShell', api);
   ipcRenderer.on('den-kit:open-settings', () =>

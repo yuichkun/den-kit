@@ -1,9 +1,9 @@
-// The browser editor. Its entry configuration supplies the workspace, audio, AI and work origins.
+// The browser editor chooses the work site from its own origin.
 import bridgeConfig from 'virtual:kit-bridge';
 import audio from 'virtual:kit-host-audio';
 import workspace from 'virtual:kit-workspace';
 import { browserFetch } from './fetch.ts';
-import { browserAccount, returningToSettings } from './account.ts';
+import { accountReturn, browserAccount } from './account.ts';
 import type { Host } from '../src/host/index.ts';
 import { startEditor } from '../src/editor/start.ts';
 import { editorAI } from '../desktop/page/ai.ts';
@@ -11,7 +11,8 @@ import { BridgeClient, fetchBridgeToken } from '../desktop/page/bridge-client.ts
 import { browserStorage } from '../desktop/page/storage.ts';
 import { tabCapture } from './tab-capture.ts';
 import { browserKeys } from '../desktop/page/keys.ts';
-import { browserSandbox } from './sandbox.ts';
+import { workSandbox } from '../sandbox/page.ts';
+import { workOrigin } from './work-origin.ts';
 
 // A service worker another app left on this address would keep the page from being cross-origin isolated (see browserpod.ts).
 if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator)
@@ -27,7 +28,7 @@ bridge?.start();
 const storage = browserStorage();
 void navigator.storage?.persist?.().catch(() => false);
 const version = document.querySelector<HTMLMetaElement>('meta[name="den-kit-version"]');
-const { workOrigin } = bridgeConfig;
+const originFor = workOrigin(location.origin, import.meta.env.DEV);
 const host: Host = {
   build: version ? { version: version.content, commit: version.dataset.commit || null } : undefined,
   telemetry: record => bridge?.telemetry(record),
@@ -50,12 +51,7 @@ const host: Host = {
     );
   }),
   workspace,
-  sandbox: workOrigin
-    ? browserSandbox(
-        label => workOrigin.replace('{label}', label).replace('{port}', location.port),
-        storage,
-      )
-    : null,
+  sandbox: originFor ? workSandbox(originFor, storage) : null,
   fetch: browserFetch,
   audio,
   consent: null,
@@ -70,4 +66,5 @@ const session = await startEditor(host, {
 });
 // Tests drive the same session.
 (window as unknown as { __kit: typeof session }).__kit = session;
-if (host.account && returningToSettings()) window.dispatchEvent(new Event('den-kit:open-settings'));
+const target = host.account && accountReturn();
+if (target) window.dispatchEvent(new Event(`den-kit:open-${target}`));

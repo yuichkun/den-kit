@@ -1,10 +1,10 @@
 import { expect, it, vi } from 'vite-plus/test';
 import { accountSettings } from '../../../src/editor/account-settings.ts';
-import type { Account } from '../../../src/host/index.ts';
+import type { AccountSession } from '../../../src/host/index.ts';
 
 const signedOut = { signedIn: false, features: [] };
 const signedIn = { signedIn: true, email: 'studio@example.com', features: [] };
-function host(): Account {
+function host(): AccountSession {
   return {
     state: vi.fn(async () => signedOut),
     signIn: vi.fn(async () => {}),

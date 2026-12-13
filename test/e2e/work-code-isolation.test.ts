@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Page } from 'playwright';
+import { BOOT_PATH, WORKER_PATH } from '../../sandbox/paths.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -128,7 +129,178 @@ const SHUT = {
   wasm: 'refused',
 };
 
+/** Wait for the cleanup record to disappear. Check the same storage partition
+ * from a fresh boot frame without asking it to register a new worker. */
+async function checkCleanup(page: Page, origin: string) {
+  const label = new URL(origin).hostname.split('.')[0]!;
+  await page.waitForFunction(
+    label => !Object.keys(localStorage).some(key => key.endsWith(label)),
+    label,
+  );
+  await page.evaluate(async url => {
+    const probe = document.createElement('iframe');
+    probe.hidden = true;
+    probe.id = 'probe';
+    probe.src = url;
+    await new Promise<void>(done => {
+      probe.onload = () => done();
+      document.body.append(probe);
+    });
+  }, origin + BOOT_PATH);
+  const probe = page.frameLocator('#probe').locator('html');
+  assert.deepEqual(
+    await probe.evaluate(async () => ({
+      origin: location.origin,
+      marker: localStorage.getItem('marker'),
+      caches: await caches.keys(),
+      workers: (await navigator.serviceWorker.getRegistrations()).length,
+    })),
+    { origin, marker: null, caches: [], workers: 0 },
+  );
+}
+
 describe('code in a work', () => {
+  it('serves files through the service worker and shows refused connections in Code', async () => {
+    const { page } = await openKit(h);
+    try {
+      const target = 'https://audio.example';
+      const reached: string[] = [];
+      await page.route(target + '/**', route => {
+        reached.push(route.request().url());
+        return route.fulfill({ headers: { 'access-control-allow-origin': '*' }, body: 'ok' });
+      });
+      const asset = await page.evaluate(async () => {
+        const k = window.__kit;
+        const asset = await k.addAssetFile(new File(['hello'], 'sample.bin'));
+        if (!asset) throw Error('Missing fixture asset');
+        const added = k.commit([
+          {
+            op: 'addElement',
+            element: {
+              id: 'reader1',
+              kind: 'code',
+              part: 'reader',
+              rect: { x: 0, y: 0, w: 100, h: 80 },
+              props: {},
+            },
+          },
+        ]);
+        if (!added.ok) throw Error(added.error.message);
+        const encode = (s: string) => new TextEncoder().encode(s);
+        const parts = k.codeParts!;
+        await parts.keep(
+          {
+            'index.html': encode('<p>Reader</p>'),
+            'part.js': encode('self.addEventListener("install", () => {});'),
+          },
+          parts.builtFrom(),
+        );
+        await parts.beforeLook(k.doc.value);
+        return parts.source.fileUrl!(asset.id);
+      });
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url().includes('part=reader')),
+        page.getByTestId('view-ui').click(),
+      ]);
+      assert.ok(response.fromServiceWorker());
+      assert.ok(await page.evaluate(() => crossOriginIsolated));
+      const reader = page.frameLocator('[data-element=reader1] iframe').getByText('Reader');
+      assert.ok(asset);
+      const state = await reader.evaluate(
+        async (_, { asset, target, worker }) => {
+          const canRegister = (script: string) =>
+            navigator.serviceWorker.register(script, { scope: '/other/' }).then(
+              () => true,
+              () => false,
+            );
+          return {
+            origin: location.origin,
+            worker: navigator.serviceWorker.controller?.scriptURL,
+            clustered: originAgentCluster,
+            asset: await (await fetch(asset)).text(),
+            part: await canRegister('/part.js'),
+            fixed: await canRegister(worker),
+            reached: await fetch(target + '/test').then(
+              () => true,
+              () => false,
+            ),
+          };
+        },
+        { asset, target, worker: WORKER_PATH },
+      );
+      const origin = new URL(asset).origin;
+      assert.deepEqual(state, {
+        origin,
+        worker: origin + WORKER_PATH,
+        clustered: true,
+        asset: 'hello',
+        part: false,
+        fixed: false,
+        reached: false,
+      });
+      await page.getByTestId('view-code').click();
+      await page.getByTestId('network-panel').locator('summary').click();
+      const refused = page.getByTestId('network-refused');
+      await refused.getByText(target).waitFor();
+      assert.deepEqual(reached, []);
+      await refused.getByRole('button', { name: 'Allow' }).click();
+      await checkCleanup(page, origin);
+      await page.getByTestId('view-ui').click();
+      assert.notEqual(await reader.evaluate(() => location.origin), origin);
+      assert.equal(
+        await reader.evaluate(async (_, url) => (await fetch(url)).text(), target + '/test'),
+        'ok',
+      );
+      assert.deepEqual(reached, [target + '/test']);
+    } finally {
+      await page.close();
+    }
+  });
+
+  for (const mode of ['close', 'recovery']) {
+    it(`clears the service worker and storage on ${mode}`, async () => {
+      const { page } = await openKit(h, { clearStorage: false });
+      try {
+        const origin = await page.evaluate(async () => {
+          const { assets, host } = window.__kit;
+          const sandbox = host!.sandbox!;
+          const hash = await assets.put(new TextEncoder().encode('<p>Part</p>'));
+          await sandbox.open('reader', {
+            files: {},
+            origins: [],
+            devices: [],
+            build: { 'index.html': { hash, type: 'text/html' } },
+          });
+          return sandbox.origin('reader');
+        });
+        const boot = page.frame({ url: origin + BOOT_PATH })!;
+        assert.equal(
+          await boot.evaluate(async () => {
+            localStorage.setItem('marker', 'present');
+            await caches.open('example');
+            return (await navigator.serviceWorker.getRegistrations()).length;
+          }),
+          1,
+        );
+        if (mode === 'close')
+          await page.evaluate(() => window.__kit.host!.sandbox!.close('reader'));
+        else {
+          // Simulate a lost page without letting its pagehide handler clean up.
+          await boot.evaluate(() =>
+            window.addEventListener('pagehide', e => e.stopImmediatePropagation(), {
+              capture: true,
+            }),
+          );
+          await (await boot.frameElement()).evaluate(el => (el as HTMLElement).remove());
+          await page.reload();
+        }
+        await checkCleanup(page, origin);
+      } finally {
+        await page.close();
+      }
+    });
+  }
+
   it('rejects messages from retired frames after a rebuild and permission revocation on the same origin', async () => {
     const { page, errors } = await openKit(h);
     try {
@@ -163,6 +335,8 @@ describe('code in a work', () => {
                     parent.postMessage({ denkit: 1, type: 'ready' }, '*');
                     parent.postMessage({ denkit: 1, type: 'log', text: '${name}' }, '*');
                   }
+                  if (e.data.type === 'picture')
+                    parent.postMessage({ denkit: 1, type: 'picture', seq: e.data.seq }, '*');
                 });
                 parent.postMessage({ denkit: 1, type: 'hello' }, '*');
               `),
@@ -197,6 +371,20 @@ describe('code in a work', () => {
       await loaded(2);
       assert.equal(await first.evaluate(deliver => deliver()), false);
       assert.equal(await frame.getAttribute('allow'), "microphone 'src'");
+      // A link preview must not inherit the permission to use the microphone.
+      const preview = await page.evaluate(async () => {
+        const { sharePicture } = await import('/src/editor/share-picture.ts' as string);
+        let allow: string | undefined;
+        const read = (e: MessageEvent) => {
+          const part = document.querySelector<HTMLIFrameElement>('[data-look-host] iframe');
+          if (part && e.source === part.contentWindow) allow = part.allow;
+        };
+        window.addEventListener('message', read);
+        await sharePicture(window.__kit, window.__kit.doc.value, true);
+        window.removeEventListener('message', read);
+        return allow;
+      });
+      assert.equal(preview, '');
       const allowed = await pending();
       await page.evaluate(() => window.__kit.codeParts!.set({ device: 'microphone', on: false }));
       await loaded(3);
@@ -221,6 +409,8 @@ describe('code in a work', () => {
         const k = window.__kit;
         const asset = await k.addAssetFile(new File(['private'], 'old.bin'));
         if (!asset) throw Error('Missing fixture asset');
+        // Exercise the kit's byte transfer while the asset has no published URL.
+        k.host!.sandbox!.fileUrl = () => null;
         const url = k.assetUrls.value[asset.id];
         const fetch = window.fetch.bind(window);
         window.fetch = async (...args) => {
@@ -456,7 +646,6 @@ throw new Error('reach ' + JSON.stringify(r));`;
     assert.deepEqual(seen.module, {
       bridge: true,
       port: h.bridge!.port,
-      workOrigin: 'http://{label}.localhost:{port}',
     });
     assert.equal(seen.json, 'refused');
     assert.equal(seen.fetched, h.bridge!.token);

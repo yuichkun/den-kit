@@ -1,14 +1,14 @@
 // The account request going from the editor through the preload API and back.
 import { afterEach, expect, it, vi } from 'vite-plus/test';
-import type { Account } from '../../../src/host/index.ts';
+import type { AccountSession } from '../../../src/host/index.ts';
 import { accountRequests } from '../../../desktop/account-ipc.ts';
 import { desktopAccount } from '../../../desktop/page/account.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function setup(fetch: Account['fetch']) {
+function setup(fetch: AccountSession['fetch'], openShare = vi.fn()) {
   vi.stubGlobal('location', new URL('http://127.0.0.1:5247/'));
-  const host: Account = {
+  const host: AccountSession = {
     state: async () => ({ signedIn: false, features: [] }),
     signIn: vi.fn(),
     signOut: vi.fn(),
@@ -17,15 +17,26 @@ function setup(fetch: Account['fetch']) {
   const requests = accountRequests(host);
   return desktopAccount({
     ...host,
+    webOrigin: 'https://staging.den-kit.app',
+    openShare,
     fetch: async request => structuredClone(await requests.fetch(structuredClone(request))),
     abort: async id => requests.abort(id),
   });
 }
 
+it('uses the selected web origin and passes only the share ID to the main process', async () => {
+  const openShare = vi.fn();
+  const account = setup(vi.fn(), openShare);
+  const id = 'a123456789bc';
+  expect(account.shareUrl(id)).toBe('https://staging.den-kit.app/s/' + id);
+  await account.openShare(id);
+  expect(openShare).toHaveBeenCalledWith(id);
+});
+
 it('transfers binary data, status and ordinary headers without exposing credentials', async () => {
   const bytes = new Uint8Array([0, 1, 255]);
   const fetch = vi
-    .fn<Account['fetch']>()
+    .fn<AccountSession['fetch']>()
     .mockResolvedValueOnce(
       new Response(bytes, {
         status: 201,

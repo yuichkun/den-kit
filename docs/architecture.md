@@ -113,7 +113,7 @@ the sound to `screen`.
   den-kit plays to try it; audio assets reach a patch through a Sampler or a codebox.
 - The output plays at unity gain in every host. The listener's sound settings control the
   ±0.98 clipper and the mute for runaway audio. Both default to on. A playable build carries
-  the choices made at export. Sound a code part plays on its own bypasses this stage.
+  the choices made when building it. Sound a code part plays on its own bypasses this stage.
 - A host may run den-kit's sound inside its own audio, as a DAW does for a plugin
   ([Interfaces](#interfaces), Host audio). den-kit then starts its sound as it opens, an
   effect hears the host's audio, and its output goes to the host.
@@ -136,6 +136,9 @@ the sound to `screen`.
   second origin for the code parts.
 - `player` never changes a work's record. Values moved while playing are the player's own
   state.
+- The editor [shares a playable build](../src/editor/shares.ts) through the host's account.
+  It leaves out the player and adds a [picture of the plugin](../src/editor/share-picture.ts)
+  for link previews. The host supplies the public link and opens it in the browser.
 - The server for the browser editor and shared works reads the
   [web ZIP](../RELEASE.md#what-the-release-workflow-does). Its manifest lists the supported
   playable versions and each file's SHA-256. The server supplies the origins and file readers to
@@ -175,19 +178,22 @@ the sound to `screen`.
   and make no other request, whatever it evaluates, and the worker runs no codebox's code
   without it.
 - A code part's source is in the work's files. A persistent process in its pod calls Vite
-  when the editor requests a build. Each host serves the completed files with the sandbox
-  policy in `sandbox/policy.ts`. The frame loads from a random per-page, per-work origin.
-  The editor keeps the last build in storage so it can display it while the pod is stopped.
-  Network permissions are carried in the response CSP. Electron also restricts WebRTC
-  with window-level settings. The browser editor cannot enforce that WebRTC restriction,
+  when the editor requests a build. The editor keeps the last successful build in storage
+  so it can display it while the pod is stopped.
+- Each work opens on a random origin, separate from the editor. The server calls
+  [`answerWork`](../sandbox/work.ts) for the fixed boot files and the response that clears
+  site data. The [boot frame](../sandbox/boot.ts) registers a [service worker](../sandbox/worker.ts)
+  and connects it to the [editor](../sandbox/page.ts) through a message port. The worker
+  requests built files and stored assets by path and sends the browser's CSP reports back
+  over that channel. The editor clears the registration and storage on close and retries
+  interrupted cleanup on startup.
+- The worker [checks the network permissions against the origin label](../sandbox/part.ts)
+  and sets the [response policy](../sandbox/policy.ts). Changing those permissions gives the
+  work a fresh origin. Only the boot script can install the service worker. The editor
+  limits frame navigation with its own CSP and the frame's `csp` attribute.
+  The [desktop window](../desktop/window-rules.ts) also restricts navigation, devices,
+  DNS prefetching and WebRTC. The browser editor cannot enforce the WebRTC restriction,
   which breaks [principle 2](principles.md#2-assume-the-worst-intent).
-  The frame has no host API and cannot navigate away or register a service worker.
-  The host sets the rules in response headers and on the parent page, outside the work's
-  control. Both hosts request that DNS prefetching be disabled. The desktop app also
-  restricts it through the window's network settings.
-  The desktop app serves assets from local storage. The development server keeps only
-  the current build and network permissions in memory for each active work. The browser
-  sends requested asset bytes directly to the frame through the kit.
 - The frame talks to `screen` through the kit. The screen sends the font files selected
   by the look through that connection so the part can draw and capture its text.
 - A code part moves parameters through the kit: while editing, each move is an operation; in
@@ -259,20 +265,20 @@ read-only.
 
 ## Interfaces
 
-| Interface      | What the host provides                                                                                                                                                                         | In the desktop app                                                                                                       |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| AI             | Requests, model capabilities, settings and screen capture, or an explanation and link                                                                                                          | Host-managed connections and an isolated agent process                                                                   |
-| Account        | Sign-in, email, available features, authenticated requests and sign-out, separate from AI                                                                                                      | [Main process](../desktop/account.ts) with browser sign-in and OS-encrypted storage                                      |
-| Storage        | Work records, the person's saved parts, which conversation belongs to which work, and for each work what the person allowed and the code parts as last built                                   | The app's data folder                                                                                                    |
-| Workspace      | A workspace, or none                                                                                                                                                                           | BrowserPod with a separate disk for each work.                                                                           |
-| Sandbox        | An isolated origin for each work's code parts. Frames cannot navigate away. Requests and devices follow the work's permissions. See [Code in a work](#code-in-a-work) for browser limits.      | The app's local server under a host name for each work, and the window's settings for what response headers do not cover |
-| Fetch          | Getting a file from a URL for asset import, from public addresses only and up to a size limit                                                                                                  | The main process                                                                                                         |
-| Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                      | A capture of the app's own window                                                                                        |
-| Host audio     | An AudioContext for den-kit's sound inside the host's own audio, the audio an effect processes, and a call from den-kit once it has started its sound, as in a DAW that den-kit is a plugin of | Not provided: den-kit plays through the computer's devices                                                               |
-| Consent        | Asking at first launch, sending analytics only with consent, and keeping the choice when the person makes an account                                                                           | Not provided: den-kit sends no analytics                                                                                 |
-| Build          | The running version and, when available, its Git commit                                                                                                                                        | The version and commit recorded in the app package                                                                       |
-| Lifecycle      | Updates that download in the background and install on quit, and saving before a restart                                                                                                       | electron-updater                                                                                                         |
-| Keys           | The names of the keys on the person's keyboard, for the shortcuts den-kit shows ([keys.ts](../src/host/keys.ts))                                                                               | The names of the system the window runs on                                                                               |
+| Interface      | What the host provides                                                                                                                                                                         | In the desktop app                                                                  |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| AI             | Requests, model capabilities, settings and screen capture, or an explanation and link                                                                                                          | Host-managed connections and an isolated agent process                              |
+| Account        | Sign-in, email, available features, authenticated requests, share links and sign-out, separate from AI                                                                                         | [Main process](../desktop/account.ts) with browser sign-in and OS-encrypted storage |
+| Storage        | Work records, the person's saved parts, which conversation belongs to which work, and for each work what the person allowed and the code parts as last built                                   | The app's data folder                                                               |
+| Workspace      | A workspace, or none                                                                                                                                                                           | BrowserPod with a separate disk for each work.                                      |
+| Sandbox        | An isolated origin for each work's code parts and a service worker that serves files from the editor. See [Code in a work](#code-in-a-work) for network and device limits.                     | Fixed files on the local server and [window rules](../desktop/window-rules.ts)      |
+| Fetch          | Getting a file from a URL for asset import, from public addresses only and up to a size limit                                                                                                  | The main process                                                                    |
+| Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                      | A capture of the app's own window                                                   |
+| Host audio     | An AudioContext for den-kit's sound inside the host's own audio, the audio an effect processes, and a call from den-kit once it has started its sound, as in a DAW that den-kit is a plugin of | Not provided: den-kit plays through the computer's devices                          |
+| Consent        | Asking at first launch, sending analytics only with consent, and keeping the choice when the person makes an account                                                                           | Not provided: den-kit sends no analytics                                            |
+| Build          | The running version and, when available, its Git commit                                                                                                                                        | The version and commit recorded in the app package                                  |
+| Lifecycle      | Updates that download in the background and install on quit, and saving before a restart                                                                                                       | electron-updater                                                                    |
+| Keys           | The names of the keys on the person's keyboard, for the shortcuts den-kit shows ([keys.ts](../src/host/keys.ts))                                                                               | The names of the system the window runs on                                          |
 
 Other hosts implement the same interfaces. The [README](../README.md) lists the
 available desktop builds.

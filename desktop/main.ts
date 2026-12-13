@@ -1,6 +1,6 @@
 // The desktop app's main process: one window on the app's local server, which
 // serves den-kit's page and the works' sandbox;
-// the host interfaces the page asks for over IPC (account, storage, fetch, the sandbox,
+// the host interfaces the page asks for over IPC (account, storage, fetch, work permissions,
 // settings, updates); the window's rules; the app menu, whose Help → Licenses opens
 // windows of their own (desktop/licenses.ts); and saving before the app quits.
 import {
@@ -26,11 +26,10 @@ import { accountRequests } from './account-ipc.ts';
 import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo } from './page/api.ts';
 import type { AppBuild, PageRect } from '../src/host/index.ts';
+import { shareUrl } from '../src/host/share.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
-import { allowedPermission, workPermission } from './permissions.ts';
 import { FileStorage } from './storage.ts';
 import { FetchRefused, fetchPublic } from './fetch.ts';
-import { SandboxServer, type SandboxWork } from '../sandbox/desktop.ts';
 import { handleDownload } from './download.ts';
 import { applyWindowRules, AUTOPLAY_POLICY, beforeReady } from './window-rules.ts';
 import { DesktopUpdates } from './updates.ts';
@@ -39,7 +38,6 @@ import { NoticesWindows } from './licenses.ts';
 let window: BrowserWindow | null = null;
 let bridge: Bridge | null = null;
 let storage: FileStorage;
-let sandbox: SandboxServer;
 let updates = new DesktopUpdates({ updater: null, native: null });
 let quitting = false;
 let shutdownComplete = false;
@@ -202,12 +200,6 @@ async function start() {
   const data = app.getPath('userData');
   mkdirSync(data, { recursive: true, mode: 0o700 });
   storage = new FileStorage(join(data, 'storage'));
-  sandbox = new SandboxServer({
-    port: APP_PORT,
-    content: hash => storage.readContent(hash),
-    refused: (work, report) =>
-      window?.webContents.send('den-kit:sandbox-refused', { work, ...report }),
-  });
   const renderer = rendererServer(join(root, 'renderer'));
   const runtime = desktopAI(root, data, () => window);
   bridge = await createBridge({
@@ -215,16 +207,21 @@ async function start() {
     access: runtime.access,
     port: APP_PORT,
     origins: [APP_ORIGIN],
-    // Serve the production renderer, not Vite, and each open work's sandbox origin. The loopback bridge is local to this machine.
-    handleHttp: (req, res) => {
-      if (!sandbox.handle(req, res)) renderer(req, res);
-    },
+    handleHttp: renderer,
   });
 
+  const environment =
+    !app.isPackaged || process.env.KIT_DESKTOP_USER_DATA ? process.env.KIT_ACCOUNT_ENV : undefined;
+  const { api, webOrigin } =
+    environment === 'local'
+      ? { api: 'http://localhost:5173', webOrigin: 'http://localhost:4173' }
+      : environment === 'staging'
+        ? { api: 'https://api-staging.suara.audio', webOrigin: 'https://staging.den-kit.app' }
+        : { api: 'https://api.suara.audio', webOrigin: 'https://den-kit.app' };
   ipcMain.on('den-kit:runtime', event => {
     try {
       trusted(event);
-      event.returnValue = { build, token: bridge!.token };
+      event.returnValue = { build, token: bridge!.token, webOrigin };
     } catch {
       event.returnValue = null;
     }
@@ -234,15 +231,8 @@ async function start() {
       trusted(event);
       return action(arg);
     });
-  const environment =
-    !app.isPackaged || process.env.KIT_DESKTOP_USER_DATA ? process.env.KIT_ACCOUNT_ENV : undefined;
   const account = createAccount({
-    api:
-      environment === 'local'
-        ? 'http://localhost:5173'
-        : environment === 'staging'
-          ? 'https://api-staging.suara.audio'
-          : 'https://api.suara.audio',
+    api,
     directory: join(data, 'account'),
     safeStorage,
     openExternal: url => shell.openExternal(url),
@@ -253,6 +243,7 @@ async function start() {
     window?.focus();
   });
   handle('den-kit:account-sign-out', () => account.signOut());
+  handle('den-kit:open-share', id => shell.openExternal(shareUrl(webOrigin, id)));
   const requests = accountRequests(account);
   handle('den-kit:account-fetch', requests.fetch);
   handle('den-kit:account-abort', requests.abort);
@@ -303,13 +294,6 @@ async function start() {
       );
     }
   });
-  handle('den-kit:sandbox', value => {
-    const r = value as { op: string; work?: string; settings?: SandboxWork };
-    if (r?.op === 'open' && typeof r.work === 'string' && r.settings)
-      sandbox.open(r.work, r.settings);
-    else if (r?.op === 'close' && typeof r.work === 'string') sandbox.close(r.work);
-    else throw new Error('Unknown sandbox operation.');
-  });
   handle('den-kit:check-updates', async () => {
     await updates.check();
     return info();
@@ -345,12 +329,6 @@ async function start() {
   });
 
   const ses = session.defaultSession;
-  // den-kit's page gets its devices; a work's frame only what the person allowed for that work.
-  const permitted = (url: string, name: string, mainFrame: boolean, media: string[]) => {
-    if (allowedPermission(url, name, mainFrame)) return true;
-    const work = mainFrame ? null : sandbox.workOf(url);
-    return !!work && workPermission(sandbox.devices(work), name, media);
-  };
   ses.on('will-download', (_event, item, wc) => {
     handleDownload(item, window !== null && wc === window.webContents);
   });
@@ -377,14 +355,13 @@ async function start() {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // The sandbox's rules for what its headers cannot cover (desktop/window-rules.ts).
-  await applyWindowRules({
+  const permissions = await applyWindowRules({
     session: ses,
     contents: window.webContents,
-    sandbox,
     appOrigin: APP_ORIGIN,
     direct: DIRECT_HOSTS,
-    permitted,
   });
+  handle('den-kit:work-permissions', permissions);
   window.webContents.on('will-navigate', (event, url) => {
     if (new URL(url).origin !== APP_ORIGIN) event.preventDefault();
   });

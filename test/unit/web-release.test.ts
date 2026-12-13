@@ -1,4 +1,4 @@
-// Read the release as a consumer would, including the handler extracted from the archive.
+// Read the release as a consumer would, including both handlers extracted from the archive.
 import { expect, it } from 'vite-plus/test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,6 +9,7 @@ import { PLAYABLE_VERSION } from '../../src/work/playable.ts';
 import { readZip } from '../../src/work/zip.ts';
 import { answerShare } from '../../sandbox/share.ts';
 import { shareContract, shareFiles } from '../share-contract.ts';
+import { workContract, workFixture } from '../work-contract.ts';
 
 const origins = {
   page: 'https://link.example',
@@ -16,7 +17,7 @@ const origins = {
   parts: 'https://one-p.works.example',
 };
 
-it('ships the web build, the exported player, and a standalone share handler with matching hashes', async () => {
+it('ships the web build, player, work origins and standalone handlers with matching hashes', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'web-release-'));
   try {
     const web = join(dir, 'dist-web');
@@ -65,6 +66,13 @@ it('ships the web build, the exported player, and a standalone share handler wit
       'share-player/player/font.woff2': 'font',
       'sandbox/share.d.ts': expect.stringContaining('function answerShare('),
       'sandbox/share.js': expect.any(String),
+      'sandbox/work.d.ts': expect.stringContaining(
+        'function answerWork(request: Request, origins: WorkOrigins, files: WorkFiles): Promise<Response>',
+      ),
+      'sandbox/work.js': expect.any(String),
+      'work-origin/boot.html': expect.stringContaining('src="/boot.js"'),
+      'work-origin/boot.js': expect.stringContaining('/worker.js'),
+      'work-origin/worker.js': expect.stringContaining('respondWith'),
       'manifest.json': expect.any(String),
     });
     expect(JSON.parse(contents['manifest.json'])).toEqual({
@@ -76,21 +84,30 @@ it('ships the web build, the exported player, and a standalone share handler wit
         entries.filter(e => e.path !== 'manifest.json').map(e => [e.path, hash(e.data)]),
       ),
     });
-    expect(contents['sandbox/share.d.ts']).not.toMatch(/\bimport\b/);
-    const code = contents['sandbox/share.js'];
-    expect(code).not.toMatch(/node:|\brequire\(|\bprocess\.|\bBuffer\b/);
-    const module = await import(
-      /* @vite-ignore */ 'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
-    );
+    const handler = async (name: string) => {
+      expect(contents[`sandbox/${name}.d.ts`]).not.toMatch(/\bimport\b/);
+      const code = contents[`sandbox/${name}.js`];
+      expect(code).not.toMatch(/node:|\brequire\(|\bprocess\.|\bBuffer\b/);
+      return import(
+        /* @vite-ignore */ 'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
+      );
+    };
+    const { answerShare } = await handler('share');
     await shareContract(
       request =>
-        module.answerShare(
+        answerShare(
           request,
           new URL(request.url).origin === origins.player ? 'player' : 'parts',
           origins,
           shareFiles,
         ),
       origins,
+    );
+    const { answerWork } = await handler('work');
+    await workContract(
+      request => answerWork(request, { page: origins.page }, workFixture),
+      origins.page,
+      'https://0123456789abcdef0123456789abcdef.works.example',
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

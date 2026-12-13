@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildCommit } from './build-commit.ts';
 import { BUNDLED_PACKAGES, desktopLicenses } from './licenses.ts';
+import { buildWorkFiles } from './work-files.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const staging = join(root, '.desktop-build');
@@ -14,6 +15,9 @@ const commit = buildCommit(root);
 rmSync(staging, { recursive: true, force: true });
 mkdirSync(app, { recursive: true });
 mkdirSync(resources, { recursive: true });
+mkdirSync(join(app, 'work-origin'));
+for (const [name, bytes] of Object.entries(await buildWorkFiles()))
+  writeFileSync(join(app, 'work-origin', name), bytes);
 // The metafiles say which packages each bundle holds, for the license notices.
 const main = await build({
   absWorkingDir: root,

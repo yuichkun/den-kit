@@ -4,8 +4,8 @@ import { fixtureBuild } from '../../helpers/fixture-build.ts';
 it('keeps the test documents and their media types in a stored build', async () => {
   const files: Record<string, [string, string]> = {
     'part.html': ['text/html', '<p>Meter</p>'],
-    'part.js': ['text/javascript', '// meter'],
-    'worker.js': ['text/javascript', '// timing'],
+    'assets/part.js': ['text/javascript', '// meter'],
+    'assets/worker.js': ['text/javascript', '// timing'],
   };
   const { build, content } = await fixtureBuild(async name => {
     const [type, body] = files[name];

@@ -23,6 +23,7 @@ import StartScreen from './StartScreen.vue';
 import PluginInspector from './plugin/PluginInspector.vue';
 import CanvasEditor from './plugin/CanvasEditor.vue';
 import Settings from './Settings.vue';
+import ShareDialog from './ShareDialog.vue';
 import { accountSettings } from './account-settings.ts';
 import { codeEditorOpen, composing } from './keys.ts';
 
@@ -84,8 +85,9 @@ const recovery = computed(() => (props.firstRun ? session.autosaveRecovery.value
 const toasts = computed(() =>
   session.toasts.value.filter(t => !recovery.value || t.recordKey !== recovery.value.key),
 );
-// Keep a sign-in in progress when the person closes Settings to keep playing.
-const account = session.host?.account ? accountSettings(session.host.account) : null;
+// Keep a sign-in in progress when the person closes either dialog to keep playing.
+const hostAccount = session.host?.account;
+const account = hostAccount ? accountSettings(hostAccount) : null;
 const hostAI = session.host?.ai;
 const aiSettings = hostAI?.kind === 'ai' ? hostAI.settings : null;
 const access = hostAI?.kind === 'ai' ? hostAI.access : null;
@@ -93,10 +95,16 @@ const noAI = hostAI?.kind === 'none' ? hostAI : null;
 const entrance = ref<HTMLElement | null>(null);
 const lifecycle = session.host?.lifecycle ?? null;
 const settingsOpen = ref(false);
+const shareOpen = ref(false);
 const stopHost: Array<() => void> = [];
 const openSettings = () => {
-  settingsOpen.value = true;
+  if (!shareOpen.value) settingsOpen.value = true;
 };
+function openShare() {
+  if (!hostAccount || session.importing.value || starting.value || settingsOpen.value) return;
+  menu.value = false;
+  shareOpen.value = true;
+}
 /** Version of a downloaded update waiting to be installed; Settings offers the restart. */
 const updateReady = ref<string | null>(null);
 async function refreshUpdate() {
@@ -455,6 +463,7 @@ watch(
 );
 onMounted(() => {
   window.addEventListener('den-kit:open-settings', openSettings);
+  window.addEventListener('den-kit:open-share', openShare);
   if (lifecycle) {
     stopHost.push(lifecycle.onUpdate(refreshUpdate), lifecycle.onShowSettings(openSettings));
     void refreshUpdate();
@@ -475,6 +484,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   window.removeEventListener('den-kit:open-settings', openSettings);
+  window.removeEventListener('den-kit:open-share', openShare);
   for (const stop of stopHost.splice(0)) stop();
   window.removeEventListener('storage', storageChanged);
   window.removeEventListener('focus', focused);
@@ -606,6 +616,14 @@ async function importPatch(e: Event) {
             <span class="menu-note">Replaces the current patch</span>
           </button>
           <button @click="exportPatch">Export</button>
+          <button
+            v-if="account"
+            data-testid="menu-share"
+            :disabled="session.importing.value"
+            @click="openShare"
+          >
+            Share…
+          </button>
           <template v-if="session.autosaveCopies.value.length">
             <hr />
             <span class="menu-head">Export autosave copy</span>
@@ -796,6 +814,12 @@ async function importPatch(e: Event) {
       v-if="editing && session.doc.value.nodes[editing]"
       :id="editing"
       @close="editing = null"
+    />
+    <ShareDialog
+      v-if="shareOpen && hostAccount && account"
+      :account="hostAccount"
+      :login="account"
+      @close="shareOpen = false"
     />
     <Settings
       v-if="settingsOpen"

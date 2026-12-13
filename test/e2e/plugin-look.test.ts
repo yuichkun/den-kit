@@ -1,6 +1,6 @@
 // Looking the plugin over in the browser, the way the AI does (and the
-// person, with ✓ Check). The plugin is drawn off-screen and photographed in the
-// page; the checks measure where things were drawn: text that does not fit,
+// person, with ✓ Check). The plugin is drawn off-screen for checks and shared
+// links. The checks measure where things were drawn: text that does not fit,
 // labels squeezed, words on a control, text too faint for what is behind it,
 // canvases that fail. Every showcase work passes; a careless screen does not.
 import { after, before, describe, it } from 'node:test';
@@ -32,6 +32,47 @@ after(async () => {
 });
 
 describe('looking the plugin over', () => {
+  it('centres the plugin on a link card without the missing code part diagnostic', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const card = await page.evaluate(async () => {
+      const { sharePicture } = await import('/src/editor/share-picture.ts' as string);
+      const k = (window as any).__kit;
+      const edit = k.commit([
+        { op: 'setPanelSize', width: 420, height: 420 },
+        {
+          op: 'setLook',
+          look: { tokens: { bg: '#123456' }, background: [{ kind: 'color', color: '#abcdef' }] },
+        },
+        {
+          op: 'addElement',
+          element: {
+            kind: 'code',
+            id: 'missing',
+            part: 'missing',
+            rect: { x: 20, y: 20, w: 380, h: 380 },
+          },
+        },
+      ]);
+      if (!edit.ok) throw new Error(edit.error.message);
+      const png = await sharePicture(k, k.doc.value, false);
+      const image = await createImageBitmap(new Blob([png], { type: 'image/png' }));
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+      ctx.drawImage(image, 0, 0);
+      const inset = (image.width - image.height) / 2;
+      const inner = ctx.getImageData(inset + 2, 2, image.height - 4, image.height - 4);
+      return {
+        colours: new Set(new Uint32Array(inner.data.buffer)).size,
+        panel: Array.from(inner.data.subarray(0, 4)),
+        margin: [...ctx.getImageData(inset - 2, 2, 1, 1).data],
+      };
+    });
+    assert.deepEqual(card, { colours: 1, panel: [171, 205, 239, 255], margin: [18, 52, 86, 255] });
+    assert.equal(await page.locator('[data-look-host]').count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('every showcase work: nothing that needs fixing, and a picture of the plugin at its size', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
