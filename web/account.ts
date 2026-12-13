@@ -2,6 +2,7 @@
 // navigation leaves the editor, with the current page as the return address.
 import { accountState, accountUrl } from '../account.ts';
 import type { Account } from '../src/host/index.ts';
+import { shareUrl } from '../src/host/share.ts';
 
 export function accountOrigin(origin: string) {
   if (origin === 'https://den-kit.app') return 'https://account.den-kit.app';
@@ -11,12 +12,13 @@ export function accountOrigin(origin: string) {
 }
 
 const returnFlag = 'account-return';
-export function returningToSettings() {
+export function accountReturn() {
   const url = new URL(location.href);
-  if (!url.searchParams.has(returnFlag)) return false;
+  const target = url.searchParams.get(returnFlag);
+  if (target === null) return null;
   url.searchParams.delete(returnFlag);
   history.replaceState(history.state, '', url);
-  return true;
+  return target === 'share' ? 'share' : 'settings';
 }
 
 export function browserAccount(beforeLeave: () => Promise<boolean>): Account | null {
@@ -33,7 +35,7 @@ export function browserAccount(beforeLeave: () => Promise<boolean>): Account | n
     async state() {
       return accountState(await request(accountUrl(api, '/v1/me')));
     },
-    async signIn() {
+    async signIn(returnTo = 'settings') {
       if (window.top !== window || cancel) throw Error('Cannot start sign-in.');
       let canceled = false;
       cancel = () => {
@@ -42,7 +44,7 @@ export function browserAccount(beforeLeave: () => Promise<boolean>): Account | n
       try {
         if (!(await beforeLeave()) || canceled) return;
         const page = new URL(location.href);
-        page.searchParams.set(returnFlag, '1');
+        page.searchParams.set(returnFlag, returnTo);
         const signIn = new URL('/auth/sign-in', api);
         signIn.searchParams.set('return_to', page.href);
         location.assign(signIn);
@@ -66,6 +68,10 @@ export function browserAccount(beforeLeave: () => Promise<boolean>): Account | n
     },
     async fetch(path, init) {
       return request(accountUrl(api, path), init);
+    },
+    shareUrl: id => shareUrl(location.origin, id),
+    async openShare(id) {
+      window.open(shareUrl(location.origin, id), '_blank', 'noopener,noreferrer');
     },
   };
 }

@@ -40,13 +40,13 @@ export async function buildPlayable(
   const artifact = generated.source
     ? await session.compileApart(doc, generated).catch(() => null)
     : null;
-  if (!artifact) throw new Error('The sound does not compile; fix it to make a playable build.');
+  if (!artifact) throw new Error('The sound does not compile. Fix the patch and try again.');
   const base = new URL('player/', location.href);
   const player = await playerFiles(async path => {
     const response = await fetch(new URL(path, base));
     return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
   });
-  if (!player) throw new Error('This den-kit has no player to put in a playable build.');
+  if (!player) throw new Error('Could not load the player. Reopen den-kit and try again.');
   const build: PlayableBuild = { ...player };
   putPlayableFile(
     build,
@@ -76,8 +76,8 @@ export async function buildPlayable(
     } else
       notes.push(
         built === 'changed'
-          ? 'The code parts are not in the playable build: the project changed while it was made (export again).'
-          : 'The code parts are not in the playable build: they could not be built (start the project tools, then export again).',
+          ? 'The build omits code parts because the project changed while it was made. Try again when the project is ready.'
+          : 'The build omits code parts. Start the project tools, check for errors and try again.',
       );
   }
   const manifest: PlayableManifest = {

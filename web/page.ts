@@ -3,7 +3,7 @@ import bridgeConfig from 'virtual:kit-bridge';
 import audio from 'virtual:kit-host-audio';
 import workspace from 'virtual:kit-workspace';
 import { browserFetch } from './fetch.ts';
-import { browserAccount, returningToSettings } from './account.ts';
+import { accountReturn, browserAccount } from './account.ts';
 import type { Host } from '../src/host/index.ts';
 import { startEditor } from '../src/editor/start.ts';
 import { editorAI } from '../desktop/page/ai.ts';
@@ -70,4 +70,5 @@ const session = await startEditor(host, {
 });
 // Tests drive the same session.
 (window as unknown as { __kit: typeof session }).__kit = session;
-if (host.account && returningToSettings()) window.dispatchEvent(new Event('den-kit:open-settings'));
+const target = host.account && accountReturn();
+if (target) window.dispatchEvent(new Event(`den-kit:open-${target}`));

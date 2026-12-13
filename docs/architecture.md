@@ -113,7 +113,7 @@ the sound to `screen`.
   den-kit plays to try it; audio assets reach a patch through a Sampler or a codebox.
 - The output plays at unity gain in every host. The listener's sound settings control the
   ±0.98 clipper and the mute for runaway audio. Both default to on. A playable build carries
-  the choices made at export. Sound a code part plays on its own bypasses this stage.
+  the choices made when building it. Sound a code part plays on its own bypasses this stage.
 - A host may run den-kit's sound inside its own audio, as a DAW does for a plugin
   ([Interfaces](#interfaces), Host audio). den-kit then starts its sound as it opens, an
   effect hears the host's audio, and its output goes to the host.
@@ -136,6 +136,9 @@ the sound to `screen`.
   second origin for the code parts.
 - `player` never changes a work's record. Values moved while playing are the player's own
   state.
+- The editor [shares a playable build](../src/editor/shares.ts) through the host's account.
+  It leaves out the player and adds a [picture of the plugin](../src/editor/share-picture.ts)
+  for link previews. The host supplies the public link and opens it in the browser.
 - The server for the browser editor and shared works reads the
   [web ZIP](../RELEASE.md#what-the-release-workflow-does). Its manifest lists the supported
   playable versions and each file's SHA-256. The server supplies the origins and file readers to
@@ -262,7 +265,7 @@ read-only.
 | Interface      | What the host provides                                                                                                                                                                         | In the desktop app                                                                                                       |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | AI             | Requests, model capabilities, settings and screen capture, or an explanation and link                                                                                                          | Host-managed connections and an isolated agent process                                                                   |
-| Account        | Sign-in, email, available features, authenticated requests and sign-out, separate from AI                                                                                                      | [Main process](../desktop/account.ts) with browser sign-in and OS-encrypted storage                                      |
+| Account        | Sign-in, email, available features, authenticated requests, share links and sign-out, separate from AI                                                                                         | [Main process](../desktop/account.ts) with browser sign-in and OS-encrypted storage                                      |
 | Storage        | Work records, the person's saved parts, which conversation belongs to which work, and for each work what the person allowed and the code parts as last built                                   | The app's data folder                                                                                                    |
 | Workspace      | A workspace, or none                                                                                                                                                                           | BrowserPod with a separate disk for each work.                                                                           |
 | Sandbox        | An isolated origin for each work's code parts. Frames cannot navigate away. Requests and devices follow the work's permissions. See [Code in a work](#code-in-a-work) for browser limits.      | The app's local server under a host name for each work, and the window's settings for what response headers do not cover |

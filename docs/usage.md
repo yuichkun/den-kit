@@ -8,18 +8,32 @@ Click the start overlay to enable audio and MIDI.
 **Settings** → **Theme** changes how den-kit looks. Each work's plugin screen keeps its own
 look. In **Settings** → **Sound**, choose whether to clip output at ±0.98 and whether to mute
 and reset a patch that produces runaway or invalid audio. Both start on. The choices apply
-across works and are included when you export a playable build.
+across works and are included in playable builds you export or share.
 
-## Sign in for sharing
+## Sharing a work
 
-Only sharing a work needs an account. You can create, play, save and export works
-and write code parts without signing in.
+In the app or on [den-kit.app](https://den-kit.app), choose **Patch → Share…**.
+If asked, choose **Sign in with Google** and follow the steps in your browser.
+Signing in alone keeps the work private. You can create, play, save and export works
+and write code parts without signing in. **Settings → Account** shows your email and
+lets you sign out on this device. The app and each browser sign in separately.
 
-In the app or on [den-kit.app](https://den-kit.app), open **Settings** → **Account**
-and choose **Sign in with Google**. Follow the steps in your browser. In the app,
-return to den-kit when the browser asks. On the web, the tab returns to Settings.
-Your email appears under **Account**. Choose **Sign out** there to end the session
-on this device. The app and each browser sign in separately.
+Choose **Share** to publish a playable copy. Anyone with the link can play it in a
+browser, and it can appear in search results. The copy includes the patch, codebox
+code, plugin screen, assets and built code parts. The code parts' project files stay
+on your device. Check for any missing assets or code parts listed after sharing.
+
+- **Copy link** copies the address. **Open** lets you try it in your browser.
+  Link previews use the work's name and a picture of its plugin screen. Code parts
+  that the editor cannot display are missing from the picture.
+- **Update share** replaces the version at the same address with your latest edits.
+  Saving locally leaves the shared version alone.
+- **Stop sharing** removes the shared copy and disables the link. Sharing again
+  creates a new link.
+
+Manage the link from the original work. Starting a new work or importing a file
+replaces it, and an imported copy has its own identity. Stop sharing before replacing
+the work if you want the link to expire.
 
 ## The desktop app
 
@@ -227,7 +241,7 @@ The copy carries the original patch and available files, without a playable buil
 need the version of den-kit that saved it. If the record is too damaged to identify a
 patch, you can save the original text for manual recovery.
 
-While the Patch menu shows **Importing…**, New and Import are unavailable. If you undo or
+While the Patch menu shows **Importing…**, New, Import and Share are unavailable. If you undo or
 redo a work replacement during the import, den-kit keeps the work you switched to.
 
 If the patch structure is missing or damaged, den-kit refuses the import and keeps your
@@ -258,8 +272,9 @@ work's assets in `build/assets/`, so no file of a work takes the place of one of
 Code parts run from another origin than the page, so that a part cannot reach the page.
 Serve `build/parts/` from a second origin, such as another host name or port, and add its
 address to the page's address: `index.html?parts=https://parts.example.com/`. den-kit builds
-the code parts when it exports the work; when the project tools cannot run, or the project
-changes while den-kit builds them, the work file has no code parts and den-kit says so.
+the code parts when you export or share. If the project tools cannot run or the project
+changes during the build, den-kit leaves the code parts out of the playable build and
+tells you.
 
 ## Custom code parts
 
