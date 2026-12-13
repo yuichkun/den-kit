@@ -1,6 +1,7 @@
 // The patch's inspector (Inspector.vue) in Storybook, in the shell's sidebar: a selected module
 // and its settings, a module with a problem, and a part's use.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
+import { expect, userEvent, within } from 'storybook/test';
 import { h } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
 import { WORKS } from '../screen/showcase/index.ts';
@@ -35,6 +36,27 @@ export const Module: Story = sidebar(() => {
   session.select(['filter1']);
   return session;
 });
+
+/** The module guide and an input hint can be read together without editing the patch. */
+export const Help: Story = {
+  ...Module,
+  play: async ({ canvasElement }) => {
+    const inspector = within(canvasElement);
+    const guide = inspector.getByTestId('module-guide');
+    await expect(inspector.getByText(/Lower the cutoff/)).toBeVisible();
+    await expect(guide).not.toHaveAttribute('open');
+    await userEvent.click(inspector.getByText('How it works'));
+    await expect(guide).toHaveAttribute('open');
+    const resonance = inspector.getByRole('button', { name: 'About resonance' });
+    await userEvent.click(resonance);
+    await expect(resonance).toHaveAttribute('aria-expanded', 'true');
+    await expect(inspector.getByText(/more pronounced peak/)).toBeVisible();
+    await userEvent.click(inspector.getByRole('button', { name: 'About cutoff' }));
+    await expect(resonance).toHaveAttribute('aria-expanded', 'false');
+    await expect(inspector.getByText(/Connected to cut1.out/)).toBeVisible();
+    await expect(guide).toHaveAttribute('open');
+  },
+};
 
 /** Long parameter names, units, and both action columns at the narrowest width. */
 export const Dynamics: Story = sidebar(() => {

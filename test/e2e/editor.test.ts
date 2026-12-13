@@ -128,6 +128,11 @@ async function typeValue(page: Page, port: string, text: string) {
   await input.press('Enter');
   await field.waitFor();
 }
+async function openModuleSettings(page: Page) {
+  const settings = page.getByTestId('module-settings');
+  if ((await settings.getAttribute('open')) === null)
+    await settings.locator(':scope > summary').click();
+}
 async function handle(page: Page, node: string, port: string, type: 'source' | 'target') {
   const el = page.locator(
     `.vue-flow__node[data-id="${node}"] .vue-flow__handle[data-handleid="${port}"].${type}`,
@@ -1201,12 +1206,14 @@ describe('patch editor', () => {
     const pane = page.locator('[data-testid=patch-view]');
     const empty = { x: 500, y: 600 };
     await select('filter1');
+    await openModuleSettings(page);
     await typeIn(label, 'Two');
     await pane.click({ position: empty });
     assert.deepEqual(await kit(page, k => k.selection.value), []);
     assert.equal(await labelOf('filter1'), 'Two');
     // A drag on the empty patch (a box selection) empties the selection too.
     await select('filter1');
+    await openModuleSettings(page);
     await typeIn(label, 'Four');
     const box = (await pane.boundingBox())!;
     await dragBetween(
@@ -1218,11 +1225,13 @@ describe('patch editor', () => {
     // A press on another module keeps it for the first one.
     const other = await labelOf('fenv1');
     await select('filter1');
+    await openModuleSettings(page);
     await typeIn(label, 'Three');
     await select('fenv1');
     assert.equal(await labelOf('filter1'), 'Three');
     assert.equal(await labelOf('fenv1'), other);
     await select('filter1');
+    await openModuleSettings(page);
     await typeIn(label, 'Four');
     await page.keyboard.press('Enter');
     assert.equal(await labelOf('filter1'), 'Four');
@@ -1282,6 +1291,7 @@ describe('patch editor', () => {
       ['a press on the patch', 'AI three'],
     ] as const) {
       await select('filter1');
+      await openModuleSettings(page);
       await typeIn(label, 'Mine');
       assert.equal(await named(name), true);
       assert.equal(await label.inputValue(), name);
@@ -1291,6 +1301,7 @@ describe('patch editor', () => {
     }
     // What is typed after that is saved as usual.
     await select('filter1');
+    await openModuleSettings(page);
     await typeIn(label, 'Mine');
     assert.equal(await named('AI four'), true);
     await page.keyboard.press('End');
@@ -1336,8 +1347,11 @@ describe('patch editor', () => {
       ['attack 3.0 ms +', 'decay 180 ms +', 'sustain 20.0 % +', 'release 120 ms +'],
     );
     for (const [i, name] of ['attack', 'decay', 'sustain', 'release'].entries()) {
+      const help = rows.nth(i).getByRole('button', { name: `About ${name}`, expanded: false });
       const glide = rows.nth(i).getByRole('button', { name: `Glide ${name}`, pressed: true });
       const add = rows.nth(i).getByRole('button', { name: `Add ${name} to UI` });
+      assert.equal(await help.getAttribute('data-help'), name);
+      assert.ok(await help.isVisible());
       assert.equal(await glide.getAttribute('data-glide'), name);
       assert.equal(await add.getAttribute('data-expose'), name);
     }
@@ -1347,7 +1361,7 @@ describe('patch editor', () => {
         const panel = document.querySelector('[data-testid=inspector]')!.getBoundingClientRect();
         return [
           ...document.querySelectorAll(
-            '[data-testid=inspector] button:is([data-expose], [data-glide])',
+            '[data-testid=inspector] button:is([data-expose], [data-glide], [data-help])',
           ),
         ]
           .filter(b => b.getBoundingClientRect().right > panel.right)
@@ -1389,7 +1403,7 @@ describe('patch editor', () => {
     const threshold = inspector.locator('.value-field[title^="thresholdDb:"]');
     assert.equal(await threshold.innerText(), '-39.87 dB');
     const release = inspector.locator('.row:has([data-glide=detectorRelease]) label');
-    assert.equal(await release.textContent(), 'detectorRelease');
+    const fine = inspector.getByTestId('fine-tuning');
     for (const [id, value] of [
       ['dyn1', '-39.87 dB'],
       ['dyn2', '-120.0 dB'],
@@ -1397,6 +1411,15 @@ describe('patch editor', () => {
       ['echo2', '16.00 beats'],
     ] as const) {
       await page.evaluate(id => (window as any).__kit.select([id]), id);
+      if (id === 'dyn1' || id === 'dyn2') {
+        assert.equal(await fine.getAttribute('open'), null);
+        for (const port of ['thresholdDb', 'ratio', 'attack', 'release'])
+          assert.ok(await inspector.locator(`[data-glide="${port}"]`).isVisible(), port);
+        assert.ok(await release.isHidden());
+        await fine.locator(':scope > summary').click();
+        assert.ok(await release.isVisible());
+        assert.equal(await release.textContent(), 'detectorRelease');
+      }
       assert.ok(await inspector.getByText(value, { exact: true }).isVisible(), value);
       for (const theme of THEMES) {
         const broken = await inspector.evaluate(async (panel, theme) => {

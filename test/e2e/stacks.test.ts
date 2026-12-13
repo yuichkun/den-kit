@@ -37,6 +37,10 @@ async function select(page: Page, id: string) {
   await page.click(`.vue-flow__node[data-id="${id}"] header`);
   await page.waitForSelector('[data-testid=stack-section]');
 }
+async function openCopies(page: Page, id: string) {
+  await select(page, id);
+  await page.getByTestId('stack-section').locator('summary').click();
+}
 const compiles = (page: Page) => kit(page, k => k.compiler.stats.started);
 /** Wait until the compile for the latest edit has finished (the status may still read "ok" from before). */
 async function settled(page: Page) {
@@ -45,13 +49,46 @@ async function settled(page: Page) {
 }
 
 describe('copies (×N)', () => {
+  it('opens by default only for multiple copies and keeps the chosen state while editing', async () => {
+    const { page, errors } = await fresh();
+    try {
+      const section = page.getByTestId('stack-section');
+      const summary = section.locator('summary');
+      const count = section.getByTestId('stack-count');
+      const title = async () => (await summary.textContent())?.trim().replace(/\s+/g, ' ');
+      await select(page, 'osc1');
+      assert.equal(await title(), 'Copies ×1');
+      assert.ok(await count.isHidden());
+      await summary.click();
+      assert.ok(await count.isVisible());
+      await select(page, 'filter1');
+      assert.ok(await count.isHidden(), 'a different single module starts closed');
+      await summary.click();
+      await section.locator('[data-count="4"]').click();
+      assert.equal(await title(), 'Copies ×4');
+      await summary.press('Space');
+      assert.ok(await count.isHidden(), 'multiple copies can be folded too');
+      await select(page, 'osc1');
+      assert.ok(await count.isHidden());
+      await select(page, 'filter1');
+      assert.ok(await count.isVisible(), 'reselecting a stacked module opens its settings');
+      assert.equal(await count.inputValue(), '4');
+      await section.locator('[data-count="1"]').click();
+      assert.ok(await count.isVisible(), 'returning to one copy leaves the field open');
+      assert.equal(await title(), 'Copies ×1');
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('new random spreads differ per knob, survive reopening, and reroll and undo through the inspector', async () => {
     const { page, errors } = await openKit(h, { startScreen: true, start: false });
     try {
       await page.locator('[data-card=bass]').click();
       await page.getByTestId('start-screen').waitFor({ state: 'detached' });
       await waitCompiled(page);
-      await select(page, 'filter1');
+      await openCopies(page, 'filter1');
       await page.click('[data-testid=stack-section] [data-count="4"]');
       for (const port of ['cutoff', 'resonance']) {
         await page.selectOption(`[data-spread-kind=${port}]`, 'random');
@@ -92,14 +129,14 @@ describe('copies (×N)', () => {
   it('nested random copies differ, and the inspector previews the first use copy', async () => {
     const { page, errors } = await fresh();
     try {
-      await select(page, 'filter1');
+      await openCopies(page, 'filter1');
       await page.click('[data-testid=stack-section] [data-count="4"]');
       await page.selectOption('[data-spread-kind=cutoff]', 'random');
       await select(page, 'filter1');
       await page.keyboard.press('Control+KeyG');
       await page.waitForSelector('[data-testid=toast]:has-text("Made a part")');
       const use: string = await kit(page, k => k.selection.value[0]);
-      await select(page, use);
+      await openCopies(page, use);
       await page.click('[data-testid=stack-section] [data-count="2"]');
       assert.equal((await settled(page)).status, 'ok');
       await page.dblclick(`.vue-flow__node[data-id="${use}"] header`);
@@ -126,7 +163,7 @@ describe('copies (×N)', () => {
 
   it('×8 on the oscillator: a badge and a stacked box, a thick cable summed (Σ) into the filter, and it still plays', async () => {
     const { page, errors } = await fresh();
-    await select(page, 'osc1');
+    await openCopies(page, 'osc1');
     await page.click('[data-testid=stack-section] [data-count="8"]');
     await page.waitForSelector(
       '.vue-flow__node[data-id="osc1"] [data-testid=stack-badge]:has-text("×8")',
@@ -164,7 +201,7 @@ describe('copies (×N)', () => {
 
   it('a spread knob draws a bar per copy; its amount, a reroll and drawing the bars play live (no recompile); ⌘Z undoes a drawing in one step', async () => {
     const { page, errors } = await fresh();
-    await select(page, 'filter1');
+    await openCopies(page, 'filter1');
     await page.click('[data-testid=stack-section] [data-count="4"]');
     await settled(page);
     await page.selectOption('[data-spread-kind=resonance]', 'random');
@@ -191,6 +228,7 @@ describe('copies (×N)', () => {
     assert.notEqual(await kit(page, k => k.doc.value.nodes.filter1.spread.resonance.seed), seed);
     // Drawing across the bars gives each copy its own value: one undo step.
     const undoDepth = await kit(page, k => k.history.undoStack.length);
+    await page.locator('[data-bars=resonance]').scrollIntoViewIfNeeded();
     const bars = (await page.locator('[data-bars=resonance]').boundingBox())!;
     await page.mouse.move(bars.x + 2, bars.y + bars.height * 0.1);
     await page.mouse.down();
@@ -215,7 +253,7 @@ describe('copies (×N)', () => {
 
   it('an emptied count or amount field leaves the value as it was; a typed number out of range shows what was set', async () => {
     const { page, errors } = await fresh();
-    await select(page, 'osc1');
+    await openCopies(page, 'osc1');
     await page.click('[data-testid=stack-section] [data-count="8"]');
     const count = page.locator('[data-testid=stack-count]');
     const osc = () => kit(page, k => k.doc.value.nodes.osc1);
@@ -253,7 +291,7 @@ describe('copies (×N)', () => {
     assert.equal((await settled(page)).status, 'ok');
     await kit(page, k => k.noteOn(57, 110));
     await page.waitForTimeout(500);
-    await select(page, 'osc1');
+    await openCopies(page, 'osc1');
     await page.fill('[data-testid=stack-count]', '500');
     await page.locator('[data-testid=stack-count]').press('Enter');
     await page.waitForSelector('[data-testid=banner]:has-text("the limit in this PoC")');
@@ -334,7 +372,7 @@ describe('copies (×N)', () => {
       return id;
     });
     assert.equal(await kit(page, k => k.partPath.value.length), 1, `inside ${use}`);
-    await select(page, 'filter1');
+    await openCopies(page, 'filter1');
     await page.click('[data-testid=stack-section] [data-count="4"]');
     assert.equal(
       await kit(

@@ -7,6 +7,9 @@ import { useSession } from './context.ts';
 import { vLabelled } from './labelled.ts';
 import { composing } from './keys.ts';
 import { typed, dropWhenChanged } from './inspector-draft.ts';
+import HelpLabel from './HelpLabel.vue';
+import { settingHelp } from './module-help.ts';
+const help = defineModel<string>('help', { default: '' });
 const props = defineProps<{ node: PatchNode }>();
 const node = toRef(props, 'node');
 const session = useSession();
@@ -51,12 +54,19 @@ function saveConfig(c: ConfigDef, e: Event) {
   <div
     v-for="c in configDefs"
     :key="c.id"
-    v-memo="[node.id, savedConfig, c]"
+    v-memo="[node.id, savedConfig, c, help === 'setting:' + c.id]"
     v-labelled
     class="row"
     :title="c.doc"
   >
-    <label>{{ c.label ?? c.id }}</label>
+    <HelpLabel
+      v-if="settingHelp(node.type, c)"
+      :name="c.label ?? c.id"
+      :field="'setting:' + c.id"
+      :expanded="help === 'setting:' + c.id"
+      @toggle="help = help === 'setting:' + c.id ? '' : 'setting:' + c.id"
+    />
+    <label v-else>{{ c.label ?? c.id }}</label>
     <select
       v-if="c.kind === 'enum'"
       :value="String(effectiveConfig?.[c.id])"
@@ -86,13 +96,16 @@ function saveConfig(c: ConfigDef, e: Event) {
       @change="saveConfig(c, $event)"
       @blur="($event.target as HTMLInputElement).validity.badInput && saveConfig(c, $event)"
     />
+    <p v-if="help === 'setting:' + c.id" class="field-hint">{{ settingHelp(node.type, c) }}</p>
   </div>
 </template>
 <style scoped>
 .row {
   column-gap: 3px;
+  flex-wrap: wrap;
 }
-.row > label {
+.row > label,
+.row > .help-label {
   width: var(--name-width);
 }
 .row select,

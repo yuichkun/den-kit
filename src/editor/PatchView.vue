@@ -554,7 +554,8 @@ function onEnter(e: KeyboardEvent): boolean {
     composing(e) ||
     e.defaultPrevented ||
     typing(e) ||
-    (e.target instanceof Element && e.target.closest('button, [role=button], [role=switch]')) ||
+    (e.target instanceof Element &&
+      e.target.closest('button, summary, [role=button], [role=switch]')) ||
     palette.value ||
     startScreenOpen() ||
     codeEditorOpen() ||

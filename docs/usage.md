@@ -101,6 +101,11 @@ import a local copy.
    to a box. Label effects also apply to the value below the label. Use **×** to
    remove a fill or effect.
 
+In **Sound**, select a module to see what it does in the inspector. Open **How it works**
+for a patching tip or click a name marked **?** for help with that control.
+**Connections** shows what feeds each input. Open **Module settings** to rename the
+module or change its setup, and **Copies** to run several together.
+
 Use the **Inspector** and **Assets** tabs on the left to switch between the selection
 and the work's files. In **Sound** and **UI**, drag the panel's right edge to resize it.
 Collapse it with the arrow and open either tab from its icon on the left. The editor

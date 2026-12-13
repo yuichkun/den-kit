@@ -294,7 +294,7 @@ function keydown(e: KeyboardEvent) {
     !e.defaultPrevented &&
     !inPrompt(e) &&
     !inOtherField(e) &&
-    !(e.target as HTMLElement | null)?.closest?.('button, [role=button], [role=switch]')
+    !(e.target as HTMLElement | null)?.closest?.('button, summary, [role=button], [role=switch]')
   ) {
     if (offerEnter(e)) return;
     e.preventDefault();

@@ -81,6 +81,7 @@ describe('a narrow window', () => {
       await categoriesWork(page, `${viewport.width}`);
       // The inspector shows the selected module.
       await page.locator('.vue-flow__node[data-id=filter1]').click();
+      await page.getByTestId('module-settings').locator(':scope > summary').click();
       assert.ok(
         await reachable(
           page.locator('[data-testid=inspector] input, [data-testid=inspector] select').first(),

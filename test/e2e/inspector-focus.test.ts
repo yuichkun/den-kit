@@ -47,6 +47,31 @@ async function plugin(page: Page) {
 }
 
 describe('keys after choosing an inspector value', () => {
+  it('resets module settings when switching modules and keeps parameters in view', async () => {
+    const { page, errors } = await patch();
+    try {
+      const settings = page.getByTestId('module-settings');
+      const summary = settings.locator(':scope > summary');
+      const label = settings.getByLabel('Label', { exact: true });
+      assert.ok(await page.locator(waveform).isVisible());
+      await summary.click();
+      assert.ok(await page.locator(waveform).isHidden());
+      await page.locator('.vue-flow__node[data-id=voice1] header').click();
+      assert.ok(await settings.locator('[data-config=heldCapacity]').isVisible());
+      await page.locator('.vue-flow__node[data-id=fenv1] header').click();
+      assert.ok(await label.isHidden());
+      assert.ok(await page.locator('[data-glide=attack]').isVisible());
+      await summary.press('Space');
+      assert.ok(await label.isVisible());
+      await page.locator('.vue-flow__node[data-id=filter1] header').click();
+      assert.ok(await label.isHidden());
+      assert.ok(await page.locator('[data-glide=resonance]').isVisible());
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('plays S without changing the chosen waveform', async () => {
     const { page, errors } = await patch();
     await choose(page, waveform, 'sine');
@@ -246,6 +271,7 @@ describe('navigation from inspector controls', () => {
   const position = (page: Page) => kit(page, k => k.doc.value.nodes.fenv1.pos);
   const glide = '[data-testid=inspector] [data-glide=attack]';
   const expose = '[data-testid=inspector] [data-expose=attack]';
+  const decayHelp = '[data-testid=inspector] [data-help=decay]';
 
   async function editAttack(page: Page) {
     await page.locator(filterEnv).click();
@@ -277,7 +303,11 @@ describe('navigation from inspector controls', () => {
     await page.keyboard.press('Shift+ArrowDown');
     assert.deepEqual(await position(page), before);
     await page.keyboard.press('Tab');
+    assert.ok(await focused(page, decayHelp));
+    await page.keyboard.press('Tab');
     assert.ok(await focused(page, '[data-testid=inspector] [data-glide=decay]'));
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await focused(page, decayHelp));
     await page.keyboard.press('Shift+Tab');
     assert.ok(await focused(page, expose));
     await page.keyboard.press('Shift+Tab');
@@ -304,6 +334,7 @@ describe('navigation from inspector controls', () => {
   it('moves and searches on the patch, and deletes from an inspector button', async () => {
     const page = await bass();
     await page.locator(filterEnv).click();
+    await page.getByTestId('module-settings').locator(':scope > summary').click();
     await page.getByTestId('inspector').getByLabel('Label', { exact: true }).click();
     await page.keyboard.press('Escape');
     assert.ok(await focused(page, '[data-testid=patch-view]'));

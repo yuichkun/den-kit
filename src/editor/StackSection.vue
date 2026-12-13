@@ -3,7 +3,7 @@
 // how each knob differs between them, drawn as one bar per copy. Changing the
 // count recompiles; how a knob spreads (amount, kind, a copy's own value) is
 // played live, like turning a knob.
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { PortDef } from '../work/catalog.ts';
 import { formatCpu } from '../work/cost.ts';
 import { partView } from '../work/parts.ts';
@@ -21,6 +21,14 @@ import { vLabelled } from './labelled.ts';
 const props = defineProps<{ node: PatchNode }>();
 const session = useSession();
 const count = computed(() => copiesOf(session.catalog, props.node));
+// Once selected, changing the count leaves the person's choice of open or closed alone.
+const initiallyOpen = ref(count.value > 1);
+watch(
+  () => props.node.id,
+  () => {
+    initiallyOpen.value = count.value > 1;
+  },
+);
 const cost = computed(() => session.validation.value.cost);
 const mine = computed(() => cost.value.byNode[props.node.id] ?? 0);
 const connected = computed(
@@ -181,139 +189,145 @@ const fmt = (v: number) => {
 </script>
 
 <template>
-  <div class="section" data-testid="stack-section">
-    <h3>Copies <span class="muted">(×N)</span></h3>
-    <div v-labelled class="row">
-      <label>Count</label>
-      <input
-        type="number"
-        min="1"
-        :max="MAX_COUNT"
-        step="1"
-        :value="count"
-        data-testid="stack-count"
-        @change="typeCount"
-      />
-    </div>
-    <div class="quick">
-      <button
-        v-for="n in QUICK"
-        :key="n"
-        class="small"
-        :class="{ on: count === n }"
-        :aria-pressed="count === n"
-        :data-count="n"
-        @click="setCount(n)"
-      >
-        ×{{ n }}
-      </button>
-    </div>
-    <div class="muted small-text" data-testid="stack-cost">
-      <template v-if="count > 1"
-        >{{ count }} copies side by side; their outputs carry {{ count }} signals (a thick cable).
-        Into a single input they are summed ×1/√{{ count }}; Splay spreads them across left and
-        right.</template
-      >
-      <template v-else
-        >Runs once. More copies make a thick cable (one signal per copy), like Max's mc.</template
-      >
-      <br />Load: {{ formatCpu(mine) }} here · {{ formatCpu(cost.cpu) }} for the whole patch.
-    </div>
-    <template v-if="count > 1">
-      <div v-if="!knobs.length" class="muted small-text">
-        No knobs here can differ between copies.
+  <details :key="node.id" class="section fold" data-testid="stack-section" :open="initiallyOpen">
+    <summary>
+      Copies <span>×{{ count }}</span>
+    </summary>
+    <div class="fold-body">
+      <div v-labelled class="row">
+        <label>Count</label>
+        <input
+          type="number"
+          min="1"
+          :max="MAX_COUNT"
+          step="1"
+          :value="count"
+          data-testid="stack-count"
+          @change="typeCount"
+        />
       </div>
-      <div v-for="p in knobs" :key="p.id" class="spread" :data-spread="p.id">
-        <div v-labelled class="row">
-          <label
-            :title="
-              connected.has(p.id)
-                ? 'A cable comes in: each copy gets what it brings, moved by the spread'
-                : p.doc
-            "
-            >{{ p.label ?? p.id
-            }}<span v-if="connected.has(p.id)" class="muted" data-spread-cable>
-              · cable</span
-            ></label
-          >
-          <select
-            :value="spreadOf(p)?.kind ?? 'same'"
-            :data-spread-kind="p.id"
-            @change="setKind(p, ($event.target as HTMLSelectElement).value as SpreadKind | 'same')"
-          >
-            <option value="same">{{ KIND_LABEL.same }}</option>
-            <option v-for="k in SPREAD_KINDS" :key="k" :value="k">{{ KIND_LABEL[k] }}</option>
-          </select>
-          <button
-            v-if="spreadOf(p)?.kind === 'random'"
-            class="small"
-            title="Other random values"
-            :data-reroll="p.id"
-            @click="reroll(p)"
-          >
-            ⟳
-          </button>
-        </div>
-        <svg
-          class="bars nodrag"
-          :class="{ each: spreadOf(p)?.kind === 'each' }"
-          viewBox="0 0 100 24"
-          preserveAspectRatio="none"
-          :data-bars="p.id"
-          @pointerdown="drawBars(p, $event)"
+      <div class="quick">
+        <button
+          v-for="n in QUICK"
+          :key="n"
+          class="small"
+          :class="{ on: count === n }"
+          :aria-pressed="count === n"
+          :data-count="n"
+          @click="setCount(n)"
         >
-          <title
-            v-text="
-              `${values(p)
-                .map((v, k) => `${k + 1}: ${fmt(v)}${p.unit ? ` ${p.unit}` : ''}`)
-                .join('\n')} (drag to give each copy its own value)`
-            "
-          />
-          <rect
-            v-for="(v, k) in values(p)"
-            :key="k"
-            :x="(k * 100) / count + 0.4"
-            :width="Math.max(0.6, 100 / count - 0.8)"
-            :y="24 * (1 - height(p, v))"
-            :height="24 * height(p, v)"
-          />
-        </svg>
-        <div class="ends muted">
-          <span>{{ fmt(values(p)[0]!) }}</span
-          ><span>{{ fmt(values(p).at(-1)!) }} {{ p.unit }}</span>
-        </div>
-        <div
-          v-if="spreadOf(p)?.kind === 'range' || spreadOf(p)?.kind === 'random'"
-          v-labelled
-          class="row amount"
-        >
-          <label>± {{ spreadUnit(p) }}</label>
-          <input
-            type="range"
-            min="0"
-            :max="amountMax(p)"
-            :step="amountStep(p)"
-            :value="Math.abs(spreadOf(p)?.amount ?? 0)"
-            :data-spread-amount="p.id"
-            @input="
-              setAmount(
-                p,
-                Number(($event.target as HTMLInputElement).value),
-                `amount-${node.id}-${p.id}`,
-              )
-            "
-          />
-          <input
-            type="number"
-            class="num"
-            step="any"
-            :value="spreadOf(p)?.amount ?? 0"
-            @change="typeAmount(p, $event)"
-          />
-        </div>
+          ×{{ n }}
+        </button>
       </div>
-    </template>
-  </div>
+      <div class="muted small-text" data-testid="stack-cost">
+        <template v-if="count > 1"
+          >{{ count }} copies side by side; their outputs carry {{ count }} signals (a thick cable).
+          Into a single input they are summed ×1/√{{ count }}; Splay spreads them across left and
+          right.</template
+        >
+        <template v-else
+          >Runs once. More copies make a thick cable (one signal per copy), like Max's mc.</template
+        >
+        <br />Load: {{ formatCpu(mine) }} here · {{ formatCpu(cost.cpu) }} for the whole patch.
+      </div>
+      <template v-if="count > 1">
+        <div v-if="!knobs.length" class="muted small-text">
+          No knobs here can differ between copies.
+        </div>
+        <div v-for="p in knobs" :key="p.id" class="spread" :data-spread="p.id">
+          <div v-labelled class="row">
+            <label
+              :title="
+                connected.has(p.id)
+                  ? 'A cable comes in: each copy gets what it brings, moved by the spread'
+                  : p.doc
+              "
+              >{{ p.label ?? p.id
+              }}<span v-if="connected.has(p.id)" class="muted" data-spread-cable>
+                · cable</span
+              ></label
+            >
+            <select
+              :value="spreadOf(p)?.kind ?? 'same'"
+              :data-spread-kind="p.id"
+              @change="
+                setKind(p, ($event.target as HTMLSelectElement).value as SpreadKind | 'same')
+              "
+            >
+              <option value="same">{{ KIND_LABEL.same }}</option>
+              <option v-for="k in SPREAD_KINDS" :key="k" :value="k">{{ KIND_LABEL[k] }}</option>
+            </select>
+            <button
+              v-if="spreadOf(p)?.kind === 'random'"
+              class="small"
+              title="Other random values"
+              :data-reroll="p.id"
+              @click="reroll(p)"
+            >
+              ⟳
+            </button>
+          </div>
+          <svg
+            class="bars nodrag"
+            :class="{ each: spreadOf(p)?.kind === 'each' }"
+            viewBox="0 0 100 24"
+            preserveAspectRatio="none"
+            :data-bars="p.id"
+            @pointerdown="drawBars(p, $event)"
+          >
+            <title
+              v-text="
+                `${values(p)
+                  .map((v, k) => `${k + 1}: ${fmt(v)}${p.unit ? ` ${p.unit}` : ''}`)
+                  .join('\n')} (drag to give each copy its own value)`
+              "
+            />
+            <rect
+              v-for="(v, k) in values(p)"
+              :key="k"
+              :x="(k * 100) / count + 0.4"
+              :width="Math.max(0.6, 100 / count - 0.8)"
+              :y="24 * (1 - height(p, v))"
+              :height="24 * height(p, v)"
+            />
+          </svg>
+          <div class="ends muted">
+            <span>{{ fmt(values(p)[0]!) }}</span
+            ><span>{{ fmt(values(p).at(-1)!) }} {{ p.unit }}</span>
+          </div>
+          <div
+            v-if="spreadOf(p)?.kind === 'range' || spreadOf(p)?.kind === 'random'"
+            v-labelled
+            class="row amount"
+          >
+            <label>± {{ spreadUnit(p) }}</label>
+            <input
+              type="range"
+              min="0"
+              :max="amountMax(p)"
+              :step="amountStep(p)"
+              :value="Math.abs(spreadOf(p)?.amount ?? 0)"
+              :data-spread-amount="p.id"
+              @input="
+                setAmount(
+                  p,
+                  Number(($event.target as HTMLInputElement).value),
+                  `amount-${node.id}-${p.id}`,
+                )
+              "
+            />
+            <input
+              type="number"
+              class="num"
+              step="any"
+              :value="spreadOf(p)?.amount ?? 0"
+              @change="typeAmount(p, $event)"
+            />
+          </div>
+        </div>
+      </template>
+    </div>
+  </details>
 </template>
 
 <style scoped>
