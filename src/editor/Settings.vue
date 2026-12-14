@@ -1,22 +1,28 @@
 <script setup lang="ts">
-// Settings for appearance and sound, plus the account, AI and updates a host offers.
+// Settings: sections in a column, the account on top, one section at a time. AI shows the
+// services connected, the one in use and the model it uses, in that order; every choice
+// applies when it is made.
 import { useSession } from './context.ts';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { AIAccess, AISettings, AISettingsControl } from '../host/ai.ts';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import type { AIAccess, AISettings, AISettingsControl, AIWay } from '../host/ai.ts';
 import type { AppBuild, Lifecycle } from '../host/index.ts';
 import type { accountSettings } from './account-settings.ts';
 import {
+  choiceText,
   effortLabel,
   settingsError,
   settingsLocked,
   speedChoice,
   updatePresentation,
+  wayStatus,
   withTimeout,
   type SettingsAction,
   type SettingsInfo,
 } from './settings-presentation.ts';
-import { THEMES, savedTheme, useTheme } from './theme.ts';
+import { THEMES, savedTheme, themeSample, useTheme } from './theme.ts';
 import { holdKeys } from './keys.ts';
+
+export type SettingsSection = 'ai' | 'look' | 'sound' | 'account' | 'updates';
 
 const props = defineProps<{
   account?: ReturnType<typeof accountSettings> | null;
@@ -24,14 +30,20 @@ const props = defineProps<{
   access?: AIAccess | null;
   build?: AppBuild;
   lifecycle: Lifecycle | null;
+  /** The section to open on; AI when the host offers it. */
+  section?: SettingsSection;
 }>();
 const emit = defineEmits<{ close: [] }>();
 const session = useSession();
 const { output } = session;
 const themeId = ref(savedTheme());
-const chooseTheme = () => useTheme(themeId.value, { keep: true });
+const chooseTheme = (id: string) => {
+  themeId.value = id;
+  useTheme(id, { keep: true });
+};
 /** The host offers settings that need polling. */
 const managed = !!(props.settings || props.access || props.lifecycle);
+const hasAI = !!(props.settings || props.access);
 const api = {
   async info(): Promise<SettingsInfo> {
     const [ai, access] = await Promise.all([
@@ -54,43 +66,88 @@ const version = computed(() => {
   if (build?.commit) return `${build.version} (${build.commit.slice(0, 8)})`;
   return build?.version ?? app.value?.version;
 });
+const pane = ref<SettingsSection>(props.section ?? (hasAI ? 'ai' : 'look'));
+watch(pane, () => {
+  confirming.value = '';
+  error.value = '';
+});
 const model = ref('');
 const effort = ref('');
 /** The person's speed: kept while they look at a model without it, which shows the standard speed. */
 const speed = ref('');
+const query = ref('');
 const busy = ref(false);
 const error = ref('');
 const loadError = ref('');
-const saved = ref(false);
+/** Shows that the last choice was saved, by what it was about. */
+const saved = ref<'model' | 'way' | ''>('');
+const confirming = ref('');
 const loading = ref(true);
-/** The choices start from the host's settings, once, when they first arrive. */
+/** The choices start from the host's settings, and follow them again after each save. */
 let chosen = false;
 let timer: ReturnType<typeof setInterval> | undefined;
+let savedTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshId = 0;
 let disposed = false;
 let refreshing = false;
 const models = computed(() => info.value?.ai?.models ?? []);
-const efforts = computed(
-  () => models.value.find(m => (model.value ? m.id === model.value : m.isDefault))?.efforts ?? [],
-);
+const current = computed(() => models.value.find(m => m.id === model.value));
+const efforts = computed(() => current.value?.efforts ?? []);
 const speeds = computed(() => speedChoice(models.value, model.value, speed.value));
-const shownSpeed = computed({
-  get: () => speeds.value.value,
-  set: (value: string) => {
-    speed.value = value;
-  },
+const shownModels = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  return q ? models.value.filter(m => m.name.toLowerCase().includes(q)) : models.value;
 });
 /** This window knows about its own request before the bridge reports all windows. */
 const aiBusy = computed(
   () => !!(session.llm?.busy.value || info.value?.ai?.aiBusy || info.value?.access?.aiBusy),
 );
-const locked = computed(() =>
-  info.value ? settingsLocked(info.value, busy.value || aiBusy.value) : true,
+const locked = computed(() => (info.value ? settingsLocked(info.value, busy.value) : true));
+const ways = computed(() => info.value?.access?.ways ?? []);
+const using = computed(() => info.value?.access?.using ?? null);
+/** The way in use stays here while it signs in to another account. */
+const connected = computed(() =>
+  ways.value.filter(w => w.state.is === 'on' || w.id === using.value),
 );
-const configuring = computed(() =>
-  info.value?.access?.ways.some(way => way.state.is === 'turning-on'),
-);
+const others = computed(() => ways.value.filter(w => !connected.value.includes(w)));
+const configuring = computed(() => ways.value.some(way => way.state.is === 'turning-on'));
+/** Connecting or removing a service waits for the running request; choosing does not. */
+const holding = computed(() => busy.value || aiBusy.value || configuring.value);
 const update = computed(() => updatePresentation(app.value?.update));
+const plan = computed(() =>
+  info.value?.ai?.runtime.state === 'ok' ? info.value.ai.runtime.plan : null,
+);
+const inUse = computed(() => ways.value.find(w => w.id === using.value) ?? null);
+const nav = computed(() => {
+  const items: { id: SettingsSection; label: string; sub: string[] }[] = [];
+  if (hasAI) {
+    const way = inUse.value;
+    const name = models.value.find(m => m.id === info.value?.ai?.settings.model)?.name;
+    items.push({
+      id: 'ai',
+      label: 'AI',
+      sub: info.value?.ai ? [way?.name ?? '', name ?? ''].filter(Boolean) : ['Not set up'],
+    });
+  }
+  items.push({
+    id: 'look',
+    label: 'Appearance',
+    sub: [THEMES.find(t => t.id === themeId.value)?.name ?? ''],
+  });
+  items.push({
+    id: 'sound',
+    label: 'Sound',
+    sub: [output.value.clip && output.value.mute ? 'Safety on' : 'Safety changed'],
+  });
+  if (props.lifecycle)
+    items.push({
+      id: 'updates',
+      label: 'Updates',
+      sub: [update.value?.install ? 'Ready to install' : ''],
+    });
+  return items;
+});
+const status = (way: AIWay) => wayStatus(way);
 
 // Version and updates come from the desktop, even while its AI bridge is offline.
 async function refreshApp(id: number) {
@@ -113,18 +170,14 @@ async function refresh() {
     const next = await withTimeout(api.info(), 10000);
     if (disposed || id !== refreshId) return;
     const previous = info.value?.ai?.settings;
-    const current = next.ai?.settings;
+    const settings = next.ai?.settings;
     if (
-      previous?.model !== current?.model ||
-      previous?.effort !== current?.effort ||
-      previous?.speed !== current?.speed ||
-      (model.value && next.ai && !next.ai.models.some(item => item.id === model.value))
+      previous?.model !== settings?.model ||
+      previous?.effort !== settings?.effort ||
+      previous?.speed !== settings?.speed ||
+      next.access?.using !== info.value?.access?.using
     )
       chosen = false;
-    if (next.access?.using !== info.value?.access?.using) {
-      chosen = false;
-      saved.value = false;
-    }
     info.value = next;
     loadError.value = '';
     if (next.ai && !chosen) {
@@ -146,48 +199,63 @@ async function refresh() {
     }
   }
 }
+function showSaved(what: 'model' | 'way') {
+  saved.value = what;
+  clearTimeout(savedTimer);
+  savedTimer = setTimeout(() => (saved.value = ''), 4000);
+}
 async function action(fn: () => Promise<unknown>, kind: SettingsAction) {
   busy.value = true;
   error.value = '';
-  saved.value = false;
   ++refreshId;
   refreshing = false;
   try {
     await withTimeout(fn());
-    if (kind === 'settings') {
-      chosen = false;
-      saved.value = true;
-    }
+    chosen = false;
     await refresh();
+    return true;
   } catch (e) {
     error.value = settingsError(e, kind);
+    chosen = false;
+    await refresh();
+    return false;
   } finally {
     busy.value = false;
   }
 }
-async function save() {
+/** Save a choice as soon as it is made; the model keeps an effort and a speed it offers. */
+async function choose(next: Partial<AISettings>) {
   if (!info.value || locked.value) return;
+  if (next.model !== undefined) {
+    const offered = models.value.find(m => m.id === next.model);
+    if (!offered) return;
+    model.value = next.model;
+    if (!offered.efforts.includes(effort.value)) effort.value = '';
+  }
+  if (next.effort !== undefined) effort.value = next.effort;
+  if (next.speed !== undefined) speed.value = next.speed;
   const settings: AISettings = {
     model: model.value,
     effort: effort.value,
-    speed: shownSpeed.value,
+    speed: speeds.value.value,
   };
-  await action(() => api.saveSettings(settings), 'settings');
+  if (await action(() => api.saveSettings(settings), 'settings')) showSaved('model');
 }
 type WayAction = 'turnOn' | 'cancel' | 'use' | 'remove' | 'openUsage';
 async function changeWay(method: WayAction, way: string) {
   const access = props.access;
-  if (access) await action(() => access[method](way), method === 'openUsage' ? 'usage' : 'access');
-}
-function changeModel() {
-  if (!efforts.value.includes(effort.value)) effort.value = '';
-  saved.value = false;
+  if (!access) return;
+  confirming.value = '';
+  query.value = '';
+  const done = await action(() => access[method](way), method === 'openUsage' ? 'usage' : 'access');
+  if (done && method === 'use') showSaved('way');
 }
 // The dialog holds the editor and gallery keys while open (holdKeys).
 function keys(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.preventDefault();
-    emit('close');
+    if (confirming.value) confirming.value = '';
+    else emit('close');
   }
   if (e.key === 'Tab') {
     const controls = Array.from(
@@ -228,6 +296,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true;
   if (timer) clearInterval(timer);
+  clearTimeout(savedTimer);
   releaseKeys?.();
   previousFocus?.focus();
 });
@@ -246,251 +315,599 @@ onBeforeUnmount(() => {
     >
       <header>
         <h2 id="settings-title">Settings</h2>
-        <button aria-label="Close settings" @click="emit('close')">×</button>
+        <button class="close" aria-label="Close settings" @click="emit('close')">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
       </header>
-      <div class="settings-body">
-        <h3>Theme</h3>
-        <label
-          >Theme<select v-model="themeId" data-testid="settings-theme" @change="chooseTheme">
-            <option v-for="t in THEMES" :key="t.id" :value="t.id">{{ t.name }}</option>
-          </select></label
-        >
-        <p class="help">
-          The theme changes how den-kit looks. Each work's plugin screen keeps its own look.
-        </p>
-      </div>
-      <div class="settings-body">
-        <h3>Sound</h3>
-        <label
-          >Clip output at ±0.98
-          <input
-            type="checkbox"
-            :checked="output.clip"
-            @change="
-              session.setOutput({ ...output, clip: ($event.target as HTMLInputElement).checked })
-            "
-          />
-        </label>
-        <label
-          >Mute runaway sound
-          <input
-            type="checkbox"
-            :checked="output.mute"
-            @change="
-              session.setOutput({ ...output, mute: ($event.target as HTMLInputElement).checked })
-            "
-          />
-        </label>
-        <p class="help">
-          Mute and reset the patch if a sample is invalid or its magnitude exceeds 64.
-        </p>
-      </div>
-      <div v-if="account" class="settings-body">
-        <h3>Account</h3>
-        <p v-if="account.error" class="settings-error" role="alert">{{ account.error }}</p>
-        <div class="actions">
-          <template v-if="account.pending === 'sign-in'">
-            <span role="status">Continue in your browser.</span>
-            <button @click="account.run('cancel')">Cancel</button>
-          </template>
-          <span v-else-if="account.pending === 'cancel'" role="status">Canceling…</span>
-          <span v-else-if="account.pending === 'sign-out'" role="status">Signing out…</span>
-          <span v-else-if="account.pending === 'check'" role="status">Checking account…</span>
-          <button v-else-if="!account.info" @click="account.run('check')">Try again</button>
-          <template v-else-if="account.info.signedIn">
-            <span class="account-email" role="status">
-              <template v-if="account.info.email">
-                Signed in as <strong class="as-written">{{ account.info.email }}</strong>
-              </template>
-              <template v-else>Signed in</template>
-            </span>
-            <button @click="account.run('sign-out')">Sign out</button>
-          </template>
-          <button v-else @click="account.run('sign-in')">Sign in with Google</button>
-        </div>
-        <p v-if="!account.info?.signedIn" class="help">
-          You can make and save works without signing in.
-        </p>
-      </div>
-      <div v-if="info?.access || info?.ai || update" class="settings-body">
-        <template v-if="info?.access">
-          <h3>AI connections</h3>
-          <section
-            v-for="way in info.access.ways"
-            :key="way.id"
-            class="ai-way"
-            :aria-label="way.name"
+      <div class="body">
+        <nav aria-label="Settings sections">
+          <button
+            v-if="account"
+            class="who"
+            :class="{ on: pane === 'account' }"
+            :aria-current="pane === 'account' ? 'true' : undefined"
+            data-testid="settings-account"
+            @click="pane = 'account'"
           >
-            <strong class="as-written">{{ way.name }}</strong>
-            <span v-if="info.access.using === way.id"> · In use</span>
-            <p v-if="way.note" class="help">{{ way.note }}</p>
-            <p v-if="way.state.is === 'error'" role="alert">{{ way.state.message }}</p>
-            <p v-else-if="way.state.is === 'on' && way.state.setupError" role="alert">
-              {{ way.state.setupError }}
+            <span class="avatar" :class="{ in: account.info?.signedIn }" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <circle cx="12" cy="8.5" r="3.5" />
+                <path d="M5 19.5c1.2-3.3 3.8-5 7-5s5.8 1.7 7 5" />
+              </svg>
+            </span>
+            <span class="label">
+              <b class="as-written">{{
+                account.info?.signedIn ? account.info.email || 'Signed in' : 'Not signed in'
+              }}</b>
+              <small class="status" :class="{ on: account.info?.signedIn }">
+                <i aria-hidden="true" />{{
+                  account.info?.signedIn ? 'Signed in' : 'Sign in to share works'
+                }}
+              </small>
+            </span>
+          </button>
+          <button
+            v-for="item in nav"
+            :key="item.id"
+            class="section"
+            :class="{ on: pane === item.id }"
+            :aria-current="pane === item.id ? 'true' : undefined"
+            :data-testid="`settings-${item.id}`"
+            @click="pane = item.id"
+          >
+            <b>{{ item.label }}</b>
+            <small v-for="line in item.sub" :key="line" class="as-written">{{ line }}</small>
+            <i v-if="item.id === 'updates' && update?.install" class="dot" aria-hidden="true" />
+          </button>
+          <p
+            v-if="version"
+            class="version"
+            data-testid="app-version"
+            :title="build?.commit ?? undefined"
+          >
+            den-kit {{ version }}
+          </p>
+        </nav>
+        <div class="pane">
+          <template v-if="pane === 'ai'">
+            <div class="intro">
+              <h3>AI</h3>
+              <p v-if="access" class="help">
+                Connect one or more services. den-kit uses one of them at a time, and each keeps its
+                own model.
+              </p>
+            </div>
+            <p v-if="aiBusy && !configuring" class="note" role="status">
+              AI is working on a request. Changes apply from your next request.
+              <template v-if="access"
+                >You can connect or remove a service when it finishes.</template
+              >
             </p>
-            <div class="actions">
-              <template v-if="way.state.is === 'on'">
-                <button
-                  v-if="info.access.using !== way.id"
-                  :disabled="busy || aiBusy"
-                  @click="changeWay('use', way.id)"
+            <p v-if="info?.ai?.runtime.state === 'setup'" class="note">
+              {{ info.ai.runtime.fix }}
+            </p>
+            <p v-else-if="managed && loading" class="help" role="status">Loading settings…</p>
+
+            <template v-if="access && info?.access">
+              <section class="group" aria-labelledby="settings-connected">
+                <h4 id="settings-connected">
+                  Connected<span class="count">{{ connected.length }}</span>
+                  <span v-if="saved === 'way'" class="saved" role="status">Saved</span>
+                </h4>
+                <p v-if="!connected.length" class="empty">
+                  No service connected yet. Connect one below to use the AI.
+                </p>
+                <section
+                  v-for="way in connected"
+                  :key="way.id"
+                  class="way"
+                  :class="{ use: using === way.id, warn: status(way).tone === 'warn' }"
+                  :aria-label="way.name"
                 >
-                  Use
-                </button>
+                  <template v-if="using === way.id">
+                    <div class="head">
+                      <span class="radio on" aria-hidden="true" />
+                      <span class="label">
+                        <b class="as-written">{{ way.name }}</b>
+                        <small
+                          class="status"
+                          :class="status(way).tone"
+                          :role="status(way).tone === 'warn' ? 'alert' : undefined"
+                        >
+                          <i aria-hidden="true" />{{ status(way).text }}
+                        </small>
+                      </span>
+                      <span class="pill">In use</span>
+                    </div>
+                    <div class="inside">
+                      <template v-if="info?.ai">
+                        <section class="part" aria-labelledby="settings-model">
+                          <h5 id="settings-model">
+                            Model
+                            <span v-if="saved === 'model'" class="saved" role="status">Saved</span>
+                          </h5>
+                          <label v-if="models.length > 8" class="search">
+                            <span class="vh">Search models</span>
+                            <input
+                              v-model="query"
+                              type="search"
+                              :placeholder="`Search ${models.length} models`"
+                              autocomplete="off"
+                            />
+                          </label>
+                          <div
+                            class="models"
+                            role="radiogroup"
+                            aria-labelledby="settings-model"
+                            data-testid="desktop-model"
+                          >
+                            <button
+                              v-for="m in shownModels"
+                              :key="m.id"
+                              role="radio"
+                              class="choice as-written"
+                              :aria-checked="m.id === model"
+                              :data-value="m.id"
+                              :disabled="locked"
+                              @click="choose({ model: m.id })"
+                            >
+                              <span
+                                >{{ m.name
+                                }}<small v-if="m.speeds.length"
+                                  >{{ m.speeds.map(s => s.name).join(', ') }} replies
+                                  available</small
+                                ></span
+                              >
+                            </button>
+                            <p v-if="!shownModels.length" class="help">No model matches.</p>
+                          </div>
+                        </section>
+                        <section
+                          v-if="efforts.length"
+                          class="part"
+                          aria-labelledby="settings-thinking"
+                        >
+                          <h5 id="settings-thinking">Thinking</h5>
+                          <p class="help">
+                            Higher levels take longer and use more of your allowance. Default leaves
+                            it to the model.
+                          </p>
+                          <div
+                            class="segments"
+                            role="radiogroup"
+                            aria-labelledby="settings-thinking"
+                            data-testid="desktop-effort"
+                          >
+                            <button
+                              v-for="e in ['', ...efforts]"
+                              :key="e"
+                              role="radio"
+                              :aria-checked="e === effort"
+                              :data-value="e"
+                              :disabled="locked"
+                              @click="choose({ effort: e })"
+                            >
+                              {{ e ? effortLabel(e) : 'Default' }}
+                            </button>
+                          </div>
+                        </section>
+                        <section v-if="speeds.show" class="part">
+                          <label class="switch">
+                            <span>
+                              <b>{{ speeds.speeds[0]?.name ?? 'Fast' }} replies</b>
+                              <small class="help">{{
+                                speeds.speeds[0]?.description ??
+                                `${current?.name ?? 'This model'} has only the standard speed.`
+                              }}</small>
+                            </span>
+                            <input
+                              type="checkbox"
+                              data-testid="desktop-speed"
+                              :checked="speeds.value !== ''"
+                              :disabled="locked || !speeds.speeds.length"
+                              @change="
+                                choose({
+                                  speed: ($event.target as HTMLInputElement).checked
+                                    ? speeds.speeds[0]!.id
+                                    : '',
+                                })
+                              "
+                            />
+                          </label>
+                        </section>
+                      </template>
+                      <div class="foot">
+                        <p v-if="plan" class="help">
+                          {{ plan.name
+                          }}<template v-if="plan.rateLimit">
+                            · {{ plan.rateLimit.usedPercent }}% used<template
+                              v-if="plan.rateLimit.resetsAt"
+                            >
+                              · Resets
+                              {{ new Date(plan.rateLimit.resetsAt * 1000).toLocaleString() }}
+                            </template>
+                          </template>
+                        </p>
+                        <div
+                          v-if="plan?.rateLimit"
+                          class="meter"
+                          role="img"
+                          :aria-label="`${plan.rateLimit.usedPercent}% used`"
+                        >
+                          <i :style="{ width: plan.rateLimit.usedPercent + '%' }" />
+                        </div>
+                        <p v-if="way.note" class="help">{{ way.note }}</p>
+                        <div v-if="way.state.is === 'turning-on'" class="actions">
+                          <button
+                            :disabled="busy || way.state.step === 'canceling'"
+                            @click="changeWay('cancel', way.id)"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                        <div v-else class="actions">
+                          <button
+                            v-if="way.usage"
+                            :disabled="busy"
+                            @click="changeWay('openUsage', way.id)"
+                          >
+                            Manage usage
+                          </button>
+                          <button
+                            v-if="way.kind === 'sign-in'"
+                            :disabled="holding"
+                            @click="changeWay('turnOn', way.id)"
+                          >
+                            Choose account
+                          </button>
+                          <button class="remove" :disabled="holding" @click="confirming = way.id">
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+                  <div v-else class="row">
+                    <button
+                      class="pick"
+                      role="radio"
+                      aria-checked="false"
+                      :disabled="busy"
+                      @click="changeWay('use', way.id)"
+                    >
+                      <span class="radio" aria-hidden="true" />
+                      <span class="label">
+                        <b class="as-written">{{ way.name }}</b>
+                        <small
+                          class="status"
+                          :class="status(way).tone"
+                          :role="status(way).tone === 'warn' ? 'alert' : undefined"
+                        >
+                          <i aria-hidden="true" />{{ status(way).text }}
+                        </small>
+                        <small v-if="way.choice" class="as-written">{{
+                          choiceText(way.choice)
+                        }}</small>
+                      </span>
+                      <span class="go">Use</span>
+                    </button>
+                    <button
+                      v-if="way.kind === 'sign-in' && status(way).tone === 'warn'"
+                      :disabled="holding"
+                      @click="changeWay('turnOn', way.id)"
+                    >
+                      Sign in again
+                    </button>
+                    <button class="remove" :disabled="holding" @click="confirming = way.id">
+                      Remove
+                    </button>
+                  </div>
+                  <div v-if="confirming === way.id" class="confirm" role="group">
+                    <p>
+                      <b>Remove {{ way.name }}?</b>
+                      {{
+                        way.kind === 'key'
+                          ? 'You will need to enter the key again to use it.'
+                          : way.kind === 'local'
+                            ? 'You can turn it on again at any time.'
+                            : 'You will need to sign in again to use it.'
+                      }}
+                    </p>
+                    <div class="actions">
+                      <button class="danger" @click="changeWay('remove', way.id)">Remove</button>
+                      <button @click="confirming = ''">Keep</button>
+                    </div>
+                  </div>
+                </section>
+              </section>
+              <section v-if="others.length" class="group" aria-labelledby="settings-others">
+                <h4 id="settings-others">
+                  Not connected<span class="count light">{{ others.length }}</span>
+                </h4>
+                <p class="help">Connect another service to switch to it here.</p>
+                <section v-for="way in others" :key="way.id" class="offer" :aria-label="way.name">
+                  <span class="label">
+                    <b class="as-written">{{ way.name }}</b>
+                    <small
+                      v-if="way.state.is !== 'off'"
+                      class="status"
+                      :class="status(way).tone"
+                      :role="way.state.is === 'error' ? 'alert' : 'status'"
+                    >
+                      <i aria-hidden="true" />{{ status(way).text }}
+                    </small>
+                    <small v-if="way.note" class="help">{{ way.note }}</small>
+                  </span>
+                  <button
+                    v-if="way.state.is === 'turning-on'"
+                    :disabled="busy || way.state.step === 'canceling'"
+                    @click="changeWay('cancel', way.id)"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    v-else
+                    :class="{ primary: !connected.length && way.kind === 'sign-in' }"
+                    :disabled="holding"
+                    @click="changeWay('turnOn', way.id)"
+                  >
+                    {{ way.enableLabel ?? 'Turn on' }}
+                  </button>
+                </section>
+              </section>
+            </template>
+
+            <section v-else-if="info?.ai" class="group" aria-labelledby="settings-model">
+              <h4 id="settings-model">
+                Model <span v-if="saved === 'model'" class="saved" role="status">Saved</span>
+              </h4>
+              <p v-if="plan" class="help">{{ plan.name }}</p>
+              <div
+                class="models"
+                role="radiogroup"
+                aria-labelledby="settings-model"
+                data-testid="desktop-model"
+              >
                 <button
-                  v-if="way.kind === 'sign-in'"
-                  :disabled="busy || aiBusy"
-                  @click="changeWay('turnOn', way.id)"
+                  v-for="m in shownModels"
+                  :key="m.id"
+                  role="radio"
+                  class="choice as-written"
+                  :aria-checked="m.id === model"
+                  :data-value="m.id"
+                  :disabled="locked"
+                  @click="choose({ model: m.id })"
                 >
-                  Choose account
+                  <span
+                    >{{ m.name
+                    }}<small v-if="m.speeds.length"
+                      >{{ m.speeds.map(s => s.name).join(', ') }} replies available</small
+                    ></span
+                  >
                 </button>
-                <button v-if="way.usage" :disabled="busy" @click="changeWay('openUsage', way.id)">
-                  Manage usage
-                </button>
-                <button :disabled="busy || aiBusy" @click="changeWay('remove', way.id)">
-                  Remove
-                </button>
+              </div>
+              <template v-if="efforts.length">
+                <h5 id="settings-thinking">Thinking</h5>
+                <div
+                  class="segments"
+                  role="radiogroup"
+                  aria-labelledby="settings-thinking"
+                  data-testid="desktop-effort"
+                >
+                  <button
+                    v-for="e in ['', ...efforts]"
+                    :key="e"
+                    role="radio"
+                    :aria-checked="e === effort"
+                    :data-value="e"
+                    :disabled="locked"
+                    @click="choose({ effort: e })"
+                  >
+                    {{ e ? effortLabel(e) : 'Default' }}
+                  </button>
+                </div>
               </template>
-              <template v-else-if="way.state.is === 'turning-on'">
-                <span role="status">{{
-                  way.state.step === 'waiting' ? 'Waiting for setup…' : 'Connecting…'
-                }}</span>
-                <button
-                  :disabled="busy || way.state.step === 'canceling'"
-                  @click="changeWay('cancel', way.id)"
-                >
-                  Cancel
-                </button>
-              </template>
-              <button v-else :disabled="busy || aiBusy" @click="changeWay('turnOn', way.id)">
-                {{ way.enableLabel ?? 'Turn on' }}
+              <label v-if="speeds.show" class="switch">
+                <span>
+                  <b>{{ speeds.speeds[0]?.name ?? 'Fast' }} replies</b>
+                  <small class="help">{{
+                    speeds.speeds[0]?.description ??
+                    `${current?.name ?? 'This model'} has only the standard speed.`
+                  }}</small>
+                </span>
+                <input
+                  type="checkbox"
+                  data-testid="desktop-speed"
+                  :checked="speeds.value !== ''"
+                  :disabled="locked || !speeds.speeds.length"
+                  @change="
+                    choose({
+                      speed: ($event.target as HTMLInputElement).checked
+                        ? speeds.speeds[0]!.id
+                        : '',
+                    })
+                  "
+                />
+              </label>
+              <p v-if="info.ai.note" class="help" data-testid="settings-note">
+                {{ info.ai.note }}
+              </p>
+            </section>
+          </template>
+
+          <template v-else-if="pane === 'look'">
+            <div class="intro">
+              <h3>Appearance</h3>
+              <p class="help">
+                The theme changes how den-kit looks. Each work's plugin screen keeps its own look.
+              </p>
+            </div>
+            <div class="themes" role="radiogroup" aria-label="Theme" data-testid="settings-theme">
+              <button
+                v-for="t in THEMES"
+                :key="t.id"
+                role="radio"
+                :aria-checked="t.id === themeId"
+                :data-value="t.id"
+                @click="chooseTheme(t.id)"
+              >
+                <span class="sample" v-bind="themeSample(t.id)" aria-hidden="true">
+                  <i class="panel" /><i class="block source" /><i class="block envelope" /><i
+                    class="mark"
+                  />
+                </span>
+                <span>{{ t.name }}</span>
               </button>
             </div>
-          </section>
-        </template>
-        <template v-if="info?.ai">
-          <h3>AI settings</h3>
-          <p v-if="info.ai.runtime.state === 'ok' && info.ai.runtime.plan" class="help">
-            {{ info.ai.runtime.plan.name }}
-            <template v-if="info.ai.runtime.plan.rateLimit">
-              · {{ info.ai.runtime.plan.rateLimit.usedPercent }}% used<span
-                v-if="info.ai.runtime.plan.rateLimit.resetsAt"
-              >
-                · Resets
-                {{
-                  new Date(info.ai.runtime.plan.rateLimit.resetsAt * 1000).toLocaleString()
-                }}</span
-              >
-            </template>
-          </p>
-          <p v-else-if="info.ai.runtime.state === 'setup'" class="help">
-            {{ info.ai.runtime.fix }}
-          </p>
-          <label
-            >Model<select
-              v-model="model"
-              data-testid="desktop-model"
-              :disabled="locked"
-              @change="changeModel"
-            >
-              <option value="">Default</option>
-              <option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }}</option>
-            </select></label
-          >
-          <label
-            >Reasoning effort<select
-              v-model="effort"
-              data-testid="desktop-effort"
-              :disabled="locked"
-              @change="saved = false"
-            >
-              <option value="">Default</option>
-              <option v-for="e in efforts" :key="e" :value="e">{{ effortLabel(e) }}</option>
-            </select></label
-          >
-          <template v-if="speeds.show">
-            <label
-              >Speed<select
-                v-model="shownSpeed"
-                data-testid="desktop-speed"
-                :disabled="locked || !speeds.speeds.length"
-                @change="saved = false"
-              >
-                <option value="">Standard</option>
-                <option v-for="s in speeds.speeds" :key="s.id" :value="s.id">{{ s.name }}</option>
-              </select></label
-            >
-            <p v-for="s in speeds.speeds" :key="s.id" class="help">
-              {{ s.name }}: {{ s.description }}
-            </p>
-            <p v-if="!speeds.speeds.length" class="help">
-              This model offers only the standard speed.
+          </template>
+
+          <template v-else-if="pane === 'sound'">
+            <div class="intro">
+              <h3>Sound</h3>
+              <p class="help">Both are on by default. Turn one off when you need the raw signal.</p>
+            </div>
+            <label class="switch">
+              <span>
+                <b>Clip output at ±0.98</b>
+                <small class="help">Keeps the output inside ±0.98.</small>
+              </span>
+              <input
+                type="checkbox"
+                :checked="output.clip"
+                @change="
+                  session.setOutput({
+                    ...output,
+                    clip: ($event.target as HTMLInputElement).checked,
+                  })
+                "
+              />
+            </label>
+            <label class="switch">
+              <span>
+                <b>Mute runaway sound</b>
+                <small class="help"
+                  >Mute and reset the patch if a sample is invalid or its magnitude exceeds
+                  64.</small
+                >
+              </span>
+              <input
+                type="checkbox"
+                :checked="output.mute"
+                @change="
+                  session.setOutput({
+                    ...output,
+                    mute: ($event.target as HTMLInputElement).checked,
+                  })
+                "
+              />
+            </label>
+          </template>
+
+          <template v-else-if="pane === 'account' && account">
+            <div class="intro">
+              <h3>Account</h3>
+              <p class="help">
+                Your account is for sharing works by link. You can make and save works without
+                signing in.
+              </p>
+            </div>
+            <p v-if="account.error" class="error" role="alert">{{ account.error }}</p>
+            <div class="card">
+              <span class="avatar" :class="{ in: account.info?.signedIn }" aria-hidden="true">
+                <svg viewBox="0 0 24 24">
+                  <circle cx="12" cy="8.5" r="3.5" />
+                  <path d="M5 19.5c1.2-3.3 3.8-5 7-5s5.8 1.7 7 5" />
+                </svg>
+              </span>
+              <span class="label">
+                <template v-if="account.info?.signedIn">
+                  <b class="account-email as-written" role="status">
+                    <template v-if="account.info.email">
+                      Signed in as {{ account.info.email }}
+                    </template>
+                    <template v-else>Signed in</template>
+                  </b>
+                </template>
+                <b v-else>Not signed in</b>
+                <small v-if="account.pending === 'sign-in'" role="status" class="help"
+                  >Continue in your browser.</small
+                >
+                <small v-else-if="account.pending === 'cancel'" role="status" class="help"
+                  >Canceling…</small
+                >
+                <small v-else-if="account.pending === 'sign-out'" role="status" class="help"
+                  >Signing out…</small
+                >
+                <small v-else-if="account.pending === 'check'" role="status" class="help"
+                  >Checking account…</small
+                >
+              </span>
+              <div class="actions">
+                <button v-if="account.pending === 'sign-in'" @click="account.run('cancel')">
+                  Cancel
+                </button>
+                <template v-else-if="!account.pending">
+                  <button v-if="!account.info" @click="account.run('check')">Try again</button>
+                  <button v-else-if="account.info.signedIn" @click="account.run('sign-out')">
+                    Sign out
+                  </button>
+                  <button v-else class="primary" @click="account.run('sign-in')">
+                    Sign in with Google
+                  </button>
+                </template>
+              </div>
+            </div>
+            <p v-if="hasAI" class="help">
+              Signing in to a service for the AI, such as ChatGPT, is separate. It is under AI, with
+              each service.
             </p>
           </template>
-          <div class="actions">
-            <button :disabled="locked" data-testid="desktop-settings-save" @click="save">
-              Save settings</button
-            ><span v-if="saved" role="status"
-              >Saved. Your next AI request will use these settings.</span
-            >
-          </div>
-          <p v-if="info.ai.note" class="help" data-testid="settings-note">{{ info.ai.note }}</p>
-          <p v-if="aiBusy && !configuring" class="help">
-            You can change AI settings when the current request finishes.
+
+          <template v-else-if="pane === 'updates'">
+            <div class="intro"><h3>Updates</h3></div>
+            <p v-if="update" data-testid="desktop-update" role="status">{{ update.text }}</p>
+            <p v-else-if="loading" class="help" role="status">Loading…</p>
+            <div v-if="update?.install || update?.check" class="actions">
+              <button
+                v-if="update.install"
+                class="primary"
+                :disabled="loading || busy || aiBusy"
+                data-testid="desktop-update-install"
+                @click="action(() => api.installUpdate(), 'update-install')"
+              >
+                Restart now
+              </button>
+              <button
+                v-if="update.check"
+                :disabled="busy"
+                data-testid="desktop-update-check"
+                @click="action(() => api.checkForUpdates(), 'update-check')"
+              >
+                Check for updates
+              </button>
+            </div>
+            <p v-if="update?.install && configuring" class="help">
+              Finish or cancel setup before restarting.
+            </p>
+            <p v-else-if="update?.install && aiBusy" class="help">
+              You can restart when the current AI request finishes. Your work is saved before
+              den-kit restarts.
+            </p>
+            <p v-else-if="update?.install" class="help">
+              Your work is saved before den-kit restarts.
+            </p>
+          </template>
+
+          <p v-if="error || loadError || appError" class="error" role="alert">
+            {{ error || loadError || appError }}
           </p>
-        </template>
-        <template v-if="update">
-          <h3>Updates</h3>
-          <p data-testid="desktop-update" role="status">{{ update.text }}</p>
-          <div v-if="update.install || update.check" class="actions">
-            <button
-              v-if="update.install"
-              :disabled="loading || busy || aiBusy"
-              data-testid="desktop-update-install"
-              @click="action(() => api.installUpdate(), 'update-install')"
-            >
-              Restart now
-            </button>
-            <button
-              v-if="update.check"
-              :disabled="busy"
-              data-testid="desktop-update-check"
-              @click="action(() => api.checkForUpdates(), 'update-check')"
-            >
-              Check for updates
-            </button>
-          </div>
-          <p v-if="update.install && configuring" class="help">
-            Finish or cancel setup before restarting.
-          </p>
-          <p v-else-if="update.install && aiBusy" class="help">
-            You can restart when the current AI request finishes. Your work is saved before den-kit
-            restarts.
-          </p>
-          <p v-else-if="update.install" class="help">Your work is saved before den-kit restarts.</p>
-        </template>
+        </div>
       </div>
-      <p v-else-if="managed && loading" class="settings-body" role="status">Loading settings…</p>
-      <p v-if="error || loadError || appError" class="settings-error" role="alert">
-        {{ error || loadError || appError }}
-      </p>
-      <footer v-if="version" data-testid="app-version" :title="build?.commit ?? undefined">
-        den-kit {{ version }}
-      </footer>
     </section>
   </div>
 </template>
 
 <style scoped>
-.ai-way {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line-subtle);
-}
-.account-email {
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
 .settings-shade {
   position: fixed;
   inset: 0;
@@ -501,20 +918,27 @@ onBeforeUnmount(() => {
   padding: 24px;
 }
 .desktop-settings {
-  width: min(580px, 100%);
-  max-height: 90vh;
-  overflow: auto;
+  container: settings / inline-size;
+  display: flex;
+  flex-direction: column;
+  width: min(940px, 100%);
+  height: min(680px, 90vh);
   background: var(--app-chrome);
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-panel);
   color: var(--text-primary);
   box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+}
+.desktop-settings:focus {
+  outline: none;
 }
 header {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 24px;
+  padding: 10px 10px 10px 24px;
   border-bottom: 1px solid var(--line-subtle);
 }
 h2 {
@@ -522,68 +946,634 @@ h2 {
   font-size: 20px;
 }
 h3 {
-  margin: 22px 0 10px;
-  font-size: 15px;
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.2;
 }
-h3:first-child {
-  margin-top: 0;
-}
-.settings-body {
-  padding: 20px 24px;
-}
-p {
-  line-height: 1.6;
-  font-size: 14px;
-  margin: 8px 0;
-}
-.help,
-footer {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-footer {
-  margin: 4px 24px 20px;
-  user-select: text;
-}
-label {
+h4 {
+  margin: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin: 12px 0;
+  gap: 8px;
+  font-size: 15px;
+}
+h5 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-size: 14px;
 }
-select {
-  min-width: 180px;
-  max-width: 300px;
+p {
+  margin: 0;
+  line-height: 1.55;
+  font-size: 14px;
 }
-button,
-select {
-  border: 1px solid var(--line-subtle);
-  background: var(--app-field);
+.help {
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+button {
+  border: var(--button-line);
+  background: var(--button-fill);
   color: inherit;
   border-radius: var(--radius-control);
-  padding: 8px 12px;
+  padding: 7px 12px;
+  min-height: 34px;
   font: inherit;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
 }
-button:disabled,
-select:disabled {
-  opacity: 0.5;
+button:hover:not(:disabled) {
+  background: var(--app-field);
+}
+button:disabled {
+  opacity: 0.45;
   cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-on-accent);
+}
+button.remove {
+  border-color: transparent;
+  color: var(--state-danger);
+}
+button.danger {
+  background: var(--state-danger);
+  border-color: var(--state-danger);
+  color: var(--text-on-accent);
+}
+.close {
+  border: 0;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-right: 1px solid var(--line-subtle);
+  overflow: auto;
+}
+nav button {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  border: 0;
+  padding: 10px 12px;
+  font-size: 15px;
+  font-weight: 500;
+  min-width: 0;
+}
+nav button small {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+nav button b {
+  font-weight: 600;
+}
+nav button.on,
+nav button.on:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--text-on-ink);
+}
+nav button.on small {
+  color: var(--text-on-ink);
+}
+nav .who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+.label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.label b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed currentColor;
+}
+.avatar.in {
+  border: 0;
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.status i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+}
+.status.on {
+  color: inherit;
+}
+.status.on i {
+  background: var(--state-ok);
+  border-color: var(--state-ok);
+}
+.status.warn {
+  color: var(--state-warn);
+  font-weight: 600;
+}
+.status.warn i {
+  background: var(--state-warn);
+  border-color: var(--state-warn);
+}
+nav button.on .status,
+.use .head .status {
+  color: var(--text-on-ink);
+}
+.dot {
+  position: absolute;
+  top: 14px;
+  right: 12px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.version {
+  margin-top: auto;
+  padding: 10px 12px 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+  user-select: text;
+}
+.pane {
+  overflow: auto;
+  padding: 24px 28px 32px;
+  display: grid;
+  gap: 18px;
+  align-content: start;
+}
+.intro {
+  display: grid;
+  gap: 6px;
+}
+.note {
+  background: var(--app-field);
+  border-radius: var(--radius-control);
+  padding: 10px 12px;
+}
+.group {
+  display: grid;
+  gap: 10px;
+}
+.count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+  background: var(--ink);
+  color: var(--text-on-ink);
+  font-size: 13px;
+}
+.count.light {
+  background: var(--app-field);
+  color: var(--text-primary);
+}
+.saved {
+  color: var(--state-ok);
+  font-size: 13px;
+  font-weight: 600;
+}
+.empty {
+  padding: 14px 16px;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--radius-panel);
+}
+.way {
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+.way.use {
+  border: 1.5px solid var(--ink);
+}
+.way.warn {
+  border: 1.5px solid var(--state-warn);
+}
+.radio {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  display: grid;
+  place-items: center;
+}
+.radio.on::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--ink);
+  color: var(--text-on-ink);
+}
+.head b {
+  font-size: 16px;
+}
+.pill {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+.inside {
+  display: grid;
+  gap: 20px;
+  padding: 18px 18px 18px 48px;
+}
+.part {
+  display: grid;
+  gap: 8px;
+}
+.foot {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--line-subtle);
+  padding-top: 14px;
+}
+.meter {
+  height: 8px;
+  border-radius: var(--radius-control);
+  background: var(--line-subtle);
+  overflow: hidden;
+}
+.meter i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 10px;
+}
+.pick {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 0;
+  padding: 12px 14px;
+  text-align: left;
+  font-weight: 400;
+  min-width: 0;
+}
+.pick b {
+  font-size: 15px;
+  font-weight: 700;
+}
+.pick small:not(.status) {
+  font-size: 13px;
+}
+.go {
+  border: var(--button-line);
+  border-radius: var(--radius-control);
+  padding: 6px 12px;
+  font-weight: 600;
+}
+.confirm {
+  margin: 0 14px 14px;
+  padding: 12px 14px;
+  border: var(--button-line);
+  border-radius: var(--radius-control);
+  display: grid;
+  gap: 10px;
+}
+.use .confirm {
+  margin: 0 18px 18px 48px;
+}
+.offer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 12px 10px 16px;
+  border-radius: var(--radius-control);
+  background: var(--app-field);
+}
+.offer b {
+  font-size: 15px;
 }
 .actions {
   display: flex;
-  gap: 10px;
-  align-items: center;
   flex-wrap: wrap;
-  font-size: 13px;
+  align-items: center;
+  gap: 8px;
 }
-.settings-error {
+.search {
+  display: flex;
+  background: var(--field-fill);
+  border: var(--field-line);
+  border-radius: var(--radius-control);
+}
+.search input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  padding: 9px 12px;
+}
+.models {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 6px;
+  max-height: 268px;
+  overflow: auto;
+  padding: 2px;
+}
+.choice {
+  text-align: left;
+  font-weight: 500;
+  font-size: 14px;
+  border: 1px solid var(--line-subtle);
+  padding: 9px 12px;
+  min-height: 44px;
+}
+.choice small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 2px;
+}
+.choice[aria-checked='true'],
+.choice[aria-checked='true']:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+.segments {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(max-content, 1fr);
+  justify-self: start;
+  max-width: 100%;
+  overflow-x: auto;
+  border: var(--button-line);
+  border-radius: var(--radius-control);
+}
+.segments button {
+  border: 0;
+  border-left: var(--button-line);
+  border-radius: 0;
+  padding: 8px 14px;
+  font-size: 14px;
+}
+.segments button:first-child {
+  border-left: 0;
+}
+.segments button[aria-checked='true'],
+.segments button[aria-checked='true']:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--text-on-ink);
+}
+.switch {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+.switch + .switch {
+  border-top: 1px solid var(--line-subtle);
+}
+.switch > span {
+  display: grid;
+  gap: 2px;
+}
+.switch b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.switch input {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 46px;
+  height: 26px;
+  margin: 0;
+  border: var(--button-line);
+  border-radius: var(--radius-control);
+  background: var(--app-field);
+  cursor: pointer;
+}
+.switch input::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: calc(var(--radius-control) / 2);
+  background: var(--ink);
+  transition: transform 0.15s;
+}
+.switch input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.switch input:checked::after {
+  transform: translateX(20px);
+  background: var(--text-on-accent);
+}
+.switch input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.themes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.themes button {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border: 1.5px solid var(--line-subtle);
+  text-align: left;
+  font-weight: 500;
+}
+.themes button[aria-checked='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.sample {
+  position: relative;
+  display: block;
+  height: 84px;
+  overflow: hidden;
+  background: var(--app-canvas);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-control);
+}
+.sample i {
+  position: absolute;
+}
+.sample .panel {
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 26%;
+  background: var(--app-chrome);
+  border-left: 1px solid var(--line-subtle);
+}
+.sample .block {
+  height: 24%;
+  border-radius: var(--radius-module);
+}
+.sample .source {
+  left: 10%;
+  top: 22%;
+  width: 26%;
+  background: var(--cat-source);
+}
+.sample .envelope {
+  left: 40%;
+  top: 56%;
+  width: 22%;
+  background: var(--cat-envelope);
+}
+.sample .mark {
+  left: 10%;
+  top: 62%;
+  width: 8%;
+  height: 16%;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+}
+.card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-panel);
+}
+.account-email {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.error {
   color: var(--state-danger);
-  padding: 0 24px 16px;
 }
-.settings-body .settings-error {
-  padding: 0;
+@media (prefers-reduced-motion: reduce) {
+  .switch input::after {
+    transition: none;
+  }
+}
+@container settings (max-width: 680px) {
+  .body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  nav {
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line-subtle);
+    padding: 8px;
+  }
+  nav button {
+    flex: none;
+  }
+  nav button small,
+  nav .who .label,
+  .dot,
+  .version {
+    display: none;
+  }
+  nav .who {
+    border-bottom: 0;
+    margin: 0;
+    padding: 6px 10px;
+  }
+  .themes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .inside,
+  .use .confirm {
+    padding-left: 18px;
+    margin-left: 18px;
+  }
+  .inside {
+    margin-left: 0;
+  }
 }
 </style>

@@ -75,6 +75,7 @@ it('returns to the same web work with an HttpOnly session and clears it on sign-
   await page.goto(url.href);
   await page.getByTestId('start-overlay').click();
   await page.getByTestId('desktop-settings-open').click();
+  await page.getByTestId('settings-account').click();
   await checkAccount(page, false);
   const work = () => (window as unknown as { __kit: KitSession }).__kit.doc.value.name;
   await page.evaluate(() => {

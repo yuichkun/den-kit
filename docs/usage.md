@@ -5,7 +5,7 @@ connect modules to build a patch. In **UI**, design and play the instrument or e
 
 Click the start overlay to enable audio and MIDI.
 
-**Settings** → **Theme** changes how den-kit looks. Each work's plugin screen keeps its own
+**Settings** → **Appearance** changes how den-kit looks. Each work's plugin screen keeps its own
 look. In **Settings** → **Sound**, choose whether to clip output at ±0.98 and whether to mute
 and reset a patch that produces runaway or invalid audio. Both start on. The choices apply
 across works and are included in playable builds you export or share.
@@ -15,8 +15,8 @@ across works and are included in playable builds you export or share.
 In the app or on [den-kit.app](https://den-kit.app), choose **Patch → Share…**.
 If asked, choose **Sign in with Google** and follow the steps in your browser.
 Signing in alone keeps the work private. You can create, play, save and export works
-and write code parts without signing in. **Settings → Account** shows your email and
-lets you sign out on this device. The app and each browser sign in separately.
+and write code parts without signing in. The top of the Settings sidebar shows whether you are signed in;
+choose it to see your email or sign out on this device. The app and each browser sign in separately.
 
 Choose **Share** to publish a playable copy. Anyone with the link can play it in a
 browser, and it can appear in search results. The copy includes the patch, codebox
@@ -37,12 +37,16 @@ the work if you want the link to expire.
 
 ## The desktop app
 
-Open **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust appearance, sound and AI connections.
-At the bottom of Settings, the version is followed by the first eight characters of the
+Open **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust AI, appearance, sound and updates;
+the model name at the top of the AI panel also opens it.
+At the bottom of the Settings sidebar, the version is followed by the first eight characters of the
 build’s Git commit when available. Hover over the version to see the full commit hash.
 
-Turn on a connection, then choose **Use** to send your next request through it.
-You can keep several connections enabled. Each remembers its own model settings. Removing the active connection
+In **Settings** → **AI**, connect a service under **Not connected**. A service you connect
+becomes the one in use. **Connected** lists the services you connected and whether each is signed
+in or has its key; choose another to use it. The one in use shows its model, thinking level and
+speed. Choices apply as you make them, also while a request runs, from the next request on.
+Each connection remembers its own model settings. Removing the connection in use
 leaves requests paused until you choose another. If the conversation belongs to a
 different or unknown connection, choose **Start new conversation** to send just your
 request and current work context, **Share conversation** to include earlier messages

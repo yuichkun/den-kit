@@ -76,7 +76,7 @@ describe('musical requests through the editor', () => {
     async () => {
       const { page, errors } = await openKit(h);
       await ready(page);
-      assert.match((await page.textContent('[data-testid=ai-status]')) ?? '', /● AI$/);
+      assert.match((await page.textContent('[data-testid=ai-status]')) ?? '', /● Studio$/);
       const before = await kit(page, k => JSON.stringify(Object.keys(k.doc.value.nodes).sort()));
       // Record, for every LLM step that lands, whether its request was still running.
       await kit(page, k => {

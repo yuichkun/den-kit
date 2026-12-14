@@ -93,6 +93,13 @@ export const emptyRoutes = (): RouteState => ({ using: null, enabled: {} });
 function modelList(id: Route, way: SavedWay): AIModel[] {
   return offeredModels({ route: id, catalog: way.catalog });
 }
+/** The model a saved way uses, by name, with its effort and the name of its speed. */
+function choiceOf(id: Route, way: SavedWay): AIWay['choice'] {
+  const model = modelList(id, way).find(m => m.id === way.settings.model);
+  if (!model) return undefined;
+  const speed = model.speeds.find(s => s.id === way.settings.speed)?.name ?? '';
+  return { model: model.name, effort: way.settings.effort, speed };
+}
 function resolveSettings(settings: AISettings, models: AIModel[]): AISettings | null {
   const model = models.find(m => (settings.model ? m.id === settings.model : m.isDefault));
   if (
@@ -195,9 +202,13 @@ export class RuntimeHost implements AgentRuntime {
     this.update();
   }
   private idle() {
+    this.settled();
+    if (this.active.size) throw Error('Wait for the current request.');
+  }
+  /** Choosing a model or a way waits only for setup: a running turn keeps the settings it started with. */
+  private settled() {
     if (this.pending.size) throw Error('Finish or cancel connection setup first.');
-    if (this.active.size || this.changing || this.closed)
-      throw Error('Wait for the current request.');
+    if (this.changing || this.closed) throw Error('Wait for the current request.');
   }
   ways() {
     return {
@@ -211,7 +222,10 @@ export class RuntimeHost implements AgentRuntime {
             : error
               ? { is: 'error', message: error }
               : { is: 'off' };
-        return { ...label, state };
+        const way = this.saved.enabled[id];
+        return way
+          ? { ...label, state, account: way.accountLabel, choice: choiceOf(id, way) }
+          : { ...label, state };
       }),
       using: this.saved.using,
     };
@@ -231,7 +245,7 @@ export class RuntimeHost implements AgentRuntime {
   readonly settings = {
     info: async () => this.info(),
     save: async (settings: AISettings) => {
-      this.idle();
+      this.settled();
       const id = this.saved.using,
         way = id && this.saved.enabled[id];
       const choice = id && way && resolveSettings(settings, modelList(id, way));
@@ -263,7 +277,7 @@ export class RuntimeHost implements AgentRuntime {
           const models = offeredModels({ route: id, catalog: row.catalog });
           const settings = settingsAfterSetup(models, this.saved.enabled[id]?.settings);
           this.commit({
-            using: this.saved.using ?? id,
+            using: id,
             enabled: {
               ...this.saved.enabled,
               [id]: { ...row, settings },
@@ -298,7 +312,7 @@ export class RuntimeHost implements AgentRuntime {
     },
   };
   async use(key: string) {
-    this.idle();
+    this.settled();
     const id = route(key);
     if (!this.saved.enabled[id]) throw Error('Enable the connection first.');
     this.commit({ ...this.saved, using: id });

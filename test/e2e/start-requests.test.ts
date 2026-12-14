@@ -52,8 +52,7 @@ it('keeps the twelve-node Bass and the draft while choosing an account or failin
   await page.getByTestId('desktop-settings-open').click();
   await page.getByRole('button', { name: 'Choose account' }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).waitFor();
-  assert.ok(await page.getByTestId('desktop-model').isDisabled());
-  assert.ok(await page.getByTestId('desktop-settings-save').isDisabled());
+  assert.ok(await page.getByTestId('desktop-model').locator('[data-value=studio]').isDisabled());
   assert.equal((await host.access.info()).aiBusy, true);
   await assert.rejects(host.settings.save(settings), /cancel/);
   await page.keyboard.press('Escape');

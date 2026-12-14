@@ -362,10 +362,14 @@ try {
   assert.equal(instrument.nodes.savedknob.values.value, 0.375);
   assert.ok(Object.keys(instrument.edges).length > 0);
   await page.getByTestId('desktop-settings-open').click();
+  await page.getByTestId('settings-look').click();
   const theme = page.getByTestId('settings-theme');
-  const selectedTheme = await theme.locator('option:not(:checked)').first().getAttribute('value');
+  const selectedTheme = await theme
+    .locator('[aria-checked=false]')
+    .first()
+    .getAttribute('data-value');
   assert.ok(selectedTheme);
-  await theme.selectOption(selectedTheme);
+  await theme.locator(`[data-value="${selectedTheme}"]`).click();
   await page.getByRole('button', { name: 'Close settings' }).click();
   await untilStaged(page, second);
   step(`${second} is staged; quitting den-kit normally`);
@@ -410,7 +414,14 @@ try {
   assert.deepEqual(await readWork(page), instrument);
   const after = await appState(page);
   await page.getByTestId('desktop-settings-open').click();
-  assert.equal(await page.getByTestId('settings-theme').inputValue(), selectedTheme);
+  await page.getByTestId('settings-look').click();
+  assert.equal(
+    await page
+      .getByTestId('settings-theme')
+      .locator('[aria-checked=true]')
+      .getAttribute('data-value'),
+    selectedTheme,
+  );
   if (windows) {
     step(`checking rejection of unsigned ${fourth}`);
     const { update } = await waitForShell(

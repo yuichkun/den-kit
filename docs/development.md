@@ -26,7 +26,7 @@ Open [http://127.0.0.1:5180/](http://127.0.0.1:5180/).
 The development host saves works in this browser profile. To edit patches without
 code tools, run `KIT_POD_OFF=1 vp run dev` and open it in a fresh browser profile.
 
-The version at the bottom of Settings identifies the Git commit used for the build.
+The version at the bottom of the Settings sidebar identifies the Git commit used for the build.
 Refresh the development page after switching branches. Rebuild a desktop app to pick up
 a different commit. The hash identifies HEAD and does not include uncommitted edits.
 

@@ -336,9 +336,10 @@ async function checkDesktop() {
   assert.equal(midiState, 'on');
   console.log(JSON.stringify({ midiState }));
   await page.click('[data-testid=desktop-settings-open]');
-  await page.getByTestId('settings-theme').waitFor();
   const settings = page.getByTestId('desktop-settings');
-  await settings.getByRole('heading', { name: 'AI connections' }).waitFor();
+  await settings.getByRole('heading', { name: 'Connected' }).waitFor();
+  await page.getByTestId('settings-look').click();
+  await page.getByTestId('settings-theme').waitFor();
   if (process.env.GITHUB_SHA) {
     const version = await app.evaluate(({ app }) => app.getVersion());
     const label = settings.getByTestId('app-version');

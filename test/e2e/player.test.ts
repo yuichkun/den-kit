@@ -909,6 +909,7 @@ export default part({ mount(root, kit) {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);
     await page.click('[data-testid=desktop-settings-open]');
+    await page.getByTestId('settings-sound').click();
     await page.getByRole('checkbox', { name: 'Clip output at ±0.98' }).uncheck();
     await page.getByRole('checkbox', { name: 'Mute runaway sound' }).uncheck();
     await page.keyboard.press('Escape');

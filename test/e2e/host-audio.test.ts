@@ -329,6 +329,7 @@ describe("den-kit's sound inside a host's audio", () => {
     };
     await clipped();
     await page.click('[data-testid=desktop-settings-open]');
+    await page.getByTestId('settings-sound').click();
     const clip = page.getByRole('checkbox', { name: 'Clip output at ±0.98' });
     assert.equal(await clip.isChecked(), true);
     assert.equal(

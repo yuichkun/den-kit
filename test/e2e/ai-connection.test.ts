@@ -8,8 +8,16 @@ import { RuntimeHost } from '../../bridge/pi/host.ts';
 import { ConversationEngine } from '../../bridge/pi/engine.ts';
 import { nativeAPI } from '../helpers/desktop-shell.ts';
 import { fixtureModel, musicProvider } from '../fakes/music-provider.ts';
+import type { Page } from 'playwright';
 
-test('development Settings saves model, effort and speed and the next request uses its selected model', async () => {
+/** A choice in one of Settings' radio groups (model, thinking), by its value. */
+const option = (page: Page, group: string, value: string) =>
+  page.getByTestId(group).locator(`[data-value="${value}"]`);
+/** The value chosen in a Settings radio group. */
+const chosen = (page: Page, group: string) =>
+  page.getByTestId(group).locator('[aria-checked=true]').getAttribute('data-value');
+
+test('development Settings saves model, effort and speed as they are chosen and the next request uses the selected model', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'kit-editor-ai-'));
   const selected = { ...fixtureModel, id: 'gpt-6.2-astra', reasoning: true };
   const seen: string[] = [];
@@ -42,13 +50,14 @@ test('development Settings saves model, effort and speed and the next request us
   try {
     const { page } = await openKit(h);
     await page.getByTestId('desktop-settings-open').click();
-    const model = page.getByTestId('desktop-model');
-    await model.selectOption(selected.id);
-    assert.equal(await page.getByRole('heading', { name: 'AI connections' }).count(), 0);
-    await page.getByTestId('desktop-effort').selectOption('medium');
-    await page.getByTestId('desktop-speed').selectOption('fast');
-    await page.getByTestId('desktop-settings-save').click();
-    await page.getByText('Saved. Your next AI request will use these settings.').waitFor();
+    await option(page, 'desktop-model', selected.id).click();
+    assert.equal(await page.getByRole('heading', { name: 'Connected' }).count(), 0);
+    await option(page, 'desktop-effort', 'medium').click();
+    await page.getByTestId('desktop-speed').check();
+    await page.getByText('Saved', { exact: true }).waitFor();
+    await page.waitForFunction(
+      () => !document.querySelector('[data-testid=desktop-speed]:disabled'),
+    );
     assert.deepEqual((await host.settings.info())?.settings, {
       model: selected.id,
       effort: 'medium',
@@ -198,29 +207,28 @@ test('choosing an account keeps its supported preferences and a saved connection
     await choose.click();
     await page.getByText('Using ChatGPT plan · both', { exact: true }).waitFor();
     assert.deepEqual((await host.settings.info())?.settings, preferred);
-    assert.equal(await page.getByTestId('desktop-model').inputValue(), alternate.id);
-    assert.equal(await page.getByTestId('desktop-effort').inputValue(), preferred.effort);
+    assert.equal(await chosen(page, 'desktop-model'), alternate.id);
+    assert.equal(await chosen(page, 'desktop-effort'), preferred.effort);
     result = 'studio';
     await choose.click();
     await page.getByText('Using ChatGPT plan · studio', { exact: true }).waitFor();
     assert.deepEqual((await host.settings.info())?.settings, standard);
-    assert.equal(await page.getByTestId('desktop-model').inputValue(), studio.id);
-    await page
-      .getByRole('region', { name: 'Ollama' })
-      .getByRole('button', { name: 'Use', exact: true })
-      .click();
+    assert.equal(await chosen(page, 'desktop-model'), studio.id);
     result = 'unavailable';
     await choose.click();
     await plan.getByRole('alert').waitFor();
-    await plan.getByRole('button', { name: 'Use', exact: true }).click();
-    await plan.getByText('In use', { exact: false }).waitFor();
-    await plan.getByRole('button', { name: 'Remove' }).click();
-    await plan.getByRole('button', { name: 'Continue with ChatGPT' }).waitFor();
-    assert.equal((await host.access.info()).using, null);
+    await page.getByRole('region', { name: 'Ollama' }).getByRole('radio').click();
     await page
       .getByRole('region', { name: 'Ollama' })
-      .getByRole('button', { name: 'Use', exact: true })
-      .click();
+      .getByText('In use', { exact: false })
+      .waitFor();
+    await plan.getByRole('radio').click();
+    await plan.getByText('In use', { exact: false }).waitFor();
+    await plan.getByRole('button', { name: 'Remove' }).click();
+    await plan.getByRole('group').getByRole('button', { name: 'Remove' }).click();
+    await plan.getByRole('button', { name: 'Continue with ChatGPT' }).waitFor();
+    assert.equal((await host.access.info()).using, null);
+    await page.getByRole('region', { name: 'Ollama' }).getByRole('radio').click();
     await page
       .getByRole('region', { name: 'Ollama' })
       .getByText('In use', { exact: false })
@@ -231,7 +239,7 @@ test('choosing an account keeps its supported preferences and a saved connection
   }
 });
 
-test('connect and select all four ways from desktop Settings and send a request on each', async () => {
+test('connect all four ways from desktop Settings, each becoming the one in use, and send a request on each', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'kit-desktop-ai-'));
   const names = {
     plan: 'ChatGPT plan',
@@ -298,36 +306,38 @@ test('connect and select all four ways from desktop Settings and send a request 
         })
         .click();
       await row.getByRole('button', { name: 'Remove', exact: true }).waitFor();
-      if (id !== 'plan') await row.getByRole('button', { name: 'Use', exact: true }).click();
       await row.getByText('In use', { exact: false }).waitFor();
       if (id === 'plan' || id === 'openai') {
-        const model = page.getByTestId('desktop-model');
-        const save = page.getByTestId('desktop-settings-save');
         const alternate = id === 'plan' ? 'studio-small' : 'gpt-6.2-astra';
-        await model.selectOption(alternate);
+        await option(page, 'desktop-model', alternate).click();
         const speed = page.getByTestId('desktop-speed');
         if (id === 'openai') {
-          await speed.selectOption('fast');
+          await speed.check();
           await page.getByText('Lower latency at a higher API rate.', { exact: false }).waitFor();
         }
-        await save.click();
-        await page.getByText('Saved. Your next AI request will use these settings.').waitFor();
+        await page.getByText('Saved', { exact: true }).waitFor();
+        await page.waitForFunction(
+          () => !document.querySelector('[data-testid=desktop-model] :disabled'),
+        );
         await page.getByRole('button', { name: 'Close settings' }).click();
         await page.getByTestId('desktop-settings-open').click();
         await page.waitForFunction(
           selected =>
-            document.querySelector<HTMLSelectElement>('[data-testid=desktop-model]')?.value ===
-            selected,
+            document
+              .querySelector('[data-testid=desktop-model] [aria-checked=true]')
+              ?.getAttribute('data-value') === selected,
           alternate,
         );
-        if (id === 'openai') assert.equal(await speed.inputValue(), 'fast');
-        await model.selectOption('');
-        await save.click();
-        await page.getByText('Saved. Your next AI request will use these settings.').waitFor();
+        if (id === 'openai') assert.equal(await speed.isChecked(), true);
+        await option(page, 'desktop-model', 'studio').click();
         await page.waitForFunction(
           () =>
-            document.querySelector<HTMLSelectElement>('[data-testid=desktop-model]')?.value ===
-            'studio',
+            document
+              .querySelector('[data-testid=desktop-model] [aria-checked=true]')
+              ?.getAttribute('data-value') === 'studio',
+        );
+        await page.waitForFunction(
+          () => !document.querySelector('[data-testid=desktop-model] :disabled'),
         );
       }
       await page.getByRole('button', { name: 'Close settings' }).click();
@@ -397,19 +407,21 @@ test('connect and select all four ways from desktop Settings and send a request 
           host.access.info = read;
           release();
         }
-        await page.getByTestId('desktop-model').waitFor();
         assert.equal(await page.getByTestId('desktop-update-install').isDisabled(), true);
-        assert.equal(await page.getByTestId('desktop-model').isDisabled(), true);
+        // A model chosen during the request applies from the next one, so it stays open.
+        await page.getByTestId('settings-ai').click();
+        await page.getByText('AI is working on a request.', { exact: false }).waitFor();
+        assert.equal(await option(page, 'desktop-model', 'studio').isDisabled(), false);
       }
       finishMusic!();
       finishMusic = undefined;
       await page.getByTestId('ai-stop').waitFor({ state: 'detached' });
       if (id === 'openai') {
-        await page.waitForFunction(() =>
-          ['desktop-model', 'desktop-update-install'].every(key => {
-            const input = document.querySelector<HTMLInputElement>('[data-testid=' + key + ']');
-            return input && !input.disabled;
-          }),
+        await page.getByTestId('settings-updates').click();
+        await page.waitForFunction(
+          () =>
+            !document.querySelector<HTMLButtonElement>('[data-testid=desktop-update-install]')
+              ?.disabled,
         );
         await page.getByRole('button', { name: 'Close settings' }).click();
       }

@@ -59,7 +59,8 @@ it('stops Rain Field in Settings and New without closing them or losing text', a
     assert.equal(await kit(page, k => k.doc.value.revision), revision);
   }
   await openSettings(page);
-  await page.getByTestId('settings-theme').focus();
+  await page.getByTestId('settings-look').click();
+  await page.getByTestId('settings-theme').locator('[aria-checked=true]').focus();
   await stop('Meta+Period');
   assert.equal((await editor(page)).inDialog, true);
   await page.keyboard.press('Escape');

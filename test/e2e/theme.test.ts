@@ -59,10 +59,12 @@ describe("den-kit's theme", () => {
 
     // Appearance and sound are available in every host.
     await page.click('[data-testid=desktop-settings-open]');
+    await page.getByTestId('settings-sound').click();
     const mute = page.getByRole('checkbox', { name: 'Mute runaway sound' });
     assert.equal(await mute.isChecked(), true);
     await mute.uncheck();
-    await page.selectOption('[data-testid=settings-theme]', 'plate-dark');
+    await page.getByTestId('settings-look').click();
+    await page.click('[data-testid=settings-theme] [data-value=plate-dark]');
     assert.equal(await theme(page), 'plate-dark');
     await page.keyboard.press('Escape');
     assert.notEqual(await canvas(page), before.canvas);
@@ -77,6 +79,7 @@ describe("den-kit's theme", () => {
     await startAudio(page);
     await page.evaluate(() => (window as any).__kit.loadStarter('pad'));
     await page.click('[data-testid=desktop-settings-open]');
+    await page.getByTestId('settings-sound').click();
     assert.equal(await mute.isChecked(), false);
     assert.equal(
       await page.getByRole('checkbox', { name: 'Clip output at ±0.98' }).isChecked(),
