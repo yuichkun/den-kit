@@ -48,7 +48,17 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
                   },
                 ],
               }
-            : { data: [{ id, display_name: 'Studio' }] },
+            : {
+                data: [
+                  {
+                    id,
+                    display_name: 'Studio',
+                    ...(anthropic
+                      ? { capabilities: { server_tools: { web_search: { supported: true } } } }
+                      : {}),
+                  },
+                ],
+              },
         );
       const args = await req.json();
       expect(args.model).toBe(id);
@@ -57,7 +67,16 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
         expect(args.service_tier).toBe('fast');
         expect(args.tools).toContainEqual({ type: 'web_search' });
         if (route === 'plan') expect(args.reasoning.effort).toBe('max');
-      } else expect(args).not.toHaveProperty('service_tier');
+      } else {
+        expect(args).not.toHaveProperty('service_tier');
+        // A pasted URL is read through web fetch, which rides with web search.
+        expect(args.tools).toEqual(
+          expect.arrayContaining([
+            { type: 'web_search_20250305', name: 'web_search', max_uses: 3 },
+            { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 5 },
+          ]),
+        );
+      }
       if (anthropic) {
         expect(url.pathname).toBe('/v1/messages');
         return stream(

@@ -275,10 +275,16 @@ export class ConversationEngine {
             ? 'default'
             : undefined
         : undefined;
-    const search =
+    // Anthropic reads a page only through web fetch. Its model list reports web search but not
+    // web fetch, which every model supports, so both follow webSearch. The basic versions run no
+    // code on Anthropic's side; a newer one can stop with pause_turn, which Pi takes as the end.
+    const web =
       c.route === 'anthropic'
-        ? { type: 'web_search_20250305', name: 'web_search', max_uses: 3 }
-        : { type: 'web_search' };
+        ? [
+            { type: 'web_search_20250305', name: 'web_search', max_uses: 3 },
+            { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 5 },
+          ]
+        : [{ type: 'web_search' }];
     registry.install(
       defineExtension({
         name: 'den-kit',
@@ -292,7 +298,7 @@ export class ConversationEngine {
                   ...payload,
                   ...(tier ? { service_tier: tier } : {}),
                   ...(selected?.webSearch
-                    ? { tools: [...(Array.isArray(payload.tools) ? payload.tools : []), search] }
+                    ? { tools: [...(Array.isArray(payload.tools) ? payload.tools : []), ...web] }
                     : {}),
                 },
               };
