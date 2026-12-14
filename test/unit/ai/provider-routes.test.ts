@@ -178,6 +178,20 @@ it.each(['openai', 'anthropic', 'plan'] as Route[])(
   },
 );
 
+it('offers search on every OpenAI API model and Fast only where OpenAI documents it', async () => {
+  const catalog = await listModels('openai', 'fixture', new AbortController().signal, async () =>
+    Response.json({ data: [{ id: 'gpt-6.3-astra' }, { id: 'gpt-5.5' }, { id: 'unlisted' }] }),
+  );
+  expect(catalog.map(m => [m.id, m.name, m.webSearch])).toEqual([
+    ['gpt-6.3-astra', 'GPT-6.3 Astra', true],
+    ['gpt-5.5', 'GPT-5.5', true],
+  ]);
+  expect(offeredModels({ route: 'openai', catalog }).map(m => m.speeds.map(s => s.id))).toEqual([
+    ['fast'],
+    [],
+  ]);
+});
+
 it('requires plan-specific metadata before offering Fast and search', async () => {
   const catalog = await listModels('plan', 'fixture', new AbortController().signal, async () =>
     Response.json({
