@@ -1,4 +1,4 @@
-// First-party catalogs are fetched only when the host enables a connection.
+// First-party catalogs are fetched when the host enables a connection and again when the app starts.
 // The editor sees the offered models. The runtime receives just the selected connection.
 import {
   createModels,
@@ -123,8 +123,10 @@ export async function listModels(
                 : [],
             )
           : undefined;
+      // OpenAI's model list reports no capabilities, and every Responses model
+      // in the catalog supports web search.
       result.push({
-        webSearch: plan ? planSearch : route === 'anthropic' ? search : id === 'gpt-6.2-astra',
+        webSearch: plan ? planSearch : route === 'anthropic' ? search : true,
         ...(plan
           ? {
               fast:
@@ -156,13 +158,14 @@ export async function listModels(
   return result;
 }
 
-// Only offer a paid speed on API-key models listed in the Fast mode guide.
+// Only offer a paid speed on API-key models that OpenAI documents with Fast mode.
 const fastModels = new Set([
   'gpt-5.6-sol',
   'gpt-6.1-sol',
   'gpt-6.1-terra',
   'gpt-6.2-astra',
   'gpt-6.2-sol',
+  'gpt-6.3-astra',
 ]);
 export function supportsFastMode(route: Route, model: CatalogItem) {
   return route === 'plan' ? model.fast === true : route === 'openai' && fastModels.has(model.id);

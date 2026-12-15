@@ -138,6 +138,7 @@ describe('desktop interface', () => {
     try {
       await page.evaluate(() => (window as any).__kit.bridge.stop());
       await page.getByTestId('desktop-settings-open').click();
+      await page.getByTestId('settings-updates').click();
       await page.getByText('den-kit 0.1.0', { exact: true }).waitFor();
       await page.getByTestId('desktop-update-check').click();
       await page.getByText('den-kit is up to date.', { exact: true }).waitFor();
@@ -156,6 +157,7 @@ describe('desktop interface', () => {
     try {
       assert.equal(await page.locator('[data-testid=desktop-update-ready]').count(), 0);
       await page.click('[data-testid=desktop-settings-open]');
+      await page.getByTestId('settings-updates').click();
       await page.waitForFunction(() =>
         document
           .querySelector('[data-testid=desktop-update]')
@@ -234,6 +236,7 @@ describe('desktop interface', () => {
     });
     try {
       await page.click('[data-testid=desktop-settings-open]');
+      await page.getByTestId('settings-updates').click();
       await page.waitForFunction(() =>
         document
           .querySelector('[data-testid=desktop-update]')

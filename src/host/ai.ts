@@ -44,6 +44,10 @@ export interface AIWay {
   note?: string;
   enableLabel?: string;
   usage: boolean;
+  /** The account a sign-in way is signed in to, as the person knows it. */
+  account?: string;
+  /** What the way uses when it is in use: the model's name, the effort, and the speed's name ('' is standard). */
+  choice?: { model: string; effort: string; speed: string };
   state:
     | { is: 'off' }
     | { is: 'on'; setupError?: string }
@@ -165,7 +169,7 @@ export interface AISettingsInfo {
   models: AIModel[];
   /** The runtime's state: the settings wait while it starts. */
   runtime: RuntimeStatus;
-  /** A request is running: the settings wait until it ends. */
+  /** A request is running. A choice made now applies from the next request. */
   aiBusy: boolean;
   /** What the host says about the settings, such as how long a choice lasts. */
   note?: string;

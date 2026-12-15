@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { settingsError, updatePresentation } from '../../../src/editor/settings-presentation.ts';
+import type { AIWay } from '../../../src/host/ai.ts';
+import {
+  choiceText,
+  settingsError,
+  updatePresentation,
+  wayStatus,
+} from '../../../src/editor/settings-presentation.ts';
 
 describe('update presentation', () => {
   it('hides updates where they do not apply', () => {
@@ -37,5 +43,44 @@ describe('update presentation', () => {
     expect(settingsError(new Error('timeout'), 'update-check')).toBe(
       'Updates could not be checked. Try again later.',
     );
+  });
+});
+
+describe('connection status', () => {
+  const way = (kind: AIWay['kind'], state: AIWay['state'], account?: string): AIWay => ({
+    id: 'w',
+    kind,
+    name: 'Way',
+    usage: false,
+    state,
+    account,
+  });
+  it('says whether a way is signed in, has its key or is on, and what went wrong', () => {
+    expect(wayStatus(way('sign-in', { is: 'on' }, 'a@example.com'))).toEqual({
+      text: 'Signed in as a@example.com',
+      tone: 'on',
+    });
+    expect(wayStatus(way('sign-in', { is: 'off' }))).toEqual({
+      text: 'Not signed in',
+      tone: 'off',
+    });
+    expect(wayStatus(way('key', { is: 'on' }))).toEqual({ text: 'Key saved', tone: 'on' });
+    expect(wayStatus(way('key', { is: 'off' }))).toEqual({ text: 'No key yet', tone: 'off' });
+    expect(wayStatus(way('local', { is: 'on' }))).toEqual({ text: 'On', tone: 'on' });
+    expect(wayStatus(way('key', { is: 'on', setupError: 'Renew the key.' }))).toEqual({
+      text: 'Renew the key.',
+      tone: 'warn',
+    });
+    expect(wayStatus(way('local', { is: 'error', message: 'Not found.' }))).toEqual({
+      text: 'Not found.',
+      tone: 'warn',
+    });
+  });
+  it('puts what a way uses on one line', () => {
+    expect(choiceText({ model: 'Studio', effort: 'xhigh', speed: 'Fast' })).toBe(
+      'Studio · Extra high · Fast replies',
+    );
+    expect(choiceText({ model: 'Studio', effort: '', speed: '' })).toBe('Studio');
+    expect(choiceText(undefined)).toBe('');
   });
 });

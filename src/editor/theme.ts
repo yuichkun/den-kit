@@ -69,3 +69,8 @@ export function useTheme(
     // Storage refused (a private window): the theme still applies until den-kit closes.
   }
 }
+
+/** The attribute that draws an element and what it holds in a theme, for a sample of that theme. */
+export function themeSample(id: string): Record<string, string> {
+  return { 'data-theme': id };
+}

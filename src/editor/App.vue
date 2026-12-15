@@ -22,7 +22,7 @@ import StartOverlay from './StartOverlay.vue';
 import StartScreen from './StartScreen.vue';
 import PluginInspector from './plugin/PluginInspector.vue';
 import CanvasEditor from './plugin/CanvasEditor.vue';
-import Settings from './Settings.vue';
+import Settings, { type SettingsSection } from './Settings.vue';
 import ShareDialog from './ShareDialog.vue';
 import { accountSettings } from './account-settings.ts';
 import { codeEditorOpen, composing } from './keys.ts';
@@ -95,9 +95,12 @@ const noAI = hostAI?.kind === 'none' ? hostAI : null;
 const entrance = ref<HTMLElement | null>(null);
 const lifecycle = session.host?.lifecycle ?? null;
 const settingsOpen = ref(false);
+/** The section Settings opens on: AI unless something asked for another. */
+const settingsSection = ref<SettingsSection | undefined>();
 const shareOpen = ref(false);
 const stopHost: Array<() => void> = [];
-const openSettings = () => {
+const openSettings = (section?: SettingsSection | Event) => {
+  settingsSection.value = typeof section === 'string' ? section : undefined;
   if (!shareOpen.value) settingsOpen.value = true;
 };
 function openShare() {
@@ -687,14 +690,14 @@ async function importPatch(e: Event) {
         class="update-ready"
         data-testid="desktop-update-ready"
         :title="`den-kit ${updateReady} is ready to install`"
-        @click="settingsOpen = true"
+        @click="openSettings('updates')"
       >
         Update ready
       </button>
       <button
         data-testid="desktop-settings-open"
         :title="lifecycle ? `Settings (${keyName('mod+,')})` : 'Settings'"
-        @click="settingsOpen = true"
+        @click="openSettings()"
       >
         Settings
       </button>
@@ -828,6 +831,7 @@ async function importPatch(e: Event) {
       :access="access"
       :build="session.host?.build"
       :lifecycle="lifecycle"
+      :section="settingsSection"
       @close="settingsOpen = false"
     />
     <CanvasEditor

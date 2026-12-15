@@ -1,6 +1,6 @@
 // What den-kit's Settings say and offer about the AI's settings and account and about
 // updates, from what the host reports (src/host). Pure functions, unit-tested in Node.
-import type { AccessInfo, AIModel, AISettingsInfo, AISpeed } from '../host/ai.ts';
+import type { AccessInfo, AIModel, AISettingsInfo, AISpeed, AIWay } from '../host/ai.ts';
 import type { UpdateStatus } from '../host/index.ts';
 
 /**
@@ -12,8 +12,38 @@ export interface SettingsInfo {
   access: AccessInfo | null;
 }
 
+/** The model, effort and speed wait while a change is being saved, or while the AI is not ready. A running request does not hold them. */
 export function settingsLocked(info: SettingsInfo, busy: boolean) {
-  return busy || !info.ai || info.ai.aiBusy || info.ai.runtime.state !== 'ok';
+  return busy || !info.ai || info.ai.runtime.state !== 'ok';
+}
+
+/** Whether a way is connected, and how, in words: signed in, a key saved, on, or what went wrong. */
+export function wayStatus(way: AIWay): { text: string; tone: 'on' | 'off' | 'warn' } {
+  const { state } = way;
+  if (state.is === 'error') return { text: state.message, tone: 'warn' };
+  if (state.is === 'turning-on')
+    return { text: state.step === 'waiting' ? 'Waiting for setup…' : 'Connecting…', tone: 'off' };
+  if (state.is === 'on') {
+    if (state.setupError) return { text: state.setupError, tone: 'warn' };
+    if (way.kind === 'key') return { text: 'Key saved', tone: 'on' };
+    if (way.kind === 'local') return { text: 'On', tone: 'on' };
+    return { text: way.account ? 'Signed in as ' + way.account : 'Signed in', tone: 'on' };
+  }
+  if (way.kind === 'key') return { text: 'No key yet', tone: 'off' };
+  if (way.kind === 'local') return { text: 'Off', tone: 'off' };
+  return { text: 'Not signed in', tone: 'off' };
+}
+
+/** What a way uses when it is in use, in one line: model, effort and speed. */
+export function choiceText(choice: AIWay['choice']): string {
+  if (!choice) return '';
+  return [
+    choice.model,
+    choice.effort && effortLabel(choice.effort),
+    choice.speed && choice.speed + ' replies',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /** What the Updates section says and offers; null hides it (development and isolated checks). */

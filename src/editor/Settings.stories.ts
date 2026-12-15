@@ -4,7 +4,7 @@ import { h } from 'vue';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import type { AIAccess, AISettingsInfo, AISettingsControl, AccessInfo } from '../host/ai.ts';
 import type { AppBuild, Lifecycle } from '../host/index.ts';
-import Settings from './Settings.vue';
+import Settings, { type SettingsSection } from './Settings.vue';
 import { accountSettings } from './account-settings.ts';
 import { editorParameters, mount, storySession } from './story-frame.ts';
 import { theme, useTheme } from './theme.ts';
@@ -31,6 +31,7 @@ type DialogHost = {
   account?: ReturnType<typeof accountSettings>;
   access?: AIAccess;
   settings?: AISettingsControl;
+  section?: SettingsSection;
 };
 const dialog = (host: DialogHost | (() => DialogHost)): StoryObj => ({
   render: () => {
@@ -92,6 +93,7 @@ export const SignedIn: Story = {
   ...dialog(account),
   play: async ({ canvasElement }) => {
     const view = within(canvasElement);
+    await userEvent.click(await view.findByTestId('settings-account'));
     await userEvent.click(await view.findByRole('button', { name: /Sign in with Google/i }));
     await expect(await view.findByText(email)).toBeVisible();
     await expect(view.getByRole('button', { name: /Sign out/i })).toBeEnabled();
@@ -102,6 +104,7 @@ export const SignedOut: Story = {
   ...dialog(account),
   play: async ({ canvasElement }) => {
     const view = within(canvasElement);
+    await userEvent.click(await view.findByTestId('settings-account'));
     await userEvent.click(await view.findByRole('button', { name: /Sign in with Google/i }));
     await userEvent.click(await view.findByRole('button', { name: /Sign out/i }));
     await expect(await view.findByRole('button', { name: /Sign in with Google/i })).toBeEnabled();
@@ -109,12 +112,32 @@ export const SignedOut: Story = {
   },
 };
 
-export const UpdateReady: Story = dialog({ lifecycle, build });
+export const UpdateReady: Story = dialog({ lifecycle, build, section: 'updates' });
 
+const fast = {
+  id: 'fast',
+  name: 'Fast',
+  description: 'Faster replies can use more of your plan allowance.',
+};
 const choices: AISettingsInfo = {
   aiBusy: false,
-  settings: { model: 'studio', effort: '', speed: '' },
-  models: [{ id: 'studio', name: 'Studio', isDefault: true, efforts: [], speeds: [] }],
+  settings: { model: 'studio', effort: 'high', speed: 'fast' },
+  models: [
+    {
+      id: 'studio',
+      name: 'Studio',
+      isDefault: true,
+      efforts: ['low', 'medium', 'high'],
+      speeds: [fast],
+    },
+    {
+      id: 'studio-mini',
+      name: 'Studio Mini',
+      isDefault: false,
+      efforts: ['low', 'medium'],
+      speeds: [],
+    },
+  ],
   runtime: {
     state: 'ok',
     model: 'Studio',
@@ -132,6 +155,8 @@ function connections(): DialogHost {
         name: 'Studio plan',
         note: 'Requests use your plan allowance.',
         usage: true,
+        account: email,
+        choice: { model: 'Studio', effort: 'high', speed: 'Fast' },
         state: { is: 'on' },
       },
       {
@@ -149,7 +174,14 @@ function connections(): DialogHost {
         usage: false,
         state: { is: 'off' },
       },
-      { id: 'local', kind: 'local', name: 'On this computer', usage: false, state: { is: 'on' } },
+      {
+        id: 'local',
+        kind: 'local',
+        name: 'On this computer',
+        usage: false,
+        choice: { model: 'Studio Mini', effort: '', speed: '' },
+        state: { is: 'on' },
+      },
     ],
     using: 'plan',
     aiBusy: false,
@@ -158,7 +190,7 @@ function connections(): DialogHost {
     info: async () => structuredClone(info),
     turnOn: async id => {
       info.ways.find(w => w.id === id)!.state = { is: 'on' };
-      info.using ??= id;
+      info.using = id;
     },
     remove: async id => {
       info.ways.find(w => w.id === id)!.state = { is: 'off' };

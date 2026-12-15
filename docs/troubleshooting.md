@@ -50,7 +50,7 @@ replacement in the separate window. For Ollama, start the local server and check
 the installed model supports tool calls. If the AI process stops during a request,
 check your work before sending the request again. If the AI panel shows **Reconnect AI**, click it.
 Your instrument and manual edits stay available. If you removed the selected
-connection, choose **Use** on the one you want in Settings. See
+connection, choose the one you want under **Connected** in Settings → **AI**. See
 [Using den-kit](usage.md) for the choices about sharing previous messages.
 
 ## The code tools do not start

@@ -32,7 +32,7 @@ const status = computed(() => {
       const percent = usage?.usedPercent ?? 0;
       const reset = usage?.resetsAt ? new Date(usage.resetsAt * 1000).toLocaleString() : '';
       return {
-        text: percent >= 50 ? `AI ${percent}%` : 'AI',
+        text: percent >= 50 ? `${runtime.model} ${percent}%` : runtime.model,
         title: [
           runtime.model,
           runtime.plan?.name,
@@ -42,6 +42,7 @@ const status = computed(() => {
           .filter(Boolean)
           .join(' · '),
         cls: percent >= 90 ? 'error' : percent >= 70 ? 'wait' : 'ok',
+        action: 'settings',
       };
     }
   }

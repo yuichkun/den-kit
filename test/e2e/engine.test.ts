@@ -534,6 +534,7 @@ describe('audio engine', () => {
   it('ignores invalid output with mute off and checks the sounding patch when mute is turned on', async () => {
     const { page } = await ready();
     await page.click('[data-testid=desktop-settings-open]');
+    await page.getByTestId('settings-sound').click();
     const mute = page.getByRole('checkbox', { name: 'Mute runaway sound' });
     await mute.uncheck();
     await kit(page, k =>
