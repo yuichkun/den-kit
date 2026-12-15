@@ -71,3 +71,35 @@ it('takes a model or a way chosen during a request for the next one, and makes a
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it('lists the models each connected way offers today, keeping the chosen model and a list it could not fetch', async () => {
+  const saved: unknown[] = [];
+  const host = new RuntimeHost({
+    initial: {
+      using: 'plan',
+      enabled: {
+        plan: { catalog: [studio], settings: { model: studio.id, effort: '', speed: '' } },
+        ollama: { catalog: [studio], settings: { model: studio.id, effort: '', speed: '' } },
+      },
+    },
+    engine: () => {
+      throw Error('No request runs in this test.');
+    },
+    enable: async () => null,
+    secret: async id => (id === 'plan' ? 'fixture token' : undefined),
+    models: async (id, credential) => {
+      if (id === 'ollama') throw Error('Ollama is not running.');
+      expect(credential).toBe('fixture token');
+      return [studio, small];
+    },
+    usage: async () => {},
+    save: state => saved.push(state),
+  });
+  await host.refreshModels();
+  expect((await host.settings.info())?.models.map(m => m.id)).toEqual([studio.id, small.id]);
+  expect((await host.settings.info())?.settings.model).toBe(studio.id);
+  await host.access.use('ollama');
+  expect((await host.settings.info())?.models.map(m => m.id)).toEqual([studio.id]);
+  expect(saved).toHaveLength(2);
+  await host.stop();
+});

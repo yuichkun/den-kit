@@ -43,6 +43,12 @@ export interface HostSetup {
   engine: () => Engine;
   enable: (route: Route, signal: AbortSignal) => Promise<Omit<SavedWay, 'settings'> | null>;
   secret: (route: Route, way: SavedWay) => Promise<string | undefined>;
+  /** Lists the models a connected way offers today, so models released after it was connected appear. */
+  models?: (
+    route: Route,
+    credential: string | undefined,
+    signal: AbortSignal,
+  ) => Promise<Connection['catalog']>;
   save: (state: RouteState) => void;
   usage: () => Promise<void>;
   remove?: (route: Route, way: SavedWay) => Promise<void>;
@@ -142,6 +148,7 @@ export class RuntimeHost implements AgentRuntime {
   private changing = false;
   private closed = false;
   private recovering?: ReturnType<typeof setTimeout>;
+  private refreshing?: AbortController;
   private retried = false;
   private readonly active = new Map<string, ActiveTurn>();
   private readonly pending = new Map<Route, AbortController>();
@@ -311,6 +318,41 @@ export class RuntimeHost implements AgentRuntime {
       await this.setup.usage();
     },
   };
+  /** Fetches each connected way's model list again. A way that fails keeps the list it has. */
+  async refreshModels() {
+    const list = this.setup.models;
+    if (!list) return;
+    const control = new AbortController();
+    this.refreshing = control;
+    try {
+      await Promise.all(
+        Object.entries(this.saved.enabled).map(async ([key, way]) => {
+          if (!way) return;
+          const id = route(key);
+          try {
+            const catalog = await list(id, await this.setup.secret(id, way), control.signal);
+            const models = offeredModels({ route: id, catalog });
+            if (
+              !models.length ||
+              this.closed ||
+              this.saved.enabled[id] !== way ||
+              JSON.stringify(catalog) === JSON.stringify(way.catalog)
+            )
+              return;
+            const settings = settingsAfterSetup(models, way.settings);
+            this.commit({
+              ...this.saved,
+              enabled: { ...this.saved.enabled, [id]: { ...way, catalog, settings } },
+            });
+          } catch {
+            // Offline or signed out: the saved list stays, and a request reports the problem.
+          }
+        }),
+      );
+    } finally {
+      if (this.refreshing === control) this.refreshing = undefined;
+    }
+  }
   async use(key: string) {
     this.settled();
     const id = route(key);
@@ -507,6 +549,7 @@ export class RuntimeHost implements AgentRuntime {
   }
   async stop() {
     this.closed = true;
+    this.refreshing?.abort();
     clearTimeout(this.recovering);
     for (const p of this.pending.values()) p.abort();
     for (const id of this.active.keys()) this.stopTurn(id);

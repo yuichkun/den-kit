@@ -136,7 +136,9 @@ export function desktopAI(root: string, data: string, parent: () => BrowserWindo
     remove: async (id, way) => {
       if (id === 'plan') await accounts.remove(way);
     },
+    models: (id, credential, signal) => listModels(id, credential, signal),
     usage: () => shell.openExternal('https://chatgpt.com/settings/usage'),
   });
+  void runtime.refreshModels();
   return runtime;
 }
