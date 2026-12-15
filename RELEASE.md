@@ -106,14 +106,15 @@ None of this is needed to open or test pull requests.
    `WINDOWS_SIGNING` to `azure`. Missing settings or a failed signature stop both apps from publishing.
 5. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
    requests (Settings → General → Features). Protect `main` with pull requests and the `verify`,
-   `desktop-package`, `windows-installer` and `UI Tests` checks, and make sure tag rules allow the workflow to create
+   `desktop-package` and `UI Tests` checks, and make sure tag rules allow the workflow to create
    `v*` tags. A maintainer reviews every release pull request before merging it. The ruleset
    requires no approvals, because GitHub does not let authors approve their own pull requests. Who
    merges is set in [AGENTS.md](AGENTS.md#pull-requests), not by the ruleset.
-   Do not require branches to be up to date before merging. The CI on `main` catches changes
-   that break each other, and the Release workflow refuses to publish unless the merge matches the
-   reviewed release pull request, so only release pull requests need updating first (step 5 of
-   "Prepare a release"). No personal access token is needed.
+   Do not require branches to be up to date before merging. Pushes to `main` run CI only for a
+   merged release pull request: changes that break each other are caught when the release pull
+   request, brought up to date with `main`, runs the checks (step 5 of "Prepare a release"), and
+   the Release workflow runs them again on the merge commit and refuses to publish unless it
+   matches the reviewed release pull request. No personal access token is needed.
 
 ## Building and checking locally
 
