@@ -1,4 +1,4 @@
-// First-party catalogs are fetched only when the host enables a connection.
+// First-party catalogs are fetched when the host enables a connection and again when the app starts.
 // The editor sees the offered models. The runtime receives just the selected connection.
 import {
   createModels,

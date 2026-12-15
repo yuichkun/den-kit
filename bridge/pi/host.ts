@@ -332,17 +332,21 @@ export class RuntimeHost implements AgentRuntime {
           try {
             const catalog = await list(id, await this.setup.secret(id, way), control.signal);
             const models = offeredModels({ route: id, catalog });
+            // Choices saved meanwhile replace the way; only a new sign-in or key makes it another connection.
+            const current = this.saved.enabled[id];
             if (
               !models.length ||
               this.closed ||
-              this.saved.enabled[id] !== way ||
-              JSON.stringify(catalog) === JSON.stringify(way.catalog)
+              !current ||
+              current.owner !== way.owner ||
+              current.sealed !== way.sealed ||
+              JSON.stringify(catalog) === JSON.stringify(current.catalog)
             )
               return;
-            const settings = settingsAfterSetup(models, way.settings);
+            const settings = settingsAfterSetup(models, current.settings);
             this.commit({
               ...this.saved,
-              enabled: { ...this.saved.enabled, [id]: { ...way, catalog, settings } },
+              enabled: { ...this.saved.enabled, [id]: { ...current, catalog, settings } },
             });
           } catch {
             // Offline or signed out: the saved list stays, and a request reports the problem.
