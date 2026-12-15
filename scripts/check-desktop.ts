@@ -337,9 +337,19 @@ async function checkDesktop() {
   console.log(JSON.stringify({ midiState }));
   await page.click('[data-testid=desktop-settings-open]');
   const settings = page.getByTestId('desktop-settings');
-  await settings.getByRole('heading', { name: 'Connected' }).waitFor();
-  await page.getByTestId('settings-look').click();
-  await page.getByTestId('settings-theme').waitFor();
+  await settings.getByRole('heading', { name: /^Connected/ }).waitFor();
+  assert.ok(await settings.getByRole('region', { name: 'OpenAI API key' }).isVisible());
+  for (const [section, ready] of [
+    ['settings-ai', settings.getByRole('heading', { name: /^Connected/ })],
+    ['settings-look', settings.getByTestId('settings-theme')],
+    ['settings-sound', settings.getByRole('checkbox', { name: 'Clip output at ±0.98' })],
+  ] as const) {
+    await page.getByTestId(section).click();
+    await ready.waitFor();
+    assert.doesNotMatch(await settings.innerText(), /BrowserPod/i);
+  }
+  assert.ok(await settings.getByRole('checkbox', { name: 'Clip output at ±0.98' }).isChecked());
+  assert.ok(await settings.getByRole('checkbox', { name: 'Mute runaway sound' }).isChecked());
   if (process.env.GITHUB_SHA) {
     const version = await app.evaluate(({ app }) => app.getVersion());
     const label = settings.getByTestId('app-version');
@@ -349,10 +359,7 @@ async function checkDesktop() {
     );
     assert.equal(await label.getAttribute('title'), process.env.GITHUB_SHA);
   }
-  assert.doesNotMatch(await settings.innerText(), /BrowserPod/i);
-  assert.ok(await settings.getByRole('region', { name: 'OpenAI API key' }).isVisible());
-  assert.ok(await settings.getByRole('checkbox', { name: 'Clip output at ±0.98' }).isChecked());
-  assert.ok(await settings.getByRole('checkbox', { name: 'Mute runaway sound' }).isChecked());
+  await page.getByTestId('settings-ai').click();
   await page.screenshot({ path: join(profile, 'settings.png') });
   if (delay) {
     // Only the provider is local and scripted. The packaged app runs its own code tools.
