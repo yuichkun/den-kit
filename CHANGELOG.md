@@ -3,6 +3,38 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.8.0 — 2026-12-15
+
+Settings is easier to find your way around. It has sections for **AI**,
+**Appearance**, **Sound** and **Updates**, and shows the account you are
+signed in with and the app version on the side.
+
+- **AI** shows the connection in use first, with its model, **Thinking** and
+  **Fast replies** inside it. A choice takes effect as soon as you make it;
+  there is no Save button. You can change the model while the AI is working,
+  and it applies from your next request.
+- Other connected ways sit below it. Choose **Use** to switch to one.
+  Ways you have not connected are listed under **Not connected**.
+- The AI status in the editor names the model in use. Click it to open
+  Settings.
+
+### Models and web access
+
+- Each connection's model list is fetched again when the app starts, so new
+  models appear without reconnecting. GPT-6.3 Astra is available with a
+  ChatGPT plan and an OpenAI API key, with **Fast replies** on an API key.
+- Web search works with every OpenAI API model.
+- With an Anthropic API key, the AI can read pages from URLs you paste into a
+  request.
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.8.0-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.8.0-web.zip` includes the browser editor,
+  share player and the files for serving code parts. Use `den-kit-0.8.0-web.zip.sha256`
+  to verify the download.
+
 ## 0.7.0 — 2026-12-13
 
 Adjust a value while you patch, then put it on your instrument's screen without
