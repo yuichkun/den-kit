@@ -40,10 +40,6 @@ const meta = {
   parameters: editorParameters,
   play: async ({ canvasElement }) => {
     await patchDrawn(canvasElement);
-    // The corner says how long the compile took, once the work has compiled.
-    await waitFor(() =>
-      expect(canvasElement.querySelector('[data-testid=compile-status]')?.textContent).toMatch(/✓/),
-    );
   },
 } satisfies Meta;
 

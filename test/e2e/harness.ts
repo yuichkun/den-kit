@@ -442,18 +442,16 @@ export async function waitCompiled(page: Page, timeout = 60000) {
   await page.waitForFunction(
     () => {
       // A page just loaded may not have its session yet (the host starts it after reading its records).
-      const k = (window as unknown as { __kit?: { compileStatus: { value: string } } }).__kit;
-      return !!k && ['ok', 'error', 'empty'].includes(k.compileStatus.value);
+      const k = (window as unknown as { __kit?: { compile: { value: { is: string } } } }).__kit;
+      return !!k && ['ok', 'error', 'empty'].includes(k.compile.value.is);
     },
     null,
     { timeout },
   );
   return page.evaluate(() => {
-    const k = (
-      window as unknown as {
-        __kit: { compileStatus: { value: string }; compileMessage: { value: string } };
-      }
-    ).__kit;
-    return { status: k.compileStatus.value, message: k.compileMessage.value };
+    const now = (
+      window as unknown as { __kit: { compile: { value: { is: string; message?: string } } } }
+    ).__kit.compile.value;
+    return { status: now.is, message: now.message ?? '' };
   });
 }

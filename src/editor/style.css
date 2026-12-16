@@ -339,20 +339,6 @@ input[type='range'] {
   border-radius: var(--radius-control);
   font-variant-numeric: tabular-nums;
 }
-.status:empty {
-  display: none;
-}
-.status.ok {
-  color: var(--state-ok);
-}
-.status.error {
-  color: var(--state-danger);
-  background: var(--app-field);
-}
-.status.busy {
-  color: var(--state-warn);
-}
-.status.muted,
 .status.load {
   color: var(--text-muted);
 }

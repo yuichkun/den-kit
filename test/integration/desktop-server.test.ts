@@ -83,9 +83,10 @@ it('finds the compile worker among the files of the build', () => {
   const assets = join(fileURLToPath(new URL('../..', import.meta.url)), 'dist/assets');
   expect(existsSync(assets), 'den-kit has no build: run vp run build first').toBe(true);
   const names = readdirSync(assets);
-  // The worker is the file with its phase message (src/sound/compile/compiler.worker.ts).
+  // The worker is the file with its message about a patch too large to compile
+  // (src/sound/compile/compiler.worker.ts).
   const worker = names.filter(name =>
-    readFileSync(join(assets, name), 'utf8').includes('checking codebox types'),
+    readFileSync(join(assets, name), 'utf8').includes('Generated source is too large'),
   );
   expect(worker).toHaveLength(1);
   expect(names.filter(name => isCompileWorkerScript(`/assets/${name}`))).toEqual(worker);

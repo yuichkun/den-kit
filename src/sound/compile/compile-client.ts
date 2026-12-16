@@ -36,7 +36,6 @@ interface Job {
   inputs: CompileInputs;
   resolve: (a: Artifact) => void;
   reject: (e: unknown) => void;
-  onPhase?: (phase: string) => void;
 }
 
 export interface CompileClientOptions {
@@ -90,11 +89,7 @@ export class CompileClient {
     return hit;
   }
 
-  compile(
-    generated: Generated,
-    inputs: CompileInputs,
-    onPhase?: (phase: string) => void,
-  ): Promise<Artifact> {
+  compile(generated: Generated, inputs: CompileInputs): Promise<Artifact> {
     if (this.disposed)
       return Promise.reject(new CompileFailure('Compiler is disposed.', [], 'disposed'));
     const hit = this.cached(generated.hash);
@@ -120,7 +115,7 @@ export class CompileClient {
     return new Promise<Artifact>((resolve, reject) => {
       if (this.queued)
         this.queued.reject(new CompileFailure('Superseded by a newer edit.', [], 'superseded'));
-      this.queued = { generated, inputs, resolve, reject, onPhase };
+      this.queued = { generated, inputs, resolve, reject };
       this.pump();
     });
   }
@@ -167,10 +162,6 @@ export class CompileClient {
   private receive(worker: WorkerLike, data: CompileResponse) {
     const job = this.inflight;
     if (worker !== this.worker || !job || data.id !== job.id) return; // stale worker or stale job
-    if ('phase' in data) {
-      job.onPhase?.(data.phase);
-      return;
-    }
     this.options.clearTimer(job.timer);
     this.inflight = null;
     if ('result' in data) {

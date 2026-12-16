@@ -95,7 +95,7 @@ async function changeSound(page: Page, held: number) {
   await page.waitForFunction(
     () => {
       const k = (window as unknown as K).__kit;
-      return k.compileStatus.value === 'ok' && !!k.compiler.cached(k.generated.value.hash);
+      return k.compile.value.is === 'ok' && !!k.compiler.cached(k.generated.value.hash);
     },
     null,
     { timeout: 60000 },
@@ -117,7 +117,7 @@ async function emptyPatch(page: Page) {
     k.replace(emptyDocument('Untitled'), 'New patch');
   });
   await page.waitForFunction(
-    () => (window as unknown as K).__kit.compileStatus.value === 'empty',
+    () => (window as unknown as K).__kit.compile.value.is === 'empty',
     null,
     { timeout: 30000 },
   );
@@ -475,7 +475,7 @@ describe("den-kit's sound inside a host's audio", () => {
     );
     await reopenWith(page, 'Nothing to play');
     await waitTold(page);
-    assert.equal(await kit(page, k => k.compileStatus.value), 'empty');
+    assert.equal(await kit(page, k => k.compile.value.is), 'empty');
     assert.deepEqual(await told(page), [{ running: true, loaded: false, streams: 0 }]);
     assert.deepEqual(errors, []);
     await page.close();
@@ -542,7 +542,7 @@ describe("den-kit's sound inside a host's audio", () => {
     );
     await reopenWith(page, 'Does not compile');
     await waitTold(page);
-    assert.equal(await kit(page, k => k.compileStatus.value), 'error');
+    assert.equal(await kit(page, k => k.compile.value.is), 'error');
     assert.ok((await kit(page, k => k.compileIssues.value)).some((i: any) => i.node === 'box1'));
     assert.deepEqual(await told(page), [{ running: true, loaded: false, streams: 0 }]);
     await page.close();
