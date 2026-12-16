@@ -55,9 +55,12 @@ interface Request {
  * `full()` says so. `hold(name)` keeps the next transaction of a database from ending until it is
  * let go of, as a large write takes its time. `slow(value)` does so for every transaction that puts
  * `value`, as a record or as one written as a page went away, as a large value takes its time
- * wherever it is written.
+ * wherever it is written. A database `refuse(name)` names cannot be opened.
  */
-function database(full: () => boolean = () => false) {
+function database(
+  full: () => boolean = () => false,
+  refuse: (name: string) => boolean = () => false,
+) {
   const stores = new Map<string, Map<string, unknown>>();
   const queues = new Map<string, { queue: (() => void)[]; running: boolean }>();
   const held = new Map<string, Promise<void>>();
@@ -174,6 +177,7 @@ function database(full: () => boolean = () => false) {
       onblocked: null as Callback,
     };
     later(() => {
+      if (refuse(name)) return r.onerror?.();
       if (!known) r.onupgradeneeded?.();
       r.onsuccess?.();
     });
@@ -353,6 +357,27 @@ describe("the development host's storage", () => {
     expect(peek(RECORDS_DB, WORK)).toBe('large');
     expect(await browserStorage(local(), factory).read(WORK)).toBe('last');
     expect(await browserStorage(local(), factory).keys('den-kit:')).toEqual([WORK]);
+  });
+
+  it('reads what was saved as the page went away where the database for the copies it let go cannot be opened', async () => {
+    let refused = false;
+    const { factory } = database(undefined, name => refused && name === LET_GO_DB);
+    const page = new EventTarget();
+    const records = await hostRecords(browserStorage(local(), factory, page), 'den-kit:');
+    records.setItem(WORK, 'old');
+    await records.flush();
+    page.dispatchEvent(new Event('pagehide'));
+    records.setItem(WORK, 'latest');
+    records.setItem(PARTS, 'parts');
+    await records.flush();
+    await settle();
+    // The next page cannot open that database: what the page saved as it went away is still read,
+    // also a record kept nowhere else.
+    refused = true;
+    const next = browserStorage(local(), factory);
+    expect(await next.read(WORK)).toBe('latest');
+    expect(await next.read(PARTS)).toBe('parts');
+    expect((await next.keys('den-kit:')).sort()).toEqual([PARTS, WORK].sort());
   });
 
   it('a record written after the page goes away and comes back takes the place of one written as it went', async () => {

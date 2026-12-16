@@ -29,7 +29,11 @@ const LEAVING_DB = 'den-kit-records-leaving';
  * the record it saves, which the page would not live to finish either.
  */
 const LET_GO_DB = 'den-kit-records-let-go';
-/** Where records written as the page goes away are kept: what it saves then, and copies of the writes it lets go. */
+/**
+ * Where records written as the page goes away are kept: what it saves then, and copies of the writes
+ * it lets go. Where only one of their databases can be opened, that one keeps both, and what is in it
+ * is still read.
+ */
 interface Leaving {
   saved: IDBDatabase;
   letGo: IDBDatabase;
@@ -110,7 +114,7 @@ function idbRecords(
     return { tx, records: tx.objectStore(RECORDS) };
   };
   /** The databases records written as a page went away are kept in. */
-  const leftIn = leaving ? [leaving.saved, leaving.letGo] : [];
+  const leftIn = leaving ? [...new Set([leaving.saved, leaving.letGo])] : [];
   let gone = false;
   /** Lets go of each write on its way: committed, it is the browser's to finish. */
   const waiting = new Set<() => void>();
@@ -281,9 +285,11 @@ export function browserStorage(
     openDatabase(factory, RECORDS_DB, RECORDS),
     openDatabase(factory, LEAVING_DB, RECORDS),
     openDatabase(factory, LET_GO_DB, RECORDS),
-  ]).then(([d, saved, letGo]) =>
-    d ? idbRecords(d, saved && letGo ? { saved, letGo } : null, store, page) : localRecords(store),
-  );
+  ]).then(([d, saved, letGo]) => {
+    if (!d) return localRecords(store);
+    const opened = saved ?? letGo;
+    return idbRecords(d, opened && { saved: saved ?? opened, letGo: letGo ?? opened }, store, page);
+  });
   const memory = new Map<string, Uint8Array>();
   const run = async <T>(
     mode: IDBTransactionMode,
