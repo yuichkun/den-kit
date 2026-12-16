@@ -1,7 +1,7 @@
 # Troubleshooting
 
 What to try when den-kit makes no sound, cannot connect to AI, cannot start its code
-tools, or cannot save or update. For help running den-kit from source, see
+tools, cannot record a video, or cannot save or update. For help running den-kit from source, see
 [development.md](development.md).
 
 ## No sound
@@ -83,6 +83,20 @@ longer need and try the save or import again.
 When den-kit says as it opens that it **could not read some of what it saved**, what it saved
 stays as it was: den-kit saves no changes over it, and says that it could not save them. Quit
 den-kit and open it again to read it again.
+
+## A video cannot be recorded
+
+**Rec** shows what it cannot record here as greyed out, with the reason under it:
+
+- **This computer cannot make MP4 video**: den-kit encodes a video with the computer's own
+  H.264 and AAC encoders, and one of them is missing. Windows N editions have none until the
+  Media Feature Pack is installed from Windows' optional features; Linux has no AAC encoder.
+  **Audio** still records.
+- **Update your browser to record the UI alone**: the browser cannot make a video of one part
+  of a page. A current Chrome or Edge can; **Window** still records.
+
+If the browser's dialog offered another tab, a window or a screen and you chose it, den-kit
+stops and says that it records only its own screen: start again and choose this tab.
 
 ## Windows warns about the installer
 

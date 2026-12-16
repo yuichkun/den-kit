@@ -58,6 +58,8 @@ export interface Host {
   consent: Consent | Absent;
   /** Updates, quitting and restarting. */
   lifecycle: Lifecycle | Absent;
+  /** A video of den-kit's own page, for a recording. */
+  video: PageVideo | Absent;
   /** The names of the keys on the person's keyboard, for the shortcuts den-kit shows (keys.ts). */
   keys: KeyNames;
 }
@@ -169,6 +171,17 @@ export interface ScreenCapture {
   picture(rect: PageRect, maxSide: number, wanted: () => boolean): Promise<Picture>;
   /** Sharing ended from outside den-kit (the browser's own Stop sharing). */
   onEnded(listener: () => void): () => void;
+}
+
+/** Why a video did not start: the person said no when the host asked, the host refused it, or it failed. */
+export type VideoRefusal = { is: 'declined' } | { is: 'refused' | 'error'; message: string };
+/** A video of den-kit's own page as the person sees it, for a recording. */
+export interface PageVideo {
+  /**
+   * Starts the video after the person's click; the host may ask the person first. Gives a track of den-kit's
+   * own page and of nothing else, which ends when the person or the host stops it, or says why there is none.
+   */
+  start(): Promise<MediaStreamTrack | VideoRefusal>;
 }
 
 /**

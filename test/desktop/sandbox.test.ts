@@ -1,5 +1,6 @@
 // Exercise work origins and the window rules in Electron. Only the embedded
 // frames see the work's files. The page receives reports of blocked requests.
+// A video of the window goes to the page itself and to no frame inside it.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -82,6 +83,10 @@ out.midi = await settle(navigator.requestMIDIAccess().then(() => 'granted', e =>
   out.midiError = e.name;
   return 'denied';
 }));
+out.display = await settle(navigator.mediaDevices.getDisplayMedia({ video: true }).then(stream => {
+  stream.getTracks().forEach(track => track.stop());
+  return 'granted';
+}, () => 'denied'));
 out.tries = await Promise.all(tries);
 parent.postMessage(out, '*');
 // Leaving the frame: none of these may reach anywhere, not even an allowed origin.
@@ -247,6 +252,14 @@ describe('the sandbox in Electron', () => {
     const results = await page.evaluate(() => (window as any).results);
     assert.equal(results.devices.midiPermission, 'granted');
     assert.equal(results.allowed.midiPermission, 'denied');
+  });
+
+  it('gives a video of the window to the page itself, and to no code part', async () => {
+    await page.click('#own-video');
+    await page.waitForFunction(() => (window as any).ownVideo !== undefined);
+    assert.equal(await page.evaluate(() => (window as any).ownVideo), 'browser');
+    const results = await page.evaluate(() => (window as any).results);
+    assert.deepEqual([results.allowed.display, results.devices.display], ['denied', 'denied']);
   });
 
   it("devices follow the frame's work", async () => {

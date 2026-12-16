@@ -13,6 +13,7 @@ import { desktopStorage } from './storage.ts';
 import { desktopAccount } from './account.ts';
 import { workSandbox } from '../../sandbox/page.ts';
 import { windowCapture } from './window-capture.ts';
+import { pageVideo } from './page-video.ts';
 import { browserKeys } from './keys.ts';
 import { desktopCodeToolsError } from './code-tools-errors.ts';
 
@@ -80,6 +81,7 @@ const host: Host = {
   audio: absent(),
   consent: absent(),
   lifecycle,
+  video: pageVideo(),
   keys: browserKeys(),
 };
 // Checks open the page with ?noStart to begin on the starter instead of the start screen.

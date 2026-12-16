@@ -1,6 +1,7 @@
 // The desktop window's rules outside the frame's CSP: disable DNS prefetching,
 // block UDP and proxy WebRTC's TCP except to allowed hosts, keep code parts on
-// their origin and grant devices by origin. The server has no part in grants.
+// their origin, grant devices by origin, and give a video of the window to
+// den-kit's own page alone. The server has no part in grants.
 import type { App, Session, WebContents } from 'electron';
 import { createServer } from 'node:net';
 import { BOOT_PATH } from '../sandbox/paths.ts';
@@ -99,7 +100,7 @@ export async function applyWindowRules(options: {
       event.preventDefault();
   });
   function permitted(url: string, name: string, mainFrame: boolean, media: string[]) {
-    if (mainFrame) return allowedPermission(url, name, mainFrame);
+    if (mainFrame) return allowedPermission(appOrigin, url, name, mainFrame);
     const origin = workOrigin(url, appOrigin);
     const allowed = origin && grants.get(origin);
     return !!allowed && workPermission(allowed.devices, name, media);
@@ -125,6 +126,14 @@ export async function applyWindowRules(options: {
         ),
     ),
   );
+  // A video of the display is the window itself, and only for den-kit's own page: a frame inside it that
+  // asked would get the whole window, with den-kit around its own part.
+  session.setDisplayMediaRequestHandler((request, callback) => {
+    const frame = request.frame;
+    const own =
+      !!frame && frame === contents.mainFrame && URL.parse(frame.url)?.origin === appOrigin;
+    callback(own ? { video: frame } : null);
+  });
   return function permissions(value: unknown) {
     const { origin, allowed } = value as { origin: string; allowed: Allowed | null };
     if (typeof origin !== 'string' || workOrigin(origin, appOrigin) !== origin)

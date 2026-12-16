@@ -1,0 +1,93 @@
+// Starting a recording (takes.ts): the sound runs first, the sound alone becomes a WAV file, and a video
+// that cannot start says why. Making the video needs a browser's encoders (docs/development.md, "Checks and
+// tests").
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { ref } from 'vue';
+import { availability, type Environment, type Feature } from '../../../../src/host/availability.ts';
+import type { Host, PageVideo } from '../../../../src/host/index.ts';
+import type { Heard } from '../../../../src/sound/tap.ts';
+import { NotStarted } from '../../../../src/editor/record/recorder.ts';
+import { beginTake } from '../../../../src/editor/record/takes.ts';
+
+function session(video: PageVideo | null, more: Partial<Environment> = {}, running = true) {
+  let heard: (piece: Heard) => void = () => {};
+  const stop = vi.fn(async () => {});
+  const listen = vi.fn((to: (piece: Heard) => void) => {
+    heard = to;
+    return stop;
+  });
+  const environment: Environment = {
+    host: (video ? { video } : {}) as Host,
+    browser: { videoFile: 'yes', elementCapture: true },
+    account: ['recording-unmarked'],
+    ...more,
+  };
+  return {
+    play: (left: number[], right: number[]) =>
+      heard({ channels: [Float32Array.from(left), Float32Array.from(right)], heardAt: 0 }),
+    stop,
+    listen,
+    engine: { listen } as never,
+    engineMessage: ref('The audio device is busy.'),
+    ensureAudio: vi.fn(async () => running),
+    feature: <F extends Feature>(feature: F) => availability(feature, environment),
+  };
+}
+const refusal = (begin: Promise<unknown>) =>
+  begin.then(
+    () => null,
+    (error: unknown) => (error instanceof NotStarted ? [error.kind, error.message] : error),
+  );
+
+describe('starting a recording', () => {
+  it('starts the sound first, and says why when the sound does not start', async () => {
+    const off = session(null, {}, false);
+    expect(await refusal(beginTake(off, { target: 'audio' }, vi.fn()))).toEqual([
+      'error',
+      'The audio device is busy.',
+    ]);
+    expect(off.listen).not.toHaveBeenCalled();
+  });
+
+  it('records the sound alone as a WAV file of what the speakers got', async () => {
+    const from = session(null);
+    const take = await beginTake(from, { target: 'audio' }, vi.fn());
+    from.play([0.25, 0.5], [-0.25, -0.5]);
+    from.play([0.75], [-0.75]);
+    const { file, extension } = await take.finish();
+    expect(from.stop).toHaveBeenCalledOnce();
+    expect(extension).toBe('wav');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    expect([...new Float32Array(bytes.slice(58).buffer)]).toEqual([
+      0.25, -0.25, 0.5, -0.5, 0.75, -0.75,
+    ]);
+  });
+
+  it('says why a video cannot be recorded here, without asking the host', async () => {
+    const start = vi.fn();
+    const from = session({ start }, { browser: { videoFile: 'no', elementCapture: true } });
+    expect(await refusal(beginTake(from, { target: 'window', mark: true }, vi.fn()))).toEqual([
+      'warn',
+      'This computer cannot make MP4 video.',
+    ]);
+    const noHost = session(null);
+    expect(await refusal(beginTake(noHost, { target: 'window', mark: true }, vi.fn()))).toEqual([
+      'warn',
+      'den-kit cannot record its screen here.',
+    ]);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('says nothing when the person declined, and what the host says when it refused or failed', async () => {
+    const begin = (start: PageVideo['start']) =>
+      refusal(beginTake(session({ start }), { target: 'window', mark: true }, vi.fn()));
+    expect(await begin(async () => ({ is: 'declined' }))).toEqual(['declined', '']);
+    expect(
+      await begin(async () => ({ is: 'refused', message: 'den-kit records only its own screen.' })),
+    ).toEqual(['warn', 'den-kit records only its own screen.']);
+    expect(await begin(async () => ({ is: 'error', message: 'No picture.' }))).toEqual([
+      'error',
+      'No picture.',
+    ]);
+  });
+});

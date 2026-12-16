@@ -64,6 +64,8 @@ const props = defineProps<{
   edit: boolean;
   focus?: boolean;
   previewColor?: ColourPreview | null;
+  /** The UI stays in Play: a video of the plugin screen is being recorded. */
+  playOnly?: boolean;
 }>();
 const emit = defineEmits<{
   (e: 'update:edit', value: boolean): void;
@@ -748,7 +750,12 @@ const selectionBox = computed(() => {
         <button
           :class="{ active: edit }"
           data-testid="plugin-edit"
-          :title="`Edit the UI (${keyName('mod+E')} switches)`"
+          :disabled="playOnly"
+          :title="
+            playOnly
+              ? 'The UI stays in Play while it is recorded'
+              : `Edit the UI (${keyName('mod+E')} switches)`
+          "
           @click="emit('update:edit', true)"
         >
           Edit

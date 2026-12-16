@@ -1,0 +1,57 @@
+// Starting the recording the person chose (recorder.ts, Take): what each is made from, and the file it
+// ends as.
+import type { AudioEngine } from '../../sound/audio-engine.ts';
+import type { KitSession } from '../session.ts';
+import { NotStarted, type Choice, type Take } from './recorder.ts';
+import { videoTake } from './video-take.ts';
+import { interleave, wavFile } from './wav.ts';
+
+/** The rate the engine's sound runs at (audio-engine.ts). */
+const SAMPLE_RATE = 48000;
+
+/** The sound alone: what the speakers get from now on, as a WAV file. */
+export function soundTake(engine: AudioEngine, lost: () => void): Take {
+  const pieces: Float32Array<ArrayBuffer>[] = [];
+  const stop = engine.listen(piece => pieces.push(interleave(piece.channels)), lost);
+  return {
+    async finish() {
+      await stop();
+      return { file: wavFile(pieces, 2, SAMPLE_RATE), extension: 'wav' };
+    },
+  };
+}
+
+/**
+ * Starts what the person chose. The sound starts first if it does not run yet: a recording is of the sound
+ * as it plays. Throws NotStarted with what to say when there is no recording.
+ */
+export async function beginTake(
+  session: Pick<KitSession, 'engine' | 'engineMessage' | 'ensureAudio' | 'feature'>,
+  choice: Choice,
+  ended: (says?: string) => void,
+): Promise<Take> {
+  if (!(await session.ensureAudio())) throw new NotStarted('error', session.engineMessage.value);
+  if (choice.target === 'audio')
+    return soundTake(session.engine, () =>
+      ended('The recording ended early: den-kit could no longer record the sound.'),
+    );
+  const video = session.feature(choice.target === 'ui' ? 'recordUI' : 'recordWindow');
+  if (video.is === 'unavailable') throw new NotStarted('warn', video.says.reason);
+  const track = await video.pageVideo.start();
+  if ('is' in track) {
+    if (track.is === 'declined') throw new NotStarted('declined');
+    throw new NotStarted(track.is === 'refused' ? 'warn' : 'error', track.message);
+  }
+  try {
+    if (choice.target === 'ui') {
+      const screen = await RestrictionTarget.fromElement(choice.screen);
+      await (track as BrowserCaptureMediaStreamTrack).restrictTo(screen);
+    }
+    // Only an account that may leave the mark off records without it.
+    const mark = choice.mark || session.feature('recordUnmarked').is === 'unavailable';
+    return await videoTake(session.engine, track, mark, ended);
+  } catch (error) {
+    track.stop();
+    throw error;
+  }
+}

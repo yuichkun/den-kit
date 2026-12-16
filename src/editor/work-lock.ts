@@ -2,7 +2,6 @@
 // disk until it opens another work or closes. Both locks span the origin.
 import { watch } from 'vue';
 import type { Host } from '../host/index.ts';
-import { availability } from '../host/availability.ts';
 import type { KitSession } from './session.ts';
 
 /** The runtime's conversation ID for each work. Only the runtime keeps the conversation. */
@@ -60,7 +59,7 @@ export class WorkLock {
 // away and undoing would put a new work in history, so abandon that snapshot.
 export async function pruneWorkState(
   host: Host,
-  session: Pick<KitSession, 'loadEpoch' | 'doc'>,
+  session: Pick<KitSession, 'loadEpoch' | 'doc' | 'feature'>,
   saved: string | null,
 ) {
   const locks = globalThis.navigator?.locks;
@@ -83,7 +82,7 @@ export async function pruneWorkState(
     }
   };
 
-  const tools = availability('codeTools', { host });
+  const tools = session.feature('codeTools');
   const factory = tools.is === 'available' ? tools.workspace : null;
   const prefixes = ['den-kit:allowed:', 'den-kit:built-parts:'];
   const pending = new Set(factory?.staleDisks?.() ?? []);
@@ -99,7 +98,7 @@ export async function pruneWorkState(
     });
   }
 
-  const withAI = availability('ai', { host });
+  const withAI = session.feature('ai');
   if (withAI.is !== 'available' || !current()) return;
   const { ai } = withAI;
   const keys = await host.storage.keys(CONVERSATION_KEY);

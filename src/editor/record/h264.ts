@@ -57,6 +57,28 @@ export function avcConfig(sps: Uint8Array, pps: Uint8Array): Uint8Array {
   return Uint8Array.from([1, profile, sps[2]!, sps[3]!, 0xff, ...sets, ...high]);
 }
 
+/** A frame as an encoder gave it, and whether a player can start at it. */
+export interface Encoded {
+  data: Uint8Array<ArrayBuffer>;
+  key: boolean;
+}
+
+/**
+ * The frames of an encoder as an MP4 file holds them, with the decoder's configuration. An encoder that
+ * gives the configuration beside its frames (`beside`) gives them as NAL units behind their lengths already;
+ * one that does not gives a byte stream. Null when there is no frame, or no configuration anywhere.
+ */
+export function videoSamples(
+  frames: readonly Encoded[],
+  beside: Uint8Array | null,
+): { config: Uint8Array; samples: Encoded[] } | null {
+  if (!frames.length) return null;
+  if (beside) return { config: beside, samples: [...frames] };
+  const converted = frames.map(frame => ({ ...fromByteStream(frame.data), key: frame.key }));
+  const config = converted.find(frame => frame.config)?.config;
+  return config ? { config, samples: converted.map(({ data, key }) => ({ data, key })) } : null;
+}
+
 /**
  * One frame of a byte stream as an MP4 file holds it, and the decoder's configuration when the frame
  * carries one (a key frame does).

@@ -7,6 +7,7 @@ import { expect, waitFor } from 'storybook/test';
 import { LlmController } from '../ai/llm.ts';
 import { AiRequests } from '../ai/requests.ts';
 import type { AI, AIState } from '../host/ai.ts';
+import type { Environment } from '../host/availability.ts';
 import { absent } from '../host/part.ts';
 // App.vue before the styles, as in start.ts: the components' styles come before the shell's.
 import './App.vue';
@@ -63,14 +64,15 @@ function silentCompiler(): WorkerLike {
  * Stories make no sound: the engine only keeps the held notes, so the keyboard shows them, and
  * gives scopes and meters nothing to draw.
  */
-function silentEngine(): AudioEngine {
+function silentEngine(running: boolean): AudioEngine {
   const engine = {
-    running: false,
+    running,
     heldNotes: [] as number[],
     outAnalyser: null,
     probeAnalysers: [],
-    start: async () => false,
+    start: async () => running,
     dispose: async () => {},
+    listen: () => async () => {},
     setParam() {},
     setAssets() {},
     setTestSignal() {},
@@ -145,12 +147,19 @@ export function withAI(session: KitSession): KitSession {
   return session;
 }
 
-/** A session on `doc` (the Bass starter unless given), with no storage and no sound. */
-export function storySession(doc: PatchDocument = starter('bass', catalog)): KitSession {
+/**
+ * A session on `doc` (the Bass starter unless given), with no storage and no sound. `where` says what its
+ * features are checked against, and whether its engine says that it runs (it stays silent).
+ */
+export function storySession(
+  doc: PatchDocument = starter('bass', catalog),
+  where: { environment?: Environment; running?: boolean } = {},
+): KitSession {
   const session = new KitSession({
     storage: null,
     createWorker: () => silentCompiler() as unknown as Worker,
-    engine: silentEngine(),
+    engine: silentEngine(where.running ?? false),
+    environment: where.environment,
   });
   // Keep the session's own work ID so stories using the same starter do not contend for its lock.
   session.replace({ ...doc, id: session.doc.value.id }, 'Story', false);

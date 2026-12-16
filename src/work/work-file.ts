@@ -19,10 +19,14 @@ export const WORK_FILE_FORMAT = 'den-kit/work';
 export const WORK_FILE_VERSION = 1;
 /** The extension of a work file. */
 export const WORK_FILE_EXTENSION = '.denkit';
-/** The file name a work is exported under: its name, with letters and digits of any script kept. */
-export function workFileName(name: string): string {
+/** A work's name as the start of a file name, with letters and digits of any script kept. */
+export function fileStem(name: string): string {
   const stem = name.replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_');
-  return `${/[\p{L}\p{N}]/u.test(stem) ? stem : 'work'}${WORK_FILE_EXTENSION}`;
+  return /[\p{L}\p{N}]/u.test(stem) ? stem : 'work';
+}
+/** The file name a work is exported under. */
+export function workFileName(name: string): string {
+  return fileStem(name) + WORK_FILE_EXTENSION;
 }
 const RECORD = 'work.json';
 const CONTENTS = 'contents/';
