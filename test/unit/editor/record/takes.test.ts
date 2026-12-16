@@ -24,7 +24,7 @@ function session(video: PageVideo | null, more: Partial<Environment> = {}, runni
   };
   return {
     play: (left: number[], right: number[]) =>
-      heard({ channels: [Float32Array.from(left), Float32Array.from(right)], heardAt: 0 }),
+      heard({ channels: [Float32Array.from(left), Float32Array.from(right)], madeAt: 0 }),
     stop,
     listen,
     engine: { listen } as never,

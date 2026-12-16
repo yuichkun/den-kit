@@ -118,8 +118,8 @@ the sound to `screen`.
   the audio thread and kept as it is. A video is the host's video of den-kit's own page
   ([Interfaces](#interfaces), Page video), or of the plugin screen alone within it, encoded in
   the page with the browser's H.264 and AAC encoders into an MP4 file. The sound is a video's
-  clock: each thirtieth of a second of sound gets the newest picture the page had shown by
-  then.
+  clock: each thirtieth of a second of sound gets the newest picture the page had shown when
+  that sound was made.
 - A host may run den-kit's sound inside its own audio, as a DAW does for a plugin
   ([Interfaces](#interfaces), Host audio). den-kit then starts its sound as it opens, an
   effect hears the host's audio, and its output goes to the host.

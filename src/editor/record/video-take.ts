@@ -1,7 +1,10 @@
 // A video recording: pictures of den-kit's page at a fixed frame rate with the sound, as an MP4 file.
 // The sound is the clock. Each thirtieth of a second of sound gets one frame: the newest picture the page had
-// shown by the time that sound is heard. A page that does not change sends no new picture, and its last one
-// is used again, so the video is as long as its sound.
+// shown when that sound was made (sound-clock.ts), so that a key going down and its note are together in the
+// file whatever the listener's device adds on the way to the speakers. A picture reaches the video about a
+// frame of the display after the page drew it, so a sound is up to a frame of the video ahead of what shows
+// it. A page that does not change sends no new picture, and its last one is used again, so the video is as
+// long as its sound.
 import type { AudioEngine } from '../../sound/audio-engine.ts';
 import type { Heard } from '../../sound/tap.ts';
 import { AUDIO, FPS, videoConfig, videoSize } from './format.ts';
@@ -10,6 +13,7 @@ import { videoSamples, type Encoded } from './h264.ts';
 import { markCorner, markReady } from './mark.ts';
 import { AAC_FRAME, mp4File, type AudioTrack } from './mp4.ts';
 import { NotStarted, type Take } from './recorder.ts';
+import { soundClock } from './sound-clock.ts';
 
 /** A picture of the page and when the page showed it, on the page's clock. */
 interface Shown {
@@ -17,7 +21,7 @@ interface Shown {
   at: number;
 }
 
-/** How long the pictures have to arrive after the sound they belong to, in seconds. */
+/** How long the pictures have to arrive after the sound they belong to was made, in seconds. */
 const PICTURE_WAIT = 0.1;
 /** How long the first picture may take, in milliseconds. */
 const FIRST_PICTURE_MS = 5000;
@@ -113,16 +117,15 @@ export async function videoTake(
   });
   audioEncoder.configure(AUDIO);
 
-  /** When the first sample of the recording is heard, on the page's clock. */
-  let began: number | null = null;
+  const clock = soundClock(AUDIO.sampleRate);
   let samples = 0;
   let frames = 0;
 
   /** Encodes the frame of the `index`th thirtieth of a second. */
   const encodeFrame = (index: number) => {
-    const heardAt = began! + (index * 1000) / FPS;
+    const madeAt = clock.madeAt((index * AUDIO.sampleRate) / FPS);
     // Pictures older than the newest one the page had shown by then are no longer needed.
-    while (shown.length > 1 && shown[1]!.at <= heardAt) shown.shift()!.frame.close();
+    while (shown.length > 1 && shown[1]!.at <= madeAt) shown.shift()!.frame.close();
     const { frame } = shown[0]!;
     const fit = Math.min(width / frame.displayWidth, height / frame.displayHeight);
     const w = frame.displayWidth * fit;
@@ -145,7 +148,7 @@ export async function videoTake(
 
   const heard = (piece: Heard) => {
     if (over) return;
-    began ??= piece.heardAt;
+    clock.piece(samples, piece.madeAt);
     const [left, right] = piece.channels;
     const data = new Float32Array(left.length * 2);
     data.set(left);
@@ -193,7 +196,7 @@ export async function videoTake(
       over = true;
       try {
         // An encoder that failed is closed: the video is what was encoded until then.
-        if (began !== null && videoEncoder.state === 'configured')
+        if (samples > 0 && videoEncoder.state === 'configured')
           encodeFramesTo(Math.max(1, Math.round((samples / AUDIO.sampleRate) * FPS)) / FPS);
         if (videoEncoder.state === 'configured') await videoEncoder.flush();
         if (audioEncoder.state === 'configured') await audioEncoder.flush();
