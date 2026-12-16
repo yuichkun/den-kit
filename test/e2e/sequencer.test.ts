@@ -28,7 +28,7 @@ async function settle(page: Page) {
   await page.waitForFunction(
     () => {
       const k = (window as unknown as K).__kit;
-      return k.compileStatus.value !== 'waiting' && k.compileStatus.value !== 'compiling';
+      return k.compile.value.is !== 'waiting' && k.compile.value.is !== 'compiling';
     },
     null,
     { timeout: 60000 },

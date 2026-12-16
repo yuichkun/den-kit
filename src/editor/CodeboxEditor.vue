@@ -326,7 +326,7 @@ const add = (list: PortRow[], stem: string) => {
           <h4>Problems</h4>
           <div v-if="!issues.length" class="muted">
             None.
-            {{ session.compileStatus.value === 'compiling' ? 'Compiling…' : '' }}
+            {{ session.compile.value.is === 'compiling' ? 'Compiling…' : '' }}
           </div>
           <div
             v-for="(i, k) in issues"

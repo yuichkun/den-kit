@@ -41,7 +41,7 @@ async function settle(page: Page) {
   await page.waitForFunction(
     () => {
       const k = (window as unknown as K).__kit;
-      return k.compileStatus.value !== 'waiting' && k.compileStatus.value !== 'compiling';
+      return k.compile.value.is !== 'waiting' && k.compile.value.is !== 'compiling';
     },
     null,
     { timeout: 60000 },
@@ -637,7 +637,7 @@ describe('audio assets in the sound', () => {
     assert.equal(r.ok, true, JSON.stringify(r.error));
     await settle(page);
     const status = await kit(page, k => ({
-      status: k.compileStatus.value,
+      status: k.compile.value.is,
       issues: k.compileIssues.value,
     }));
     assert.equal(status.status, 'ok', JSON.stringify(status));

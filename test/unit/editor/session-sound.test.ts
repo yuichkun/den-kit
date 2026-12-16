@@ -62,12 +62,13 @@ describe('a sound that could not start', () => {
     });
     session.replace(starter('bass', catalog), 'Bass', false);
     await session.compileNow();
-    expect(session.compileStatus.value).toBe('error');
-    expect(session.compileMessage.value).toMatch(/could not start.*No room for another processor/);
+    expect(session.compile.value).toEqual({
+      is: 'error',
+      message: expect.stringMatching(/could not start.*No room for another processor/),
+    });
     // Audio starts again: the compiled sound is loaded as it is, and it starts this time.
     expect(await session.enableAudio()).toBe(true);
     expect(sound.currentHash).toBe(session.generated.value.hash);
-    expect(session.compileStatus.value).toBe('ok');
-    expect(session.compileMessage.value).toBe('Compiled in 1.20 s');
+    expect(session.compile.value).toEqual({ is: 'ok' });
   });
 });

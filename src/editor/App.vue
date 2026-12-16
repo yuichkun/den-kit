@@ -305,20 +305,6 @@ function fullscreenChange() {
 }
 
 // One small status in the corner: quiet when all is well, words only when it matters.
-const status = computed(() => {
-  const s = session.compileStatus.value,
-    msg = session.compileMessage.value;
-  if (s === 'compiling' || s === 'waiting') return { cls: 'busy', text: 'Compiling…', title: msg };
-  if (s === 'error') return { cls: 'error', text: 'Error', title: msg };
-  if (s === 'empty') return { cls: 'muted', text: 'Nothing to play', title: msg };
-  if (s === 'ok')
-    return {
-      cls: 'ok',
-      text: `✓ ${(session.lastCompileMs.value / 1000).toFixed(1)} s`,
-      title: msg,
-    };
-  return { cls: 'muted', text: '', title: '' };
-});
 // The estimated load, only once it is worth a glance (copies and parts can make a patch heavy).
 const load = computed(() => {
   const cpu = session.validation.value.cost.cpu;
@@ -334,8 +320,9 @@ const banner = computed(() => {
     );
   for (const i of session.issues.value)
     if (!i.node && i.severity === 'error') lines.push(i.message);
-  if (session.compileStatus.value === 'error' && !session.compileIssues.value.some(i => i.node))
-    lines.push(session.compileMessage.value);
+  const compile = session.compile.value;
+  if (compile.is === 'error' && !session.compileIssues.value.some(i => i.node))
+    lines.push(compile.message);
   return [...new Set(lines)].slice(0, 3);
 });
 
@@ -709,9 +696,6 @@ async function importPatch(e: Event) {
         title="Estimated CPU load. Actual performance depends on your computer. The inspector shows each module's estimate."
         >{{ load.text }}</span
       >
-      <span class="status" :class="status.cls" data-testid="compile-status" :title="status.title">{{
-        status.text
-      }}</span>
       <button v-if="noAI" class="ai-toggle" data-testid="ai-open" popovertarget="ai-entrance">
         ✦ AI
       </button>

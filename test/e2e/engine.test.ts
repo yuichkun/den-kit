@@ -44,7 +44,7 @@ async function settle(page: Page) {
   await page.waitForFunction(
     () => {
       const k = (window as unknown as K).__kit;
-      return k.compileStatus.value !== 'waiting' && k.compileStatus.value !== 'compiling';
+      return k.compile.value.is !== 'waiting' && k.compile.value.is !== 'compiling';
     },
     null,
     { timeout: 60000 },
@@ -139,7 +139,7 @@ describe('audio engine', () => {
     await kit(page, k => k.commit([{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.5 }]));
     await page.waitForTimeout(100);
     assert.equal(await kit(page, k => k.compiler.stats.started), started);
-    assert.equal(await kit(page, k => k.compileStatus.value), 'ok');
+    assert.equal(await kit(page, k => k.compile.value.is), 'ok');
     const value = await kit(page, async k => {
       await new Promise(r => setTimeout(r, 50));
       return (k.engine as any).current.node.params.gain1_gain.value;
@@ -457,9 +457,7 @@ describe('audio engine', () => {
     await kit(page, k =>
       k.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'sine' }]),
     );
-    await page.waitForFunction(
-      () => (window as unknown as K).__kit.compileStatus.value === 'error',
-    );
+    await page.waitForFunction(() => (window as unknown as K).__kit.compile.value.is === 'error');
     assert.match(
       (await page.textContent('[data-testid=banner]')) ?? '',
       /could not start.*No room for another processor/,
@@ -469,7 +467,7 @@ describe('audio engine', () => {
       k.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value: 'saw' }]),
     );
     await page.waitForFunction(
-      () => (window as unknown as K).__kit.compileStatus.value === 'ok',
+      () => (window as unknown as K).__kit.compile.value.is === 'ok',
       null,
       {
         timeout: 60000,
@@ -500,7 +498,7 @@ describe('audio engine', () => {
       k.replace(emptyDocument('Untitled'), 'New patch');
     });
     await page.waitForFunction(
-      () => (window as unknown as K).__kit.compileStatus.value === 'empty',
+      () => (window as unknown as K).__kit.compile.value.is === 'empty',
       null,
       { timeout: 30000 },
     );
@@ -562,9 +560,9 @@ export default defineSubgraph(() => ({
     );
     await settle(page);
     assert.equal(
-      await kit(page, k => k.compileStatus.value),
+      await kit(page, k => k.compile.value.is),
       'ok',
-      await kit(page, k => k.compileMessage.value),
+      await kit(page, k => k.compile.value.message),
     );
     await page.waitForFunction(() => {
       const k = (window as unknown as K).__kit;
@@ -890,7 +888,7 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
       /48 kHz/,
       'the overlay explains it',
     );
-    assert.equal(await kit(page, k => k.compileStatus.value), 'ok');
+    assert.equal(await kit(page, k => k.compile.value.is), 'ok');
     await page.close();
   });
 

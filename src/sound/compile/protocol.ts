@@ -27,7 +27,6 @@ export interface Artifact {
   compileMs: number;
 }
 export type CompileResponse =
-  | { id: number; phase: string }
   | { id: number; result: Artifact }
   | { id: number; error: { message: string; issues: Issue[] } };
 

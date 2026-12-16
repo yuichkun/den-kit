@@ -128,7 +128,10 @@ import { CONVERSATION_KEY, WorkLock } from './work-lock.ts';
 import type { PodSession } from '../workspace/pod-session.ts';
 import type { CodeParts } from './code-parts.ts';
 
-export type CompileStatus = 'idle' | 'waiting' | 'compiling' | 'ok' | 'error' | 'empty';
+/** Where the sound of the work as it is stands. Only a refusal has something to say: the reason. */
+export type CompileState =
+  | { is: 'idle' | 'waiting' | 'compiling' | 'ok' | 'empty' }
+  | { is: 'error'; message: string };
 export interface Toast {
   id: number;
   kind: 'info' | 'warn' | 'error';
@@ -218,10 +221,8 @@ export class KitSession {
     const last = this.partPath.value.at(-1);
     return last ? this.doc.value.nodes[last]?.part : undefined;
   });
-  readonly compileStatus = ref<CompileStatus>('idle');
-  readonly compileMessage = ref('');
+  readonly compile = shallowRef<CompileState>({ is: 'idle' });
   readonly compileIssues = shallowRef<Issue[]>([]);
-  readonly lastCompileMs = ref(0);
   readonly wasmBytes = ref(0);
   readonly engineState = ref<EngineState>('off');
   readonly engineMessage = ref('Audio is off.');
@@ -1457,7 +1458,7 @@ export class KitSession {
 
   private scheduleCompile() {
     if (this.compileTimer) clearTimeout(this.compileTimer);
-    this.compileStatus.value = 'waiting';
+    this.compile.value = { is: 'waiting' };
     this.compileTimer = setTimeout(() => {
       this.compileTimer = null;
       void this.compileNow();
@@ -1505,57 +1506,40 @@ export class KitSession {
     if (!generated.source) {
       this.compileIssues.value = [];
       const blocking = generated.issues.filter(i => i.severity === 'error');
-      if (blocking.length) {
-        this.compileStatus.value = 'error';
-        this.compileMessage.value = blocking[0]!.message;
-      } else {
-        this.compileStatus.value = 'empty';
-        this.compileMessage.value =
-          generated.issues.find(i => i.code === 'nothing-to-compile')?.message ??
-          'Nothing to play.';
+      if (blocking.length) this.compile.value = { is: 'error', message: blocking[0]!.message };
+      else {
+        this.compile.value = { is: 'empty' };
         this.engine.unload();
       }
       return null;
     }
     const serial = ++this.compileSerial;
-    const previousStatus = { status: this.compileStatus.value, message: this.compileMessage.value };
-    this.compileStatus.value = 'compiling';
-    this.compileMessage.value = 'Compiling…';
+    const previous = this.compile.value;
+    this.compile.value = { is: 'compiling' };
     try {
-      const artifact = await this.compiler.compile(
-        generated,
-        compileInputs(doc, generated),
-        phase => {
-          // Only the latest compile, while it is what the toolbar shows, says how far it got.
-          if (serial === this.compileSerial && this.compileStatus.value === 'compiling')
-            this.compileMessage.value = `${phase}…`;
-        },
-      );
+      const artifact = await this.compiler.compile(generated, compileInputs(doc, generated));
       if (this.generated.value.hash !== artifact.hash) return artifact; // a newer edit is on its way
       this.compileIssues.value = [];
-      this.lastCompileMs.value = artifact.compileMs;
       this.wasmBytes.value = artifact.wasm.byteLength;
-      this.compileStatus.value = 'ok';
-      this.compileMessage.value = `Compiled in ${(artifact.compileMs / 1000).toFixed(2)} s`;
+      this.compile.value = { is: 'ok' };
       if (this.engine.running) await this.loadIntoEngine(artifact);
       return artifact;
     } catch (error) {
       if (error instanceof CompileFailure && error.kind === 'superseded') {
-        // Superseded by something other than a newer compileNow: do not leave "Compiling…" behind.
-        if (serial === this.compileSerial && !this.compileTimer) {
-          const cached = this.compiler.cached(this.generated.value.hash);
-          this.compileStatus.value = cached
-            ? 'ok'
-            : previousStatus.status === 'compiling' || previousStatus.status === 'waiting'
-              ? 'idle'
-              : previousStatus.status;
-          this.compileMessage.value = cached ? 'Compiled' : previousStatus.message;
-        }
+        // Superseded by something other than a newer compileNow: do not leave it compiling.
+        if (serial === this.compileSerial && !this.compileTimer)
+          this.compile.value = this.compiler.cached(this.generated.value.hash)
+            ? { is: 'ok' }
+            : previous.is === 'compiling' || previous.is === 'waiting'
+              ? { is: 'idle' }
+              : previous;
         return null;
       }
       if (this.generated.value.hash !== generated.hash) return null;
-      this.compileStatus.value = 'error';
-      this.compileMessage.value = error instanceof Error ? error.message : String(error);
+      this.compile.value = {
+        is: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      };
       this.compileIssues.value = error instanceof CompileFailure ? error.issues : [];
       return null;
     }
@@ -1576,11 +1560,9 @@ export class KitSession {
       if (
         this.generated.value.hash === artifact.hash &&
         this.engine.currentHash === artifact.hash &&
-        this.compileStatus.value === 'error'
-      ) {
-        this.compileStatus.value = 'ok';
-        this.compileMessage.value = `Compiled in ${(artifact.compileMs / 1000).toFixed(2)} s`;
-      }
+        this.compile.value.is === 'error'
+      )
+        this.compile.value = { is: 'ok' };
     } catch (error) {
       this.toast(
         'error',
@@ -1588,8 +1570,10 @@ export class KitSession {
       );
       // What plays is not this patch: say so where a patch that does not compile says it, until a load succeeds.
       if (this.generated.value.hash !== artifact.hash) return;
-      this.compileStatus.value = 'error';
-      this.compileMessage.value = `The sound of this version could not start, so den-kit keeps playing the last one that did: ${error instanceof Error ? error.message : String(error)}`;
+      this.compile.value = {
+        is: 'error',
+        message: `The sound of this version could not start, so den-kit keeps playing the last one that did: ${error instanceof Error ? error.message : String(error)}`,
+      };
     }
   }
 
@@ -1614,7 +1598,7 @@ export class KitSession {
       const artifact = this.compiler.cached(this.generated.value.hash);
       if (artifact) await this.loadIntoEngine(artifact);
       // A compile already on its way loads itself once audio runs; do not start a second one.
-      else if (this.compileStatus.value !== 'compiling' && this.compileStatus.value !== 'waiting')
+      else if (this.compile.value.is !== 'compiling' && this.compile.value.is !== 'waiting')
         await this.compileNow();
     } finally {
       this.soundWork--;

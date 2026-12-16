@@ -6,7 +6,7 @@ import type { ListenReport } from '../analysis.ts';
 import type { RenderRequest, RenderResponse } from './protocol.ts';
 
 export interface RenderWorkerLike {
-  onmessage: ((event: { data: RenderResponse | { id: number; phase: string } }) => void) | null;
+  onmessage: ((event: { data: RenderResponse }) => void) | null;
   onerror: ((event: { message?: string; preventDefault?: () => void }) => void) | null;
   postMessage(message: RenderRequest): void;
   terminate(): void;
@@ -78,8 +78,7 @@ export class RenderClient {
     const worker = this.createWorker();
     worker.onmessage = event => {
       const data = event.data;
-      if (worker !== this.worker || !this.current || data.id !== this.current.id || 'phase' in data)
-        return;
+      if (worker !== this.worker || !this.current || data.id !== this.current.id) return;
       if ('error' in data) {
         this.fail(data.id, new RenderFailure(data.error.message, data.error.issues));
         return;

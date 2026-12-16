@@ -148,7 +148,6 @@ worker.onmessage = async event => {
       return;
     }
     if (request.codeboxes.length) {
-      worker.postMessage({ id, phase: 'checking codebox types' });
       project ??= createTypeProject(types);
       const issues = request.codeboxes.flatMap(b =>
         project!.checkCodebox(b.node, b.code, b.inputs, b.outputs),
@@ -158,7 +157,6 @@ worker.onmessage = async event => {
         return;
       }
     }
-    worker.postMessage({ id, phase: 'compiling' });
     const started = performance.now();
     let processor;
     try {
