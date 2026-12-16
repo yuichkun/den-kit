@@ -3,6 +3,34 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.9.0 — 2026-12-16
+
+Record your work as you play it. **Rec** in the toolbar records the sound
+alone as a WAV file, or a video of den-kit's whole window or of the plugin
+screen alone, with the sound, as an MP4 file. den-kit saves it under the
+work's name.
+
+- While you choose, a frame on the screen shows what the video will hold.
+- A video carries a small den-kit mark in a corner. Clear **den-kit mark**
+  before you start to leave it off.
+- A video of the plugin screen goes on while you look at Sound or Code, and
+  the plugin screen stays in Play until you stop. It is sharpest when the
+  plugin screen is large on the screen.
+- What this computer cannot record is greyed out, with the reason under it.
+  In a browser, choose this tab when the browser asks to share one.
+- A recording stops at 10 minutes.
+
+The toolbar no longer shows how long the last compile took. Errors are shown
+as before.
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.9.0-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.9.0-web.zip` includes the browser editor,
+  share player and the files for serving code parts. Use `den-kit-0.9.0-web.zip.sha256`
+  to verify the download.
+
 ## 0.8.0 — 2026-12-15
 
 Settings is easier to find your way around. It has sections for **AI**,
