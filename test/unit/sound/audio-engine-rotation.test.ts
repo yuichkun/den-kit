@@ -448,6 +448,28 @@ describe('listening to what the speakers get', () => {
     await engine.dispose();
   });
 
+  it('settles every call of its end when the last piece has come, not before', async () => {
+    const engine = await running({});
+    const heard = vi.fn();
+    const stop = engine.listen(heard, vi.fn());
+    FakeTap.made[0]!.left = 960;
+    const first = stop();
+    const again = stop();
+    expect(again).toBe(first);
+    expect(heard).not.toHaveBeenCalled();
+    await again;
+    expect(heard).toHaveBeenCalledOnce();
+    await engine.dispose();
+  });
+
+  it('does not begin while a sound still plays in a context that was replaced', async () => {
+    const engine = await running({ rotateAfterNodes: 2 });
+    await handedOverInVain(engine);
+    expect(() => engine.listen(vi.fn(), vi.fn())).toThrow(/loaded again/);
+    expect(FakeTap.made).toHaveLength(0);
+    await engine.dispose();
+  });
+
   it('ends only the copy it began, even when the next one is given to the same listener', async () => {
     const engine = await running({});
     const heard = vi.fn();
