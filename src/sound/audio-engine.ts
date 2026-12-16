@@ -8,7 +8,8 @@
 // The context is replaced now and then (shouldRotate): it cannot unload a module, and a
 // disposed node's processor keeps running, and keeps its memory, until its context closes.
 // The sound plays on in the old context, with its volume, health mute and input, until the
-// next swap crossfades into the new one.
+// next swap crossfades into the new one. While something listens to what the speakers get
+// (`listen`), the context is not replaced for upkeep, so that what is heard has no gap.
 import { createNode, type CompiledProcessor, type UnworkletNode } from '@unworklet/core';
 import { makeWorkletNamespaceFromMeta } from '@unworklet/core/worklet';
 import type { Artifact } from './compile/protocol.ts';
@@ -23,6 +24,7 @@ import {
 } from './assets.ts';
 
 import { readOutput, type OutputSettings } from '../work/output.ts';
+import { prepareTap, tap, type Heard, type Tap } from './tap.ts';
 
 export type EngineState = 'off' | 'starting' | 'running' | 'suspended' | 'error';
 /**
@@ -71,6 +73,12 @@ export interface EngineEvents {
   error?: (message: string) => void;
   /** The context a start left waiting has begun to run: a start now succeeds. */
   startable?: () => void;
+}
+
+/** One call of `listen`: who gets the copy, and who is told when it is lost. Each call has its own. */
+interface Listener {
+  heard: (piece: Heard) => void;
+  lost: () => void;
 }
 
 /** A host that runs the sound inside its own audio (src/host, HostAudio): it makes the contexts and passes the audio input in. */
@@ -164,6 +172,8 @@ export class AudioEngine {
   private rotating: Promise<void> | null = null;
   /** Where a host runs the audio: a context it made that does not run yet. The next start goes on with it. */
   private unstarted: AudioContext | null = null;
+  /** Who gets a copy of what the speakers get (`listen`), and the tap in the current context that makes it. */
+  private listening: { to: Listener; tap: Tap } | null = null;
   /** Assets on their way to a processor, and an audio input being opened. */
   private unsettled = new Set<Promise<void>>();
   private assetLoads: AssetLoad[] = [];
@@ -248,6 +258,8 @@ export class AudioEngine {
           : `den-kit needs a 48 kHz AudioContext; this device gave ${ctx.sampleRate} Hz. Set your audio output to 48 kHz and reload.`,
       );
     }
+    // Without the tap the sound plays as it does with it; only `listen` cannot work.
+    await prepareTap(ctx).catch(() => {});
     return ctx;
   }
 
@@ -270,6 +282,16 @@ export class AudioEngine {
     clipper.connect(this.outAnalyser);
     this.master.connect(this.output.clip ? clipper : this.outAnalyser);
     this.outAnalyser.connect(ctx.destination);
+    if (this.listening) {
+      // The tap of the context before this one has given its last piece (rotate): the copy goes on here.
+      const { to } = this.listening;
+      try {
+        this.listening = { to, tap: tap(ctx, this.outAnalyser, to.heard) };
+      } catch {
+        this.listening = null;
+        to.lost();
+      }
+    }
     this.inputBus = new GainNode(ctx, { gain: 0 });
     ctx.onstatechange = () => {
       if (this.ctx !== ctx) return;
@@ -284,6 +306,34 @@ export class AudioEngine {
       else if (ctx.state === 'closed' && this.ctx === ctx)
         this.setState('error', 'Audio device closed.');
     };
+  }
+
+  /**
+   * A copy of what the speakers get from now on, in order and unchanged: `heard` gets it piece by piece. The
+   * function it returns ends the copy, and settles when the last piece has been given, however often it is
+   * called. Where a load is tried again in a new context, the copy is of the old context to its last piece
+   * and then of the new one. `lost` is called when the copy ends by itself, because the new context cannot
+   * be listened to.
+   * Throws when audio is not running, when something listens already, when the context cannot be listened
+   * to, or while a sound still plays in a context that is being replaced: the copy would be without it.
+   */
+  listen(heard: (piece: Heard) => void, lost: () => void): () => Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx || !this.outAnalyser || !this.running) throw new Error('Audio is not running.');
+    if (this.listening) throw new Error('The sound is already being recorded.');
+    if (this.rotating || [this.current, ...this.fading].some(live => live && live.ctx !== ctx))
+      throw new Error('The sound is being loaded again. Try again in a moment.');
+    const to: Listener = { heard, lost };
+    this.listening = { to, tap: tap(ctx, this.outAnalyser, heard) };
+    let ended: Promise<void> | null = null;
+    const end = async () => {
+      const current = this.listening;
+      // The copy may have ended by itself, and something else may listen by now.
+      if (current?.to !== to) return;
+      this.listening = null;
+      await current.tap.stop();
+    };
+    return () => (ended ??= end());
   }
 
   get running() {
@@ -318,6 +368,7 @@ export class AudioEngine {
    * it waits for a quiet moment, so that the context is seldom replaced while someone plays.
    */
   private shouldRotate(hash: string): boolean {
+    if (this.listening) return false;
     if (this.stats.registrations >= this.options.rotateAfter && !this.urls.has(hash)) return true;
     const limit = this.options.rotateAfterNodes;
     return this.made >= limit || (this.made >= limit / 2 && this.quiet());
@@ -547,6 +598,8 @@ export class AudioEngine {
       await ctx.close().catch(() => {});
       throw error;
     }
+    // What the old context played is given to its end before the copy goes on in the new one (`listen`).
+    if (this.listening) await this.listening.tap.stop();
     // Let go of meanwhile (dispose): the new context has no use.
     if (this.ctx !== old) {
       await ctx.close().catch(() => {});
@@ -1126,6 +1179,7 @@ export class AudioEngine {
       URL.revokeObjectURL(wasmUrl);
     }
     this.urls.clear();
+    this.listening = null;
     await this.ctx?.close().catch(() => {});
     this.ctx = null;
     await this.unstarted?.close().catch(() => {});

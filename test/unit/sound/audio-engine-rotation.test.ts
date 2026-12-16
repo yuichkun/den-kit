@@ -1,7 +1,8 @@
 // When the audio engine replaces its AudioContext: every node made counts (a disposed node's processor keeps
 // running until its context closes), a quiet moment is taken when there is one, the sound plays on in the old
 // context until the swap, with its volume, health mute, stop (⌘.) and input, and a node that cannot be made is
-// tried once more in a new context while its load is still the newest.
+// tried once more in a new context while its load is still the newest. And listening to what the speakers get
+// (`listen`): the copy has no gap, because the context is not replaced for upkeep while it is made.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createNode } from '@unworklet/core';
 import { AudioEngine, type EngineOptions, type LoadInfo } from '../../../src/sound/audio-engine.ts';
@@ -54,6 +55,13 @@ class FakeContext {
   createBuffer() {
     return { getChannelData: () => new Float32Array(48000) };
   }
+  /** Whether the context takes the module of the tap that copies what the speakers get. */
+  static tappable = true;
+  audioWorklet = {
+    addModule: async () => {
+      if (!FakeContext.tappable) throw new Error('No module can be loaded.');
+    },
+  };
 }
 
 /** Every connection made, from node to node. */
@@ -87,6 +95,31 @@ class FakeAnalyser extends FakeNode {
   }
 }
 
+/** The tap that copies what the speakers get: `give` posts a piece as its processor does. */
+class FakeTap extends FakeNode {
+  static made: FakeTap[] = [];
+  /** The frame of the piece the processor still holds when it is asked for what is left; null for none. */
+  left: number | null = null;
+  port = {
+    onmessage: null as ((event: { data: unknown }) => void) | null,
+    // Asked for what is left, the processor gives it, and answers that nothing more comes.
+    postMessage: () =>
+      queueMicrotask(() => {
+        if (this.left !== null) this.give(this.left);
+        this.port.onmessage?.({ data: null });
+      }),
+  };
+  constructor(context: FakeContext) {
+    super(context);
+    FakeTap.made.push(this);
+  }
+  /** Posts a piece that begins at `frame` of its context; its samples say which piece it is. */
+  give(frame: number) {
+    const piece = { left: Float32Array.of(frame), right: Float32Array.of(-frame), frame };
+    this.port.onmessage?.({ data: piece });
+  }
+}
+
 /** A processor that cannot be made in a context that already made this many nodes, as when its memory runs out. */
 let roomFor = Infinity;
 const made: Array<{
@@ -98,6 +131,8 @@ const made: Array<{
 
 beforeEach(() => {
   FakeContext.made = [];
+  FakeContext.tappable = true;
+  FakeTap.made = [];
   made.length = 0;
   wires.length = 0;
   roomFor = Infinity;
@@ -105,6 +140,7 @@ beforeEach(() => {
   vi.stubGlobal('GainNode', FakeNode);
   vi.stubGlobal('AnalyserNode', FakeAnalyser);
   vi.stubGlobal('WaveShaperNode', FakeNode);
+  vi.stubGlobal('AudioWorkletNode', FakeTap);
   vi.stubGlobal('OscillatorNode', FakeSource);
   vi.stubGlobal('AudioBufferSourceNode', FakeSource);
   vi.mocked(createNode).mockImplementation((async (ctx: FakeContext) => {
@@ -377,6 +413,127 @@ describe('replacing the audio context', () => {
     expect(wires.some(([, to]) => to === bus())).toBe(false);
     expect(old.gain.value).toBe(1);
     engine.setTestSignal('off');
+    await engine.dispose();
+  });
+});
+
+describe('listening to what the speakers get', () => {
+  it('copies what the output plays, and says when each piece was made', async () => {
+    const engine = await running({});
+    const heard = vi.fn();
+    const stop = engine.listen(heard, vi.fn());
+    const tap = FakeTap.made[0]!;
+    expect(wires).toContainEqual([engine.outAnalyser, tap]);
+    // The context has run for a while: a piece that begins at its frame 4800 was made 100 ms after it started.
+    const started = performance.now() - FakeContext.made[0]!.currentTime * 1000;
+    tap.give(4800);
+    expect(heard).toHaveBeenCalledOnce();
+    const [piece] = heard.mock.calls[0]!;
+    expect(piece.channels).toEqual([Float32Array.of(4800), Float32Array.of(-4800)]);
+    expect(piece.madeAt).toBeCloseTo(started + 100, 0);
+    await stop();
+    tap.give(96000);
+    expect(heard).toHaveBeenCalledOnce();
+    await engine.dispose();
+  });
+
+  it('listens to one thing at a time, and only while audio runs', async () => {
+    const off = new AudioEngine();
+    expect(() => off.listen(vi.fn(), vi.fn())).toThrow('Audio is not running.');
+    const engine = await running({});
+    const stop = engine.listen(vi.fn(), vi.fn());
+    expect(() => engine.listen(vi.fn(), vi.fn())).toThrow(/already/);
+    await stop();
+    await engine.listen(vi.fn(), vi.fn())();
+    await engine.dispose();
+  });
+
+  it('settles every call of its end when the last piece has come, not before', async () => {
+    const engine = await running({});
+    const heard = vi.fn();
+    const stop = engine.listen(heard, vi.fn());
+    FakeTap.made[0]!.left = 960;
+    const first = stop();
+    const again = stop();
+    expect(again).toBe(first);
+    expect(heard).not.toHaveBeenCalled();
+    await again;
+    expect(heard).toHaveBeenCalledOnce();
+    await engine.dispose();
+  });
+
+  it('does not begin while a sound still plays in a context that was replaced', async () => {
+    const engine = await running({ rotateAfterNodes: 2 });
+    await handedOverInVain(engine);
+    expect(() => engine.listen(vi.fn(), vi.fn())).toThrow(/loaded again/);
+    expect(FakeTap.made).toHaveLength(0);
+    await engine.dispose();
+  });
+
+  it('ends only the copy it began, even when the next one is given to the same listener', async () => {
+    const engine = await running({});
+    const heard = vi.fn();
+    const first = engine.listen(heard, vi.fn());
+    await first();
+    const second = engine.listen(heard, vi.fn());
+    await first();
+    FakeTap.made[1]!.give(0);
+    expect(heard).toHaveBeenCalledOnce();
+    expect(() => engine.listen(vi.fn(), vi.fn())).toThrow(/already/);
+    await second();
+    await engine.dispose();
+  });
+
+  it('does not replace the context for upkeep while something listens, and does once it stopped', async () => {
+    const engine = await running({ rotateAfterNodes: 4 });
+    const stop = engine.listen(vi.fn(), vi.fn());
+    engine.noteOn(48);
+    await swaps(engine, 6);
+    expect(FakeContext.made).toHaveLength(1);
+    await stop();
+    await engine.load(artifact('a'), info());
+    expect(FakeContext.made).toHaveLength(2);
+    await engine.dispose();
+  });
+
+  it('goes on in the context a load is tried again in, after the last piece of the old one', async () => {
+    const engine = await running({ rotateAfterNodes: 100 });
+    const heard = vi.fn();
+    const lost = vi.fn();
+    engine.listen(heard, lost);
+    // The old context's tap still holds a piece when the context is replaced.
+    FakeTap.made[0]!.left = 4800;
+    roomFor = 3;
+    await swaps(engine, 3);
+    await engine.load(artifact('a'), info());
+    expect(FakeContext.made).toHaveLength(2);
+    expect(FakeTap.made).toHaveLength(2);
+    expect(FakeTap.made[1]!.context).toBe(FakeContext.made[1]);
+    FakeTap.made[1]!.give(0);
+    expect(heard.mock.calls.map(([piece]) => piece.channels[0][0])).toEqual([4800, 0]);
+    expect(lost).not.toHaveBeenCalled();
+    await engine.dispose();
+  });
+
+  it('says that the copy is lost when the new context cannot be listened to', async () => {
+    const engine = await running({ rotateAfterNodes: 100 });
+    const lost = vi.fn();
+    engine.listen(vi.fn(), lost);
+    FakeContext.tappable = false;
+    roomFor = 3;
+    await swaps(engine, 3);
+    await engine.load(artifact('a'), info());
+    expect(lost).toHaveBeenCalledOnce();
+    expect(engine.currentHash).toBe('a');
+    await engine.dispose();
+  });
+
+  it('plays where the tap cannot be loaded, and refuses to listen there', async () => {
+    FakeContext.tappable = false;
+    const engine = await running({});
+    await engine.load(artifact('a'), info());
+    expect(engine.currentHash).toBe('a');
+    expect(() => engine.listen(vi.fn(), vi.fn())).toThrow('den-kit cannot record its sound here.');
     await engine.dispose();
   });
 });
