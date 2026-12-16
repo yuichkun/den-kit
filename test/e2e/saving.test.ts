@@ -93,10 +93,17 @@ describe("the development host's storage", () => {
       (window as any).__kit.commit([{ op: 'setProjectFiles', files }]);
     });
     await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
-    // The large record goes on its way; the change after it is saved as the page goes away.
+    // The large record goes on its way; the change after it, which takes the large files out again, is
+    // saved as the page goes away. A browser does not always finish a save of tens of megabytes as a page
+    // goes away (docs/usage.md), so what is saved then is small.
     await kit(page, k => {
       k.saveNow();
-      k.commit([{ op: 'setName', name: 'After the large save' }]);
+      const files: Record<string, null> = {};
+      for (let i = 0; i < 40; i++) files[`src/large${i}.ts`] = null;
+      k.commit([
+        { op: 'setProjectFiles', files },
+        { op: 'setName', name: 'After the large save' },
+      ]);
     });
     await reloadKit(page);
     await page.waitForFunction(
@@ -104,6 +111,7 @@ describe("the development host's storage", () => {
       null,
       { timeout: 120000 },
     );
+    assert.equal(await kit(page, k => 'src/large0.ts' in k.doc.value.files), false);
     await page.close();
   });
 
