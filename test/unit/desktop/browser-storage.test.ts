@@ -53,12 +53,18 @@ interface Request {
  * one at a time in the order they were made, as readwrite transactions on one store do; a
  * transaction ends once its requests, and those its callbacks made, are done. Writes fail while
  * `full()` says so. `hold(name)` keeps the next transaction of a database from ending until it is
- * let go of, as a large write takes its time.
+ * let go of, as a large write takes its time. `slow(value)` does so for every transaction that puts
+ * `value`, as a record or as one written as a page went away, as a large value takes its time
+ * wherever it is written. A database `refuse(name)` names cannot be opened.
  */
-function database(full: () => boolean = () => false) {
+function database(
+  full: () => boolean = () => false,
+  refuse: (name: string) => boolean = () => false,
+) {
   const stores = new Map<string, Map<string, unknown>>();
   const queues = new Map<string, { queue: (() => void)[]; running: boolean }>();
   const held = new Map<string, Promise<void>>();
+  const slowed = new Map<unknown, Promise<void>>();
   const later = (fn: () => void) => setTimeout(fn, 0);
   /** Commits by database. */
   const stats = { commits: {} as Record<string, number> };
@@ -86,6 +92,8 @@ function database(full: () => boolean = () => false) {
           objectStore: () => store,
         };
         const pending: (() => boolean)[] = [];
+        /** The values this transaction puts. */
+        const puts: unknown[] = [];
         let failed = false;
         const request = (run: (r: Request) => boolean): Request => {
           const r: Request = { onsuccess: null, onerror: null };
@@ -111,8 +119,9 @@ function database(full: () => boolean = () => false) {
               r.onsuccess?.();
               return true;
             }),
-          put: (value: unknown, key: string) =>
-            request(r => {
+          put: (value: unknown, key: string) => {
+            puts.push(value);
+            return request(r => {
               if (full()) {
                 // As Chromium raises it: a QuotaExceededError with no message.
                 r.error = new DOMException('', 'QuotaExceededError');
@@ -122,7 +131,8 @@ function database(full: () => boolean = () => false) {
               data.set(key, value);
               r.onsuccess?.();
               return true;
-            }),
+            });
+          },
           delete: (query: string | KeyRange) =>
             request(r => {
               for (const key of data.keys()) if (matches(key, query)) data.delete(key);
@@ -135,6 +145,9 @@ function database(full: () => boolean = () => false) {
         const step = () =>
           later(async () => {
             if (hold) await hold;
+            for (const [value, until] of slowed)
+              if (puts.some(put => put === value || (put as { value?: unknown })?.value === value))
+                await until;
             const run = pending.shift();
             if (run && !failed) {
               if (!run()) failed = true;
@@ -164,6 +177,7 @@ function database(full: () => boolean = () => false) {
       onblocked: null as Callback,
     };
     later(() => {
+      if (refuse(name)) return r.onerror?.();
       if (!known) r.onupgradeneeded?.();
       r.onsuccess?.();
     });
@@ -181,12 +195,18 @@ function database(full: () => boolean = () => false) {
     held.set(name, new Promise<void>(resolve => (letGo = resolve)));
     return letGo;
   };
+  const slow = (value: unknown) => {
+    let letGo = () => {};
+    slowed.set(value, new Promise<void>(resolve => (letGo = resolve)));
+    return letGo;
+  };
   /** What a database holds now, outside any transaction. */
   const peek = (name: string, key: string) => stores.get(name)?.get(key);
   type Left = { value: unknown; at: number; by: string };
-  /** The records written as pages went away for `key`, outside any transaction. */
+  /** The records written as pages went away for `key`, saved or let go, outside any transaction. */
   const lefts = (key: string) =>
-    [...(stores.get(LEAVING_DB) ?? [])]
+    [LEAVING_DB, LET_GO_DB]
+      .flatMap(name => [...(stores.get(name) ?? [])])
       .filter(([entry]) => entry.startsWith(`${key}\u0000`))
       .map(([, found]) => found as Left);
   /** The value of the newest of them: by when it was asked for, then by page. */
@@ -195,13 +215,14 @@ function database(full: () => boolean = () => false) {
       (n, l) => (!n || n.at < l.at || (n.at === l.at && n.by < l.by) ? l : n),
       undefined,
     )?.value;
-  return { factory, stats, hold, peek, left, lefts };
+  return { factory, stats, hold, slow, peek, left, lefts };
 }
 
 const WORK = 'den-kit:editor:work';
 const PARTS = 'den-kit:editor:my-parts';
 const RECORDS_DB = 'den-kit-records';
 const LEAVING_DB = 'den-kit-records-leaving';
+const LET_GO_DB = 'den-kit-records-let-go';
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 const pageshow = () => Object.assign(new Event('pageshow'), { persisted: true });
 const local = () => records();
@@ -312,19 +333,20 @@ describe("the development host's storage", () => {
   });
 
   it('keeps what is saved as the page goes away, though the write before it is still on its way', async () => {
-    const { factory, hold, peek, left } = database();
+    const { factory, slow, peek, left } = database();
     const page = new EventTarget();
     const records = await hostRecords(browserStorage(local(), factory, page), 'den-kit:');
     records.setItem(WORK, 'first');
     await records.flush();
-    // A large record on its way when the page goes away; the page saves the work as it goes.
-    const letGo = hold(RECORDS_DB);
+    // A large record on its way when the page goes away, which takes its time wherever it is written;
+    // the page saves the work as it goes.
+    const letGo = slow('large');
     records.setItem(WORK, 'large');
     await settle();
     page.dispatchEvent(new Event('pagehide'));
     records.setItem(WORK, 'last');
-    // Nothing waits for the large write: what is saved last is in the browser's hands at once,
-    // and kept where no write is on its way.
+    // Nothing waits for the large write, or for the copy of it the page lets go: what is saved last is
+    // in the browser's hands at once, and kept where no write is on its way.
     await records.flush();
     await settle();
     expect(left(WORK)).toBe('last');
@@ -335,6 +357,27 @@ describe("the development host's storage", () => {
     expect(peek(RECORDS_DB, WORK)).toBe('large');
     expect(await browserStorage(local(), factory).read(WORK)).toBe('last');
     expect(await browserStorage(local(), factory).keys('den-kit:')).toEqual([WORK]);
+  });
+
+  it('reads what was saved as the page went away where the database for the copies it let go cannot be opened', async () => {
+    let refused = false;
+    const { factory } = database(undefined, name => refused && name === LET_GO_DB);
+    const page = new EventTarget();
+    const records = await hostRecords(browserStorage(local(), factory, page), 'den-kit:');
+    records.setItem(WORK, 'old');
+    await records.flush();
+    page.dispatchEvent(new Event('pagehide'));
+    records.setItem(WORK, 'latest');
+    records.setItem(PARTS, 'parts');
+    await records.flush();
+    await settle();
+    // The next page cannot open that database: what the page saved as it went away is still read,
+    // also a record kept nowhere else.
+    refused = true;
+    const next = browserStorage(local(), factory);
+    expect(await next.read(WORK)).toBe('latest');
+    expect(await next.read(PARTS)).toBe('parts');
+    expect((await next.keys('den-kit:')).sort()).toEqual([PARTS, WORK].sort());
   });
 
   it('a record written after the page goes away and comes back takes the place of one written as it went', async () => {

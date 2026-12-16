@@ -354,6 +354,9 @@ While the code tools are stopped, the editor can display the last successful bui
 - BrowserPod needs recent WebAssembly features.
 - Only one window or tab can use the same autosave at a time. To switch tabs,
   close the first one and reload the other.
+- In a browser, a change made just before the page closes or reloads can be lost when the
+  work's text files hold tens of megabytes: the browser does not always finish so large a
+  save as the page goes away.
 - Each work has its own project disk. Starting a new work can take time while
   den-kit installs its packages. You can keep editing the patch during setup.
 - The code tools reach the internet only while den-kit installs the packages

@@ -205,6 +205,7 @@ export async function openKit(
           // The host's records (desktop/page/storage.ts): den-kit opens them once this is done.
           indexedDB.deleteDatabase('den-kit-records');
           indexedDB.deleteDatabase('den-kit-records-leaving');
+          indexedDB.deleteDatabase('den-kit-records-let-go');
         }
       } catch {
         /* ignore */
