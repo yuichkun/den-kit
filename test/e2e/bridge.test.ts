@@ -60,7 +60,14 @@ describe('without a bridge', () => {
   it('opens the editor without a bridge or AI', async () => {
     const { page, errors } = await openKit(h);
     assert.equal((await waitCompiled(page)).status, 'ok');
-    assert.equal(await kit(page, k => k.host.ai.kind), 'none');
+    assert.deepEqual(await kit(page, k => k.feature('ai')), {
+      is: 'unavailable',
+      says: {
+        reason: 'Use the den-kit app to make music with AI.',
+        link: { label: 'Get the app', url: 'https://github.com/yuichkun/den-kit/releases/latest' },
+      },
+    });
+    assert.equal(await page.getByTestId('ai-open').count(), 1);
     assert.equal(await page.getByTestId('ai-input').count(), 0);
     assert.deepEqual(errors, []);
     await page.close();
