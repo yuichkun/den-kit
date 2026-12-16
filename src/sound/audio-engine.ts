@@ -310,24 +310,30 @@ export class AudioEngine {
 
   /**
    * A copy of what the speakers get from now on, in order and unchanged: `heard` gets it piece by piece. The
-   * function it returns ends the copy, and settles when the last piece has been given. Where a load is tried
-   * again in a new context, the copy is of the old context to its last piece and then of the new one. `lost`
-   * is called when the copy ends by itself, because the new context cannot be listened to.
-   * Throws when audio is not running, when something listens already, or when the context cannot be
-   * listened to.
+   * function it returns ends the copy, and settles when the last piece has been given, however often it is
+   * called. Where a load is tried again in a new context, the copy is of the old context to its last piece
+   * and then of the new one. `lost` is called when the copy ends by itself, because the new context cannot
+   * be listened to.
+   * Throws when audio is not running, when something listens already, when the context cannot be listened
+   * to, or while a sound still plays in a context that is being replaced: the copy would be without it.
    */
   listen(heard: (piece: Heard) => void, lost: () => void): () => Promise<void> {
-    if (!this.ctx || !this.outAnalyser || !this.running) throw new Error('Audio is not running.');
+    const ctx = this.ctx;
+    if (!ctx || !this.outAnalyser || !this.running) throw new Error('Audio is not running.');
     if (this.listening) throw new Error('The sound is already being recorded.');
+    if (this.rotating || [this.current, ...this.fading].some(live => live && live.ctx !== ctx))
+      throw new Error('The sound is being loaded again. Try again in a moment.');
     const to: Listener = { heard, lost };
-    this.listening = { to, tap: tap(this.ctx, this.outAnalyser, heard) };
-    return async () => {
+    this.listening = { to, tap: tap(ctx, this.outAnalyser, heard) };
+    let ended: Promise<void> | null = null;
+    const end = async () => {
       const current = this.listening;
-      // Something else may listen by now: the copy this function ended is not that one.
+      // The copy may have ended by itself, and something else may listen by now.
       if (current?.to !== to) return;
       this.listening = null;
       await current.tap.stop();
     };
+    return () => (ended ??= end());
   }
 
   get running() {
