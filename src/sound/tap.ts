@@ -2,11 +2,15 @@
 // (tap-processor.js) reads what a node plays and posts it to the page in pieces.
 import processor from './tap-processor.js?raw';
 
-/** A piece of what was played: its samples by channel (left, right), and when its first one is heard. */
+/** A piece of what was played: its samples by channel (left, right), and when its first one was made. */
 export interface Heard {
   channels: [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>];
-  /** On the page's clock (performance.now), with the way to the speakers counted in. */
-  heardAt: number;
+  /**
+   * On the page's clock (performance.now): when the context made the sample, which is when what the page
+   * showed and what the sound is belong together. How long the sound then takes to the speakers is the
+   * listener's device's own, and is not counted in.
+   */
+  madeAt: number;
 }
 
 export interface Tap {
@@ -46,11 +50,9 @@ export function tap(ctx: AudioContext, from: AudioNode, heard: (piece: Heard) =>
   let last: (() => void) | null = null;
   node.port.onmessage = ({ data }: MessageEvent<TapMessage>) => {
     if (!data) return last?.();
-    const at = ctx.getOutputTimestamp();
-    const heardAt =
-      (at.performanceTime ?? performance.now()) +
-      (data.frame / ctx.sampleRate - (at.contextTime ?? ctx.currentTime)) * 1000;
-    heard({ channels: [data.left, data.right], heardAt });
+    // The context is at `currentTime` now, so the piece began that much earlier than now.
+    const madeAt = performance.now() - (ctx.currentTime - data.frame / ctx.sampleRate) * 1000;
+    heard({ channels: [data.left, data.right], madeAt });
   };
   const end = async () => {
     // A context that no longer runs may not answer.

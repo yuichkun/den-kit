@@ -62,9 +62,6 @@ class FakeContext {
       if (!FakeContext.tappable) throw new Error('No module can be loaded.');
     },
   };
-  getOutputTimestamp() {
-    return { contextTime: 0, performanceTime: 1000 };
-  }
 }
 
 /** Every connection made, from node to node. */
@@ -116,8 +113,9 @@ class FakeTap extends FakeNode {
     super(context);
     FakeTap.made.push(this);
   }
+  /** Posts a piece that begins at `frame` of its context; its samples say which piece it is. */
   give(frame: number) {
-    const piece = { left: Float32Array.of(0.5), right: Float32Array.of(-0.5), frame };
+    const piece = { left: Float32Array.of(frame), right: Float32Array.of(-frame), frame };
     this.port.onmessage?.({ data: piece });
   }
 }
@@ -420,17 +418,19 @@ describe('replacing the audio context', () => {
 });
 
 describe('listening to what the speakers get', () => {
-  it('copies what the output plays, and says when each piece is heard', async () => {
+  it('copies what the output plays, and says when each piece was made', async () => {
     const engine = await running({});
     const heard = vi.fn();
     const stop = engine.listen(heard, vi.fn());
     const tap = FakeTap.made[0]!;
     expect(wires).toContainEqual([engine.outAnalyser, tap]);
-    tap.give(48000);
-    expect(heard).toHaveBeenCalledExactlyOnceWith({
-      channels: [Float32Array.of(0.5), Float32Array.of(-0.5)],
-      heardAt: 2000,
-    });
+    // The context has run for a while: a piece that begins at its frame 4800 was made 100 ms after it started.
+    const started = performance.now() - FakeContext.made[0]!.currentTime * 1000;
+    tap.give(4800);
+    expect(heard).toHaveBeenCalledOnce();
+    const [piece] = heard.mock.calls[0]!;
+    expect(piece.channels).toEqual([Float32Array.of(4800), Float32Array.of(-4800)]);
+    expect(piece.madeAt).toBeCloseTo(started + 100, 0);
     await stop();
     tap.give(96000);
     expect(heard).toHaveBeenCalledOnce();
@@ -488,7 +488,7 @@ describe('listening to what the speakers get', () => {
     expect(FakeTap.made).toHaveLength(2);
     expect(FakeTap.made[1]!.context).toBe(FakeContext.made[1]);
     FakeTap.made[1]!.give(0);
-    expect(heard.mock.calls.map(([piece]) => piece.heardAt)).toEqual([1100, 1000]);
+    expect(heard.mock.calls.map(([piece]) => piece.channels[0][0])).toEqual([4800, 0]);
     expect(lost).not.toHaveBeenCalled();
     await engine.dispose();
   });
