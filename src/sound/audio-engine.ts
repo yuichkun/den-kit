@@ -8,7 +8,8 @@
 // The context is replaced now and then (shouldRotate): it cannot unload a module, and a
 // disposed node's processor keeps running, and keeps its memory, until its context closes.
 // The sound plays on in the old context, with its volume, health mute and input, until the
-// next swap crossfades into the new one.
+// next swap crossfades into the new one. While something listens to what the speakers get
+// (`listen`), the context is not replaced for upkeep, so that what is heard has no gap.
 import { createNode, type CompiledProcessor, type UnworkletNode } from '@unworklet/core';
 import { makeWorkletNamespaceFromMeta } from '@unworklet/core/worklet';
 import type { Artifact } from './compile/protocol.ts';
@@ -23,6 +24,7 @@ import {
 } from './assets.ts';
 
 import { readOutput, type OutputSettings } from '../work/output.ts';
+import { prepareTap, tap, type Heard, type Tap } from './tap.ts';
 
 export type EngineState = 'off' | 'starting' | 'running' | 'suspended' | 'error';
 /**
@@ -164,6 +166,8 @@ export class AudioEngine {
   private rotating: Promise<void> | null = null;
   /** Where a host runs the audio: a context it made that does not run yet. The next start goes on with it. */
   private unstarted: AudioContext | null = null;
+  /** Who gets a copy of what the speakers get, and the tap in the current context that makes it. */
+  private listening: { heard: (piece: Heard) => void; lost: () => void; tap: Tap } | null = null;
   /** Assets on their way to a processor, and an audio input being opened. */
   private unsettled = new Set<Promise<void>>();
   private assetLoads: AssetLoad[] = [];
@@ -248,6 +252,8 @@ export class AudioEngine {
           : `den-kit needs a 48 kHz AudioContext; this device gave ${ctx.sampleRate} Hz. Set your audio output to 48 kHz and reload.`,
       );
     }
+    // Without the tap the sound plays as it does with it; only `listen` cannot work.
+    await prepareTap(ctx).catch(() => {});
     return ctx;
   }
 
@@ -270,6 +276,16 @@ export class AudioEngine {
     clipper.connect(this.outAnalyser);
     this.master.connect(this.output.clip ? clipper : this.outAnalyser);
     this.outAnalyser.connect(ctx.destination);
+    if (this.listening) {
+      // The context before this one closes with its tap; what is heard goes on from this one.
+      const { heard, lost } = this.listening;
+      try {
+        this.listening = { heard, lost, tap: tap(ctx, this.outAnalyser, heard) };
+      } catch {
+        this.listening = null;
+        lost();
+      }
+    }
     this.inputBus = new GainNode(ctx, { gain: 0 });
     ctx.onstatechange = () => {
       if (this.ctx !== ctx) return;
@@ -283,6 +299,25 @@ export class AudioEngine {
         this.setState('running', 'Audio running.');
       else if (ctx.state === 'closed' && this.ctx === ctx)
         this.setState('error', 'Audio device closed.');
+    };
+  }
+
+  /**
+   * A copy of what the speakers get from now on, in order and unchanged: `heard` gets it piece by piece. The
+   * function it returns ends the copy, and settles when the last piece has been given. `lost` is called when
+   * the copy ends by itself, because a context that replaced the one it began in cannot be listened to.
+   * Throws when audio is not running, when something listens already, or when the context cannot be
+   * listened to.
+   */
+  listen(heard: (piece: Heard) => void, lost: () => void): () => Promise<void> {
+    if (!this.ctx || !this.outAnalyser || !this.running) throw new Error('Audio is not running.');
+    if (this.listening) throw new Error('The sound is already being recorded.');
+    this.listening = { heard, lost, tap: tap(this.ctx, this.outAnalyser, heard) };
+    return async () => {
+      const current = this.listening;
+      if (current?.heard !== heard) return;
+      this.listening = null;
+      await current.tap.stop();
     };
   }
 
@@ -318,6 +353,7 @@ export class AudioEngine {
    * it waits for a quiet moment, so that the context is seldom replaced while someone plays.
    */
   private shouldRotate(hash: string): boolean {
+    if (this.listening) return false;
     if (this.stats.registrations >= this.options.rotateAfter && !this.urls.has(hash)) return true;
     const limit = this.options.rotateAfterNodes;
     return this.made >= limit || (this.made >= limit / 2 && this.quiet());
@@ -1126,6 +1162,7 @@ export class AudioEngine {
       URL.revokeObjectURL(wasmUrl);
     }
     this.urls.clear();
+    this.listening = null;
     await this.ctx?.close().catch(() => {});
     this.ctx = null;
     await this.unstarted?.close().catch(() => {});
