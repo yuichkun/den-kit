@@ -120,8 +120,12 @@ function hostChecks(): string[] {
 
 /** Where code may read whether a host has a part (src/host/index.ts, Absent): the table, and what it reads with. */
 const PART_READERS = ['src/host/availability.ts', 'src/host/part.ts'].map(path => join(root, path));
-/** Ways code reads it: part.ts's readers, and the mark of what stands in a part's place. */
+/**
+ * Ways code reads it: a part a host may lack taken from the host, part.ts's readers, and the mark of what
+ * stands in a part's place. A part taken from the host is always there to a check for it, missing or not.
+ */
 const PART_READS = [
+  /\bhost(?:\?|!)?\.(?:ai|account|workspace|sandbox|fetch|audio|consent|lifecycle)\b/,
   /import\s*\{[^}]*\b(part|isAbsent)\b[^}]*\}\s*from\s*['"][^'"]*\/part\.ts['"]/,
   /['"]absent['"]\s+in\b/,
   /\.absent\b/,
