@@ -24,7 +24,7 @@ import { starter } from '../../src/work/starters.ts';
 import type { KitSession } from '../../src/editor/session.ts';
 import { connectFakePod } from '../../test/fakes/pod/client.ts';
 import type { PodHost } from '../../src/host/workspace.ts';
-import { PodSession } from '../../src/workspace/pod-session.ts';
+import { PodSession, statusFix, statusMessage } from '../../src/workspace/pod-session.ts';
 import { starterPart, withTemplate } from '../../src/workspace/template.ts';
 import { LlmWorkspace } from '../../src/ai/llm-workspace.ts';
 import { startFakePod, type FakePod } from '../fakes/pod/fake-pod.ts';
@@ -192,7 +192,7 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
 
   it('boots: writes the template, git init, npm install, starts the project builder', async () => {
     await pod.ensure();
-    expect(pod.state.value).toBe('ready');
+    expect(pod.status.value.is).toBe('ready');
     const t = pod.timings.value;
     expect(t.installMs).toBeGreaterThan(0);
     expect(t.builderMs).toBeGreaterThan(0);
@@ -319,8 +319,8 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     const installs = fake.runs.filter(r => r.script.includes('npm install --ignore-scripts'));
     expect(installs.at(-1)!.alongside).toEqual([]);
     const restarted = Date.now() + 60_000;
-    while (pod.state.value !== 'ready' && Date.now() < restarted) await settle(200);
-    expect(pod.state.value).toBe('ready');
+    while (pod.status.value.is !== 'ready' && Date.now() < restarted) await settle(200);
+    expect(pod.status.value.is).toBe('ready');
     const build = await pod.bash('npm run build', { who: 'ai', timeoutMs: 180_000 });
     expect(build.exitCode, build.output).toBe(0);
     // The install updated the lockfile (it lands with the next change read back); dist/ stays in the pod.
@@ -360,9 +360,9 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     expect(partial.exitCode, partial.output).toBe(0);
     await pod.writeFile('package.json', JSON.stringify(broken));
     expect((await keep()).refused).toBeUndefined();
-    expect(pod.state.value).toBe('failed');
+    expect(pod.status.value.is).toBe('failed');
     kit.undo();
-    await vi.waitFor(() => expect(pod.state.value).toBe('ready'), {
+    await vi.waitFor(() => expect(pod.status.value.is).toBe('ready'), {
       timeout: 120_000,
       interval: 200,
     });
@@ -946,8 +946,8 @@ describe('pod session without a pod', () => {
       },
       kitFiles(),
     );
-    expect(pod.state.value).toBe('unavailable');
-    expect(pod.fix.value).toContain('code tools enabled');
+    expect(pod.status.value.is).toBe('unavailable');
+    expect(statusFix(pod.status.value)).toContain('code tools enabled');
     await expect(pod.bash('ls', { who: 'ai' })).rejects.toThrow(/tools are off/);
   });
   it('a pod that fails to start says so, and the next try starts again', async () => {
@@ -968,8 +968,8 @@ describe('pod session without a pod', () => {
       kitFiles(),
     );
     await expect(pod.ensure()).rejects.toThrow('pod could not boot');
-    expect(pod.state.value).toBe('unavailable');
-    expect(pod.message.value).toContain('pod could not boot');
+    expect(pod.status.value.is).toBe('unavailable');
+    expect(statusMessage(pod.status.value)).toContain('pod could not boot');
     await expect(pod.ensure()).rejects.toThrow();
     expect(tries).toBe(2);
   });
@@ -1004,7 +1004,7 @@ describe("each work's pod (test pod)", () => {
     );
     try {
       await pod.ensure();
-      expect(pod.state.value).toBe('ready');
+      expect(pod.status.value.is).toBe('ready');
       // The pod is the work's own: den-kit asked for this work's disk.
       expect(asked).toEqual([work]);
       const offline = async () => {
@@ -1093,7 +1093,7 @@ describe("each work's pod (test pod)", () => {
       const nextHost = await pod.ensure();
       expect(nextHost).not.toBe(firstHost);
       expect(asked).toEqual([work, other.id]);
-      expect(pod.state.value).toBe('ready');
+      expect(pod.status.value.is).toBe('ready');
       expect(readFileSync(join(fake.homeOf(other.id), 'work', 'src/parts/other.ts'), 'utf8')).toBe(
         starterPart('other'),
       );

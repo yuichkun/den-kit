@@ -93,15 +93,21 @@ export interface PodAccess {
   status(): { state: string; message: string };
 }
 
-export type PodState =
-  | 'off'
-  | 'unavailable'
-  | 'booting'
-  | 'syncing'
-  | 'installing'
-  | 'starting'
-  | 'ready'
-  | 'failed';
+/**
+ * Where the pod stands. Off, nothing has asked for it yet. While it is being prepared, and when it is
+ * ready, it says what it is doing. When it cannot be used or has failed, it says why, and what the person
+ * can do when there is something.
+ */
+export type PodStatus =
+  | { is: 'off' }
+  | { is: 'booting' | 'syncing' | 'installing' | 'starting' | 'ready'; message: string }
+  | { is: 'unavailable' | 'failed'; message: string; fix?: string };
+/** What a status says; nothing while the pod is off. */
+export const statusMessage = (status: PodStatus): string =>
+  'message' in status ? status.message : '';
+/** What the person can do about a status, when it names something. */
+export const statusFix = (status: PodStatus): string | undefined =>
+  'fix' in status ? status.fix : undefined;
 export type PodWho = 'ai' | 'you' | 'den-kit';
 export interface PodLogEntry {
   id: number;
@@ -138,6 +144,8 @@ export interface PodTimings {
 /** What a host without a workspace says, as the error a pod that cannot be used fails with. */
 const noTools = (says: Says) => new PodUnavailable(says.reason, says.fix);
 
+const READY: PodStatus = { is: 'ready', message: 'Ready.' };
+
 const COMMAND_TIMEOUT = 120_000;
 const MAX_COMMAND_TIMEOUT = 600_000;
 const FLUSH_TIMEOUT = 5000;
@@ -169,9 +177,8 @@ const NPM_INSTALL =
   'npm install --ignore-scripts --registry=https://registry.npmjs.org/ --no-audit --no-fund';
 
 export class PodSession {
-  readonly state = ref<PodState>('off');
-  readonly message = ref('');
-  readonly fix = ref<string | undefined>(undefined);
+  /** Where the pod stands. Only `set` changes it. */
+  readonly status = shallowRef<PodStatus>({ is: 'off' });
   readonly log = shallowRef<PodLogEntry[]>([]);
   /** The end of what the project builder printed. */
   readonly builderOutput = ref('');
@@ -232,7 +239,8 @@ export class PodSession {
       },
       { flush: 'sync' },
     );
-    if (tools.is === 'unavailable') this.set('unavailable', tools.says.reason, tools.says.fix);
+    if (tools.is === 'unavailable')
+      this.set({ is: 'unavailable', message: tools.says.reason, fix: tools.says.fix });
   }
 
   get available(): boolean {
@@ -249,11 +257,8 @@ export class PodSession {
     return this.tools.is === 'available' && !!this.tools.workspace.startEarly;
   }
   get retryable(): boolean {
-    return (
-      this.available &&
-      (this.state.value === 'failed' || this.state.value === 'unavailable') &&
-      !this.builder?.running
-    );
+    const { is } = this.status.value;
+    return this.available && (is === 'failed' || is === 'unavailable') && !this.builder?.running;
   }
 
   /** Flush an existing pod's disk before its renderer closes; never boot or wait on its command queue. */
@@ -288,7 +293,7 @@ export class PodSession {
     if (this.tools.is === 'unavailable') return Promise.reject(noTools(this.tools.says));
     if (this.switching) return this.switching;
     if (this.otherWork()) {
-      this.set('syncing', 'Switching code tools to this work…');
+      this.set({ is: 'syncing', message: 'Switching code tools to this work…' });
       this.switching = (async () => {
         for (;;) {
           try {
@@ -377,7 +382,7 @@ export class PodSession {
       await this.builderStart;
       if (this.builder?.running) throw new ProjectRetryFailed();
       this.crashes = 0;
-      this.set('starting', 'Restarting code tools…');
+      this.set({ is: 'starting', message: 'Restarting code tools…' });
       this.builder = null;
       this.stopWatch?.();
       this.stopWatch = null;
@@ -393,11 +398,12 @@ export class PodSession {
       error instanceof ProjectRetryFailed || this.tools.is === 'unavailable'
         ? error
         : (this.tools.workspace.explain?.(error) ?? error);
-    this.set(
-      this.host ? 'failed' : 'unavailable',
-      reported instanceof Error ? reported.message : String(reported),
-      reported instanceof PodUnavailable ? reported.fix : this.fix.value,
-    );
+    this.set({
+      is: this.host ? 'failed' : 'unavailable',
+      message: reported instanceof Error ? reported.message : String(reported),
+      // An error that names nothing to do leaves what the status before it named.
+      fix: reported instanceof PodUnavailable ? reported.fix : statusFix(this.status.value),
+    });
     return reported;
   }
 
@@ -409,12 +415,12 @@ export class PodSession {
   private async boot(): Promise<PodHost> {
     const started = performance.now();
     if (!this.host) {
-      this.set('booting', 'Preparing code tools…');
+      this.set({ is: 'booting', message: 'Preparing code tools…' });
       const work = this.session.doc.value.id;
       this.work = work;
       if (this.tools.is === 'unavailable') throw noTools(this.tools.says);
       this.host = await this.tools.workspace.create(work, text => {
-        if (this.state.value === 'booting') this.message.value = text;
+        if (this.status.value.is === 'booting') this.set({ is: 'booting', message: text });
       });
       this.projectDir = `${this.host.home}/work`;
       if (this.otherWork()) throw new Error('Another work is open.');
@@ -424,7 +430,7 @@ export class PodSession {
       };
     }
     const host = this.host;
-    this.set('syncing', 'Preparing project files…');
+    this.set({ is: 'syncing', message: 'Preparing project files…' });
     const synced = performance.now();
     const written = this.session.doc.value;
     await this.writeAll(true);
@@ -463,17 +469,15 @@ export class PodSession {
   private builderReady() {
     if (
       this.stopWatch &&
-      this.state.value === 'starting' &&
+      this.status.value.is === 'starting' &&
       this.builder?.running &&
       !this.installFailed
     )
-      this.set('ready', 'Ready.');
+      this.set(READY);
   }
 
-  private set(state: PodState, message: string, fix?: string) {
-    this.state.value = state;
-    this.message.value = message;
-    this.fix.value = fix;
+  private set(status: PodStatus) {
+    this.status.value = status;
   }
 
   /** Work in order (file writes, installs and commands touch the same files). */
@@ -1278,9 +1282,9 @@ export class PodSession {
     // its marker before npm runs so Undo can reinstall the last working set.
     if (!first && !this.installFailed && pkg === this.installedFor) return;
     const started = performance.now();
-    const ready = this.state.value === 'ready';
+    const ready = this.status.value.is === 'ready';
     const paused = !first && !!this.builder?.running;
-    this.set('installing', 'Installing project dependencies…');
+    this.set({ is: 'installing', message: 'Installing project dependencies…' });
     let r: PodRunResult;
     try {
       r = await this.alone(() =>
@@ -1291,11 +1295,11 @@ export class PodSession {
         ),
       );
     } catch (error) {
-      this.set(
-        'failed',
-        `Project dependencies were not installed. ${error instanceof Error ? error.message : String(error)}`,
-        'Close and reopen den-kit, then try again.',
-      );
+      this.set({
+        is: 'failed',
+        message: `Project dependencies were not installed. ${error instanceof Error ? error.message : String(error)}`,
+        fix: 'Close and reopen den-kit, then try again.',
+      });
       this.installFailed = true;
       throw error;
     }
@@ -1304,18 +1308,18 @@ export class PodSession {
       installMs: Math.round(performance.now() - started),
     };
     if (r.exitCode !== 0) {
-      this.set(
-        'failed',
-        `Project dependency installation failed${r.timedOut ? ' (it took too long)' : ''}.`,
-        'Check your internet connection, or ask the AI to check the project dependencies. The terminal has the error details.',
-      );
+      this.set({
+        is: 'failed',
+        message: `Project dependency installation failed${r.timedOut ? ' (it took too long)' : ''}.`,
+        fix: 'Check your internet connection, or ask the AI to check the project dependencies. The terminal has the error details.',
+      });
       this.installFailed = true;
       throw new Error(`npm install failed:\n${r.output.slice(-2000)}`);
     }
     this.installFailed = false;
     this.installedFor = pkg;
     // The builder may have finished restarting before npm returned its result.
-    if (!paused && ready) this.set('ready', 'Ready.');
+    if (!paused && ready) this.set(READY);
     if (paused) this.builderReady();
   }
 
@@ -1404,7 +1408,7 @@ export class PodSession {
     await host.writeFile(control + '/request', '');
     await host.writeFile(this.projectDir + '/node_modules/.den-kit-builder.mjs', buildProcess);
     const entry = this.begin('den-kit', 'Start project builder');
-    this.set('starting', 'Starting the project builder…');
+    this.set({ is: 'starting', message: 'Starting the project builder…' });
     this.builderOutput.value = '';
     const worker = host.start(
       'build',
@@ -1435,14 +1439,14 @@ export class PodSession {
         return;
       this.crashes = performance.now() - started < 15000 ? this.crashes + 1 : 0;
       if (this.crashes >= 3) {
-        this.set(
-          'failed',
-          'The project builder keeps stopping.',
-          'Check the project and its terminal output, then retry.',
-        );
+        this.set({
+          is: 'failed',
+          message: 'The project builder keeps stopping.',
+          fix: 'Check the project and its terminal output, then retry.',
+        });
         return;
       }
-      this.set('starting', 'Restarting the project builder…');
+      this.set({ is: 'starting', message: 'Restarting the project builder…' });
       void Promise.resolve(this.builderStart).then(() => {
         if (this.builder === worker && !this.disposed && !this.otherWork())
           return this.ensureBuilder();
@@ -1456,11 +1460,11 @@ export class PodSession {
       )
         break;
       if (Date.now() >= deadline) {
-        this.set(
-          'failed',
-          'The project builder did not start.',
-          'Close and reopen den-kit, then try again.',
-        );
+        this.set({
+          is: 'failed',
+          message: 'The project builder did not start.',
+          fix: 'Close and reopen den-kit, then try again.',
+        });
         return;
       }
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -1489,7 +1493,12 @@ export class PodSession {
   access(): PodAccess {
     return {
       unavailable: () =>
-        this.available ? null : { reason: this.message.value || 'No pod.', fix: this.fix.value },
+        this.available
+          ? null
+          : {
+              reason: statusMessage(this.status.value) || 'No pod.',
+              fix: statusFix(this.status.value),
+            },
       ensure: async () => {
         await this.ensure();
       },
@@ -1500,8 +1509,8 @@ export class PodSession {
       projectDir: () => this.projectDir,
       parts: () => this.parts.value,
       status: () => ({
-        state: this.state.value,
-        message: this.message.value,
+        state: this.status.value.is,
+        message: statusMessage(this.status.value),
       }),
     };
   }

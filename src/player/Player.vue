@@ -115,8 +115,7 @@ function partReport(element: string, patch: Partial<CodePartReport>) {
 const parts: CodePartSource = {
   available: true,
   baseUrl: partsAt,
-  state: ref('ready'),
-  message: partsMessage,
+  status: computed(() => ({ unavailable: false, message: partsMessage.value })),
   reloads: ref(0),
   ensure: async () => undefined,
   report: partReport,

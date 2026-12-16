@@ -84,7 +84,7 @@ async function partReady(page: Page, element: string, timeout: number) {
           error: box?.getAttribute('data-code-error'),
           status: document.querySelector(`[data-element=${id}] [data-testid=code-status]`)
             ?.textContent,
-          pod: `${k.pod.state.value}: ${k.pod.message.value}`,
+          pod: `${k.pod.status.value.is}: ${k.pod.status.value.message ?? ''}`,
           build: k.codeParts.built.value?.from,
           log: k.pod.log.value
             .slice(-6)
@@ -922,9 +922,13 @@ describe('the Code view', () => {
       const dot = page.getByTestId('view-code').locator('.pod-dot');
       assert.equal(await dot.count(), 0);
       await page.click('[data-testid=pod-start]');
-      await page.waitForFunction(() => (window as any).__kit.pod.state.value === 'ready', null, {
-        timeout: 180000,
-      });
+      await page.waitForFunction(
+        () => (window as any).__kit.pod.status.value.is === 'ready',
+        null,
+        {
+          timeout: 180000,
+        },
+      );
       assert.equal(await dot.count(), 0);
       assert.equal(await page.getByTestId('pod-state').innerText(), 'Ready');
       await page.fill('[data-testid=pod-command]', 'echo hello > note.txt && cat note.txt');
@@ -1122,8 +1126,8 @@ describe('with code tools disabled', () => {
     async () => {
       const { page, errors } = await openKit(bare);
       await waitCompiled(page);
-      assert.equal(await kit(page, k => k.pod.state.value), 'unavailable');
-      assert.match(await kit(page, k => k.pod.fix.value), /code tools enabled/i);
+      assert.equal(await kit(page, k => k.pod.status.value.is), 'unavailable');
+      assert.match(await kit(page, k => k.pod.status.value.fix), /code tools enabled/i);
       await kit(page, k =>
         k.commit(
           [

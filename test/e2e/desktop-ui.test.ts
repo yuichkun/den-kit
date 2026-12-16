@@ -268,9 +268,11 @@ describe('desktop interface', () => {
           done: new Promise(() => undefined),
           output: () => '',
         };
-        pod.state.value = 'failed';
-        pod.message.value = 'The project builder did not start.';
-        pod.fix.value = 'Close and reopen den-kit, then try again.';
+        pod.status.value = {
+          is: 'failed',
+          message: 'The project builder did not start.',
+          fix: 'Close and reopen den-kit, then try again.',
+        };
       });
       await page.click('[data-testid=view-code]');
       await page.locator('[data-testid=code-view]').waitFor();

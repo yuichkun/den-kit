@@ -27,8 +27,11 @@ export interface CodePartSource {
   framePolicy?(origin: string): string;
   /** The address the parts' pages load from; null while there is none. */
   readonly baseUrl: Readonly<Ref<string | null>>;
-  readonly state: Readonly<Ref<string>>;
-  readonly message: Readonly<Ref<string>>;
+  /**
+   * Where the source stands for a part that has no page yet: whether it can ever give one, and what it says
+   * meanwhile.
+   */
+  readonly status: Readonly<Ref<{ unavailable: boolean; message: string }>>;
   /** Bumped when the parts' files changed and their pages reload. */
   readonly reloads: Readonly<Ref<number>>;
   /** The devices the person allowed the parts (permission policy names: microphone, camera, midi). */

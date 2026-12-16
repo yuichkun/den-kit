@@ -7,7 +7,7 @@ import { catalog } from '../../src/sound/blocks/index.ts';
 import { starter } from '../../src/work/starters.ts';
 import { applyIntents, type Intent } from '../../src/work/ops.ts';
 import { AssetStore } from '../../src/work/asset-store.ts';
-import { PodSession } from '../../src/workspace/pod-session.ts';
+import { PodSession, statusFix } from '../../src/workspace/pod-session.ts';
 import { starterPart } from '../../src/workspace/template.ts';
 import { kitFiles } from '../../src/screen/kit-files.ts';
 import { framedWorkspace } from '../../web/framed-workspace.ts';
@@ -321,7 +321,7 @@ describe('the pod session through the BrowserPod adapter', () => {
     const [a, b] = await Promise.all([pod.ensure(), pod.ensure()]);
     expect(a).toBe(b);
     expect(create).toHaveBeenCalledTimes(1);
-    expect(pod.state.value).toBe('ready');
+    expect(pod.status.value.is).toBe('ready');
     expect((await pod.bash('git log --oneline', { who: 'ai' })).output).toContain('den-kit: start');
     await pod.writeFile('src/parts/meter.ts', starterPart('meter'));
     const checked = await pod.bash('npm run check && npm run lint', { who: 'ai' });
@@ -456,8 +456,8 @@ describe('project startup in a work frame', () => {
       await vi.advanceTimersByTimeAsync(300_000);
       await failed;
       expect(removed).toHaveBeenCalledTimes(1);
-      expect(pod.state.value).toBe('unavailable');
-      expect(pod.fix.value).toMatch(/try/i);
+      expect(pod.status.value.is).toBe('unavailable');
+      expect(statusFix(pod.status.value)).toMatch(/try/i);
       const retry = expect(pod.ensure()).rejects.toThrow('too long to start');
       await vi.advanceTimersByTimeAsync(0);
       expect(boot).toHaveBeenCalledTimes(2);

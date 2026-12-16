@@ -35,6 +35,7 @@ import {
 } from '../../work/ui.ts';
 import type { Intent } from '../../work/ops.ts';
 import { partNames, partPath } from '../../work/files.ts';
+import { statusMessage } from '../../workspace/pod-session.ts';
 import { useKeys, useSession } from '../context.ts';
 import ColorField from './ColorField.vue';
 import { backgroundLayers, previewInk, type ColourPreview } from './colour-preview.ts';
@@ -284,6 +285,8 @@ type PropSpec =
   | { type: 'text' | 'color'; default: string; label?: string }
   | { type: 'select'; default: string; options: string[]; label?: string };
 const partList = computed(() => partNames(doc.value.files));
+/** What the code tools say, for a code part that has not reported yet. */
+const podSays = computed(() => (session.pod ? statusMessage(session.pod.status.value) : ''));
 const codeReport = computed(() =>
   element.value?.kind === 'code' ? session.pod?.parts.value[element.value.id] : undefined,
 );
@@ -596,7 +599,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           </div>
           <div class="muted small" data-testid="code-part-state">
             {{ partPath(element.part) }} ·
-            {{ codeReport ? codeReport.state : session.pod?.message.value || 'not loaded' }}
+            {{ codeReport ? codeReport.state : podSays || 'not loaded' }}
           </div>
           <div
             v-if="codeReport?.error"

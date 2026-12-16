@@ -86,9 +86,7 @@ async function boot(h: ReturnType<typeof harness>) {
 }
 const snapshot = (h: ReturnType<typeof harness>) =>
   JSON.stringify({
-    state: h.pod.state.value,
-    message: h.pod.message.value,
-    fix: h.pod.fix.value,
+    status: h.pod.status.value,
     log: h.pod.log.value,
     document: h.session.doc.value,
   });

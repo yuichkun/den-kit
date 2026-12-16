@@ -43,7 +43,7 @@ const view = ref<SeenView>('sound');
 const codeView = ref<InstanceType<typeof CodeView> | null>(null);
 session.canLeave = () => codeView.value?.canLeave() ?? true;
 const codeStatus = computed(() => {
-  const state = session.pod?.state.value;
+  const state = session.pod?.status.value.is;
   if (!state || state === 'ready' || state === 'off' || state === 'unavailable') return;
   return state === 'failed' ? 'Code tools need attention' : 'Preparing code tools';
 });
@@ -677,7 +677,7 @@ async function importPatch(e: Event) {
           <i
             v-if="codeStatus"
             class="pod-dot"
-            :class="session.pod.state.value"
+            :class="session.pod.status.value.is"
             aria-hidden="true"
           />
         </button>

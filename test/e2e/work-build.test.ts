@@ -70,7 +70,7 @@ test(
       const first = await page.evaluate(() => window.__kit.doc.value.id);
       await page.evaluate(() => window.__kit.loadStarter('pad'));
       await page.waitForFunction(
-        id => window.__kit.doc.value.id !== id && window.__kit.pod?.state.value === 'ready',
+        id => window.__kit.doc.value.id !== id && window.__kit.pod?.status.value.is === 'ready',
         first,
         { timeout: 120_000 },
       );
@@ -87,7 +87,7 @@ test(
         window.__kit.undo();
       });
       await page.waitForFunction(
-        id => window.__kit.doc.value.id === id && window.__kit.pod?.state.value === 'ready',
+        id => window.__kit.doc.value.id === id && window.__kit.pod?.status.value.is === 'ready',
         first,
         { timeout: 120_000 },
       );

@@ -5,7 +5,7 @@ import type { Allowed, Device, Host, Sandbox } from '../host/index.ts';
 import type { CodePartSource } from '../screen/code-frames.ts';
 import { partAssets } from '../screen/part-assets.ts';
 import { soundDuration } from '../sound/duration.ts';
-import type { PodSession } from '../workspace/pod-session.ts';
+import { statusMessage, type PodSession } from '../workspace/pod-session.ts';
 import { assetText, isContent, typeOfPath, type WorkFile } from '../work/files.ts';
 import { canonicalJson, hashString } from '../work/hash.ts';
 import type { PatchDocument } from '../work/schema.ts';
@@ -135,11 +135,14 @@ export class CodeParts {
           ? `${sandbox.origin(work())}/`
           : null;
       }),
-      state: pod.state,
       // Without a pod, what to set up first; with one, why its parts still do not run here.
-      message: computed(() =>
-        live.is === 'unavailable' && pod.available ? live.says.reason : pod.message.value,
-      ),
+      status: computed(() => ({
+        unavailable: pod.status.value.is === 'unavailable',
+        message:
+          live.is === 'unavailable' && pod.available
+            ? live.says.reason
+            : statusMessage(pod.status.value),
+      })),
       reloads: computed(() => this.switches.value),
       devices: computed(() => this.allowed.value.devices),
       ensure: () => pod.ensure(),
@@ -186,7 +189,7 @@ export class CodeParts {
     );
     let revision = 0;
     watch(
-      () => [pod.state.value, work(), this.fingerprint.value] as const,
+      () => [pod.status.value.is, work(), this.fingerprint.value] as const,
       async ([state, id, from]) => {
         const current = ++revision;
         this.building.value = !!sandbox && state === 'ready' && this.built.value?.from !== from;
@@ -264,16 +267,20 @@ export class CodeParts {
       if (this.session.doc.value.id !== doc.id || this.fingerprint.value !== from)
         throw new Error('The work changed during the plugin check.');
       const starting = ['booting', 'syncing', 'installing', 'starting'].includes(
-        this.pod.state.value,
+        this.pod.status.value.is,
       );
       if (!starting && !this.building.value && !this.publishing.value) break;
       await new Promise<void>(resolve => {
-        watch([this.session.doc, this.pod.state, this.building, this.publishing], () => resolve(), {
-          once: true,
-        });
+        watch(
+          [this.session.doc, this.pod.status, this.building, this.publishing],
+          () => resolve(),
+          {
+            once: true,
+          },
+        );
       });
     }
-    if (['ready', 'failed'].includes(this.pod.state.value) && this.built.value?.from !== from)
+    if (['ready', 'failed'].includes(this.pod.status.value.is) && this.built.value?.from !== from)
       throw new Error(
         'The latest code parts are not available. Check the project build and try again.',
       );
