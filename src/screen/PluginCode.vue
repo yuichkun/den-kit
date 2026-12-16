@@ -96,9 +96,9 @@ const src = computed(() => {
 });
 const message = computed(() => {
   if (state.value === 'off')
-    return `Code part "${props.element.part}": no pod (${pod?.message.value ?? 'not available'}).`;
+    return `Code part "${props.element.part}": no pod (${pod?.status.value.message ?? 'not available'}).`;
   if (state.value === 'waiting')
-    return `Code part "${props.element.part}": ${pod?.message.value || 'waiting for the pod…'}`;
+    return `Code part "${props.element.part}": ${pod?.status.value.message || 'waiting for the pod…'}`;
   if (state.value === 'loading') return '';
   return error.value ?? '';
 });
@@ -435,7 +435,7 @@ watch(
   frame,
   (f, _, onCleanup) => {
     if (!f || !src.value) {
-      state.value = pod?.state.value === 'unavailable' ? 'off' : 'waiting';
+      state.value = pod?.status.value.unavailable ? 'off' : 'waiting';
       return;
     }
     state.value = 'loading';
@@ -478,10 +478,9 @@ if (workFonts)
     },
   );
 watch(
-  () => pod?.state.value,
-  s => {
-    if (!baseUrl.value && state.value !== 'off')
-      state.value = s === 'unavailable' ? 'off' : 'waiting';
+  () => pod?.status.value.unavailable,
+  unavailable => {
+    if (!baseUrl.value && state.value !== 'off') state.value = unavailable ? 'off' : 'waiting';
   },
 );
 watch(

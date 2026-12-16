@@ -5,7 +5,12 @@ import { commit, History } from '../../../src/work/history.ts';
 import { starter } from '../../../src/work/starters.ts';
 import type { PatchDocument } from '../../../src/work/schema.ts';
 import type { PodHost, PodProcess } from '../../../src/host/workspace.ts';
-import { PodSession, type WorkspaceSession } from '../../../src/workspace/pod-session.ts';
+import {
+  PodSession,
+  statusFix,
+  statusMessage,
+  type WorkspaceSession,
+} from '../../../src/workspace/pod-session.ts';
 import { templateFiles } from '../../../src/workspace/template.ts';
 import { textFiles } from '../../../src/work/files.ts';
 import { kitFiles } from '../../../src/screen/kit-files.ts';
@@ -146,7 +151,7 @@ async function exhaustCrashBudget(h: ReturnType<typeof harness>) {
     h.starts.at(-1)!.crash();
     await vi.advanceTimersByTimeAsync(1000);
   }
-  expect(h.pod.state.value).toBe('failed');
+  expect(h.pod.status.value.is).toBe('failed');
 }
 
 describe('edits during project startup', () => {
@@ -173,16 +178,16 @@ describe('edits during project startup', () => {
       };
       const atReady: Array<string | undefined> = [];
       const stop = watch(
-        h.pod.state,
-        state => {
-          if (state === 'ready') atReady.push(h.files.get(path));
+        h.pod.status,
+        status => {
+          if (status.is === 'ready') atReady.push(h.files.get(path));
         },
         { flush: 'sync' },
       );
       if (phase === 'switch') doc.value = { ...doc.value, id: 'another' };
       const ready = phase === 'retry' ? h.pod.retry() : h.pod.ensure();
       await vi.advanceTimersByTimeAsync(1000);
-      expect(h.pod.state.value).toBe('installing');
+      expect(h.pod.status.value.is).toBe('installing');
       doc.value = { ...doc.value, files: { ...doc.value.files, [part]: { text: changed } } };
       await vi.advanceTimersByTimeAsync(1000);
       expect(h.files.get(path)).toBe(initial);
@@ -208,10 +213,10 @@ describe('explicit project preview retry', () => {
       await write(path, content);
     };
     await boot(h);
-    expect(h.pod.state.value).toBe('failed');
+    expect(h.pod.status.value.is).toBe('failed');
     expect(h.pod.retryable).toBe(true);
-    expect(h.pod.message.value).toMatch(/builder could not start/i);
-    expect(h.pod.fix.value).toMatch(/terminal/i);
+    expect(statusMessage(h.pod.status.value)).toMatch(/builder could not start/i);
+    expect(statusFix(h.pod.status.value)).toMatch(/terminal/i);
     expect(h.pod.log.value.at(-1)?.command).toContain('No space left on disk');
     expect(h.starts).toHaveLength(0);
     await expect(h.pod.buildParts(h.session.doc.value)).rejects.toThrow(/builder could not start/i);
@@ -219,7 +224,7 @@ describe('explicit project preview retry', () => {
     const ready = h.pod.retry();
     await vi.advanceTimersByTimeAsync(1000);
     await ready;
-    expect(h.pod.state.value).toBe('ready');
+    expect(h.pod.status.value.is).toBe('ready');
     expect(h.pod.retryable).toBe(false);
     expect(h.create).toHaveBeenCalledTimes(1);
     expect(h.starts).toHaveLength(1);
@@ -233,16 +238,16 @@ describe('explicit project preview retry', () => {
     const files = new Map(h.files);
     const starts = h.starts.length;
     expect(h.pod.retryable).toBe(true);
-    expect(h.pod.fix.value).toMatch(/check the project.*terminal output/i);
+    expect(statusFix(h.pod.status.value)).toMatch(/check the project.*terminal output/i);
     // This is the failure the Retry action must recover: ensure has a fulfilled cached boot.
     expect(await h.pod.ensure()).toBe(h.host);
     expect(h.starts.length).toBe(starts);
     const retry = h.pod.retry();
     await vi.advanceTimersByTimeAsync(1000);
     await retry;
-    expect(h.pod.state.value).toBe('ready');
+    expect(h.pod.status.value.is).toBe('ready');
     expect(h.pod.retryable).toBe(false);
-    expect(h.pod.fix.value).toBeUndefined();
+    expect(statusFix(h.pod.status.value)).toBeUndefined();
     expect(h.starts.length).toBe(starts + 1);
     expect(h.create).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(h.session.doc.value)).toBe(document);
@@ -258,20 +263,20 @@ describe('explicit project preview retry', () => {
     await vi.advanceTimersByTimeAsync(1000);
     await Promise.all(retries);
     expect(h.starts.length).toBe(starts + 1);
-    expect(h.pod.state.value).toBe('ready');
+    expect(h.pod.status.value.is).toBe('ready');
     h.starts.at(-1)!.crash();
     await vi.advanceTimersByTimeAsync(1000);
     expect(h.starts.length).toBe(starts + 2);
-    expect(h.pod.state.value).toBe('ready');
+    expect(h.pod.status.value.is).toBe('ready');
   });
 
   it('requires reopening for a preview startup timeout instead of interrupting or duplicating it', async () => {
     const h = harness('hang');
     await boot(h, 181_000);
-    expect(h.pod.state.value).toBe('failed');
+    expect(h.pod.status.value.is).toBe('failed');
     expect(h.starts[0]!.running).toBe(true);
     expect(h.pod.retryable).toBe(false);
-    expect(h.pod.fix.value).toMatch(/Close and reopen den-kit/);
+    expect(statusFix(h.pod.status.value)).toMatch(/Close and reopen den-kit/);
     h.setNext('ready');
     const before = JSON.stringify(h.session.doc.value);
     const retry = h.pod.retry().then(
@@ -282,7 +287,7 @@ describe('explicit project preview retry', () => {
     const error = await retry;
     expect(error).toBeInstanceOf(Error);
     expect(`${error?.message} ${error?.fix}`).toMatch(/reopen|restart/i);
-    expect(h.pod.state.value).toBe('failed');
+    expect(h.pod.status.value.is).toBe('failed');
     expect(h.starts[0]!.running).toBe(true);
     expect(h.starts.length).toBe(1);
     await h.pod.ensure();
@@ -309,8 +314,8 @@ describe('explicit project preview retry', () => {
       },
     };
     await vi.advanceTimersByTimeAsync(1000);
-    expect(h.pod.state.value).toBe('failed');
-    expect(h.pod.message.value).toMatch(/not installed.*could not be stopped.*77/);
+    expect(h.pod.status.value.is).toBe('failed');
+    expect(statusMessage(h.pod.status.value)).toMatch(/not installed.*could not be stopped.*77/);
     expect(h.network).toEqual([]);
     expect(preview.running).toBe(false);
     expect(h.starts).toHaveLength(2);
@@ -335,10 +340,10 @@ describe('explicit project preview retry', () => {
     h.failInstallation(true);
     changePackage('installation-fails');
     await vi.advanceTimersByTimeAsync(1000);
-    expect(h.pod.state.value).toBe('failed');
-    expect(h.pod.message.value).toMatch(/dependency installation failed/i);
-    expect(h.pod.fix.value).toMatch(/internet connection.*project dependencies/i);
-    expect(h.pod.fix.value).not.toMatch(/reopen/i);
+    expect(h.pod.status.value.is).toBe('failed');
+    expect(statusMessage(h.pod.status.value)).toMatch(/dependency installation failed/i);
+    expect(statusFix(h.pod.status.value)).toMatch(/internet connection.*project dependencies/i);
+    expect(statusFix(h.pod.status.value)).not.toMatch(/reopen/i);
     // Nothing else runs while the pod installs: the preview stopped for the install, and a new one runs.
     expect(preview.running).toBe(false);
     expect(h.starts).toHaveLength(2);
@@ -347,8 +352,8 @@ describe('explicit project preview retry', () => {
     h.failInstallation(false);
     changePackage('installation-repaired');
     await vi.advanceTimersByTimeAsync(1000);
-    expect(h.pod.state.value).toBe('ready');
-    expect(h.pod.fix.value).toBeUndefined();
+    expect(h.pod.status.value.is).toBe('ready');
+    expect(statusFix(h.pod.status.value)).toBeUndefined();
     expect(h.starts).toHaveLength(3);
     expect(h.starts[2]!.running).toBe(true);
     expect(h.create).toHaveBeenCalledTimes(1);
@@ -374,7 +379,7 @@ describe('explicit project preview retry', () => {
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect((await keeping).changes).toEqual({ 'package.json': 'changed' });
-    expect(h.pod.state.value).toBe('failed');
+    expect(h.pod.status.value.is).toBe('failed');
     expect(h.pod.retryable).toBe(false);
 
     h.failInstallation(false);
@@ -383,8 +388,8 @@ describe('explicit project preview retry', () => {
     doc.value = restored.doc;
     await vi.advanceTimersByTimeAsync(1000);
     expect(await h.pod.readFile('package.json')).toBe(original);
-    expect(h.pod.state.value).toBe('ready');
-    expect(h.pod.fix.value).toBeUndefined();
+    expect(h.pod.status.value.is).toBe('ready');
+    expect(statusFix(h.pod.status.value)).toBeUndefined();
     expect(h.starts.filter(p => p.running)).toHaveLength(1);
     expect(h.create).toHaveBeenCalledTimes(1);
   });
@@ -402,10 +407,10 @@ describe('explicit project preview retry', () => {
       files: { ...initial.files, 'package.json': { text: JSON.stringify(pkg) } },
     };
     await vi.advanceTimersByTimeAsync(1000);
-    expect(h.pod.state.value).toBe('failed');
+    expect(h.pod.status.value.is).toBe('failed');
     h.failInstallation(false);
     doc.value = initial;
     await vi.advanceTimersByTimeAsync(1000);
-    expect(h.pod.state.value).toBe('ready');
+    expect(h.pod.status.value.is).toBe('ready');
   });
 });

@@ -51,25 +51,25 @@ export const Window: Story = {
     await meta.play(context);
     const canvas = context.canvasElement;
     const tab = canvas.querySelector('[data-testid=view-code]')!;
-    const { state } = canvas.querySelector<StoryPart>('story-part')!.session!.pod!;
-    const initial = state.value;
+    const { status } = canvas.querySelector<StoryPart>('story-part')!.session!.pod!;
+    const initial = status.value;
     try {
-      for (const status of ['off', 'unavailable', 'ready'] as const) {
-        state.value = status;
+      for (const is of ['off', 'unavailable', 'ready'] as const) {
+        status.value = is === 'off' ? { is } : { is, message: '' };
         await nextTick();
         await expect(tab.querySelector('.pod-dot')).toBeNull();
       }
-      for (const status of ['booting', 'syncing', 'installing', 'starting', 'failed'] as const) {
-        state.value = status;
+      for (const is of ['booting', 'syncing', 'installing', 'starting', 'failed'] as const) {
+        status.value = { is, message: '' };
         await nextTick();
         await expect(tab.querySelector('.pod-dot')).toBeVisible();
         await expect(tab).toHaveAttribute(
           'title',
-          status === 'failed' ? 'Code tools need attention' : 'Preparing code tools',
+          is === 'failed' ? 'Code tools need attention' : 'Preparing code tools',
         );
       }
     } finally {
-      state.value = initial;
+      status.value = initial;
     }
   },
 };

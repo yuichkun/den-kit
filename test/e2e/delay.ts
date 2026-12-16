@@ -84,7 +84,7 @@ export async function checkDelay(
   const pkg = designed.files['package.json'];
   assert.ok(pkg && 'text' in pkg && JSON.parse(pkg.text).dependencies.three);
   assert.equal(designed.ui.elements.echo1?.kind, 'code');
-  assert.equal(await page.evaluate(() => window.__kit.pod?.state.value), 'ready');
+  assert.equal(await page.evaluate(() => window.__kit.pod?.status.value.is), 'ready');
   const shape = await mesh();
   assert.ok((await outputPeak(page, 1000)) > 0.001, 'The delay still plays.');
   if (desktop) await page.locator('[data-element=echo1] iframe').click();
@@ -119,7 +119,7 @@ export async function checkDelay(
   await page.getByTestId('view-code').click();
   const start = page.getByTestId('pod-start');
   if (await start.isVisible()) await start.click();
-  await page.waitForFunction(() => window.__kit.pod?.state.value === 'ready', undefined, {
+  await page.waitForFunction(() => window.__kit.pod?.status.value.is === 'ready', undefined, {
     timeout: 180_000,
   });
   await page.locator('[data-file="src/parts/echo.ts"]').click();

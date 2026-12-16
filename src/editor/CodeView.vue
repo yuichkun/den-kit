@@ -10,6 +10,7 @@ import { kitFiles } from '../screen/kit-files.ts';
 import { templateFiles, withTemplate } from '../workspace/template.ts';
 import { indent } from './indent.ts';
 import { PodCheck, secs } from '../workspace/pod-check.ts';
+import { statusFix, statusMessage } from '../workspace/pod-session.ts';
 import CodeArea from './CodeArea.vue';
 import NetworkPanel from './NetworkPanel.vue';
 import { highlight, languageFor } from './highlight.ts';
@@ -179,7 +180,10 @@ watch(
 const WHO: Record<string, string> = { ai: 'AI', you: 'you', 'den-kit': 'den-kit' };
 
 // ---- code tools ---------------------------------------------------------------------
-const state = computed(() => pod?.state.value ?? 'unavailable');
+const state = computed(() => pod?.status.value.is ?? 'unavailable');
+/** What the code tools say about where they stand, and what the person can do when they name something. */
+const said = computed(() => (pod ? statusMessage(pod.status.value) : ''));
+const fix = computed(() => (pod ? statusFix(pod.status.value) : undefined));
 const STATE_LABEL = {
   off: 'Not started',
   unavailable: 'Unavailable',
@@ -257,8 +261,8 @@ export function podCheck(): PodCheck {
       <span class="state" data-testid="pod-state" :data-state="state">{{
         STATE_LABEL[state]
       }}</span>
-      <span class="message" data-testid="pod-message">{{ pod?.message.value }}</span>
-      <span v-if="pod?.fix.value" class="fix" data-testid="pod-fix">{{ pod.fix.value }}</span>
+      <span class="message" data-testid="pod-message">{{ said }}</span>
+      <span v-if="fix" class="fix" data-testid="pod-fix">{{ fix }}</span>
       <span class="spacer" />
       <a href="https://browserpod.io/" class="small" target="_blank" rel="noreferrer"
         >Powered by BrowserPod</a

@@ -74,7 +74,7 @@ async function checkCodeTools(page: Page) {
           'bash --version && node --version && npm --version && git --version && test -f node_modules/vite/package.json && echo project-ready',
           { who: 'den-kit', timeoutMs: 60_000 },
         );
-        return { host: host.kind, state: pod.state.value, ...command };
+        return { host: host.kind, state: pod.status.value.is, ...command };
       }),
       new Promise<never>((_, reject) => {
         timer = setTimeout(
@@ -108,9 +108,7 @@ async function checkCodeTools(page: Page) {
           window as unknown as { __kit: import('../src/editor/session.ts').KitSession }
         ).__kit;
         return {
-          state: pod?.state.value,
-          message: pod?.message.value,
-          fix: pod?.fix.value,
+          status: pod?.status.value,
           log: pod?.log.value
             .slice(-3)
             .map(({ command, output }) => ({ command, output: output.slice(-1000) })),
@@ -438,8 +436,7 @@ async function checkDesktop() {
         const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
           .__kit;
         return {
-          state: k.pod!.state.value,
-          message: k.pod!.message.value,
+          status: k.pod!.status.value,
           log: k.pod!.log.value.slice(-1).map(l => l.output.slice(-200)),
         };
       });
@@ -507,9 +504,11 @@ async function checkDesktop() {
         disk: { exitCode: disk.exitCode, output: disk.output.trim(), timedOut: disk.timedOut },
       };
       // Simulate a preview startup timeout on the isolated running process.
-      pod.state.value = 'failed';
-      pod.message.value = 'The project preview did not become ready in time.';
-      pod.fix.value = 'Close and reopen den-kit, then try again.';
+      pod.status.value = {
+        is: 'failed',
+        message: 'The project preview did not become ready in time.',
+        fix: 'Close and reopen den-kit, then try again.',
+      };
       return before;
     }, diskMarker);
     console.log(JSON.stringify({ recoveryMarkerBeforeClose: previewBeforeReopen.disk }));
@@ -544,7 +543,7 @@ async function checkDesktop() {
       return {
         document: JSON.stringify(k.doc.value),
         conversation: k.conversation.value,
-        ready: k.pod!.state.value === 'ready',
+        ready: k.pod!.status.value.is === 'ready',
         persistent: disk.exitCode === 0 && disk.output.trim() === marker,
         disk: { exitCode: disk.exitCode, output: disk.output.trim(), timedOut: disk.timedOut },
         packagesReused: k.pod!.log.value.some(

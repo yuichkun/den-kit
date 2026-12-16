@@ -1,7 +1,7 @@
 // Code diagnostics use the current work and its installed tools.
 import { framePolicy } from '../host/part-frame.ts';
 import { ref } from 'vue';
-import type { PodSession } from './pod-session.ts';
+import { statusMessage, type PodSession } from './pod-session.ts';
 import type { PodRunResult } from '../host/workspace.ts';
 import type { PatchDocument } from '../work/schema.ts';
 
@@ -55,8 +55,8 @@ export class PodCheck {
       const booted = await this.step('boot', async () => {
         await pod.ensure();
         const t = pod.timings.value;
-        if (pod.state.value !== 'ready')
-          throw new Error(`${pod.state.value}: ${pod.message.value}`);
+        const status = pod.status.value;
+        if (status.is !== 'ready') throw new Error(`${status.is}: ${statusMessage(status)}`);
         return [
           t.bootMs !== undefined && `boot ${secs(t.bootMs)}`,
           t.syncMs !== undefined && `write ${secs(t.syncMs)}`,

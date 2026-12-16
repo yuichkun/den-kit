@@ -31,6 +31,7 @@ import { toneWav } from '../../src/editor/story-tone.ts';
 import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
+import { assetName } from '../../src/work/asset-store.ts';
 import { parseDocument } from '../../src/work/persistence.ts';
 import { PLAYER_FOLDER, PLAYER_PAGE } from '../../src/work/playable.ts';
 import { assetFontFamilies } from '../../src/work/ui.ts';
@@ -778,7 +779,8 @@ export default part({ mount(root, kit) {
       const own = [entry.file, ...(entry.css ?? [])];
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
-      // An asset under each name of the player's script and style.
+      // An asset under each name of the player's script and style. A work keeps a file under a plain name
+      // (assetName), which a name the build made is unless its hash ends in a character a name may not end in.
       const names = own.map(path => path.slice(path.lastIndexOf('/') + 1));
       const exported = await page.evaluate(async names => {
         const k = (window as any).__kit;
@@ -798,7 +800,7 @@ export default part({ mount(root, kit) {
       }, names);
       assert.deepEqual(
         exported.ids,
-        names.map(name => `assets/${name}`),
+        names.map(name => `assets/${assetName(name)}`),
       );
       assert.deepEqual(exported.toasts, []);
       const file = entriesOf(exported.bytes);

@@ -1,7 +1,8 @@
 // Each work's origin serves its last completed build. The host keeps the build
 // and the person's choices about network and devices by work.
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { nextTick, ref, watch } from 'vue';
+import { nextTick, ref, shallowRef, watch } from 'vue';
+import type { PodStatus } from '../../../src/workspace/pod-session.ts';
 import type { Host, Sandbox, Storage } from '../../../src/host/index.ts';
 import { CodeParts } from '../../../src/editor/code-parts.ts';
 import { KitSession } from '../../../src/editor/session.ts';
@@ -65,9 +66,8 @@ function setup(
   const pod = {
     available: true,
     reloads: ref(0),
-    state: ref('idle'),
+    status: shallowRef<PodStatus>({ is: 'off' }),
     buildParts: async (): Promise<ReturnType<typeof built> | null> => built(),
-    message: ref(''),
     ensure: vi.fn(async () => undefined),
     note: vi.fn(),
     report: () => undefined,
@@ -158,7 +158,7 @@ describe("the editor's code parts", () => {
     const reloads = parts.source.reloads.value;
     const changes: (string | null)[] = [];
     const stop = watch(parts.source.baseUrl, url => changes.push(url), { flush: 'sync' });
-    pod.state.value = 'ready';
+    pod.status.value = { is: 'ready', message: 'Ready.' };
     session.commit([
       { op: 'setProjectFiles', files: { 'src/parts/meter.ts': '// A note\nexport default 1;\n' } },
     ]);
@@ -193,7 +193,7 @@ describe("the editor's code parts", () => {
       new Promise(resolve => {
         complete = resolve;
       });
-    pod.state.value = 'ready';
+    pod.status.value = { is: 'ready', message: 'Ready.' };
     session.commit([
       { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 2;\n' } },
     ]);
@@ -216,7 +216,7 @@ describe("the editor's code parts", () => {
     const { parts, session, pod } = setup();
     await parts.keep(built(), parts.builtFrom());
     await parts.beforeLook(session.doc.value);
-    pod.state.value = 'installing';
+    pod.status.value = { is: 'installing', message: 'Installing.' };
     session.commit([
       { op: 'setProjectFiles', files: { 'package.json': '{"dependencies":{"meter":"1.0.0"}}' } },
     ]);
@@ -226,9 +226,9 @@ describe("the editor's code parts", () => {
     });
     await settled();
     expect(inspected).toBe(false);
-    pod.state.value = 'failed';
+    pod.status.value = { is: 'failed', message: 'Failed.' };
     await expect(check).rejects.toThrow('Check the project build');
-    pod.state.value = 'ready';
+    pod.status.value = { is: 'ready', message: 'Ready.' };
     await parts.beforeLook(session.doc.value);
     expect(parts.built.value?.from).toBe(parts.builtFrom());
   });
@@ -237,7 +237,7 @@ describe("the editor's code parts", () => {
     const { session, parts, pod } = setup();
     await parts.keep(built(), parts.builtFrom());
     pod.buildParts = async () => null;
-    pod.state.value = 'ready';
+    pod.status.value = { is: 'ready', message: 'Ready.' };
     session.commit([
       { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default ;' } },
     ]);
@@ -254,7 +254,7 @@ describe("the editor's code parts", () => {
     expect(parts.source.baseUrl.value).toBeTruthy();
     expect(opened.at(-1)?.devices).toEqual(['midi']);
     expect(pod.ensure).not.toHaveBeenCalled();
-    expect(pod.state.value).toBe('idle');
+    expect(pod.status.value).toEqual({ is: 'off' });
   });
 
   it('follows the current publication when permissions change during the check', async () => {
@@ -283,7 +283,7 @@ describe("the editor's code parts", () => {
   it('rejects a superseded check even if the old build is still playing', async () => {
     const { parts, session, pod } = setup();
     await parts.keep(built(), parts.builtFrom());
-    pod.state.value = 'ready';
+    pod.status.value = { is: 'ready', message: 'Ready.' };
     pod.buildParts = () => new Promise(() => {});
     session.commit([
       { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 2;' } },
@@ -308,7 +308,7 @@ describe("the editor's code parts", () => {
         element: { kind: 'code', part: 'meter', rect: { x: 0, y: 0, w: 100, h: 80 } },
       },
     ]);
-    pod.state.value = 'ready';
+    pod.status.value = { is: 'ready', message: 'Ready.' };
     await expect(session.look()).rejects.toThrow('could not be published');
     expect(pod.note).toHaveBeenCalledWith('Error: host offline');
     expect(parts.source.baseUrl.value).toBeNull();
@@ -335,7 +335,7 @@ describe("the editor's code parts", () => {
     await settled();
     expect(parts.source.available).toBe(false);
     expect(parts.source.baseUrl.value).toBeNull();
-    expect(parts.source.message.value).toMatch(/cannot keep code parts apart/);
+    expect(parts.source.status.value.message).toMatch(/cannot keep code parts apart/);
   });
 
   it('may use what the person allowed for this work on this computer; the work does not carry it, so a work received asks again', async () => {
@@ -382,7 +382,7 @@ describe("the editor's code parts", () => {
     await settled();
     const imported = session.doc.value.id;
     expect(imported).not.toBe('work-a');
-    expect(pod.state.value).toBe('idle');
+    expect(pod.status.value).toEqual({ is: 'off' });
     expect(parts.source.baseUrl.value).toBe(`http://${imported}.localhost:5247/`);
     expect(opened.at(-1)).toMatchObject({
       devices: [],
@@ -396,7 +396,7 @@ describe("the editor's code parts", () => {
     Object.assign(pod, {
       buildParts: async () => ({ 'index.html': new TextEncoder().encode('Local build') }),
     });
-    pod.state.value = 'ready';
+    pod.status.value = { is: 'ready', message: 'Ready.' };
     await settled();
     expect(parts.built.value?.from).toBe(parts.builtFrom());
     const local = opened.at(-1)!.build['index.html']!;
