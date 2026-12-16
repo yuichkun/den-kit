@@ -10,7 +10,7 @@ export interface Heard {
 }
 
 export interface Tap {
-  /** Ends it; settles when the last piece has been given. */
+  /** Ends it; settles when the last piece has been given. Asked again, it settles with the first time. */
   stop(): Promise<void>;
 }
 
@@ -52,24 +52,24 @@ export function tap(ctx: AudioContext, from: AudioNode, heard: (piece: Heard) =>
       (data.frame / ctx.sampleRate - (at.contextTime ?? ctx.currentTime)) * 1000;
     heard({ channels: [data.left, data.right], heardAt });
   };
-  return {
-    async stop() {
-      // A context that no longer runs may not answer.
-      await new Promise<void>(resolve => {
-        last = resolve;
-        setTimeout(resolve, LAST_PIECE_MS);
-        node.port.postMessage(null);
-      });
-      node.port.onmessage = null;
-      node.disconnect();
-      silence.disconnect();
-      try {
-        from.disconnect(node);
-      } catch {
-        /* a closed context has let go of its nodes */
-      }
-    },
+  const end = async () => {
+    // A context that no longer runs may not answer.
+    await new Promise<void>(resolve => {
+      last = resolve;
+      setTimeout(resolve, LAST_PIECE_MS);
+      node.port.postMessage(null);
+    });
+    node.port.onmessage = null;
+    node.disconnect();
+    silence.disconnect();
+    try {
+      from.disconnect(node);
+    } catch {
+      /* a closed context has let go of its nodes */
+    }
   };
+  let ending: Promise<void> | null = null;
+  return { stop: () => (ending ??= end()) };
 }
 
 /** What the processor posts: a piece, or null after the last one. */

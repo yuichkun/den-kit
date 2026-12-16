@@ -101,10 +101,16 @@ class FakeAnalyser extends FakeNode {
 /** The tap that copies what the speakers get: `give` posts a piece as its processor does. */
 class FakeTap extends FakeNode {
   static made: FakeTap[] = [];
+  /** The frame of the piece the processor still holds when it is asked for what is left; null for none. */
+  left: number | null = null;
   port = {
     onmessage: null as ((event: { data: unknown }) => void) | null,
-    // Asked for what is left, the processor answers that nothing more comes.
-    postMessage: () => queueMicrotask(() => this.port.onmessage?.({ data: null })),
+    // Asked for what is left, the processor gives it, and answers that nothing more comes.
+    postMessage: () =>
+      queueMicrotask(() => {
+        if (this.left !== null) this.give(this.left);
+        this.port.onmessage?.({ data: null });
+      }),
   };
   constructor(context: FakeContext) {
     super(context);
@@ -454,11 +460,13 @@ describe('listening to what the speakers get', () => {
     await engine.dispose();
   });
 
-  it('goes on in the context a load is tried again in', async () => {
+  it('goes on in the context a load is tried again in, after the last piece of the old one', async () => {
     const engine = await running({ rotateAfterNodes: 100 });
     const heard = vi.fn();
     const lost = vi.fn();
     engine.listen(heard, lost);
+    // The old context's tap still holds a piece when the context is replaced.
+    FakeTap.made[0]!.left = 4800;
     roomFor = 3;
     await swaps(engine, 3);
     await engine.load(artifact('a'), info());
@@ -466,7 +474,7 @@ describe('listening to what the speakers get', () => {
     expect(FakeTap.made).toHaveLength(2);
     expect(FakeTap.made[1]!.context).toBe(FakeContext.made[1]);
     FakeTap.made[1]!.give(0);
-    expect(heard).toHaveBeenCalledOnce();
+    expect(heard.mock.calls.map(([piece]) => piece.heardAt)).toEqual([1100, 1000]);
     expect(lost).not.toHaveBeenCalled();
     await engine.dispose();
   });
