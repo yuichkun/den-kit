@@ -5,23 +5,31 @@ Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-
 
 ## 0.9.0 — 2026-12-16
 
-Record your work as you play it. **Rec** in the toolbar records the sound
-alone as a WAV file, or a video of den-kit's whole window or of the plugin
-screen alone, with the sound, as an MP4 file. den-kit saves it under the
-work's name.
+Record your work as you play it. Click **Rec** in the toolbar, choose what to
+record, press **Start**, play, and press the red button that shows the time to
+stop. den-kit saves the file under the work's name; the desktop app asks where.
 
-- While you choose, a frame on the screen shows what the video will hold.
+- **Audio** records the sound alone as a WAV file.
+- **Window** records a video of den-kit's whole window with the sound.
+- **UI** records a video of the plugin screen alone with the sound. It goes on
+  while you look at Sound or Code, and the UI stays in Play until you stop.
+- What this computer cannot record is greyed out, with the reason under it.
+- A recording holds den-kit's own sound and screen, and stops at 10 minutes.
+
+### Videos
+
+- A video is an MP4 file. While you choose, a frame on the screen shows what
+  it will hold.
 - A video carries a small den-kit mark in a corner. Clear **den-kit mark**
   before you start to leave it off.
-- A video of the plugin screen goes on while you look at Sound or Code, and
-  the plugin screen stays in Play until you stop. It is sharpest when the
-  plugin screen is large on the screen.
-- What this computer cannot record is greyed out, with the reason under it.
-  In a browser, choose this tab when the browser asks to share one.
-- A recording stops at 10 minutes.
+- For a large, sharp video of the UI, give the plugin screen room before you
+  start.
+- In a browser, the browser first asks to share a tab: choose this tab.
 
-The toolbar no longer shows how long the last compile took. Errors are shown
-as before.
+### Toolbar
+
+The toolbar no longer shows how long the last compile took, or "Nothing to
+play". Errors are shown as before.
 
 ### Downloads
 
