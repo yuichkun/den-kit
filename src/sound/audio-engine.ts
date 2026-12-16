@@ -75,6 +75,12 @@ export interface EngineEvents {
   startable?: () => void;
 }
 
+/** One call of `listen`: who gets the copy, and who is told when it is lost. Each call has its own. */
+interface Listener {
+  heard: (piece: Heard) => void;
+  lost: () => void;
+}
+
 /** A host that runs the sound inside its own audio (src/host, HostAudio): it makes the contexts and passes the audio input in. */
 export interface EngineHost {
   createContext(options: AudioContextOptions): AudioContext | Promise<AudioContext>;
@@ -166,8 +172,8 @@ export class AudioEngine {
   private rotating: Promise<void> | null = null;
   /** Where a host runs the audio: a context it made that does not run yet. The next start goes on with it. */
   private unstarted: AudioContext | null = null;
-  /** Who gets a copy of what the speakers get, and the tap in the current context that makes it. */
-  private listening: { heard: (piece: Heard) => void; lost: () => void; tap: Tap } | null = null;
+  /** Who gets a copy of what the speakers get (`listen`), and the tap in the current context that makes it. */
+  private listening: { to: Listener; tap: Tap } | null = null;
   /** Assets on their way to a processor, and an audio input being opened. */
   private unsettled = new Set<Promise<void>>();
   private assetLoads: AssetLoad[] = [];
@@ -278,12 +284,12 @@ export class AudioEngine {
     this.outAnalyser.connect(ctx.destination);
     if (this.listening) {
       // The tap of the context before this one has given its last piece (rotate): the copy goes on here.
-      const { heard, lost } = this.listening;
+      const { to } = this.listening;
       try {
-        this.listening = { heard, lost, tap: tap(ctx, this.outAnalyser, heard) };
+        this.listening = { to, tap: tap(ctx, this.outAnalyser, to.heard) };
       } catch {
         this.listening = null;
-        lost();
+        to.lost();
       }
     }
     this.inputBus = new GainNode(ctx, { gain: 0 });
@@ -313,10 +319,12 @@ export class AudioEngine {
   listen(heard: (piece: Heard) => void, lost: () => void): () => Promise<void> {
     if (!this.ctx || !this.outAnalyser || !this.running) throw new Error('Audio is not running.');
     if (this.listening) throw new Error('The sound is already being recorded.');
-    this.listening = { heard, lost, tap: tap(this.ctx, this.outAnalyser, heard) };
+    const to: Listener = { heard, lost };
+    this.listening = { to, tap: tap(this.ctx, this.outAnalyser, heard) };
     return async () => {
       const current = this.listening;
-      if (current?.heard !== heard) return;
+      // Something else may listen by now: the copy this function ended is not that one.
+      if (current?.to !== to) return;
       this.listening = null;
       await current.tap.stop();
     };
