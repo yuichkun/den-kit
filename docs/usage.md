@@ -320,8 +320,10 @@ the file under the work's name; the desktop app asks where.
 
 A video is an MP4 file (H.264 and AAC, 30 frames a second, at most 1920 × 1200) and carries a
 small den-kit mark in a corner unless you clear **den-kit mark** before you start. While you
-choose, a frame on the screen shows what the video will hold. In a browser, the browser first
-asks to share the tab: choose this tab, because den-kit records only its own screen.
+choose, a frame on the screen shows what the video will hold. A video holds it at up to twice
+the size it has on the screen: for a large, sharp video of the UI, give the plugin screen room
+before you start. In a browser, the browser first asks to share the tab: choose this tab,
+because den-kit records only its own screen.
 
 ## Custom code parts
 

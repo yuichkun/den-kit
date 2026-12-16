@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { videoConfig, videoSize } from '../../../../src/editor/record/format.ts';
+import { drawnSize, videoConfig, videoSize } from '../../../../src/editor/record/format.ts';
 
 describe('the size of a video', () => {
   it('is the size of the picture when that fits, with even sides', () => {
@@ -12,6 +12,16 @@ describe('the size of a video', () => {
     expect(videoSize(1800, 2880)).toEqual({ width: 1200, height: 1920 });
     expect(videoSize(3840, 1600)).toEqual({ width: 1920, height: 800 });
     expect(videoSize(2000, 2000)).toEqual({ width: 1200, height: 1200 });
+  });
+});
+
+describe('how large a browser draws what it records', () => {
+  it('is twice its size on the screen, or the screen’s own pixels where they are more', () => {
+    expect(drawnSize(569, 434, 1)).toEqual({ width: 1138, height: 868 });
+    expect(drawnSize(759, 579, 2)).toEqual({ width: 1518, height: 1158 });
+    expect(drawnSize(400, 300, 1.5)).toEqual({ width: 800, height: 600 });
+    expect(drawnSize(400, 300, 3)).toEqual({ width: 1200, height: 900 });
+    expect(drawnSize(569.4, 433.6, 1)).toEqual({ width: 1139, height: 867 });
   });
 });
 

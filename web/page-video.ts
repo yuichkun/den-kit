@@ -7,12 +7,11 @@ import { canShareTab, ownTab } from './own-tab.ts';
 export function pageVideo(): PageVideo | Absent {
   if (!canShareTab()) return absent();
   return {
-    async start() {
-      // No larger than the tab is drawn: the browser would enlarge the picture to fill what is asked for.
+    async start(size) {
       const tab = await ownTab({
         frameRate: 30,
-        width: { max: Math.round(innerWidth * devicePixelRatio) },
-        height: { max: Math.round(innerHeight * devicePixelRatio) },
+        width: { max: size.width },
+        height: { max: size.height },
       });
       switch (tab.is) {
         case 'shared':

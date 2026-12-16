@@ -4,15 +4,10 @@ import type { PageVideo } from '../../src/host/index.ts';
 
 export function pageVideo(): PageVideo {
   return {
-    async start() {
+    async start(size) {
       try {
         const stream = await navigator.mediaDevices.getDisplayMedia({
-          // No larger than the window is drawn: the picture would be enlarged to fill what is asked for.
-          video: {
-            frameRate: 30,
-            width: { max: Math.round(innerWidth * devicePixelRatio) },
-            height: { max: Math.round(innerHeight * devicePixelRatio) },
-          },
+          video: { frameRate: 30, width: { max: size.width }, height: { max: size.height } },
           audio: false,
         });
         const track = stream.getVideoTracks()[0];
