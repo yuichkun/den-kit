@@ -22,19 +22,25 @@ export function soundTake(engine: AudioEngine, lost: () => void): Take {
 }
 
 /**
- * Starts what the person chose. The sound starts first if it does not run yet: a recording is of the sound
- * as it plays. Throws NotStarted with what to say when there is no recording.
+ * Starts what the person chose. A recording is of the sound as it plays, so the sound starts if it does not
+ * run yet. For a video the host is asked for its picture first: a host may answer only while the click that
+ * started this still counts, and starting the sound can take longer than that.
+ * Throws NotStarted with what to say when there is no recording.
  */
 export async function beginTake(
   session: Pick<KitSession, 'engine' | 'engineMessage' | 'ensureAudio' | 'feature'>,
   choice: Choice,
   ended: (says?: string) => void,
 ): Promise<Take> {
-  if (!(await session.ensureAudio())) throw new NotStarted('error', session.engineMessage.value);
-  if (choice.target === 'audio')
+  const sound = async () => {
+    if (!(await session.ensureAudio())) throw new NotStarted('error', session.engineMessage.value);
+  };
+  if (choice.target === 'audio') {
+    await sound();
     return soundTake(session.engine, () =>
       ended('The recording ended early: den-kit could no longer record the sound.'),
     );
+  }
   const video = session.feature(choice.target === 'ui' ? 'recordUI' : 'recordWindow');
   if (video.is === 'unavailable') throw new NotStarted('warn', video.says.reason);
   const track = await video.pageVideo.start();
@@ -43,6 +49,7 @@ export async function beginTake(
     throw new NotStarted(track.is === 'refused' ? 'warn' : 'error', track.message);
   }
   try {
+    await sound();
     if (choice.target === 'ui') {
       const screen = await RestrictionTarget.fromElement(choice.screen);
       await (track as BrowserCaptureMediaStreamTrack).restrictTo(screen);
