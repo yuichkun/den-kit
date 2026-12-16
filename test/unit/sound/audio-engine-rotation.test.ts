@@ -448,6 +448,20 @@ describe('listening to what the speakers get', () => {
     await engine.dispose();
   });
 
+  it('ends only the copy it began, even when the next one is given to the same listener', async () => {
+    const engine = await running({});
+    const heard = vi.fn();
+    const first = engine.listen(heard, vi.fn());
+    await first();
+    const second = engine.listen(heard, vi.fn());
+    await first();
+    FakeTap.made[1]!.give(0);
+    expect(heard).toHaveBeenCalledOnce();
+    expect(() => engine.listen(vi.fn(), vi.fn())).toThrow(/already/);
+    await second();
+    await engine.dispose();
+  });
+
   it('does not replace the context for upkeep while something listens, and does once it stopped', async () => {
     const engine = await running({ rotateAfterNodes: 4 });
     const stop = engine.listen(vi.fn(), vi.fn());
