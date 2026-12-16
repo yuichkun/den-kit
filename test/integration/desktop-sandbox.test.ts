@@ -58,21 +58,53 @@ describe('the rules the window applies', () => {
     expect(mayNavigate(grants, fresh, a.replace('5247', '5257') + '/boot.html', own)).toBe(false);
   });
 
-  it('revokes grants when the page navigates, crashes or is destroyed', async () => {
-    const contents = Object.assign(new EventEmitter(), { setWebRTCIPHandlingPolicy: vi.fn() });
+  const appOrigin = 'http://127.0.0.1:5247';
+  /** The rules applied to a stand-in for the app's window and its session. */
+  async function ruled() {
+    const mainFrame = { url: `${appOrigin}/` };
+    const contents = Object.assign(new EventEmitter(), {
+      setWebRTCIPHandlingPolicy: vi.fn(),
+      mainFrame,
+    });
     const session = {
       setProxy: vi.fn(async (_settings: { proxyBypassRules: string }) => {}),
       setPermissionCheckHandler: vi.fn(),
       setPermissionRequestHandler: vi.fn(),
+      setDisplayMediaRequestHandler: vi.fn(),
     };
-    const appOrigin = 'http://127.0.0.1:5247';
-    const origin = `http://${'a'.repeat(32)}.localhost:5247`;
     const permissions = await applyWindowRules({
       contents: contents as unknown as WebContents,
       session: session as unknown as Session,
       appOrigin,
       direct: ['browserpod.io'],
     });
+    return { contents, session, permissions, mainFrame };
+  }
+
+  it("gives a video of the window to den-kit's own page, and to no frame inside it", async () => {
+    const { contents, session, mainFrame } = await ruled();
+    const answer = session.setDisplayMediaRequestHandler.mock.calls[0][0];
+    const given = (frame: unknown) => {
+      const callback = vi.fn();
+      answer({ frame }, callback);
+      return callback.mock.calls[0][0];
+    };
+    try {
+      expect(given(mainFrame)).toEqual({ video: mainFrame });
+      // A code part's frame would get the whole window, with den-kit around its own part.
+      expect(given({ url: `http://${'a'.repeat(32)}.localhost:5247/part.html` })).toBeNull();
+      expect(given({ url: `${appOrigin}/` })).toBeNull();
+      expect(given(null)).toBeNull();
+      mainFrame.url = 'https://evil.example/';
+      expect(given(mainFrame)).toBeNull();
+    } finally {
+      contents.emit('destroyed');
+    }
+  });
+
+  it('revokes grants when the page navigates, crashes or is destroyed', async () => {
+    const { contents, session, permissions } = await ruled();
+    const origin = `http://${'a'.repeat(32)}.localhost:5247`;
     const check = session.setPermissionCheckHandler.mock.calls[0][0];
     const midi = () => check(contents, 'midi', origin, { isMainFrame: false });
     const bypass = () => session.setProxy.mock.calls.at(-1)![0].proxyBypassRules;
