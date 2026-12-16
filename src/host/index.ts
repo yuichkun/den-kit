@@ -180,8 +180,9 @@ export interface PageVideo {
   /**
    * Starts the video after the person's click; the host may ask the person first. Gives a track of den-kit's
    * own page and of nothing else, which ends when the person or the host stops it, or says why there is none.
+   * `size` is the most its pictures may be, in pixels: den-kit asks for no more than the browser can draw.
    */
-  start(): Promise<MediaStreamTrack | VideoRefusal>;
+  start(size: { width: number; height: number }): Promise<MediaStreamTrack | VideoRefusal>;
 }
 
 /**

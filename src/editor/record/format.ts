@@ -14,6 +14,21 @@ export const AUDIO = {
   bitrate: 192_000,
 } as const;
 
+/**
+ * How large a browser draws what it records, in pixels, for something `width` × `height` CSS pixels on the
+ * screen: at up to twice its size, sharper than the screen shows it (Chromium draws a captured page at up to
+ * twice its scale when the capture asks for that much, and never more), or at the screen's own scale where
+ * that is higher.
+ */
+export function drawnSize(
+  width: number,
+  height: number,
+  pixelRatio: number,
+): { width: number; height: number } {
+  const scale = Math.max(2, pixelRatio);
+  return { width: Math.round(width * scale), height: Math.round(height * scale) };
+}
+
 /** The size of the video of a picture of `width` × `height` pixels: never larger, and even on both sides. */
 export function videoSize(width: number, height: number): { width: number; height: number } {
   const long = Math.max(width, height);

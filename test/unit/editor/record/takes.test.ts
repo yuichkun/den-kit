@@ -1,13 +1,21 @@
 // Starting a recording (takes.ts): the sound runs first, the sound alone becomes a WAV file, and a video
 // that cannot start says why. Making the video needs a browser's encoders (docs/development.md, "Checks and
 // tests").
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { ref } from 'vue';
 import { availability, type Environment, type Feature } from '../../../../src/host/availability.ts';
 import type { Host, PageVideo } from '../../../../src/host/index.ts';
 import type { Heard } from '../../../../src/sound/tap.ts';
 import { NotStarted } from '../../../../src/editor/record/recorder.ts';
 import { beginTake } from '../../../../src/editor/record/takes.ts';
+
+/** A window of 1280 × 800 CSS pixels on a screen of one pixel each. */
+beforeEach(() => {
+  vi.stubGlobal('innerWidth', 1280);
+  vi.stubGlobal('innerHeight', 800);
+  vi.stubGlobal('devicePixelRatio', 1);
+});
+afterEach(() => vi.unstubAllGlobals());
 
 function session(video: PageVideo | null, more: Partial<Environment> = {}, running = true) {
   let heard: (piece: Heard) => void = () => {};
@@ -76,6 +84,15 @@ describe('starting a recording', () => {
       'den-kit cannot record its screen here.',
     ]);
     expect(start).not.toHaveBeenCalled();
+  });
+
+  it('asks the host for the window as large as the browser can draw it: twice its size on the screen', async () => {
+    const start = vi.fn<PageVideo['start']>(async () => ({ is: 'declined' }));
+    await refusal(beginTake(session({ start }), { target: 'window', mark: true }, vi.fn()));
+    expect(start).toHaveBeenCalledExactlyOnceWith({ width: 2560, height: 1600 });
+    vi.stubGlobal('devicePixelRatio', 3);
+    await refusal(beginTake(session({ start }), { target: 'window', mark: true }, vi.fn()));
+    expect(start).toHaveBeenLastCalledWith({ width: 3840, height: 2400 });
   });
 
   it('asks the host for the picture before it starts the sound, and lets go of it when the sound does not start', async () => {

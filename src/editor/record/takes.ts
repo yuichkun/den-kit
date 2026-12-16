@@ -3,6 +3,7 @@
 import type { AudioEngine } from '../../sound/audio-engine.ts';
 import type { KitSession } from '../session.ts';
 import { NotStarted, type Choice, type Take } from './recorder.ts';
+import { drawnSize } from './format.ts';
 import { videoTake } from './video-take.ts';
 import { interleave, wavFile } from './wav.ts';
 
@@ -43,7 +44,14 @@ export async function beginTake(
   }
   const video = session.feature(choice.target === 'ui' ? 'recordUI' : 'recordWindow');
   if (video.is === 'unavailable') throw new NotStarted('warn', video.says.reason);
-  const track = await video.pageVideo.start();
+  // The page is asked for as large as the browser can draw it, and the video is as large as what it holds is
+  // drawn: both are known before the browser draws anything larger (format.ts, drawnSize).
+  const held =
+    choice.target === 'ui'
+      ? choice.screen.getBoundingClientRect()
+      : { width: innerWidth, height: innerHeight };
+  const drawn = drawnSize(held.width, held.height, devicePixelRatio);
+  const track = await video.pageVideo.start(drawnSize(innerWidth, innerHeight, devicePixelRatio));
   if ('is' in track) {
     if (track.is === 'declined') throw new NotStarted('declined');
     throw new NotStarted(track.is === 'refused' ? 'warn' : 'error', track.message);
@@ -56,7 +64,7 @@ export async function beginTake(
     }
     // Only an account that may leave the mark off records without it.
     const mark = choice.mark || session.feature('recordUnmarked').is === 'unavailable';
-    return await videoTake(session.engine, track, mark, ended);
+    return await videoTake(session.engine, track, { mark, drawn }, ended);
   } catch (error) {
     track.stop();
     throw error;
