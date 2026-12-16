@@ -1,5 +1,6 @@
 // A video of den-kit's own tab and of nothing else, in a browser: the browser asks the person to share this
-// tab, and a Capture Handle check makes sure that what was shared is den-kit's own tab.
+// tab, and a Capture Handle check makes sure that what was shared is den-kit's own tab. A browser that
+// cannot say whose tab a video is of only says that it is a tab.
 import { randomId } from '../src/work/schema.ts';
 
 /**
@@ -46,12 +47,15 @@ export async function ownTab(video: MediaTrackConstraints): Promise<OwnTab> {
   }
   const track = stream.getVideoTracks()[0];
   if (!track) return { is: 'empty' };
-  // Only den-kit's own tab: its capture handle (Chrome) or, without one, a browser tab.
-  const own = (
-    track as MediaStreamTrack & { getCaptureHandle?(): { handle?: string } | null }
-  ).getCaptureHandle?.();
+  // Only den-kit's own tab. Where the browser reports capture handles, the tab is den-kit's when it carries
+  // the handle set above: another tab carries another one, or none. Where it reports none, a tab is all
+  // that can be told.
+  const told = track as MediaStreamTrack & { getCaptureHandle?(): { handle?: string } | null };
   const surface = (track.getSettings() as { displaySurface?: string }).displaySurface;
-  if ((own && own.handle !== handle) || (!own && surface && surface !== 'browser')) {
+  const own = told.getCaptureHandle
+    ? told.getCaptureHandle()?.handle === handle
+    : surface === undefined || surface === 'browser';
+  if (!own) {
     track.stop();
     return { is: 'other' };
   }

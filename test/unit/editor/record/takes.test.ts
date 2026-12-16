@@ -40,7 +40,7 @@ const refusal = (begin: Promise<unknown>) =>
   );
 
 describe('starting a recording', () => {
-  it('starts the sound first, and says why when the sound does not start', async () => {
+  it('starts the sound for a recording of the sound alone, and says why when it does not start', async () => {
     const off = session(null, {}, false);
     expect(await refusal(beginTake(off, { target: 'audio' }, vi.fn()))).toEqual([
       'error',
@@ -76,6 +76,19 @@ describe('starting a recording', () => {
       'den-kit cannot record its screen here.',
     ]);
     expect(start).not.toHaveBeenCalled();
+  });
+
+  it('asks the host for the picture before it starts the sound, and lets go of it when the sound does not start', async () => {
+    const track = { stop: vi.fn() } as unknown as MediaStreamTrack;
+    const order: string[] = [];
+    const from = session({ start: async () => (order.push('picture'), track) }, {}, false);
+    from.ensureAudio.mockImplementation(async () => (order.push('sound'), false));
+    expect(await refusal(beginTake(from, { target: 'window', mark: true }, vi.fn()))).toEqual([
+      'error',
+      'The audio device is busy.',
+    ]);
+    expect(order).toEqual(['picture', 'sound']);
+    expect(track.stop).toHaveBeenCalledOnce();
   });
 
   it('says nothing when the person declined, and what the host says when it refused or failed', async () => {
