@@ -113,6 +113,7 @@ async function addFiles(files?: FileList | null) {
   if (last)
     select(added.length > 1 && added.every(a => assetType(a.id) === 'audio') ? [] : [last.id]);
 }
+const canImportUrl = session.feature('importFromUrl').is === 'available';
 async function importUrl() {
   if (importing.value || !address.value.trim()) return;
   const epoch = session.importEpoch;
@@ -338,7 +339,7 @@ function keys(e: KeyboardEvent) {
           ($event.target as HTMLInputElement).value = '';
         "
       />
-      <form v-if="session.host?.fetch" class="row" @submit.prevent="importUrl">
+      <form v-if="canImportUrl" class="row" @submit.prevent="importUrl">
         <input
           v-model="address"
           type="text"

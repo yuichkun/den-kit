@@ -38,7 +38,7 @@ describe('desktop interface', () => {
       const requestsBefore = fixture.requests.length;
       const sharing = () =>
         page.evaluate(() => ({
-          state: (window as any).__kit.screen.state.value,
+          state: (window as any).__kit.screen.state.value.is,
           source: (window as any).__kit.screen.source,
           captures: (window as any).__desktopTest.captures.length,
         }));
@@ -260,7 +260,7 @@ describe('desktop interface', () => {
     try {
       await page.evaluate(() => {
         const pod = (window as any).__kit.pod;
-        pod.factory.kind = 'fake';
+        pod.tools = { is: 'available', workspace: { kind: 'fake' } };
         pod.host = { kind: 'fake' };
         pod.builder = {
           name: 'builder',

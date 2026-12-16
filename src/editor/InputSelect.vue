@@ -6,12 +6,14 @@ import type { TestSignal } from '../sound/audio-engine.ts';
 import { useSession } from './context.ts';
 
 const session = useSession();
+/** A host that runs the audio passes the input in: den-kit opens no microphone or line of its own. */
+const fromHost = session.feature('soundInHost').is === 'available';
 const INPUTS: Array<[TestSignal, string]> = [
   ['guitar', 'Guitar riff'],
   ['chords', 'Chords'],
   ['drums', 'Drums'],
   ['noise', 'Noise'],
-  ['input', session.host?.audio ? 'Audio input' : 'Audio input (mic / line)'],
+  ['input', fromHost ? 'Audio input' : 'Audio input (mic / line)'],
   ['off', 'Silence'],
 ];
 </script>

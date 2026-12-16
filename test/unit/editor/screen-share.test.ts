@@ -6,7 +6,8 @@ const rect = { x: 1.4, y: 2.6, width: 160, height: 100 };
 afterEach(() => vi.unstubAllGlobals());
 
 function native(capturePage = vi.fn(async () => 'data:image/png;base64,picture')) {
-  return { share: new ScreenShare(windowCapture(capturePage)), capturePage };
+  const share = new ScreenShare({ is: 'available', screenCapture: windowCapture(capturePage) });
+  return { share, capturePage };
 }
 
 function imageConversion(convertToBlob = async () => new Blob(['image'])) {
@@ -34,7 +35,7 @@ function imageConversion(convertToBlob = async () => new Blob(['image'])) {
 describe('screen sharing of the app window', () => {
   it('starts off and does not capture before the person enables sharing', async () => {
     const { share, capturePage } = native();
-    expect(share.state.value).toBe('off');
+    expect(share.state.value).toEqual({ is: 'off' });
     expect(share.source).toBeNull();
     await expect(share.picture(rect)).rejects.toThrow('The screen is not shared.');
     expect(capturePage).not.toHaveBeenCalled();
@@ -44,7 +45,7 @@ describe('screen sharing of the app window', () => {
     const close = imageConversion();
     const { share, capturePage } = native();
     expect(await share.start()).toBe(true);
-    expect(share.state.value).toBe('on');
+    expect(share.state.value).toEqual({ is: 'on' });
     expect(share.source).toBe('shell');
     const picture = await share.picture(rect);
     expect(picture).toMatchObject({ source: 'shell', mime: 'image/jpeg', width: 160, height: 100 });
@@ -52,7 +53,7 @@ describe('screen sharing of the app window', () => {
     expect(capturePage).toHaveBeenCalledExactlyOnceWith({ x: 1, y: 3, width: 160, height: 100 });
     expect(close).toHaveBeenCalledOnce();
     share.stop();
-    expect(share.state.value).toBe('off');
+    expect(share.state.value).toEqual({ is: 'off' });
     expect(share.source).toBeNull();
     await expect(share.picture(rect)).rejects.toThrow('The screen is not shared.');
     expect(capturePage).toHaveBeenCalledOnce();
@@ -77,7 +78,7 @@ describe('screen sharing of the app window', () => {
     resolveCapture('data:image/png;base64,old-capture');
     await rejected;
     expect(fetchImage).not.toHaveBeenCalled();
-    expect(share.state.value).toBe('on');
+    expect(share.state.value).toEqual({ is: 'on' });
     expect(share.source).toBe('shell');
   });
 
@@ -106,16 +107,21 @@ describe('screen sharing of the app window', () => {
   });
 });
 
-describe('without a host that takes pictures', () => {
-  it('says sharing is not possible and never starts', async () => {
-    const share = new ScreenShare(null);
-    expect(share.state.value).toBe('unsupported');
+describe('where den-kit cannot take pictures', () => {
+  const nowhere = () =>
+    new ScreenShare({ is: 'unavailable', says: { reason: 'No pictures here.' } });
+
+  it('says why on the share button and never starts', async () => {
+    const share = nowhere();
+    expect(share.supported).toBe(false);
+    expect(share.title()).toBe('No pictures here.');
     expect(await share.start()).toBe(false);
+    expect(share.state.value).toEqual({ is: 'off' });
     expect(share.source).toBeNull();
   });
 
   it('still takes injected pictures (tests)', async () => {
-    const share = new ScreenShare(null);
+    const share = nowhere();
     const picture = {
       data: new Uint8Array([1]),
       mime: 'image/png' as const,

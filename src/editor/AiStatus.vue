@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { AI } from '../host/ai.ts';
+import { useSession } from './context.ts';
 
 const props = defineProps<{ bridge: AI }>();
+/** Where den-kit manages the AI's connections, Settings sets the AI up; elsewhere the AI starts again. */
+const setUp = useSession().feature('aiConnections').is === 'available' ? 'settings' : 'restart';
 const status = computed(() => {
   const state = props.bridge.state.value;
   if (state.connection === 'connecting')
@@ -18,7 +21,7 @@ const status = computed(() => {
         text: 'Set up AI',
         title: runtime.fix,
         cls: 'wait',
-        action: props.bridge.access ? 'settings' : 'restart',
+        action: setUp,
       };
     case 'error':
       return {

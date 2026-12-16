@@ -1,5 +1,6 @@
 // Browser sign-in navigates the tab. All API calls go to its own account site with cookies.
 import { afterEach, expect, it, vi } from 'vite-plus/test';
+import type { Account } from '../../src/host/index.ts';
 import { accountOrigin, accountReturn, browserAccount } from '../../web/account.ts';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -13,7 +14,7 @@ function setup(origin = 'https://den-kit.app') {
   const fetch = vi.fn<typeof globalThis.fetch>();
   vi.stubGlobal('fetch', fetch);
   const leave = vi.fn(async () => true);
-  return { account: browserAccount(leave)!, assign, leave, fetch, href };
+  return { account: browserAccount(leave) as Account, assign, leave, fetch, href };
 }
 
 it('offers accounts only on the editor origins served by each environment', () => {

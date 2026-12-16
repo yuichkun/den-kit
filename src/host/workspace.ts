@@ -53,19 +53,12 @@ export interface PodHost {
   dispose?(): void;
 }
 
-/** Whether this host provides a pod, and how to make one. */
-export type PodFactory =
-  | {
-      kind: 'browserpod' | 'fake';
-      create(work: string, progress?: (text: string) => void): Promise<PodHost>;
-      startEarly?: boolean;
-      explain?(error: unknown): unknown;
-      staleDisks?(): string[];
-      removeDisk?(work: string): Promise<void>;
-    }
-  | {
-      kind: null;
-      reason: string;
-      fix: string;
-      startEarly?: false;
-    };
+/** How a host that provides a pod makes one. */
+export interface PodFactory {
+  kind: 'browserpod' | 'fake';
+  create(work: string, progress?: (text: string) => void): Promise<PodHost>;
+  startEarly?: boolean;
+  explain?(error: unknown): unknown;
+  staleDisks?(): string[];
+  removeDisk?(work: string): Promise<void>;
+}

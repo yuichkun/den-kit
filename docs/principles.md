@@ -69,6 +69,19 @@ helps make music, such as the audio graph, sticky notes, sketches and sharing th
 with the AI. Declaring the tool through which the runtime runs a sub-agent is configuration;
 the runtime still runs it.
 
+## 6. A state is one value, and one place changes it
+
+**What den-kit keeps track of while it runs is one value whose type lists every case it can
+be in, with what each case carries, and one place moves it from case to case.** Such a value
+cannot hold a combination that means nothing, such as a message of an error when there is no
+error, and code that reads it handles every case, because the type checker refuses the rest.
+
+- A case carries only what belongs to it: the message of an error is in the error case, not
+  in a field beside the state that is empty the rest of the time.
+- What can be worked out from a state is worked out, not kept beside it.
+- A question many places ask, such as whether a feature can be used where den-kit runs, is
+  answered in one place, and the others ask there.
+
 ## Priority
 
 When principles conflict, keep the higher one:
@@ -79,7 +92,8 @@ flowchart TD
   P2 --> P3["3. A work is data, and only operations change it"]
   P3 --> P4["4. Host and OS differences sit behind interfaces"]
   P4 --> P5["5. Build what makes music, not chat infrastructure"]
-  P5 --> P6["Simpler, faster or smaller code"]
+  P5 --> P6["6. A state is one value, and one place changes it"]
+  P6 --> P7["Simpler, faster or smaller code"]
 ```
 
 A lower item is never a reason to break a higher one. Simpler, faster or smaller code does
@@ -129,3 +143,12 @@ not justify breaking any principle.
 | Breaks     | 5. Build what makes music, not chat infrastructure                                                                                 |
 | Pattern    | den-kit retries model calls, starts and coordinates sub-agents itself, or keeps conversation state that the runtime already keeps. |
 | Correction | Use the runtime's own feature through the AI interface. When the runtime lacks it, say so instead of building it.                  |
+
+### A state is spread over fields that have to agree
+
+| Aspect       | Detail                                                                                                                                                                                                                                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Breaks       | 6. A state is one value, and one place changes it                                                                                                                                                                                                                                                                                          |
+| Pattern      | A state is kept as a name in one field and what goes with it in others that are empty most of the time, such as a status, a message and a time; or a class gains a field for each thing it has to remember, and many of its methods set them. Nothing keeps the fields in step, so every reader checks combinations that should not exist. |
+| Wrong reason | "It is only one more field."                                                                                                                                                                                                                                                                                                               |
+| Correction   | Make the state one union type in which each case carries its own data, and change it in one place. Where code you change has this shape, give it the union instead of adding a field.                                                                                                                                                      |

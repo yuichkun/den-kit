@@ -139,7 +139,7 @@ async function checkProjectDisk(page: Page, discarded?: string) {
     const record: { files: string[]; databases: string[] } | null = JSON.parse(
       localStorage.getItem('den-kit:project-disk:' + work) ?? 'null',
     );
-    const disks = pod?.factory.kind ? (pod.factory.staleDisks?.() ?? []) : [];
+    const disks = pod?.tools.is === 'available' ? (pod.tools.workspace.staleDisks?.() ?? []) : [];
     const databases = (await indexedDB.databases()).flatMap(({ name }) => (name ? [name] : []));
     const root = await navigator.storage.getDirectory();
     const dir = await root.getDirectoryHandle('cheerpos').catch(error => {
@@ -256,7 +256,7 @@ async function checkDesktop() {
     await page.evaluate(() => {
       const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
         .__kit;
-      return { state: k.screen.state.value, source: k.screen.source };
+      return { state: k.screen.state.value.is, source: k.screen.source };
     }),
     { state: 'off', source: null },
   );
@@ -525,7 +525,7 @@ async function checkDesktop() {
       await page.evaluate(() => {
         const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
           .__kit;
-        return { state: k.screen.state.value, source: k.screen.source };
+        return { state: k.screen.state.value.is, source: k.screen.source };
       }),
       { state: 'off', source: null },
     );

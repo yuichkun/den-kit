@@ -302,7 +302,7 @@ describe('the pod session through the BrowserPod adapter', () => {
     mock = new MockBrowserPod({ home });
     pod = new PodSession(
       { catalog, doc, assets: new AssetStore(), soundAssets: () => [], commit },
-      { kind: 'browserpod', create },
+      { is: 'available', workspace: { kind: 'browserpod', create } },
       kitFiles(),
     );
   });
@@ -443,7 +443,7 @@ describe('project startup in a work frame', () => {
   it('shares a slow start and removes its frame at the deadline before retrying', async () => {
     const kit = testSession();
     kit.loadStarter('bass');
-    const pod = new PodSession(kit, framedWorkspace, kitFiles());
+    const pod = new PodSession(kit, { is: 'available', workspace: framedWorkspace }, kitFiles());
     vi.useFakeTimers();
     const { boot, removed } = frames(() => {});
     try {

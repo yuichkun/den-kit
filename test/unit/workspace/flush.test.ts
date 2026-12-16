@@ -70,7 +70,11 @@ function harness(sync: () => Promise<PodRunResult> = async () => success()) {
     },
   };
   const create = vi.fn(async () => host);
-  const pod = new PodSession(session, { kind: 'fake', create }, kitFiles());
+  const pod = new PodSession(
+    session,
+    { is: 'available', workspace: { kind: 'fake', create } },
+    kitFiles(),
+  );
   pods.push(pod);
   return { pod, host, session, files, run, create, release: () => releaseCommand?.() };
 }

@@ -5,6 +5,7 @@ import workspace from 'virtual:kit-workspace';
 import { browserFetch } from './fetch.ts';
 import { accountReturn, browserAccount } from './account.ts';
 import type { Host } from '../src/host/index.ts';
+import { absent, part } from '../src/host/part.ts';
 import { startEditor } from '../src/editor/start.ts';
 import { editorAI } from '../desktop/page/ai.ts';
 import { BridgeClient, fetchBridgeToken } from '../desktop/page/bridge-client.ts';
@@ -35,11 +36,10 @@ const host: Host = {
   storage,
   ai: bridge
     ? editorAI(bridge, tabCapture(), false, true)
-    : {
-        kind: 'none',
-        message: 'Use the den-kit app to make music with AI.',
+    : absent({
+        reason: 'Use the den-kit app to make music with AI.',
         link: { label: 'Get the app', url: 'https://github.com/yuichkun/den-kit/releases/latest' },
-      },
+      }),
   account: browserAccount(async () => {
     if (session.importing.value || !session.canLeave()) return false;
     await session.flush();
@@ -51,11 +51,11 @@ const host: Host = {
     );
   }),
   workspace,
-  sandbox: originFor ? workSandbox(originFor, storage) : null,
+  sandbox: originFor ? workSandbox(originFor, storage) : absent(),
   fetch: browserFetch,
-  audio,
-  consent: null,
-  lifecycle: null,
+  audio: audio ?? absent(),
+  consent: absent(),
+  lifecycle: absent(),
   keys: browserKeys(),
 };
 const session = await startEditor(host, {
@@ -66,5 +66,5 @@ const session = await startEditor(host, {
 });
 // Tests drive the same session.
 (window as unknown as { __kit: typeof session }).__kit = session;
-const target = host.account && accountReturn();
+const target = part(host.account) && accountReturn();
 if (target) window.dispatchEvent(new Event(`den-kit:open-${target}`));

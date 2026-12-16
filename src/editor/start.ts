@@ -67,18 +67,20 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
     // An asset imported while the sweep runs may not be in the saved record yet.
     return session.assets.keptThisSession(hash);
   });
-  if (host.ai.kind === 'ai') {
-    session.bridge = host.ai;
-    host.ai.start();
+  const withAI = session.feature('ai');
+  if (withAI.is === 'available') {
+    session.bridge = withAI.ai;
+    withAI.ai.start();
     session.requests = new AiRequests(session);
-    session.llm = new LlmController(session, session.requests, host.ai);
+    session.llm = new LlmController(session, session.requests, withAI.ai);
   }
   // Only a successfully restored record identifies the work we must keep.
   const saved = restored && !records.unread() ? opened.id : null;
   void pruneWorkState(host, session, saved).catch(() => {});
-  session.pod = new PodSession(session, host.workspace, kitFiles());
+  session.pod = new PodSession(session, session.feature('codeTools'), kitFiles());
   session.codeParts = new CodeParts(session, session.pod, host);
-  host.lifecycle?.beforeQuit(() => session.flush());
+  const app = session.feature('app');
+  if (app.is === 'available') app.lifecycle.beforeQuit(() => session.flush());
   createApp({ render: () => h(App, { session, firstRun }) }).mount(options.mount);
   session.startHostedSound();
   return session;

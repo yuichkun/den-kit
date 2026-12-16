@@ -1,9 +1,9 @@
 // What a host provides to den-kit (docs/architecture.md, "Interfaces"): types only; the
-// AI interface's size limits (ai.ts), key names (keys.ts) and share links (share.ts)
-// are imported from their own files. den-kit's modules use a Host and never ask
-// which host they run in (docs/principles.md, principle 4). A feature some hosts lack
-// is a null here (for the workspace, a null `kind`), never a check for a host. Each
-// host implements these outside src/.
+// AI interface's size limits (ai.ts), key names (keys.ts), share links (share.ts), what
+// stands in place of a part a host lacks (part.ts) and what den-kit can do with the parts
+// it has (availability.ts) are imported from their own files. den-kit's modules use a Host
+// and never ask which host they run in (docs/principles.md, principle 4). A part some hosts
+// lack is an Absent here, never a check for a host. Each host implements these outside src/.
 import type { AI } from './ai.ts';
 import type { KeyNames } from './keys.ts';
 import type { PodFactory } from './workspace.ts';
@@ -12,10 +12,21 @@ export type * from './ai.ts';
 export type * from './keys.ts';
 export type * from './workspace.ts';
 
-export interface NoAI {
-  kind: 'none';
-  message: string;
-  link: { label: string; url: string };
+/** Why something cannot be used here and what the person can do about it, in the words den-kit shows. */
+export interface Says {
+  reason: string;
+  /** What the person can do, as a sentence. */
+  fix?: string;
+  /** Where to go to do it. */
+  link?: { label: string; url: string };
+}
+
+/**
+ * In place of a part a host does not have: what the host says about lacking it, or null. What den-kit then
+ * shows where the part would be used is in availability.ts.
+ */
+export interface Absent {
+  readonly absent: Says | null;
 }
 
 export interface AppBuild {
@@ -31,22 +42,22 @@ export interface Host {
   telemetry?(record: Record<string, unknown>): void;
   /** What den-kit keeps on this computer (docs/architecture.md, Interfaces: Storage). */
   storage: Storage;
-  /** AI access, or the message and link at its entrance. */
-  ai: AI | NoAI;
-  /** The person's account apart from AI sign-in, or null when the host has no accounts. */
-  account: Account | null;
-  /** The pod the work's files run in; its `kind` is null when the host provides none. */
-  workspace: PodFactory;
-  /** Where code parts are served from, or null when this host cannot isolate them. */
-  sandbox: Sandbox | null;
-  /** Files from URLs for asset import, or null when the host cannot fetch them. */
-  fetch: Fetch | null;
-  /** den-kit's sound inside the host's own audio, or null when den-kit plays through the computer's devices. */
-  audio: HostAudio | null;
-  /** Asking for and keeping the person's consent to analytics, or null when nothing is sent. */
-  consent: Consent | null;
-  /** Updates, quitting and restarting, or null when the host does not manage them. */
-  lifecycle: Lifecycle | null;
+  /** AI access. */
+  ai: AI | Absent;
+  /** The person's account apart from AI sign-in. */
+  account: Account | Absent;
+  /** The pod the work's files run in. */
+  workspace: PodFactory | Absent;
+  /** Where code parts are served from, apart from den-kit. */
+  sandbox: Sandbox | Absent;
+  /** Files from URLs for asset import. */
+  fetch: Fetch | Absent;
+  /** den-kit's sound inside the host's own audio; without it den-kit plays through the computer's devices. */
+  audio: HostAudio | Absent;
+  /** Asking for and keeping the person's consent to analytics; without it nothing is sent. */
+  consent: Consent | Absent;
+  /** Updates, quitting and restarting. */
+  lifecycle: Lifecycle | Absent;
   /** The names of the keys on the person's keyboard, for the shortcuts den-kit shows (keys.ts). */
   keys: KeyNames;
 }
@@ -139,12 +150,11 @@ export interface Picture {
   height: number;
   source: 'tab' | 'shell';
 }
-export type ShareRefusal = { state: 'unsupported' | 'refused' | 'error'; message: string };
+/** Why sharing did not start: the person or the host refused it, or it failed. */
+export type ShareRefusal = { is: 'refused' | 'error'; message: string };
 export interface ScreenCapture {
   /** Where pictures come from: a shared browser tab, or the app's own window. */
   readonly source: 'tab' | 'shell';
-  /** Whether pictures can be taken at all; a message says why not. */
-  readonly unsupported: string | null;
   /** What den-kit says while the host asks the person to share; null when it does not ask. */
   readonly asking: string | null;
   /** What the share button says: off, it offers sharing; on, it says what the AI sees. */

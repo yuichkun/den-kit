@@ -8,6 +8,7 @@ import { it } from 'node:test';
 import { chromium, _electron as electron, type Page } from 'playwright';
 import { preview } from 'vite';
 import type { KitSession } from '../src/editor/session.ts';
+import type { Account } from '../src/host/index.ts';
 
 const local = 'http://localhost:5173';
 const email = 'test@example.com';
@@ -21,7 +22,7 @@ const continueSignIn = async (page: Page) => {
 async function checkAccount(page: Page, signedIn: boolean) {
   await (signedIn ? signOut(page) : signIn(page)).waitFor();
   const result = await page.evaluate(async () => {
-    const account = (window as unknown as { __kit: KitSession }).__kit.host!.account!;
+    const account = (window as unknown as { __kit: KitSession }).__kit.host!.account as Account;
     const state = await account.state();
     const response = await account.fetch('/v1/me');
     return {
