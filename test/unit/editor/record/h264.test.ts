@@ -4,6 +4,7 @@ import {
   fromByteStream,
   lengthPrefixed,
   nalUnits,
+  videoSamples,
 } from '../../../../src/editor/record/h264.ts';
 
 const sps = [0x67, 100, 0, 51, 0xac];
@@ -93,5 +94,38 @@ describe('H.264 from an encoder that gives a byte stream', () => {
     const later = fromByteStream(Uint8Array.from([0, 0, 0, 1, 0x41, 3]));
     expect([...later.data]).toEqual([0, 0, 0, 2, 0x41, 3]);
     expect(later.config).toBeNull();
+  });
+
+  it('takes frames that come with their configuration beside them as they are', () => {
+    const beside = Uint8Array.of(1, 100, 0, 51);
+    const frames = [{ data: Uint8Array.of(0, 0, 1, 44, 0x65), key: true }];
+    expect(videoSamples(frames, beside)).toEqual({ config: beside, samples: frames });
+  });
+
+  it('converts the frames of a byte stream, and finds the configuration in a key frame', () => {
+    const key = Uint8Array.from([0, 0, 0, 1, ...sps, 0, 0, 0, 1, ...pps, 0, 0, 1, ...slice]);
+    const later = Uint8Array.from([0, 0, 0, 1, 0x41, 3]);
+    expect(
+      videoSamples(
+        [
+          { data: key, key: true },
+          { data: later, key: false },
+        ],
+        null,
+      ),
+    ).toEqual({
+      config: avcConfig(Uint8Array.from(sps), Uint8Array.from(pps)),
+      samples: [
+        { data: Uint8Array.from([0, 0, 0, slice.length, ...slice]), key: true },
+        { data: Uint8Array.from([0, 0, 0, 2, 0x41, 3]), key: false },
+      ],
+    });
+  });
+
+  it('gives nothing without frames, or without a configuration anywhere', () => {
+    expect(videoSamples([], Uint8Array.of(1))).toBeNull();
+    expect(
+      videoSamples([{ data: Uint8Array.of(0, 0, 0, 1, 0x41, 3), key: false }], null),
+    ).toBeNull();
   });
 });

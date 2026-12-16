@@ -220,13 +220,18 @@ logic, integration tests run modules together in Node (compiling blocks, the loc
 the pod, the desktop app's server), and e2e tests drive the editor in Chromium. Run one
 file with `vp test run <file>`, or `node --test <file>` for an e2e file. `vp run test:stories` runs the stories
 ([Storybook](#storybook)). `vp run test:desktop` checks the works' sandbox in Electron
-(what a code part can reach, its frame, WebRTC, DNS prefetching and devices); CI
-runs it on macOS. Browser tests need Chromium; `CHROMIUM_PATH` can select an
+(what a code part can reach, its frame, WebRTC, DNS prefetching and devices, and who
+gets a video of the window); CI runs it on macOS. Browser tests need Chromium; `CHROMIUM_PATH` can select an
 existing installation. On Linux, browser fixtures that require sandboxing prefer the
 installed Google Chrome when no browser path is configured. This lets the sandbox start
 on Ubuntu runners where Playwright’s downloaded headless shell cannot start it.
 The browser regression suite uses a local pod substitute. Pod tests execute local commands
 and may download npm dependencies.
+
+The tests record the sound, and check the Rec menu and the files a recording is written as.
+No test makes a video: the Chromium the tests run in has no H.264 or AAC encoder. After a
+change to `src/editor/record`, record **Window** and **UI** by hand in Chrome and in the
+desktop app, and play the files.
 
 After packaging the desktop app, `vp run desktop:check` verifies it with an
 isolated profile. CI uses `--check-pod` on macOS and Windows to start BrowserPod,

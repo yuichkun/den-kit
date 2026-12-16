@@ -1,5 +1,6 @@
 // What den-kit can do where it runs, in one table. A feature that is not there everywhere names what it needs
-// (FEATURES), and each need says how it is met and what is said when it is not (NEEDS). Whoever offers a
+// (FEATURES), and each need says how it is met and what is said when it is not (NEEDS): by a part of the
+// host, by what the browser can do, or by what the person's account has. Whoever offers a
 // feature asks `availability` and gets what its needs give, or what to show in the feature's place; nothing
 // else in src looks at whether a host has a part. A feature that needs nothing is not listed: it is always
 // there.
@@ -11,6 +12,7 @@ import type {
   Host,
   HostAudio,
   Lifecycle,
+  PageVideo,
   Sandbox,
   Says,
   ScreenCapture,
@@ -18,10 +20,28 @@ import type {
 import type { PodFactory } from './workspace.ts';
 import { absent, isAbsent, part } from './part.ts';
 
-/** What the needs are checked against. There is no host in unit tests and stories. */
+/** What the needs are checked against. */
 export interface Environment {
+  /** There is no host in unit tests and stories. */
   readonly host: Host | null;
+  readonly browser: Browser;
+  /** What the person's account lets them do. */
+  readonly account: readonly AccountFeature[];
 }
+
+/** A thing an account may let its person do. */
+export type AccountFeature = 'recording-unmarked';
+
+/** What the browser den-kit runs in can do that a feature needs. */
+export interface Browser {
+  /** Whether it can make an MP4 file of a video with sound; unknown until den-kit has asked it. */
+  readonly videoFile: 'unknown' | 'yes' | 'no';
+  /** Whether it can make a video of one element of the page alone. */
+  readonly elementCapture: boolean;
+}
+
+/** What everyone may do, signed in or not: an account's own features come on top. */
+export const EVERYONE_HAS: readonly AccountFeature[] = ['recording-unmarked'];
 
 /** In place of what a need gives, with something said. */
 interface Worded extends Absent {
@@ -53,7 +73,24 @@ const NEEDS = {
     orSays(env.host?.fetch, { reason: 'den-kit cannot fetch files here.' }),
   hostAudio: (env): HostAudio | Absent => asGiven(env.host?.audio),
   lifecycle: (env): Lifecycle | Absent => asGiven(env.host?.lifecycle),
-} satisfies Record<string, (env: Environment) => object>;
+  pageVideo: (env): PageVideo | Worded =>
+    orSays(env.host?.video, { reason: 'den-kit cannot record its screen here.' }),
+  videoFile: (env): true | Worded =>
+    env.browser.videoFile === 'yes' || {
+      absent: {
+        reason:
+          env.browser.videoFile === 'no'
+            ? 'This computer cannot make MP4 video.'
+            : 'Checking what this computer can record…',
+      },
+    },
+  elementCapture: (env): true | Worded =>
+    env.browser.elementCapture || {
+      absent: { reason: 'Update your browser to record the UI alone.' },
+    },
+  unmarkedVideo: (env): true | Worded =>
+    env.account.includes('recording-unmarked') || { absent: { reason: 'Unlimited' } },
+} satisfies Record<string, (env: Environment) => object | true>;
 
 export type Need = keyof typeof NEEDS;
 
@@ -76,6 +113,12 @@ const FEATURES = {
   soundInHost: ['hostAudio'],
   /** The app around den-kit: its updates, and what its menu asks of den-kit. */
   app: ['lifecycle'],
+  /** Recording a video of den-kit's whole window, with the sound. */
+  recordWindow: ['pageVideo', 'videoFile'],
+  /** Recording a video of the plugin screen alone, with the sound. */
+  recordUI: ['pageVideo', 'videoFile', 'elementCapture'],
+  /** Recording a video without den-kit's mark on it. */
+  recordUnmarked: ['unmarkedVideo'],
 } as const satisfies Record<string, readonly Need[]>;
 
 export type Feature = keyof typeof FEATURES;
@@ -103,7 +146,7 @@ export function availability<F extends Feature>(feature: F, env: Environment): A
   const met: Record<string, unknown> = { is: 'available' };
   for (const need of FEATURES[feature] as readonly Need[]) {
     const check = NEEDS[need](env);
-    if (isAbsent(check))
+    if (check !== true && isAbsent(check))
       return (
         check.absent ? { is: 'unavailable', says: check.absent } : { is: 'absent' }
       ) as Availability<F>;

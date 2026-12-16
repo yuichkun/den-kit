@@ -47,6 +47,24 @@ async function show(work: string, files: typeof build) {
   document.body.appendChild(frame);
 }
 
+// A video of the window, asked for by the page itself after a click, as a recording asks.
+const video = document.createElement('button');
+video.id = 'own-video';
+video.textContent = 'Video of the window';
+video.onclick = async () => {
+  (window as unknown as { ownVideo: string }).ownVideo = await navigator.mediaDevices
+    .getDisplayMedia({ video: true, audio: false })
+    .then(
+      stream => {
+        const surface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
+        stream.getTracks().forEach(track => track.stop());
+        return surface ?? 'no track';
+      },
+      error => `refused: ${error.name}`,
+    );
+};
+document.body.append(video);
+
 async function rebuild() {
   await show('allowed', { ...build, 'part.html': { hash: 'changed', type: 'text/html' } });
 }

@@ -1,6 +1,5 @@
 // What a page in the app may use: den-kit's own page what its screens use, and a
 // work's code part only the devices the person allowed for that work.
-import { APP_ORIGIN } from './renderer-server.ts';
 import type { Device } from '../src/host/index.ts';
 
 // Electron asks for midiSysex even when requestMIDIAccess() omits SysEx.
@@ -8,14 +7,25 @@ function isMidiPermission(name: string): boolean {
   return name === 'midi' || name === 'midiSysex';
 }
 
-/** den-kit's own page: the devices and features its screens use. */
-export function allowedPermission(url: string, name: string, mainFrame: boolean): boolean {
+/** den-kit's own page, at `appOrigin`: the devices and features its screens use. */
+export function allowedPermission(
+  appOrigin: string,
+  url: string,
+  name: string,
+  mainFrame: boolean,
+): boolean {
   if (!mainFrame) return false;
   try {
     return (
-      new URL(url).origin === APP_ORIGIN &&
+      new URL(url).origin === appOrigin &&
       (isMidiPermission(name) ||
-        ['media', 'persistent-storage', 'clipboard-sanitized-write', 'fullscreen'].includes(name))
+        [
+          'media',
+          'display-capture',
+          'persistent-storage',
+          'clipboard-sanitized-write',
+          'fullscreen',
+        ].includes(name))
     );
   } catch {
     return false;

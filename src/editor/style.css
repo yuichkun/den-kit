@@ -479,6 +479,23 @@ input[type='range'] {
   overflow: hidden;
   border-left: 1px solid var(--line-subtle);
 }
+/* While a video of the plugin screen alone is recorded and another view is shown, the UI view goes on
+   drawing underneath it, covered. */
+.workspace.keeping {
+  isolation: isolate;
+}
+.workspace.keeping::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--app-canvas);
+}
+.workspace > .kept-under {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+}
 .patch-menu {
   position: relative;
 }

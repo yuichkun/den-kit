@@ -4,7 +4,11 @@
 // is scoped to the panel and its contents. The window contains what they paint,
 // wherever they position it. Widget changes and notes go out as events.
 // In Edit, UIView draws the backdrop behind the panel and the edit layers
-// over each item (`cell`) and the panel (`overlay`). The margin leaves room for handles.
+// over each item (`cell`) and the panel (`overlay`), and says what to do with an empty
+// one (`empty`). The margin leaves room for handles.
+// The panel sits in a box of its scaled size (`plugin-screen`) that holds the plugin screen
+// and nothing else: what is drawn over the panel is beside that box, in the panel's own
+// coordinates, so a video of the box alone shows the plugin screen as it is played.
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { skinParams } from '../work/skins.ts';
 import { lookCss } from '../work/ui.ts';
@@ -62,9 +66,19 @@ const scale = computed(() => {
   const margin = props.editing ? Math.min(24, w / 30, h / 30) : 0;
   return Math.min((w - 2 * margin) / props.spec.width, (h - 2 * margin) / props.spec.height);
 });
+/** Where the scaled panel is in the window. */
 const placement = computed(() => ({
   left: `${(box.value.w - props.spec.width * scale.value) / 2}px`,
   top: `${(box.value.h - props.spec.height * scale.value) / 2}px`,
+}));
+/** The box the scaled panel fills. */
+const screen = computed(() => ({
+  ...placement.value,
+  width: `${props.spec.width * scale.value}px`,
+  height: `${props.spec.height * scale.value}px`,
+}));
+/** The panel at its design size, scaled. */
+const scaled = computed(() => ({
   width: `${props.spec.width}px`,
   height: `${props.spec.height}px`,
   transform: `scale(${scale.value})`,
@@ -167,123 +181,127 @@ watch(
     data-testid="plugin-window"
   >
     <slot v-if="editing" name="backdrop" :inset="placement.top + ' ' + placement.left" />
-    <div
-      class="panel"
-      :class="{ clip: !editing }"
-      :style="[placement, previewColors]"
-      :data-plugin-root="scopeId"
-      data-testid="panel"
-      :data-scale="scale.toFixed(3)"
-    >
-      <div v-for="(f, i) in background" :key="`bg${i}`" class="fill" :style="f!" />
-      <template v-for="item in spec.items" :key="item.id">
-        <div
-          v-if="item.kind === 'widget'"
-          class="cell"
-          :data-item="item.id"
-          :data-widget="item.id"
-          :style="{
-            ...cellStyle(item.widget.rect!),
-            ...boxCss(item.widget.style?.style),
-            ...widgetVars(item.widget.style),
-          }"
-        >
+    <div class="screen" :style="screen" data-testid="plugin-screen">
+      <div
+        class="panel"
+        :class="{ clip: !editing }"
+        :style="[scaled, previewColors]"
+        :data-plugin-root="scopeId"
+        data-testid="panel"
+        :data-scale="scale.toFixed(3)"
+      >
+        <div v-for="(f, i) in background" :key="`bg${i}`" class="fill" :style="f!" />
+        <template v-for="item in spec.items" :key="item.id">
           <div
-            v-for="(f, i) in (item.widget.style?.style?.fill ?? [])
-              .map(x => fillCss(x, url))
-              .filter(Boolean)"
-            :key="`f${i}`"
-            class="fill"
-            :style="f!"
-          />
-          <dk-knob
-            v-if="item.widget.type === 'ui.knob'"
-            :value="text(item.widget, 'value')"
-            :min="text(item.widget, 'min')"
-            :max="text(item.widget, 'max')"
-            :scale="text(item.widget, 'scale')"
-            :unit="text(item.widget, 'unit')"
-            :label="item.widget.label"
-            :default="text(item.widget, 'default')"
-            :skin="item.widget.skin.name"
-            :params="params(item.widget)"
-            @input="onWidget(item.widget, $event, false)"
-            @change="onWidget(item.widget, $event, true)"
-          />
-          <dk-slider
-            v-else-if="item.widget.type === 'ui.slider'"
-            :value="text(item.widget, 'value')"
-            :min="text(item.widget, 'min')"
-            :max="text(item.widget, 'max')"
-            :scale="text(item.widget, 'scale')"
-            :unit="text(item.widget, 'unit')"
-            :label="item.widget.label"
-            :default="text(item.widget, 'default')"
-            :skin="item.widget.skin.name"
-            :params="params(item.widget)"
-            @input="onWidget(item.widget, $event, false)"
-            @change="onWidget(item.widget, $event, true)"
-          />
-          <dk-toggle
-            v-else-if="item.widget.type === 'ui.toggle' || item.widget.type === 'ui.button'"
-            :value="text(item.widget, 'value')"
-            :label="item.widget.label"
-            :momentary="item.widget.type === 'ui.button' ? '' : undefined"
-            :skin="item.widget.skin.name"
-            :params="params(item.widget)"
-            @input="onWidget(item.widget, $event, false)"
-            @change="onWidget(item.widget, $event, true)"
-          />
-          <dk-xy
-            v-else-if="item.widget.type === 'ui.xy'"
-            :x="text(item.widget, 'x')"
-            :y="text(item.widget, 'y')"
-            :label="item.widget.label"
-            :skin="item.widget.skin.name"
-            :params="params(item.widget)"
-            @input="onWidget(item.widget, $event, false)"
-            @change="onWidget(item.widget, $event, true)"
-          />
-          <dk-keyboard
-            v-else-if="item.widget.type === 'ui.keyboard'"
-            :held="(held ?? []).join(',')"
-            :skin="item.widget.skin.name"
-            :params="params(item.widget)"
-            @note="onNote"
-          />
-          <dk-scope
-            v-else-if="item.widget.type === 'ui.scope' || item.widget.type === 'ui.meter'"
-            :data-probe="item.widget.probe"
-            :mode="item.widget.type === 'ui.meter' ? 'meter' : 'scope'"
-            :label="item.widget.label"
-            :skin="item.widget.skin.name"
-            :params="params(item.widget)"
-          />
-          <slot name="cell" :item="item" :scale="scale" />
-        </div>
-        <div
-          v-else
-          class="cell"
-          :data-item="item.id"
-          :data-element="item.id"
-          :style="cellStyle(item.element.rect)"
-        >
-          <PluginElement
-            :element="item.element"
-            :script-vars="previewColors ? spec.vars : undefined"
-            :url="url"
-            :controls="spec.controls"
-            :editing="editing"
-            :play="!editing && !preview"
-            :preview="preview"
-            @set="(id, values, gesture) => emit('change', id, values, false, gesture, item.id)"
-            @canvas-status="(error, line) => emit('canvasStatus', item.id, error, line)"
-          />
-          <slot name="cell" :item="item" :scale="scale" />
-        </div>
-      </template>
+            v-if="item.kind === 'widget'"
+            class="cell"
+            :data-item="item.id"
+            :data-widget="item.id"
+            :style="{
+              ...cellStyle(item.widget.rect!),
+              ...boxCss(item.widget.style?.style),
+              ...widgetVars(item.widget.style),
+            }"
+          >
+            <div
+              v-for="(f, i) in (item.widget.style?.style?.fill ?? [])
+                .map(x => fillCss(x, url))
+                .filter(Boolean)"
+              :key="`f${i}`"
+              class="fill"
+              :style="f!"
+            />
+            <dk-knob
+              v-if="item.widget.type === 'ui.knob'"
+              :value="text(item.widget, 'value')"
+              :min="text(item.widget, 'min')"
+              :max="text(item.widget, 'max')"
+              :scale="text(item.widget, 'scale')"
+              :unit="text(item.widget, 'unit')"
+              :label="item.widget.label"
+              :default="text(item.widget, 'default')"
+              :skin="item.widget.skin.name"
+              :params="params(item.widget)"
+              @input="onWidget(item.widget, $event, false)"
+              @change="onWidget(item.widget, $event, true)"
+            />
+            <dk-slider
+              v-else-if="item.widget.type === 'ui.slider'"
+              :value="text(item.widget, 'value')"
+              :min="text(item.widget, 'min')"
+              :max="text(item.widget, 'max')"
+              :scale="text(item.widget, 'scale')"
+              :unit="text(item.widget, 'unit')"
+              :label="item.widget.label"
+              :default="text(item.widget, 'default')"
+              :skin="item.widget.skin.name"
+              :params="params(item.widget)"
+              @input="onWidget(item.widget, $event, false)"
+              @change="onWidget(item.widget, $event, true)"
+            />
+            <dk-toggle
+              v-else-if="item.widget.type === 'ui.toggle' || item.widget.type === 'ui.button'"
+              :value="text(item.widget, 'value')"
+              :label="item.widget.label"
+              :momentary="item.widget.type === 'ui.button' ? '' : undefined"
+              :skin="item.widget.skin.name"
+              :params="params(item.widget)"
+              @input="onWidget(item.widget, $event, false)"
+              @change="onWidget(item.widget, $event, true)"
+            />
+            <dk-xy
+              v-else-if="item.widget.type === 'ui.xy'"
+              :x="text(item.widget, 'x')"
+              :y="text(item.widget, 'y')"
+              :label="item.widget.label"
+              :skin="item.widget.skin.name"
+              :params="params(item.widget)"
+              @input="onWidget(item.widget, $event, false)"
+              @change="onWidget(item.widget, $event, true)"
+            />
+            <dk-keyboard
+              v-else-if="item.widget.type === 'ui.keyboard'"
+              :held="(held ?? []).join(',')"
+              :skin="item.widget.skin.name"
+              :params="params(item.widget)"
+              @note="onNote"
+            />
+            <dk-scope
+              v-else-if="item.widget.type === 'ui.scope' || item.widget.type === 'ui.meter'"
+              :data-probe="item.widget.probe"
+              :mode="item.widget.type === 'ui.meter' ? 'meter' : 'scope'"
+              :label="item.widget.label"
+              :skin="item.widget.skin.name"
+              :params="params(item.widget)"
+            />
+            <slot name="cell" :item="item" :scale="scale" />
+          </div>
+          <div
+            v-else
+            class="cell"
+            :data-item="item.id"
+            :data-element="item.id"
+            :style="cellStyle(item.element.rect)"
+          >
+            <PluginElement
+              :element="item.element"
+              :script-vars="previewColors ? spec.vars : undefined"
+              :url="url"
+              :controls="spec.controls"
+              :editing="editing"
+              :play="!editing && !preview"
+              :preview="preview"
+              @set="(id, values, gesture) => emit('change', id, values, false, gesture, item.id)"
+              @canvas-status="(error, line) => emit('canvasStatus', item.id, error, line)"
+            />
+            <slot name="cell" :item="item" :scale="scale" />
+          </div>
+        </template>
+        <component :is="'style'" v-if="css">{{ css }}</component>
+      </div>
+    </div>
+    <div class="over" :class="{ clip: !editing }" :style="[placement, scaled, previewColors]">
       <slot v-if="!spec.items.length" name="empty" />
-      <component :is="'style'" v-if="css">{{ css }}</component>
       <slot name="overlay" :scale="scale" />
     </div>
   </div>
@@ -300,12 +318,24 @@ watch(
 .plugin-window.preview {
   pointer-events: none;
 }
-.panel {
+/* A stacking context of its own and no transform: a video can be of this box alone. */
+.screen {
+  position: absolute;
+  isolation: isolate;
+}
+.panel,
+.over {
   position: absolute;
   transform-origin: 0 0;
   color: var(--dk-fg);
   font-family: var(--dk-font);
+}
+.panel {
   background: var(--dk-bg);
+}
+/* Over the panel and through to it: what is drawn here takes the mouse only where it says so. */
+.over {
+  pointer-events: none;
 }
 .fill {
   position: absolute;
@@ -321,7 +351,8 @@ watch(
 .cell[data-element] {
   pointer-events: none;
 }
-.panel.clip {
+.panel.clip,
+.over.clip {
   overflow: hidden;
 }
 </style>

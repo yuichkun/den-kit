@@ -114,6 +114,12 @@ the sound to `screen`.
 - The output plays at unity gain in every host. The listener's sound settings control the
   ±0.98 clipper and the mute for runaway audio. Both default to on. A playable build carries
   the choices made when building it. Sound a code part plays on its own bypasses this stage.
+- den-kit records itself (`src/editor/record`). The sound is what the output plays, copied in
+  the audio thread and kept as it is. A video is the host's video of den-kit's own page
+  ([Interfaces](#interfaces), Page video), or of the plugin screen alone within it, encoded in
+  the page with the browser's H.264 and AAC encoders into an MP4 file. The sound is a video's
+  clock: each thirtieth of a second of sound gets the newest picture the page had shown when
+  that sound was made.
 - A host may run den-kit's sound inside its own audio, as a DAW does for a plugin
   ([Interfaces](#interfaces), Host audio). den-kit then starts its sound as it opens, an
   effect hears the host's audio, and its output goes to the host.
@@ -274,6 +280,7 @@ read-only.
 | Sandbox        | An isolated origin for each work's code parts and a service worker that serves files from the editor. See [Code in a work](#code-in-a-work) for network and device limits.                     | Fixed files on the local server and [window rules](../desktop/window-rules.ts)      |
 | Fetch          | Getting a file from a URL for asset import, from public addresses only and up to a size limit                                                                                                  | The main process                                                                    |
 | Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                      | A capture of the app's own window                                                   |
+| Page video     | A video of den-kit's own page and of nothing else, for a recording                                                                                                                             | The app's own window, without asking                                                |
 | Host audio     | An AudioContext for den-kit's sound inside the host's own audio, the audio an effect processes, and a call from den-kit once it has started its sound, as in a DAW that den-kit is a plugin of | Not provided: den-kit plays through the computer's devices                          |
 | Consent        | Asking at first launch, sending analytics only with consent, and keeping the choice when the person makes an account                                                                           | Not provided: den-kit sends no analytics                                            |
 | Build          | The running version and, when available, its Git commit                                                                                                                                        | The version and commit recorded in the app package                                  |
@@ -283,8 +290,9 @@ read-only.
 Other hosts implement the same interfaces. The [README](../README.md) lists the
 available desktop builds.
 
-A host may lack AI, Account, Workspace, Sandbox, Fetch, Screen capture, Host audio, Consent
-or Lifecycle, and may say why. One table ([availability.ts](../src/host/availability.ts))
+A host may lack AI, Account, Workspace, Sandbox, Fetch, Screen capture, Page video, Host
+audio, Consent or Lifecycle, and may say why. One table ([availability.ts](../src/host/availability.ts))
 decides what den-kit then offers and what it shows in place of the rest: each feature that
-is not there everywhere names what it needs, and den-kit's code asks the table instead of
+is not there everywhere names what it needs from the host, the browser or the person's
+account, and den-kit's code asks the table instead of
 looking at whether the host has a part.

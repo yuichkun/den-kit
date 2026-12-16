@@ -7,6 +7,8 @@ import { SESSION } from './context.ts';
 import { POD } from '../screen/code-frames.ts';
 import { KitSession, MY_PARTS_KEY, type AutosaveCopy } from './session.ts';
 import { workFileName } from '../work/work-file.ts';
+import { saveFile } from './save-file.ts';
+import RecordMenu from './RecordMenu.vue';
 import type { ColourPreview } from './plugin/colour-preview.ts';
 import { COST_LIMITS, formatCpu } from '../work/cost.ts';
 import SoundView from './SoundView.vue';
@@ -58,6 +60,18 @@ function openCode(path?: string) {
   view.value = 'code';
 }
 const uiEdit = ref(false);
+/**
+ * A video of the plugin screen alone is being recorded: the UI view stays drawn, under another view when
+ * one is shown, and stays in Play, so that the video shows the plugin as it is played.
+ */
+const recordingUI = computed(() => {
+  const recording = session.recorder.state.value;
+  return recording.is !== 'idle' && recording.target === 'ui';
+});
+function setEdit(on: boolean) {
+  uiEdit.value = on && !recordingUI.value;
+}
+watch(recordingUI, () => setEdit(uiEdit.value));
 const focusMode = ref(false);
 watchEffect(() => {
   props.session.screenFocus.value = view.value === 'ui' && uiEdit.value;
@@ -300,7 +314,7 @@ async function setFocus(on: boolean) {
     focusMode.value = false;
     aiOpen.value = aiWasOpen;
     view.value = viewBeforeFocus;
-    uiEdit.value = uiWasEditing;
+    setEdit(uiWasEditing);
     if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
   }
 }
@@ -382,8 +396,8 @@ function keys(e: KeyboardEvent) {
     if (focusMode.value) return;
     if (e.altKey) switchView(view.value === 'ui' ? 'sound' : 'ui');
     else if (view.value !== 'ui') {
-      if (switchView('ui')) uiEdit.value = true;
-    } else uiEdit.value = !uiEdit.value;
+      if (switchView('ui')) setEdit(true);
+    } else setEdit(!uiEdit.value);
     return;
   }
   if (mod && e.shiftKey && !e.altKey && e.code === 'KeyF') {
@@ -542,14 +556,8 @@ async function exportCopy({ raw, taken }: AutosaveCopy) {
   }
 }
 function download(filename: string, data: string | Uint8Array) {
-  const blob = new Blob([data as BlobPart], {
-    type: typeof data === 'string' ? 'text/plain' : 'application/zip',
-  });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  const type = typeof data === 'string' ? 'text/plain' : 'application/zip';
+  saveFile(filename, new Blob([data as BlobPart], { type }));
 }
 async function importPatch(e: Event) {
   menu.value = false;
@@ -685,6 +693,7 @@ async function importPatch(e: Event) {
       >
         Update ready
       </button>
+      <RecordMenu :ui-shown="view === 'ui'" @show-ui="switchView('ui')" />
       <button
         data-testid="desktop-settings-open"
         :title="lifecycle ? `Settings (${keyName('mod+,')})` : 'Settings'"
@@ -747,18 +756,27 @@ async function importPatch(e: Event) {
               @pointerdown="resizePanel($event, 'left')"
             />
           </div>
-          <div class="workspace" data-testid="workspace" @focusin="rememberCodeFocus">
+          <div
+            class="workspace"
+            :class="{ keeping: recordingUI && view !== 'ui' }"
+            data-testid="workspace"
+            @focusin="rememberCodeFocus"
+          >
             <SoundView v-if="view === 'sound'" @edit-code="id => (editing = id)" />
+            <CodeView v-else-if="view === 'code'" ref="codeView" :open="codeFile" />
             <UIView
-              v-else-if="view === 'ui'"
+              v-if="view === 'ui' || recordingUI"
               ref="uiView"
-              v-model:edit="uiEdit"
+              :class="{ 'kept-under': view !== 'ui' }"
+              :inert="view !== 'ui'"
+              :edit="uiEdit"
+              :play-only="recordingUI"
               :focus="focusMode"
+              @update:edit="setEdit"
               :preview-color="previewColor"
               @fullscreen="setFocus(!focusMode)"
               @edit-canvas="id => (editingCanvas = id)"
             />
-            <CodeView v-else ref="codeView" :open="codeFile" />
             <div
               v-if="banner.length"
               class="banner"

@@ -11,6 +11,7 @@ import { editorAI } from '../desktop/page/ai.ts';
 import { BridgeClient, fetchBridgeToken } from '../desktop/page/bridge-client.ts';
 import { browserStorage } from '../desktop/page/storage.ts';
 import { tabCapture } from './tab-capture.ts';
+import { pageVideo } from './page-video.ts';
 import { browserKeys } from '../desktop/page/keys.ts';
 import { workSandbox } from '../sandbox/page.ts';
 import { workOrigin } from './work-origin.ts';
@@ -56,6 +57,7 @@ const host: Host = {
   audio: audio ?? absent(),
   consent: absent(),
   lifecycle: absent(),
+  video: pageVideo(),
   keys: browserKeys(),
 };
 const session = await startEditor(host, {

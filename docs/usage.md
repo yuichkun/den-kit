@@ -306,6 +306,25 @@ the code parts when you export or share. If the code tools cannot run or the pro
 changes during the build, den-kit leaves the code parts out of the playable build and
 tells you.
 
+## Recording a work
+
+**Rec** in the toolbar records the work as you play it. Choose what to record, press
+**Start**, play, and press the red button that shows the time to stop. den-kit then saves
+the file under the work's name; the desktop app asks where.
+
+- **Audio** records the sound alone as a WAV file (48 kHz, 32-bit float): the samples den-kit
+  sends to the speakers, unchanged.
+- **Window** records a video of den-kit's whole window with the sound.
+- **UI** records a video of the plugin screen alone with the sound. It goes on while you look
+  at Sound or Code, and the UI stays in Play until you stop.
+
+A video is an MP4 file (H.264 and AAC, 30 frames a second, at most 1920 × 1200) and carries a
+small den-kit mark in a corner unless you clear **den-kit mark** before you start. While you
+choose, a frame on the screen shows what the video will hold. A video holds it at up to twice
+the size it has on the screen: for a large, sharp video of the UI, give the plugin screen room
+before you start. In a browser, the browser first asks to share the tab: choose this tab,
+because den-kit records only its own screen.
+
 ## Custom code parts
 
 A code part draws part of the plugin screen. Open **Code** to edit its source files
@@ -355,3 +374,7 @@ While the code tools are stopped, the editor can display the last successful bui
 - An added file's name keeps only ASCII letters, digits, spaces and `_ . @ + -`, and its
   extension: `キック.wav`, named only in Japanese, becomes `file.wav`.
 - Works do not export as DAW plugins.
+- A recording holds den-kit's own sound and screen: no microphone, no other app, and not the
+  sound a code part plays on its own. It stops at 10 minutes.
+- A video needs the computer's own H.264 and AAC encoders
+  ([troubleshooting](troubleshooting.md#a-video-cannot-be-recorded)). Audio records everywhere.

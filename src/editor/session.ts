@@ -1,7 +1,7 @@
 // The editing session: the one document the browser owns, its history, the
 // compile→audio pipeline and the hooks the AI plugs into. Every change goes
 // through commit() with an author, so humans and AI edit the same way.
-import { shallowRef, ref, computed, markRaw, triggerRef, watch } from 'vue';
+import { shallowRef, ref, computed, markRaw, triggerRef, watch, type ShallowRef } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
 import {
   currentAssets,
@@ -115,7 +115,12 @@ import {
   assetsOf,
 } from '../work/ui.ts';
 import type { Host, HostAudio } from '../host/index.ts';
+import { elementCapture, videoFile } from './record/abilities.ts';
+import { Recorder } from './record/recorder.ts';
+import { beginTake } from './record/takes.ts';
+import { saveFile } from './save-file.ts';
 import {
+  EVERYONE_HAS,
   availability,
   type Availability,
   type Environment,
@@ -261,7 +266,9 @@ export class KitSession {
   /** What the host provides (src/host); null in unit tests. */
   readonly host: Host | null;
   /** What den-kit's features are checked against (src/host/availability.ts). */
-  private readonly environment: Environment;
+  private readonly environment: ShallowRef<Environment>;
+  /** Recording the work's sound and screen (src/editor/record). */
+  readonly recorder: Recorder;
   /** The audio of a host that runs den-kit's sound inside its own (src/host, HostAudio). */
   private readonly hostAudio: HostAudio | null;
   /** The host's names of the keys, for the shortcuts den-kit shows; a Mac's where there is no host (unit tests and stories). */
@@ -341,6 +348,8 @@ export class KitSession {
       rotateAfter?: number;
       assets?: AssetStore;
       host?: Host | null;
+      /** What features are checked against, where the session does not find it out (tests and stories). */
+      environment?: Environment;
     } = {},
   ) {
     this.host = options.host ?? null;
@@ -350,10 +359,30 @@ export class KitSession {
       this.host || options.storage === undefined ? new WorkLock() : { claim: async () => true };
     this.autosaveHeld = !!options.deferAutosave;
     this.keys = this.host?.keys ?? macKeys;
-    this.environment = { host: this.host };
+    this.environment = shallowRef<Environment>(
+      options.environment ?? {
+        host: this.host,
+        browser: { videoFile: 'unknown', elementCapture: elementCapture() },
+        account: EVERYONE_HAS,
+      },
+    );
+    if (!options.environment)
+      void videoFile().then(can => {
+        const env = this.environment.value;
+        const browser: Environment['browser'] = { ...env.browser, videoFile: can ? 'yes' : 'no' };
+        this.environment.value = { ...env, browser };
+      });
     const soundInHost = this.feature('soundInHost');
     this.hostAudio = soundInHost.is === 'available' ? soundInHost.hostAudio : null;
     this.screen = markRaw(new ScreenShare(this.feature('screenForAI')));
+    this.recorder = markRaw(
+      new Recorder({
+        begin: (choice, ended) => beginTake(this, choice, ended),
+        name: () => this.doc.value.name,
+        save: saveFile,
+        toast: (kind, text) => this.toast(kind, text),
+      }),
+    );
     this.storage = options.storage === undefined ? safeStorage() : options.storage;
     this.assets = markRaw(options.assets ?? new AssetStore(this.host?.storage ?? null));
     this.engine = markRaw(
@@ -2141,7 +2170,7 @@ export class KitSession {
   // ---- Misc ------------------------------------------------------------------------
   /** Whether a feature is there where den-kit runs, with the parts it needs (src/host/availability.ts). */
   feature<F extends Feature>(feature: F): Availability<F> {
-    return availability(feature, this.environment);
+    return availability(feature, this.environment.value);
   }
 
   toast(kind: Toast['kind'], text: string, recordKey?: string) {

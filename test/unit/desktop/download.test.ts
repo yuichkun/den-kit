@@ -29,6 +29,15 @@ it.each(['example.denkit', 'my-parts.denkit-parts.json'])(
   },
 );
 
+it.each(['Bass.wav', 'Bass.mp4'])('offers the save dialog for the recording %s', filename => {
+  const item = download(appBlob, filename);
+  handleDownload(item, true);
+  expect(item.setSaveDialogOptions).toHaveBeenCalledWith({
+    title: 'Save recording',
+    defaultPath: join('Documents', filename),
+  });
+});
+
 it.each([
   [appBlob, false],
   ['blob:http://example.localhost:5247/example', true],

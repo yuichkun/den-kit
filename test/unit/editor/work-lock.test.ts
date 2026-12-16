@@ -2,6 +2,7 @@
 // it has open, and only that one, also when it opens works faster than the locks come.
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { ref, shallowRef } from 'vue';
+import { availability, type Feature } from '../../../src/host/availability.ts';
 import type { Host } from '../../../src/host/index.ts';
 import { emptyDocument } from '../../../src/work/schema.ts';
 import { pruneWorkState, WorkLock } from '../../../src/editor/work-lock.ts';
@@ -71,7 +72,16 @@ function startup() {
   const busy = new Set<string>();
   const forgotten: string[] = [];
   const state = ref({ connection: 'online' });
-  const session = { loadEpoch: ref(1), doc: shallowRef({ ...emptyDocument(), id: 'saved' }) };
+  const session = {
+    loadEpoch: ref(1),
+    doc: shallowRef({ ...emptyDocument(), id: 'saved' }),
+    feature: <F extends Feature>(feature: F) =>
+      availability(feature, {
+        host,
+        browser: { videoFile: 'unknown', elementCapture: false },
+        account: [],
+      }),
+  };
   const ai = {
     state,
     llmForget: async (thread: string) => {

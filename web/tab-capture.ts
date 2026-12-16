@@ -1,20 +1,14 @@
 // Pictures of den-kit's tab, for the AI (the ScreenCapture interface) in a
 // browser: the person lets the AI see the screen (a click; the browser asks to
 // share this tab, and shows that it is shared), and den-kit keeps the tab's
-// video and takes a frame when the AI looks. A Capture Handle check makes sure
-// it is den-kit's own tab.
-import { randomId } from '../src/work/schema.ts';
+// video (own-tab.ts) and takes a frame when the AI looks.
 import { cropRect } from '../src/ai/seeing.ts';
 import type { Absent, ScreenCapture } from '../src/host/index.ts';
 import { absent } from '../src/host/part.ts';
-
-const supported = () =>
-  typeof navigator !== 'undefined' &&
-  !!navigator.mediaDevices &&
-  typeof navigator.mediaDevices.getDisplayMedia === 'function';
+import { canShareTab, ownTab } from './own-tab.ts';
 
 export function tabCapture(): ScreenCapture | Absent {
-  if (!supported())
+  if (!canShareTab())
     return absent({
       reason: 'This browser cannot share a tab (Chrome or Edge on a computer can).',
     });
@@ -52,51 +46,27 @@ export function tabCapture(): ScreenCapture | Absent {
         ? 'The AI can see this tab as you see it when it looks (click to stop sharing)'
         : 'Let the AI see the screen as you see it (the browser asks to share this tab)',
     async start() {
-      const handle = randomId('den-kit');
-      try {
-        (
-          navigator.mediaDevices as MediaDevices & { setCaptureHandleConfig?(c: unknown): void }
-        ).setCaptureHandleConfig?.({ handle, exposeOrigin: false, permittedOrigins: ['*'] });
-      } catch {
-        /* not in this browser */
+      const tab = await ownTab({ frameRate: 4 });
+      switch (tab.is) {
+        case 'declined':
+          return {
+            is: 'refused',
+            message: 'Not shared: the AI sees the plugin re-drawn and the patch in words.',
+          };
+        case 'other':
+          return {
+            is: 'refused',
+            message:
+              'That was not this tab: den-kit only looks at its own tab. Try again and pick “this tab”.',
+          };
+        case 'empty':
+          return { is: 'error', message: 'The browser shared no picture.' };
+        case 'error': {
+          const why = tab.error instanceof Error ? tab.error.message : String(tab.error);
+          return { is: 'error', message: `Could not share the tab: ${why}` };
+        }
       }
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: 4 },
-          audio: false,
-          preferCurrentTab: true,
-          selfBrowserSurface: 'include',
-          surfaceSwitching: 'exclude',
-          monitorTypeSurfaces: 'exclude',
-        } as DisplayMediaStreamOptions);
-      } catch (error) {
-        const name = (error as { name?: string })?.name;
-        return name === 'NotAllowedError'
-          ? {
-              is: 'refused',
-              message: 'Not shared: the AI sees the plugin re-drawn and the patch in words.',
-            }
-          : {
-              is: 'error',
-              message: `Could not share the tab: ${error instanceof Error ? error.message : String(error)}`,
-            };
-      }
-      const got = stream.getVideoTracks()[0];
-      if (!got) return { is: 'error', message: 'The browser shared no picture.' };
-      // Only den-kit's own tab: its capture handle (Chrome) or, without one, a browser tab.
-      const own = (
-        got as MediaStreamTrack & { getCaptureHandle?(): { handle?: string } | null }
-      ).getCaptureHandle?.();
-      const surface = (got.getSettings() as { displaySurface?: string }).displaySurface;
-      if ((own && own.handle !== handle) || (!own && surface && surface !== 'browser')) {
-        got.stop();
-        return {
-          is: 'refused',
-          message:
-            'That was not this tab: den-kit only looks at its own tab. Try again and pick “this tab”.',
-        };
-      }
+      const { stream, track: got } = tab;
       got.addEventListener('ended', () => {
         release();
         for (const listener of ended) listener();
