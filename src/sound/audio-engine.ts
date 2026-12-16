@@ -277,7 +277,7 @@ export class AudioEngine {
     this.master.connect(this.output.clip ? clipper : this.outAnalyser);
     this.outAnalyser.connect(ctx.destination);
     if (this.listening) {
-      // The context before this one closes with its tap; what is heard goes on from this one.
+      // The tap of the context before this one has given its last piece (rotate): the copy goes on here.
       const { heard, lost } = this.listening;
       try {
         this.listening = { heard, lost, tap: tap(ctx, this.outAnalyser, heard) };
@@ -304,8 +304,9 @@ export class AudioEngine {
 
   /**
    * A copy of what the speakers get from now on, in order and unchanged: `heard` gets it piece by piece. The
-   * function it returns ends the copy, and settles when the last piece has been given. `lost` is called when
-   * the copy ends by itself, because a context that replaced the one it began in cannot be listened to.
+   * function it returns ends the copy, and settles when the last piece has been given. Where a load is tried
+   * again in a new context, the copy is of the old context to its last piece and then of the new one. `lost`
+   * is called when the copy ends by itself, because the new context cannot be listened to.
    * Throws when audio is not running, when something listens already, or when the context cannot be
    * listened to.
    */
@@ -583,6 +584,8 @@ export class AudioEngine {
       await ctx.close().catch(() => {});
       throw error;
     }
+    // What the old context played is given to its end before the copy goes on in the new one (`listen`).
+    if (this.listening) await this.listening.tap.stop();
     // Let go of meanwhile (dispose): the new context has no use.
     if (this.ctx !== old) {
       await ctx.close().catch(() => {});
