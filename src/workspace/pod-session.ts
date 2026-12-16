@@ -39,7 +39,9 @@ const byteLength = (text: string) => new TextEncoder().encode(text).length;
 import { controlsSource, templateFiles } from './template.ts';
 import { parameters } from '../work/parameters.ts';
 import type { Catalog } from '../work/catalog.ts';
-import type { PodFactory, PodHost, PodProcess, PodRunResult } from '../host/workspace.ts';
+import type { Availability } from '../host/availability.ts';
+import type { Says } from '../host/index.ts';
+import type { PodHost, PodProcess, PodRunResult } from '../host/workspace.ts';
 import { PodUnavailable, keepEnd } from './pod-io.ts';
 
 /** What the workspace needs from the editing session: the work, its assets' contents, and commit() for what changed. */
@@ -133,6 +135,9 @@ export interface PodTimings {
   builderMs?: number;
 }
 
+/** What a host without a workspace says, as the error a pod that cannot be used fails with. */
+const noTools = (says: Says) => new PodUnavailable(says.reason, says.fix);
+
 const COMMAND_TIMEOUT = 120_000;
 const MAX_COMMAND_TIMEOUT = 600_000;
 const FLUSH_TIMEOUT = 5000;
@@ -175,7 +180,8 @@ export class PodSession {
   readonly reloads = ref(0);
   readonly timings = ref<PodTimings>({});
   projectDir = '';
-  readonly factory: PodFactory;
+  /** Whether the host has a workspace: with it, how it makes a pod; without it, what to say. */
+  readonly tools: Availability<'codeTools'>;
   private host: PodHost | null = null;
   private booting: Promise<PodHost> | null = null;
   private retrying: Promise<PodHost> | null = null;
@@ -213,11 +219,11 @@ export class PodSession {
 
   constructor(
     session: WorkspaceSession,
-    factory: PodFactory,
+    tools: Availability<'codeTools'>,
     kit: Readonly<Record<string, string>>,
   ) {
     this.session = session;
-    this.factory = factory;
+    this.tools = tools;
     this.kit = kit;
     this.stopWork = watch(
       () => session.doc.value.id,
@@ -226,21 +232,21 @@ export class PodSession {
       },
       { flush: 'sync' },
     );
-    if (!factory.kind) this.set('unavailable', factory.reason, factory.fix);
+    if (tools.is === 'unavailable') this.set('unavailable', tools.says.reason, tools.says.fix);
   }
 
   get available(): boolean {
-    return !!this.factory.kind;
+    return this.tools.is === 'available';
   }
   get kind() {
-    return this.host?.kind ?? this.factory.kind;
+    return this.host?.kind ?? (this.tools.is === 'available' ? this.tools.workspace.kind : null);
   }
   get booted(): boolean {
     return !!this.host;
   }
   /** Its first start takes minutes: start it as soon as den-kit first opens. */
   get startsEarly(): boolean {
-    return !!this.factory.startEarly;
+    return this.tools.is === 'available' && !!this.tools.workspace.startEarly;
   }
   get retryable(): boolean {
     return (
@@ -279,8 +285,7 @@ export class PodSession {
 
   /** The pod, booted and in step with the work (the template stands in when the work has no project yet). */
   ensure(): Promise<PodHost> {
-    if (!this.factory.kind)
-      return Promise.reject(new PodUnavailable(this.factory.reason ?? 'No pod.', this.factory.fix));
+    if (this.tools.is === 'unavailable') return Promise.reject(noTools(this.tools.says));
     if (this.switching) return this.switching;
     if (this.otherWork()) {
       this.set('syncing', 'Switching code tools to this work…');
@@ -347,7 +352,7 @@ export class PodSession {
 
   /** Explicit recovery: restart the failed build process on the same disk. */
   retry(): Promise<PodHost> {
-    if (!this.factory.kind) return this.ensure();
+    if (!this.available) return this.ensure();
     if (this.retrying) return this.retrying;
     if (this.builder?.running) return Promise.reject(new ProjectRetryFailed());
     const previous = this.booting;
@@ -385,9 +390,9 @@ export class PodSession {
 
   private failed(error: unknown): unknown {
     const reported =
-      error instanceof ProjectRetryFailed || !this.factory.kind
+      error instanceof ProjectRetryFailed || this.tools.is === 'unavailable'
         ? error
-        : (this.factory.explain?.(error) ?? error);
+        : (this.tools.workspace.explain?.(error) ?? error);
     this.set(
       this.host ? 'failed' : 'unavailable',
       reported instanceof Error ? reported.message : String(reported),
@@ -407,8 +412,8 @@ export class PodSession {
       this.set('booting', 'Preparing code tools…');
       const work = this.session.doc.value.id;
       this.work = work;
-      if (!this.factory.kind) throw new PodUnavailable(this.factory.reason, this.factory.fix);
-      this.host = await this.factory.create(work, text => {
+      if (this.tools.is === 'unavailable') throw noTools(this.tools.says);
+      this.host = await this.tools.workspace.create(work, text => {
         if (this.state.value === 'booting') this.message.value = text;
       });
       this.projectDir = `${this.host.home}/work`;

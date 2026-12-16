@@ -70,7 +70,11 @@ function harness(project: Record<string, string>) {
       return files.get(path) ?? null;
     },
   };
-  const pod = new PodSession(session, { kind: 'fake', create: async () => host }, kitFiles());
+  const pod = new PodSession(
+    session,
+    { is: 'available', workspace: { kind: 'fake', create: async () => host } },
+    kitFiles(),
+  );
   pods.push(pod);
   return { pod, files };
 }

@@ -100,7 +100,11 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
     },
   };
   const create = vi.fn(async () => host);
-  const pod = new PodSession(session, { kind: 'fake', create }, kitFiles());
+  const pod = new PodSession(
+    session,
+    { is: 'available', workspace: { kind: 'fake', create } },
+    kitFiles(),
+  );
   return {
     session,
     files,

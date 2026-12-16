@@ -12,7 +12,9 @@ declare module 'virtual:kit-bridge' {
   export default bridge;
 }
 declare module 'virtual:kit-workspace' {
-  const factory: import('./src/host/workspace.ts').PodFactory;
+  const factory:
+    | import('./src/host/workspace.ts').PodFactory
+    | import('./src/host/index.ts').Absent;
   export default factory;
 }
 declare module 'virtual:kit-host-audio' {

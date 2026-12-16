@@ -86,14 +86,18 @@ const toasts = computed(() =>
   session.toasts.value.filter(t => !recovery.value || t.recordKey !== recovery.value.key),
 );
 // Keep a sign-in in progress when the person closes either dialog to keep playing.
-const hostAccount = session.host?.account;
+const withAccount = session.feature('account');
+const hostAccount = withAccount.is === 'available' ? withAccount.account : null;
 const account = hostAccount ? accountSettings(hostAccount) : null;
-const hostAI = session.host?.ai;
-const aiSettings = hostAI?.kind === 'ai' ? hostAI.settings : null;
-const access = hostAI?.kind === 'ai' ? hostAI.access : null;
-const noAI = hostAI?.kind === 'none' ? hostAI : null;
+const withAI = session.feature('ai');
+const aiSettings = withAI.is === 'available' ? withAI.ai.settings : null;
+const connections = session.feature('aiConnections');
+const access = connections.is === 'available' ? connections.aiAccess : null;
+/** What den-kit says in the AI's place where the host says why it has none. */
+const noAI = withAI.is === 'unavailable' ? withAI.says : null;
 const entrance = ref<HTMLElement | null>(null);
-const lifecycle = session.host?.lifecycle ?? null;
+const app = session.feature('app');
+const lifecycle = app.is === 'available' ? app.lifecycle : null;
 const settingsOpen = ref(false);
 /** The section Settings opens on: AI unless something asked for another. */
 const settingsSection = ref<SettingsSection | undefined>();
@@ -700,8 +704,10 @@ async function importPatch(e: Event) {
         ✦ AI
       </button>
       <div v-if="noAI" ref="entrance" id="ai-entrance" popover>
-        <p>{{ noAI.message }}</p>
-        <a :href="noAI.link.url" target="_blank" rel="noopener noreferrer">{{ noAI.link.label }}</a>
+        <p>{{ noAI.reason }}</p>
+        <a v-if="noAI.link" :href="noAI.link.url" target="_blank" rel="noopener noreferrer">{{
+          noAI.link.label
+        }}</a>
       </div>
       <button
         v-if="!aiShown && session.requests"

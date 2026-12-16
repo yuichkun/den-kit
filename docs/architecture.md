@@ -267,10 +267,10 @@ read-only.
 
 | Interface      | What the host provides                                                                                                                                                                         | In the desktop app                                                                  |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| AI             | Requests, model capabilities, settings and screen capture, or an explanation and link                                                                                                          | Host-managed connections and an isolated agent process                              |
+| AI             | Requests, model capabilities, settings and screen capture                                                                                                                                      | Host-managed connections and an isolated agent process                              |
 | Account        | Sign-in, email, available features, authenticated requests, share links and sign-out, separate from AI                                                                                         | [Main process](../desktop/account.ts) with browser sign-in and OS-encrypted storage |
 | Storage        | Work records, the person's saved parts, which conversation belongs to which work, and for each work what the person allowed and the code parts as last built                                   | The app's data folder                                                               |
-| Workspace      | A workspace, or none                                                                                                                                                                           | BrowserPod with a separate disk for each work.                                      |
+| Workspace      | A pod that runs the work's files as a web project                                                                                                                                              | BrowserPod with a separate disk for each work.                                      |
 | Sandbox        | An isolated origin for each work's code parts and a service worker that serves files from the editor. See [Code in a work](#code-in-a-work) for network and device limits.                     | Fixed files on the local server and [window rules](../desktop/window-rules.ts)      |
 | Fetch          | Getting a file from a URL for asset import, from public addresses only and up to a size limit                                                                                                  | The main process                                                                    |
 | Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                      | A capture of the app's own window                                                   |
@@ -282,3 +282,9 @@ read-only.
 
 Other hosts implement the same interfaces. The [README](../README.md) lists the
 available desktop builds.
+
+A host may lack AI, Account, Workspace, Sandbox, Fetch, Screen capture, Host audio, Consent
+or Lifecycle, and may say why. One table ([availability.ts](../src/host/availability.ts))
+decides what den-kit then offers and what it shows in place of the rest: each feature that
+is not there everywhere names what it needs, and den-kit's code asks the table instead of
+looking at whether the host has a part.

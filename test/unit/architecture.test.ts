@@ -118,6 +118,26 @@ function hostChecks(): string[] {
   return found;
 }
 
+/** Where code may read whether a host has a part (src/host/index.ts, Absent): the table, and what it reads with. */
+const PART_READERS = ['src/host/availability.ts', 'src/host/part.ts'].map(path => join(root, path));
+/** Ways code reads it: part.ts's readers, and the mark of what stands in a part's place. */
+const PART_READS = [
+  /import\s*\{[^}]*\b(part|isAbsent)\b[^}]*\}\s*from\s*['"][^'"]*\/part\.ts['"]/,
+  /['"]absent['"]\s+in\b/,
+  /\.absent\b/,
+];
+
+function partReads(): string[] {
+  const found: string[] = [];
+  for (const file of files(join(root, 'src'))) {
+    if (!/\.(ts|vue)$/.test(file) || PART_READERS.includes(file)) continue;
+    const text = readFileSync(file, 'utf8');
+    for (const pattern of PART_READS)
+      if (pattern.test(text)) found.push(`${relative(root, file)} matches ${pattern}`);
+  }
+  return found;
+}
+
 describe('module structure (docs/architecture.md)', () => {
   it('every module exists', () => {
     for (const module of MODULES) expect(existsSync(join(root, 'src', module)), module).toBe(true);
@@ -127,5 +147,8 @@ describe('module structure (docs/architecture.md)', () => {
   });
   it('page code does not tell hosts apart', () => {
     expect(hostChecks()).toEqual([]);
+  });
+  it('only the table of what den-kit can do reads whether a host has a part', () => {
+    expect(partReads()).toEqual([]);
   });
 });

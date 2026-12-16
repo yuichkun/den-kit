@@ -283,7 +283,7 @@ try {
       const bridge = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
         .__kit.bridge!;
       return {
-        using: (await bridge.access!.info()).using,
+        using: (await (bridge.access as import('../src/host/index.ts').AIAccess).info()).using,
         settings: (await bridge.settings.info())?.settings,
       };
     });

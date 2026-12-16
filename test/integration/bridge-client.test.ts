@@ -10,6 +10,7 @@ import type { AgentRuntime } from '../../bridge/runtime.ts';
 import { editorAI } from '../../desktop/page/ai.ts';
 import { LlmController } from '../../src/ai/llm.ts';
 import { AiRequests } from '../../src/ai/requests.ts';
+import { absent } from '../../src/host/part.ts';
 import { testSession } from '../helpers/test-session.ts';
 
 const ORIGIN = 'http://127.0.0.1:5180';
@@ -194,7 +195,7 @@ describe('turns across real socket interruptions', () => {
     c.subscribe(m => {
       if (m.t === 'tool.call' && ++deliveries === 1) socket.terminate();
     });
-    const ai = editorAI(c, null, false, false);
+    const ai = editorAI(c, absent(), false, false);
     const session = testSession();
     session.loadStarter('bass');
     const commit = vi.spyOn(session, 'commit');

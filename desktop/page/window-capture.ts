@@ -6,7 +6,6 @@ import type { PageRect, Picture, ScreenCapture } from '../../src/host/index.ts';
 export function windowCapture(capturePage: (rect: PageRect) => Promise<string>): ScreenCapture {
   return {
     source: 'shell',
-    unsupported: null,
     asking: null,
     title: on =>
       on

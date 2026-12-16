@@ -1,7 +1,7 @@
 // The page receives public state and opaque route IDs. Each host owns the runtime,
 // credentials, model selection, and lifetime of its conversations.
 import type { Ref } from 'vue';
-import type { ScreenCapture } from './index.ts';
+import type { Absent, ScreenCapture } from './index.ts';
 
 export interface AICapabilities {
   /** Check the latest sound and screen before accepting a completion. */
@@ -203,7 +203,6 @@ export interface AISettingsControl {
 }
 
 export interface AI {
-  kind: 'ai';
   readonly state: Readonly<Ref<AIState>>;
   start(): void;
   stop(): void;
@@ -225,6 +224,8 @@ export interface AI {
   telemetry(record: Record<string, unknown>): void;
   readonly wording: AIWording;
   readonly settings: AISettingsControl;
-  readonly access: AIAccess | null;
-  readonly screenCapture: ScreenCapture | null;
+  /** Connecting and choosing the ways the AI is reached, where the host lets the person do that here. */
+  readonly access: AIAccess | Absent;
+  /** Pictures of den-kit as the person sees it. */
+  readonly screenCapture: ScreenCapture | Absent;
 }

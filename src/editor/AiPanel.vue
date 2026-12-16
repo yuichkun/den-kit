@@ -82,10 +82,12 @@ const KIND_ICON: Record<Attachment['kind'], string> = {
 };
 // ---- letting the AI see the screen ----
 const screen = session.screen;
-const screenOn = computed(() => screen.state.value === 'on');
-const screenTitle = computed(() =>
-  screen.state.value === 'unsupported' ? screen.message.value : screen.title(),
-);
+const screenOn = computed(() => screen.state.value.is === 'on');
+/** What den-kit says about sharing above the conversation: what the host asks, or why sharing did not start. */
+const screenNote = computed(() => {
+  const share = screen.state.value;
+  return 'message' in share ? share.message : '';
+});
 async function toggleScreen() {
   if (screenOn.value) screen.stop();
   else await screen.start();
@@ -366,9 +368,9 @@ defineExpose({ focus });
         type="button"
         class="icon eye"
         data-testid="ai-screen"
-        :class="{ active: screenOn, off: screen.state.value === 'unsupported' }"
-        :disabled="screen.state.value === 'unsupported' || screen.state.value === 'asking'"
-        :title="screenTitle"
+        :class="{ active: screenOn, off: !screen.supported }"
+        :disabled="!screen.supported || screen.state.value.is === 'asking'"
+        :title="screen.title()"
         :aria-pressed="screenOn"
         @click="toggleScreen"
       >
@@ -393,14 +395,8 @@ defineExpose({ focus });
         ⟩
       </button>
     </header>
-    <div
-      v-if="
-        screen.message.value && screen.state.value !== 'unsupported' && screen.state.value !== 'on'
-      "
-      class="screen-note"
-      data-testid="ai-screen-note"
-    >
-      {{ screen.message.value }}
+    <div v-if="screenNote" class="screen-note" data-testid="ai-screen-note">
+      {{ screenNote }}
     </div>
     <ol ref="list" class="history" data-testid="ai-history" @scroll="onScroll">
       <li v-if="!turns.length" class="empty" data-testid="ai-empty">

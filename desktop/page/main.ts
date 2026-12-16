@@ -4,7 +4,8 @@
 // files from URLs); this file turns them into the Host (src/host) and
 // starts the editor.
 import configuredWorkspace from 'virtual:kit-workspace';
-import type { Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
+import type { Absent, Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
+import { absent, isAbsent } from '../../src/host/part.ts';
 import { startEditor } from '../../src/editor/start.ts';
 import { editorAI } from './ai.ts';
 import { BridgeClient } from './bridge-client.ts';
@@ -51,9 +52,9 @@ const lifecycle: Lifecycle = {
       await sandbox.dispose();
     }
   };
-const workspace: PodFactory = configuredWorkspace.kind
-  ? { ...configuredWorkspace, explain: desktopCodeToolsError }
-  : configuredWorkspace;
+const workspace: PodFactory | Absent = isAbsent(configuredWorkspace)
+  ? configuredWorkspace
+  : { ...configuredWorkspace, explain: desktopCodeToolsError };
 const bridge = new BridgeClient({ token: shell.runtime.token });
 bridge.start();
 const storage = desktopStorage(shell);
@@ -76,8 +77,8 @@ const host: Host = {
   workspace,
   sandbox,
   fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },
-  audio: null,
-  consent: null,
+  audio: absent(),
+  consent: absent(),
   lifecycle,
   keys: browserKeys(),
 };

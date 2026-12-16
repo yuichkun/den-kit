@@ -73,7 +73,6 @@ function startup() {
   const state = ref({ connection: 'online' });
   const session = { loadEpoch: ref(1), doc: shallowRef({ ...emptyDocument(), id: 'saved' }) };
   const ai = {
-    kind: 'ai',
     state,
     llmForget: async (thread: string) => {
       forgotten.push(thread);

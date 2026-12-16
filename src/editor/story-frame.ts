@@ -7,6 +7,7 @@ import { expect, waitFor } from 'storybook/test';
 import { LlmController } from '../ai/llm.ts';
 import { AiRequests } from '../ai/requests.ts';
 import type { AI, AIState } from '../host/ai.ts';
+import { absent } from '../host/part.ts';
 // App.vue before the styles, as in start.ts: the components' styles come before the shell's.
 import './App.vue';
 import './styles.ts';
@@ -94,7 +95,6 @@ function silentEngine(): AudioEngine {
 function storyAI(): AI {
   const unavailable = 'The AI does not answer in Storybook.';
   return {
-    kind: 'ai',
     state: ref<AIState>({
       connection: 'online',
       runtime: {
@@ -107,8 +107,8 @@ function storyAI(): AI {
     start() {},
     stop() {},
     restart: () => false,
-    screenCapture: null,
-    access: null,
+    screenCapture: absent(),
+    access: absent(),
     settings: {
       info: async () => null,
       save: async () => {

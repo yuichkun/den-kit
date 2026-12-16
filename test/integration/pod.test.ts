@@ -175,7 +175,13 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     kit = session(doc);
     pod = new PodSession(
       kit,
-      { kind: 'fake', create: async work => (host = await connectFakePod(fake.url, work)) },
+      {
+        is: 'available',
+        workspace: {
+          kind: 'fake',
+          create: async work => (host = await connectFakePod(fake.url, work)),
+        },
+      },
       kitFiles(),
     );
   }, 30_000);
@@ -935,9 +941,8 @@ describe('pod session without a pod', () => {
     const pod = new PodSession(
       kit,
       {
-        kind: null,
-        reason: 'Code tools are off.',
-        fix: 'Open the editor with code tools enabled.',
+        is: 'unavailable',
+        says: { reason: 'Code tools are off.', fix: 'Open the editor with code tools enabled.' },
       },
       kitFiles(),
     );
@@ -951,10 +956,13 @@ describe('pod session without a pod', () => {
     const pod = new PodSession(
       kit,
       {
-        kind: 'fake',
-        create: () => {
-          tries++;
-          return Promise.reject(new Error('pod could not boot'));
+        is: 'available',
+        workspace: {
+          kind: 'fake',
+          create: () => {
+            tries++;
+            return Promise.reject(new Error('pod could not boot'));
+          },
         },
       },
       kitFiles(),
@@ -983,10 +991,13 @@ describe("each work's pod (test pod)", () => {
     const pod = new PodSession(
       kit,
       {
-        kind: 'fake',
-        create: w => {
-          asked.push(w);
-          return connectFakePod(fake.url, w);
+        is: 'available',
+        workspace: {
+          kind: 'fake',
+          create: w => {
+            asked.push(w);
+            return connectFakePod(fake.url, w);
+          },
         },
       },
       kitFiles(),
@@ -1053,10 +1064,13 @@ describe("each work's pod (test pod)", () => {
     const pod = new PodSession(
       kit,
       {
-        kind: 'fake',
-        create: id => {
-          asked.push(id);
-          return connectFakePod(fake.url, id);
+        is: 'available',
+        workspace: {
+          kind: 'fake',
+          create: id => {
+            asked.push(id);
+            return connectFakePod(fake.url, id);
+          },
         },
       },
       kitFiles(),
@@ -1106,7 +1120,7 @@ describe("each work's pod (test pod)", () => {
     const work = kit.doc.value.id;
     const pod = new PodSession(
       kit,
-      { kind: 'fake', create: w => connectFakePod(fake.url, w) },
+      { is: 'available', workspace: { kind: 'fake', create: w => connectFakePod(fake.url, w) } },
       kitFiles(),
     );
     try {

@@ -114,7 +114,13 @@ import {
   type AssetMeta,
   assetsOf,
 } from '../work/ui.ts';
-import type { Host } from '../host/index.ts';
+import type { Host, HostAudio } from '../host/index.ts';
+import {
+  availability,
+  type Availability,
+  type Environment,
+  type Feature,
+} from '../host/availability.ts';
 import type { AI } from '../host/ai.ts';
 import { macKeys, type KeyNames } from '../host/keys.ts';
 import type { AiRequests } from '../ai/requests.ts';
@@ -254,6 +260,10 @@ export class KitSession {
   bridge: AI | null = null;
   /** What the host provides (src/host); null in unit tests. */
   readonly host: Host | null;
+  /** What den-kit's features are checked against (src/host/availability.ts). */
+  private readonly environment: Environment;
+  /** The audio of a host that runs den-kit's sound inside its own (src/host, HostAudio). */
+  private readonly hostAudio: HostAudio | null;
   /** The host's names of the keys, for the shortcuts den-kit shows; a Mac's where there is no host (unit tests and stories). */
   readonly keys: KeyNames;
   /** The LLM request history; null when not wired (unit tests). */
@@ -340,9 +350,10 @@ export class KitSession {
       this.host || options.storage === undefined ? new WorkLock() : { claim: async () => true };
     this.autosaveHeld = !!options.deferAutosave;
     this.keys = this.host?.keys ?? macKeys;
-    this.screen = markRaw(
-      new ScreenShare(this.host?.ai?.kind === 'ai' ? this.host.ai.screenCapture : null),
-    );
+    this.environment = { host: this.host };
+    const soundInHost = this.feature('soundInHost');
+    this.hostAudio = soundInHost.is === 'available' ? soundInHost.hostAudio : null;
+    this.screen = markRaw(new ScreenShare(this.feature('screenForAI')));
     this.storage = options.storage === undefined ? safeStorage() : options.storage;
     this.assets = markRaw(options.assets ?? new AssetStore(this.host?.storage ?? null));
     this.engine = markRaw(
@@ -363,10 +374,10 @@ export class KitSession {
             error: message => this.toast('error', `Audio: ${message}`),
             startable: () => this.startHostedSound(),
           },
-          { rotateAfter: options.rotateAfter, host: this.host?.audio, output: this.output.value },
+          { rotateAfter: options.rotateAfter, host: this.hostAudio, output: this.output.value },
         ),
     );
-    if (this.host?.audio) this.setInput('input');
+    if (this.hostAudio) this.setInput('input');
     this.compilerOptions = {
       createWorker: () => (options.createWorker ?? (() => new CompilerWorker()))() as never,
       timeoutMs: options.compileTimeoutMs,
@@ -1612,7 +1623,7 @@ export class KitSession {
    * opens, and when a context that did not run yet begins to. MIDI follows, as after a click.
    */
   startHostedSound() {
-    if (!this.host?.audio) return;
+    if (!this.hostAudio) return;
     void this.ensureAudio(false).then(ok => {
       if (ok) void this.connectMidi();
     });
@@ -1623,7 +1634,7 @@ export class KitSession {
    * not is loaded, and a host that has not been told that the sound is in place is told.
    */
   private async hostedSoundRuns() {
-    if (!this.host?.audio) return;
+    if (!this.hostAudio) return;
     const artifact = this.compiler.cached(this.generated.value.hash);
     // A compile or a load on its way brings its own sound in.
     if (
@@ -1650,12 +1661,12 @@ export class KitSession {
   private async tellHostReady() {
     const inPlace = () =>
       !this.hostTold && this.engine.running && !this.soundWork && !this.compileTimer;
-    if (!this.host?.audio || !inPlace()) return;
+    if (!this.hostAudio || !inPlace()) return;
     await this.engine.settled();
     // What began meanwhile tells the host when it ends.
     if (!inPlace()) return;
     this.hostTold = true;
-    this.host.audio.ready();
+    this.hostAudio.ready();
   }
 
   // ---- Playing ------------------------------------------------------------------------
@@ -1894,9 +1905,9 @@ export class KitSession {
    * checked); not yet in the work (the caller adds it). Throws with the reason it cannot.
    */
   async importFromUrl(url: string, name?: string): Promise<{ asset: AssetMeta; url: string }> {
-    const fetcher = this.host?.fetch;
-    if (!fetcher) throw new Error('den-kit cannot fetch files here.');
-    const got = await fetcher.get(url, MAX_ASSET_BYTES);
+    const from = this.feature('importFromUrl');
+    if (from.is === 'unavailable') throw new Error(from.says.reason);
+    const got = await from.fetch.get(url, MAX_ASSET_BYTES);
     // The URL names the file only when the caller does not. Escapes that are not UTF-8 (a name in
     // Shift_JIS, a bare %) stay as written: the name is cleaned as a dropped file's is.
     let fromUrl = name ? '' : (new URL(got.url).pathname.split('/').at(-1) ?? '');
@@ -2128,6 +2139,11 @@ export class KitSession {
   }
 
   // ---- Misc ------------------------------------------------------------------------
+  /** Whether a feature is there where den-kit runs, with the parts it needs (src/host/availability.ts). */
+  feature<F extends Feature>(feature: F): Availability<F> {
+    return availability(feature, this.environment);
+  }
+
   toast(kind: Toast['kind'], text: string, recordKey?: string) {
     if (recordKey && this.toasts.value.some(t => t.recordKey === recordKey)) return;
     const id = ++this.toastSerial;

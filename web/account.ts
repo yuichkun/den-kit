@@ -1,7 +1,8 @@
 // The browser sends the account service's HttpOnly cookie. Only a top-level
 // navigation leaves the editor, with the current page as the return address.
 import { accountState, accountUrl } from '../account.ts';
-import type { Account } from '../src/host/index.ts';
+import type { Absent, Account } from '../src/host/index.ts';
+import { absent } from '../src/host/part.ts';
 import { shareUrl } from '../src/host/share.ts';
 
 export function accountOrigin(origin: string) {
@@ -21,9 +22,9 @@ export function accountReturn() {
   return target === 'share' ? 'share' : 'settings';
 }
 
-export function browserAccount(beforeLeave: () => Promise<boolean>): Account | null {
+export function browserAccount(beforeLeave: () => Promise<boolean>): Account | Absent {
   const api = accountOrigin(location.origin);
-  if (!api) return null;
+  if (!api) return absent();
   const request = (url: URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
     headers.delete('authorization');

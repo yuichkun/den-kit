@@ -29,7 +29,7 @@ const recovery = computed(() => (props.replaces ? null : session.autosaveRecover
 provide(SHOW_CANVAS_ERRORS, false);
 // Settings open from here when the host lets the person manage the AI account in den-kit.
 const hasSettings =
-  !!session.host?.lifecycle || (session.host?.ai?.kind === 'ai' && !!session.host.ai.access);
+  session.feature('app').is === 'available' || session.feature('aiConnections').is === 'available';
 const SOUNDS: Record<StarterId, string> = {
   bass: 'Bass',
   percussion: 'Percussion',

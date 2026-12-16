@@ -9,6 +9,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Page } from 'playwright';
 import { BOOT_PATH, WORKER_PATH } from '../../sandbox/paths.ts';
+import type { Sandbox } from '../../src/host/index.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -263,7 +264,7 @@ describe('code in a work', () => {
       try {
         const origin = await page.evaluate(async () => {
           const { assets, host } = window.__kit;
-          const sandbox = host!.sandbox!;
+          const sandbox = host!.sandbox as Sandbox;
           const hash = await assets.put(new TextEncoder().encode('<p>Part</p>'));
           await sandbox.open('reader', {
             files: {},
@@ -283,7 +284,7 @@ describe('code in a work', () => {
           1,
         );
         if (mode === 'close')
-          await page.evaluate(() => window.__kit.host!.sandbox!.close('reader'));
+          await page.evaluate(() => (window.__kit.host!.sandbox as Sandbox).close('reader'));
         else {
           // Simulate a lost page without letting its pagehide handler clean up.
           await boot.evaluate(() =>
@@ -410,7 +411,7 @@ describe('code in a work', () => {
         const asset = await k.addAssetFile(new File(['private'], 'old.bin'));
         if (!asset) throw Error('Missing fixture asset');
         // Exercise the kit's byte transfer while the asset has no published URL.
-        k.host!.sandbox!.fileUrl = () => null;
+        (k.host!.sandbox as Sandbox).fileUrl = () => null;
         const url = k.assetUrls.value[asset.id];
         const fetch = window.fetch.bind(window);
         window.fetch = async (...args) => {
@@ -489,7 +490,7 @@ describe('code in a work', () => {
     try {
       const origin = await page.evaluate(async () => {
         const { host, assets } = window.__kit;
-        const sandbox = host!.sandbox!;
+        const sandbox = host!.sandbox as Sandbox;
         const hash = await assets.put(new TextEncoder().encode('<p>Local code part</p>'));
         const work = 'frame-navigation';
         await sandbox.open(work, {

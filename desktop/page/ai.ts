@@ -1,6 +1,7 @@
 // The public AI interface over the host's authenticated editor connection.
 import { computed, shallowRef, watch } from 'vue';
 import type {
+  Absent,
   AI,
   AIAccess,
   AIState,
@@ -10,6 +11,7 @@ import type {
   ScreenCapture,
 } from '../../src/host/index.ts';
 import type { ClientMessage, ServerMessage } from '../../bridge/protocol.ts';
+import { absent } from '../../src/host/part.ts';
 import { BridgeClient } from './bridge-client.ts';
 
 export function unavailable(state: AIState): string {
@@ -47,7 +49,7 @@ export function failure(error?: LlmError) {
 
 export function editorAI(
   bridge: BridgeClient,
-  capture: ScreenCapture | null,
+  capture: ScreenCapture | Absent,
   manage: boolean,
   technical: boolean,
 ): AI {
@@ -110,7 +112,7 @@ export function editorAI(
   const change = async (t: WayMethod, way: string) => {
     await ask(id => ({ t, way, id }));
   };
-  const access: AIAccess | null = manage
+  const access: AIAccess | Absent = manage
     ? {
         info: async () => {
           const r = await ask(id => ({ t: 'access.get', id }));
@@ -126,10 +128,9 @@ export function editorAI(
           await ask(id => ({ t: 'access.reconnect', id }));
         },
       }
-    : null;
+    : absent();
 
   return {
-    kind: 'ai',
     state,
     access,
     screenCapture: capture,

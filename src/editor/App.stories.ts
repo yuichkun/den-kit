@@ -5,7 +5,6 @@ import { h, nextTick } from 'vue';
 import { expect, waitFor } from 'storybook/test';
 import { emptyDocument } from '../work/schema.ts';
 import { kitFiles } from '../screen/kit-files.ts';
-import type { PodFactory } from '../host/index.ts';
 import { PodSession } from '../workspace/pod-session.ts';
 import App from './App.vue';
 import {
@@ -18,11 +17,10 @@ import {
 } from './story-frame.ts';
 
 /** A host without a workspace: the Code view is there, and its tools never start. */
-const noWorkspace: PodFactory = {
-  kind: null,
-  reason: 'Storybook has no code workspace.',
-  fix: 'Open the editor to use code tools.',
-};
+const noWorkspace = {
+  is: 'unavailable',
+  says: { reason: 'Storybook has no code workspace.', fix: 'Open the editor to use code tools.' },
+} as const;
 
 /** den-kit's window on the Bass starter, with the sound `running` or not started yet. */
 const shell = (running: boolean): StoryObj => ({

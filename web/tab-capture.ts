@@ -5,14 +5,19 @@
 // it is den-kit's own tab.
 import { randomId } from '../src/work/schema.ts';
 import { cropRect } from '../src/ai/seeing.ts';
-import type { ScreenCapture } from '../src/host/index.ts';
+import type { Absent, ScreenCapture } from '../src/host/index.ts';
+import { absent } from '../src/host/part.ts';
 
 const supported = () =>
   typeof navigator !== 'undefined' &&
   !!navigator.mediaDevices &&
   typeof navigator.mediaDevices.getDisplayMedia === 'function';
 
-export function tabCapture(): ScreenCapture {
+export function tabCapture(): ScreenCapture | Absent {
+  if (!supported())
+    return absent({
+      reason: 'This browser cannot share a tab (Chrome or Edge on a computer can).',
+    });
   let track: MediaStreamTrack | null = null;
   let video: HTMLVideoElement | null = null;
   const ended = new Set<() => void>();
@@ -41,9 +46,6 @@ export function tabCapture(): ScreenCapture {
   }
   return {
     source: 'tab',
-    unsupported: supported()
-      ? null
-      : 'This browser cannot share a tab (Chrome or Edge on a computer can).',
     asking: 'Choose “this tab” in the browser’s dialog.',
     title: on =>
       on
@@ -72,16 +74,16 @@ export function tabCapture(): ScreenCapture {
         const name = (error as { name?: string })?.name;
         return name === 'NotAllowedError'
           ? {
-              state: 'refused',
+              is: 'refused',
               message: 'Not shared: the AI sees the plugin re-drawn and the patch in words.',
             }
           : {
-              state: 'error',
+              is: 'error',
               message: `Could not share the tab: ${error instanceof Error ? error.message : String(error)}`,
             };
       }
       const got = stream.getVideoTracks()[0];
-      if (!got) return { state: 'error', message: 'The browser shared no picture.' };
+      if (!got) return { is: 'error', message: 'The browser shared no picture.' };
       // Only den-kit's own tab: its capture handle (Chrome) or, without one, a browser tab.
       const own = (
         got as MediaStreamTrack & { getCaptureHandle?(): { handle?: string } | null }
@@ -90,7 +92,7 @@ export function tabCapture(): ScreenCapture {
       if ((own && own.handle !== handle) || (!own && surface && surface !== 'browser')) {
         got.stop();
         return {
-          state: 'refused',
+          is: 'refused',
           message:
             'That was not this tab: den-kit only looks at its own tab. Try again and pick “this tab”.',
         };

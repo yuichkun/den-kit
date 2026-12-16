@@ -1,7 +1,7 @@
 // The host serves the last successful build on this work’s origin. Builds and permissions are stored by work ID.
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import { framePolicy } from '../host/part-frame.ts';
-import type { Allowed, Device, Host } from '../host/index.ts';
+import type { Allowed, Device, Host, Sandbox } from '../host/index.ts';
 import type { CodePartSource } from '../screen/code-frames.ts';
 import { partAssets } from '../screen/part-assets.ts';
 import { soundDuration } from '../sound/duration.ts';
@@ -85,6 +85,8 @@ export class CodeParts {
   private readonly session: KitSession;
   private readonly pod: PodSession;
   private readonly host: Host;
+  /** Where the built code parts are served from, apart from den-kit; null where the host has no such place. */
+  private readonly sandbox: Sandbox | null;
   /** A new published build or permissions change requires fresh frames. */
   private readonly switches = ref(0);
   /** Bumped when the build is read or kept, so an older read does not land over a newer build. */
@@ -99,7 +101,9 @@ export class CodeParts {
     this.session = session;
     this.pod = pod;
     this.host = host;
-    const sandbox = host.sandbox;
+    const live = session.feature('codeParts');
+    this.sandbox = live.is === 'available' ? live.sandbox : null;
+    const sandbox = this.sandbox;
     const work = () => session.doc.value.id;
     const fromBuild = computed(
       () => !!sandbox && !!Object.keys(this.built.value?.files ?? {}).length,
@@ -134,9 +138,7 @@ export class CodeParts {
       state: pod.state,
       // Without a pod, what to set up first; with one, why its parts still do not run here.
       message: computed(() =>
-        !sandbox && pod.available
-          ? 'this den-kit cannot keep code parts apart from it'
-          : pod.message.value,
+        live.is === 'unavailable' && pod.available ? live.says.reason : pod.message.value,
       ),
       reloads: computed(() => this.switches.value),
       devices: computed(() => this.allowed.value.devices),
@@ -252,7 +254,7 @@ export class CodeParts {
 
   /** Inspect the current build without starting idle code tools for a preview. */
   async beforeLook(doc: PatchDocument): Promise<void> {
-    if (!this.host.sandbox) return;
+    if (!this.sandbox) return;
     const from = doc === this.session.doc.value ? this.fingerprint.value : this.builtFrom(doc);
     await Promise.all([this.restoring, this.writes]);
     // Wait for post-flush file sync and build requests. A newer request can
@@ -302,7 +304,7 @@ export class CodeParts {
     files: Record<string, Uint8Array>,
     display: (origin: string) => Promise<void>,
   ) {
-    const sandbox = this.host.sandbox;
+    const sandbox = this.sandbox;
     if (!sandbox) throw new Error('This host cannot display code parts.');
     const id = crypto.randomUUID();
     const build = await this.storeBuild(files);
