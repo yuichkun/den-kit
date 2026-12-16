@@ -96,8 +96,8 @@ The repository and GitHub are public.
 ## Rules for changes
 
 - Keep each change focused. Add or update tests for any change in behavior.
-- Where code you change breaks [docs/principles.md](docs/principles.md), bring that code in
-  line in the same change instead of adding to it.
+- Do not add to code that breaks [docs/principles.md](docs/principles.md): where a change
+  would build on such code, bring that code in line first, in the same change.
 - When you remove something, remove what only it used as well: code, styles, tests and docs.
 - Do not weaken a test to make it pass. If an assertion has to loosen, the behavior it
   checks has changed: say which behavior changed and why in the pull request.
