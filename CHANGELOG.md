@@ -3,6 +3,23 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.10.0 — 2026-12-18
+
+In a browser, a change you make just before the page reloads or closes is kept,
+even while a large save before it is still being written. A change made then can
+still be lost when the work's text files hold tens of megabytes (see
+[Known limitations](https://github.com/yuichkun/den-kit/blob/main/docs/usage.md#known-limitations)).
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.10.0-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.10.0-web.zip` includes the browser editor, the
+  handler that serves it (`server/page.js`), the share player and the files for serving
+  code parts. The server now passes its page, work and account origins to that handler,
+  which sends the editor's headers: the ZIP no longer includes `_headers`. Use
+  `den-kit-0.10.0-web.zip.sha256` to verify the download.
+
 ## 0.9.0 — 2026-12-16
 
 Record your work as you play it. Click **Rec** in the toolbar, choose what to
