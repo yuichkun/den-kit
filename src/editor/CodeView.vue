@@ -270,7 +270,7 @@ export function podCheck(): PodCheck {
       <button
         v-if="
           pod?.available &&
-          (state === 'failed' || state === 'unavailable' ? pod.retryable : !pod.booted)
+          (state === 'failed' || state === 'unavailable' ? pod.retryable : state === 'off')
         "
         class="small"
         data-testid="pod-start"

@@ -288,4 +288,36 @@ describe('desktop interface', () => {
       await page.close();
     }
   });
+
+  it('offers to start the code tools only before they start, and to retry them once they fail', async () => {
+    const { page, errors } = await openKit(h, {
+      path: 'desktop.html',
+      initScript: nativeAPI(h.bridge!.token, info()),
+    });
+    try {
+      const status = (value: object) =>
+        page.evaluate(value => {
+          const pod = (window as any).__kit.pod;
+          pod.tools = { is: 'available', workspace: { kind: 'fake' } };
+          pod.status.value = value;
+        }, value);
+      const start = page.getByTestId('pod-start');
+      await status({ is: 'off' });
+      await page.click('[data-testid=view-code]');
+      assert.equal(await start.innerText(), 'Start code tools');
+      // A code part or the AI may have started them: a button offered now would go away by itself
+      // as the start goes on, from under the click meant for it.
+      await status({ is: 'booting', message: 'Loading code tools…' });
+      assert.equal(await start.count(), 0);
+      await status({
+        is: 'unavailable',
+        message: 'Code tools could not connect.',
+        fix: 'Check your internet connection and reopen den-kit.',
+      });
+      assert.equal(await start.innerText(), 'Retry code tools');
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
 });
