@@ -4,7 +4,7 @@ import type { Account } from '../../src/host/index.ts';
 import { shareUrl } from '../../src/host/share.ts';
 import type { DesktopAPI } from './api.ts';
 
-export function desktopAccount(api: DesktopAPI['account']): Account {
+export function desktopAccount(api: NonNullable<DesktopAPI['account']>): Account {
   return {
     state: () => api.state(),
     signIn: () => api.signIn(),

@@ -61,6 +61,8 @@ async function checkAccount(page: Page, signedIn: boolean) {
 }
 
 it('returns to the same web work with an HttpOnly session and clears it on sign-out', async t => {
+  process.env.KIT_ACCOUNT_ORIGIN = local;
+  t.after(() => delete process.env.KIT_ACCOUNT_ORIGIN);
   const server = await preview({
     mode: 'web',
     preview: { host: '127.0.0.1', port: 0 },
@@ -119,7 +121,8 @@ require('./main.cjs');`,
       chromiumSandbox: true,
       env: {
         ...process.env,
-        KIT_ACCOUNT_ENV: 'local',
+        KIT_ACCOUNT_API: local,
+        KIT_WEB_ORIGIN: 'https://page.test',
         KIT_DESKTOP_USER_DATA: profile,
         KIT_DESKTOP_CHECK_PORT: '5299',
       },

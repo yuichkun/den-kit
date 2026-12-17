@@ -12,19 +12,22 @@ const expectedOrigin =
     : 'http://127.0.0.1:5247';
 if (process.isMainFrame && location.origin === expectedOrigin) {
   const { webOrigin, build, token } = ipcRenderer.sendSync('den-kit:runtime') as DesktopRuntime & {
-    webOrigin: string;
+    webOrigin: string | null;
   };
   const api: DesktopAPI = {
     runtime: { build, token },
-    account: {
-      webOrigin,
-      openShare: id => ipcRenderer.invoke('den-kit:open-share', id),
-      state: () => ipcRenderer.invoke('den-kit:account-state'),
-      signIn: () => ipcRenderer.invoke('den-kit:account-sign-in'),
-      signOut: () => ipcRenderer.invoke('den-kit:account-sign-out'),
-      fetch: request => ipcRenderer.invoke('den-kit:account-fetch', request),
-      abort: id => ipcRenderer.invoke('den-kit:account-abort', id),
-    },
+    account:
+      webOrigin === null
+        ? null
+        : {
+            webOrigin,
+            openShare: id => ipcRenderer.invoke('den-kit:open-share', id),
+            state: () => ipcRenderer.invoke('den-kit:account-state'),
+            signIn: () => ipcRenderer.invoke('den-kit:account-sign-in'),
+            signOut: () => ipcRenderer.invoke('den-kit:account-sign-out'),
+            fetch: request => ipcRenderer.invoke('den-kit:account-fetch', request),
+            abort: id => ipcRenderer.invoke('den-kit:account-abort', id),
+          },
     capturePage: rect => ipcRenderer.invoke('den-kit:capture', rect),
     info: () => ipcRenderer.invoke('den-kit:info'),
     checkForUpdates: () => ipcRenderer.invoke('den-kit:check-updates'),

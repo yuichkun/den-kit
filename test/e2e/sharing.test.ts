@@ -33,7 +33,7 @@ it('signs in, shares, updates the same link on request and stops sharing', async
     return window.__kit.doc.value.id;
   });
   const id = 'abcdefgh1234';
-  const url = `https://den-kit.app/s/${id}`;
+  const url = `https://page.test/s/${id}`;
   const files = new Map<string, Uint8Array>();
   const titles: string[] = [];
   let live = false;
@@ -69,7 +69,7 @@ it('signs in, shares, updates the same link on request and stops sharing', async
   });
   // The native stand-in returns 401 until the person chooses to sign in.
   await page.evaluate(() => {
-    const account = window.denKitShell!.account;
+    const account = window.denKitShell!.account!;
     account.signIn = async () => {
       account.state = async () => ({ signedIn: true, features: [] });
       account.fetch = request => {

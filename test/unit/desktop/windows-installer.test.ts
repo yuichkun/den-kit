@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { checkWindowsArtifacts } from '../../../scripts/check-desktop-artifacts.ts';
+import { checkAccount, checkWindowsArtifacts } from '../../../scripts/check-desktop-artifacts.ts';
 import { windowsReleaseConfig, windowsTestConfig } from '../../../scripts/package-desktop.ts';
 
 vi.mock('node:child_process', async importOriginal => ({
@@ -42,7 +42,13 @@ async function fixture(test = false) {
   const name = test ? 'den-kit-test' : 'den-kit';
   writeFileSync(
     join(source, 'package.json'),
-    JSON.stringify({ name, version, denKitTestBuild: test || undefined }),
+    JSON.stringify({
+      name,
+      version,
+      denKitAppName: test ? 'den-kit Test' : 'den-kit',
+      denKitDataFolder: test ? 'den-kit-test' : 'den-kit',
+      denKitUpdates: test ? false : undefined,
+    }),
   );
   await createPackage(source, join(resources, 'app.asar'));
   const exe = join(dir, filename);
@@ -207,12 +213,29 @@ it('builds a per-user x64 release without Azure while keeping test installers is
   expect(windowsReleaseConfig({ WINDOWS_SIGNING: 'unsigned' })).toEqual(windowsReleaseConfig({}));
   expect(windowsTestConfig()).toMatchObject({
     appId: 'com.escentier.den-kit-test',
-    extraMetadata: { name: 'den-kit-test', denKitTestBuild: true },
+    extraMetadata: {
+      name: 'den-kit-test',
+      denKitAppName: 'den-kit Test',
+      denKitDataFolder: 'den-kit-test',
+      denKitUpdates: false,
+    },
     win: { publish: local },
   });
   expect(
     windowsTestConfig('den-kit-test-next', publisher).win?.signtoolOptions?.publisherName,
   ).toBe(publisher);
+});
+
+it('requires a release to carry the account service it was given', () => {
+  const values = { denKitAccountApi: 'https://account.test', denKitWebOrigin: 'https://page.test' };
+  expect(() => checkAccount(values)).not.toThrow();
+  for (const bad of [
+    {},
+    { ...values, denKitAccountApi: '' },
+    { ...values, denKitWebOrigin: 'http://page.test' },
+    { ...values, denKitAccountApi: 'https://account.test/v1' },
+  ])
+    expect(() => checkAccount(bad)).toThrow('Set KIT_ACCOUNT_API and KIT_WEB_ORIGIN');
 });
 
 it('never falls back to unsigned when signing was requested or misconfigured', () => {

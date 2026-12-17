@@ -42,19 +42,18 @@ let updates = new DesktopUpdates({ updater: null, native: null });
 let quitting = false;
 let shutdownComplete = false;
 
-// One stable application identity and storage root for development, installed versions and updates.
+// The app's name, data folder, updates and account service are the package's own (scripts/build-desktop.ts,
+// and scripts/package-desktop.ts for a test installer): development and installed versions share them.
 const metadata = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'));
 const build: AppBuild = { version: app.getVersion(), commit: metadata.denKitCommit ?? null };
-const testInstaller =
-  process.platform === 'win32' && app.isPackaged && metadata.denKitTestBuild === true;
-app.setName(testInstaller ? 'den-kit Test' : 'den-kit');
+app.setName(metadata.denKitAppName);
 beforeReady(app);
 /** The hosts den-kit's own page connects to (BrowserPod); everything else goes through the sandbox's rules. */
 const DIRECT_HOSTS = ['browserpod.io', '*.browserpod.io', 'registry.npmjs.org'];
 // Explicit local override for isolated acceptance checks, including packaged builds.
 if (process.env.KIT_DESKTOP_USER_DATA)
   app.setPath('userData', resolve(process.env.KIT_DESKTOP_USER_DATA));
-else if (testInstaller) app.setPath('userData', join(app.getPath('appData'), 'den-kit-test'));
+else app.setPath('userData', join(app.getPath('appData'), metadata.denKitDataFolder));
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => {
@@ -129,7 +128,7 @@ function setupUpdates(): DesktopUpdates {
   const isolated = !!process.env.KIT_DESKTOP_USER_DATA;
   // Isolated update checks may point at a local feed; they never touch the published releases.
   const feed = isolated ? process.env.KIT_DESKTOP_UPDATE_URL : undefined;
-  if (isolated || testInstaller) {
+  if (isolated || metadata.denKitUpdates === false) {
     const url = feed && URL.canParse(feed) ? new URL(feed) : null;
     if (url?.protocol !== 'http:' || url.hostname !== '127.0.0.1')
       return new DesktopUpdates({ updater: null, native: null });
@@ -210,18 +209,15 @@ async function start() {
     handleHttp: renderer,
   });
 
-  const environment =
-    !app.isPackaged || process.env.KIT_DESKTOP_USER_DATA ? process.env.KIT_ACCOUNT_ENV : undefined;
-  const { api, webOrigin } =
-    environment === 'local'
-      ? { api: 'http://localhost:5173', webOrigin: 'http://localhost:4173' }
-      : environment === 'staging'
-        ? { api: 'https://api-staging.suara.audio', webOrigin: 'https://staging.den-kit.app' }
-        : { api: 'https://api.suara.audio', webOrigin: 'https://den-kit.app' };
+  // The account service and the web origin of share links: the environment's, else the package's.
+  // Without both, the app offers no account.
+  const api: string | null = process.env.KIT_ACCOUNT_API || metadata.denKitAccountApi || null;
+  const webOrigin: string | null = process.env.KIT_WEB_ORIGIN || metadata.denKitWebOrigin || null;
+  const service = api && webOrigin ? { api, webOrigin } : null;
   ipcMain.on('den-kit:runtime', event => {
     try {
       trusted(event);
-      event.returnValue = { build, token: bridge!.token, webOrigin };
+      event.returnValue = { build, token: bridge!.token, webOrigin: service?.webOrigin ?? null };
     } catch {
       event.returnValue = null;
     }
@@ -231,22 +227,24 @@ async function start() {
       trusted(event);
       return action(arg);
     });
-  const account = createAccount({
-    api,
-    directory: join(data, 'account'),
-    safeStorage,
-    openExternal: url => shell.openExternal(url),
-  });
-  handle('den-kit:account-state', () => account.state());
-  handle('den-kit:account-sign-in', async () => {
-    await account.signIn();
-    window?.focus();
-  });
-  handle('den-kit:account-sign-out', () => account.signOut());
-  handle('den-kit:open-share', id => shell.openExternal(shareUrl(webOrigin, id)));
-  const requests = accountRequests(account);
-  handle('den-kit:account-fetch', requests.fetch);
-  handle('den-kit:account-abort', requests.abort);
+  if (service) {
+    const account = createAccount({
+      api: service.api,
+      directory: join(data, 'account'),
+      safeStorage,
+      openExternal: url => shell.openExternal(url),
+    });
+    handle('den-kit:account-state', () => account.state());
+    handle('den-kit:account-sign-in', async () => {
+      await account.signIn();
+      window?.focus();
+    });
+    handle('den-kit:account-sign-out', () => account.signOut());
+    handle('den-kit:open-share', id => shell.openExternal(shareUrl(service.webOrigin, id)));
+    const requests = accountRequests(account);
+    handle('den-kit:account-fetch', requests.fetch);
+    handle('den-kit:account-abort', requests.abort);
+  }
   handle('den-kit:info', () => info());
   handle('den-kit:storage', value => {
     const r = value as {

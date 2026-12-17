@@ -240,12 +240,16 @@ export function checkWindowsArtifacts(
   assert.deepEqual(config.publisherName, publisher ? [publisher] : undefined);
   if (expected.kind === 'test') {
     assert.match(metadata.name, /^den-kit-test(?:-|$)/);
-    assert.equal(metadata.denKitTestBuild, true);
+    assert.equal(metadata.denKitAppName, 'den-kit Test');
+    assert.equal(metadata.denKitDataFolder, 'den-kit-test');
+    assert.equal(metadata.denKitUpdates, false);
     assert.equal(config.provider, 'generic');
     assert.equal(config.url, 'http://127.0.0.1:9/');
   } else {
     assert.equal(metadata.name, 'den-kit');
-    assert.ok(!Object.hasOwn(metadata, 'denKitTestBuild'));
+    assert.equal(metadata.denKitAppName, 'den-kit');
+    assert.equal(metadata.denKitDataFolder, 'den-kit');
+    assert.ok(!Object.hasOwn(metadata, 'denKitUpdates'));
     checkGithubFeed(config);
     if (expected.kind === 'signed')
       assert.ok(publisher?.trim(), 'Signed checks require WINDOWS_PUBLISHER_NAME.');
@@ -275,6 +279,17 @@ export function checkWindowsArtifacts(
         },
       );
     }
+  }
+}
+
+/** A release carries the account service and the web origin of share links it was given (RELEASE.md). */
+export function checkAccount(metadata: Record<string, unknown>) {
+  for (const key of ['denKitAccountApi', 'denKitWebOrigin']) {
+    const value = metadata[key];
+    assert.ok(
+      typeof value === 'string' && URL.parse(value)?.origin === value && value.startsWith('https:'),
+      `The package has no ${key}. Set KIT_ACCOUNT_API and KIT_WEB_ORIGIN when building a release.`,
+    );
   }
 }
 
@@ -309,15 +324,19 @@ if (import.meta.main) {
     const root = fileURLToPath(new URL('..', import.meta.url));
     const version = JSON.parse(readFileSync(join(root, '.desktop-build/app/package.json'), 'utf8'))
       .version as string;
-    // Verify what ships, including both Mac architectures, against the checkout requested by Actions.
-    if (process.env.GITHUB_SHA) {
+    // Verify what ships, including both Mac architectures, against the checkout requested by Actions,
+    // and with --account, that it carries the release's account service.
+    const account = args.includes('--account');
+    if (process.env.GITHUB_SHA || account) {
       const resources =
         process.platform === 'win32'
           ? [join(dir, 'win-unpacked/resources')]
           : MAC_ARCHES.map(arch => join(dir, appDirectory(arch), 'den-kit.app/Contents/Resources'));
       for (const path of resources) {
         const pkg = JSON.parse(extractFile(join(path, 'app.asar'), 'package.json').toString());
-        assert.equal(pkg.denKitCommit, process.env.GITHUB_SHA, 'Unexpected packaged commit.');
+        if (process.env.GITHUB_SHA)
+          assert.equal(pkg.denKitCommit, process.env.GITHUB_SHA, 'Unexpected packaged commit.');
+        if (account) checkAccount(pkg);
       }
     }
     if (process.platform === 'win32') {
