@@ -1,7 +1,7 @@
 // The workspace in the browser: the AI panel sits next to the canvas on a wide window
 // (never over it), work goes by keyboard (request, stop, undo, back to the canvas),
 // playing and editing go on while the AI works, nothing ever asks you to choose, the
-// patch keys (⌘A, nudge, duplicate, redo, fit, zoom), the UI view that scales to
+// patch keys (⌘A, nudge, duplicate, redo, fit, zoom) and zoom buttons, the UI view that scales to
 // its window (Sound ⇄ UI, Play ⇄ Edit, full screen), the computer keys (octaves,
 // ⌘. stops every note) and the start screen that appears only when asked for. Fake
 // the model only.
@@ -164,6 +164,37 @@ describe('the AI panel', () => {
     await page.keyboard.press('Control+k');
     await page.keyboard.press('Escape');
     assert.equal((await settled(page, 'slow please')).status, 'stopped');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
+describe('patch zoom', () => {
+  it('zooms the modules with the on-screen buttons and disables each button at its limit', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const controls = page.getByRole('group', { name: 'Patch zoom' });
+    await controls.getByText('Zoom', { exact: true }).waitFor();
+    const zoomIn = controls.getByRole('button', { name: 'Zoom in', exact: true });
+    const zoomOut = controls.getByRole('button', { name: 'Zoom out', exact: true });
+    const moduleWidth = async () => (await box(page, '.vue-flow__node[data-id="osc1"]')).width;
+    const initial = await moduleWidth();
+    await zoomIn.click();
+    assert.ok(Math.abs((await moduleWidth()) - initial * 1.2) < 0.1, 'the module grows one step');
+    await zoomOut.click();
+    assert.ok(Math.abs((await moduleWidth()) - initial) < 0.1, 'the module returns to its size');
+
+    for (const [towardLimit, awayFromLimit] of [
+      [zoomOut, zoomIn],
+      [zoomIn, zoomOut],
+    ] as const) {
+      for (let step = 0; step < 20 && (await towardLimit.isEnabled()); step++) {
+        await towardLimit.click();
+      }
+      assert.ok(await towardLimit.isDisabled());
+      await awayFromLimit.click();
+      assert.ok(await towardLimit.isEnabled());
+    }
     assert.deepEqual(errors, []);
     await page.close();
   });
