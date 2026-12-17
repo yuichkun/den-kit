@@ -1,5 +1,6 @@
 // Package the browser build, the same player as a work export, the work origin
-// files and the standalone Fetch handlers. Check the ZIP before recording its digest.
+// files and the standalone Fetch handlers of the editor page, the work origins and shares.
+// Check the ZIP before recording its digest.
 import { deepStrictEqual } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -14,21 +15,22 @@ import { buildWorkFiles } from './work-files.ts';
 
 const kit = fileURLToPath(new URL('../', import.meta.url));
 
-async function sandbox(name: 'share' | 'work'): Promise<ZipEntry[]> {
-  const source = join(kit, 'sandbox', name + '.ts');
+/** A Fetch handler bundled from `source`, with its types, at `path` in the ZIP. */
+async function handler(source: string, path: string): Promise<ZipEntry[]> {
+  const file = join(kit, source);
   const module = await build({
-    entryPoints: [source],
+    entryPoints: [file],
     bundle: true,
     platform: 'browser',
     format: 'esm',
     target: 'es2022',
     write: false,
   });
-  const types = ts.transpileDeclaration(readFileSync(source, 'utf8'), { fileName: source });
+  const types = ts.transpileDeclaration(readFileSync(file, 'utf8'), { fileName: file });
   if (types.diagnostics?.length) throw Error(String(types.diagnostics[0].messageText));
   return [
-    { path: `sandbox/${name}.js`, data: module.outputFiles[0].contents },
-    { path: `sandbox/${name}.d.ts`, data: Buffer.from(types.outputText) },
+    { path: path + '.js', data: module.outputFiles[0].contents },
+    { path: path + '.d.ts', data: Buffer.from(types.outputText) },
   ];
 }
 
@@ -59,7 +61,11 @@ export async function packageWeb(web: string, out: string, version: string) {
   if (!player) throw Error('The web build has no player.');
   for (const [path, data] of Object.entries(player))
     entries.push({ path: 'share-player/' + path, data });
-  entries.push(...(await sandbox('share')), ...(await sandbox('work')));
+  entries.push(
+    ...(await handler('web/answer.ts', 'server/page')),
+    ...(await handler('sandbox/share.ts', 'sandbox/share')),
+    ...(await handler('sandbox/work.ts', 'sandbox/work')),
+  );
   for (const [path, data] of Object.entries(await buildWorkFiles()))
     entries.push({ path: 'work-origin/' + path, data });
   entries.sort((a, b) => a.path.localeCompare(b.path, 'en'));
@@ -81,7 +87,8 @@ export async function packageWeb(web: string, out: string, version: string) {
   deepStrictEqual(saved, manifest(version, files));
   for (const required of [
     'web/index.html',
-    'web/_headers',
+    'server/page.js',
+    'server/page.d.ts',
     'share-player/index.html',
     'sandbox/share.js',
     'sandbox/share.d.ts',

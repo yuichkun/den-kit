@@ -1,4 +1,4 @@
-// Read the release as a consumer would, including both handlers extracted from the archive.
+// Read the release as a consumer would, including the handlers extracted from the archive.
 import { expect, it } from 'vite-plus/test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,6 +8,7 @@ import { packageWeb } from '../../scripts/package-web.ts';
 import { PLAYABLE_VERSION } from '../../src/work/playable.ts';
 import { readZip } from '../../src/work/zip.ts';
 import { answerShare } from '../../sandbox/share.ts';
+import { pageContract, pageFiles, pageOrigins } from '../page-contract.ts';
 import { shareContract, shareFiles } from '../share-contract.ts';
 import { workContract, workFixture } from '../work-contract.ts';
 
@@ -23,7 +24,6 @@ it('ships the web build, player, work origins and standalone handlers with match
     const web = join(dir, 'dist-web');
     const build: Record<string, string> = {
       'index.html': 'editor',
-      _headers: 'policy',
       'assets/app.js': 'editor code',
       'player/manifest.json': JSON.stringify({
         'player.html': {
@@ -64,6 +64,10 @@ it('ships the web build, player, work origins and standalone handlers with match
       'share-player/player/main.css': 'style',
       'share-player/player/part.js': 'part',
       'share-player/player/font.woff2': 'font',
+      'server/page.d.ts': expect.stringContaining(
+        'function answerPage(request: Request, origins: PageOrigins, files: PageFiles): Promise<Response>',
+      ),
+      'server/page.js': expect.any(String),
       'sandbox/share.d.ts': expect.stringContaining('function answerShare('),
       'sandbox/share.js': expect.any(String),
       'sandbox/work.d.ts': expect.stringContaining(
@@ -84,15 +88,17 @@ it('ships the web build, player, work origins and standalone handlers with match
         entries.filter(e => e.path !== 'manifest.json').map(e => [e.path, hash(e.data)]),
       ),
     });
-    const handler = async (name: string) => {
-      expect(contents[`sandbox/${name}.d.ts`]).not.toMatch(/\bimport\b/);
-      const code = contents[`sandbox/${name}.js`];
+    const handler = async (path: string) => {
+      expect(contents[path + '.d.ts']).not.toMatch(/\bimport\b/);
+      const code = contents[path + '.js'];
       expect(code).not.toMatch(/node:|\brequire\(|\bprocess\.|\bBuffer\b/);
       return import(
         /* @vite-ignore */ 'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
       );
     };
-    const { answerShare } = await handler('share');
+    const { answerPage } = await handler('server/page');
+    await pageContract(request => answerPage(request, pageOrigins, pageFiles));
+    const { answerShare } = await handler('sandbox/share');
     await shareContract(
       request =>
         answerShare(
@@ -103,7 +109,7 @@ it('ships the web build, player, work origins and standalone handlers with match
         ),
       origins,
     );
-    const { answerWork } = await handler('work');
+    const { answerWork } = await handler('sandbox/work');
     await workContract(
       request => answerWork(request, { page: origins.page }, workFixture),
       origins.page,
