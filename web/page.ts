@@ -1,4 +1,5 @@
-// The browser editor chooses the work site from its own origin.
+// The browser editor's page. Its server gives it the work origins and the account service
+// (web/deployment.ts).
 import bridgeConfig from 'virtual:kit-bridge';
 import audio from 'virtual:kit-host-audio';
 import workspace from 'virtual:kit-workspace';
@@ -14,7 +15,7 @@ import { tabCapture } from './tab-capture.ts';
 import { pageVideo } from './page-video.ts';
 import { browserKeys } from '../desktop/page/keys.ts';
 import { workSandbox } from '../sandbox/page.ts';
-import { workOrigin } from './work-origin.ts';
+import { readDeployment } from './deployment.ts';
 
 // A service worker another app left on this address would keep the page from being cross-origin isolated (see browserpod.ts).
 if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator)
@@ -30,7 +31,8 @@ bridge?.start();
 const storage = browserStorage();
 void navigator.storage?.persist?.().catch(() => false);
 const version = document.querySelector<HTMLMetaElement>('meta[name="den-kit-version"]');
-const originFor = workOrigin(location.origin, import.meta.env.DEV);
+const { work, account } = readDeployment(document);
+const originFor = work ? (label: string) => work.replace('*', label) : null;
 const host: Host = {
   build: version ? { version: version.content, commit: version.dataset.commit || null } : undefined,
   telemetry: record => bridge?.telemetry(record),
@@ -41,7 +43,7 @@ const host: Host = {
         reason: 'Use the den-kit app to make music with AI.',
         link: { label: 'Get the app', url: 'https://github.com/yuichkun/den-kit/releases/latest' },
       }),
-  account: browserAccount(async () => {
+  account: browserAccount(account, async () => {
     if (session.importing.value || !session.canLeave()) return false;
     await session.flush();
     return (

@@ -1,11 +1,14 @@
-// Browser sign-in navigates the tab. All API calls go to its own account site with cookies.
+// Browser sign-in navigates the tab. All API calls go to the account service the deployment names, with cookies.
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import type { Account } from '../../src/host/index.ts';
-import { accountOrigin, accountReturn, browserAccount } from '../../web/account.ts';
+import { isAbsent } from '../../src/host/part.ts';
+import { accountReturn, browserAccount } from '../../web/account.ts';
+
+const service = 'https://account.test';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function setup(origin = 'https://den-kit.app') {
+function setup(origin = 'https://page.test') {
   const href = origin + '/?work=one#patch';
   const assign = vi.fn<(url: URL) => void>();
   vi.stubGlobal('location', { href, origin, assign });
@@ -14,19 +17,11 @@ function setup(origin = 'https://den-kit.app') {
   const fetch = vi.fn<typeof globalThis.fetch>();
   vi.stubGlobal('fetch', fetch);
   const leave = vi.fn(async () => true);
-  return { account: browserAccount(leave) as Account, assign, leave, fetch, href };
+  return { account: browserAccount(service, leave) as Account, assign, leave, fetch, href };
 }
 
-it('offers accounts only on the editor origins served by each environment', () => {
-  expect(accountOrigin('https://den-kit.app')).toBe('https://account.den-kit.app');
-  expect(accountOrigin('https://staging.den-kit.app')).toBe('https://account-staging.den-kit.app');
-  expect(accountOrigin('http://localhost:4173')).toBe('http://localhost:5173');
-  for (const origin of [
-    'http://den-kit.app',
-    'https://den-kit.app.example',
-    'http://work.localhost:5180',
-  ])
-    expect(accountOrigin(origin)).toBeNull();
+it('offers no account when the deployment names no account service', () => {
+  expect(isAbsent(browserAccount(null, async () => true))).toBe(true);
 });
 
 it.each([undefined, 'share'] as const)(
@@ -39,7 +34,7 @@ it.each([undefined, 'share'] as const)(
     const pending = account.signIn(target);
     await vi.waitFor(() => expect(assign).toHaveBeenCalledOnce());
     const url = assign.mock.calls[0][0];
-    expect(url.origin + url.pathname).toBe('https://account.den-kit.app/auth/sign-in');
+    expect(url.origin + url.pathname).toBe(service + '/auth/sign-in');
     expect(fetch).not.toHaveBeenCalled();
     window.dispatchEvent(new Event('pageshow'));
     await pending;
@@ -56,11 +51,11 @@ it.each([undefined, 'share'] as const)(
 );
 
 it('opens a share on the editor origin without access to the editor tab', async () => {
-  const { account } = setup('https://staging.den-kit.app');
+  const { account } = setup('https://other-page.test');
   const open = vi.fn();
   window.open = open;
   const id = 'a123456789bc';
-  expect(account.shareUrl(id)).toBe('https://staging.den-kit.app/s/' + id);
+  expect(account.shareUrl(id)).toBe('https://other-page.test/s/' + id);
   await account.openShare(id);
   expect(open).toHaveBeenCalledWith(account.shareUrl(id), '_blank', 'noopener,noreferrer');
   for (const bad of ['https://other.example/', '../settings', id + '?x', 'A123456789bc', '']) {
@@ -87,9 +82,7 @@ it('preserves HTTP errors, sends the cookie and handles a lost session', async (
   await account.signOut();
   for (const [url, init] of fetch.mock.calls) {
     expect(init).toMatchObject({ credentials: 'include', redirect: 'error' });
-    expect(String(url)).toBe(
-      'https://account.den-kit.app' + (init?.method === 'POST' ? '/auth/sign-out' : '/v1/me'),
-    );
+    expect(String(url)).toBe(service + (init?.method === 'POST' ? '/auth/sign-out' : '/v1/me'));
   }
   expect(fetch.mock.calls.at(-1)?.[1]?.method).toBe('POST');
   for (const path of [

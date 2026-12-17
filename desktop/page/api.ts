@@ -13,11 +13,14 @@ export interface DesktopRuntime {
 }
 export interface DesktopAPI {
   runtime: DesktopRuntime;
-  account: Pick<Account, 'state' | 'signIn' | 'signOut' | 'openShare'> & {
-    webOrigin: string;
-    abort(id: string): Promise<void>;
-    fetch(request: AccountRequest): Promise<AccountResponse>;
-  };
+  /** Null when the app has no account service. */
+  account:
+    | (Pick<Account, 'state' | 'signIn' | 'signOut' | 'openShare'> & {
+        webOrigin: string;
+        abort(id: string): Promise<void>;
+        fetch(request: AccountRequest): Promise<AccountResponse>;
+      })
+    | null;
   capturePage(rect: PageRect): Promise<string>;
   info(): Promise<DesktopInfo>;
   checkForUpdates(): Promise<DesktopInfo>;

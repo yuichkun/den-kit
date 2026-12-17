@@ -65,9 +65,10 @@ and any npm package; a codebox uses the unworklet core API and the asset API; a 
 drawing code gets only the frame its worker passes in (`src/screen/canvas.worker.ts`).
 The desktop app (`desktop/`) and browser editor (`web/`) implement `host`. The desktop
 app and local development editor use a local bridge (`bridge/`) for AI connections
-and telemetry. The public browser build runs without the bridge. Its [account requests](../web/account.ts)
-use the account site's HttpOnly cookie. Both hosts restrict account requests to
-[API paths](../account.ts).
+and telemetry. The public browser build runs without the bridge. Its server passes it the work
+origins and the account service through [`answerPage`](../web/answer.ts), and its
+[account requests](../web/account.ts) use the account site's HttpOnly cookie. Both hosts restrict
+account requests to [API paths](../account.ts).
 
 ## How a change moves
 

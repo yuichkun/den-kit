@@ -30,7 +30,7 @@ const render = (initial: 'signed-out' | 'shared') => () => {
       signedIn
         ? Response.json({ shares: initial === 'shared' ? [share] : [] })
         : new Response(null, { status: 401 }),
-    shareUrl: id => shareUrl('https://den-kit.app', id),
+    shareUrl: id => shareUrl('https://page.test', id),
     openShare: async () => {},
   };
   const login = accountSettings(account);
@@ -60,7 +60,7 @@ export const Shared: StoryObj = {
   play: async ({ canvasElement }) => {
     const view = within(canvasElement);
     await expect(await view.findByLabelText('Share link')).toHaveValue(
-      'https://den-kit.app/s/abcdefgh1234',
+      'https://page.test/s/abcdefgh1234',
     );
     await expect(view.getByRole('button', { name: /update share/i })).toBeEnabled();
     await expect(view.getByRole('button', { name: /stop sharing/i })).toBeEnabled();

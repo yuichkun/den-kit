@@ -74,7 +74,7 @@ const host: Host = {
     false,
   ),
   telemetry: record => bridge.telemetry(record),
-  account: desktopAccount(shell.account),
+  account: shell.account ? desktopAccount(shell.account) : absent(),
   workspace,
   sandbox,
   fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },

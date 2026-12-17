@@ -5,13 +5,6 @@ import type { Absent, Account } from '../src/host/index.ts';
 import { absent } from '../src/host/part.ts';
 import { shareUrl } from '../src/host/share.ts';
 
-export function accountOrigin(origin: string) {
-  if (origin === 'https://den-kit.app') return 'https://account.den-kit.app';
-  if (origin === 'https://staging.den-kit.app') return 'https://account-staging.den-kit.app';
-  if (/^http:\/\/localhost:\d+$/.test(origin)) return 'http://localhost:5173';
-  return null;
-}
-
 const returnFlag = 'account-return';
 export function accountReturn() {
   const url = new URL(location.href);
@@ -22,8 +15,11 @@ export function accountReturn() {
   return target === 'share' ? 'share' : 'settings';
 }
 
-export function browserAccount(beforeLeave: () => Promise<boolean>): Account | Absent {
-  const api = accountOrigin(location.origin);
+/** The account at the service the deployment names, or absent when it names none. */
+export function browserAccount(
+  api: string | null,
+  beforeLeave: () => Promise<boolean>,
+): Account | Absent {
   if (!api) return absent();
   const request = (url: URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers);

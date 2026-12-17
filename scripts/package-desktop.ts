@@ -1,4 +1,5 @@
-// Test installers have their own identity and feed. Both release modes inherit the production settings.
+// Test installers have their own identity, data folder and feed, and do not update. Both release modes
+// inherit the release settings in electron-builder.yml.
 import { Arch, build, Platform, type Configuration } from 'electron-builder';
 
 const unsigned = {
@@ -11,7 +12,12 @@ export function windowsTestConfig(name = 'den-kit-test', publisher?: string): Co
   return {
     appId: `com.escentier.${name}`,
     productName: 'den-kit Test',
-    extraMetadata: { name, denKitTestBuild: true },
+    extraMetadata: {
+      name,
+      denKitAppName: 'den-kit Test',
+      denKitDataFolder: 'den-kit-test',
+      denKitUpdates: false,
+    },
     win: {
       ...unsigned,
       signtoolOptions: { publisherName: publisher ?? null },

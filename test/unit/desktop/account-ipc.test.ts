@@ -17,18 +17,18 @@ function setup(fetch: AccountSession['fetch'], openShare = vi.fn()) {
   const requests = accountRequests(host);
   return desktopAccount({
     ...host,
-    webOrigin: 'https://staging.den-kit.app',
+    webOrigin: 'https://page.test',
     openShare,
     fetch: async request => structuredClone(await requests.fetch(structuredClone(request))),
     abort: async id => requests.abort(id),
   });
 }
 
-it('uses the selected web origin and passes only the share ID to the main process', async () => {
+it('uses the given web origin and passes only the share ID to the main process', async () => {
   const openShare = vi.fn();
   const account = setup(vi.fn(), openShare);
   const id = 'a123456789bc';
-  expect(account.shareUrl(id)).toBe('https://staging.den-kit.app/s/' + id);
+  expect(account.shareUrl(id)).toBe('https://page.test/s/' + id);
   await account.openShare(id);
   expect(openShare).toHaveBeenCalledWith(id);
 });

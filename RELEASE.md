@@ -46,10 +46,11 @@ unworklet publish without such secrets, so they run on the pull request event.
    `codesign`, `stapler` and `spctl`. electron-builder runs `scripts/notarize.ts` after signing each
    app; its own notarization is turned off because it gives up on the first dropped connection while
    stapling. It cannot write to the repository.
+   It writes the account service from the repository's variables into the apps and checks it.
 4. **build-windows** packages the x64 app as a per-user NSIS installer. It checks the production
-   identity and GitHub feed, the version, file size, SHA-512 and blockmap. When Azure signing is
-   enabled, it also verifies the publisher and the Authenticode signatures of both the app and
-   the installer. Any failure stops the release.
+   identity and GitHub feed, the account service, the version, file size, SHA-512 and blockmap.
+   When Azure signing is enabled, it also verifies the publisher and the Authenticode signatures of
+   both the app and the installer. Any failure stops the release.
 5. **build-web** packages the [browser editor, share player and sandbox](docs/architecture.md#the-work)
    as `den-kit-<version>-web.zip` and writes its SHA-256 to `den-kit-<version>-web.zip.sha256`.
    It reads the ZIP back and checks each file against the manifest.
@@ -104,7 +105,13 @@ None of this is needed to open or test pull requests.
    common name), `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_CERTIFICATE_PROFILE`,
    `AZURE_TENANT_ID` and `AZURE_CLIENT_ID`. Store `AZURE_CLIENT_SECRET` as a secret. Set the variable
    `WINDOWS_SIGNING` to `azure`. Missing settings or a failed signature stop both apps from publishing.
-5. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
+5. **Account service.** Under Settings → Secrets and variables → Actions → Variables, set
+   `KIT_ACCOUNT_API` to the origin of the account service the desktop app signs in with, and
+   `KIT_WEB_ORIGIN` to the origin of the web version that share links open. Both are `https`
+   origins. The release writes them into the app, which offers no account without them, and a
+   release without them stops before publishing. The repository names no deployment
+   ([principle 7](docs/principles.md#7-den-kit-does-not-know-where-it-is-deployed)).
+6. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
    requests (Settings → General → Features). Protect `main` with pull requests and the `verify`,
    `desktop-package` and `UI Tests` checks, and make sure tag rules allow the workflow to create
    `v*` tags. A maintainer reviews every release pull request before merging it. The ruleset

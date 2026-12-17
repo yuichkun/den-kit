@@ -1,25 +1,63 @@
-// The development page and the work origins share a loopback listener. A work
-// hostname always dispatches to the sandbox, including when its label is unknown.
+// The local servers of the browser editor. The development page and the work origins share a
+// loopback listener: a work hostname always dispatches to the sandbox, including when its label is
+// unknown. The preview of a web build answers through answerPage, as a deployment's server does.
+// Both give the page the account service named by KIT_ACCOUNT_ORIGIN, if any.
+import { readFile } from 'node:fs/promises';
+import { extname, join, resolve } from 'node:path';
 import type { Plugin } from 'vite-plus';
 import { buildWorkFiles } from '../scripts/work-files.ts';
-import { nodeSandbox } from '../sandbox/node.ts';
-import { workOrigin } from './work-origin.ts';
-import {
-  compileWorkerPolicy,
-  isCompileWorkerScript,
-  WORKER_SCRIPTS,
-} from '../src/sound/compile/worker-policy.ts';
-import {
-  canvasWorkerPolicy,
-  isCanvasWorkerScript,
-  CANVAS_WORKER_SCRIPTS,
-} from '../src/screen/canvas-policy.ts';
+import { nodeFetch, nodeSandbox } from '../sandbox/node.ts';
+import { answerPage, type PageFiles } from './answer.ts';
+import { deploymentMeta } from './deployment.ts';
+
+/** The development server's work origins: a loopback name for each work, on the server's port. */
+const developmentWork = (port: number) => `http://*.localhost:${port}`;
+const account = () => process.env.KIT_ACCOUNT_ORIGIN || null;
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.wasm': 'application/wasm',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.md': 'text/markdown; charset=utf-8',
+};
+
+function builtFiles(directory: string): PageFiles {
+  return {
+    async file(path) {
+      try {
+        const type = TYPES[extname(path)] ?? 'application/octet-stream';
+        return new Response(await readFile(join(directory, path)), {
+          headers: { 'content-type': type },
+        });
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
 export function browserServing(): Plugin {
   let web = false;
+  let index = '';
+  let built = '';
   return {
     name: 'den-kit-browser-host',
     configResolved(config) {
       web = config.mode === 'web';
+      index = resolve(config.root, 'index.html');
+      built = resolve(config.root, config.build.outDir);
+    },
+    transformIndexHtml(html, ctx) {
+      const address = ctx.server?.httpServer?.address();
+      if (!address || typeof address === 'string' || resolve(ctx.filename) !== index) return;
+      const meta = deploymentMeta({ work: developmentWork(address.port), account: account() });
+      return html.replace('</head>', meta + '</head>');
     },
     async configureServer(server) {
       const assets = await buildWorkFiles();
@@ -55,35 +93,22 @@ export function browserServing(): Plugin {
             path === '/index.html' ||
             req.headers['sec-fetch-dest'] === 'document'
           )
-            res.setHeader('content-security-policy', 'frame-src ' + workOrigin(origin, true)!('*'));
+            res.setHeader('content-security-policy', 'frame-src ' + developmentWork(port));
           next();
         }
       });
     },
-    generateBundle(_options, bundle) {
+    configurePreviewServer(server) {
       if (!web) return;
-      const origin = 'https://den-kit.app';
-      const frames = '  Content-Security-Policy: frame-src ' + workOrigin(origin)!('*');
-      const headers = [
-        '/*',
-        '  Cross-Origin-Opener-Policy: same-origin',
-        '  Cross-Origin-Embedder-Policy: require-corp',
-        '  X-Content-Type-Options: nosniff',
-        '/',
-        frames,
-        '/index.html',
-        frames,
-      ];
-      for (const name of Object.keys(bundle)) {
-        const path = '/' + name;
-        const csp = isCompileWorkerScript(path)
-          ? compileWorkerPolicy(origin, WORKER_SCRIPTS.build)
-          : isCanvasWorkerScript(path)
-            ? canvasWorkerPolicy(origin, CANVAS_WORKER_SCRIPTS.build)
-            : null;
-        if (csp) headers.push(path, '  Content-Security-Policy: ' + csp);
-      }
-      this.emitFile({ type: 'asset', fileName: '_headers', source: headers.join('\n') + '\n' });
+      const files = builtFiles(built);
+      server.middlewares.use((req, res) => {
+        const page = 'http://' + req.headers.host;
+        nodeFetch(
+          request => answerPage(request, { page, work: null, account: account() }, files),
+          req,
+          res,
+        );
+      });
     },
   };
 }
