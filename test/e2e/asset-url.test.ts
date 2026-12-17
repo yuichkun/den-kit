@@ -30,6 +30,8 @@ async function openAssets() {
   await page.getByTestId('assets-tab').click();
   const panel = page.getByTestId('asset-panel');
   const address = panel.getByRole('textbox', { name: 'Asset URL' });
+  assert.equal(await address.isVisible(), false);
+  await panel.getByRole('button', { name: 'From URL' }).click();
   const submit = panel.getByRole('button', { name: 'Import URL' });
   return { page, errors, panel, address, submit };
 }
@@ -51,6 +53,7 @@ describe('importing an asset from a URL', () => {
       await thumb.waitFor();
       assert.deepEqual(requests, [url]);
       assert.equal(await address.inputValue(), '');
+      await panel.getByText('Source and licence', { exact: true }).click();
       assert.equal(await panel.getByLabel('Link', { exact: true }).inputValue(), '');
       assert.doesNotMatch(
         await page.evaluate(() => JSON.stringify(window.__kit.doc.value)),
@@ -100,6 +103,9 @@ describe('importing an asset from a URL', () => {
       await requested;
       await page.evaluate(() => window.__kit.loadStarter('pad'));
       release();
+      const fromUrl = panel.getByRole('button', { name: 'From URL' });
+      assert.equal(await fromUrl.getAttribute('aria-expanded'), 'false');
+      await fromUrl.click();
       await submit.waitFor();
       assert.equal(await address.inputValue(), '');
       assert.equal(await panel.locator('[data-asset]').count(), 0);
