@@ -99,7 +99,8 @@ import a local copy.
 ## Basic workflow
 
 1. Choose an example on the start screen, or open a new work.
-2. In **Sound**, add modules from the palette or press `Tab` to search. Drag an
+2. In **Sound**, use **Zoom −** and **+** in the lower left to change the patch's scale.
+   Add modules from the palette or press `Tab` to search. Drag an
    output to an input to connect them. Drag the end of a cable at an input to
    another input to move it, or onto the empty patch to unplug it. Turn unconnected input knobs to change
    the sound without recompiling. In the inspector, turn **Glide** off beside an input to make
