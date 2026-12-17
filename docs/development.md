@@ -61,11 +61,12 @@ The development server serves the editor on 127.0.0.1 and the fixed
 ### Browser build
 
 Run `vp run web:build` to build the browser editor and player into `dist-web/`.
-Apply the isolation and worker policies in `dist-web/_headers` when serving the files.
+Serve the files with [`answerPage`](../web/answer.ts). It gives the page the work origins and
+the account service you pass it, and sends the isolation and worker policies.
 The browser build uses IndexedDB, requests persistent storage and has no AI connection.
 Run `vp run web:dist` to include the work origin files and Fetch handlers in the
-[web ZIP](../RELEASE.md#what-the-release-workflow-does). Serve the work files on the
-[site paired with the editor](../web/work-origin.ts). For local previews, use `vp run dev`.
+[web ZIP](../RELEASE.md#what-the-release-workflow-does). Serve the work files on the work
+origins you pass to `answerPage`. For local previews, use `vp run dev`.
 
 ### Check sign-in locally
 
@@ -74,10 +75,11 @@ With the account development service running on `http://localhost:5173`, run
 The check uses the local test account, Chromium, Electron and a fresh profile.
 The app needs a working OS keychain.
 
-For a manual check, use `vp preview --mode web` and open its port on `http://localhost`.
-The development bridge uses a different origin. An unpackaged app or an
-[isolated test app](#build-the-desktop-app) accepts `KIT_ACCOUNT_ENV=local` or
-`KIT_ACCOUNT_ENV=staging`. The web build selects the service by page origin.
+For a manual check, run `vp preview --mode web` with `KIT_ACCOUNT_ORIGIN=http://localhost:5173`
+and open its port on `http://localhost`: the service's cookie reaches only pages on its own site.
+`vp run dev` passes the same variable to its page, which is on `127.0.0.1`. The desktop app uses
+the service in `KIT_ACCOUNT_API` and the web origin of share links in `KIT_WEB_ORIGIN`, set when
+it is built or launched; without both it offers no account.
 
 ## AI configuration
 
@@ -123,8 +125,8 @@ open, change or delete a person's own den-kit data, and never replace an install
 den-kit.
 
 The local packaging command creates a test app. On Windows, `vp run desktop:dist` builds
-a per-user NSIS test installer with its own install identity and loopback feed. Desktop releases follow
-[RELEASE.md](../RELEASE.md).
+a per-user NSIS test installer with its own install identity, data folder and loopback feed, which
+never updates by itself. Desktop releases follow [RELEASE.md](../RELEASE.md).
 `vp run desktop:icons` renders the app icon from the logo again.
 
 ### Reset the app's data

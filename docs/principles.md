@@ -82,6 +82,15 @@ error, and code that reads it handles every case, because the type checker refus
 - A question many places ask, such as whether a feature can be used where den-kit runs, is
   answered in one place, and the others ask there.
 
+## 7. den-kit does not know where it is deployed
+
+**den-kit's code and repository name no deployment: no domain, origin or environment. Whoever
+deploys den-kit passes these values in: the server of the web version, and the release settings
+for the desktop app. den-kit's code uses what it is given without checking which deployment it
+is.** A new environment, such as a staging or a preview, is a new set of values, with no change
+to den-kit. The app's own name, ID and release page are den-kit's, the same in every deployment,
+and the docs may tell people where the public web version is.
+
 ## Priority
 
 When principles conflict, keep the higher one:
@@ -93,7 +102,8 @@ flowchart TD
   P3 --> P4["4. Host and OS differences sit behind interfaces"]
   P4 --> P5["5. Build what makes music, not chat infrastructure"]
   P5 --> P6["6. A state is one value, and one place changes it"]
-  P6 --> P7["Simpler, faster or smaller code"]
+  P6 --> P7["7. den-kit does not know where it is deployed"]
+  P7 --> P8["Simpler, faster or smaller code"]
 ```
 
 A lower item is never a reason to break a higher one. Simpler, faster or smaller code does
@@ -152,3 +162,12 @@ not justify breaking any principle.
 | Pattern      | A state is kept as a name in one field and what goes with it in others that are empty most of the time, such as a status, a message and a time; or a class gains a field for each thing it has to remember, and many of its methods set them. Nothing keeps the fields in step, so every reader checks combinations that should not exist. |
 | Wrong reason | "It is only one more field."                                                                                                                                                                                                                                                                                                               |
 | Correction   | Make the state one union type in which each case carries its own data, and change it in one place. Where code you change has this shape, give it the union instead of adding a field.                                                                                                                                                      |
+
+### den-kit's code checks which deployment it runs in
+
+| Aspect       | Detail                                                                                          |
+| ------------ | ----------------------------------------------------------------------------------------------- |
+| Breaks       | 7. den-kit does not know where it is deployed                                                   |
+| Pattern      | Code compares `location.origin` with a domain, or reads an environment's name, to pick a value. |
+| Wrong reason | "There are only production and staging."                                                        |
+| Correction   | Take the value from whoever deploys den-kit, so that a new environment needs no change.         |
