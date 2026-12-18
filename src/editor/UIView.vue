@@ -737,7 +737,7 @@ const selectionBox = computed(() => {
 
 <template>
   <div class="ui-view" :class="{ focus }" tabindex="-1" data-testid="ui-view">
-    <div v-if="!focus" class="bar">
+    <div v-if="!focus && !playOnly" class="bar">
       <div class="modes">
         <button
           :class="{ active: !edit }"
@@ -750,12 +750,7 @@ const selectionBox = computed(() => {
         <button
           :class="{ active: edit }"
           data-testid="plugin-edit"
-          :disabled="playOnly"
-          :title="
-            playOnly
-              ? 'The UI stays in Play while it is recorded'
-              : `Edit the UI (${keyName('mod+E')} switches)`
-          "
+          :title="`Edit the UI (${keyName('mod+E')} switches)`"
           @click="emit('update:edit', true)"
         >
           Edit
@@ -889,7 +884,8 @@ const selectionBox = computed(() => {
         </template>
         <template #empty>
           <div class="empty" data-testid="plugin-empty">
-            <p v-if="focus">The UI is empty. Exit full screen to edit.</p>
+            <p v-if="playOnly">The UI is empty. Stop recording to edit.</p>
+            <p v-else-if="focus">The UI is empty. Exit full screen to edit.</p>
             <p v-else>
               The UI is empty. Press
               <template v-if="!edit"

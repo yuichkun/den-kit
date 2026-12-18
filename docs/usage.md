@@ -315,15 +315,17 @@ the file under the work's name; the desktop app asks where.
 - **Audio** records the sound alone as a WAV file (48 kHz, 32-bit float): the samples den-kit
   sends to the speakers, unchanged.
 - **Window** records a video of den-kit's whole window with the sound.
-- **UI** records a video of the plugin screen alone with the sound. It goes on while you look
-  at Sound or Code, and the UI stays in Play until you stop.
+- **UI** records the plugin screen alone with the sound. It fits the screen below the toolbar
+  in Play, keeping its proportions. The side panels and keyboard bar hide while you see the UI.
+  You can still play with computer keys or MIDI. Switch to **Sound** or **Code** to use the
+  keyboard bar and panels while the same plugin screen keeps recording.
 
 A video is an MP4 file (H.264 and AAC, 30 frames a second, at most 1920 × 1200) and carries a
 small den-kit mark in a corner unless you clear **den-kit mark** before you start. While you
-choose, a frame on the screen shows what the video will hold. A video holds it at up to twice
-the size it has on the screen: for a large, sharp video of the UI, give the plugin screen room
-before you start. In a browser, the browser first asks to share the tab: choose this tab,
-because den-kit records only its own screen.
+choose, a frame on the screen shows what the video will hold. The size of the video is set
+when recording starts. The browser can draw up to twice the size you see, so a larger window
+can give you a sharper picture. When the browser asks to share a tab, choose this tab.
+den-kit records only its own screen.
 
 ## Custom code parts
 

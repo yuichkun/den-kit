@@ -90,6 +90,19 @@ input[type='range'] {
 .kit-shell.focus {
   grid-template-rows: 1fr;
 }
+/* The stop button remains within reach in full screen, outside the recorded element. */
+.kit-shell.focus > .toolbar {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 40;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.kit-shell.focus > .toolbar > :not(.rec-menu) {
+  display: none;
+}
 .body {
   display: flex;
   min-height: 0;
@@ -238,6 +251,10 @@ input[type='range'] {
   }
   .toolbar .status {
     padding-inline: 2px;
+  }
+  /* Leave room for the AI button when switching to Sound or Code during a take. */
+  .recording-ui .toolbar .ai-toggle .kbd-hint {
+    display: none;
   }
 }
 .toolbar b {
@@ -479,21 +496,22 @@ input[type='range'] {
   overflow: hidden;
   border-left: 1px solid var(--line-subtle);
 }
-/* While a video of the plugin screen alone is recorded and another view is shown, the UI view goes on
-   drawing underneath it, covered. */
-.workspace.keeping {
-  isolation: isolate;
+/* The body below the toolbar is the containing block for the recorded UI, even when
+   Sound or Code has its own, smaller workspace in front of it. */
+.recording-ui > .body {
+  contain: layout;
+}
+.recording-ui .workspace > .ui-view {
+  position: fixed;
 }
 .workspace.keeping::before {
   content: '';
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: -1;
   background: var(--app-canvas);
 }
 .workspace > .kept-under {
-  position: absolute;
-  inset: 0;
   z-index: -2;
 }
 .patch-menu {

@@ -73,6 +73,7 @@ function setEdit(on: boolean) {
 }
 watch(recordingUI, () => setEdit(uiEdit.value));
 const focusMode = ref(false);
+const pluginOnly = computed(() => focusMode.value || (recordingUI.value && view.value === 'ui'));
 watchEffect(() => {
   props.session.screenFocus.value = view.value === 'ui' && uiEdit.value;
 });
@@ -185,9 +186,9 @@ watch([inspectorOver, inCode], () => {
   inspectorOverOpen.value = false;
   codeFocus = null;
 });
-const canToggleInspector = computed(() => !focusMode.value && !inCode.value);
+const canToggleInspector = computed(() => !pluginOnly.value && !inCode.value);
 const panelShown = computed(
-  () => !focusMode.value && (inspectorOver.value ? inspectorOverOpen.value : inspectorOpen.value),
+  () => !pluginOnly.value && (inspectorOver.value ? inspectorOverOpen.value : inspectorOpen.value),
 );
 const activeTab = computed(() => {
   if (!panelShown.value) return null;
@@ -237,8 +238,9 @@ watch(aiOver, over => {
 });
 const aiShown = computed({
   get: () =>
-    !!session.requests && !focusMode.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
+    !!session.requests && !pluginOnly.value && (aiOver.value ? aiOverOpen.value : aiOpen.value),
   set: (open: boolean) => {
+    if (pluginOnly.value) return;
     if (aiOver.value) {
       aiOverOpen.value = open;
       if (open) inspectorOverOpen.value = false;
@@ -584,11 +586,11 @@ async function importPatch(e: Event) {
   <div
     v-else
     class="kit-shell"
-    :class="{ focus: focusMode }"
+    :class="{ focus: focusMode, 'recording-ui': recordingUI }"
     :style="{ '--ai-w': aiShown && session.requests ? `${dockWidth}px` : '0px' }"
     @change="controlChanged"
   >
-    <div v-show="!focusMode" class="toolbar">
+    <div v-show="!focusMode || recordingUI" class="toolbar">
       <div class="group">
         <span class="logo"><i v-for="k in 8" :key="k" /></span><b>den-kit</b
         ><input
@@ -719,7 +721,7 @@ async function importPatch(e: Event) {
         }}</a>
       </div>
       <button
-        v-if="!aiShown && session.requests"
+        v-if="!pluginOnly && !aiShown && session.requests"
         class="ai-toggle"
         data-testid="ai-open"
         :title="`${aiBusy ? 'AI is working. ' : ''}Show the AI panel (${keyName('mod+J')})`"
@@ -733,7 +735,7 @@ async function importPatch(e: Event) {
       <div class="left">
         <div class="main" :style="{ '--inspector-w': inspectorColumn + 'px' }">
           <div
-            v-show="!focusMode"
+            v-show="!pluginOnly"
             class="inspector-dock"
             :class="{ over: inspectorOver && panelShown, dragging: assetDragging }"
             :style="{ width: (panelShown ? inspectorWidth : inspectorColumn) + 'px' }"
@@ -796,7 +798,7 @@ async function importPatch(e: Event) {
             <slot name="workspace" />
           </div>
         </div>
-        <div v-show="!focusMode" class="bottom"><KeyboardBar /></div>
+        <div v-show="!pluginOnly" class="bottom"><KeyboardBar /></div>
       </div>
       <div
         v-if="session.requests"
