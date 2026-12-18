@@ -9,6 +9,7 @@ export interface DesktopInfo {
 }
 export interface DesktopRuntime {
   build: AppBuild;
+  firstLaunch: boolean;
   token: string;
 }
 export interface DesktopAPI {

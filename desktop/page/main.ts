@@ -16,12 +16,14 @@ import { windowCapture } from './window-capture.ts';
 import { pageVideo } from './page-video.ts';
 import { browserKeys } from './keys.ts';
 import { desktopCodeToolsError } from './code-tools-errors.ts';
+import { showSplash } from './splash.ts';
 
 // A service worker another app left on this address would keep the page from being cross-origin isolated (see browserpod.ts).
 if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator)
   void import('./browserpod.ts').then(m => m.clearForeignServiceWorkers());
 
 const shell = window.denKitShell!;
+if (shell.runtime.firstLaunch) showSplash();
 const listen = (event: string, listener: () => void) => {
   window.addEventListener(event, listener);
   return () => window.removeEventListener(event, listener);

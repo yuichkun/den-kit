@@ -198,7 +198,10 @@ async function start() {
   updates = setupUpdates();
   const data = app.getPath('userData');
   mkdirSync(data, { recursive: true, mode: 0o700 });
-  storage = new FileStorage(join(data, 'storage'));
+  // Even a profile closed before choosing a work has its storage directory.
+  const directory = join(data, 'storage');
+  let firstLaunch = mkdirSync(directory, { recursive: true, mode: 0o700 }) !== undefined;
+  storage = new FileStorage(directory);
   const renderer = rendererServer(join(root, 'renderer'));
   const runtime = desktopAI(root, data, () => window);
   bridge = await createBridge({
@@ -217,7 +220,13 @@ async function start() {
   ipcMain.on('den-kit:runtime', event => {
     try {
       trusted(event);
-      event.returnValue = { build, token: bridge!.token, webOrigin: service?.webOrigin ?? null };
+      event.returnValue = {
+        build,
+        firstLaunch,
+        token: bridge!.token,
+        webOrigin: service?.webOrigin ?? null,
+      };
+      firstLaunch = false; // A reload gets a new preload bridge.
     } catch {
       event.returnValue = null;
     }

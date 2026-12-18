@@ -37,6 +37,9 @@ the work if you want the link to expire.
 
 ## The desktop app
 
+On first launch, click or press **Esc** to skip the brief logo animation. The app skips it
+automatically if your system requests reduced motion.
+
 Open **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust AI, appearance, sound and updates;
 the model name at the top of the AI panel also opens it.
 At the bottom of the Settings sidebar, the version is followed by the first eight characters of the
