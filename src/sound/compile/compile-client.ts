@@ -47,7 +47,7 @@ export interface CompileClientOptions {
 }
 
 const LOAD_TIMEOUT_MS = 120_000;
-const LOAD_FAILURE = 'The sound compiler could not load. Reopen the work to try again.';
+const LOAD_FAILURE = 'The sound compiler could not load. Reopen den-kit to try again.';
 
 type Active = {
   is: 'loading' | 'compiling';
@@ -173,7 +173,7 @@ export class CompileClient {
     } catch {
       this.crash(
         worker,
-        'The patch could not be sent to the sound compiler. Reopen the work to try again.',
+        'The patch could not be sent to the sound compiler. Reopen den-kit to try again.',
       );
     }
   }
@@ -235,7 +235,7 @@ export class CompileClient {
     if (phase === 'loading') {
       job.reject(
         new CompileFailure(
-          `Loading the sound compiler timed out after ${LOAD_TIMEOUT_MS / 1000} s. Reopen the work to try again.`,
+          `Loading the sound compiler timed out after ${LOAD_TIMEOUT_MS / 1000} s. Reopen den-kit to try again.`,
           [],
           'timeout',
         ),
