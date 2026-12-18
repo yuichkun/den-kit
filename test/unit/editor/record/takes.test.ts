@@ -8,6 +8,9 @@ import type { Host, PageVideo } from '../../../../src/host/index.ts';
 import type { Heard } from '../../../../src/sound/tap.ts';
 import { NotStarted } from '../../../../src/editor/record/recorder.ts';
 import { beginTake } from '../../../../src/editor/record/takes.ts';
+import { videoTake } from '../../../../src/editor/record/video-take.ts';
+
+vi.mock('../../../../src/editor/record/video-take.ts', () => ({ videoTake: vi.fn() }));
 
 /** A window of 1280 × 800 CSS pixels on a screen of one pixel each. */
 beforeEach(() => {
@@ -93,6 +96,29 @@ describe('starting a recording', () => {
     vi.stubGlobal('devicePixelRatio', 3);
     await refusal(beginTake(session({ start }), { target: 'window', mark: true }, vi.fn()));
     expect(start).toHaveBeenLastCalledWith({ width: 3840, height: 2400 });
+  });
+
+  it('restricts the video to the plugin and measures it after it has filled the recording area', async () => {
+    const rect = vi.fn(() => ({ width: 535, height: 301 }));
+    const screen = { getBoundingClientRect: rect } as unknown as Element;
+    const target = {};
+    const fromElement = vi.fn(async () => target);
+    vi.stubGlobal('RestrictionTarget', { fromElement });
+    const restrictTo = vi.fn(async () => {});
+    const track = { restrictTo, stop: vi.fn() } as unknown as MediaStreamTrack;
+    const start = vi.fn(async () => track);
+    vi.mocked(videoTake).mockImplementationOnce(async (_, source, { size }) => {
+      expect(source).toBe(track);
+      expect(fromElement).toHaveBeenCalledWith(screen);
+      expect(restrictTo).toHaveBeenCalledWith(target);
+      expect(rect).not.toHaveBeenCalled();
+      rect.mockReturnValue({ width: 1280, height: 720 });
+      expect(size()).toEqual({ width: 1920, height: 1080 });
+      return { finish: vi.fn() };
+    });
+    await beginTake(session({ start }), { target: 'ui', screen, mark: false }, vi.fn());
+    expect(start).toHaveBeenCalledExactlyOnceWith({ width: 2560, height: 1600 });
+    expect(rect).toHaveBeenCalledOnce();
   });
 
   it('asks the host for the picture before it starts the sound, and lets go of it when the sound does not start', async () => {

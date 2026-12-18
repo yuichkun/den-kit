@@ -8,7 +8,7 @@
 // comes smaller, as the first ones do before the browser draws at its full scale, is enlarged to fill it.
 import type { AudioEngine } from '../../sound/audio-engine.ts';
 import type { Heard } from '../../sound/tap.ts';
-import { AUDIO, FPS, videoConfig, videoSize } from './format.ts';
+import { AUDIO, FPS, videoConfig } from './format.ts';
 import { aacDelay } from './aac-delay.ts';
 import { videoSamples, type Encoded } from './h264.ts';
 import { markCorner, markReady } from './mark.ts';
@@ -54,13 +54,13 @@ const configOf = (description: AllowSharedBufferSource | undefined) =>
 
 /**
  * Starts a video of what `track` shows, with what the speakers get from `engine`. `mark` puts den-kit's mark
- * on it, and `drawn` is how large the browser draws what the track shows. `ended` is called when the video
+ * on it, and `size` gives the output dimensions once the first picture arrives. `ended` is called when the video
  * ends by itself: the track ended, or the recording cannot go on. Throws NotStarted when no picture comes.
  */
 export async function videoTake(
   engine: AudioEngine,
   track: MediaStreamTrack,
-  { mark, drawn }: { mark: boolean; drawn: { width: number; height: number } },
+  { mark, size }: { mark: boolean; size(): { width: number; height: number } },
   ended: (says?: string) => void,
 ): Promise<Take> {
   // Before any picture or sound comes in, so that the first frames are not held up by them.
@@ -83,7 +83,7 @@ export async function videoTake(
   }
   // The pictures not yet used, oldest first. The newest stays for as long as the page does not change.
   const shown: Shown[] = [{ frame: first.value, at: performance.now() }];
-  const { width, height } = videoSize(drawn.width, drawn.height);
+  const { width, height } = size();
   const canvas = new OffscreenCanvas(width, height);
   const picture = canvas.getContext('2d', { alpha: false })!;
 
