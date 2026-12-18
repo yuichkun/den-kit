@@ -19,7 +19,11 @@ import {
   packageNames,
   parseUpdateInfo,
 } from '../../scripts/check-desktop-artifacts.ts';
-import { releasePullRequest, type PullRequestSummary } from '../../scripts/release-pr.ts';
+import {
+  mergedPullNumber,
+  releasePullRequest,
+  type PullRequestSummary,
+} from '../../scripts/release-pr.ts';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -450,5 +454,14 @@ describe('release pull request of a push to main', () => {
   ];
   it.each(ignored)('publishes nothing for %s', (_, changes) => {
     expect(releasePullRequest([pull(changes)], sha, repository)).toBeNull();
+  });
+
+  it.each([
+    ['Merge pull request #328 from yuichkun/release/v0.10.0', 328],
+    ['Merge pull request #7 from someone/den-kit', 7],
+    ['Keep the last change when a browser page closes (#325)', null],
+    ['Revert "Merge pull request #12 from yuichkun/feature"', null],
+  ])('reads the pull request number in %j as %s', (subject, number) => {
+    expect(mergedPullNumber(subject)).toBe(number);
   });
 });

@@ -35,19 +35,31 @@ export function releasePullRequest(
   return { number: merged.number, branch: merged.head.ref, reviewed: merged.head.sha };
 }
 
+/** The pull request number in the subject GitHub gives a merge commit, or null for any other subject. */
+export function mergedPullNumber(subject: string): number | null {
+  const match = /^Merge pull request #(\d+) from /.exec(subject);
+  return match ? Number(match[1]) : null;
+}
+
 async function main() {
   const { SHA = '', GITHUB_REPOSITORY = '', GITHUB_OUTPUT } = process.env;
   if (!/^[a-f0-9]{40}$/.test(SHA) || !/^[\w.-]+\/[\w.-]+$/.test(GITHUB_REPOSITORY))
     throw new Error('Missing or invalid SHA or GITHUB_REPOSITORY.');
-  let pulls: PullRequestSummary[] = [];
-  // GitHub links a merge commit to its pull request shortly after the push.
-  for (let attempt = 0; attempt < 6 && !pulls.length; attempt++) {
-    if (attempt) await new Promise(resolve => setTimeout(resolve, 10_000));
-    pulls = JSON.parse(
-      execFileSync('gh', ['api', `repos/${GITHUB_REPOSITORY}/commits/${SHA}/pulls`], {
-        encoding: 'utf8',
-      }),
-    ) as PullRequestSummary[];
+  const api = (path: string): unknown =>
+    JSON.parse(
+      execFileSync('gh', ['api', `repos/${GITHUB_REPOSITORY}/${path}`], { encoding: 'utf8' }),
+    );
+  const subject = execFileSync('git', ['show', '-s', '--format=%s', SHA], { encoding: 'utf8' });
+  const number = mergedPullNumber(subject.trim());
+  let pulls = number ? [api(`pulls/${number}`) as PullRequestSummary] : [];
+  // A commit that names no pull request, such as one from a rebase merge, is looked up instead. GitHub links a commit
+  // to its pull request shortly after the push.
+  if (!pulls.some(pull => pull.merge_commit_sha === SHA)) {
+    pulls = [];
+    for (let attempt = 0; attempt < 6 && !pulls.length; attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, 10_000));
+      pulls = api(`commits/${SHA}/pulls`) as PullRequestSummary[];
+    }
   }
   // main only accepts pull requests, so every push has one. Fail visibly instead of silently skipping a release.
   if (!pulls.length)
