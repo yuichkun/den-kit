@@ -8,6 +8,7 @@ import { AssetStore } from '../../../src/work/asset-store.ts';
 import { sha256 } from '../../../src/work/files.ts';
 import { readWorkFile } from '../../../src/work/work-file.ts';
 import { PLAYABLE_MANIFEST } from '../../../src/work/playable.ts';
+import type { WorkerLike } from '../../../src/sound/compile/compile-client.ts';
 import type { Artifact } from '../../../src/sound/compile/protocol.ts';
 
 function memoryStorage(): StorageLike {
@@ -22,14 +23,18 @@ const session = (storage: StorageLike, assets: AssetStore) =>
   new KitSession({
     storage,
     assets,
-    createWorker: () =>
-      ({
-        postMessage() {},
+    createWorker: () => {
+      const worker: WorkerLike = {
+        postMessage({ id }) {
+          // The compiler loads, then the compile itself times out.
+          worker.onmessage?.({ data: { id, phase: 'compiling' } });
+        },
         terminate() {},
         onmessage: null,
         onerror: null,
-        onmessageerror: null,
-      }) as never,
+      };
+      return worker as unknown as Worker;
+    },
     compileTimeoutMs: 50,
     engine: { setParam() {}, setAssets() {}, unload() {}, running: false } as never,
   });

@@ -634,6 +634,35 @@ export default defineSubgraph(() => ({
     await page.close();
   });
 
+  it('the first sound plays even when loading Binaryen takes longer than the compile limit', async () => {
+    const limit = 4000;
+    let loads = 0;
+    const delay = {
+      route: '',
+      handle(req: { url?: string }, _res: unknown, next: () => void) {
+        if (!req.url?.includes('/binaryen.js')) return next();
+        loads++;
+        setTimeout(next, limit + 500);
+      },
+    };
+    h.server.middlewares.stack.unshift(delay);
+    try {
+      const { page } = await openKit(h, { query: `?compileTimeout=${limit}` });
+      try {
+        assert.equal((await waitCompiled(page)).status, 'ok');
+        assert.equal(loads, 1);
+        assert.equal(await kit(page, k => k.compiler.stats.timeouts), 0);
+        await page.waitForFunction(() => (window as unknown as K).__kit.engine.hasNode);
+        await page.keyboard.down('a');
+        assert.ok((await outputPeak(page)) > 0.005, 'the first note sounds');
+      } finally {
+        await page.close();
+      }
+    } finally {
+      h.server.middlewares.stack.splice(h.server.middlewares.stack.indexOf(delay), 1);
+    }
+  });
+
   it('a codebox that loops forever while building times out; the worker is replaced', async () => {
     const { page } = await ready('?compileTimeout=4000');
     const before = await kit(page, k => k.engine.currentHash);

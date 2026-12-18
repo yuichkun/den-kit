@@ -21,6 +21,9 @@ class FakeWorker implements WorkerLike {
   terminate() {
     this.terminated = true;
   }
+  ready(id = this.received.at(-1)!.id) {
+    this.onmessage?.({ data: { id, phase: 'compiling' } });
+  }
   succeed(i = this.received.length - 1) {
     const r = this.received[i]!;
     this.onmessage?.({
@@ -60,10 +63,11 @@ const gen = (hash: string): Generated => ({
 });
 const inputs = { nodes: [], codeboxes: [] };
 
-function setup() {
+function setup(timeoutMs?: number) {
   const workers: FakeWorker[] = [];
   const timers: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
   const client = new CompileClient({
+    timeoutMs,
     createWorker: () => {
       const w = new FakeWorker();
       workers.push(w);
@@ -82,6 +86,102 @@ function setup() {
 }
 
 describe('compile client', () => {
+  it('gives the first compile its full deadline after loading, and starts the next one at once', async () => {
+    const { client, workers, timers } = setup();
+    const first = client.compile(gen('a'), inputs);
+    const worker = workers[0]!;
+    expect(timers.map(t => t.ms)).toEqual([120_000]);
+    worker.ready(0); // wrong request
+    expect(timers[0]!.cleared).toBe(false);
+    worker.ready();
+    expect(timers[0]!.cleared).toBe(true);
+    expect(timers.map(t => t.ms)).toEqual([120_000, 20_000]);
+    timers[0]!.fn(); // a late loading timeout cannot cancel compilation
+    worker.ready(); // a second signal cannot extend it
+    expect(timers).toHaveLength(2);
+    expect(timers[1]!.cleared).toBe(false);
+    worker.succeed();
+    expect((await first).hash).toBe('a');
+    expect(timers[1]!.cleared).toBe(true);
+    const next = client.compile(gen('b'), inputs);
+    expect(timers.map(t => t.ms)).toEqual([120_000, 20_000, 20_000]);
+    timers[1]!.fn();
+    worker.succeed();
+    expect((await next).hash).toBe('b');
+    expect(client.stats).toMatchObject({ workersCreated: 1, timeouts: 0, completed: 2 });
+  });
+
+  it('a loading timeout blames no codebox and retries the queued edit on a fresh worker', async () => {
+    const { client, workers, timers } = setup(4000);
+    const first = client.compile({ ...gen('a'), codeboxes: { box1: 10 } }, inputs);
+    const queued = client.compile(gen('b'), inputs);
+    timers[0]!.fn();
+    await expect(first).rejects.toMatchObject({
+      kind: 'timeout',
+      issues: [],
+      message: expect.stringMatching(/Loading the sound compiler/),
+    });
+    expect(workers[0]!.terminated).toBe(true);
+    expect(workers[1]!.received[0]!.hash).toBe('b');
+    workers[0]!.ready(workers[1]!.received[0]!.id);
+    expect(timers.map(t => t.ms)).toEqual([120_000, 120_000]);
+    workers[1]!.ready();
+    expect(timers[2]!.ms).toBe(4000);
+    workers[1]!.succeed();
+    expect((await queued).hash).toBe('b');
+    expect(client.stats.timeouts).toBe(1);
+  });
+
+  it('drops a failed compiler import so the same patch can retry', async () => {
+    const { client, workers, timers } = setup();
+    const first = client.compile(gen('a'), inputs);
+    const id = workers[0]!.received[0]!.id;
+    workers[0]!.onmessage?.({ data: { id, phase: 'load-error' } });
+    await expect(first).rejects.toMatchObject({ kind: 'crashed', issues: [] });
+    expect(workers[0]!.terminated).toBe(true);
+    expect(timers[0]!.cleared).toBe(true);
+    const retry = client.compile(gen('a'), inputs);
+    workers[1]!.ready();
+    workers[1]!.succeed();
+    expect((await retry).hash).toBe('a');
+  });
+
+  it('can retry the same patch after a synchronous startup or dispatch failure', async () => {
+    const worker = new FakeWorker();
+    const broken = new FakeWorker();
+    broken.postMessage = () => {
+      throw new Error('Cannot send');
+    };
+    let attempts = 0;
+    const client = new CompileClient({
+      createWorker: () => {
+        attempts++;
+        if (attempts === 1) throw new Error('Cannot create');
+        return attempts === 2 ? broken : worker;
+      },
+    });
+    await expect(client.compile(gen('a'), inputs)).rejects.toMatchObject({ kind: 'crashed' });
+    await expect(client.compile(gen('a'), inputs)).rejects.toMatchObject({ kind: 'crashed' });
+    expect(broken.terminated).toBe(true);
+    const retry = client.compile(gen('a'), inputs);
+    worker.ready();
+    worker.succeed();
+    expect((await retry).hash).toBe('a');
+  });
+
+  it('disposing during loading cancels the shared job and the queued edit', async () => {
+    const { client, workers, timers } = setup();
+    const jobs = ['a', 'a', 'b'].map(hash => client.compile(gen(hash), inputs).catch(e => e.kind));
+    client.dispose();
+    workers[0]!.ready();
+    timers[0]!.fn();
+    expect(await Promise.all(jobs)).toEqual(['disposed', 'disposed', 'disposed']);
+    expect(workers[0]!.terminated).toBe(true);
+    expect(timers[0]!.cleared).toBe(true);
+    expect(timers).toHaveLength(1);
+    expect(client.stats).toMatchObject({ workersCreated: 1, timeouts: 0 });
+  });
+
   it('a burst of edits compiles the first and the last only; superseded ones reject', async () => {
     const { client, workers } = setup();
     const results = ['a', 'b', 'c', 'd'].map(h =>
@@ -117,9 +217,13 @@ describe('compile client', () => {
       },
       e => e as CompileFailure,
     );
-    timers[0]!.fn();
+    workers[0]!.ready();
+    timers[1]!.fn();
     const failure = await p;
-    expect(failure).toMatchObject({ kind: 'timeout' });
+    expect(failure).toMatchObject({
+      kind: 'timeout',
+      message: expect.stringMatching(/Compilation timed out after 20 s/),
+    });
     expect(failure.issues[0]).toMatchObject({ node: 'box1' });
     expect(workers[0]!.terminated).toBe(true);
     const next = client.compile(gen('ok'), inputs);
@@ -130,7 +234,8 @@ describe('compile client', () => {
   it('late results from a terminated worker are ignored', async () => {
     const { client, workers, timers } = setup();
     const p = client.compile(gen('a'), inputs).catch(e => (e as CompileFailure).kind);
-    timers[0]!.fn();
+    workers[0]!.ready();
+    timers[1]!.fn();
     expect(await p).toBe('timeout');
     const q = client.compile(gen('b'), inputs);
     workers[0]!.succeed(0); // the dead worker answers late
@@ -154,6 +259,7 @@ describe('compile client', () => {
       },
       e => e as CompileFailure,
     );
+    workers[0]!.ready();
     workers[0]!.fail('bad');
     expect((await p).issues[0]!.message).toBe('bad');
     const q = client.compile(gen('b'), inputs).catch(e => (e as CompileFailure).kind);
@@ -256,6 +362,7 @@ describe('compile problems on the patch as drawn', () => {
         e => e as CompileFailure,
       );
     const p = failure(client.compile(g, inputs));
+    workers[0]!.ready();
     workers[0]!.fail('Fix the codebox errors.', [{ ...typeError, node: 'box1_0' }]);
     expect((await p)!.issues).toEqual([{ ...typeError, node: 'box1' }]);
     const q = failure(client.compile({ ...g, hash: 'b' }, inputs));
