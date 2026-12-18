@@ -162,6 +162,11 @@ before signing and publishing a release.
 Merge release pull requests one at a time. Only the publish job is serialized: a release that waits
 to publish is canceled when another one queues behind it.
 
+Until **publish** has pushed a release's tag, do not merge a pull request that changes
+`.github/workflows/`. GitHub refuses that push if a workflow file on `main` changed after the release
+merged, because the workflow's token may not create or update workflow files. If that happens, push
+the tag to the release's merge commit yourself and rerun the failed jobs.
+
 Fix the cause of a failure and rerun the failed Release workflow. It keeps a tag only if it points at
 the same commit, completes an unfinished draft by replacing all of its files, and leaves a complete
 published release unchanged. If the draft contains unexpected attachments, review them and
