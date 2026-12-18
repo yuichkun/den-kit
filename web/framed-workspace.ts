@@ -8,7 +8,7 @@ import { keepEnd, PodUnavailable } from '../src/workspace/pod-io.ts';
 
 async function create(work: string, progress?: (text: string) => void): Promise<PodHost> {
   // Diagnose the editor page, not the hidden about:blank frame it owns.
-  await requireBrowserFeatures();
+  await requireBrowserFeatures(import.meta.env.DEV ? 'developer' : 'user');
   const frame = document.createElement('iframe');
   frame.hidden = true;
   document.body.append(frame);
