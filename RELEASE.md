@@ -24,9 +24,10 @@ Ordinary pull requests and merges never publish anything.
 
 ## What the Release workflow does
 
-The workflow runs on every push to `main`. It asks GitHub which pull request the pushed merge commit
-belongs to, and continues only for a merged `release/v*` pull request from this repository. Other
-pushes finish without doing anything.
+The workflow runs on every push to `main`. It reads the pull request number in the pushed merge
+commit's subject (`Merge pull request #N from …`) and asks GitHub for that pull request, and
+continues only for a merged `release/v*` pull request from this repository. Other pushes finish
+without doing anything.
 
 It runs on the push rather than on the pull request event because, for pull request events, GitHub
 checks the `release` environment's branch rule against the pull request's merge ref instead of
@@ -162,6 +163,11 @@ before signing and publishing a release.
 Merge release pull requests one at a time. Only the publish job is serialized: a release that waits
 to publish is canceled when another one queues behind it.
 
+Until **publish** has pushed a release's tag, do not merge a pull request that changes
+`.github/workflows/`. GitHub refuses that push if a workflow file on `main` changed after the release
+merged, because the workflow's token may not create or update workflow files. If that happens, push
+the tag to the release's merge commit yourself and rerun the failed jobs.
+
 Fix the cause of a failure and rerun the failed Release workflow. It keeps a tag only if it points at
 the same commit, completes an unfinished draft by replacing all of its files, and leaves a complete
 published release unchanged. If the draft contains unexpected attachments, review them and
@@ -173,8 +179,9 @@ connection drops (stapler exits with code 68 or reports an `NSURLErrorDomain` er
 job tries again after 15, 30 and 60 seconds. Each failed attempt prints everything stapler reported.
 If the last attempt fails too, rerun the failed jobs once Apple is reachable.
 
-If **validate** reports that no pull request is linked to the merge commit yet, rerun it. GitHub links
-a merge commit to its pull request shortly after the push.
+If **validate** reports that no pull request is linked to the commit yet, rerun it. This happens only
+for a commit whose subject names no pull request, such as one from a rebase merge: validate then asks
+GitHub which pull request contains it, and GitHub links the two shortly after the push.
 
 If the reviewed tree differs from the merge, nothing is published: prepare a fresh release pull
 request from current `main` and review it again.

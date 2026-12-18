@@ -494,7 +494,7 @@ function onKey(e: KeyboardEvent) {
   }
 }
 function fit() {
-  void flow.fitView({ padding: 0.08, maxZoom: 1, duration: 200 });
+  fitWhenDrawn({ padding: 0.08, maxZoom: 1, duration: 200 });
 }
 
 // ---- parts ------------------------------------------------------------------------

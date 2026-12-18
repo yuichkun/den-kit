@@ -45,8 +45,12 @@ jobs:
       # vp comes from the lockfile like every other dependency, not from an outside install script.
       - run: npm ci
       - run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
+      # Chromium's libraries and fonts come from Ubuntu. The runner's other package sources are not
+      # used here, and apt fails the whole install when one of them refuses the runner.
       - if: matrix.suite != 'integration'
-        run: vp exec playwright install --with-deps --only-shell chromium
+        run: |
+          sudo find /etc/apt/sources.list.d -type f ! -name ubuntu.sources -delete
+          vp exec playwright install --with-deps --only-shell chromium
       - name: Check source, types, unit tests and stories
         if: matrix.suite == 'checks'
         run: |

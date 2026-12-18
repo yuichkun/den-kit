@@ -92,7 +92,9 @@ function kept(tx: IDBTransaction): Promise<void> {
  * record saved as the page goes away (pagehide, a reload) is kept. Once the page goes away, the
  * writes on their way are no longer waited for, so that what is saved after them is written at
  * once: what is written then goes to `leaving.saved`, and a copy of each write let go to
- * `leaving.letGo`. A record found only in
+ * `leaving.letGo`. Each transaction on those, a read too, is committed as it is made: one waiting
+ * for the page to answer would hold back what the page saves as it goes, and the browser drops both
+ * once the page is gone. A record found only in
  * localStorage moves here when it is read, in the transaction that reads it, so a write that
  * comes later always wins.
  */
@@ -157,17 +159,15 @@ function idbRecords(
     tx.commit?.();
     return tx;
   };
-  /** Takes out of `where` the entries of `key` asked for before `since`; those asked for later stay. */
+  /**
+   * Takes out of `where` the entries of `key` asked for before `since`; those asked for later stay.
+   * Their keys sort as `earlier` orders them (a clock's milliseconds keep 13 digits until 2286), so
+   * they are one range.
+   */
   const outdate = (where: IDBDatabase, key: string, since: Asked): IDBTransaction => {
     const { tx, records: s } = records('readwrite', where);
-    const lefts = s.getAll(leftRange(key));
-    const keys = s.getAllKeys(leftRange(key));
-    keys.onsuccess = () => {
-      (lefts.result as Left[]).forEach((left, i) => {
-        if (earlier(left, since)) s.delete(keys.result[i]!);
-      });
-      tx.commit?.();
-    };
+    s.delete(IDBKeyRange.bound(`${key}\u0000`, leftKey(key, since), false, true));
+    tx.commit?.();
     return tx;
   };
   /** The newest record written as a page went away, saved or let go, or null. */
@@ -175,6 +175,7 @@ function idbRecords(
     const lists = leftIn.map(where => {
       const { tx, records: s } = records('readonly', where);
       const lefts = s.getAll(leftRange(key));
+      tx.commit?.();
       return kept(tx).then(() => lefts.result as Left[]);
     });
     let newest: Left | undefined;
@@ -240,6 +241,7 @@ function idbRecords(
       const lists = [db, ...leftIn].map(where => {
         const { tx, records: s } = records('readonly', where);
         const all = s.getAllKeys();
+        tx.commit?.();
         // An entry written as a page went away is a record's key, then when its write was asked for.
         return kept(tx).then(() =>
           all.result.map(key =>
