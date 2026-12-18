@@ -1,15 +1,12 @@
 <script setup lang="ts">
 // Ask about this work only while the dialog is open. Each publication takes a
 // fresh snapshot, and only the finished upload can supply a link.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { Account } from '../host/index.ts';
-import { PARTS_FOLDER } from '../work/playable.ts';
 import type { accountSettings } from './account-settings.ts';
 import { useSession } from './context.ts';
 import { holdKeys } from './keys.ts';
-import { buildPlayable } from './playable.ts';
-import { listPaths } from './session.ts';
-import { sharePicture } from './share-picture.ts';
+import { buildPlayable, BuildError, type PreparationProgress } from './playable.ts';
 import { getShare, publishShare, ShareError, stopShare } from './shares.ts';
 
 const props = defineProps<{ account: Account; login: ReturnType<typeof accountSettings> }>();
@@ -20,92 +17,123 @@ const dialog = ref<HTMLDialogElement>();
 const field = ref<HTMLInputElement>();
 const controller = new AbortController();
 const { signal } = controller;
-const state = ref<'unknown' | 'signed-out' | 'ready'>('unknown');
-const id = ref<string | null>(null);
+type Link = { is: 'unknown' | 'signed-out' } | { is: 'ready'; id: string | null };
+type Status =
+  | { is: 'idle' }
+  | { is: 'error' | 'success'; text: string }
+  | { is: 'busy'; text: string; cancel?: boolean }
+  | ({ is: 'preparing' } & PreparationProgress);
+
+const state = shallowRef<Link>({ is: 'unknown' });
+const status = shallowRef<Status>({ is: 'idle' });
+const id = computed(() => (state.value.is === 'ready' ? state.value.id : null));
 const link = computed(() => (id.value ? props.account.shareUrl(id.value) : ''));
-const busy = ref('');
-const message = ref('');
-const error = ref('');
-const warnings = ref<string[]>([]);
+const busy = computed(() => status.value.is === 'busy' || status.value.is === 'preparing');
+const activity = computed(() => {
+  const current = status.value;
+  if (current.is !== 'preparing') return current.is === 'busy' ? current.text : '';
+  let text = current.text + '…';
+  if (current.stage === 'parts') {
+    const pod = session.pod?.status.value;
+    if (
+      pod &&
+      (pod.is === 'booting' ||
+        pod.is === 'syncing' ||
+        pod.is === 'installing' ||
+        pod.is === 'starting')
+    )
+      text = pod.message;
+  }
+  return `Step ${current.step} of ${current.total} · ${text}`;
+});
 
 async function run(action: 'check' | 'publish' | 'stop') {
   if (busy.value || signal.aborted) return;
-  error.value = message.value = '';
   try {
     if (action === 'check') {
-      busy.value = 'Checking for a link…';
-      id.value = await getShare(props.account, work, signal);
-      state.value = 'ready';
+      status.value = { is: 'busy', text: 'Checking for a link…' };
+      state.value = { is: 'ready', id: await getShare(props.account, work, signal) };
+      status.value = { is: 'idle' };
     } else if (action === 'stop') {
       if (
         !id.value ||
         !confirm('Stop sharing? This link will stop working. Sharing again will create a new link.')
       )
         return;
-      busy.value = 'Stopping sharing…';
+      status.value = { is: 'busy', text: 'Stopping sharing…' };
       await stopShare(props.account, id.value, signal);
-      id.value = null;
-      warnings.value = [];
-      message.value = 'Sharing stopped. The old link no longer works.';
+      state.value = { is: 'ready', id: null };
+      status.value = { is: 'success', text: 'Sharing stopped. The old link no longer works.' };
     } else {
       const doc = session.doc.value;
       const assets = session.assetUrls.value;
-      busy.value = 'Preparing your work…';
+      status.value = { is: 'busy', text: 'Requesting a link…', cancel: true };
       const result = await publishShare(props.account, {
         doc,
         id: id.value,
         signal,
         async build() {
-          const made = await buildPlayable(session, doc);
-          signal.throwIfAborted();
-          const hasParts = Object.keys(made.build).some(path => path.startsWith(PARTS_FOLDER));
-          const cover = await sharePicture(session, doc, hasParts);
+          const made = await buildPlayable(session, doc, {
+            signal,
+            progress(value) {
+              status.value = { is: 'preparing', ...value };
+            },
+          });
           // Controls can keep moving. Only use the screen if it drew the same work and files.
           if (session.doc.value.id !== doc.id || session.assetUrls.value !== assets)
-            throw new Error('The files changed while preparing the link. Try again.');
-          return { ...made, cover };
+            throw new BuildError('The files changed while preparing the link. Try again.');
+          status.value = { is: 'busy', text: 'Starting the upload…', cancel: true };
+          return made;
         },
         progress(sent, total) {
-          busy.value = sent === total ? 'Finishing…' : `Uploading files… ${sent} of ${total}`;
+          status.value =
+            sent === total
+              ? { is: 'busy', text: 'Finishing…' }
+              : { is: 'busy', text: `Uploading files… ${sent} of ${total}`, cancel: true };
         },
       });
-      message.value = id.value ? 'Share updated.' : 'Your link is ready.';
-      id.value = result.id;
-      warnings.value = result.notes;
-      if (result.missing.length)
-        warnings.value.push(
-          `Could not include ${listPaths(result.missing)}. Check the files and update the share.`,
-        );
+      status.value = { is: 'success', text: id.value ? 'Share updated.' : 'Your link is ready.' };
+      state.value = { is: 'ready', id: result.id };
     }
   } catch (cause) {
     if (signal.aborted) return;
     if (cause instanceof ShareError && (cause.status === 401 || cause.status === 404)) {
-      id.value = null;
-      warnings.value = [];
-      state.value = cause.status === 401 ? 'signed-out' : 'unknown';
-      if (cause.status === 401 && action === 'check') return;
+      state.value = { is: cause.status === 401 ? 'signed-out' : 'unknown' };
+      if (cause.status === 401 && action === 'check') {
+        status.value = { is: 'idle' };
+        return;
+      }
     }
-    error.value = cause instanceof Error ? cause.message : 'Could not share this work. Try again.';
-  } finally {
-    busy.value = '';
+    status.value = {
+      is: 'error',
+      text:
+        cause instanceof ShareError || cause instanceof BuildError
+          ? cause.message
+          : 'Could not share this work. Try again.',
+    };
   }
 }
 
 async function useLink(action: 'copy' | 'open') {
   if (!id.value) return;
-  error.value = message.value = '';
+  status.value = { is: 'idle' };
+  const current = status.value;
   try {
     if (action === 'open') await props.account.openShare(id.value);
     else {
       await navigator.clipboard.writeText(link.value);
-      message.value = 'Link copied.';
+      if (current === status.value) status.value = { is: 'success', text: 'Link copied.' };
     }
   } catch {
+    if (current !== status.value) return;
     field.value?.select();
-    error.value =
-      action === 'open'
-        ? 'Could not open the link. Copy it into your browser.'
-        : 'Could not copy the link. Select the link and copy it manually.';
+    status.value = {
+      is: 'error',
+      text:
+        action === 'open'
+          ? 'Could not open the link. Copy it into your browser.'
+          : 'Could not copy the link. Select the link and copy it manually.',
+    };
   }
 }
 
@@ -151,9 +179,18 @@ onBeforeUnmount(() => {
         <span role="status">Continue in your browser.</span>
         <button @click="login.run('cancel')">Cancel</button>
       </div>
-      <p v-else-if="login.pending" role="status">Checking account…</p>
-      <p v-else-if="busy" role="status">{{ busy }}</p>
-      <template v-else-if="state === 'signed-out'">
+      <div v-else-if="login.pending || busy" class="row">
+        <p class="activity" role="status">
+          {{ login.pending ? 'Checking account…' : activity }}
+        </p>
+        <button
+          v-if="status.is === 'preparing' || (status.is === 'busy' && status.cancel)"
+          @click="emit('close')"
+        >
+          Cancel
+        </button>
+      </div>
+      <template v-else-if="state.is === 'signed-out'">
         <p v-if="login.error" role="alert">{{ login.error }}</p>
         <div class="row">
           <button class="primary" @click="login.run('sign-in', 'share')">
@@ -162,7 +199,7 @@ onBeforeUnmount(() => {
           <span class="muted">Only sharing requires an account.</span>
         </div>
       </template>
-      <div v-else-if="state === 'unknown'" class="row">
+      <div v-else-if="state.is === 'unknown'" class="row">
         <button @click="run('check')">Try again</button>
       </div>
       <template v-else-if="link">
@@ -195,9 +232,8 @@ onBeforeUnmount(() => {
           <button class="primary" @click="run('publish')">Share</button>
         </div>
       </template>
-      <p v-if="message" role="status" class="success">{{ message }}</p>
-      <p v-if="error" role="alert">{{ error }}</p>
-      <p v-for="warning in warnings" :key="warning" role="status" class="warning">{{ warning }}</p>
+      <p v-if="status.is === 'success'" role="status" class="success">{{ status.text }}</p>
+      <p v-if="status.is === 'error'" role="alert">{{ status.text }}</p>
     </div>
   </dialog>
 </template>
@@ -266,7 +302,30 @@ input[type='text'] {
 .success {
   color: var(--state-ok);
 }
-.warning {
-  color: var(--state-warn);
+.activity {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 10px;
+}
+.activity::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--accent-text);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity::before {
+    animation: none;
+  }
 }
 </style>

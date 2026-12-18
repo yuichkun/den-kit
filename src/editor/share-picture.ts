@@ -3,10 +3,16 @@ import { pluginPicture } from '../screen/look.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import type { KitSession } from './session.ts';
 
-export async function sharePicture(session: KitSession, doc: PatchDocument, hasParts: boolean) {
+export async function sharePicture(
+  session: KitSession,
+  doc: PatchDocument,
+  hasParts: boolean,
+  signal?: AbortSignal,
+) {
   // A build without its code parts must not show the last successful build's parts.
   const parts = hasParts ? session.codeParts : null;
-  await parts?.beforeLook(doc);
+  await parts?.beforeLook(doc, signal);
+  signal?.throwIfAborted();
   return pluginPicture(
     doc,
     session.catalog,
@@ -17,7 +23,6 @@ export async function sharePicture(session: KitSession, doc: PatchDocument, hasP
       pod: parts ? { ...parts.source, devices: undefined } : null,
     },
     { width: 1200, height: 630 },
-  ).catch(() => {
-    throw new Error('Could not draw the link preview. Check the plugin screen and try again.');
-  });
+    signal,
+  );
 }

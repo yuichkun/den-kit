@@ -54,18 +54,13 @@ const frames = (n: number) =>
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** The plugin drawn off-screen, playing nothing. Checks need its design size. */
-async function mount(
-  doc: PatchDocument,
-  catalog: Catalog,
-  options: LookOptions,
-  size: Size = doc.panel,
-) {
+function mount(doc: PatchDocument, catalog: Catalog, options: LookOptions, size: Size = doc.panel) {
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
   host.dataset.lookHost = '';
   host.style.cssText = `position:fixed;left:-30000px;top:0;width:${size.width}px;height:${size.height}px;pointer-events:none;overflow:hidden`;
-  document.body.appendChild(host);
   const spec = pluginSpec(doc, catalog, options.generated);
+  const fontUrls = workFontUrls(spec.assets, id => options.assetUrls[id] ?? null);
   const app = createApp({
     render: () =>
       h(PluginWindow, {
@@ -76,22 +71,38 @@ async function mount(
       }),
   });
   app.provide(POD, options.pod ?? null);
-  app.mount(host);
-  await nextTick();
-  await document.fonts.ready;
-  const panel = host.querySelector<HTMLElement>('[data-testid=panel]');
-  if (!panel) {
+  document.body.appendChild(host);
+  try {
+    app.mount(host);
+  } catch (error) {
+    host.remove();
+    throw error;
+  }
+  const close = () => {
+    if (!host.isConnected) return;
     app.unmount();
     host.remove();
-    throw new Error('The plugin did not draw.');
-  }
+  };
+  return { host, close, fontUrls };
+}
+
+/** Wait for the plugin to draw. The caller can close it even while the browser is still loading fonts. */
+async function drawn(host: HTMLElement, signal?: AbortSignal) {
+  await nextTick();
+  signal?.throwIfAborted();
+  await document.fonts.ready;
+  signal?.throwIfAborted();
+  const panel = host.querySelector<HTMLElement>('[data-testid=panel]');
+  if (!panel) throw new Error('The plugin did not draw.');
   // Pictures load and controls lay out.
   await Promise.all(
     [...host.querySelectorAll('img')].map(img =>
       img.complete ? null : img.decode().catch(() => null),
     ),
   );
+  signal?.throwIfAborted();
   await frames(3);
+  signal?.throwIfAborted();
   // Wait for the code to load and the first frame to finish, or for the runner to report a failure.
   if (host.querySelector('[data-canvas-state]')) {
     const settled = () =>
@@ -100,6 +111,7 @@ async function mount(
       );
     const deadline = performance.now() + CANVAS_LOAD_TIMEOUT_MS + CANVAS_TIMEOUT_MS + 500;
     while (!settled() && performance.now() < deadline) await wait(50);
+    signal?.throwIfAborted();
   }
   // Code parts load their page from the pod and draw: wait until each is drawing (or failed), a few seconds at most.
   if (host.querySelector('[data-code-part]')) {
@@ -109,11 +121,12 @@ async function mount(
       );
     const deadline = performance.now() + 10_000;
     while (!settled() && performance.now() < deadline) await wait(100);
+    signal?.throwIfAborted();
     await wait(300);
+    signal?.throwIfAborted();
   }
   await frames(2);
-  const fontUrls = workFontUrls(spec.assets, id => options.assetUrls[id] ?? null);
-  return { panel, app, host, fontUrls };
+  return panel;
 }
 
 /** The whole window, including the work's own background around the panel. */
@@ -122,19 +135,27 @@ export async function pluginPicture(
   catalog: Catalog,
   options: LookOptions,
   size: Size,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
-  const { host, app, fontUrls } = await mount(doc, catalog, options, size);
+  signal?.throwIfAborted();
+  const { host, close, fontUrls } = mount(doc, catalog, options, size);
+  signal?.addEventListener('abort', close, { once: true });
   try {
+    await drawn(host, signal);
+    signal?.throwIfAborted();
     // Keep local diagnostics out of the public picture.
     for (const message of host.querySelectorAll<HTMLElement>(
       '[data-testid=code-status], [data-testid=canvas-error]',
     ))
       message.style.display = 'none';
-    const { canvas } = await capture(host, { ...size, fontUrls });
-    return await pngBytes(canvas);
+    const { canvas } = await capture(host, { ...size, fontUrls, signal });
+    signal?.throwIfAborted();
+    const bytes = await pngBytes(canvas, signal);
+    signal?.throwIfAborted();
+    return bytes;
   } finally {
-    app.unmount();
-    host.remove();
+    signal?.removeEventListener('abort', close);
+    close();
   }
 }
 
@@ -351,8 +372,9 @@ export async function lookAt(
       height: 0,
       ms: Math.round(performance.now() - started),
     };
-  const { panel, app, host, fontUrls } = await mount(doc, catalog, options);
+  const { host, close, fontUrls } = mount(doc, catalog, options);
   try {
+    const panel = await drawn(host);
     const measured = measure(doc, panel);
     const W = doc.panel.width,
       H = doc.panel.height;
@@ -402,8 +424,7 @@ export async function lookAt(
       ms: Math.round(performance.now() - started),
     };
   } finally {
-    app.unmount();
-    host.remove();
+    close();
   }
 }
 

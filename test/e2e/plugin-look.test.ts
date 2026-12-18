@@ -32,6 +32,44 @@ after(async () => {
 });
 
 describe('looking the plugin over', () => {
+  for (const stage of ['fonts', 'capture', 'PNG']) {
+    it(`cancelling a link picture during ${stage} closes the plugin before the browser answers`, async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      const result = await page.evaluate(async stage => {
+        const { sharePicture } = await import('/src/editor/share-picture.ts' as string);
+        const k = (window as any).__kit;
+        const controller = new AbortController();
+        const frames = () => document.querySelectorAll('body > iframe').length;
+        const before = frames();
+        let closed = false;
+        let encoded = false;
+        const cancel = async () => {
+          await Promise.resolve();
+          const host = document.querySelector('[data-look-host]')!;
+          controller.abort();
+          closed = !host.isConnected && !host.childElementCount && frames() === before;
+        };
+        if (stage === 'fonts') Object.defineProperty(document.fonts, 'ready', { get: cancel });
+        if (stage === 'capture') HTMLImageElement.prototype.decode = cancel;
+        HTMLCanvasElement.prototype.toBlob = callback => {
+          encoded = true;
+          if (stage === 'PNG') void cancel().then(() => callback(new Blob()));
+          else callback(new Blob());
+        };
+        const picture = sharePicture(k, k.doc.value, false, controller.signal);
+        const stopped = await picture.then(
+          () => false,
+          (error: unknown) => error === controller.signal.reason,
+        );
+        return { closed, encoded, stopped };
+      }, stage);
+      assert.deepEqual(result, { closed: true, encoded: stage === 'PNG', stopped: true });
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  }
+
   it('centres the plugin on a link card without the missing code part diagnostic', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);

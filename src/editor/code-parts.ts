@@ -256,7 +256,7 @@ export class CodeParts {
   }
 
   /** Inspect the current build without starting idle code tools for a preview. */
-  async beforeLook(doc: PatchDocument): Promise<void> {
+  async beforeLook(doc: PatchDocument, signal?: AbortSignal): Promise<void> {
     if (!this.sandbox) return;
     const from = doc === this.session.doc.value ? this.fingerprint.value : this.builtFrom(doc);
     await Promise.all([this.restoring, this.writes]);
@@ -264,6 +264,7 @@ export class CodeParts {
     // supersede a pending one, so follow the active build and publication.
     for (;;) {
       await nextTick();
+      signal?.throwIfAborted();
       if (this.session.doc.value.id !== doc.id || this.fingerprint.value !== from)
         throw new Error('The work changed during the plugin check.');
       const starting = ['booting', 'syncing', 'installing', 'starting'].includes(
@@ -271,13 +272,16 @@ export class CodeParts {
       );
       if (!starting && !this.building.value && !this.publishing.value) break;
       await new Promise<void>(resolve => {
-        watch(
+        const finish = () => {
+          stop();
+          signal?.removeEventListener('abort', finish);
+          resolve();
+        };
+        const stop = watch(
           [this.session.doc, this.pod.status, this.building, this.publishing],
-          () => resolve(),
-          {
-            once: true,
-          },
+          finish,
         );
+        signal?.addEventListener('abort', finish);
       });
     }
     if (['ready', 'failed'].includes(this.pod.status.value.is) && this.built.value?.from !== from)

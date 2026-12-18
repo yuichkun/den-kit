@@ -108,20 +108,25 @@ function opacity(el: UiElement): number {
   return 0;
 }
 
+function pluginItems(doc: PatchDocument, catalog: Catalog) {
+  const widgets = Object.values(doc.nodes).filter(
+    n => n.panel && CONTROL_OF[n.type] && catalog.find(n.type)?.kind === 'widget',
+  );
+  const elements = Object.values(doc.ui.elements).filter(e => !e.hidden);
+  return { widgets, elements };
+}
+
 /** The checks that need only the patch. */
 export function checkPlugin(doc: PatchDocument, catalog: Catalog): PluginIssue[] {
   const out: PluginIssue[] = [];
   const W = doc.panel.width,
     H = doc.panel.height;
   const frame: Rect = { x: 0, y: 0, w: W, h: H };
-  const widgets = Object.values(doc.nodes).filter(
-    n => n.panel && CONTROL_OF[n.type] && catalog.find(n.type)?.kind === 'widget',
-  );
+  const { widgets, elements } = pluginItems(doc, catalog);
   const order = stackOrder(
     doc.ui,
     widgets.map(n => n.id),
   );
-  const elements = Object.values(doc.ui.elements).filter(e => !e.hidden);
   if (!widgets.length && !elements.length)
     return [
       {
@@ -278,6 +283,16 @@ export function checkPlugin(doc: PatchDocument, catalog: Catalog): PluginIssue[]
     }
   }
 
+  return out.concat(checkPluginFiles(doc, catalog, { widgets, elements }));
+}
+
+/** Missing parts and assets prevent a complete share even when the rest of the screen draws. */
+export function checkPluginFiles(
+  doc: PatchDocument,
+  catalog: Catalog,
+  { widgets, elements } = pluginItems(doc, catalog),
+): PluginIssue[] {
+  const out: PluginIssue[] = [];
   // Code parts whose file the project does not have.
   const parts = new Set(partNames(doc.files));
   for (const el of elements)

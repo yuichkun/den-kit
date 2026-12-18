@@ -14,8 +14,13 @@ export default {
   parameters: editorParameters,
 } satisfies Meta;
 
-const render = (initial: 'signed-out' | 'shared') => () => {
+const render = (initial: 'signed-out' | 'shared' | 'preparing' | 'failed') => () => {
   const session = storySession();
+  if (initial === 'preparing') session.compileApart = () => new Promise(() => {});
+  if (initial === 'failed')
+    session.compileApart = async () => {
+      throw new Error();
+    };
   const share = { id: 'abcdefgh1234', work_id: session.doc.value.id, live: true };
   let signedIn = initial !== 'signed-out';
   const account: Account = {
@@ -28,7 +33,7 @@ const render = (initial: 'signed-out' | 'shared') => () => {
     },
     fetch: async () =>
       signedIn
-        ? Response.json({ shares: initial === 'shared' ? [share] : [] })
+        ? Response.json({ shares: initial === 'signed-out' ? [] : [share] })
         : new Response(null, { status: 401 }),
     shareUrl: id => shareUrl('https://page.test', id),
     openShare: async () => {},
@@ -64,5 +69,25 @@ export const Shared: StoryObj = {
     );
     await expect(view.getByRole('button', { name: /update share/i })).toBeEnabled();
     await expect(view.getByRole('button', { name: /stop sharing/i })).toBeEnabled();
+  },
+};
+
+export const Preparing: StoryObj = {
+  render: render('preparing'),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole('button', { name: /update share/i }));
+    await expect(await view.findByText(/step 2 of 3.*compiling sound/i)).toBeVisible();
+    await expect(view.getByRole('button', { name: /cancel/i })).toBeEnabled();
+  },
+};
+
+export const Failed: StoryObj = {
+  render: render('failed'),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await userEvent.click(await view.findByRole('button', { name: /update share/i }));
+    await expect(await view.findByRole('alert')).toHaveTextContent(/sound compiler/i);
+    await expect(view.getByRole('button', { name: /update share/i })).toBeEnabled();
   },
 };

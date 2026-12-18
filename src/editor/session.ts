@@ -1438,13 +1438,14 @@ export class KitSession {
     return audio?.length ?? 0;
   }
   /** The length in frames of each audio asset a work's sound reads, by path, for compiling it apart (a playable build). */
-  async soundFramesOf(doc: PatchDocument): Promise<Record<string, number>> {
+  async soundFramesOf(doc: PatchDocument, signal?: AbortSignal): Promise<Record<string, number>> {
     const files = assetsOf(doc.files);
     const frames: Record<string, number> = {};
     for (const { slot, path } of currentAssets(doc, catalog, generate(doc, catalog))) {
       const meta = path ? files[path] : undefined;
       const key = meta ? (meta.hash ?? meta.url ?? '') : '';
       if (!meta || !key || slot.kind === 'bytes' || path in frames) continue;
+      signal?.throwIfAborted();
       const n = await this.framesOfSound(key, meta);
       if (n) frames[path] = n;
     }
@@ -1506,15 +1507,24 @@ export class KitSession {
   }
 
   /** Compile a sound on a compiler of its own: the live work's compiles neither replace it nor are replaced by it. */
-  async compileApart(doc: PatchDocument, generated: Generated): Promise<Artifact> {
+  async compileApart(
+    doc: PatchDocument,
+    generated: Generated,
+    signal?: AbortSignal,
+  ): Promise<Artifact> {
+    signal?.throwIfAborted();
     const hit = this.compiler.cached(generated.hash);
     if (hit) return hit;
     const compiler = new CompileClient(this.compilerOptions);
+    const stop = () => compiler.dispose();
+    signal?.addEventListener('abort', stop);
     try {
       const artifact = await compiler.compile(generated, compileInputs(doc, generated));
+      signal?.throwIfAborted();
       this.compiler.prime(artifact);
       return artifact;
     } finally {
+      signal?.removeEventListener('abort', stop);
       compiler.dispose();
     }
   }
