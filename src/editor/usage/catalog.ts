@@ -358,6 +358,17 @@ export const toolWord = (tool: string): string => (KIT_TOOL_NAMES.has(tool) ? to
 /** A word of the `code` kind, or undefined when the text is not one. */
 export const codeWord = (text: string | undefined): string | undefined =>
   text !== undefined && CODE.test(text) ? text : undefined;
+/**
+ * The word for a model the AI is reached by `way` with: its ID. A local model's name is the person's own, so
+ * it is only said to be local, and no model is named while the way is not known.
+ */
+export function modelWord(
+  way: { kind: (typeof WAY_KINDS)[number] } | null | undefined,
+  model: string,
+): string | undefined {
+  if (!way) return undefined;
+  return way.kind === 'local' ? 'local' : model || undefined;
+}
 
 /** A size as it is sent: its two leading digits, the rest zeros. */
 export function twoDigits(size: number): number {

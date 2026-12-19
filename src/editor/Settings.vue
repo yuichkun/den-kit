@@ -23,7 +23,7 @@ import {
   type SettingsInfo,
 } from './settings-presentation.ts';
 import { THEMES, savedTheme, themeSample, useTheme } from './theme.ts';
-import { codeWord } from './usage/catalog.ts';
+import { codeWord, modelWord } from './usage/catalog.ts';
 import { holdKeys } from './keys.ts';
 
 export type SettingsSection = 'ai' | 'look' | 'sound' | 'data' | 'account' | 'updates';
@@ -288,11 +288,10 @@ async function choose(next: Partial<AISettings>) {
   };
   if (!(await action(() => api.saveSettings(settings), 'settings'))) return;
   showSaved('model');
-  // A local model's name is the person's own, so it is only said to be local.
   if (next.model !== undefined)
     session.usage?.event('settings.change', {
       item: 'ai-model',
-      model: inUse.value?.kind === 'local' ? 'local' : next.model,
+      model: modelWord(inUse.value, next.model),
     });
   if (next.effort !== undefined)
     session.usage?.event('settings.change', { item: 'ai-effort', effort: codeWord(next.effort) });

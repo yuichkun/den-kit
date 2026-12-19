@@ -9,7 +9,7 @@ import type { Generated } from '../../sound/codegen.ts';
 import { ASSETS, isContent, isText } from '../../work/files.ts';
 import type { Issue } from '../../work/issues.ts';
 import type { PatchDocument } from '../../work/schema.ts';
-import { CATEGORY_COUNTS, codeWord, moduleWord, type Props } from './catalog.ts';
+import { CATEGORY_COUNTS, codeWord, modelWord, moduleWord, type Props } from './catalog.ts';
 
 /** The counts of a work, and how many it has of each module type and each kind of screen element. */
 export function workFacts(doc: PatchDocument): {
@@ -127,19 +127,25 @@ export interface AIChoice {
   speed?: string;
 }
 
-/** What is chosen now. A local model's name is the person's own, so it is only said to be local. */
+/** What is chosen now. */
 export async function aiChoice(ai: AI | null): Promise<AIChoice> {
   if (!ai) return {};
-  const access = 'info' in ai.access ? await ai.access.info().catch(() => null) : null;
-  const way = access?.ways.find(each => each.id === access.using);
+  const inUse = async () => {
+    const access = 'info' in ai.access ? await ai.access.info().catch(() => null) : null;
+    return access?.ways.find(each => each.id === access.using);
+  };
+  const way = await inUse();
   const info = await ai.settings.info().catch(() => null);
   const settings = info?.settings;
+  // The settings are the ones of the way in use when they were read. The person may have chosen another way
+  // meanwhile, so the way is read again: the model is named only when the way is the same before and after.
+  const same = !!settings && !!way && (await inUse())?.id === way.id;
   return {
     kind: way?.kind,
     route: codeWord(way?.id),
     ...(settings
       ? {
-          model: way?.kind === 'local' ? 'local' : settings.model || undefined,
+          model: modelWord(same ? way : null, settings.model),
           effort: codeWord(settings.effort),
           speed: codeWord(settings.speed || 'standard'),
         }
