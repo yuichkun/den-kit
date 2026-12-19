@@ -340,6 +340,37 @@ it('goes on sending after the host asked while nothing waited', async () => {
   expect(api.batches().map(batch => batch.body.records)).toEqual([[record(0)]]);
 });
 
+it('lets go of what an earlier run left as well when it is cleared before that was read', async () => {
+  const first = setup();
+  first.api.state.answer = () => api503(first);
+  first.sender.begin(run);
+  first.sender.take(record(0));
+  await first.sender.keep();
+  expect(first.waiting()).toBe(1);
+
+  const next = setup(Object.fromEntries(first.records));
+  await next.sender.clear();
+  expect(next.waiting()).toBe(0);
+  await next.sender.open();
+  await next.time.advance(10 * SEND.afterMs);
+  expect(next.api.sent).toEqual([]);
+});
+
+it('lets go of what an earlier run left when it is cleared while that is read, and sends none of it', async () => {
+  const first = setup();
+  first.api.state.answer = () => api503(first);
+  first.sender.begin(run);
+  first.sender.take(record(0));
+  await first.sender.keep();
+
+  const next = setup(Object.fromEntries(first.records));
+  void next.sender.open();
+  await next.sender.clear();
+  await next.time.advance(10 * SEND.afterMs);
+  expect(next.api.sent).toEqual([]);
+  expect(next.waiting()).toBe(0);
+});
+
 it('settles a clearing only when no request is on its way, and sends nothing after it', async () => {
   const { sender, api, time, waiting } = setup();
   let answer: (response: Response) => void = () => {};

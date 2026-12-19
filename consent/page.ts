@@ -375,6 +375,9 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     if (started) return;
     started = true;
     if (kept.account) unread = true;
+    // Without usage data nothing waits: what could not be let go of before den-kit last closed is let go now.
+    if (!kept.install && sender)
+      clearing = clearing.then(() => sender.clear()).catch(() => undefined);
     tend();
   }
 

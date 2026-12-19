@@ -63,6 +63,7 @@ export class Sender {
   readonly unsure = new Set<string>();
   private readonly parts: SenderParts;
   private readonly queue: Queue;
+  private reading: Promise<void> | null = null;
   private opened: Promise<void> | null = null;
   private timer: (() => void) | null = null;
   private pumping: Promise<void> | null = null;
@@ -80,14 +81,17 @@ export class Sender {
     this.queue = new Queue(parts);
   }
 
-  /** Reads what earlier runs left, and starts to send it. It is read once. */
+  /** Reads what earlier runs left. It is read once. */
+  private read(): Promise<void> {
+    this.reading ??= this.queue.read(this.parts.ours).catch(() => undefined);
+    return this.reading;
+  }
+
+  /** Reads what earlier runs left, and starts to send it. */
   open(): Promise<void> {
-    this.opened ??= this.queue
-      .read(this.parts.ours)
-      .catch(() => undefined)
-      .then(() => {
-        if (this.queue.waiting) void this.pump();
-      });
+    this.opened ??= this.read().then(() => {
+      if (this.queue.waiting) void this.pump();
+    });
     return this.opened;
   }
 
@@ -114,10 +118,13 @@ export class Sender {
   }
 
   /**
-   * Lets go of everything that waits, or of what waits of one install. Settles when it is gone from the host's
-   * storage and no request is on its way.
+   * Lets go of everything that waits, or of what waits of one install: what earlier runs left as well, also
+   * when it was not read yet. Settles when it is gone from the host's storage and no request is on its way.
    */
   async clear(install?: string): Promise<void> {
+    this.queue.clear(install);
+    // What earlier runs left is in the queue only once it is read.
+    await this.read();
     this.queue.clear(install);
     await this.queue.keep();
     while (this.requests.size) await Promise.allSettled(this.requests);

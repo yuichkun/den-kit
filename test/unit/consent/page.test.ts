@@ -323,6 +323,26 @@ describe('usage data on a device where nobody is signed in', () => {
     expect(kept().forgetting).toEqual([]);
   });
 
+  it('lets go, the next time den-kit opens, of what could not be removed with the no', async () => {
+    const { open, api, time, waiting, failing } = device();
+    const first = open();
+    await first.consent.set(yes);
+    const run = await first.consent.run();
+    first.consent.record(run!.id, record(0));
+    await time.advance(3000);
+    failing.add('remove');
+    await first.consent.set({ usage: false, crashes: false });
+    await settle();
+    expect(waiting()).toHaveLength(1);
+
+    failing.delete('remove');
+    const second = open();
+    await second.consent.state();
+    await settle();
+    expect(waiting()).toEqual([]);
+    expect(api.batches()).toEqual([]);
+  });
+
   it('sends no record that waited from before the no', async () => {
     const { open, api, time, records } = device();
     const first = open();
@@ -642,6 +662,54 @@ describe('with an account', () => {
     give(401, { error: 'not_signed_in' });
     await settle();
     expect(await consent.state()).toMatchObject({ of: 'account', usage: { install } });
+  });
+
+  it('lets go of what an earlier launch left when the account says no before a run begins', async () => {
+    const { open, api, waiting } = device();
+    const first = open();
+    await first.consent.set(yes);
+    const run = await first.consent.run();
+    api.state.answer = request => (request.path === '/v1/usage/batch' ? api.json(503, {}) : null);
+    first.consent.record(run!.id, record(0));
+    await first.flush(1000);
+    expect(waiting()).toHaveLength(1);
+    const asked = api.batches().length;
+
+    api.state.answer = null;
+    api.state.signedIn = true;
+    api.state.consent = answer(false, false);
+    const second = open();
+    await second.account.state();
+    await settle();
+    expect(await second.consent.state()).toMatchObject({ of: 'account', usage: null });
+    expect(waiting()).toEqual([]);
+    expect(api.batches()).toHaveLength(asked);
+    expect(api.state.forgotten).toEqual([id(1)]);
+  });
+
+  it('lets go, the next time den-kit opens, of what a sign-out to no answer could not remove, and sends none of it', async () => {
+    const { open, api, time, waiting, failing, kept } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const first = open();
+    await first.account.state();
+    await settle();
+    const run = await first.consent.run();
+    first.consent.record(run!.id, record(0));
+    await time.advance(3000);
+    failing.add('remove');
+    await first.account.signOut();
+    await settle();
+    expect(waiting()).toHaveLength(1);
+    // Nothing asked for what the install sent to be deleted: its records are still this device's.
+    expect(kept()).toMatchObject({ install: null, used: [run!.install], forgetting: [] });
+
+    failing.delete('remove');
+    const second = open();
+    expect(await second.consent.state()).toMatchObject({ is: 'asking' });
+    await settle();
+    expect(waiting()).toEqual([]);
+    expect(api.batches()).toEqual([]);
   });
 
   it('asks the account when the receiver refuses its records', async () => {
