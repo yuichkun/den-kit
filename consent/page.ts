@@ -60,6 +60,8 @@ export interface ConsentParts {
    */
   receiver: string | null;
   contact: string | null;
+  /** What one ID stands for in this host: this install of the app, or this browser. */
+  scope: Consent['scope'];
   /** Turns the host's crash reports on and off; null in a host that has none. It is called with the answer once it is read, and with each change. */
   crashes: ((on: boolean) => void) | null;
   /** What a run says about den-kit and the device (header.ts). */
@@ -374,6 +376,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     kinds,
     receiver,
     contact,
+    scope: parts.scope,
     async state() {
       await loaded;
       start();

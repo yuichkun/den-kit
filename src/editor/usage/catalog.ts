@@ -9,7 +9,6 @@
 // was removed is not used again. A record that covers a kind of data the question
 // (src/editor/data-consent.ts) does not name needs a new version of the question first.
 import { KIT_TOOL_NAMES } from '../../ai/llm-spec.ts';
-import { DATA_KINDS } from '../../host/consent.ts';
 import { USAGE_FORMAT, type UsageValue } from '../../host/usage.ts';
 import { WORKS } from '../../screen/showcase/index.ts';
 import { catalog } from '../../sound/blocks/index.ts';
@@ -200,7 +199,7 @@ export const RECORDS = {
   'view.show': { view: VIEWS, edit: 'flag', full: 'flag' },
   'settings.show': { section: ['ai', 'look', 'sound', 'data', 'account', 'updates'] },
   'settings.change': {
-    item: ['theme', 'clip', 'mute', 'ai-way', 'ai-model', 'ai-effort', 'ai-speed', ...DATA_KINDS],
+    item: ['theme', 'clip', 'mute', 'ai-way', 'ai-model', 'ai-effort', 'ai-speed', 'crashes'],
     theme: THEMES.map(theme => theme.id),
     on: 'flag',
     route: 'code',

@@ -49,6 +49,7 @@ const sending = pageConsent({
   }),
   receiver: data?.receiver ?? null,
   contact: data?.contact ?? null,
+  scope: 'browser',
   crashes: null,
   header: () => runFacts('web', version?.content, browserDevice()),
 });

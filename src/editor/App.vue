@@ -26,7 +26,10 @@ import PluginInspector from './plugin/PluginInspector.vue';
 import CanvasEditor from './plugin/CanvasEditor.vue';
 import Settings, { type SettingsSection } from './Settings.vue';
 import ShareDialog from './ShareDialog.vue';
+import DataConsent from './DataConsent.vue';
+import DataNotice from './DataNotice.vue';
 import { accountSettings } from './account-settings.ts';
+import { dataConsent } from './data-consent.ts';
 import { codeEditorOpen, composing } from './keys.ts';
 
 const props = defineProps<{
@@ -132,6 +135,30 @@ function openShare() {
   if (!hostAccount || session.importing.value || starting.value || settingsOpen.value) return;
   menu.value = false;
   shareOpen.value = true;
+}
+// What den-kit may send. A window that was refused its work asks nothing of the host.
+const sending = session.feature('sendingData');
+const data =
+  sending.is === 'available' && !session.refused.value ? dataConsent(sending.consent) : null;
+if (data) stopHost.push(data.stop);
+/** The host could not keep the answer to the question: nothing is sent, and it asks again the next time den-kit opens. */
+const unkept = ref(false);
+/** The question waits for a dialog the person has open. */
+const asking = computed(
+  () => data?.state?.is === 'asking' && !unkept.value && !settingsOpen.value && !shareOpen.value,
+);
+/** What this device began to send because the person's account allows it, until they have seen it. */
+const begun = computed(() => (data?.state?.is === 'answered' ? data.state.untold : []));
+function answerUnkept() {
+  unkept.value = true;
+  session.toast(
+    'error',
+    'den-kit could not keep your answer, so it sends nothing. It asks again the next time it opens.',
+  );
+}
+function settingsForData() {
+  void data?.told();
+  openSettings('data');
 }
 /** Version of a downloaded update waiting to be installed; Settings offers the restart. */
 const updateReady = ref<string | null>(null);
@@ -852,6 +879,7 @@ async function importPatch(e: Event) {
       :access="access"
       :build="session.host?.build"
       :lifecycle="lifecycle"
+      :data="data"
       :section="settingsSection"
       @close="settingsOpen = false"
     />
@@ -860,7 +888,14 @@ async function importPatch(e: Event) {
       :id="editingCanvas"
       @close="editingCanvas = null"
     />
+    <DataConsent v-if="asking && data" :data="data" @unkept="answerUnkept" />
     <div class="toasts" :class="{ recovering: starting && !newAsked && recovery }">
+      <DataNotice
+        v-if="begun.length && data"
+        :data="data"
+        :kinds="begun"
+        @settings="settingsForData"
+      />
       <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind" data-testid="toast">
         {{ t.text }}
       </div>

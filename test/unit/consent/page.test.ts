@@ -29,6 +29,7 @@ function device(initial: Record<string, string> = {}) {
       account: api.account,
       receiver: 'Example Inc.',
       contact: 'data@example.test',
+      scope: 'install',
       crashes: on => crashes.push(on),
       header: () => ({ version: '1.2.3', host: 'web', lang: 'en-GB' }),
       now: time.now,
@@ -80,7 +81,11 @@ describe('what a host offers', () => {
 
   it('names the receiver and the contact the release gives', () => {
     const { consent } = device().open();
-    expect(consent).toMatchObject({ receiver: 'Example Inc.', contact: 'data@example.test' });
+    expect(consent).toMatchObject({
+      receiver: 'Example Inc.',
+      contact: 'data@example.test',
+      scope: 'install',
+    });
   });
 });
 

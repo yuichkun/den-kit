@@ -76,6 +76,7 @@ const sending = pageConsent({
   account: shell.account ? desktopAccount(shell.account) : absent(),
   receiver: shell.runtime.data?.receiver ?? null,
   contact: shell.runtime.data?.contact ?? null,
+  scope: 'install',
   crashes: null,
   header: () => runFacts('desktop', shell.runtime.build.version, shell.runtime.device),
 });

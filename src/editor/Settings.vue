@@ -1,12 +1,15 @@
 <script setup lang="ts">
 // Settings: sections in a column, the account on top, one section at a time. AI shows the
-// services connected, the one in use and the model it uses, in that order; every choice
+// services connected, the one in use and the model it uses, in that order; Data shows what
+// den-kit may send (src/host/consent.ts) and the ID its usage data carries; every choice
 // applies when it is made.
 import { useSession } from './context.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { AIAccess, AISettings, AISettingsControl, AIWay } from '../host/ai.ts';
-import type { AppBuild, Lifecycle } from '../host/index.ts';
+import type { AppBuild, DataKind, Lifecycle } from '../host/index.ts';
+import { DATA_LIST_URL } from '../host/consent.ts';
 import type { accountSettings } from './account-settings.ts';
+import { dataChoice, dataText, type DataConsentView } from './data-consent.ts';
 import {
   choiceText,
   effortLabel,
@@ -23,7 +26,7 @@ import { THEMES, savedTheme, themeSample, useTheme } from './theme.ts';
 import { codeWord } from './usage/catalog.ts';
 import { holdKeys } from './keys.ts';
 
-export type SettingsSection = 'ai' | 'look' | 'sound' | 'account' | 'updates';
+export type SettingsSection = 'ai' | 'look' | 'sound' | 'data' | 'account' | 'updates';
 
 const props = defineProps<{
   account?: ReturnType<typeof accountSettings> | null;
@@ -31,6 +34,8 @@ const props = defineProps<{
   access?: AIAccess | null;
   build?: AppBuild;
   lifecycle: Lifecycle | null;
+  /** The person's answer about the data den-kit may send, in a host that can send some. */
+  data?: DataConsentView | null;
   /** The section to open on; AI when the host offers it. */
   section?: SettingsSection;
 }>();
@@ -47,6 +52,33 @@ const setOutput = (item: 'clip' | 'mute', on: boolean) => {
   session.setOutput({ ...output.value, [item]: on });
   session.usage?.event('settings.change', { item, on });
 };
+const dataKinds = props.data ? dataText(props.data.consent) : null;
+const choice = computed(() => dataChoice(props.data?.state ?? null));
+/** The ID the usage data from here carries, while usage data is on. */
+const install = computed(() => {
+  const state = props.data?.state;
+  return state?.is === 'answered' ? (state.usage?.install ?? null) : null;
+});
+const copied = ref<'' | 'done' | 'failed'>('');
+// Turning usage data on again makes a new ID, which was not copied.
+watch(install, () => (copied.value = ''));
+async function setData(kind: DataKind, box: HTMLInputElement) {
+  const on = box.checked;
+  if (!(await props.data!.set({ ...choice.value, [kind]: on }))) {
+    box.checked = choice.value[kind];
+    return;
+  }
+  // Turning usage data on is recorded as the run begins, and its records are gone once it is off.
+  if (kind === 'crashes') session.usage?.event('settings.change', { item: kind, on });
+}
+async function copyId() {
+  try {
+    await navigator.clipboard.writeText(install.value!);
+    copied.value = 'done';
+  } catch {
+    copied.value = 'failed';
+  }
+}
 /** The host offers settings that need polling. */
 const managed = !!(props.settings || props.access || props.lifecycle);
 const hasAI = !!(props.settings || props.access);
@@ -146,6 +178,14 @@ const nav = computed(() => {
     label: 'Sound',
     sub: [output.value.clip && output.value.mute ? 'Safety on' : 'Safety changed'],
   });
+  if (props.data) {
+    const on = props.data.consent.kinds.filter(kind => choice.value[kind]);
+    items.push({
+      id: 'data',
+      label: 'Data',
+      sub: on.length ? on.map(kind => dataKinds![kind].title + ' on') : ['Sending nothing'],
+    });
+  }
   if (props.lifecycle)
     items.push({
       id: 'updates',
@@ -816,6 +856,83 @@ onBeforeUnmount(() => {
             </label>
           </template>
 
+          <template v-else-if="pane === 'data' && data && dataKinds">
+            <div class="intro">
+              <h3>Data</h3>
+              <p class="help">
+                Choose what den-kit may send to
+                <span class="as-written">{{ data.consent.receiver }}</span
+                >. It sends nothing you have not turned on.
+              </p>
+            </div>
+            <p v-if="data.unread" class="error" role="alert">
+              den-kit could not read your answer, so it sends nothing. Close den-kit and open it
+              again.
+            </p>
+            <template v-else-if="data.state">
+              <p
+                v-if="data.state.is === 'answered' && data.state.of === 'account'"
+                class="note"
+                data-testid="settings-data-account"
+              >
+                While you are signed in, this answer belongs to your account. It is the same on
+                every device where you sign in.
+              </p>
+              <div>
+                <div v-for="kind in data.consent.kinds" :key="kind" class="switch">
+                  <span>
+                    <label :for="`settings-data-${kind}`">
+                      <b>{{ dataKinds[kind].title }}</b>
+                      <small class="help">{{ dataKinds[kind].detail }}</small>
+                    </label>
+                    <a
+                      v-if="kind === 'usage'"
+                      :href="DATA_LIST_URL"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      @click="session.usage?.event('link.open', { link: 'data-list' })"
+                      >See everything that is sent</a
+                    >
+                  </span>
+                  <input
+                    :id="`settings-data-${kind}`"
+                    type="checkbox"
+                    :checked="choice[kind]"
+                    :disabled="data.busy"
+                    :data-testid="`settings-data-${kind}`"
+                    @change="setData(kind, $event.target as HTMLInputElement)"
+                  />
+                </div>
+              </div>
+              <p v-if="data.failed" class="error" role="alert">
+                den-kit could not keep this choice. Try again.
+              </p>
+              <div v-if="install" class="card">
+                <span class="label">
+                  <b>Your ID</b>
+                  <code class="install as-written" data-testid="settings-install-id">{{
+                    install
+                  }}</code>
+                  <small class="help">
+                    To ask for a copy of your data, write to
+                    <span class="contact as-written">{{ data.consent.contact }}</span> with this ID.
+                  </small>
+                </span>
+                <div class="actions">
+                  <span v-if="copied === 'done'" class="saved" role="status">Copied</span>
+                  <button data-testid="settings-install-copy" @click="copyId">Copy ID</button>
+                </div>
+              </div>
+              <p v-if="copied === 'failed'" class="error" role="alert">
+                Could not copy the ID. Select it and copy it.
+              </p>
+              <p v-if="data.consent.kinds.includes('usage')" class="help">
+                Turning off Usage data deletes the usage data already sent.
+              </p>
+            </template>
+            <p v-else class="help" role="status">Loading…</p>
+          </template>
+
           <template v-else-if="pane === 'account' && account">
             <div class="intro">
               <h3>Account</h3>
@@ -1425,6 +1542,32 @@ nav button.on .status,
 }
 .switch + .switch {
   border-top: 1px solid var(--line-subtle);
+}
+div.switch {
+  cursor: default;
+}
+.switch label {
+  display: grid;
+  gap: 2px;
+  cursor: pointer;
+}
+.switch a {
+  justify-self: start;
+  color: var(--accent-text);
+  font-size: 13px;
+}
+.switch a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.install,
+.contact {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.install {
+  font-family: var(--font-mono);
+  font-size: 13px;
 }
 .switch > span {
   display: grid;

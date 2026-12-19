@@ -28,6 +28,7 @@ import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo, DesktopRuntime } from './page/api.ts';
 import type { DeviceFacts } from '../consent/header.ts';
 import { dataSettings } from '../consent/settings.ts';
+import { DATA_LIST_URL } from '../src/host/consent.ts';
 import type { AppBuild, PageRect } from '../src/host/index.ts';
 import { shareUrl } from '../src/host/share.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
@@ -380,7 +381,11 @@ async function start() {
       autoplayPolicy: AUTOPLAY_POLICY,
     },
   });
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // The page opens no window. Its link to the list of what den-kit sends opens in the person's browser.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === DATA_LIST_URL) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
   // The sandbox's rules for what its headers cannot cover (desktop/window-rules.ts).
   const permissions = await applyWindowRules({
     session: ses,

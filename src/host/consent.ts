@@ -16,6 +16,9 @@ export type DataChoice = Record<DataKind, boolean>;
  */
 export const CONSENT_VERSION = 1;
 
+/** The public list of everything den-kit sends (docs/usage-data.md), which the question and Settings link to. */
+export const DATA_LIST_URL = 'https://github.com/yuichkun/den-kit/blob/main/docs/usage-data.md';
+
 export type ConsentState =
   /** The person has not answered this question: den-kit asks, and until then nothing is recorded or sent. */
   | { is: 'asking' }
@@ -66,6 +69,8 @@ export interface Consent {
   readonly receiver: string;
   /** Where the person writes to ask about their data: an email address. */
   readonly contact: string;
+  /** What one ID of `usage` stands for, as den-kit's question says it: this install of the app, or this browser. */
+  readonly scope: 'install' | 'browser';
   state(): Promise<ConsentState>;
   /**
    * The person's answer, to den-kit's question or changed in Settings. While they are signed in it becomes
