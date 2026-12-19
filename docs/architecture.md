@@ -151,7 +151,10 @@ the sound to `screen`.
   playable versions and each file's SHA-256. The server supplies the origins and file readers to
   [`answerShare`](../sandbox/share.ts). The link page embeds the release's player on one
   origin, and the player embeds the work's code parts on another. The sandbox sets the
-  response policy on both and requires revalidation of the uploaded files.
+  response policy on both and requires revalidation of the uploaded files. When the link page
+  opens the player with `?played=` and an address on the player's origin, the player
+  [posts there](../src/player/played.ts), with nothing in it, the first time its sound starts,
+  so that the server can count plays.
 - Conversations and settings are not part of a work. The agent runtime keeps each
   conversation. The host's storage keeps which conversation belongs to which work and what the
   person allowed for each work, the host keeps its own settings, such as the AI model, and the
