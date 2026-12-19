@@ -16,6 +16,7 @@ import { pageVideo } from './page-video.ts';
 import { browserKeys } from '../desktop/page/keys.ts';
 import { workSandbox } from '../sandbox/page.ts';
 import { readDeployment } from './deployment.ts';
+import { CONSENT_KEY, allowsCrashes, readKept } from '../consent/answers.ts';
 import { browserDevice, runFacts } from '../consent/header.ts';
 import { pageConsent } from '../consent/page.ts';
 import { webCrashReports } from './crash-reports.ts';
@@ -58,6 +59,7 @@ const sending = pageConsent({
         version: version?.content,
         redactions: () => (bridgeToken ? [[bridgeToken, '[key]']] : []),
         sentry: () => import('./sentry.ts'),
+        kept: async () => allowsCrashes(readKept(await storage.read(CONSENT_KEY))),
       })
     : null,
   header: () => runFacts('web', version?.content, browserDevice()),

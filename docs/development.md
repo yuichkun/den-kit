@@ -94,8 +94,9 @@ server gives its page the same values through `answerPage`.
 
 With the account development service running on `http://localhost:5173`, run
 `vp run web:build`, `vp run desktop:build`, then `node --test test/usage-data.test.ts`. The
-check answers the question in the browser editor and in the app, and follows what the service
-takes and deletes.
+check answers the question in the browser editor and in the app, follows what the service
+takes and deletes, and turns crash reports off while a second window of the browser editor is
+open.
 
 ## AI configuration
 

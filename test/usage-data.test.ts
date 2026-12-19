@@ -1,6 +1,8 @@
 // Opt-in check against the local account service, which also receives usage data: what the
 // browser editor and the app send after a yes arrives, a no has it deleted, and a signed-in
-// person's answer is their account's. It uses fresh browser and app profiles.
+// person's answer is their account's. A stand-in takes the browser editor's crash reports: a
+// second window stops sending them once they are turned off in the first. It uses fresh browser
+// and app profiles.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -157,6 +159,82 @@ it('sends usage data after a yes, has it deleted with a no, and follows the acco
   assert.deepEqual(followed.request().postDataJSON(), { install: third });
   assert.equal(await usage.isChecked(), false);
   assert.equal(await installId(page).count(), 0);
+});
+
+it('sends no crash report from a second window once they are turned off in the first', async t => {
+  const crashes = { ...settings, KIT_CRASH_REPORTS: 'https://publickey@reports.test/1' };
+  Object.assign(process.env, crashes);
+  t.after(() => {
+    for (const key of Object.keys(crashes)) delete process.env[key];
+  });
+  const server = await preview({
+    mode: 'web',
+    preview: { host: '127.0.0.1', port: 0 },
+    logLevel: 'error',
+  });
+  t.after(() => server.close());
+  const url = new URL(server.resolvedUrls!.local[0]!);
+  url.hostname = 'localhost';
+  url.searchParams.set('noStart', '1');
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  /** What the stand-in for Sentry was sent. */
+  const reported: string[] = [];
+  await context.route('https://reports.test/**', async route => {
+    reported.push(route.request().postData() ?? '');
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*' },
+      body: '{}',
+    });
+  });
+  /** An error nobody catches in `page`. */
+  const fail = (page: Page, message: string) =>
+    page.evaluate(text => {
+      setTimeout(() => {
+        throw new Error(text);
+      });
+    }, message);
+  const got = (message: string) => reported.some(report => report.includes(message));
+  /** Has `page` fail until a report of it arrives: Sentry takes errors only once the page has loaded it. */
+  const reports = async (page: Page, message: string) => {
+    for (const until = Date.now() + 30_000; !got(message);) {
+      assert.ok(Date.now() < until, `No report of "${message}" in time.`);
+      await fail(page, message);
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  };
+
+  const first = await context.newPage();
+  await first.goto(url.href);
+  await first.getByTestId('data-consent-crashes').check();
+  await first.getByTestId('data-consent-continue').click();
+  await first.getByTestId('data-consent').waitFor({ state: 'detached' });
+  await first.getByTestId('start-overlay').click();
+
+  // den-kit does not start in a second window. Its own errors are reported while reports are on.
+  const second = await context.newPage();
+  await second.goto(url.href);
+  await second.getByTestId('work-refused').waitFor();
+  assert.equal(await second.getByTestId('data-consent').count(), 0);
+  await reports(second, 'second window while on');
+
+  // Settings takes changes again once den-kit's storage has the answer.
+  const setting = first.locator('[data-testid="settings-data-crashes"]:enabled');
+  await first.getByTestId('desktop-settings-open').click();
+  await first.getByTestId('settings-data').click();
+  await setting.uncheck();
+  await setting.waitFor();
+  await fail(second, 'second window while off');
+  await fail(first, 'first window while off');
+
+  // A report of an error made after those arrives, so they were not sent later either.
+  await setting.check();
+  await setting.waitFor();
+  await reports(second, 'second window on again');
+  assert.ok(!got('window while off'));
 });
 
 /** A request the app's main process made to the account service, and the answer it got. */

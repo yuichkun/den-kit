@@ -69,7 +69,11 @@ export interface ConsentParts {
   policy: string | null;
   /** What one ID stands for in this host: this install of the app, or this browser. */
   scope: Consent['scope'];
-  /** Turns the host's crash reports on and off; null in a host that has none. It is called with the answer once it is read, and with each change. */
+  /**
+   * Turns the host's crash reports on and off; null in a host that has none. It is called with the answer once
+   * it is read, and with each change made in this page. A change made in another page of the host does not
+   * reach it.
+   */
   crashes: ((on: boolean) => void) | null;
   /** What a run says about den-kit and the device (header.ts). */
   header(): Record<string, UsageValue>;

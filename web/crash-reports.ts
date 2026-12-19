@@ -6,6 +6,10 @@
 // SDK takes the page's errors nobody caught; what a report holds and what is taken out of it is in
 // consent/crash-report.ts. Turning crash reports off stops the sending at once: Sentry stays
 // loaded until the page closes and sends nothing. A report that could not be sent is not kept.
+//
+// A window that den-kit did not start in (a second tab) is not told when the person changes the
+// answer in the window den-kit runs in. So the answer den-kit keeps is read again as each report
+// is made, and a report goes only while that answer allows it too.
 import type { BrowserOptions } from '@sentry/browser';
 import {
   DATA_COLLECTION,
@@ -27,12 +31,28 @@ export interface WebCrashReportsOptions {
   redactions: () => readonly Redaction[];
   /** Loads Sentry's browser SDK. */
   sentry: () => Promise<SentryBrowser>;
+  /** Whether the answer den-kit keeps allows crash reports, read when a report is made. */
+  kept: () => Promise<boolean>;
+}
+
+type Allowed = Pick<WebCrashReportsOptions, 'kept'> & {
+  /** Whether this page was last told that crash reports are allowed. */
+  allowed: () => boolean;
+};
+
+/** Whether a report may go now. While the kept answer cannot be read, none does. */
+async function mayGo(o: Allowed): Promise<boolean> {
+  try {
+    return o.allowed() && (await o.kept()) && o.allowed();
+  } catch {
+    return false;
+  }
 }
 
 /** The options Sentry starts with in the page. */
 export function pageOptions(
   sentry: SentryBrowser,
-  o: Pick<WebCrashReportsOptions, 'dsn' | 'version' | 'redactions'> & { allowed: () => boolean },
+  o: Pick<WebCrashReportsOptions, 'dsn' | 'version' | 'redactions'> & Allowed,
 ): BrowserOptions {
   return {
     dsn: o.dsn,
@@ -42,7 +62,7 @@ export function pageOptions(
     dataCollection: DATA_COLLECTION,
     sendClientReports: false,
     beforeBreadcrumb: () => null,
-    beforeSend: event => (o.allowed() ? scrub(event, o.redactions()) : null),
+    beforeSend: async event => ((await mayGo(o)) ? scrub(event, o.redactions()) : null),
   };
 }
 
