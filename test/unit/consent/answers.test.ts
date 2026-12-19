@@ -132,15 +132,27 @@ describe('with an account', () => {
     expect(accountSays(kept, yes, e).untold).toEqual(['usage', 'crashes']);
   });
 
-  it('follows an account that says no: nothing is sent while the person is signed in', () => {
+  it('follows an account that says no: nothing is sent while the person is signed in, and what the device sent is deleted', () => {
     const e = env();
     const kept = accountSays(signedIn(answered(nothingKept(), yes, e)), no, e);
     expect(stateOf(kept)).toMatchObject({ of: 'account', usage: null, crashes: false, untold: [] });
     expect(kept.install).toBeNull();
-    // What the device sent under its own yes is deleted only when the person turns usage data off here.
-    expect(kept.used).toEqual([id(1)]);
-    expect(kept.forgetting).toEqual([]);
+    // The account's no is the person's: what the device sent under its own yes goes, as with a no given here.
+    expect(kept.used).toEqual([]);
+    expect(kept.forgetting).toEqual([id(1)]);
     reread(kept);
+    // Reading the same answer again asks for nothing more.
+    expect(accountSays(kept, no, e)).toMatchObject({ used: [], forgetting: [id(1)] });
+  });
+
+  it('has nothing deleted when the account allows usage data and turns only crash reports off', () => {
+    const e = env();
+    const kept = accountSays(
+      signedIn(answered(nothingKept(), yes, e)),
+      { ...yes, crashes: false },
+      e,
+    );
+    expect(kept).toMatchObject({ install: { id: id(1) }, used: [id(1)], forgetting: [] });
   });
 
   it('asks again when the account answered an earlier question', () => {

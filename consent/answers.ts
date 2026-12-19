@@ -210,6 +210,12 @@ function settle(kept: Kept, how: UsageBegan, env: Env): Kept {
   return { ...kept, install, used: [...kept.used, install.id] };
 }
 
+/** Everything this device sent is to be deleted. */
+const forgetSent = (kept: Kept): Kept =>
+  kept.used.length
+    ? { ...kept, forgetting: [...new Set([...kept.forgetting, ...kept.used])], used: [] }
+    : kept;
+
 /**
  * The person answers den-kit's question, or changes the answer in Settings. Signed in, it becomes their
  * account's answer; a change in Settings then leaves the device's own answer as it is, except that what the
@@ -238,9 +244,7 @@ export function answered(kept: Kept, choice: DataChoice, env: Env): Kept {
     first ? 'first' : 'settings',
     env,
   );
-  return given.usage
-    ? next
-    : { ...next, forgetting: [...new Set([...next.forgetting, ...next.used])], used: [] };
+  return given.usage ? next : forgetSent(next);
 }
 
 /** The person has been told what the account's answer turned on here. */
@@ -255,7 +259,9 @@ export function signedIn(kept: Kept): Kept {
 
 /**
  * What the account service has as the signed-in person's answer (null: none). One that answers the question
- * den-kit asks now is in force from now on; without one, the device's answer becomes the account's.
+ * den-kit asks now is in force from now on; without one, the device's answer becomes the account's. An
+ * account's answer that allows no usage data is the person's no: everything this device sent is deleted, what
+ * it sent under its own yes before the sign-in included.
  */
 export function accountSays(kept: Kept, answer: Answer | null, env: Env): Kept {
   // What was given here and has not reached the service yet is newer than what the service has.
@@ -267,12 +273,13 @@ export function accountSays(kept: Kept, answer: Answer | null, env: Env): Kept {
     };
   const before = inForce(kept)?.answer;
   const next = settle({ ...kept, account: { is: 'read', answer } }, 'account', env);
-  return {
+  const followed: Kept = {
     ...next,
     untold: DATA_KINDS.filter(
       kind => answer[kind] && (kept.untold.includes(kind) || !before?.[kind]),
     ),
   };
+  return answer.usage ? followed : forgetSent(followed);
 }
 
 /** The account service has the answer that was given here. */

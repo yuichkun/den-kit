@@ -373,8 +373,8 @@ describe('with an account', () => {
     expect(await consent.run()).toBe(run);
   });
 
-  it('follows the account when the person signs in and it has an answer: its no stops the device', async () => {
-    const { open, api, time, waiting } = device();
+  it('follows the account when the person signs in and it has an answer: its no stops the device and has what it sent deleted', async () => {
+    const { open, api, time, waiting, kept } = device();
     const { consent, account, changes } = open();
     await consent.set(yes);
     const run = await consent.run();
@@ -389,8 +389,9 @@ describe('with an account', () => {
     expect(waiting()).toEqual([]);
     await time.advance(10 * SEND.afterMs);
     expect(api.batches()).toEqual([]);
-    // The device said yes itself: what it sent as itself stays until the person says no here.
-    expect(api.state.forgotten).toEqual([]);
+    // The account's no is the person's: what the device sent under its own yes is deleted too.
+    expect(api.state.forgotten).toEqual([id(1)]);
+    expect(kept()).toMatchObject({ install: null, used: [], forgetting: [] });
   });
 
   it('reads the account answer again when den-kit opens, and each time the account is checked', async () => {
