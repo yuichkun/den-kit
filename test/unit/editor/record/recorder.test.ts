@@ -25,6 +25,7 @@ function setup(begin?: RecorderParts['begin']) {
     name: () => 'My Bass',
     save: vi.fn(),
     toast: vi.fn(),
+    taken: vi.fn<NonNullable<RecorderParts['taken']>>(),
   };
   return {
     recorder: new Recorder(parts),
@@ -139,5 +140,50 @@ describe('a recording', () => {
       'Could not save the recording: Out of memory.',
     );
     expect(recorder.state.value).toEqual({ is: 'idle' });
+  });
+
+  it('tells what became of it: saved with how long it ran, or why it did not start or save', async () => {
+    const saved = setup();
+    await saved.recorder.start({ target: 'window', mark: true });
+    await vi.advanceTimersByTimeAsync(2500);
+    await saved.recorder.stop();
+    expect(saved.parts.taken).toHaveBeenCalledExactlyOnceWith({
+      target: 'window',
+      mark: true,
+      ms: 2500,
+      result: 'saved',
+    });
+
+    const unsaved = setup();
+    vi.mocked(unsaved.take.finish).mockRejectedValueOnce(new Error('Out of memory.'));
+    await unsaved.recorder.start(choice);
+    await unsaved.recorder.stop();
+    expect(unsaved.parts.taken).toHaveBeenCalledExactlyOnceWith({
+      target: 'audio',
+      mark: undefined,
+      ms: 0,
+      result: 'failed',
+      reason: 'error',
+    });
+
+    const outcomes = [
+      [new NotStarted('declined'), { result: 'canceled', reason: 'declined' }],
+      [
+        new NotStarted('warn', 'den-kit records only its own screen.'),
+        { result: 'failed', reason: 'refused' },
+      ],
+      [new Error('No encoder.'), { result: 'failed', reason: 'error' }],
+    ] as const;
+    for (const [error, outcome] of outcomes) {
+      const { recorder, parts } = setup(async () => {
+        throw error;
+      });
+      await recorder.start({ target: 'window', mark: false });
+      expect(parts.taken).toHaveBeenCalledExactlyOnceWith({
+        target: 'window',
+        mark: false,
+        ...outcome,
+      });
+    }
   });
 });
