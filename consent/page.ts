@@ -156,6 +156,11 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   let started = false;
   /** The account's answer is to be read. */
   let unread = false;
+  /**
+   * Goes up when the person is seen to sign in or out: `look` and `put` do not follow what the account service
+   * answers to a request they made before that, as it is not about who is signed in now.
+   */
+  let session = 0;
   /** Installs the receiver has deleted since den-kit opened. */
   const forgotten = new Set<string>();
   let clearing: Promise<void> = Promise.resolve();
@@ -248,15 +253,30 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       },
     });
 
+  /** The person is seen to be signed in. Their account's answer is read again each time: it may have changed elsewhere. */
+  function seenIn() {
+    if (!kept.account) session++;
+    unread = true;
+    void change(signedIn(kept));
+  }
+
+  /** The person is seen to be signed out: there is no account whose answer is to be read. */
+  function seenOut() {
+    session++;
+    unread = false;
+    void change(signedOut(kept, env));
+  }
+
   /** Reads the signed-in person's answer from the account service. */
   async function look(account: Account) {
+    const asked = session;
     const response = await account.fetch('/v1/consent', { signal: timeout() });
+    const body: unknown = response.ok ? await response.json() : null;
+    if (asked !== session) return;
     if (response.status === 401) {
-      unread = false;
-      void change(signedOut(kept, env));
+      seenOut();
       return;
     }
-    const body: unknown = response.ok ? await response.json() : null;
     if (!isObject(body) || !('consent' in body)) throw new Error('The answer could not be read.');
     unread = false;
     void change(accountSays(signedIn(kept), readAnswer(body.consent), env));
@@ -266,13 +286,15 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   async function put(account: Account) {
     if (kept.account?.is !== 'unsent') return;
     const { answer } = kept.account;
+    const asked = session;
     const response = await account.fetch('/v1/consent', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(answer),
       signal: timeout(),
     });
-    if (response.status === 401) void change(signedOut(kept, env));
+    if (asked !== session) return;
+    if (response.status === 401) seenOut();
     else if (!response.ok) throw new Error('The answer could not be kept.');
     else void change(accountHas(kept, answer));
   }
@@ -347,10 +369,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     (first ??= (async () => {
       if (base && !kept.account) {
         try {
-          if ((await base.state()).signedIn) {
-            unread = true;
-            void change(signedIn(kept));
-          }
+          if ((await base.state()).signedIn) seenIn();
         } catch {
           /* not known: den-kit asks */
         }
@@ -364,10 +383,8 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     void loaded
       .then(() => {
         start();
-        if (!isIn) return void change(signedOut(kept, env));
-        // The account's answer is read again each time: it may have changed elsewhere.
-        unread = true;
-        void change(signedIn(kept));
+        if (!isIn) return seenOut();
+        seenIn();
         tend(true);
       })
       .catch(() => undefined);

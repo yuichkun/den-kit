@@ -492,6 +492,91 @@ describe('with an account', () => {
     expect(await second.consent.state()).toEqual({ is: 'asking' });
   });
 
+  /** The next such request for the account's answer gets no answer until the test gives one. */
+  function hold(api: ReturnType<typeof service>, method: 'GET' | 'PUT') {
+    let give: (response: Response) => void = () => {};
+    let held = false;
+    api.state.answer = request => {
+      if (held || request.path !== '/v1/consent' || request.method !== method) return null;
+      held = true;
+      return new Promise<Response>(resolve => (give = resolve));
+    };
+    return (status: number, body: unknown) => give(api.json(status, body));
+  }
+
+  it('does not follow an answer of the account that comes after the person signed out', async () => {
+    const { open, api, time, kept } = device();
+    const { consent, account, crashes } = open();
+    await consent.set({ usage: false, crashes: false });
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const give = hold(api, 'GET');
+    await account.state();
+    await settle();
+    await account.signOut();
+    await settle();
+    // The account service had answered before the sign-out.
+    give(200, { consent: answer(true, true) });
+    await settle();
+    expect(await consent.state()).toEqual({
+      is: 'answered',
+      of: 'device',
+      usage: null,
+      crashes: false,
+      untold: [],
+    });
+    expect(kept()).toMatchObject({ account: null, install: null });
+    expect(crashes).toEqual([false]);
+    expect(await consent.run()).toBeNull();
+    // Nobody is signed in: the account service is not asked again.
+    await time.advance(10 * WAIT.retryMs);
+    expect(api.to('/v1/consent')).toHaveLength(1);
+  });
+
+  it('reads the answer again when the person signed out and in while the account service was asked', async () => {
+    const { open, api } = device();
+    const { consent, account } = open();
+    await consent.set(yes);
+    api.state.signedIn = true;
+    const give = hold(api, 'GET');
+    await account.state();
+    await settle();
+    await account.signOut();
+    await settle();
+    // Another account, whose answer is no.
+    api.state.signedIn = true;
+    api.state.consent = answer(false, false);
+    await account.state();
+    await settle();
+    give(200, { consent: answer(true, true) });
+    await settle();
+    expect(await consent.state()).toMatchObject({ of: 'account', usage: null, crashes: false });
+    expect(api.to('/v1/consent', 'GET')).toHaveLength(2);
+  });
+
+  it('does not take what the account service says of an earlier session as a sign-out', async () => {
+    const { open, api, kept } = device();
+    const { consent, account } = open();
+    await consent.set(yes);
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    await account.state();
+    await settle();
+    const give = hold(api, 'PUT');
+    await consent.set({ usage: true, crashes: false });
+    await settle();
+    await account.signOut();
+    await settle();
+    api.state.signedIn = true;
+    await account.state();
+    await settle();
+    const install = kept().install.id;
+    // The account service took up the change after the earlier session had ended.
+    give(401, { error: 'not_signed_in' });
+    await settle();
+    expect(await consent.state()).toMatchObject({ of: 'account', usage: { install } });
+  });
+
   it('asks the account when the receiver refuses its records', async () => {
     const { open, api, time } = device();
     const { consent } = open();
