@@ -221,6 +221,19 @@ describe('the ID of a work', () => {
     expect(kept.items.has(USAGE_WORK_KEY)).toBe(false);
   });
 
+  it('is forgotten when there is no install, also when no run began since den-kit opened', () => {
+    const kept = records({ [USAGE_WORK_KEY]: `${INSTALL} ${id(1)}` });
+    const { usage } = setup(kept);
+    usage.forget();
+    expect(kept.items.has(USAGE_WORK_KEY)).toBe(false);
+
+    const running = setup();
+    running.usage.begin(run());
+    running.usage.forget();
+    expect(running.usage.on.value).toBe(false);
+    expect(running.kept.items.has(USAGE_WORK_KEY)).toBe(false);
+  });
+
   it('is another for each work the person starts, and comes back with an undo of the start', () => {
     const { usage, made } = setup();
     usage.begin(run());
@@ -309,6 +322,29 @@ describe('following the host', () => {
       [id(802), 0],
     ]);
     expect(made[0]!.work).not.toBe(made[1]!.work);
+  });
+
+  it('keeps the ID of the open work from one launch to the next of the same install', async () => {
+    const kept = records({ [USAGE_WORK_KEY]: `${INSTALL} ${id(77)}` });
+    const { usage, made } = setup(kept);
+    const { consent } = host(INSTALL);
+    followConsent(usage, consent);
+    await settle();
+    usage.event('view.show', { view: 'sound' });
+    expect(made[0]!.work).toBe(id(77));
+  });
+
+  it('forgets what an earlier launch kept of an install when the host gives none as den-kit opens', async () => {
+    const kept = records({ [USAGE_WORK_KEY]: `${INSTALL} ${id(1)}` });
+    const { usage } = setup(kept);
+    const { consent, give } = host(null);
+    followConsent(usage, consent);
+    await settle();
+    expect(kept.items.has(USAGE_WORK_KEY)).toBe(false);
+    // A run that begins later is of another install, and its work has another ID.
+    await give(id(901));
+    usage.event('view.show', { view: 'sound' });
+    expect(kept.items.get(USAGE_WORK_KEY)).not.toBe(`${INSTALL} ${id(1)}`);
   });
 
   it('stops following', async () => {

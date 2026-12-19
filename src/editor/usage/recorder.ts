@@ -132,11 +132,16 @@ export class Usage {
     this.steps.clear();
     this.startStep = null;
     this.open.clear();
-    try {
-      this.records?.removeItem(USAGE_WORK_KEY);
-    } catch {
-      /* it is not used again: the next run is of another install */
-    }
+    this.forgetWork();
+  }
+
+  /**
+   * There is no install: the run ends, and the ID an earlier launch kept for the open work is forgotten, also
+   * when no run began in this one.
+   */
+  forget() {
+    this.end();
+    this.forgetWork();
   }
 
   /** How the install of this run came to send usage data, in its first run; null in the later ones and while nothing is recorded. */
@@ -320,6 +325,14 @@ export class Usage {
     }
   }
 
+  private forgetWork() {
+    try {
+      this.records?.removeItem(USAGE_WORK_KEY);
+    } catch {
+      /* it is not used again: the next run is of another install */
+    }
+  }
+
   private keepWork(id: string) {
     this.work = id;
     const kept = `${this.run?.install} ${id}`;
@@ -345,10 +358,13 @@ export function followConsent(
   const look = async () => {
     const state = await consent.state();
     const now = state.is === 'answered' ? (state.usage?.install ?? null) : null;
-    if (!following || now === install) return;
+    if (!following || (now && now === install)) return;
     install = null;
+    if (!now) {
+      usage.forget();
+      return;
+    }
     usage.end();
-    if (!now) return;
     const run = await consent.run();
     // A run of another install: the state has changed again, and the next look follows it.
     if (!following || run?.install !== now) return;
