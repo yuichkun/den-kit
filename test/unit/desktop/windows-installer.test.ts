@@ -1,5 +1,4 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test';
-import { createPackage } from '@electron/asar';
 import { blake2b } from '@noble/hashes/blake2b.js';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -13,6 +12,7 @@ import {
   checkData,
   checkWindowsArtifacts,
 } from '../../../scripts/check-desktop-artifacts.ts';
+import { packApp } from '../../helpers/app-archive.ts';
 import { windowsReleaseConfig, windowsTestConfig } from '../../../scripts/package-desktop.ts';
 
 vi.mock('node:child_process', async importOriginal => ({
@@ -54,7 +54,16 @@ async function fixture(test = false) {
       denKitUpdates: test ? false : undefined,
     }),
   );
-  await createPackage(source, join(resources, 'app.asar'));
+  // The app's own code, marked for crash reports (scripts/debug-ids.ts).
+  const marked = '"use strict";\n//# debugId=0b9a44f0-5e5b-4b5b-9c3a-0e3f7a1d2c4b\n';
+  writeFileSync(join(source, 'main.cjs'), marked);
+  mkdirSync(join(source, 'renderer'));
+  writeFileSync(join(source, 'renderer/page.js'), marked);
+  writeFileSync(
+    join(source, 'renderer/desktop.html'),
+    '<script type="module" src="/page.js"></script>',
+  );
+  await packApp(source, join(resources, 'app.asar'));
   const exe = join(dir, filename);
   writeFileSync(exe, data);
   const checksums = [Buffer.from(blake2b(data, { dkLen: 18 })).toString('base64')];

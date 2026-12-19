@@ -1,7 +1,8 @@
 // Crash reports in Electron (desktop/crash-reports.ts): with the person's yes, Sentry starts
 // before the app is ready, and errors nobody caught in the main process and in den-kit's page
 // reach Sentry without the computer's name, the IP address, breadcrumbs, the person's home
-// folder or the app's keys, around den-kit's refusing proxy; turning crash reports off stops
+// folder or the app's keys, with the debug ID of the built file they came from
+// (scripts/debug-ids.ts), around den-kit's refusing proxy; turning crash reports off stops
 // all sending, reports waiting to be sent included; a launch without a yes starts no Sentry
 // and removes what an earlier launch left; a later yes starts them at once. Runs
 // test/desktop/crash-app.ts, with a Sentry stand-in on this machine.
@@ -26,6 +27,8 @@ import { build } from 'esbuild';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright';
 import { PAGE_INTEGRATIONS, crashRelease } from '../../consent/crash-report.ts';
 import { MAIN_INTEGRATIONS } from '../../desktop/crash-reports.ts';
+import { esbuildDebugIds } from '../../scripts/debug-ids.ts';
+import { debugIdOf } from '../../scripts/source-maps.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'den-kit-crash-test-'));
@@ -162,6 +165,22 @@ function withoutThePerson(event: Record<string, any>, envelope: Envelope) {
   assert.equal(event.sdk.settings.infer_ip, 'never');
 }
 
+/**
+ * A report names the built file its error came from by the file's debug ID, under the name the
+ * stack gives the file: that is how Sentry finds the file's source map.
+ */
+function namesItsFile(event: Record<string, any>, file: string) {
+  // The app's own code threw: it is the last place in the stack.
+  const { filename } = event.exception.values[0].stacktrace.frames.at(-1);
+  assert.deepEqual(event.debug_meta.images, [
+    {
+      type: 'sourcemap',
+      code_file: filename,
+      debug_id: debugIdOf(readFileSync(join(dir, file), 'utf8')),
+    },
+  ]);
+}
+
 before(async () => {
   execFileSync(
     'openssl',
@@ -204,6 +223,7 @@ before(async () => {
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   port = (server.address() as { port: number }).port;
   // The test app, bundled like the desktop app: its main process, den-kit's preload and a page.
+  // Its code carries debug IDs, as the app's own does (scripts/debug-ids.ts).
   await build({
     entryPoints: {
       main: join(root, 'test/desktop/crash-app.ts'),
@@ -217,6 +237,7 @@ before(async () => {
     external: ['electron'],
     target: 'node24',
     logLevel: 'error',
+    ...esbuildDebugIds(),
   });
   await build({
     entryPoints: [join(root, 'test/desktop/crash-page.ts')],
@@ -225,6 +246,7 @@ before(async () => {
     platform: 'browser',
     format: 'esm',
     logLevel: 'error',
+    ...esbuildDebugIds(),
   });
   writeFileSync(
     join(dir, 'renderer', 'desktop.html'),
@@ -258,6 +280,7 @@ describe('crash reports in Electron', () => {
       assert.match(value, /~[/\\]Music[/\\]song\.wav/);
       assert.match(value, /\[key\]/);
       withoutThePerson(event, envelope);
+      namesItsFile(event, 'main.cjs');
       assert.deepEqual(new Set(event.sdk.integrations), MAIN_INTEGRATIONS);
       // What it takes to tell releases, systems and CPU types apart.
       assert.equal(event.release, crashRelease(await app.evaluate(({ app }) => app.getVersion())));
@@ -272,6 +295,7 @@ describe('crash reports in Electron', () => {
       const { event, envelope } = await eventWith('page: could not read');
       assert.match(event.exception.values[0].value, /~[/\\]Music[/\\]song\.wav with \[key\]/);
       withoutThePerson(event, envelope);
+      namesItsFile(event, join('renderer', 'page.js'));
       assert.equal(event.tags['event.process'], 'renderer');
       assert.equal(event.release, crashRelease(await app.evaluate(({ app }) => app.getVersion())));
       assert.deepEqual(

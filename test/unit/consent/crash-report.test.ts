@@ -12,6 +12,7 @@ import {
 
 const HOME = '/Users/somebody';
 const KEY = 'bp_live_0123456789abcdef';
+const DEBUG_ID = '0b9a44f0-5e5b-4b5b-9c3a-0e3f7a1d2c4b';
 
 const report = () =>
   ({
@@ -34,6 +35,10 @@ const report = () =>
           stacktrace: { frames: [{ filename: `${HOME}/den-kit/main.cjs`, function: 'read' }] },
         },
       ],
+    },
+    // The ID its build gave the file an error came from, under the name the stack gives the file.
+    debug_meta: {
+      images: [{ type: 'sourcemap', code_file: `${HOME}/den-kit/main.cjs`, debug_id: DEBUG_ID }],
     },
     tags: { 'event.process': 'browser' },
   }) as Parameters<typeof scrub>[0];
@@ -81,6 +86,10 @@ describe('a crash report', () => {
       type: 'Error',
       value: 'Could not read ~/Music/Song.wav with [key]',
       stacktrace: { frames: [{ filename: '~/den-kit/main.cjs', function: 'read' }] },
+    });
+    // Sentry finds a file's source map by this ID, and the ID by the file's name in the stack.
+    expect(scrubbed.debug_meta).toEqual({
+      images: [{ type: 'sourcemap', code_file: '~/den-kit/main.cjs', debug_id: DEBUG_ID }],
     });
     expect(scrubbed.tags).toEqual({ 'event.process': 'browser' });
   });

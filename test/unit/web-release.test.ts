@@ -44,6 +44,8 @@ it('ships the web build, player, work origins and standalone handlers with match
       mkdirSync(dirname(join(web, name)), { recursive: true });
       writeFileSync(join(web, name), body);
     }
+    // A source map the build wrote beside a bundle (scripts/debug-ids.ts): the ZIP leaves it out.
+    writeFileSync(join(web, 'assets/app.js.map'), '{}');
     const file = await packageWeb(web, dir, '1.2.3');
     expect(file).toBe(join(dir, 'den-kit-1.2.3-web.zip'));
     const zip = readFileSync(file);

@@ -199,7 +199,8 @@ parts that report errors ([consent/crash-report.ts](../consent/crash-report.ts))
 A report holds:
 
 - an error nobody caught in den-kit's page or, in the app, in its main process: its type, its
-  message (the first 500 characters) and where in den-kit's code it happened
+  message (the first 500 characters) and where in den-kit's code it happened, with the ID each
+  of those files got when den-kit was built, the same for everyone who runs that build
 - den-kit's version
 - in the app, the system and its version, the processor's kind, the memory size, the graphics
   card and Electron's version
