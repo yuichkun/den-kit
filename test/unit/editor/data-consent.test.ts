@@ -28,6 +28,7 @@ function host(first: ConsentState = { is: 'asking' }) {
     kinds: ['usage', 'crashes'],
     receiver: 'Example Studio',
     contact: 'privacy@example.com',
+    policy: 'https://example.com/privacy',
     scope: 'install',
     state: vi.fn(async () => state),
     set: vi.fn(async choice =>

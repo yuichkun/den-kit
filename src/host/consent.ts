@@ -69,6 +69,8 @@ export interface Consent {
   readonly receiver: string;
   /** Where the person writes to ask about their data: an email address. */
   readonly contact: string;
+  /** The address of the receiver's privacy policy, which den-kit's question and Settings link to. */
+  readonly policy: string;
   /** What one ID of `usage` stands for, as den-kit's question says it: this install of the app, or this browser. */
   readonly scope: 'install' | 'browser';
   state(): Promise<ConsentState>;

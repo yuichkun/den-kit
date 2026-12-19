@@ -11,6 +11,7 @@ import {
   editorParameters,
   mount,
   STORY_INSTALL,
+  STORY_POLICY,
   storyConsent,
   storySession,
 } from './story-frame.ts';
@@ -148,6 +149,10 @@ export const Data: Story = {
     await expect(usage).toBeChecked();
     await expect(crashes).not.toBeChecked();
     await expect(view.queryByTestId('settings-data-account')).toBeNull();
+    await expect(view.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute(
+      'href',
+      STORY_POLICY,
+    );
     await userEvent.click(crashes);
     await waitFor(() => expect(crashes).toBeChecked());
     // Turning usage data off takes its ID away with it.

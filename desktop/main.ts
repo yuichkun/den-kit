@@ -62,6 +62,7 @@ const build: AppBuild = { version: app.getVersion(), commit: metadata.denKitComm
 const sends = dataSettings({
   receiver: process.env.KIT_DATA_RECEIVER || metadata.denKitDataReceiver,
   contact: process.env.KIT_DATA_CONTACT || metadata.denKitDataContact,
+  policy: process.env.KIT_DATA_POLICY || metadata.denKitDataPolicy,
   crashReports: process.env.KIT_CRASH_REPORTS || metadata.denKitCrashReports,
 });
 app.setName(metadata.denKitAppName);
@@ -435,7 +436,7 @@ async function start() {
   });
   // The page opens no window. Its link to the list of what den-kit sends opens in the person's browser.
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url === DATA_LIST_URL) void shell.openExternal(url);
+    if (url === DATA_LIST_URL || url === sends?.policy) void shell.openExternal(url);
     return { action: 'deny' };
   });
   // The sandbox's rules for what its headers cannot cover (desktop/window-rules.ts).

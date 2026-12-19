@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // den-kit's question about the data it may send (src/host/consent.ts), over everything else until the
-// person answers: each kind the host can send, unchecked, and Continue. A kind left unchecked is not
-// sent. Settings changes the answer later.
+// person answers: each kind the host can send, unchecked, the receiver's privacy policy, and Continue. A
+// kind left unchecked is not sent. Settings changes the answer later.
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { DATA_LIST_URL, type DataChoice } from '../host/consent.ts';
 import { DATA_TITLE, dataLater, dataText, type DataConsentView } from './data-consent.ts';
@@ -70,6 +70,13 @@ onBeforeUnmount(() => {
     </div>
     <p class="later">{{ dataLater(consent) }}</p>
     <div class="actions">
+      <a
+        :href="consent.policy"
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="data-consent-policy"
+        >Privacy policy</a
+      >
       <button
         class="primary"
         :disabled="data.busy"
@@ -143,8 +150,14 @@ a:focus-visible {
 }
 .actions {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
   margin-top: 20px;
+}
+.actions a {
+  margin-top: 0;
+  font-size: 13px;
 }
 .actions button {
   padding: 8px 18px;

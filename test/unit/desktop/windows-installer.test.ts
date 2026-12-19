@@ -246,6 +246,7 @@ it('requires a release to say who receives usage data and crash reports', () => 
   const values = {
     denKitDataReceiver: 'Example Studio',
     denKitDataContact: 'privacy@example.com',
+    denKitDataPolicy: 'https://example.com/privacy',
     denKitCrashReports: 'https://key@reports.test/7',
   };
   expect(() => checkData(values)).not.toThrow();
@@ -253,11 +254,12 @@ it('requires a release to say who receives usage data and crash reports', () => 
     {},
     { ...values, denKitDataReceiver: '' },
     { ...values, denKitDataContact: 'not an address' },
+    { ...values, denKitDataPolicy: 'http://example.com/privacy' },
     { ...values, denKitCrashReports: undefined },
     { ...values, denKitCrashReports: 'https://reports.test/7' },
   ])
     expect(() => checkData(bad)).toThrow(
-      'Set KIT_DATA_RECEIVER, KIT_DATA_CONTACT and KIT_CRASH_REPORTS',
+      'Set KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY and KIT_CRASH_REPORTS',
     );
 });
 

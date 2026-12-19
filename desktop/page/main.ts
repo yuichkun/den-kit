@@ -77,6 +77,7 @@ const sending = pageConsent({
   account: shell.account ? desktopAccount(shell.account) : absent(),
   receiver: shell.runtime.data?.receiver ?? null,
   contact: shell.runtime.data?.contact ?? null,
+  policy: shell.runtime.data?.policy ?? null,
   scope: 'install',
   // The main process follows the kept answer itself (desktop/main.ts): the page only starts taking its own errors.
   crashes: shell.runtime.data?.crashReports

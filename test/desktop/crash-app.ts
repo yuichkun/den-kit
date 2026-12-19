@@ -57,7 +57,12 @@ void app.whenReady().then(async () => {
   ipcMain.on('den-kit:runtime', event => {
     event.returnValue = {
       webOrigin: null,
-      data: { receiver: 'Example Studio', contact: 'privacy@example.com', crashReports: env.DSN },
+      data: {
+        receiver: 'Example Studio',
+        contact: 'privacy@example.com',
+        policy: 'https://example.com/privacy',
+        crashReports: env.DSN,
+      },
     };
   });
   const win = new BrowserWindow({

@@ -50,6 +50,7 @@ const sending = pageConsent({
   }),
   receiver: data?.receiver ?? null,
   contact: data?.contact ?? null,
+  policy: data?.policy ?? null,
   scope: 'browser',
   crashes: data?.crashReports
     ? webCrashReports({

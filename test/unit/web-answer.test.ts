@@ -32,6 +32,7 @@ it('gives the page what the deployment says about the data den-kit may send', as
   const data = {
     receiver: 'Example & Co.',
     contact: 'data@example.test',
+    policy: 'https://example.test/privacy',
     crashReports: 'https://key@reports.test/7',
   };
   const response = await answerPage(
@@ -40,11 +41,12 @@ it('gives the page what the deployment says about the data den-kit may send', as
     pageFiles,
   );
   expect(await response.text()).toContain(
-    '<meta name="den-kit-data-receiver" content="Example &amp; Co."><meta name="den-kit-data-contact" content="data@example.test"><meta name="den-kit-crash-reports" content="https://key@reports.test/7"></head>',
+    '<meta name="den-kit-data-receiver" content="Example &amp; Co."><meta name="den-kit-data-contact" content="data@example.test"><meta name="den-kit-data-policy" content="https://example.test/privacy"><meta name="den-kit-crash-reports" content="https://key@reports.test/7"></head>',
   );
   for (const bad of [
     { ...data, receiver: '' },
     { ...data, contact: 'not an address' },
+    { ...data, policy: 'http://example.test/privacy' },
     { ...data, crashReports: 'http://key@reports.test/7' },
     { ...data, crashReports: 'https://reports.test/7' },
   ])
@@ -60,6 +62,7 @@ it('reads back the values it writes, escaped', () => {
     data: {
       receiver: 'Example "Sound" <Co.>',
       contact: 'data@example.test',
+      policy: 'https://example.test/privacy?a=1&b=2',
       crashReports: 'https://key@reports.test/7',
     },
   };

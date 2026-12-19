@@ -12,6 +12,7 @@ import {
   editorParameters,
   mount,
   STORY_INSTALL,
+  STORY_POLICY,
   storyConsent,
   storySession,
 } from './story-frame.ts';
@@ -61,6 +62,10 @@ export const FirstLaunch: StoryObj = {
     await expect(view.getByRole('link', { name: 'See everything that is sent' })).toHaveAttribute(
       'href',
       DATA_LIST_URL,
+    );
+    await expect(view.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute(
+      'href',
+      STORY_POLICY,
     );
   },
 };

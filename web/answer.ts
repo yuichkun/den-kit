@@ -32,6 +32,8 @@ export interface PageOrigins {
     receiver: string;
     /** The email address a person writes to about their data. */
     contact: string;
+    /** The address of the receiver's privacy policy: an https page. */
+    policy: string;
     /** The Sentry DSN crash reports go to, or null to send none. */
     crashReports: string | null;
   } | null;
@@ -69,7 +71,7 @@ function checkOrigins({ page, work, account, data }: PageOrigins) {
     (!dataSettings(data) || (data.crashReports !== null && !crashDsn(data.crashReports)))
   )
     throw Error(
-      'answerPage needs, to send data: a receiver, an email address as the contact, and a Sentry DSN or null for crash reports.',
+      'answerPage needs, to send data: a receiver, an email address as the contact, the https address of the privacy policy, and a Sentry DSN or null for crash reports.',
     );
 }
 

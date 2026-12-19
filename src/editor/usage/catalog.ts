@@ -269,7 +269,7 @@ export const RECORDS = {
   },
   'ai.add': { attachments: 'count', sketch: 'flag', screen: 'flag' },
   'ai.tool': { tool: TOOLS, sub: 'flag', ok: 'flag' },
-  'link.open': { link: ['get-ai', 'data-list'] },
+  'link.open': { link: ['get-ai', 'data-list', 'data-policy'] },
   'workspace.state': {
     state: ['ready', 'failed', 'unavailable', 'off'],
     boot_ms: 'ms',

@@ -29,6 +29,7 @@ function device(initial: Record<string, string> = {}) {
       account: api.account,
       receiver: 'Example Inc.',
       contact: 'data@example.test',
+      policy: 'https://example.test/privacy',
       scope: 'install',
       crashes: on => crashes.push(on),
       header: () => ({ version: '1.2.3', host: 'web', lang: 'en-GB' }),
@@ -48,9 +49,9 @@ function device(initial: Record<string, string> = {}) {
 }
 
 describe('what a host offers', () => {
-  it('has no Consent when the release names no receiver or no contact, and leaves the account as it is', () => {
+  it('has no Consent when the release names no receiver, no contact or no privacy policy, and leaves the account as it is', () => {
     const { open, api } = device();
-    for (const parts of [{ receiver: null }, { contact: null }]) {
+    for (const parts of [{ receiver: null }, { contact: null }, { policy: null }]) {
       const opened = open(parts);
       expect(isAbsent(opened.consent)).toBe(true);
       expect(opened.account).toBe(api.account);
@@ -79,11 +80,12 @@ describe('what a host offers', () => {
     });
   });
 
-  it('names the receiver and the contact the release gives', () => {
+  it('names the receiver, the contact and the privacy policy the release gives', () => {
     const { consent } = device().open();
     expect(consent).toMatchObject({
       receiver: 'Example Inc.',
       contact: 'data@example.test',
+      policy: 'https://example.test/privacy',
       scope: 'install',
     });
   });

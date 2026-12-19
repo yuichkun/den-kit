@@ -863,6 +863,14 @@ onBeforeUnmount(() => {
                 Choose what den-kit may send to
                 <span class="as-written">{{ data.consent.receiver }}</span
                 >. It sends nothing you have not turned on.
+                <a
+                  :href="data.consent.policy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="settings-data-policy"
+                  @click="session.usage?.event('link.open', { link: 'data-policy' })"
+                  >Privacy policy</a
+                >
               </p>
             </div>
             <p v-if="data.unread" class="error" role="alert">
@@ -1553,10 +1561,14 @@ div.switch {
 }
 .switch a {
   justify-self: start;
-  color: var(--accent-text);
   font-size: 13px;
 }
-.switch a:focus-visible {
+.switch a,
+.intro a {
+  color: var(--accent-text);
+}
+.switch a:focus-visible,
+.intro a:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }

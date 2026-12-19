@@ -56,11 +56,13 @@ export interface ConsentParts {
   /** The host's account. Its service receives usage data, so a host without one sends none. */
   account: Account | Absent;
   /**
-   * Who receives the data, as den-kit's question names them, and the email address the person writes to
-   * about their data. A release or deployment that names neither sends nothing.
+   * Who receives the data, as den-kit's question names them, the email address the person writes to about
+   * their data, and the address of the receiver's privacy policy. A release or deployment that lacks one of
+   * them sends nothing.
    */
   receiver: string | null;
   contact: string | null;
+  policy: string | null;
   /** What one ID stands for in this host: this install of the app, or this browser. */
   scope: Consent['scope'];
   /** Turns the host's crash reports on and off; null in a host that has none. It is called with the answer once it is read, and with each change. */
@@ -93,13 +95,13 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export function pageConsent(parts: ConsentParts): PageConsent {
-  const { storage, receiver, contact } = parts;
+  const { storage, receiver, contact, policy } = parts;
   const base = part(parts.account);
   const kinds: DataKind[] =
-    receiver && contact
+    receiver && contact && policy
       ? DATA_KINDS.filter(kind => (kind === 'usage' ? !!base : !!parts.crashes))
       : [];
-  if (!receiver || !contact || !kinds.length)
+  if (!receiver || !contact || !policy || !kinds.length)
     return {
       consent: absent(),
       account: parts.account,
@@ -374,6 +376,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     kinds,
     receiver,
     contact,
+    policy,
     scope: parts.scope,
     async state() {
       await loaded;

@@ -18,6 +18,7 @@ const NAMES = {
   account: 'den-kit-account-origin',
   receiver: 'den-kit-data-receiver',
   contact: 'den-kit-data-contact',
+  policy: 'den-kit-data-policy',
   crashReports: 'den-kit-crash-reports',
 } as const;
 
@@ -31,6 +32,7 @@ export function deploymentMeta({ work, account, data }: Deployment): string {
     account,
     receiver: data?.receiver ?? null,
     contact: data?.contact ?? null,
+    policy: data?.policy ?? null,
     crashReports: data?.crashReports ?? null,
   };
   return (Object.keys(NAMES) as (keyof typeof NAMES)[])
@@ -51,6 +53,7 @@ export function readDeployment(document: Pick<Document, 'querySelector'>): Deplo
     data: dataSettings({
       receiver: read('receiver'),
       contact: read('contact'),
+      policy: read('policy'),
       crashReports: read('crashReports'),
     }),
   };
