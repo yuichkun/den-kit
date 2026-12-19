@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dataSettings } from '../consent/settings.ts';
 import { MAC_ARCHES, machoArch, type MacArch } from './mac-arch.ts';
 import { describeFailure, withNetworkRetries } from './notarize.ts';
 import { windowsSigning } from './package-desktop.ts';
@@ -293,6 +294,19 @@ export function checkAccount(metadata: Record<string, unknown>) {
   }
 }
 
+/** A release carries who receives usage data and crash reports, and where crash reports go (RELEASE.md). */
+export function checkData(metadata: Record<string, unknown>) {
+  const data = dataSettings({
+    receiver: metadata.denKitDataReceiver,
+    contact: metadata.denKitDataContact,
+    crashReports: metadata.denKitCrashReports,
+  });
+  assert.ok(
+    data?.crashReports,
+    'The package does not say who receives usage data and crash reports. Set KIT_DATA_RECEIVER, KIT_DATA_CONTACT and KIT_CRASH_REPORTS when building a release.',
+  );
+}
+
 export async function checkArtifacts(
   dir: string,
   options: { signed: boolean; notarized: boolean; team?: string; version: string },
@@ -325,9 +339,11 @@ if (import.meta.main) {
     const version = JSON.parse(readFileSync(join(root, '.desktop-build/app/package.json'), 'utf8'))
       .version as string;
     // Verify what ships, including both Mac architectures, against the checkout requested by Actions,
-    // and with --account, that it carries the release's account service.
+    // with --account, that it carries the release's account service, and with --data, that it says who
+    // receives usage data and crash reports.
     const account = args.includes('--account');
-    if (process.env.GITHUB_SHA || account) {
+    const data = args.includes('--data');
+    if (process.env.GITHUB_SHA || account || data) {
       const resources =
         process.platform === 'win32'
           ? [join(dir, 'win-unpacked/resources')]
@@ -337,6 +353,7 @@ if (import.meta.main) {
         if (process.env.GITHUB_SHA)
           assert.equal(pkg.denKitCommit, process.env.GITHUB_SHA, 'Unexpected packaged commit.');
         if (account) checkAccount(pkg);
+        if (data) checkData(pkg);
       }
     }
     if (process.platform === 'win32') {

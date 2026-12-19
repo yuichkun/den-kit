@@ -8,7 +8,11 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { checkAccount, checkWindowsArtifacts } from '../../../scripts/check-desktop-artifacts.ts';
+import {
+  checkAccount,
+  checkData,
+  checkWindowsArtifacts,
+} from '../../../scripts/check-desktop-artifacts.ts';
 import { windowsReleaseConfig, windowsTestConfig } from '../../../scripts/package-desktop.ts';
 
 vi.mock('node:child_process', async importOriginal => ({
@@ -236,6 +240,25 @@ it('requires a release to carry the account service it was given', () => {
     { ...values, denKitAccountApi: 'https://account.test/v1' },
   ])
     expect(() => checkAccount(bad)).toThrow('Set KIT_ACCOUNT_API and KIT_WEB_ORIGIN');
+});
+
+it('requires a release to say who receives usage data and crash reports', () => {
+  const values = {
+    denKitDataReceiver: 'Example Studio',
+    denKitDataContact: 'privacy@example.com',
+    denKitCrashReports: 'https://key@reports.test/7',
+  };
+  expect(() => checkData(values)).not.toThrow();
+  for (const bad of [
+    {},
+    { ...values, denKitDataReceiver: '' },
+    { ...values, denKitDataContact: 'not an address' },
+    { ...values, denKitCrashReports: undefined },
+    { ...values, denKitCrashReports: 'https://reports.test/7' },
+  ])
+    expect(() => checkData(bad)).toThrow(
+      'Set KIT_DATA_RECEIVER, KIT_DATA_CONTACT and KIT_CRASH_REPORTS',
+    );
 });
 
 it('never falls back to unsigned when signing was requested or misconfigured', () => {
