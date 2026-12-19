@@ -15,8 +15,10 @@
 // one of its files, and a page on an origin the browser does not let play, say so
 // instead of offering to play, and a page opened as a file says how to open it. A
 // Sampler whose gate was left on plays its sound as the page starts. A shared
-// build plays inside the link page and its code part reads the sound. Needs den-kit's
-// player build (vp run build makes dist/player/).
+// build plays inside the link page and its code part reads the sound, and the player
+// reports its first sound once to the address the link page names; a build on a static
+// server, opened without one, reports nowhere. Needs den-kit's player build (vp run build
+// makes dist/player/).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -103,6 +105,8 @@ const withoutText = (doc: { files: Record<string, object> }) => ({
   ),
 });
 const servers: Server[] = [];
+/** The requests other than GET and HEAD that the static servers got. */
+const sent: string[] = [];
 /** Serves the files; a path in `stalled` is never answered. */
 async function serve(
   files: Map<string, Uint8Array>,
@@ -110,6 +114,7 @@ async function serve(
   stalled: string[] = [],
 ) {
   const server = createServer((req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') sent.push(`${req.method} ${req.url}`);
     const path =
       decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname.slice(1)) || 'index.html';
     if (stalled.includes(path)) return;
@@ -165,19 +170,29 @@ async function playShare(page: Page, build: Map<string, Uint8Array>) {
     player: `http://player.localhost:${port}`,
     parts: `http://parts.localhost:${port}`,
   };
+  /** The player's reports of its first sound, as the share's server gets them. */
+  const played: { origin: string | null; body: string }[] = [];
   async function handle(request: Request) {
-    const { origin } = new URL(request.url);
+    const { origin, pathname } = new URL(request.url);
     if (origin === link)
       return new Response(
-        `<iframe width="900" height="650" allow="midi" src="${origins.player}/?parts=${origins.parts}/parts/"></iframe>`,
+        `<iframe width="900" height="650" allow="midi" src="${origins.player}/?parts=${origins.parts}/parts/&played=/played"></iframe>`,
         { headers: { 'content-type': 'text/html' } },
       );
+    if (origin === origins.player && pathname === '/played' && request.method === 'POST') {
+      played.push({ origin: request.headers.get('origin'), body: await request.text() });
+      return new Response(null, { status: 204 });
+    }
     return answerShare(request, origin === origins.player ? 'player' : 'parts', origins, files);
   }
   await page.goto(link);
   const player = page.frameLocator('iframe');
   await player.getByTestId('player-start').click();
   await player.locator('[data-testid=player][data-state=playing]').waitFor();
+  // The first sound is reported from the player's own page, with nothing in it.
+  for (let waited = 0; !played.length && waited < 10_000; waited += 50)
+    await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(played, [{ origin: origins.player, body: '' }]);
   await player.locator('[data-element=meter1] [data-code-state=ready]').waitFor();
   const meter = page
     .frames()
@@ -194,6 +209,7 @@ async function playShare(page: Page, build: Map<string, Uint8Array>) {
     { timeout: 10_000 },
   );
   await page.keyboard.up('a');
+  assert.equal(played.length, 1, 'the first sound is reported once');
 }
 
 let h: Harness;
@@ -455,6 +471,8 @@ describe('the playable build', () => {
       );
       const manifest = await (await fetch(`${site}/build.json`)).text();
       assert.equal(manifest, new TextDecoder().decode(build.get('build.json')));
+      // Opened without ?played=, the page reports its sound nowhere.
+      assert.deepEqual(sent, []);
       await playShare(player, build);
       assert.deepEqual(playerErrors, []);
       assert.deepEqual(errors, []);
