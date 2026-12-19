@@ -1,0 +1,493 @@
+// The Consent (src/host/consent.ts) of a host whose page keeps the person's answer and sends
+// what it allows: the desktop app and the browser editor. The answer is one record of the
+// host's storage (answers.ts says what it holds and how it changes). Usage records wait in
+// the host's storage and go to the host's account service (queue.ts, sender.ts), which is
+// also asked for the signed-in person's answer, told the answer given here, and asked to
+// delete what a device sent when the answer turns to no.
+//
+// Nothing is read from the account service or sent to it before den-kit first asks for the
+// state, starts a run or changes the answer, so a page that den-kit does not start in (a
+// second window) leaves the record and the waiting records alone.
+import type { Absent, Account, Storage } from '../src/host/index.ts';
+import {
+  DATA_KINDS,
+  type Consent,
+  type ConsentState,
+  type DataKind,
+  type UsageRun,
+} from '../src/host/consent.ts';
+import { absent, part } from '../src/host/part.ts';
+import { isUsageRecord, type UsageValue } from '../src/host/usage.ts';
+import {
+  CONSENT_KEY,
+  accountHas,
+  accountSays,
+  answered,
+  inForce,
+  nothingKept,
+  readAnswer,
+  readKept,
+  runBegins,
+  signedIn,
+  signedOut,
+  stateOf,
+  told,
+  type Kept,
+  type Lost,
+} from './answers.ts';
+import { usageValues } from './header.ts';
+import { Sender } from './sender.ts';
+
+export const WAIT = {
+  /** How long den-kit's question waits for the answer of the signed-in person's account before it is asked. */
+  accountMs: 3000,
+  /** A request to the account service is given up when it has had no answer for this long. */
+  requestMs: 15_000,
+  /** After a request that failed, the next is made this much later: twice as long after each failure, up to the longest. */
+  retryMs: 60_000,
+  longestRetryMs: 30 * 60_000,
+  /** Counts of records let go are written this long after the first that is not written. */
+  countMs: 2000,
+} as const;
+
+export interface ConsentParts {
+  storage: Pick<Storage, 'read' | 'write' | 'remove' | 'keys'>;
+  /** The host's account. Its service receives usage data, so a host without one sends none. */
+  account: Account | Absent;
+  /**
+   * Who receives the data, as den-kit's question names them, and the email address the person writes to
+   * about their data. A release or deployment that names neither sends nothing.
+   */
+  receiver: string | null;
+  contact: string | null;
+  /** Turns the host's crash reports on and off; null in a host that has none. It is called with the answer once it is read, and with each change. */
+  crashes: ((on: boolean) => void) | null;
+  /** What a run says about den-kit and the device (header.ts). */
+  header(): Record<string, UsageValue>;
+  now?(): number;
+  uuid?(): string;
+  /** Runs `run` after `ms`; the result cancels it. */
+  later?(run: () => void, ms: number): () => void;
+}
+
+export interface PageConsent {
+  consent: Consent | Absent;
+  /** The host's account for den-kit: the same, watched for the person signing in and out. */
+  account: Account | Absent;
+  /**
+   * Tries to send the records that wait and keeps the rest in the host's storage, for at most `ms`. A host
+   * that is asked before it closes calls it then.
+   */
+  flush(ms: number): Promise<void>;
+  /**
+   * For a page that goes away without its host being asked (a browser tab): what waits is sent as the page
+   * goes. Call it once den-kit has started, so that what den-kit records as the page goes is already there.
+   */
+  followPage(page: Pick<EventTarget, 'addEventListener'>): void;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export function pageConsent(parts: ConsentParts): PageConsent {
+  const { storage, receiver, contact } = parts;
+  const base = part(parts.account);
+  const kinds: DataKind[] =
+    receiver && contact
+      ? DATA_KINDS.filter(kind => (kind === 'usage' ? !!base : !!parts.crashes))
+      : [];
+  if (!receiver || !contact || !kinds.length)
+    return {
+      consent: absent(),
+      account: parts.account,
+      flush: async () => undefined,
+      followPage: () => undefined,
+    };
+
+  const now = parts.now ?? (() => Date.now());
+  const uuid = parts.uuid ?? (() => crypto.randomUUID());
+  const later =
+    parts.later ??
+    ((run: () => void, ms: number) => {
+      const timer = setTimeout(run, ms);
+      return () => clearTimeout(timer);
+    });
+  const env = { now, uuid };
+  const sleep = (ms: number) => new Promise<void>(resolve => void later(resolve, ms));
+  const timeout = () => AbortSignal.timeout(WAIT.requestMs);
+  const offers = (kind: DataKind) => kinds.includes(kind);
+
+  /** What den-kit is told: the state, without what this host does not send. */
+  const visible = (of: Kept): ConsentState => {
+    const state = stateOf(of);
+    return state.is === 'asking'
+      ? state
+      : {
+          ...state,
+          usage: offers('usage') ? state.usage : null,
+          crashes: offers('crashes') && state.crashes,
+          untold: state.untold.filter(offers),
+        };
+  };
+  const crashesOn = (of: Kept) => {
+    const state = visible(of);
+    return state.is === 'answered' && state.crashes;
+  };
+
+  let kept: Kept = nothingKept();
+  /** What den-kit was last told, to tell it only of what changes that. */
+  let shown = '';
+  const loaded: Promise<void> = storage.read(CONSENT_KEY).then(text => {
+    kept = readKept(text);
+    shown = JSON.stringify(visible(kept));
+    parts.crashes?.(crashesOn(kept));
+  });
+  // Whoever asks for the state is told that the record could not be read.
+  loaded.catch(() => undefined);
+
+  const listeners = new Set<() => void>();
+  let written: Promise<void> = Promise.resolve();
+  /** The run records are taken of, and that run while it has no record yet: it is given again. */
+  let current: string | null = null;
+  let fresh: UsageRun | null = null;
+  /** den-kit has asked for something: the account service may be asked from now on. */
+  let started = false;
+  /** The account's answer is to be read. */
+  let unread = false;
+  /** Installs the receiver has deleted since den-kit opened. */
+  const forgotten = new Set<string>();
+  let clearing: Promise<void> = Promise.resolve();
+  let tending: Promise<void> | null = null;
+  let retry: (() => void) | null = null;
+  let tries = 0;
+  /** Records let go that are not in the record yet. */
+  let uncounted: Partial<Lost> = {};
+  let counting: (() => void) | null = null;
+
+  /** The one place the kept record changes: it is written, and what follows from the change is done. */
+  function change(next: Kept): Promise<void> {
+    if (next === kept) return written;
+    const before = kept;
+    kept = next;
+    if (before.install?.id !== next.install?.id) {
+      // Records are of an install: with another one, or none, the run is over.
+      current = null;
+      fresh = null;
+      sender?.end();
+      // Without usage data nothing waits to be sent.
+      if (!next.install && sender)
+        clearing = clearing.then(() => sender.clear()).catch(() => undefined);
+    }
+    if (crashesOn(before) !== crashesOn(next)) parts.crashes?.(crashesOn(next));
+    const text = JSON.stringify(next);
+    written = written.catch(() => undefined).then(() => storage.write(CONSENT_KEY, text));
+    written.catch(() => undefined);
+    const state = JSON.stringify(visible(next));
+    if (state !== shown) {
+      shown = state;
+      for (const listener of listeners) listener();
+    }
+    tend();
+    return written;
+  }
+
+  /** Counts records let go. The record is written a moment later, so many in a row are one write. */
+  function lose(what: keyof Lost, count: number) {
+    if (count <= 0) return;
+    uncounted[what] = (uncounted[what] ?? 0) + count;
+    counting ??= later(tally, WAIT.countMs);
+  }
+  /** Puts the counts in the record. */
+  function tally() {
+    counting?.();
+    counting = null;
+    const { dropped = 0, invalid = 0, off = 0 } = uncounted;
+    uncounted = {};
+    if (dropped || invalid || off)
+      void change({
+        ...kept,
+        lost: {
+          dropped: kept.lost.dropped + dropped,
+          invalid: kept.lost.invalid + invalid,
+          off: kept.lost.off + off,
+        },
+      });
+  }
+
+  const sender: Sender | null =
+    base &&
+    new Sender({
+      storage,
+      now,
+      uuid,
+      later,
+      fetch: (path, init) => base.fetch(path, init),
+      ours: install => kept.used.includes(install),
+      dropped: count => lose('dropped', count),
+      refused: count => lose('invalid', count),
+      stopped(off) {
+        const same =
+          off === '*' || kept.off === '*'
+            ? off === kept.off
+            : off.length === kept.off.length && off.every(name => kept.off.includes(name));
+        if (same) return;
+        void change({ ...kept, off: off === '*' ? '*' : [...off] });
+        if (off === '*') {
+          // The receiver takes nothing: the run is over, and nothing waits.
+          current = null;
+          fresh = null;
+          sender?.end();
+          void sender?.clear();
+        } else lose('off', sender?.strip(off) ?? 0);
+      },
+      accountOff() {
+        unread = true;
+        tend();
+      },
+    });
+
+  /** Reads the signed-in person's answer from the account service. */
+  async function look(account: Account) {
+    const response = await account.fetch('/v1/consent', { signal: timeout() });
+    if (response.status === 401) {
+      unread = false;
+      void change(signedOut(kept, env));
+      return;
+    }
+    const body: unknown = response.ok ? await response.json() : null;
+    if (!isObject(body) || !('consent' in body)) throw new Error('The answer could not be read.');
+    unread = false;
+    void change(accountSays(signedIn(kept), readAnswer(body.consent), env));
+  }
+
+  /** Gives the account service the answer given here. */
+  async function put(account: Account) {
+    if (kept.account?.is !== 'unsent') return;
+    const { answer } = kept.account;
+    const response = await account.fetch('/v1/consent', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(answer),
+      signal: timeout(),
+    });
+    if (response.status === 401) void change(signedOut(kept, env));
+    else if (!response.ok) throw new Error('The answer could not be kept.');
+    else void change(accountHas(kept, answer));
+  }
+
+  /** Has the receiver delete everything an install sent. */
+  async function forget(account: Account, install: string) {
+    const response = await account.fetch('/v1/usage/forget', {
+      method: 'POST',
+      body: JSON.stringify({ install }),
+      signal: timeout(),
+    });
+    if (response.status !== 204) throw new Error('The records could not be deleted.');
+    forgotten.add(install);
+    // A request with records of this install that got no answer may reach the receiver yet: the receiver is
+    // asked again the next time den-kit opens.
+    if (!sender?.unsure.has(install))
+      void change({ ...kept, forgetting: kept.forgetting.filter(id => id !== install) });
+  }
+
+  const toForget = () => kept.forgetting.filter(install => !forgotten.has(install));
+
+  /**
+   * Does what is owed to the account service: reading the account's answer, giving it the one given here, and
+   * having deleted what the person asked to be. What fails is tried again later, and the next time den-kit opens.
+   */
+  function tend(now = false) {
+    // What the person has just done is not kept waiting for a request that failed earlier.
+    if (now) {
+      retry?.();
+      retry = null;
+    }
+    if (!base || !started || tending || retry) return;
+    if (!unread && kept.account?.is !== 'unsent' && !toForget().length) return;
+    tending = (async () => {
+      try {
+        // A deletion is asked for once no request with records is on its way.
+        await clearing;
+        if (unread) await look(base);
+        await put(base);
+        for (const install of toForget()) await forget(base, install);
+        tries = 0;
+      } catch {
+        tries++;
+        retry = later(
+          () => {
+            retry = null;
+            tend();
+          },
+          Math.min(WAIT.longestRetryMs, WAIT.retryMs * 2 ** (tries - 1)),
+        );
+      } finally {
+        tending = null;
+      }
+    })();
+    // What came to be owed meanwhile.
+    void tending.then(() => tend());
+  }
+
+  function start() {
+    if (started) return;
+    started = true;
+    if (kept.account) unread = true;
+    tend();
+  }
+
+  let first: Promise<void> | null = null;
+  /**
+   * Before den-kit asks its question: the person may be signed in, with an account that has answered it
+   * elsewhere.
+   */
+  const firstLook = () =>
+    (first ??= (async () => {
+      if (base && !kept.account) {
+        try {
+          if ((await base.state()).signedIn) {
+            unread = true;
+            void change(signedIn(kept));
+          }
+        } catch {
+          /* not known: den-kit asks */
+        }
+      }
+      tend();
+      await tending;
+    })());
+
+  /** The person is seen to be signed in or out, by what the account service answered den-kit. */
+  const seen = (isIn: boolean) =>
+    void loaded
+      .then(() => {
+        start();
+        if (!isIn) return void change(signedOut(kept, env));
+        // The account's answer is read again each time: it may have changed elsewhere.
+        unread = true;
+        void change(signedIn(kept));
+        tend(true);
+      })
+      .catch(() => undefined);
+
+  const consent: Consent = {
+    kinds,
+    receiver,
+    contact,
+    async state() {
+      await loaded;
+      start();
+      if (!inForce(kept)) await Promise.race([firstLook(), sleep(WAIT.accountMs)]);
+      return visible(kept);
+    },
+    async set(choice) {
+      await loaded;
+      start();
+      await change(
+        answered(
+          kept,
+          { usage: choice.usage && offers('usage'), crashes: choice.crashes && offers('crashes') },
+          env,
+        ),
+      );
+      tend(true);
+    },
+    async told() {
+      await loaded;
+      await change(told(kept));
+    },
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    async run() {
+      await loaded;
+      start();
+      if (!sender || !offers('usage') || !kept.install) return null;
+      await sender.open();
+      tally();
+      const install = kept.install;
+      const answer = inForce(kept)?.answer;
+      if (!install || !answer) return null;
+      if (fresh?.install === install.id) return fresh;
+      const id = uuid();
+      const header = {
+        install: install.id,
+        run: id,
+        app: usageValues({
+          ...parts.header(),
+          first_month: install.month,
+          run_n: install.runs + 1,
+          consent: answer.version,
+        }),
+      };
+      // The receiver had stopped every record: whether it still does is asked with a batch of none.
+      const off = kept.off === '*' ? await sender.ask(header) : kept.off;
+      if (off === null || off === '*' || kept.install?.id !== install.id) return null;
+      const run: UsageRun = {
+        id,
+        install: install.id,
+        began: install.began,
+        off: [...off],
+        lost: kept.lost,
+      };
+      void change(runBegins(kept));
+      sender.begin(header);
+      current = id;
+      fresh = run;
+      return run;
+    },
+    record(run, record) {
+      if (!sender || run !== current || !isUsageRecord(record)) return;
+      fresh = null;
+      if (kept.off === '*' || kept.off.includes(record.name)) lose('off', 1);
+      else sender.take(record);
+    },
+  };
+
+  const account: Account | Absent = base
+    ? {
+        async state() {
+          const state = await base.state();
+          seen(state.signedIn);
+          return state;
+        },
+        signIn: returnTo => base.signIn(returnTo),
+        async signOut() {
+          await base.signOut();
+          seen(false);
+        },
+        fetch: (path, init) => base.fetch(path, init),
+        shareUrl: id => base.shareUrl(id),
+        openShare: id => base.openShare(id),
+      }
+    : parts.account;
+
+  return {
+    consent,
+    account,
+    async flush(ms) {
+      await Promise.race([
+        loaded
+          .then(() => {
+            tally();
+            return Promise.all([sender?.flush(), written]);
+          })
+          .catch(() => undefined),
+        sleep(ms),
+      ]);
+    },
+    followPage(page) {
+      if (!sender) return;
+      page.addEventListener('pagehide', () => {
+        tally();
+        sender.leave(true);
+      });
+      page.addEventListener('pageshow', event => {
+        if ((event as PageTransitionEvent).persisted) sender.leave(false);
+      });
+      // A hidden page may be closed without being told.
+      page.addEventListener('visibilitychange', () => void sender.keep());
+    },
+  };
+}

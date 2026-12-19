@@ -1,0 +1,303 @@
+// What a device keeps about the person's answer to den-kit's question about data
+// (src/host/consent.ts), and how it changes: with an answer given here, with a sign-in and
+// the answer the person's account has, and with a sign-out. No function here reads or
+// writes anything: page.ts keeps the record in the host's storage and talks to the account
+// service, and the desktop app's main process reads the record to know whether crash
+// reports are on.
+//
+// The answer in force is the account's while the person is signed in and the account has
+// one, and the device's own otherwise. Usage data is sent under a random install ID that
+// exists only while the answer in force allows usage data. The ID is made anew each time
+// that starts, and at a sign-out, so that what a device sends after it is not linked to the
+// account.
+import {
+  CONSENT_VERSION,
+  DATA_KINDS,
+  type ConsentState,
+  type DataChoice,
+  type DataKind,
+  type UsageBegan,
+} from '../src/host/consent.ts';
+import { UUID } from '../src/host/usage.ts';
+
+/** The record of the host's storage that holds a Kept. */
+export const CONSENT_KEY = 'den-kit:consent';
+
+/** An answer, and the version of the question it answers. */
+export interface Answer extends DataChoice {
+  version: number;
+}
+
+/** What a device knows of the signed-in person's answer at the account service. */
+export type OfAccount =
+  /** Not read yet, or the account has no answer to the question den-kit asks now. */
+  | { is: 'unknown' }
+  /** As the account service has it. */
+  | { is: 'read'; answer: Answer }
+  /** Given on this device, and not at the account service yet. */
+  | { is: 'unsent'; answer: Answer };
+
+/** The install whose records a device sends. */
+export interface Install {
+  id: string;
+  /** How it came to send usage data, until its first run has said so. */
+  began: UsageBegan | null;
+  /** The month it began in, such as 2026-12 (UTC), and how many runs it has had. */
+  month: string;
+  runs: number;
+}
+
+/** Records let go unsent: too many or too old ones waited, the receiver refused them, or it had stopped their names. */
+export interface Lost {
+  dropped: number;
+  invalid: number;
+  off: number;
+}
+
+export interface Kept {
+  /** The answer given on this device. */
+  device: Answer | null;
+  /** While the person is signed in, as last seen: their account's answer. Null while they are signed out. */
+  account: OfAccount | null;
+  /** The install usage data is sent as. Set while the answer in force allows usage data, and only then. */
+  install: Install | null;
+  /** Every install ID this device has sent records as and has not asked to have deleted. */
+  used: string[];
+  /** Install IDs whose records the receiver is still to delete. */
+  forgetting: string[];
+  /** What the account's answer turned on here that the person has not been told of. */
+  untold: DataKind[];
+  /** The record names the receiver has stopped; `*` when it has stopped all. */
+  off: string[] | '*';
+  /** Records let go unsent since the last run began. */
+  lost: Lost;
+}
+
+export interface Env {
+  uuid(): string;
+  now(): number;
+}
+
+export const nothingKept = (): Kept => ({
+  device: null,
+  account: null,
+  install: null,
+  used: [],
+  forgetting: [],
+  untold: [],
+  off: [],
+  lost: { dropped: 0, invalid: 0, off: 0 },
+});
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const ids = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((id): id is string => typeof id === 'string' && UUID.test(id))
+    : [];
+const BEGAN: readonly string[] = ['first', 'settings', 'account', 'signout'];
+
+/** An answer as it was written here or as the account service gives it, or null when it is not one. */
+export function readAnswer(value: unknown): Answer | null {
+  return isObject(value) &&
+    typeof value.usage === 'boolean' &&
+    typeof value.crashes === 'boolean' &&
+    isCount(value.version) &&
+    value.version >= 1
+    ? { usage: value.usage, crashes: value.crashes, version: value.version }
+    : null;
+}
+
+function readOfAccount(value: unknown): OfAccount | null {
+  if (!isObject(value)) return null;
+  const answer = readAnswer(value.answer);
+  if ((value.is === 'read' || value.is === 'unsent') && answer) return { is: value.is, answer };
+  return { is: 'unknown' };
+}
+
+function readInstall(value: unknown): Install | null {
+  if (!isObject(value) || typeof value.id !== 'string' || !UUID.test(value.id)) return null;
+  return {
+    id: value.id,
+    began:
+      typeof value.began === 'string' && BEGAN.includes(value.began)
+        ? (value.began as UsageBegan)
+        : null,
+    month: typeof value.month === 'string' && /^\d{4}-\d{2}$/.test(value.month) ? value.month : '',
+    runs: isCount(value.runs) ? value.runs : 0,
+  };
+}
+
+/**
+ * A kept record as it was written. One that cannot be read, or that does not hold together, counts as no
+ * answer: den-kit asks again, and sends nothing until then.
+ */
+export function readKept(text: string | null): Kept {
+  let data: unknown;
+  try {
+    data = text === null ? null : JSON.parse(text);
+  } catch {
+    data = null;
+  }
+  if (!isObject(data)) return nothingKept();
+  const lost = isObject(data.lost) ? data.lost : {};
+  const untold: unknown = data.untold;
+  const kept: Kept = {
+    device: readAnswer(data.device),
+    account: readOfAccount(data.account),
+    install: readInstall(data.install),
+    used: ids(data.used),
+    forgetting: ids(data.forgetting),
+    untold: DATA_KINDS.filter(kind => Array.isArray(untold) && untold.includes(kind)),
+    off:
+      data.off === '*'
+        ? '*'
+        : Array.isArray(data.off)
+          ? data.off.filter((name): name is string => typeof name === 'string')
+          : [],
+    lost: {
+      dropped: isCount(lost.dropped) ? lost.dropped : 0,
+      invalid: isCount(lost.invalid) ? lost.invalid : 0,
+      off: isCount(lost.off) ? lost.off : 0,
+    },
+  };
+  const usage = inForce(kept)?.answer.usage ?? false;
+  return usage === !!kept.install
+    ? kept
+    : { ...kept, device: null, account: kept.account && { is: 'unknown' }, install: null };
+}
+
+/** An answer to the question den-kit asks now, or to a later one, which covers it. */
+const usable = (answer: Answer | null): answer is Answer =>
+  !!answer && answer.version >= CONSENT_VERSION;
+
+/** The answer in force, and whose it is; null while the person has not answered. */
+export function inForce(kept: Kept): { of: 'device' | 'account'; answer: Answer } | null {
+  if (kept.account && kept.account.is !== 'unknown' && usable(kept.account.answer))
+    return { of: 'account', answer: kept.account.answer };
+  return usable(kept.device) ? { of: 'device', answer: kept.device } : null;
+}
+
+/** What den-kit is told (src/host/consent.ts, ConsentState). */
+export function stateOf(kept: Kept): ConsentState {
+  const force = inForce(kept);
+  if (!force) return { is: 'asking' };
+  return {
+    is: 'answered',
+    of: force.of,
+    usage: force.answer.usage && kept.install ? { install: kept.install.id } : null,
+    crashes: force.answer.crashes,
+    untold: kept.untold,
+  };
+}
+
+/** Gives usage data an install while the answer in force allows it, and none while it does not. */
+function settle(kept: Kept, how: UsageBegan, env: Env): Kept {
+  const usage = inForce(kept)?.answer.usage ?? false;
+  if (usage === !!kept.install) return kept;
+  if (!usage) return { ...kept, install: null };
+  const install: Install = {
+    id: env.uuid(),
+    began: how,
+    month: new Date(env.now()).toISOString().slice(0, 7),
+    runs: 0,
+  };
+  return { ...kept, install, used: [...kept.used, install.id] };
+}
+
+/**
+ * The person answers den-kit's question, or changes the answer in Settings. Signed in, it becomes their
+ * account's answer; a change in Settings then leaves the device's own answer as it is, except that what the
+ * person turns off is off there too. Turning usage data off has everything this device sent deleted.
+ */
+export function answered(kept: Kept, choice: DataChoice, env: Env): Kept {
+  const first = !inForce(kept);
+  const given: Answer = { usage: choice.usage, crashes: choice.crashes, version: CONSENT_VERSION };
+  const device =
+    !kept.account || first
+      ? given
+      : usable(kept.device)
+        ? {
+            ...kept.device,
+            usage: kept.device.usage && given.usage,
+            crashes: kept.device.crashes && given.crashes,
+          }
+        : kept.device;
+  const next = settle(
+    {
+      ...kept,
+      device,
+      account: kept.account && { is: 'unsent', answer: given },
+      untold: [],
+    },
+    first ? 'first' : 'settings',
+    env,
+  );
+  return given.usage
+    ? next
+    : { ...next, forgetting: [...new Set([...next.forgetting, ...next.used])], used: [] };
+}
+
+/** The person has been told what the account's answer turned on here. */
+export function told(kept: Kept): Kept {
+  return kept.untold.length ? { ...kept, untold: [] } : kept;
+}
+
+/** The person is seen to be signed in. Their account's answer is not known yet, so the device's stays in force. */
+export function signedIn(kept: Kept): Kept {
+  return kept.account ? kept : { ...kept, account: { is: 'unknown' } };
+}
+
+/**
+ * What the account service has as the signed-in person's answer (null: none). One that answers the question
+ * den-kit asks now is in force from now on; without one, the device's answer becomes the account's.
+ */
+export function accountSays(kept: Kept, answer: Answer | null, env: Env): Kept {
+  // What was given here and has not reached the service yet is newer than what the service has.
+  if (!kept.account || kept.account.is === 'unsent') return kept;
+  if (!usable(answer))
+    return {
+      ...kept,
+      account: usable(kept.device) ? { is: 'unsent', answer: kept.device } : { is: 'unknown' },
+    };
+  const before = inForce(kept)?.answer;
+  const next = settle({ ...kept, account: { is: 'read', answer } }, 'account', env);
+  return {
+    ...next,
+    untold: DATA_KINDS.filter(
+      kind => answer[kind] && (kept.untold.includes(kind) || !before?.[kind]),
+    ),
+  };
+}
+
+/** The account service has the answer that was given here. */
+export function accountHas(kept: Kept, answer: Answer): Kept {
+  const mine = kept.account?.is === 'unsent' ? kept.account.answer : null;
+  return mine &&
+    mine.usage === answer.usage &&
+    mine.crashes === answer.crashes &&
+    mine.version === answer.version
+    ? { ...kept, account: { is: 'read', answer: mine } }
+    : kept;
+}
+
+/**
+ * The person is seen to be signed out. The device's own answer is in force again, and usage data goes on under
+ * a new install ID, so that what is sent from now on is not linked to the account.
+ */
+export function signedOut(kept: Kept, env: Env): Kept {
+  if (!kept.account) return kept;
+  return settle({ ...kept, account: null, untold: [], install: null }, 'signout', env);
+}
+
+/** A run of the install begins: it says how the install began and what was lost, and neither is said again. */
+export function runBegins(kept: Kept): Kept {
+  if (!kept.install) return kept;
+  return {
+    ...kept,
+    install: { ...kept.install, began: null, runs: kept.install.runs + 1 },
+    lost: { dropped: 0, invalid: 0, off: 0 },
+  };
+}

@@ -1,0 +1,592 @@
+// The Consent of a host whose page keeps the answer: what den-kit is told, what reaches the
+// account service and when, and what happens to the records as the answer, the account and
+// the receiver change.
+import { describe, expect, it } from 'vite-plus/test';
+import { CONSENT_VERSION } from '../../../src/host/consent.ts';
+import { absent, isAbsent } from '../../../src/host/part.ts';
+import type { Account, Consent } from '../../../src/host/index.ts';
+import { CONSENT_KEY } from '../../../consent/answers.ts';
+import { WAIT, pageConsent, type ConsentParts } from '../../../consent/page.ts';
+import { QUEUE_PREFIX } from '../../../consent/queue.ts';
+import { SEND } from '../../../consent/sender.ts';
+import { clock, id, memory, record, service, settle } from './fakes.ts';
+
+const yes = { usage: true, crashes: true };
+const answer = (usage: boolean, crashes: boolean) => ({ usage, crashes, version: CONSENT_VERSION });
+
+/** A device: its storage and its account service stay while den-kit is opened again (`open`). */
+function device(initial: Record<string, string> = {}) {
+  const store = memory(initial);
+  const time = clock();
+  const api = service();
+  let made = 0;
+  const uuid = () => `00000000-0000-4000-8000-${String(++made).padStart(12, '0')}`;
+  const open = (parts: Partial<ConsentParts> = {}) => {
+    const crashes: boolean[] = [];
+    const page = new EventTarget();
+    const opened = pageConsent({
+      storage: store.storage,
+      account: api.account,
+      receiver: 'Example Inc.',
+      contact: 'data@example.test',
+      crashes: on => crashes.push(on),
+      header: () => ({ version: '1.2.3', host: 'web', lang: 'en-GB' }),
+      now: time.now,
+      uuid,
+      later: time.later,
+      ...parts,
+    });
+    const changes = { count: 0 };
+    const consent = opened.consent as Consent;
+    if (!isAbsent(opened.consent)) consent.onChange(() => changes.count++);
+    return { ...opened, consent, account: opened.account as Account, crashes, changes, page };
+  };
+  const kept = () => JSON.parse(store.records.get(CONSENT_KEY) ?? 'null');
+  const waiting = () => [...store.records.keys()].filter(key => key.startsWith(QUEUE_PREFIX));
+  return { ...store, time, api, open, kept, waiting };
+}
+
+describe('what a host offers', () => {
+  it('has no Consent when the release names no receiver or no contact, and leaves the account as it is', () => {
+    const { open, api } = device();
+    for (const parts of [{ receiver: null }, { contact: null }]) {
+      const opened = open(parts);
+      expect(isAbsent(opened.consent)).toBe(true);
+      expect(opened.account).toBe(api.account);
+    }
+  });
+
+  it('has no Consent when it can send nothing', () => {
+    const { open } = device();
+    expect(isAbsent(open({ account: absent(), crashes: null }).consent)).toBe(true);
+  });
+
+  it('sends usage data only with an account service, and crash reports only where the host has them', async () => {
+    const { open } = device();
+    const noAccount = open({ account: absent() });
+    expect(noAccount.consent.kinds).toEqual(['crashes']);
+    await noAccount.consent.set(yes);
+    expect(await noAccount.consent.state()).toMatchObject({ usage: null, crashes: true });
+    expect(await noAccount.consent.run()).toBeNull();
+
+    const noCrashes = device().open({ crashes: null });
+    expect(noCrashes.consent.kinds).toEqual(['usage']);
+    await noCrashes.consent.set(yes);
+    expect(await noCrashes.consent.state()).toMatchObject({
+      usage: { install: id(1) },
+      crashes: false,
+    });
+  });
+
+  it('names the receiver and the contact the release gives', () => {
+    const { consent } = device().open();
+    expect(consent).toMatchObject({ receiver: 'Example Inc.', contact: 'data@example.test' });
+  });
+});
+
+describe('before the person answers', () => {
+  it('asks, and sends nothing', async () => {
+    const { open, api, records, time } = device();
+    const { consent, crashes } = open();
+    expect(await consent.state()).toEqual({ is: 'asking' });
+    expect(await consent.run()).toBeNull();
+    consent.record(id(9), record(0));
+    await time.advance(10 * SEND.afterMs);
+    expect(api.sent).toEqual([]);
+    expect(records.size).toBe(0);
+    expect(crashes).toEqual([false]);
+  });
+
+  it('touches neither the storage nor the account service in a page den-kit does not start in', async () => {
+    const { open, api, records, time } = device({
+      [CONSENT_KEY]: JSON.stringify({ device: answer(true, true), account: { is: 'unknown' } }),
+    });
+    const before = records.get(CONSENT_KEY);
+    open();
+    await time.advance(10 * SEND.afterMs);
+    expect(api.sent).toEqual([]);
+    expect(records.get(CONSENT_KEY)).toBe(before);
+  });
+
+  it('says so when the kept answer cannot be read, and sends nothing', async () => {
+    const { open, failing, api } = device();
+    failing.add('read');
+    const { consent } = open();
+    await expect(consent.state()).rejects.toThrow();
+    await expect(consent.set(yes)).rejects.toThrow();
+    await expect(consent.run()).rejects.toThrow();
+    expect(api.sent).toEqual([]);
+  });
+});
+
+describe('usage data on a device where nobody is signed in', () => {
+  it('starts with the yes: a run under a new install ID, whose records are sent with what the run says', async () => {
+    const { open, api, time, kept } = device();
+    const { consent, changes } = open();
+    await consent.state();
+    await consent.set(yes);
+    expect(changes.count).toBe(1);
+    expect(await consent.state()).toEqual({
+      is: 'answered',
+      of: 'device',
+      usage: { install: id(1) },
+      crashes: true,
+      untold: [],
+    });
+    const run = await consent.run();
+    expect(run).toEqual({
+      id: id(2),
+      install: id(1),
+      began: 'first',
+      off: [],
+      lost: { dropped: 0, invalid: 0, off: 0 },
+    });
+    consent.record(run!.id, record(0));
+    // Not a record, and a record of no run: both are let go.
+    consent.record(run!.id, { ...record(1), name: 'Not A Name' });
+    consent.record(id(77), record(1));
+    await time.advance(SEND.afterMs);
+    expect(api.batches().map(batch => batch.body)).toEqual([
+      {
+        v: 1,
+        install: id(1),
+        run: id(2),
+        sent_at: time.now(),
+        app: {
+          version: '1.2.3',
+          host: 'web',
+          lang: 'en-GB',
+          first_month: '2026-12',
+          run_n: 1,
+          consent: CONSENT_VERSION,
+        },
+        records: [record(0)],
+      },
+    ]);
+    // Nobody is signed in: the account service is asked nothing else.
+    expect(api.sent).toHaveLength(1);
+    expect(kept().install).toMatchObject({ began: null, runs: 1 });
+  });
+
+  it('gives a run that has no record yet again, and a new one after its first record', async () => {
+    const { consent } = device().open();
+    await consent.set(yes);
+    const first = await consent.run();
+    expect(await consent.run()).toBe(first);
+    consent.record(first!.id, record(0));
+    const second = await consent.run();
+    expect(second).toMatchObject({ install: id(1), began: null });
+    expect(second!.id).not.toBe(first!.id);
+    // The run before is over: its records are let go.
+    consent.record(first!.id, record(1));
+    consent.record(second!.id, record(0));
+  });
+
+  it('remembers the answer the next time den-kit opens, and counts the runs of the install', async () => {
+    const { open, api, time } = device();
+    const first = open();
+    await first.consent.set(yes);
+    const one = await first.consent.run();
+    first.consent.record(one!.id, record(0));
+    await first.flush(1000);
+
+    const second = open();
+    expect(await second.consent.state()).toMatchObject({ usage: { install: id(1) } });
+    expect(second.crashes).toEqual([true]);
+    const two = await second.consent.run();
+    expect(two).toMatchObject({ install: id(1), began: null });
+    second.consent.record(two!.id, record(0));
+    await time.advance(SEND.afterMs);
+    expect(api.batches().map(batch => batch.body.app.run_n)).toEqual([1, 2]);
+  });
+
+  it('stops with the no: what waits is let go, and the receiver is asked to delete what the device sent', async () => {
+    const { open, api, time, waiting, kept } = device();
+    const { consent, changes } = open();
+    await consent.set(yes);
+    const run = await consent.run();
+    consent.record(run!.id, record(0));
+    await time.advance(3000);
+    expect(waiting()).toHaveLength(1);
+    await consent.set({ usage: false, crashes: true });
+    await settle();
+    expect(changes.count).toBe(2);
+    expect(await consent.state()).toMatchObject({ usage: null, crashes: true });
+    expect(waiting()).toEqual([]);
+    expect(api.sent.map(sent => [sent.path, sent.body])).toEqual([
+      ['/v1/usage/forget', { install: id(1) }],
+    ]);
+    expect(kept()).toMatchObject({ install: null, used: [], forgetting: [] });
+    // The run is over.
+    consent.record(run!.id, record(1));
+    await time.advance(10 * SEND.afterMs);
+    expect(api.sent).toHaveLength(1);
+    expect(await consent.run()).toBeNull();
+    // A new yes starts under a new ID.
+    await consent.set(yes);
+    const again = await consent.run();
+    expect(again).toMatchObject({ began: 'settings' });
+    expect(again!.install).not.toBe(id(1));
+  });
+
+  it('asks again for a deletion that failed, later and the next time den-kit opens', async () => {
+    const { open, api, time, kept } = device();
+    const first = open();
+    await first.consent.set(yes);
+    api.state.answer = request => (request.path === '/v1/usage/forget' ? api.json(503, {}) : null);
+    await first.consent.set({ usage: false, crashes: false });
+    await settle();
+    await time.advance(WAIT.retryMs);
+    expect(api.to('/v1/usage/forget')).toHaveLength(2);
+    expect(kept().forgetting).toEqual([id(1)]);
+
+    api.state.answer = null;
+    const second = open();
+    await second.consent.state();
+    await settle();
+    expect(api.state.forgotten).toEqual([id(1)]);
+    expect(kept().forgetting).toEqual([]);
+  });
+
+  it('asks for the deletion once more the next time den-kit opens when a request with records got no answer', async () => {
+    const { open, api, time, kept } = device();
+    const first = open();
+    await first.consent.set(yes);
+    const run = await first.consent.run();
+    first.consent.record(run!.id, record(0));
+    api.state.answer = request => {
+      if (request.path === '/v1/usage/batch') throw new TypeError('Failed to fetch');
+      return null;
+    };
+    await time.advance(SEND.afterMs);
+    await first.consent.set({ usage: false, crashes: false });
+    await settle();
+    expect(api.state.forgotten).toEqual([id(1)]);
+    // The receiver may still take the batch that got no answer.
+    expect(kept().forgetting).toEqual([id(1)]);
+    await time.advance(24 * 60 * 60_000);
+    expect(api.state.forgotten).toEqual([id(1)]);
+
+    const second = open();
+    await second.consent.state();
+    await settle();
+    expect(api.state.forgotten).toEqual([id(1), id(1)]);
+    expect(kept().forgetting).toEqual([]);
+  });
+
+  it('sends no record that waited from before the no', async () => {
+    const { open, api, time, records } = device();
+    const first = open();
+    await first.consent.set(yes);
+    const run = await first.consent.run();
+    first.consent.record(run!.id, record(0));
+    await time.advance(3000);
+    const left = [...records].find(([key]) => key.startsWith(QUEUE_PREFIX))!;
+    await first.consent.set({ usage: false, crashes: false });
+    await settle();
+    // A chunk that the storage still has, as after a crash while it was removed.
+    records.set(left[0], left[1]);
+    await first.consent.set(yes);
+    const second = open();
+    await second.consent.run();
+    await time.advance(SEND.afterMs);
+    expect(api.batches()).toEqual([]);
+    expect([...records.keys()].filter(key => key.startsWith(QUEUE_PREFIX))).toEqual([]);
+  });
+});
+
+describe('crash reports', () => {
+  it('are turned on and off with the answer', async () => {
+    const { open } = device();
+    const { consent, crashes } = open();
+    await consent.state();
+    await consent.set({ usage: false, crashes: true });
+    await consent.set({ usage: true, crashes: true });
+    await consent.set({ usage: true, crashes: false });
+    expect(crashes).toEqual([false, true, false]);
+  });
+});
+
+describe('with an account', () => {
+  it('does not ask a signed-in person whose account has answered, and has them told what is sent', async () => {
+    const { open, api } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, false);
+    const { consent, crashes } = open();
+    expect(await consent.state()).toEqual({
+      is: 'answered',
+      of: 'account',
+      usage: { install: id(1) },
+      crashes: false,
+      untold: ['usage'],
+    });
+    expect(await consent.run()).toMatchObject({ began: 'account' });
+    await consent.told();
+    expect(await consent.state()).toMatchObject({ untold: [] });
+    expect(crashes).toEqual([false]);
+    expect(api.to('/v1/consent').map(sent => sent.method)).toEqual(['GET']);
+  });
+
+  it('asks when the account service does not answer in time, and follows its answer when it comes', async () => {
+    const { open, api, time } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    let answerNow = () => {};
+    api.state.answer = request =>
+      request.path === '/v1/consent'
+        ? new Promise<null>(resolve => (answerNow = () => resolve(null)))
+        : null;
+    const { consent, changes } = open();
+    const state = consent.state();
+    await settle();
+    await time.advance(WAIT.accountMs);
+    expect(await state).toEqual({ is: 'asking' });
+    answerNow();
+    await settle();
+    expect(changes.count).toBe(1);
+    expect(await consent.state()).toMatchObject({ of: 'account', untold: ['usage', 'crashes'] });
+  });
+
+  it('gives the account the answer of the device when the person signs in and the account has none', async () => {
+    const { open, api, kept } = device();
+    const { consent, account } = open();
+    await consent.set(yes);
+    const run = await consent.run();
+    api.state.signedIn = true;
+    expect(await account.state()).toMatchObject({ signedIn: true });
+    await settle();
+    expect(api.to('/v1/consent').map(sent => [sent.method, sent.type, sent.body])).toEqual([
+      ['GET', null, null],
+      ['PUT', 'application/json', answer(true, true)],
+    ]);
+    expect(api.state.consent).toEqual(answer(true, true));
+    expect(kept().account).toEqual({ is: 'read', answer: answer(true, true) });
+    // The same install goes on, and so does its run: what it sent before is linked with the rest.
+    expect(await consent.state()).toMatchObject({ of: 'account', usage: { install: id(1) } });
+    expect(await consent.run()).toBe(run);
+  });
+
+  it('follows the account when the person signs in and it has an answer: its no stops the device', async () => {
+    const { open, api, time, waiting } = device();
+    const { consent, account, changes } = open();
+    await consent.set(yes);
+    const run = await consent.run();
+    consent.record(run!.id, record(0));
+    await time.advance(3000);
+    api.state.signedIn = true;
+    api.state.consent = answer(false, false);
+    await account.state();
+    await settle();
+    expect(await consent.state()).toMatchObject({ of: 'account', usage: null, crashes: false });
+    expect(changes.count).toBe(2);
+    expect(waiting()).toEqual([]);
+    await time.advance(10 * SEND.afterMs);
+    expect(api.batches()).toEqual([]);
+    // The device said yes itself: what it sent as itself stays until the person says no here.
+    expect(api.state.forgotten).toEqual([]);
+  });
+
+  it('reads the account answer again when den-kit opens, and each time the account is checked', async () => {
+    const { open, api } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const first = open();
+    await first.consent.state();
+    await first.consent.told();
+    api.state.consent = answer(false, true);
+    const second = open();
+    await second.consent.state();
+    await settle();
+    expect(await second.consent.state()).toMatchObject({ usage: null, crashes: true });
+    api.state.consent = answer(true, true);
+    await second.account.state();
+    await settle();
+    const state = await second.consent.state();
+    expect(state).toMatchObject({ of: 'account', untold: ['usage'] });
+    expect(state.is === 'answered' && state.usage?.install).not.toBe(id(1));
+  });
+
+  it('gives the account an answer changed here, and its no has the account service delete what was sent', async () => {
+    const { open, api, kept } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent } = open();
+    await consent.state();
+    await consent.set({ usage: false, crashes: true });
+    await settle();
+    expect(api.state.consent).toEqual(answer(false, true));
+    expect(api.state.forgotten).toEqual([id(1)]);
+    expect(kept()).toMatchObject({
+      account: { is: 'read', answer: answer(false, true) },
+      forgetting: [],
+    });
+  });
+
+  it('sends an answer that did not reach the account service again, at once when the person changes it again', async () => {
+    const { open, api, time, kept } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent } = open();
+    await consent.state();
+    api.state.answer = request =>
+      request.path === '/v1/consent' && request.method === 'PUT' ? api.json(503, {}) : null;
+    await consent.set({ usage: true, crashes: false });
+    await settle();
+    expect(kept().account).toEqual({ is: 'unsent', answer: answer(true, false) });
+    // What is given here stays in force.
+    expect(await consent.state()).toMatchObject({ of: 'account', crashes: false });
+    await time.advance(WAIT.retryMs);
+    expect(api.to('/v1/consent', 'PUT')).toHaveLength(2);
+    api.state.answer = null;
+    await consent.set({ usage: true, crashes: true });
+    await settle();
+    expect(api.state.consent).toEqual(answer(true, true));
+    expect(kept().account).toEqual({ is: 'read', answer: answer(true, true) });
+  });
+
+  it('goes on under a new install ID after a sign-out, and still sends what waited from before', async () => {
+    const { open, api, time } = device();
+    api.state.signedIn = true;
+    const { consent, account, changes } = open();
+    await consent.state();
+    await consent.set(yes);
+    const before = await consent.run();
+    consent.record(before!.id, record(0));
+    await account.signOut();
+    await settle();
+    expect(changes.count).toBe(2);
+    const after = await consent.run();
+    expect(after).toMatchObject({ began: 'signout' });
+    expect(after!.install).not.toBe(id(1));
+    expect(await consent.state()).toMatchObject({
+      of: 'device',
+      usage: { install: after!.install },
+    });
+    consent.record(before!.id, record(1));
+    consent.record(after!.id, record(0));
+    await time.advance(SEND.afterMs);
+    expect(api.batches().map(batch => [batch.body.install, batch.body.records])).toEqual([
+      [id(1), [record(0)]],
+      [after!.install, [record(0)]],
+    ]);
+  });
+
+  it('takes a session that has ended as a sign-out', async () => {
+    const { open, api } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    await open().consent.state();
+    api.state.signedIn = false;
+    const second = open();
+    await second.consent.state();
+    await settle();
+    // The device was never asked itself.
+    expect(await second.consent.state()).toEqual({ is: 'asking' });
+  });
+
+  it('asks the account when the receiver refuses its records', async () => {
+    const { open, api, time } = device();
+    const { consent } = open();
+    await consent.set(yes);
+    const run = await consent.run();
+    consent.record(run!.id, record(0));
+    // The person signed in elsewhere in this browser, with an account whose answer is no.
+    api.state.signedIn = true;
+    api.state.consent = answer(false, false);
+    await time.advance(SEND.afterMs);
+    expect(await consent.state()).toMatchObject({ of: 'account', usage: null });
+  });
+});
+
+describe('what the receiver has stopped', () => {
+  it('lets go of the records with the stopped names, and tells the next run of them and of what was lost', async () => {
+    const { open, api, time } = device();
+    const first = open();
+    await first.consent.set(yes);
+    const one = await first.consent.run();
+    api.state.off = ['value.set'];
+    first.consent.record(one!.id, record(0, 'value.set'));
+    first.consent.record(one!.id, record(1));
+    await time.advance(SEND.afterMs);
+    // From its answer on: what waits and what comes of that name is let go.
+    first.consent.record(one!.id, record(2, 'value.set'));
+    first.consent.record(one!.id, record(3, 'value.set'));
+    first.consent.record(one!.id, record(4));
+    await time.advance(SEND.afterMs);
+    expect(api.batches().map(batch => batch.body.records.map((each: any) => each.seq))).toEqual([
+      [0, 1],
+      [4],
+    ]);
+    const second = open();
+    expect(await second.consent.run()).toMatchObject({
+      off: ['value.set'],
+      lost: { dropped: 0, invalid: 0, off: 2 },
+    });
+    // It is said once.
+    await settle();
+    const third = open();
+    expect((await third.consent.run())!.lost).toEqual({ dropped: 0, invalid: 0, off: 0 });
+  });
+
+  it('makes no run while the receiver has stopped everything, and asks it each time den-kit opens', async () => {
+    const { open, api, time, waiting } = device();
+    const first = open();
+    await first.consent.set(yes);
+    const one = await first.consent.run();
+    first.consent.record(one!.id, record(0));
+    api.state.off = '*';
+    await time.advance(SEND.afterMs);
+    first.consent.record(one!.id, record(1));
+    await time.advance(SEND.afterMs);
+    expect(api.batches()).toHaveLength(1);
+    expect(waiting()).toEqual([]);
+
+    const second = open();
+    expect(await second.consent.run()).toBeNull();
+    expect(api.batches().at(-1)!.body.records).toEqual([]);
+    api.state.off = [];
+    const third = open();
+    expect(await third.consent.run()).toMatchObject({ install: id(1), off: [] });
+  });
+});
+
+describe('as den-kit closes', () => {
+  it('sends what waits when the host asks, for no longer than it says', async () => {
+    const { open, api, time } = device();
+    const { consent, flush } = open();
+    await consent.set(yes);
+    const run = await consent.run();
+    consent.record(run!.id, record(0));
+    await flush(1000);
+    expect(api.batches().map(batch => batch.body.records)).toEqual([[record(0)]]);
+
+    let asked = 0;
+    api.state.answer = () => {
+      asked++;
+      return new Promise<Response>(() => {});
+    };
+    consent.record(run!.id, record(1));
+    let done = false;
+    void flush(1000).then(() => (done = true));
+    await time.advance(999);
+    expect([asked, done]).toEqual([1, false]);
+    await time.advance(1);
+    expect(done).toBe(true);
+  });
+
+  it('sends what waits as a browser page goes away', async () => {
+    const { open, api } = device();
+    const { consent, followPage, page } = open();
+    await consent.set(yes);
+    const run = await consent.run();
+    consent.record(run!.id, record(0));
+    followPage(page);
+    // den-kit makes its last records in its own listener, which was added first.
+    consent.record(run!.id, record(1));
+    page.dispatchEvent(new Event('pagehide'));
+    await settle();
+    expect(api.batches().map(batch => [batch.keepalive, batch.body.records])).toEqual([
+      [true, [record(0), record(1)]],
+    ]);
+  });
+});

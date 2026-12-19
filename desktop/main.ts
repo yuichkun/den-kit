@@ -19,12 +19,15 @@ import {
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { desktopAI } from './ai.ts';
 import { createAccount } from './account.ts';
 import { accountRequests } from './account-ipc.ts';
 import { createBridge, type Bridge } from '../bridge/server.ts';
-import type { DesktopInfo } from './page/api.ts';
+import type { DesktopInfo, DesktopRuntime } from './page/api.ts';
+import type { DeviceFacts } from '../consent/header.ts';
+import { dataSettings } from '../consent/settings.ts';
 import type { AppBuild, PageRect } from '../src/host/index.ts';
 import { shareUrl } from '../src/host/share.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
@@ -46,6 +49,13 @@ let shutdownComplete = false;
 // and scripts/package-desktop.ts for a test installer): development and installed versions share them.
 const metadata = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'));
 const build: AppBuild = { version: app.getVersion(), commit: metadata.denKitCommit ?? null };
+// Who receives usage data and crash reports: the environment's, else the package's. A build that names no
+// receiver sends nothing.
+const sends = dataSettings({
+  receiver: process.env.KIT_DATA_RECEIVER || metadata.denKitDataReceiver,
+  contact: process.env.KIT_DATA_CONTACT || metadata.denKitDataContact,
+  crashReports: process.env.KIT_CRASH_REPORTS || metadata.denKitCrashReports,
+});
 app.setName(metadata.denKitAppName);
 beforeReady(app);
 /** The hosts den-kit's own page connects to (BrowserPod); everything else goes through the sandbox's rules. */
@@ -214,10 +224,29 @@ async function start() {
   const api: string | null = process.env.KIT_ACCOUNT_API || metadata.denKitAccountApi || null;
   const webOrigin: string | null = process.env.KIT_WEB_ORIGIN || metadata.denKitWebOrigin || null;
   const service = api && webOrigin ? { api, webOrigin } : null;
+  const device: DeviceFacts = {
+    os:
+      process.platform === 'darwin'
+        ? 'mac'
+        : process.platform === 'win32'
+          ? 'windows'
+          : process.platform === 'linux'
+            ? 'linux'
+            : 'other',
+    os_version: process.getSystemVersion(),
+    arch: process.arch,
+    memory_gb: totalmem() / 2 ** 30,
+  };
   ipcMain.on('den-kit:runtime', event => {
     try {
       trusted(event);
-      event.returnValue = { build, token: bridge!.token, webOrigin: service?.webOrigin ?? null };
+      event.returnValue = {
+        build,
+        token: bridge!.token,
+        webOrigin: service?.webOrigin ?? null,
+        data: sends,
+        device,
+      } satisfies DesktopRuntime & { webOrigin: string | null };
     } catch {
       event.returnValue = null;
     }

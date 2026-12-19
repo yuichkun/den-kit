@@ -1,8 +1,9 @@
 // The desktop app's page: den-kit in the app's window. The preload bridge
-// (desktop/preload.ts) gives the page the local bridge token and the app's own services (account, updates,
+// (desktop/preload.ts) gives the page the local bridge token, what the release says about the data
+// den-kit may send, the device's facts, and the app's own services (account, updates,
 // pictures of the window, storage in the app's data folder, work permissions,
-// files from URLs); this file turns them into the Host (src/host) and
-// starts the editor.
+// files from URLs); this file turns them into the Host (src/host), with the person's answer
+// about that data (consent/page.ts), and starts the editor.
 import configuredWorkspace from 'virtual:kit-workspace';
 import type { Absent, Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
 import { absent, isAbsent } from '../../src/host/part.ts';
@@ -16,6 +17,8 @@ import { windowCapture } from './window-capture.ts';
 import { pageVideo } from './page-video.ts';
 import { browserKeys } from './keys.ts';
 import { desktopCodeToolsError } from './code-tools-errors.ts';
+import { runFacts } from '../../consent/header.ts';
+import { pageConsent } from '../../consent/page.ts';
 
 // A service worker another app left on this address would keep the page from being cross-origin isolated (see browserpod.ts).
 if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator)
@@ -49,10 +52,14 @@ const lifecycle: Lifecycle = {
   async () => {
     try {
       for (const task of quitTasks) await task();
+      // What den-kit recorded as it closed goes with the rest.
+      await sending.flush(QUIT_SEND_MS);
     } finally {
       await sandbox.dispose();
     }
   };
+/** The longest that quitting waits for the usage records that wait to be sent. What is not sent then is sent the next time den-kit opens. */
+const QUIT_SEND_MS = 2000;
 const workspace: PodFactory | Absent = isAbsent(configuredWorkspace)
   ? configuredWorkspace
   : { ...configuredWorkspace, explain: desktopCodeToolsError };
@@ -64,6 +71,14 @@ const sandbox = workSandbox(
   storage,
   shell.workPermissions,
 );
+const sending = pageConsent({
+  storage,
+  account: shell.account ? desktopAccount(shell.account) : absent(),
+  receiver: shell.runtime.data?.receiver ?? null,
+  contact: shell.runtime.data?.contact ?? null,
+  crashes: null,
+  header: () => runFacts('desktop', shell.runtime.build.version, shell.runtime.device),
+});
 const host: Host = {
   build: shell.runtime.build,
   storage,
@@ -74,12 +89,12 @@ const host: Host = {
     false,
   ),
   telemetry: record => bridge.telemetry(record),
-  account: shell.account ? desktopAccount(shell.account) : absent(),
+  account: sending.account,
   workspace,
   sandbox,
   fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },
   audio: absent(),
-  consent: absent(),
+  consent: sending.consent,
   lifecycle,
   video: pageVideo(),
   keys: browserKeys(),

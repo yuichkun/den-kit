@@ -46,6 +46,8 @@ export type UsageBegan = 'first' | 'settings' | 'account' | 'signout';
 export interface UsageRun {
   /** The run's random ID. */
   id: string;
+  /** The ID of `usage` that its records are sent under. */
+  install: string;
   /** How its install came to send usage data, for the first run of the install; null for the later ones. */
   began: UsageBegan | null;
   /** Record names the receiver has stopped: den-kit does not make them. */
@@ -77,7 +79,8 @@ export interface Consent {
   onChange(listener: () => void): () => void;
   /**
    * Starts a run of usage records. Null while usage data is off, and while the receiver has stopped every
-   * record. A run ends when the next one starts, when the ID of `usage` changes, or with the page.
+   * record. A run ends when the next one starts, when the ID of `usage` changes, or with the page. A run that
+   * has no record yet is given again instead of a new one.
    */
   run(): Promise<UsageRun | null>;
   /** Takes a record of the run that `run` started last. Any other record is let go. */

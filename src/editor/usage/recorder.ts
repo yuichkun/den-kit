@@ -81,7 +81,6 @@ export class Usage {
   private readonly uuid: () => string;
   private readonly opened: number;
   private run: UsageRun | null = null;
-  private install = '';
   private next = 0;
   private work: string | null = null;
   /** The work before and after each start of another work, by the step of the history that made it. */
@@ -108,16 +107,15 @@ export class Usage {
     this.opened = this.clock();
   }
 
-  /** A run begins: records are made from now on, as records of `install`. */
-  begin(run: UsageRun, install: string) {
+  /** A run begins: records are made from now on. */
+  begin(run: UsageRun) {
     if (this.stopped) return;
     this.end();
     this.run = run;
-    this.install = install;
     this.next = 0;
     // The open work keeps its ID from one launch to the next, but not from one install to another.
     const [of, kept] = (this.read(USAGE_WORK_KEY) ?? '').split(' ');
-    this.keepWork(of === install && kept && UUID.test(kept) ? kept : this.uuid());
+    this.keepWork(of === run.install && kept && UUID.test(kept) ? kept : this.uuid());
     this.tallies = noTallies();
     this.on.value = true;
     if (run.began) this.event('consent.set', { where: run.began, version: CONSENT_VERSION });
@@ -321,7 +319,7 @@ export class Usage {
 
   private keepWork(id: string) {
     this.work = id;
-    const kept = `${this.install} ${id}`;
+    const kept = `${this.run?.install} ${id}`;
     try {
       if (this.read(USAGE_WORK_KEY) !== kept) this.records?.setItem(USAGE_WORK_KEY, kept);
     } catch {
@@ -338,28 +336,32 @@ export function followConsent(
   usage: Usage,
   consent: Pick<Consent, 'state' | 'run' | 'onChange'>,
 ): () => void {
+  /** The install records are made for; null while none are made. */
   let install: string | null = null;
-  let looks = 0;
+  let following = true;
   const look = async () => {
-    const mine = ++looks;
-    try {
-      const state = await consent.state();
-      if (mine !== looks) return;
-      const now = state.is === 'answered' ? (state.usage?.install ?? null) : null;
-      if (now === install) return;
-      install = now;
-      usage.end();
-      if (!now) return;
-      const run = await consent.run();
-      if (mine === looks && run) usage.begin(run, now);
-    } catch {
-      /* nothing is recorded until the answer can be read */
-    }
+    const state = await consent.state();
+    const now = state.is === 'answered' ? (state.usage?.install ?? null) : null;
+    if (!following || now === install) return;
+    install = null;
+    usage.end();
+    if (!now) return;
+    const run = await consent.run();
+    // A run of another install: the state has changed again, and the next look follows it.
+    if (!following || run?.install !== now) return;
+    install = now;
+    usage.begin(run);
   };
-  const stop = consent.onChange(() => void look());
-  void look();
+  // One look at a time: each starts from what the one before it left.
+  let looking: Promise<void> = Promise.resolve();
+  const next = () => {
+    // Nothing is recorded until the answer can be read.
+    looking = looking.then(look).catch(() => undefined);
+  };
+  const stop = consent.onChange(next);
+  next();
   return () => {
-    looks++;
+    following = false;
     stop();
   };
 }
