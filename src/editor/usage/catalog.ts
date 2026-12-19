@@ -235,7 +235,7 @@ export const RECORDS = {
     route: 'code',
   },
   'ai.request': {
-    result: ['applied', 'nothing', 'reply', 'stopped', 'failed', 'merged'],
+    result: ['applied', 'nothing', 'reply', 'stopped', 'failed'],
     kind: WAY_KINDS,
     route: 'code',
     model: 'model',
