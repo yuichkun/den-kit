@@ -81,23 +81,19 @@ type Story = StoryObj;
 export const Theme: Story = dialog({ lifecycle: null });
 
 const email = 'studio@example.com';
-function account(): DialogHost {
-  let signedIn = false;
-  return {
-    lifecycle: null,
-    build,
-    account: accountSettings({
-      state: async () => ({ signedIn, email: signedIn ? email : undefined, features: [] }),
-      signIn: async () => {
-        signedIn = true;
-      },
-      signOut: async () => {
-        signedIn = false;
-      },
-      fetch: async () => new Response(null, { status: 404 }),
-    }),
-  };
-}
+/** The account settings of a host with accounts, signed in or not. */
+const accountOf = (signedIn = false) =>
+  accountSettings({
+    state: async () => ({ signedIn, email: signedIn ? email : undefined, features: [] }),
+    signIn: async () => {
+      signedIn = true;
+    },
+    signOut: async () => {
+      signedIn = false;
+    },
+    fetch: async () => new Response(null, { status: 404 }),
+  });
+const account = (): DialogHost => ({ lifecycle: null, build, account: accountOf() });
 export const SignedIn: Story = {
   ...dialog(account),
   play: async ({ canvasElement }) => {
@@ -123,11 +119,15 @@ export const SignedOut: Story = {
 
 export const UpdateReady: Story = dialog({ lifecycle, build, section: 'updates' });
 
-/** A host that can send data, with the answer of `of`: usage data on and crash reports off. */
+/**
+ * A host that can send data, with the answer of `of`: usage data on and crash reports off. Usage
+ * data goes to the account service, so the host has accounts.
+ */
 const data = (of: 'device' | 'account') => (): DialogHost => ({
   lifecycle: null,
   build,
   section: 'data',
+  account: accountOf(of === 'account'),
   data: dataConsent(
     storyConsent({
       is: 'answered',
