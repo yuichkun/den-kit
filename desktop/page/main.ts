@@ -19,6 +19,7 @@ import { browserKeys } from './keys.ts';
 import { desktopCodeToolsError } from './code-tools-errors.ts';
 import { runFacts } from '../../consent/header.ts';
 import { pageConsent } from '../../consent/page.ts';
+import { startCrashReports } from './crash-reports.ts';
 
 // A service worker another app left on this address would keep the page from being cross-origin isolated (see browserpod.ts).
 if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator)
@@ -77,7 +78,12 @@ const sending = pageConsent({
   receiver: shell.runtime.data?.receiver ?? null,
   contact: shell.runtime.data?.contact ?? null,
   scope: 'install',
-  crashes: null,
+  // The main process follows the kept answer itself (desktop/main.ts): the page only starts taking its own errors.
+  crashes: shell.runtime.data?.crashReports
+    ? on => {
+        if (on) void startCrashReports();
+      }
+    : null,
   header: () => runFacts('desktop', shell.runtime.build.version, shell.runtime.device),
 });
 const host: Host = {

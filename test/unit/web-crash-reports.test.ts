@@ -1,0 +1,141 @@
+// The browser editor's crash reports (web/crash-reports.ts): nothing of Sentry loads before the
+// person allows them, it starts once, with only the kept parts and every report scrubbed, and
+// nothing is sent once they are turned off.
+import { describe, expect, it } from 'vite-plus/test';
+import { DATA_COLLECTION, PAGE_INTEGRATIONS } from '../../consent/crash-report.ts';
+import {
+  pageOptions,
+  webCrashReports,
+  type SentryBrowser,
+  type WebCrashReportsOptions,
+} from '../../web/crash-reports.ts';
+
+const DSN = 'https://0123456789abcdef@reports.test/4507';
+const KEY = 'bridge-token-0123456789';
+
+type Options = ReturnType<typeof pageOptions>;
+type Transport = ReturnType<SentryBrowser['makeFetchTransport']>;
+type Envelope = Parameters<Transport['send']>[0];
+
+/** Sentry's browser SDK as far as den-kit uses it, keeping what den-kit gives it. */
+function fakeSentry() {
+  const sent: Envelope[] = [];
+  const inits: Options[] = [];
+  const sentry = {
+    init: (options: Options) => {
+      inits.push(options);
+      return undefined;
+    },
+    makeFetchTransport: () =>
+      ({
+        send: async (envelope: Envelope) => {
+          sent.push(envelope);
+          return { statusCode: 200 };
+        },
+        flush: async () => true,
+      }) as Transport,
+  } as unknown as SentryBrowser;
+  return { sentry, sent, inits };
+}
+
+function setup(options: Partial<WebCrashReportsOptions> = {}) {
+  const fake = fakeSentry();
+  const state = { loads: 0 };
+  const set = webCrashReports({
+    dsn: DSN,
+    version: '1.2.3',
+    redactions: () => [[KEY, '[key]']],
+    sentry: async () => {
+      state.loads++;
+      return fake.sentry;
+    },
+    ...options,
+  });
+  return { set, state, ...fake };
+}
+
+const report = () => ({
+  event_id: 'e',
+  request: { url: 'https://page.test/?share=abc', headers: { 'User-Agent': 'x' } },
+  exception: { values: [{ type: 'Error', value: `Could not connect with ${KEY}` }] },
+});
+const settled = () => new Promise(resolve => setTimeout(resolve));
+
+describe('the browser editor’s crash reports', () => {
+  it('load nothing of Sentry until the person allows them', async () => {
+    const { set, state, inits } = setup();
+    set(false);
+    await settled();
+    expect(state.loads).toBe(0);
+    expect(inits).toEqual([]);
+  });
+
+  it('start Sentry once, the first time they are allowed', async () => {
+    const { set, state, inits } = setup();
+    set(true);
+    set(false);
+    set(true);
+    await settled();
+    expect(state.loads).toBe(1);
+    expect(inits).toHaveLength(1);
+    expect(inits[0]).toMatchObject({ dsn: DSN, release: 'den-kit@1.2.3' });
+  });
+
+  it('start with only the kept parts, nothing collected beyond the error, and every report scrubbed', () => {
+    let allowed = true;
+    const { sentry } = fakeSentry();
+    const options = pageOptions(sentry, {
+      dsn: DSN,
+      version: undefined,
+      redactions: () => [[KEY, '[key]']],
+      allowed: () => allowed,
+    });
+    expect(options.release).toBeUndefined();
+    const defaults = [...PAGE_INTEGRATIONS, 'FunctionToString', 'ConversationId']
+      .concat('BrowserApiErrors', 'Breadcrumbs', 'Console', 'HttpContext', 'CultureContext')
+      .concat('BrowserSession')
+      .map(name => ({ name }));
+    const integrations = options.integrations as (d: typeof defaults) => typeof defaults;
+    expect(new Set(integrations(defaults).map(i => i.name))).toEqual(PAGE_INTEGRATIONS);
+    expect(options.dataCollection).toBe(DATA_COLLECTION);
+    expect(options.sendClientReports).toBe(false);
+    expect(options.beforeBreadcrumb!({ message: 'Clicked Export' })).toBeNull();
+    const beforeSend = options.beforeSend as unknown as (event: unknown) => unknown;
+    expect(beforeSend(report())).toEqual({
+      event_id: 'e',
+      exception: { values: [{ type: 'Error', value: 'Could not connect with [key]' }] },
+    });
+    allowed = false;
+    expect(beforeSend(report())).toBeNull();
+  });
+
+  it('send nothing once they are turned off, and send again when they are turned back on', async () => {
+    const { set, inits, sent } = setup();
+    set(true);
+    await settled();
+    const transport = inits[0]!.transport!(
+      {} as Parameters<SentryBrowser['makeFetchTransport']>[0],
+    );
+    const envelope = [{}, []] as unknown as Envelope;
+    await transport.send(envelope);
+    set(false);
+    expect(await transport.send(envelope)).toEqual({});
+    expect((inits[0]!.beforeSend as unknown as (event: unknown) => unknown)(report())).toBeNull();
+    expect(sent).toHaveLength(1);
+    set(true);
+    await transport.send(envelope);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('never stop den-kit: Sentry that cannot load or start changes nothing', async () => {
+    const failing = setup({ sentry: () => Promise.reject(new Error('no Sentry')) });
+    failing.set(true);
+    const throwing = setup();
+    throwing.sentry.init = () => {
+      throw new Error('cannot start');
+    };
+    throwing.set(true);
+    await settled();
+    expect(throwing.inits).toEqual([]);
+  });
+});

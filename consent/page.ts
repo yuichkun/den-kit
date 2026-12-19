@@ -22,6 +22,7 @@ import {
   CONSENT_KEY,
   accountHas,
   accountSays,
+  allowsCrashes,
   answered,
   inForce,
   nothingKept,
@@ -131,10 +132,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
           untold: state.untold.filter(offers),
         };
   };
-  const crashesOn = (of: Kept) => {
-    const state = visible(of);
-    return state.is === 'answered' && state.crashes;
-  };
+  const crashesOn = (of: Kept) => offers('crashes') && allowsCrashes(of);
 
   let kept: Kept = nothingKept();
   /** What den-kit was last told, to tell it only of what changes that. */

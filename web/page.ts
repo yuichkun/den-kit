@@ -18,6 +18,7 @@ import { workSandbox } from '../sandbox/page.ts';
 import { readDeployment } from './deployment.ts';
 import { browserDevice, runFacts } from '../consent/header.ts';
 import { pageConsent } from '../consent/page.ts';
+import { webCrashReports } from './crash-reports.ts';
 
 // A service worker another app left on this address would keep the page from being cross-origin isolated (see browserpod.ts).
 if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator)
@@ -50,7 +51,14 @@ const sending = pageConsent({
   receiver: data?.receiver ?? null,
   contact: data?.contact ?? null,
   scope: 'browser',
-  crashes: null,
+  crashes: data?.crashReports
+    ? webCrashReports({
+        dsn: data.crashReports,
+        version: version?.content,
+        redactions: () => (bridgeToken ? [[bridgeToken, '[key]']] : []),
+        sentry: () => import('./sentry.ts'),
+      })
+    : null,
   header: () => runFacts('web', version?.content, browserDevice()),
 });
 /** The word a link to this page gave for where it was placed (?from=), which the address then no longer shows. */

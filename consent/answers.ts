@@ -180,6 +180,9 @@ export function inForce(kept: Kept): { of: 'device' | 'account'; answer: Answer 
   return usable(kept.device) ? { of: 'device', answer: kept.device } : null;
 }
 
+/** Whether the answer in force allows crash reports. A host that starts them before den-kit's page opens reads it too. */
+export const allowsCrashes = (kept: Kept): boolean => inForce(kept)?.answer.crashes === true;
+
 /** What den-kit is told (src/host/consent.ts, ConsentState). */
 export function stateOf(kept: Kept): ConsentState {
   const force = inForce(kept);

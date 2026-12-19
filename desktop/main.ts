@@ -1,8 +1,9 @@
 // The desktop app's main process: one window on the app's local server, which
 // serves den-kit's page and the works' sandbox;
 // the host interfaces the page asks for over IPC (account, storage, fetch, work permissions,
-// settings, updates); the window's rules; the app menu, whose Help → Licenses opens
-// windows of their own (desktop/licenses.ts); and saving before the app quits.
+// settings, updates); crash reports (desktop/crash-reports.ts); the window's rules; the app
+// menu, whose Help → Licenses opens windows of their own (desktop/licenses.ts); and saving
+// before the app quits.
 import {
   app,
   autoUpdater as squirrel,
@@ -18,16 +19,19 @@ import {
   type IpcMainEvent,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { totalmem } from 'node:os';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { homedir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { desktopAI } from './ai.ts';
 import { createAccount } from './account.ts';
 import { accountRequests } from './account-ipc.ts';
 import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo, DesktopRuntime } from './page/api.ts';
+import { allowsCrashes, CONSENT_KEY, readKept } from '../consent/answers.ts';
+import { crashRelease, type Redaction } from '../consent/crash-report.ts';
 import type { DeviceFacts } from '../consent/header.ts';
 import { dataSettings } from '../consent/settings.ts';
+import { CrashReports } from './crash-reports.ts';
 import { DATA_LIST_URL } from '../src/host/consent.ts';
 import type { AppBuild, PageRect } from '../src/host/index.ts';
 import { shareUrl } from '../src/host/share.ts';
@@ -42,6 +46,9 @@ import { NoticesWindows } from './licenses.ts';
 let window: BrowserWindow | null = null;
 let bridge: Bridge | null = null;
 let storage: FileStorage;
+/** Crash reports, in a build that names where they go; whether the person's answer allows them now. */
+let crashReports: CrashReports | null = null;
+let crashesAllowed = false;
 let updates = new DesktopUpdates({ updater: null, native: null });
 let quitting = false;
 let shutdownComplete = false;
@@ -72,6 +79,7 @@ else {
     window?.show();
     window?.focus();
   });
+  prepare();
   void app
     .whenReady()
     .then(start)
@@ -84,6 +92,43 @@ else {
       );
       app.quit();
     });
+}
+
+/**
+ * Before the app is ready: the app's storage, and crash reports when the person's answer allows them, so
+ * that the crash reporter watches every process the app starts.
+ */
+function prepare() {
+  const data = app.getPath('userData');
+  mkdirSync(data, { recursive: true, mode: 0o700 });
+  storage = new FileStorage(join(data, 'storage'));
+  if (!sends?.crashReports) return;
+  try {
+    answerKept(storage.read(CONSENT_KEY));
+  } catch {
+    /* an answer that cannot be read allows nothing */
+  }
+  crashReports = new CrashReports({
+    dsn: sends.crashReports,
+    release: crashRelease(build.version),
+    allowed: () => crashesAllowed,
+    redactions: (): Redaction[] => [
+      [homedir(), '~'],
+      ...(bridge ? [[bridge.token, '[key]'] as const] : []),
+    ],
+    sentry: () => import('./sentry-main.ts'),
+    clear: () => {
+      for (const dir of [app.getPath('crashDumps'), join(data, 'sentry')])
+        rmSync(dir, { recursive: true, force: true });
+    },
+  });
+  // Before 'ready': loading Sentry and starting it take only promises that settle before then.
+  void crashReports.launch();
+}
+
+/** The person's answer about data as den-kit's page keeps it (consent/page.ts), read here for crash reports. */
+function answerKept(record: string | null) {
+  crashesAllowed = allowsCrashes(readKept(record));
 }
 
 function trusted(event: IpcMainInvokeEvent | IpcMainEvent) {
@@ -208,8 +253,6 @@ async function start() {
   if ((await offerMoveToApplications()) === 'moved') return; // The moved copy relaunches itself.
   updates = setupUpdates();
   const data = app.getPath('userData');
-  mkdirSync(data, { recursive: true, mode: 0o700 });
-  storage = new FileStorage(join(data, 'storage'));
   const renderer = rendererServer(join(root, 'renderer'));
   const runtime = desktopAI(root, data, () => window);
   bridge = await createBridge({
@@ -257,6 +300,11 @@ async function start() {
       trusted(event);
       return action(arg);
     });
+  /** The page kept a new answer: crash reports follow it at once. */
+  const answerChanged = (record: string | null) => {
+    answerKept(record);
+    void crashReports?.follow();
+  };
   if (service) {
     const account = createAccount({
       api: service.api,
@@ -289,9 +337,13 @@ async function start() {
       case 'read':
         return storage.read(String(r.key));
       case 'write':
-        return storage.write(String(r.key), String(r.value));
+        storage.write(String(r.key), String(r.value));
+        if (r.key === CONSENT_KEY) answerChanged(String(r.value));
+        return;
       case 'remove':
-        return storage.remove(String(r.key));
+        storage.remove(String(r.key));
+        if (r.key === CONSENT_KEY) answerChanged(null);
+        return;
       case 'keys':
         return storage.keys(String(r.prefix ?? ''));
       case 'readContent':

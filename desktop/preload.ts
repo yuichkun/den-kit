@@ -1,6 +1,9 @@
 // The bridge between den-kit's page and the main process: only the app's
 // top-level page receives the API; code-part iframes receive no Node/IPC powers.
+// In a build that sends crash reports, the page also gets the channel through which Sentry's
+// renderer SDK hands its reports to the main process (desktop/crash-reports.ts).
 import { contextBridge, ipcRenderer } from 'electron';
+import { hookupIpc } from '@sentry/electron/preload-namespaced';
 import type { DesktopAPI, DesktopRuntime } from './page/api.ts';
 
 const originArgument = process.argv
@@ -38,6 +41,7 @@ if (process.isMainFrame && location.origin === expectedOrigin) {
       ipcRenderer.invoke('den-kit:work-permissions', { origin, allowed }),
   };
   contextBridge.exposeInMainWorld('denKitShell', api);
+  if (runtime.data?.crashReports) hookupIpc();
   ipcRenderer.on('den-kit:open-settings', () =>
     window.dispatchEvent(new Event('den-kit:show-settings')),
   );

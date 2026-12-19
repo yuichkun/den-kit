@@ -5,6 +5,7 @@ import { CONSENT_VERSION } from '../../../src/host/consent.ts';
 import {
   accountHas,
   accountSays,
+  allowsCrashes,
   answered,
   inForce,
   nothingKept,
@@ -198,6 +199,24 @@ describe('with an account', () => {
     // A sign-out seen twice changes nothing more.
     expect(signedOut(out, e)).toBe(out);
     reread(out);
+  });
+});
+
+describe('crash reports', () => {
+  it('are allowed only by the answer in force: the account’s while it has one, the device’s otherwise', () => {
+    const e = env();
+    expect(allowsCrashes(nothingKept())).toBe(false);
+    const here = answered(nothingKept(), { usage: false, crashes: true }, e);
+    expect(allowsCrashes(here)).toBe(true);
+    expect(allowsCrashes(signedIn(here))).toBe(true);
+    expect(allowsCrashes(accountSays(signedIn(here), no, e))).toBe(false);
+    expect(allowsCrashes(accountSays(signedIn(nothingKept()), yes, e))).toBe(true);
+    expect(allowsCrashes(signedOut(accountSays(signedIn(here), no, e), e))).toBe(true);
+  });
+
+  it('are not allowed by a record that cannot be read', () => {
+    expect(allowsCrashes(readKept('{'))).toBe(false);
+    expect(allowsCrashes(readKept(null))).toBe(false);
   });
 });
 
