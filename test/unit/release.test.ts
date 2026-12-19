@@ -107,20 +107,25 @@ describe('release checks', () => {
     }
     const mac = jobs.build.steps.map((step: { run?: string }) => step.run).join('\n');
     expect(mac).toContain('-c.forceCodeSigning=true');
-    expect(mac).toContain('desktop:check-artifacts release --notarized --account');
-    const account = {
+    expect(mac).toContain('desktop:check-artifacts release --notarized --account --data');
+    // What a release says of its deployment: the account service, and who receives data.
+    const deployment = {
       KIT_ACCOUNT_API: '${{ vars.KIT_ACCOUNT_API }}',
       KIT_WEB_ORIGIN: '${{ vars.KIT_WEB_ORIGIN }}',
+      KIT_DATA_RECEIVER: '${{ vars.KIT_DATA_RECEIVER }}',
+      KIT_DATA_CONTACT: '${{ vars.KIT_DATA_CONTACT }}',
+      KIT_DATA_POLICY: '${{ vars.KIT_DATA_POLICY }}',
+      KIT_CRASH_REPORTS: '${{ vars.KIT_CRASH_REPORTS }}',
     };
     expect(jobs.build.steps).toContainEqual(
       expect.objectContaining({
         run: expect.stringContaining('vp run desktop:build'),
-        env: expect.objectContaining(account),
+        env: expect.objectContaining(deployment),
       }),
     );
     expect(jobs['build-windows'].steps).toContainEqual({
       run: 'npm run desktop:build',
-      env: account,
+      env: deployment,
     });
     const installers = jobs['build-windows'].steps.filter(
       (step: { run?: string }) => step.run === 'node scripts/package-desktop.ts windows-release',
@@ -137,7 +142,7 @@ describe('release checks', () => {
     });
     expect(jobs['build-windows'].steps).toContainEqual(
       expect.objectContaining({
-        run: 'npm run desktop:check-artifacts -- release --windows-release --account',
+        run: 'npm run desktop:check-artifacts -- release --windows-release --account --data',
         env: expect.objectContaining({ WINDOWS_SIGNING: '${{ vars.WINDOWS_SIGNING }}' }),
       }),
     );

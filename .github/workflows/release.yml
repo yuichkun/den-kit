@@ -101,11 +101,15 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           KIT_ACCOUNT_API: ${{ vars.KIT_ACCOUNT_API }}
           KIT_WEB_ORIGIN: ${{ vars.KIT_WEB_ORIGIN }}
+          KIT_DATA_RECEIVER: ${{ vars.KIT_DATA_RECEIVER }}
+          KIT_DATA_CONTACT: ${{ vars.KIT_DATA_CONTACT }}
+          KIT_DATA_POLICY: ${{ vars.KIT_DATA_POLICY }}
+          KIT_CRASH_REPORTS: ${{ vars.KIT_CRASH_REPORTS }}
         run: |
           vp run desktop:build
           vp exec electron-builder --config electron-builder.yml --mac --publish never -c.forceCodeSigning=true
-      - name: Check signing, notarization, both architectures, the update feed and the account service
-        run: vp run desktop:check-artifacts release --notarized --account
+      - name: Check signing, notarization, both architectures, the update feed, the account service and who receives data
+        run: vp run desktop:check-artifacts release --notarized --account --data
       - name: Record the digest of the verified packages
         id: assets
         run: node scripts/release-publish.ts release --digest mac
@@ -144,6 +148,10 @@ jobs:
         env:
           KIT_ACCOUNT_API: ${{ vars.KIT_ACCOUNT_API }}
           KIT_WEB_ORIGIN: ${{ vars.KIT_WEB_ORIGIN }}
+          KIT_DATA_RECEIVER: ${{ vars.KIT_DATA_RECEIVER }}
+          KIT_DATA_CONTACT: ${{ vars.KIT_DATA_CONTACT }}
+          KIT_DATA_POLICY: ${{ vars.KIT_DATA_POLICY }}
+          KIT_CRASH_REPORTS: ${{ vars.KIT_CRASH_REPORTS }}
       - name: Package the unsigned x64 application and NSIS installer
         if: vars.WINDOWS_SIGNING != 'azure'
         env:
@@ -161,11 +169,11 @@ jobs:
           AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
           WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
         run: node scripts/package-desktop.ts windows-release
-      - name: Verify the production package, update feed, account service and any required signatures
+      - name: Verify the production package, update feed, account service, who receives data and any required signatures
         env:
           WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}
           WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
-        run: npm run desktop:check-artifacts -- release --windows-release --account
+        run: npm run desktop:check-artifacts -- release --windows-release --account --data
       - name: Record the digest of the verified packages
         id: assets
         run: node scripts/release-publish.ts release --digest win
