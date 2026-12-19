@@ -5,6 +5,10 @@
 // also asked for the signed-in person's answer, told the answer given here, and asked to
 // delete what a device sent when the answer turns to no.
 //
+// An answer the person gives comes into force once the host's storage has it, and usage
+// records go out only under an install ID that the storage has, so that a later no finds
+// every ID there to have what it sent deleted.
+//
 // Nothing is read from the account service or sent to it before den-kit first asks for the
 // state, starts a run or changes the answer, so a page that den-kit does not start in (a
 // second window) leaves the record and the waiting records alone.
@@ -137,10 +141,13 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   const crashesOn = (of: Kept) => offers('crashes') && allowsCrashes(of);
 
   let kept: Kept = nothingKept();
+  /** The install ID of the record as the storage has it. */
+  let storedInstall: string | null = null;
   /** What den-kit was last told, to tell it only of what changes that. */
   let shown = '';
   const loaded: Promise<void> = storage.read(CONSENT_KEY).then(text => {
     kept = readKept(text);
+    storedInstall = kept.install?.id ?? null;
     shown = JSON.stringify(visible(kept));
     parts.crashes?.(crashesOn(kept));
   });
@@ -171,6 +178,19 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   let uncounted: Partial<Lost> = {};
   let counting: (() => void) | null = null;
 
+  /** Writes a record to the host's storage, after the ones written before it. */
+  function write(record: Kept): Promise<void> {
+    const text = JSON.stringify(record);
+    written = written
+      .catch(() => undefined)
+      .then(() => storage.write(CONSENT_KEY, text))
+      .then(() => {
+        storedInstall = record.install?.id ?? null;
+      });
+    written.catch(() => undefined);
+    return written;
+  }
+
   /** The one place the kept record changes: it is written, and what follows from the change is done. */
   function change(next: Kept): Promise<void> {
     if (next === kept) return written;
@@ -186,9 +206,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
         clearing = clearing.then(() => sender.clear()).catch(() => undefined);
     }
     if (crashesOn(before) !== crashesOn(next)) parts.crashes?.(crashesOn(next));
-    const text = JSON.stringify(next);
-    written = written.catch(() => undefined).then(() => storage.write(CONSENT_KEY, text));
-    written.catch(() => undefined);
+    void write(next);
     const state = JSON.stringify(visible(next));
     if (state !== shown) {
       shown = state;
@@ -404,13 +422,17 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     async set(choice) {
       await loaded;
       start();
-      await change(
-        answered(
-          kept,
-          { usage: choice.usage && offers('usage'), crashes: choice.crashes && offers('crashes') },
-          env,
-        ),
-      );
+      const given = {
+        usage: choice.usage && offers('usage'),
+        crashes: choice.crashes && offers('crashes'),
+      };
+      // The same install ID in the record that is written first and in the one that comes into force.
+      let install: string | null = null;
+      const once = { now, uuid: () => (install ??= uuid()) };
+      // The storage has the answer before anything follows from it. When the host cannot keep it, this
+      // rejects and the answer before stays in force.
+      await write(answered(kept, given, once));
+      void change(answered(kept, given, once));
       tend(true);
     },
     async told() {
@@ -427,9 +449,10 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       if (!sender || !offers('usage') || !kept.install) return null;
       await sender.open();
       tally();
+      await written.catch(() => undefined);
       const install = kept.install;
       const answer = inForce(kept)?.answer;
-      if (!install || !answer) return null;
+      if (!install || !answer || install.id !== storedInstall) return null;
       if (fresh?.install === install.id) return fresh;
       const id = uuid();
       const header = {

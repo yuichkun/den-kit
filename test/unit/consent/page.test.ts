@@ -115,6 +115,28 @@ describe('before the person answers', () => {
     expect(records.get(CONSENT_KEY)).toBe(before);
   });
 
+  it('sends nothing when the storage cannot keep the answer, and asks again', async () => {
+    const { open, api, time, failing } = device();
+    const { consent, crashes, changes } = open();
+    await consent.state();
+    failing.add('write');
+    await expect(consent.set(yes)).rejects.toThrow();
+    expect(await consent.state()).toEqual({ is: 'asking' });
+    expect(await consent.run()).toBeNull();
+    expect(crashes).toEqual([false]);
+    expect(changes.count).toBe(0);
+    await time.advance(10 * SEND.afterMs);
+    expect(api.sent).toEqual([]);
+    // The answer is in force once the storage takes it.
+    failing.delete('write');
+    await consent.set(yes);
+    expect(await consent.state()).toMatchObject({ is: 'answered', of: 'device', crashes: true });
+    expect(await consent.run()).not.toBeNull();
+    expect(crashes).toEqual([false, true]);
+    // The storage of another launch has the answer too.
+    expect(await open().consent.state()).toMatchObject({ is: 'answered', of: 'device' });
+  });
+
   it('says so when the kept answer cannot be read, and sends nothing', async () => {
     const { open, failing, api } = device();
     failing.add('read');
@@ -234,6 +256,26 @@ describe('usage data on a device where nobody is signed in', () => {
     const again = await consent.run();
     expect(again).toMatchObject({ began: 'settings' });
     expect(again!.install).not.toBe(id(1));
+  });
+
+  it('goes on as before when the storage cannot keep a change of the answer', async () => {
+    const { open, api, time, failing } = device();
+    const { consent, crashes, changes } = open();
+    await consent.set(yes);
+    const run = await consent.run();
+    failing.add('write');
+    await expect(consent.set({ usage: false, crashes: false })).rejects.toThrow();
+    expect(await consent.state()).toMatchObject({
+      usage: { install: run!.install },
+      crashes: true,
+    });
+    expect(crashes).toEqual([false, true]);
+    expect(changes.count).toBe(1);
+    // The run goes on, and nothing is asked to be deleted.
+    consent.record(run!.id, record(0));
+    await time.advance(SEND.afterMs);
+    expect(api.batches().map(batch => batch.body.records)).toEqual([[record(0)]]);
+    expect(api.state.forgotten).toEqual([]);
   });
 
   it('asks again for a deletion that failed, later and the next time den-kit opens', async () => {
@@ -477,6 +519,31 @@ describe('with an account', () => {
       [id(1), [record(0)]],
       [after!.install, [record(0)]],
     ]);
+  });
+
+  it('starts no run under an install ID that the storage could not keep', async () => {
+    const { open, api, time, failing } = device();
+    api.state.signedIn = true;
+    const { consent, account } = open();
+    await consent.state();
+    await consent.set(yes);
+    const before = await consent.run();
+    failing.add('write');
+    await account.signOut();
+    await settle();
+    // The device's own yes is in force again, under an ID that only this page knows.
+    const state = await consent.state();
+    expect(state).toMatchObject({ of: 'device' });
+    expect(state.is === 'answered' && state.usage?.install).not.toBe(before!.install);
+    expect(await consent.run()).toBeNull();
+    await time.advance(10 * SEND.afterMs);
+    expect(api.batches()).toEqual([]);
+    // The next time den-kit opens, the sign-out is seen again, and the ID it makes is kept.
+    failing.delete('write');
+    const next = open();
+    await next.consent.state();
+    await settle();
+    expect(await next.consent.run()).toMatchObject({ began: 'signout' });
   });
 
   it('takes a session that has ended as a sign-out', async () => {

@@ -77,7 +77,8 @@ export interface Consent {
   /**
    * The person's answer, to den-kit's question or changed in Settings. While they are signed in it becomes
    * their account's answer. Turning usage data off deletes what waits on this device and has what was sent
-   * deleted; turning it on again starts with a new ID.
+   * deleted; turning it on again starts with a new ID. It rejects when the host cannot keep the answer: the
+   * answer before stays in force.
    */
   set(choice: DataChoice): Promise<void>;
   /** The person has been told what `untold` lists. */
@@ -85,9 +86,9 @@ export interface Consent {
   /** The state changed: by `set` or `told`, by signing in or out, or because the account's answer changed elsewhere. */
   onChange(listener: () => void): () => void;
   /**
-   * Starts a run of usage records. Null while usage data is off, and while the receiver has stopped every
-   * record. A run ends when the next one starts, when the ID of `usage` changes, or with the page. A run that
-   * has no record yet is given again instead of a new one.
+   * Starts a run of usage records. Null while usage data is off, while the host could not keep the ID of
+   * `usage`, and while the receiver has stopped every record. A run ends when the next one starts, when the ID
+   * of `usage` changes, or with the page. A run that has no record yet is given again instead of a new one.
    */
   run(): Promise<UsageRun | null>;
   /** Takes a record of the run that `run` started last. Any other record is let go. */
