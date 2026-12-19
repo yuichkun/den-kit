@@ -186,7 +186,8 @@ export class Sender {
 
   /** Sends what waits, oldest first, until nothing waits or a request fails. */
   private pump(): Promise<void> {
-    this.pumping ??= (async () => {
+    // The loop starts in a later turn, when `pumping` is set: with nothing to send it ends at once, and clears it.
+    this.pumping ??= Promise.resolve().then(async () => {
       try {
         for (;;) {
           if (this.parts.now() < this.holdUntil) break;
@@ -201,7 +202,7 @@ export class Sender {
         if (this.queue.waiting)
           this.wake(Math.max(this.holdUntil - this.parts.now(), SEND.afterMs));
       }
-    })();
+    });
     return this.pumping;
   }
 

@@ -117,6 +117,28 @@ it('keeps the records when a request gets no answer, and waits longer after each
   expect(api.batches().at(-1)!.body.records).toEqual([record(2)]);
 });
 
+it('sends a chunk that filled while it waited after a failure, once the wait is over', async () => {
+  const { sender, api, time, waiting } = setup();
+  let down = true;
+  api.state.answer = () => (down ? api.json(503, {}) : null);
+  sender.begin(run);
+  sender.take(record(0));
+  await time.advance(SEND.afterMs);
+  down = false;
+  for (let seq = 1; seq <= QUEUE_LIMITS.chunkRecords; seq++) sender.take(record(seq));
+  await settle();
+  // A full chunk is not sent before the wait is over.
+  expect(api.sent).toHaveLength(1);
+  await time.advance(SEND.retryMs);
+  expect(api.batches().map(batch => batch.body.records.length)).toEqual([
+    1,
+    1,
+    QUEUE_LIMITS.chunkRecords,
+  ]);
+  await sender.keep();
+  expect(waiting()).toBe(0);
+});
+
 it.each([
   [500, { error: 'server_error' }],
   [501, { error: 'unsupported_version' }],
@@ -285,6 +307,15 @@ it('tries at once when the host asks, also while it waits after a failure', asyn
     [record(1)],
   ]);
   expect(waiting()).toBe(0);
+});
+
+it('goes on sending after the host asked while nothing waited', async () => {
+  const { sender, api, time } = setup();
+  sender.begin(run);
+  await sender.flush();
+  sender.take(record(0));
+  await time.advance(SEND.afterMs);
+  expect(api.batches().map(batch => batch.body.records)).toEqual([[record(0)]]);
 });
 
 it('settles a clearing only when no request is on its way, and sends nothing after it', async () => {
