@@ -10,7 +10,10 @@ says what they do with it and how long they keep it. A den-kit that was built wi
 receiver asks nothing and sends nothing
 ([development.md](development.md#check-usage-data-and-crash-reports-locally)).
 
-This page lists everything that is sent.
+This page lists everything that is sent as usage data or as a crash report. The player of a
+shared work is apart from both: it asks nothing, and tells the share's server when its sound
+first starts, in a request with nothing in it, so that the server can count plays
+([architecture.md](architecture.md#the-work)).
 
 ## Usage data
 
