@@ -379,20 +379,24 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     if (!kept.install && sender)
       clearing = clearing.then(() => sender.clear()).catch(() => undefined);
     tend();
+    void firstLook();
   }
 
   let first: Promise<void> | null = null;
   /**
-   * Before den-kit asks its question: the person may be signed in, with an account that has answered it
-   * elsewhere.
+   * As den-kit starts: the person may be signed in without the record saying so (they signed in outside
+   * den-kit), with an account that has answered the question elsewhere. den-kit's question waits for this.
    */
   const firstLook = () =>
     (first ??= (async () => {
       if (base && !kept.account) {
+        const asked = session;
         try {
-          if ((await base.state()).signedIn) seenIn();
+          const { signedIn } = await base.state();
+          // den-kit may have seen the person sign in or out meanwhile, which is newer.
+          if (signedIn && asked === session) seenIn();
         } catch {
-          /* not known: den-kit asks */
+          /* not known: the device's answer stays in force, and den-kit asks while there is none */
         }
       }
       tend();

@@ -416,6 +416,54 @@ describe('with an account', () => {
     expect(await consent.state()).toMatchObject({ of: 'account', untold: ['usage', 'crashes'] });
   });
 
+  it('follows the account of a person who signed in outside den-kit, as den-kit opens with an answer of the device', async () => {
+    const { open, api } = device();
+    const first = open();
+    await first.consent.set(yes);
+    await settle();
+
+    api.state.signedIn = true;
+    api.state.consent = answer(true, false);
+    const { consent, crashes, changes } = open();
+    // The device's answer is in force until the account's is read: den-kit is not kept waiting for it.
+    expect(await consent.state()).toMatchObject({ of: 'device', crashes: true });
+    await settle();
+    expect(await consent.state()).toMatchObject({
+      of: 'account',
+      usage: { install: id(1) },
+      crashes: false,
+    });
+    expect(crashes).toEqual([true, false]);
+    expect(changes.count).toBe(1);
+  });
+
+  it('does not take what the account service said as den-kit opened for a sign-in once the person is seen to sign out', async () => {
+    const { open, api } = device();
+    const first = open();
+    await first.consent.set(yes);
+    await settle();
+
+    api.state.signedIn = true;
+    api.state.consent = answer(true, false);
+    let answerNow: () => void = () => {};
+    const slow: Account = {
+      ...api.account,
+      async state() {
+        const state = await api.account.state();
+        await new Promise<void>(resolve => (answerNow = resolve));
+        return state;
+      },
+    };
+    const { consent, account } = open({ account: slow });
+    await consent.state();
+    await account.signOut();
+    await settle();
+    answerNow();
+    await settle();
+    expect(await consent.state()).toMatchObject({ of: 'device', crashes: true });
+    expect(api.to('/v1/consent')).toEqual([]);
+  });
+
   it('gives the account the answer of the device when the person signs in and the account has none', async () => {
     const { open, api, kept } = device();
     const { consent, account } = open();
