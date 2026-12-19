@@ -575,6 +575,8 @@ export function watchUsage(session: KitSession, usage: Usage, options: WatchOpti
 
   // ---- what is chosen and on screen, once in a run ------------------------------------------
   let settle: ReturnType<typeof setTimeout> | null = null;
+  /** What `app.state` says without asking, while what it asks for is on its way. */
+  let asking: { at: number; fixed: Props<'app.state'> } | null = null;
   const appState = () => {
     if (settle) clearTimeout(settle);
     settle = null;
@@ -603,7 +605,10 @@ export function watchUsage(session: KitSession, usage: Usage, options: WatchOpti
         ? navigator.storage.persisted().catch(() => undefined)
         : Promise.resolve(undefined);
     const crashes = options.crashes?.().catch(() => undefined) ?? Promise.resolve(undefined);
-    later(Promise.all([aiChoice(bridge), persisted, crashes]), ([choice, kept, reports]) =>
+    const mine = (asking = { at, fixed });
+    later(Promise.all([aiChoice(bridge), persisted, crashes]), ([choice, kept, reports]) => {
+      if (asking !== mine) return;
+      asking = null;
       usage.event(
         'app.state',
         {
@@ -617,12 +622,17 @@ export function watchUsage(session: KitSession, usage: Usage, options: WatchOpti
           persisted: kept,
         },
         { at },
-      ),
-    );
+      );
+    });
   };
-  usage.onFlush(() => {
+  usage.onFlush(closing => {
     // den-kit closes, or another work opens, before things settled: what is known now is said.
     if (settle) appState();
+    // den-kit closes before what was asked for came: the record goes without it.
+    if (closing && asking) {
+      usage.event('app.state', asking.fixed, { at: asking.at });
+      asking = null;
+    }
   });
 
   // ---- a run begins (at launch, or when the person allows usage data) and ends ---------------
@@ -639,6 +649,7 @@ export function watchUsage(session: KitSession, usage: Usage, options: WatchOpti
         drag = null;
         if (settle) clearTimeout(settle);
         settle = null;
+        asking = null;
         workChanged = false;
         dry = null;
         if (!on) return;

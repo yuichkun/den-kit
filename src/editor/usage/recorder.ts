@@ -91,7 +91,7 @@ export class Usage {
   private startStep: string | null = null;
   private tallies = noTallies();
   private open = new Set<() => void>();
-  private flushers: Array<() => void> = [];
+  private flushers: Array<(closing: boolean) => void> = [];
   private stopped = false;
 
   constructor(
@@ -278,18 +278,21 @@ export class Usage {
     this.keepWork((swap && (kind === 'undo' ? swap.before : swap.after)) ?? this.uuid());
   }
 
-  /** Called before the open work changes and before den-kit closes: what waits to be recorded goes out. */
-  onFlush(flusher: () => void): () => void {
+  /**
+   * Called before the open work changes and before den-kit closes (`closing`): what waits to be recorded goes
+   * out. What is recorded after den-kit has closed is lost, so a flusher that is told so records at once.
+   */
+  onFlush(flusher: (closing: boolean) => void): () => void {
     this.flushers.push(flusher);
     return () => {
       this.flushers = this.flushers.filter(each => each !== flusher);
     };
   }
   /** What waits to be recorded about the open work goes out now. */
-  flush() {
+  flush(closing = false) {
     for (const flusher of this.flushers) {
       try {
-        flusher();
+        flusher(closing);
       } catch {
         /* what it held is not recorded */
       }
@@ -300,7 +303,7 @@ export class Usage {
   stop() {
     if (this.stopped) return;
     if (this.on.value) {
-      this.flush();
+      this.flush(true);
       for (const close of this.open) close();
       this.event('app.stop', { open_ms: this.openMs() });
     }
