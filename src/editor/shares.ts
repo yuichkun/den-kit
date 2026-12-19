@@ -90,7 +90,7 @@ function uploadFiles(build: PlayableBuild, cover: Uint8Array) {
     if (bytes.byteLength > 100 * 1024 * 1024 || total > 300 * 1024 * 1024 || files.length > 2000)
       throw new ShareError(413);
   }
-  return files;
+  return { files, bytes: total };
 }
 
 export async function publishShare(
@@ -113,7 +113,7 @@ export async function publishShare(
   if (!isShareId(id)) throw new ShareError(0);
   signal?.throwIfAborted();
   const snapshot = await build();
-  const files = uploadFiles(snapshot.build, snapshot.cover);
+  const { files, bytes: size } = uploadFiles(snapshot.build, snapshot.cover);
   const uploads = `/${id}/uploads`;
   const upload = (await post(uploads))?.upload_id;
   if (
@@ -140,7 +140,13 @@ export async function publishShare(
   const result = await post(base + '/done', { title });
   const share = readShare(result?.share, work);
   if (!share.live || id !== share.id) throw new ShareError(0);
-  return { id, notes: snapshot.notes, missing: snapshot.missing };
+  return {
+    id,
+    notes: snapshot.notes,
+    missing: snapshot.missing,
+    files: files.length,
+    bytes: size,
+  };
 }
 
 export async function stopShare(account: Client, id: string, signal?: AbortSignal) {

@@ -94,6 +94,9 @@ if (props.firstRun)
   watch(starting, () => session.beginAutosave({ immediate: true }), { once: true });
 // The start screen says it replaces the patch, except on the first launch, before anything was made.
 const newAsked = ref(false);
+watchEffect(() => {
+  session.startShown.value = starting.value ? { first: !newAsked.value } : null;
+});
 // The first start screen keeps the recovery notice in view. Don't repeat it as a toast.
 const recovery = computed(() => (props.firstRun ? session.autosaveRecovery.value : null));
 const toasts = computed(() =>
@@ -102,7 +105,11 @@ const toasts = computed(() =>
 // Keep a sign-in in progress when the person closes either dialog to keep playing.
 const withAccount = session.feature('account');
 const hostAccount = withAccount.is === 'available' ? withAccount.account : null;
-const account = hostAccount ? accountSettings(hostAccount) : null;
+const account = hostAccount
+  ? accountSettings(hostAccount, (state, from) =>
+      session.usage?.event('account.state', { state, for: from }),
+    )
+  : null;
 const withAI = session.feature('ai');
 const aiSettings = withAI.is === 'available' ? withAI.ai.settings : null;
 const connections = session.feature('aiConnections');
@@ -245,6 +252,7 @@ const aiShown = computed({
     } else aiOpen.value = open;
   },
 });
+session.panelsOpen = () => ({ inspector: panelShown.value, ai: aiShown.value });
 function resizePanel(e: PointerEvent, side: 'left' | 'right') {
   if (e.button !== 0) return;
   e.preventDefault();
@@ -714,9 +722,14 @@ async function importPatch(e: Event) {
       </button>
       <div v-if="noAI" ref="entrance" id="ai-entrance" popover>
         <p>{{ noAI.reason }}</p>
-        <a v-if="noAI.link" :href="noAI.link.url" target="_blank" rel="noopener noreferrer">{{
-          noAI.link.label
-        }}</a>
+        <a
+          v-if="noAI.link"
+          :href="noAI.link.url"
+          target="_blank"
+          rel="noopener noreferrer"
+          @click="session.usage?.event('link.open', { link: 'get-ai' })"
+          >{{ noAI.link.label }}</a
+        >
       </div>
       <button
         v-if="!aiShown && session.requests"

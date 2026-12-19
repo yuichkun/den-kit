@@ -6,7 +6,7 @@ import type { AiSession } from './session.ts';
 import { randomId } from '../work/schema.ts';
 import type { Attachment } from './attachments.ts';
 import type { SentSketch } from './sketch.ts';
-import type { ConversationLine } from '../host/ai.ts';
+import type { ConversationLine, TokenUsage } from '../host/ai.ts';
 
 export type OutcomeStatus =
   | 'working'
@@ -62,6 +62,36 @@ export interface Outcome {
   sketch?: SentSketch;
 }
 
+/** What happens to the person's requests and to the AI's tool calls, for whoever follows along (src/editor/usage). */
+export type RequestMoment =
+  /** A request began to run. */
+  | { kind: 'started'; request: string; line: Outcome }
+  /** A request did not start: the AI could not take it. */
+  | { kind: 'refused'; line: Outcome }
+  /** What the person added reached the running request. */
+  | { kind: 'added'; request: string | null; line: Outcome }
+  | {
+      kind: 'ended';
+      request: string;
+      status: OutcomeStatus;
+      /** Sub-agents it started, and tool calls of all its agents. */
+      agents: number;
+      tools: number;
+      /** From its start to its first change of the work. */
+      firstChangeMs: number | null;
+      /** What all its agents used; null when the runtime did not say. */
+      tokens: Omit<TokenUsage, 'total'> | null;
+      /** How full the context window was at its last model call, in percent. */
+      windowPercent: number | null;
+      /** It ran in a new conversation because the work's earlier one could not be opened. */
+      fresh: boolean;
+      /** The runtime's code for why it failed. */
+      error?: string;
+    }
+  /** A tool call began (`call`: the runtime's id for it; `sub`: a sub-agent made it), and ended. */
+  | { kind: 'tool'; request: string; call: string; tool: string; sub: boolean }
+  | { kind: 'tool.done'; request: string; call: string; ok: boolean };
+
 /** What was said earlier in a conversation, as request lines (the person's words, and what the AI said). */
 export function earlierLines(lines: readonly ConversationLine[]): Outcome[] {
   const out: Outcome[] = [];
@@ -88,6 +118,7 @@ export class AiRequests {
   readonly session: AiSession;
   /** The conversation whose earlier lines were read. */
   private readFor: string | null = null;
+  private followers = new Set<(moment: RequestMoment) => void>();
 
   constructor(session: AiSession) {
     this.session = session;
@@ -205,6 +236,24 @@ export class AiRequests {
       message: text ? NO_LLM_REASON : 'Type what you want to make or change.',
     };
     this.upsert(line);
+    if (text) this.tell({ kind: 'refused', line });
     return line;
+  }
+
+  /** Follow what happens to requests and tool calls. Returns a function that stops following. */
+  follow(listener: (moment: RequestMoment) => void): () => void {
+    this.followers.add(listener);
+    return () => this.followers.delete(listener);
+  }
+
+  /** Something happened to a request (src/ai/llm.ts says so). A follower that fails does not stop the request. */
+  tell(moment: RequestMoment) {
+    for (const follower of this.followers) {
+      try {
+        follower(moment);
+      } catch {
+        /* the follower missed it */
+      }
+    }
   }
 }

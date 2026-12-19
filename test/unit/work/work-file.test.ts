@@ -201,6 +201,7 @@ describe('the work file', () => {
       await readWorkFile(new TextEncoder().encode('{"schema":"den-kit/patch"}'), catalog),
     ).toMatchObject({
       ok: false,
+      why: 'not-a-work',
     });
     // Cut short on the way (a download or a copy that did not finish): it may be a work file, only incomplete.
     const cut = bytes.slice(0, bytes.length - 30);
@@ -208,6 +209,7 @@ describe('the work file', () => {
       ok: false,
       error:
         'This is not a den-kit work file, or it is incomplete (no archive directory at its end).',
+      why: 'not-a-work',
     });
     const entries = readZip(bytes, limits);
     const record = JSON.parse(new TextDecoder().decode(entries[0]!.data));
@@ -219,10 +221,11 @@ describe('the work file', () => {
     expect(await readWorkFile(newer, catalog)).toEqual({
       ok: false,
       error: expect.stringMatching(/newer den-kit/),
+      why: 'newer',
     });
     expect(
       await readWorkFile(writeZip([{ path: 'other.json', data: new Uint8Array() }]), catalog),
-    ).toEqual({ ok: false, error: expect.stringMatching(/no work\.json/) });
+    ).toEqual({ ok: false, error: expect.stringMatching(/no work\.json/), why: 'not-a-work' });
   });
 });
 

@@ -183,8 +183,10 @@ watch(
   },
 );
 function onNote(note: number, on: boolean, velocity: number) {
-  if (on) session.noteOn(note, velocity);
-  else session.noteOff(note);
+  if (on) {
+    session.usage?.tally('notes_screen');
+    session.noteOn(note, velocity);
+  } else session.noteOff(note);
 }
 
 // ---- selecting -------------------------------------------------------------------------

@@ -45,9 +45,11 @@ import {
 } from './ui.ts';
 import { cutText } from './text.ts';
 
+/** Why a work cannot be read: it is no den-kit work, it is one that is damaged, or another den-kit made it. */
+export type Refusal = 'not-a-work' | 'damaged' | 'newer' | 'older' | 'json' | 'too-large';
 export type ParseResult =
   | { ok: true; doc: PatchDocument; report: Issue[] }
-  | { ok: false; error: string };
+  | { ok: false; error: string; why: Refusal };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
@@ -88,31 +90,45 @@ export function parseDocument(
       return {
         ok: false,
         error: `Not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+        why: 'json',
       };
     }
   }
-  if (!isObject(data)) return { ok: false, error: 'Not a den-kit patch (expected a JSON object).' };
+  if (!isObject(data))
+    return {
+      ok: false,
+      error: 'Not a den-kit patch (expected a JSON object).',
+      why: 'not-a-work',
+    };
   if (data.schema !== PATCH_SCHEMA)
     return {
       ok: false,
       error: `Not a den-kit patch (schema is ${JSON.stringify(data.schema ?? null)}).`,
+      why: 'not-a-work',
     };
-  if (!Number.isInteger(data.version)) return { ok: false, error: 'Patch version is missing.' };
+  if (!Number.isInteger(data.version))
+    return { ok: false, error: 'Patch version is missing.', why: 'damaged' };
   if ((data.version as number) > PATCH_VERSION)
     return {
       ok: false,
       error: `This patch was made by a newer den-kit (version ${data.version}; this app reads up to ${PATCH_VERSION}).`,
+      why: 'newer',
     };
   if ((data.version as number) < BASE_PATCH_VERSION)
     return {
       ok: false,
       error: `This work was made by an earlier preview of den-kit (version ${data.version}); this version cannot open it.`,
+      why: 'older',
     };
   if (
     mode === 'import' &&
     (!isObject(data.nodes) || !isObject(data.edges) || !isObject(data.ui) || !isObject(data.files))
   )
-    return { ok: false, error: 'The work file is damaged (its patch could not be read).' };
+    return {
+      ok: false,
+      error: 'The work file is damaged (its patch could not be read).',
+      why: 'damaged',
+    };
   const report: Issue[] = [];
   const doc: PatchDocument = {
     schema: PATCH_SCHEMA,
@@ -197,7 +213,7 @@ export function parseDocument(
         typeof raw.binding.node !== 'string' ||
         typeof raw.binding.port !== 'string'
       )
-        return { ok: false, error: 'Invalid plugin input binding.' };
+        return { ok: false, error: 'Invalid plugin input binding.', why: 'damaged' };
       node.binding = { node: raw.binding.node, port: raw.binding.port };
     }
     if (raw.xyBindings !== undefined) {
@@ -206,7 +222,7 @@ export function parseDocument(
         typeof raw.xyBindings.x !== 'string' ||
         typeof raw.xyBindings.y !== 'string'
       )
-        return { ok: false, error: 'Invalid XY pad binding.' };
+        return { ok: false, error: 'Invalid XY pad binding.', why: 'damaged' };
       node.xyBindings = { x: raw.xyBindings.x, y: raw.xyBindings.y };
     }
     if (raw.patchOnly === true) node.patchOnly = true;
@@ -529,6 +545,7 @@ export function parseDocument(
       return {
         ok: false,
         error: error instanceof Error ? error.message : 'Invalid plugin binding.',
+        why: 'damaged',
       };
     }
     // stackOrder draws unlisted controls in patch order. Keep those layers when undo reinserts a node.
@@ -552,6 +569,7 @@ export function parseDocument(
     return {
       ok: false,
       error: `The parts in this file could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      why: 'damaged',
     };
   }
 }
@@ -799,9 +817,9 @@ export function makeSaveRecord(doc: PatchDocument, now = Date.now()): SaveRecord
 
 export function readSaveRecord(record: unknown, catalog: Catalog): ParseResult {
   if (!isObject(record) || typeof record.text !== 'string' || typeof record.checksum !== 'string')
-    return { ok: false, error: 'Autosave record is malformed.' };
+    return { ok: false, error: 'Autosave record is malformed.', why: 'damaged' };
   if (hashString(record.text) !== record.checksum)
-    return { ok: false, error: 'Autosave checksum mismatch (corrupted write).' };
+    return { ok: false, error: 'Autosave checksum mismatch (corrupted write).', why: 'damaged' };
   return parseDocument(record.text, catalog);
 }
 

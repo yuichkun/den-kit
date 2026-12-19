@@ -20,6 +20,7 @@ import {
   type SettingsInfo,
 } from './settings-presentation.ts';
 import { THEMES, savedTheme, themeSample, useTheme } from './theme.ts';
+import { codeWord } from './usage/catalog.ts';
 import { holdKeys } from './keys.ts';
 
 export type SettingsSection = 'ai' | 'look' | 'sound' | 'account' | 'updates';
@@ -38,8 +39,13 @@ const session = useSession();
 const { output } = session;
 const themeId = ref(savedTheme());
 const chooseTheme = (id: string) => {
+  if (id !== themeId.value) session.usage?.event('settings.change', { item: 'theme', theme: id });
   themeId.value = id;
   useTheme(id, { keep: true });
+};
+const setOutput = (item: 'clip' | 'mute', on: boolean) => {
+  session.setOutput({ ...output.value, [item]: on });
+  session.usage?.event('settings.change', { item, on });
 };
 /** The host offers settings that need polling. */
 const managed = !!(props.settings || props.access || props.lifecycle);
@@ -71,6 +77,7 @@ watch(pane, () => {
   confirming.value = '';
   error.value = '';
 });
+watch(pane, section => session.usage?.event('settings.show', { section }), { immediate: true });
 const model = ref('');
 const effort = ref('');
 /** The person's speed: kept while they look at a model without it, which shows the standard speed. */
@@ -239,7 +246,21 @@ async function choose(next: Partial<AISettings>) {
     effort: effort.value,
     speed: speeds.value.value,
   };
-  if (await action(() => api.saveSettings(settings), 'settings')) showSaved('model');
+  if (!(await action(() => api.saveSettings(settings), 'settings'))) return;
+  showSaved('model');
+  // A local model's name is the person's own, so it is only said to be local.
+  if (next.model !== undefined)
+    session.usage?.event('settings.change', {
+      item: 'ai-model',
+      model: inUse.value?.kind === 'local' ? 'local' : next.model,
+    });
+  if (next.effort !== undefined)
+    session.usage?.event('settings.change', { item: 'ai-effort', effort: codeWord(next.effort) });
+  if (next.speed !== undefined)
+    session.usage?.event('settings.change', {
+      item: 'ai-speed',
+      speed: codeWord(next.speed || 'standard'),
+    });
 }
 type WayAction = 'turnOn' | 'cancel' | 'use' | 'remove' | 'openUsage';
 async function changeWay(method: WayAction, way: string) {
@@ -248,7 +269,9 @@ async function changeWay(method: WayAction, way: string) {
   confirming.value = '';
   query.value = '';
   const done = await action(() => access[method](way), method === 'openUsage' ? 'usage' : 'access');
-  if (done && method === 'use') showSaved('way');
+  if (!done || method !== 'use') return;
+  showSaved('way');
+  session.usage?.event('settings.change', { item: 'ai-way', route: codeWord(way) });
 }
 // The dialog holds the editor and gallery keys while open (holdKeys).
 function keys(e: KeyboardEvent) {
@@ -774,12 +797,7 @@ onBeforeUnmount(() => {
               <input
                 type="checkbox"
                 :checked="output.clip"
-                @change="
-                  session.setOutput({
-                    ...output,
-                    clip: ($event.target as HTMLInputElement).checked,
-                  })
-                "
+                @change="setOutput('clip', ($event.target as HTMLInputElement).checked)"
               />
             </label>
             <label class="switch">
@@ -793,12 +811,7 @@ onBeforeUnmount(() => {
               <input
                 type="checkbox"
                 :checked="output.mute"
-                @change="
-                  session.setOutput({
-                    ...output,
-                    mute: ($event.target as HTMLInputElement).checked,
-                  })
-                "
+                @change="setOutput('mute', ($event.target as HTMLInputElement).checked)"
               />
             </label>
           </template>

@@ -1,15 +1,19 @@
 // What a host provides to den-kit (docs/architecture.md, "Interfaces"): types only; the
-// AI interface's size limits (ai.ts), key names (keys.ts), share links (share.ts), what
+// AI interface's size limits (ai.ts), key names (keys.ts), share links (share.ts), the
+// question about data and the form of a usage record (consent.ts, usage.ts), what
 // stands in place of a part a host lacks (part.ts) and what den-kit can do with the parts
 // it has (availability.ts) are imported from their own files. den-kit's modules use a Host
 // and never ask which host they run in (docs/principles.md, principle 4). A part some hosts
 // lack is an Absent here, never a check for a host. Each host implements these outside src/.
 import type { AI } from './ai.ts';
+import type { Consent } from './consent.ts';
 import type { KeyNames } from './keys.ts';
 import type { PodFactory } from './workspace.ts';
 
 export type * from './ai.ts';
+export type * from './consent.ts';
 export type * from './keys.ts';
+export type * from './usage.ts';
 export type * from './workspace.ts';
 
 /** Why something cannot be used here and what the person can do about it, in the words den-kit shows. */
@@ -54,7 +58,7 @@ export interface Host {
   fetch: Fetch | Absent;
   /** den-kit's sound inside the host's own audio; without it den-kit plays through the computer's devices. */
   audio: HostAudio | Absent;
-  /** Asking for and keeping the person's consent to analytics; without it nothing is sent. */
+  /** Keeping the person's answer about usage data and crash reports, and sending what it allows; without it nothing is sent. */
   consent: Consent | Absent;
   /** Updates, quitting and restarting. */
   lifecycle: Lifecycle | Absent;
@@ -211,12 +215,6 @@ export interface HostAudio {
    * that waits for this call does not wait for a patch to be fixed.
    */
   ready(): void;
-}
-
-export interface Consent {
-  /** null until the person has chosen. */
-  state(): Promise<boolean | null>;
-  set(allowed: boolean): Promise<void>;
 }
 
 /** In-app updates. `off` where the host does not update itself; `move` when the app runs where it cannot update. */

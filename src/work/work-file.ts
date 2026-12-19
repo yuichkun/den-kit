@@ -10,7 +10,7 @@
 import type { Catalog } from './catalog.ts';
 import { HASH, WORK_LIMITS, isContent, readFiles, sha256, sniff, typeOfPath } from './files.ts';
 import type { Issue } from './issues.ts';
-import { parseDocument, serializeDocument } from './persistence.ts';
+import { parseDocument, serializeDocument, type Refusal } from './persistence.ts';
 import { PLAYABLE_MANIFEST } from './playable.ts';
 import { PATCH_SCHEMA, type PatchDocument } from './schema.ts';
 import { ZipError, readZip, writeZip, type ZipEntry } from './zip.ts';
@@ -142,7 +142,7 @@ export type ReadResult =
       /** What was repaired or left out, and why. */
       report: Issue[];
     }
-  | { ok: false; error: string };
+  | { ok: false; error: string; why: Refusal };
 
 /** Read a work file. A file that is not a work file, or is damaged as a whole, is refused with a reason. */
 export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise<ReadResult> {
@@ -156,25 +156,34 @@ export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise
       maxEntries: WORK_LIMITS.files * 4,
     });
   } catch (error) {
-    if (error instanceof ZipError) return { ok: false, error: error.message };
+    if (error instanceof ZipError) return { ok: false, error: error.message, why: error.why };
     throw error;
   }
   const record = entries.find(e => e.path === RECORD);
   if (!record)
-    return { ok: false, error: 'This is not a den-kit work file (it has no work.json).' };
+    return {
+      ok: false,
+      error: 'This is not a den-kit work file (it has no work.json).',
+      why: 'not-a-work',
+    };
   let data: unknown;
   try {
     data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(record.data));
   } catch {
-    return { ok: false, error: 'The work file is damaged (its work.json is not JSON).' };
+    return {
+      ok: false,
+      error: 'The work file is damaged (its work.json is not JSON).',
+      why: 'damaged',
+    };
   }
   const head = data as { format?: unknown; version?: unknown; document?: unknown };
   if (!head || head.format !== WORK_FILE_FORMAT)
-    return { ok: false, error: 'This is not a den-kit work file.' };
+    return { ok: false, error: 'This is not a den-kit work file.', why: 'not-a-work' };
   if (typeof head.version !== 'number' || head.version > WORK_FILE_VERSION)
     return {
       ok: false,
       error: `This work was saved by a newer den-kit (work file version ${String(head.version)}); update den-kit to open it.`,
+      why: 'newer',
     };
   const parsed = parseDocument(head.document, catalog, 'import');
   if (!parsed.ok) return parsed;
