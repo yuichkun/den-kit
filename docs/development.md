@@ -81,6 +81,22 @@ and open its port on `http://localhost`: the service's cookie reaches only pages
 the service in `KIT_ACCOUNT_API` and the web origin of share links in `KIT_WEB_ORIGIN`, set when
 it is built or launched; without both it offers no account.
 
+### Check usage data and crash reports locally
+
+den-kit asks what it may send only when it is told who receives the data: `KIT_DATA_RECEIVER`
+(the name the question shows), `KIT_DATA_CONTACT` (an email address for questions about the
+data) and `KIT_DATA_POLICY` (the https address of the privacy policy). Usage data goes to the
+account service, so the question offers it only where there is one. `KIT_CRASH_REPORTS` (a
+Sentry DSN) adds crash reports. `vp run dev` and `vp preview --mode web` read the four
+variables at startup, and the desktop app reads them when it is built or launched. The web
+server gives its page the same values through `answerPage`.
+[usage-data.md](usage-data.md) lists what is sent.
+
+With the account development service running on `http://localhost:5173`, run
+`vp run web:build`, `vp run desktop:build`, then `node --test test/usage-data.test.ts`. The
+check answers the question in the browser editor and in the app, and follows what the service
+takes and deletes.
+
 ## AI configuration
 
 AI is optional. The development host reads `KIT_AI_ROUTE` and `KIT_AI_API_KEY` at startup.
