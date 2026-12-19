@@ -114,8 +114,9 @@ jobs:
         run: vp run desktop:check-artifacts release
       - name: Check the Mac release file set
         run: node scripts/release-publish.ts release --digest mac
-      # The works' sandbox in Electron: what a code part can reach, its frame, WebRTC, DNS prefetching, devices.
-      - name: Check the sandbox in Electron
+      # In Electron: the works' sandbox (what a code part can reach, its frame, WebRTC, DNS prefetching,
+      # devices) and crash reports (what reaches Sentry with the person's yes, and nothing without it).
+      - name: Check the sandbox and crash reports in Electron
         run: vp run test:desktop
       - name: Start BrowserPod in the packaged Mac app and run the code tools
         timeout-minutes: 24
