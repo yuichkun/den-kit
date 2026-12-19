@@ -7,7 +7,7 @@ import { absent, isAbsent } from '../../../src/host/part.ts';
 import type { Account, Consent } from '../../../src/host/index.ts';
 import { CONSENT_KEY } from '../../../consent/answers.ts';
 import { WAIT, pageConsent, type ConsentParts } from '../../../consent/page.ts';
-import { QUEUE_PREFIX } from '../../../consent/queue.ts';
+import { QUEUE_LIMITS, QUEUE_PREFIX } from '../../../consent/queue.ts';
 import { SEND } from '../../../consent/sender.ts';
 import { clock, id, memory, record, service, settle } from './fakes.ts';
 
@@ -734,6 +734,23 @@ describe('as den-kit closes', () => {
     expect(done).toBe(true);
   });
 
+  it('counts what it lets go of as it sends for the last time, and the next run tells of it', async () => {
+    const { open, api, time } = device();
+    const first = open();
+    await first.consent.set(yes);
+    const run = await first.consent.run();
+    // No request is answered for as long as a record may wait.
+    api.state.answer = () => Promise.reject(new Error('offline'));
+    first.consent.record(run!.id, record(0));
+    await time.advance(QUEUE_LIMITS.ageMs);
+    const asked = api.batches().length;
+    api.state.answer = null;
+    await first.flush(1000);
+    expect(api.batches()).toHaveLength(asked);
+    const second = open();
+    expect((await second.consent.run())!.lost).toEqual({ dropped: 1, invalid: 0, off: 0 });
+  });
+
   it('sends what waits as a browser page goes away', async () => {
     const { open, api } = device();
     const { consent, followPage, page } = open();
@@ -748,5 +765,21 @@ describe('as den-kit closes', () => {
     expect(api.batches().map(batch => [batch.keepalive, batch.body.records])).toEqual([
       [true, [record(0), record(1)]],
     ]);
+  });
+
+  it('counts what it lets go of as a browser page goes away', async () => {
+    const { open, api, time, kept } = device();
+    const { consent, followPage, page } = open();
+    await consent.set(yes);
+    const run = await consent.run();
+    followPage(page);
+    api.state.answer = () => Promise.reject(new Error('offline'));
+    consent.record(run!.id, record(0));
+    await time.advance(QUEUE_LIMITS.ageMs);
+    const asked = api.batches().length;
+    page.dispatchEvent(new Event('pagehide'));
+    await settle();
+    expect(api.batches()).toHaveLength(asked);
+    expect(kept().lost).toEqual({ dropped: 1, invalid: 0, off: 0 });
   });
 });

@@ -174,6 +174,28 @@ it.each([
   expect(api.batches().at(-1)!.body.records).toEqual([record(2)]);
 });
 
+it('sends no record that came to wait too long while den-kit stayed open', async () => {
+  const { sender, api, time, seen, waiting } = setup();
+  // No request is answered for as long as a record may wait.
+  api.state.answer = () => Promise.reject(new Error('offline'));
+  sender.begin(run);
+  sender.take(record(0));
+  await time.advance(QUEUE_LIMITS.ageMs - 1);
+  expect(api.batches().length).toBeGreaterThan(1);
+  expect(seen.dropped).toEqual([]);
+  await time.advance(1);
+  const asked = api.batches().length;
+  api.state.answer = null;
+  await sender.flush();
+  expect(api.batches()).toHaveLength(asked);
+  expect(seen.dropped).toEqual([1]);
+  expect(waiting()).toBe(0);
+  // What is recorded from now on is sent as before.
+  sender.take(record(1));
+  await time.advance(SEND.afterMs);
+  expect(api.batches().at(-1)!.body.records).toEqual([record(1)]);
+});
+
 it('stops for an account whose answer is no: its records are let go and the account is asked', async () => {
   const { sender, api, seen, waiting } = setup();
   api.state.signedIn = true;

@@ -511,21 +511,22 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     consent,
     account,
     async flush(ms) {
-      await Promise.race([
-        loaded
-          .then(() => {
-            tally();
-            return Promise.all([sender?.flush(), written]);
-          })
-          .catch(() => undefined),
-        sleep(ms),
-      ]);
+      const sent = async () => {
+        await loaded;
+        tally();
+        await sender?.flush();
+        // What the sender let go of as it sent is counted before den-kit closes.
+        tally();
+        await written;
+      };
+      await Promise.race([sent().catch(() => undefined), sleep(ms)]);
     },
     followPage(page) {
       if (!sender) return;
       page.addEventListener('pagehide', () => {
-        tally();
         sender.leave(true);
+        // After the sender, so that what it lets go of as the page goes is counted too.
+        tally();
       });
       page.addEventListener('pageshow', event => {
         if ((event as PageTransitionEvent).persisted) sender.leave(false);

@@ -157,7 +157,7 @@ export class Queue {
    * cannot be read, and the oldest when too many records wait or one has waited too long.
    */
   async read(ours: (install: string) => boolean): Promise<void> {
-    const { storage, now } = this.parts;
+    const { storage } = this.parts;
     const keys = (await storage.keys(QUEUE_PREFIX)).sort();
     const left = new Map<string, Entry>();
     let old = 0;
@@ -170,12 +170,11 @@ export class Queue {
         continue; // it stays for the next time den-kit opens
       }
       const chunk = readChunk(text);
-      const begun = Number(key.slice(QUEUE_PREFIX.length).split('-')[0]);
       if (!chunk || !chunk.records.length || !ours(chunk.install)) {
         this.writes.set(key, null);
         continue;
       }
-      if (!(begun > now() - QUEUE_LIMITS.ageMs)) {
+      if (this.tooOld(key)) {
         old += chunk.records.length;
         this.writes.set(key, null);
         continue;
@@ -241,6 +240,7 @@ export class Queue {
 
   /** The chunks that wait, oldest first. None of them takes another record. */
   all(): Waiting[] {
+    this.expire();
     this.open = null;
     return [...this.entries].map(([key, entry]) => {
       entry.closed = true;
@@ -250,6 +250,7 @@ export class Queue {
 
   /** The oldest chunk that waits, which takes no other record from now on; null when none waits. */
   oldest(): Waiting | null {
+    this.expire();
     const first = this.entries.entries().next().value;
     if (!first) return null;
     const [key, entry] = first;
@@ -314,6 +315,26 @@ export class Queue {
       this.writes.set(key, JSON.stringify(entry.chunk));
     }
     return this.writes.settled();
+  }
+
+  /** Whether a chunk has waited too long, by when its key says it was begun. */
+  private tooOld(key: string): boolean {
+    const begun = Number(key.slice(QUEUE_PREFIX.length).split('-')[0]);
+    return !(begun > this.parts.now() - QUEUE_LIMITS.ageMs);
+  }
+
+  /**
+   * Lets go of the chunks that have waited too long. It is done each time chunks are taken to be sent: den-kit
+   * may have stayed open, or its device asleep, since they were read.
+   */
+  private expire() {
+    let old = 0;
+    for (const [key, entry] of this.entries) {
+      if (!this.tooOld(key)) continue;
+      old += entry.chunk.records.length;
+      this.remove(key);
+    }
+    if (old) this.parts.dropped(old);
   }
 
   /** Lets go of the oldest chunks while too many records wait. */

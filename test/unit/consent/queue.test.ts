@@ -130,6 +130,41 @@ it('lets go of a chunk that has waited too long, and says how many records that 
   expect([...records.keys()]).toEqual([`${QUEUE_PREFIX}${fresh}-b`]);
 });
 
+it('lets go of a chunk that came to wait too long while den-kit stayed open, before it is taken to be sent', async () => {
+  const days = (n: number) => n * 24 * 60 * 60 * 1000;
+  const { queue, records, dropped, time } = setup();
+  queue.begin(run);
+  queue.add(record(0));
+  queue.add(record(1));
+  // The chunk is taken to be sent and stays, so the record that comes ten days later begins another.
+  expect(queue.oldest()!.chunk.records).toHaveLength(2);
+  await time.advance(days(10));
+  queue.add(record(2));
+  await queue.keep();
+  expect(chunks(records)).toHaveLength(2);
+  // Now the first has waited as long as a record may, and the second for ten days less.
+  await time.advance(QUEUE_LIMITS.ageMs - days(10));
+  expect(queue.oldest()!.chunk.records).toEqual([record(2)]);
+  expect(dropped).toEqual([2]);
+  expect(queue.waiting).toBe(1);
+  await queue.keep();
+  expect(chunks(records)).toEqual([{ ...run, records: [record(2)] }]);
+});
+
+it('lets go of the chunks that have waited too long when all are taken to be sent', async () => {
+  const { queue, records, dropped, time } = setup();
+  queue.begin(run);
+  queue.add(record(0));
+  await time.advance(QUEUE_LIMITS.ageMs - 1);
+  expect(queue.all()).toHaveLength(1);
+  await time.advance(1);
+  expect(queue.all()).toEqual([]);
+  expect(dropped).toEqual([1]);
+  expect(queue.waiting).toBe(0);
+  await queue.keep();
+  expect(records.size).toBe(0);
+});
+
 it('lets go of the oldest chunks when too many records wait', async () => {
   const { queue, dropped, records } = setup();
   queue.begin(run);
