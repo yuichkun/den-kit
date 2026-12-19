@@ -50,7 +50,7 @@ export function gate<O>(
   };
 }
 
-/** The release a report names, and the one a build uploads its source maps for (scripts/sentry-sourcemaps.ts). */
+/** The release a report names. */
 export const crashRelease = (version: string) => `den-kit@${version}`;
 
 /** A text to take out of every report, and what stands in its place. */

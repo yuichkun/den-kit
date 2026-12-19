@@ -39,7 +39,7 @@ const report = () =>
   }) as Parameters<typeof scrub>[0];
 
 describe('a crash report', () => {
-  it('names the release a build uploads its source maps for', () => {
+  it('names den-kit and its version as the release', () => {
     expect(crashRelease('1.2.3')).toBe('den-kit@1.2.3');
   });
 
