@@ -110,6 +110,14 @@ jobs:
           vp exec electron-builder --config electron-builder.yml --mac --publish never -c.forceCodeSigning=true
       - name: Check signing, notarization, both architectures, the update feed, the account service and who receives data
         run: vp run desktop:check-artifacts release --notarized --account --data
+      - name: Gather the source maps of the app's own code for crash reports
+        run: node scripts/source-maps.ts .desktop-build/app source-maps/mac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: den-kit-source-maps-mac-${{ github.sha }}
+          path: source-maps
+          if-no-files-found: error
+          retention-days: 14
       - name: Record the digest of the verified packages
         id: assets
         run: node scripts/release-publish.ts release --digest mac
@@ -174,6 +182,14 @@ jobs:
           WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}
           WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
         run: npm run desktop:check-artifacts -- release --windows-release --account --data
+      - name: Gather the source maps of the app's own code for crash reports
+        run: node scripts/source-maps.ts .desktop-build/app source-maps/win
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: den-kit-source-maps-win-${{ github.sha }}
+          path: source-maps
+          if-no-files-found: error
+          retention-days: 14
       - name: Record the digest of the verified packages
         id: assets
         run: node scripts/release-publish.ts release --digest win
@@ -208,6 +224,14 @@ jobs:
       - run: npm ci
       - run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
       - run: vp run web:dist
+      - name: Gather the source maps of the browser editor's own code for crash reports
+        run: node scripts/source-maps.ts dist-web source-maps/web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: den-kit-source-maps-web-${{ github.sha }}
+          path: source-maps
+          if-no-files-found: error
+          retention-days: 14
       - name: Check the web checksum and record the digest of both files
         id: assets
         run: node scripts/release-publish.ts release --digest web
@@ -220,8 +244,49 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  publish:
+  source-maps:
     needs: [validate, build, build-windows, build-web]
+    if: needs.validate.outputs.release == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    # The token that may upload to Sentry lives only in this environment. This job cannot write to the repository.
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      # Sentry's CLI comes from the lockfile like every other dependency. It is all this job runs, so the
+      # install runs no dependency's script.
+      - run: npm ci --ignore-scripts
+      - run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: den-kit-source-maps-*-${{ github.sha }}
+          merge-multiple: true
+          path: source-maps
+      - name: Give Sentry the source maps of all three builds
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+          # Left alone, the CLI also reports its own use to its makers and asks GitHub for a newer version of itself.
+          SENTRY_CLI_NO_TELEMETRY: '1'
+          SENTRY_CLI_NO_UPDATE_CHECK: '1'
+        # Sentry's CLI looks for an organization and a project it is not given: a release names both.
+        # The builds share files, and a shared file has one debug ID: each build is an upload of its own.
+        run: |
+          : "${SENTRY_AUTH_TOKEN:?is not set}" "${SENTRY_ORG:?is not set}" "${SENTRY_PROJECT:?is not set}"
+          for build in mac win web; do sentry sourcemap upload "source-maps/$build"; done
+
+  publish:
+    needs: [validate, build, build-windows, build-web, source-maps]
     if: needs.validate.outputs.release == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
