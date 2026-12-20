@@ -27,10 +27,31 @@ const busy = ref('');
 const message = ref('');
 const error = ref('');
 const warnings = ref<string[]>([]);
+/** The usage record that the dialog opened is made once, when it is known whether the person is signed in. */
+let shown = false;
+/** Why sharing failed, as usage records name it. */
+const failure = (cause: unknown) =>
+  !(cause instanceof ShareError)
+    ? 'other'
+    : cause.status === 401
+      ? 'signin'
+      : cause.status === 413
+        ? 'too-large'
+        : cause.status === 404
+          ? 'not-found'
+          : cause.status === 400
+            ? 'invalid'
+            : cause.status === 0
+              ? 'network'
+              : 'other';
 
 async function run(action: 'check' | 'publish' | 'stop') {
   if (busy.value || signal.aborted) return;
   error.value = message.value = '';
+  const took = session.usage?.timed();
+  const update = id.value !== null;
+  /** The playable build could not be made, so nothing was sent. */
+  let unbuilt = false;
   try {
     if (action === 'check') {
       busy.value = 'Checking for a link…';
@@ -44,6 +65,7 @@ async function run(action: 'check' | 'publish' | 'stop') {
         return;
       busy.value = 'Stopping sharing…';
       await stopShare(props.account, id.value, signal);
+      session.usage?.event('share.stop', { ok: true }, took?.());
       id.value = null;
       warnings.value = [];
       message.value = 'Sharing stopped. The old link no longer works.';
@@ -56,6 +78,7 @@ async function run(action: 'check' | 'publish' | 'stop') {
         id: id.value,
         signal,
         async build() {
+          unbuilt = true;
           const made = await buildPlayable(session, doc);
           signal.throwIfAborted();
           const hasParts = Object.keys(made.build).some(path => path.startsWith(PARTS_FOLDER));
@@ -63,12 +86,20 @@ async function run(action: 'check' | 'publish' | 'stop') {
           // Controls can keep moving. Only use the screen if it drew the same work and files.
           if (session.doc.value.id !== doc.id || session.assetUrls.value !== assets)
             throw new Error('The files changed while preparing the link. Try again.');
+          unbuilt = false;
           return { ...made, cover };
         },
         progress(sent, total) {
           busy.value = sent === total ? 'Finishing…' : `Uploading files… ${sent} of ${total}`;
         },
       });
+      const seq = session.usage?.event(
+        'share.publish',
+        { ok: true, update, bytes: result.bytes, files: result.files },
+        took?.(),
+      );
+      // What a work that is shared holds is recorded with it.
+      session.usage?.workState(doc, { parent: seq });
       message.value = id.value ? 'Share updated.' : 'Your link is ready.';
       id.value = result.id;
       warnings.value = result.notes;
@@ -79,6 +110,13 @@ async function run(action: 'check' | 'publish' | 'stop') {
     }
   } catch (cause) {
     if (signal.aborted) return;
+    if (action === 'publish')
+      session.usage?.event(
+        'share.publish',
+        { ok: false, update, reason: unbuilt ? 'build' : failure(cause) },
+        took?.(),
+      );
+    else if (action === 'stop') session.usage?.event('share.stop', { ok: false }, took?.());
     if (cause instanceof ShareError && (cause.status === 401 || cause.status === 404)) {
       id.value = null;
       warnings.value = [];
@@ -88,11 +126,19 @@ async function run(action: 'check' | 'publish' | 'stop') {
     error.value = cause instanceof Error ? cause.message : 'Could not share this work. Try again.';
   } finally {
     busy.value = '';
+    if (action === 'check' && !shown && !signal.aborted) {
+      shown = true;
+      session.usage?.event('share.show', {
+        signed_in:
+          state.value === 'ready' ? true : state.value === 'signed-out' ? false : undefined,
+      });
+    }
   }
 }
 
 async function useLink(action: 'copy' | 'open') {
   if (!id.value) return;
+  session.usage?.event('share.link', { action });
   error.value = message.value = '';
   try {
     if (action === 'open') await props.account.openShare(id.value);

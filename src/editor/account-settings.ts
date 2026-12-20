@@ -4,8 +4,38 @@ import type { AccountSession } from '../host/index.ts';
 import { settingsError, withTimeout } from './settings-presentation.ts';
 
 type Action = 'check' | 'sign-in' | 'sign-out' | 'cancel';
+type From = 'settings' | 'share';
 
-export function accountSettings(account: AccountSession) {
+/**
+ * What a sign-in was started from, kept until a check finds the person signed in: in a browser the sign-in
+ * leaves the page, and the page that opens after it makes that check.
+ */
+const STARTED_FROM = 'den-kit:sign-in-from';
+const startedFrom = (): From | null => {
+  try {
+    const from = sessionStorage.getItem(STARTED_FROM);
+    return from === 'settings' || from === 'share' ? from : null;
+  } catch {
+    return null;
+  }
+};
+const keepStartedFrom = (from: From | null) => {
+  try {
+    if (from) sessionStorage.setItem(STARTED_FROM, from);
+    else sessionStorage.removeItem(STARTED_FROM);
+  } catch {
+    /* the sign-in is not told apart from a check */
+  }
+};
+
+/**
+ * `changed` is told when the person has signed in from den-kit, with what they started it from, and when
+ * they have signed out.
+ */
+export function accountSettings(
+  account: AccountSession,
+  changed?: (state: 'in' | 'out', from?: From) => void,
+) {
   const view = shallowReactive({
     info: null as Awaited<ReturnType<AccountSession['state']>> | null,
     pending: null as Action | null,
@@ -13,21 +43,29 @@ export function accountSettings(account: AccountSession) {
     run,
   });
   let request = 0;
-  async function run(action: Action, returnTo: 'settings' | 'share' = 'settings') {
+  async function run(action: Action, returnTo: From = 'settings') {
     if (action === 'cancel' ? view.pending !== 'sign-in' : view.pending) return;
     const id = ++request;
     view.pending = action;
     view.error = '';
     try {
       if (action === 'sign-out' || action === 'cancel') {
+        keepStartedFrom(null);
         await withTimeout(account.signOut());
         view.info = { signedIn: false, features: [] };
+        if (action === 'sign-out') changed?.('out');
         return;
       }
-      if (action === 'sign-in') await account.signIn(returnTo);
+      if (action === 'sign-in') {
+        keepStartedFrom(returnTo);
+        await account.signIn(returnTo);
+      }
       if (id !== request) return; // Canceled while waiting for the browser.
       view.pending = 'check';
       view.info = await withTimeout(account.state(), 10000);
+      const from = startedFrom();
+      keepStartedFrom(null);
+      if (from && view.info.signedIn) changed?.('in', from);
     } catch (error) {
       if (id !== request) return;
       if (view.pending === 'check' || action === 'cancel') {

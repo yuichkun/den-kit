@@ -60,7 +60,7 @@ it('gets the share before building and publishes the title after every file arri
       },
     },
   );
-  expect(result).toEqual({ id, notes, missing });
+  expect(result).toEqual({ id, notes, missing, files: 7, bytes: 16 });
   const put = uploads + '/take1/files/';
   expect(fetch.mock.calls.map(([path, init]) => [init?.method, path, init?.body])).toEqual([
     ['POST', root, JSON.stringify({ work_id: doc.id })],

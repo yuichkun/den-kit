@@ -371,6 +371,7 @@ export class ConversationEngine {
       );
       if (turn.stopped) return;
       if (!request.newWork) announce();
+      const usedBefore = await harness.snapshot(UsageDoc, root.id, ctx);
       unwatch = await watchProgress(root, sink);
       if (turn.stopped) return;
       const sub = await root.submit(
@@ -396,6 +397,8 @@ export class ConversationEngine {
         line,
         await harness.snapshot(UsageDoc, root.id, ctx),
         selected?.contextWindow ?? null,
+        undefined,
+        usedBefore,
       );
     } finally {
       await unwatch?.();

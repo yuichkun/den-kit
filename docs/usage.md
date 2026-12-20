@@ -10,6 +10,15 @@ look. In **Settings** → **Sound**, choose whether to clip output at ±0.98 and
 and reset a patch that produces runaway or invalid audio. Both start on. The choices apply
 across works and are included in playable builds you export or share.
 
+## What den-kit sends
+
+The first time den-kit opens, it asks what it may send: usage data, crash reports, both or
+neither. The question names who receives them. den-kit sends nothing before you answer and
+nothing you did not turn on. Change your answer in **Settings** → **Data**. While you are
+signed in, the answer belongs to your account: every device where you sign in follows it, and
+says so when that turns sending on. Turning off usage data deletes the usage data already sent.
+[What den-kit sends](usage-data.md) lists all of it.
+
 ## Sharing a work
 
 In the app or on [den-kit.app](https://den-kit.app), choose **Patch → Share…**.
@@ -37,7 +46,7 @@ the work if you want the link to expire.
 
 ## The desktop app
 
-Open **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust AI, appearance, sound and updates;
+Open **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust AI, appearance, sound, data and updates;
 the model name at the top of the AI panel also opens it.
 At the bottom of the Settings sidebar, the version is followed by the first eight characters of the
 build’s Git commit when available. Hover over the version to see the full commit hash.

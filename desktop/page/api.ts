@@ -1,5 +1,7 @@
 // The preload bridge between the desktop app's main process and its page
 // (desktop/preload.ts): what the page may ask the main process for.
+import type { DeviceFacts } from '../../consent/header.ts';
+import type { DataSettings } from '../../consent/settings.ts';
 import type { Account, Allowed, AppBuild, PageRect, UpdateStatus } from '../../src/host/index.ts';
 
 export type { UpdateStatus };
@@ -10,6 +12,10 @@ export interface DesktopInfo {
 export interface DesktopRuntime {
   build: AppBuild;
   token: string;
+  /** What the release says about the data den-kit may send; null when it sends none. */
+  data: DataSettings | null;
+  /** What usage records say about the computer (consent/header.ts). */
+  device: DeviceFacts;
 }
 export interface DesktopAPI {
   runtime: DesktopRuntime;

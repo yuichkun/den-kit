@@ -139,6 +139,8 @@ interface Agent {
   steps: string[];
   tools: number;
   usage: TokenUsage | null;
+  /** What this request used of it, when the runtime says. */
+  spent: TokenUsage | null;
   /** What it made: always its own to change. */
   owned: Set<string>;
   /** A sub-agent's claimed scope. */
@@ -175,6 +177,10 @@ interface Turn {
   /** Why it was stopped by something other than Esc. */
   stopNote?: string;
   firstChange: number | null;
+  /** It runs in a new conversation because the work's earlier one could not be opened. */
+  fresh: boolean;
+  /** How full the context window was at the last model call, in percent; null until the runtime says. */
+  windowPercent: number | null;
 }
 
 const MAX_STEPS = 12;
@@ -385,6 +391,7 @@ export class LlmController {
     this.session.releaseSent(line.id, true);
     const failed: Outcome = { ...line, status: 'failed', message: this.reason() };
     this.requests.upsert(failed);
+    this.requests.tell({ kind: 'refused', line: failed });
     return failed;
   }
 
@@ -482,6 +489,8 @@ export class LlmController {
       stopping: false,
       stopTimer: null,
       firstChange: null,
+      fresh: false,
+      windowPercent: null,
     };
     turn.lead = this.makeAgent(turn, {
       id: 'request',
@@ -492,6 +501,7 @@ export class LlmController {
     this.turn = turn;
     this.busy.value = true;
     this.show(turn);
+    this.requests.tell({ kind: 'started', request: turn.id, line: turn.line });
     this.send(turn, line);
     return turn.line;
   }
@@ -551,6 +561,7 @@ export class LlmController {
       steps: [],
       tools: 0,
       usage: null,
+      spent: null,
       owned: new Set<string>(),
     };
     agent.ws = new LlmWorkspace(this.deps(turn, agent), turn.lead?.ws);
@@ -800,6 +811,8 @@ export class LlmController {
         kind: 'ai-llm',
         take: turn.id,
         trace: agent === turn.lead ? turn.id : `${turn.id}:${agent.id}`,
+        // Calls of one agent can run side by side: only a call that runs alone is known to be the one.
+        ...(agent.activeTools.size === 1 ? { call: [...agent.activeTools.keys()][0] } : {}),
       },
       label: `AI: ${label}`,
       group: turn.id,
@@ -996,6 +1009,7 @@ export class LlmController {
         live: false,
         message: '→ added to the running request',
       });
+      this.requests.tell({ kind: 'added', request: this.turn?.id ?? null, line });
       if (this.turn) this.step(this.turn, this.turn.lead, `you added: “${line.text.slice(0, 60)}”`);
     } else if (event.kind === 'done') {
       // The bridge refused it: it would be refused as a request of its own too.
@@ -1066,8 +1080,16 @@ export class LlmController {
     const activity = TOOL_ACTIVITY[tool] ?? 'working…';
     agent.activeTools.set(callId, activity);
     this.activity(turn, agent, activity);
+    this.requests.tell({
+      kind: 'tool',
+      request: turn.id,
+      call: callId,
+      tool,
+      sub: agent !== turn.lead,
+    });
     const output = await agent.ws.call(tool, args);
     agent.activeTools.delete(callId);
+    this.requests.tell({ kind: 'tool.done', request: turn.id, call: callId, ok: output.success });
     if (this.turn !== turn) return output;
     // Parallel checks append to one history. Consume each finished step once.
     const added = agent.ws.steps.slice(agent.reportedSteps);
@@ -1143,6 +1165,7 @@ export class LlmController {
     switch (event.kind) {
       case 'thread':
         if (lead) {
+          turn.fresh = event.fresh;
           if (turn.newWork) {
             turn.newWork.thread = event.thread;
             return;
@@ -1205,6 +1228,12 @@ export class LlmController {
         return;
       case 'usage':
         agent.usage = event.total;
+        agent.spent = event.request ?? null;
+        if (lead && event.window)
+          turn.windowPercent = Math.min(
+            100,
+            Math.round(((event.last.input + event.last.cached) / event.window) * 100),
+          );
         this.syncLanes(turn);
         return;
       case 'steered':
@@ -1276,19 +1305,24 @@ export class LlmController {
       const failure = this.bridge.wording.failure(
         done.status === 'failed' ? done.error : undefined,
       );
-      this.close(turn, {
-        status: 'failed',
-        ms,
-        label: landed ? label : undefined,
-        message: failure.message,
-        fix: failure.fix,
-        note: kept ? keptNote(this.session.keys) : undefined,
-      });
+      this.close(
+        turn,
+        {
+          status: 'failed',
+          ms,
+          label: landed ? label : undefined,
+          message: failure.message,
+          fix: failure.fix,
+          note: kept ? keptNote(this.session.keys) : undefined,
+        },
+        done.status === 'failed' ? done.error.code : undefined,
+      );
     }
     this.next();
   }
 
-  private close(turn: Turn, patch: Partial<Outcome>) {
+  /** The request is over. `error`: the runtime's code for why it failed. */
+  private close(turn: Turn, patch: Partial<Outcome>, error?: string) {
     const agents = this.agentsOf(turn);
     const tokens = agents.reduce((n, a) => n + (a.usage?.total ?? 0), 0);
     const line: Outcome = {
@@ -1300,6 +1334,28 @@ export class LlmController {
     };
     turn.line = line;
     this.show(turn);
+    const spent = agents.flatMap(a => (a.spent ? [a.spent] : []));
+    const sum = (of: 'input' | 'cached' | 'output' | 'reasoning') =>
+      spent.reduce((n, used) => n + used[of], 0);
+    this.requests.tell({
+      kind: 'ended',
+      request: turn.id,
+      status: line.status,
+      agents: turn.agents.size,
+      tools: agents.reduce((n, a) => n + a.tools, 0),
+      firstChangeMs: turn.firstChange === null ? null : Math.round(turn.firstChange - turn.started),
+      tokens: spent.length
+        ? {
+            input: sum('input'),
+            cached: sum('cached'),
+            output: sum('output'),
+            reasoning: sum('reasoning'),
+          }
+        : null,
+      windowPercent: turn.windowPercent,
+      fresh: turn.fresh,
+      ...(error ? { error } : {}),
+    });
     const end = performance.now();
     const work = agents.reduce((n, a) => n + ((a.ended ?? end) - a.started), 0);
     this.bridge.telemetry({

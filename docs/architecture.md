@@ -66,9 +66,10 @@ drawing code gets only the frame its worker passes in (`src/screen/canvas.worker
 The desktop app (`desktop/`) and browser editor (`web/`) implement `host`. The desktop
 app and local development editor use a local bridge (`bridge/`) for AI connections
 and telemetry. The public browser build runs without the bridge. Its server passes it the work
-origins and the account service through [`answerPage`](../web/answer.ts), and its
-[account requests](../web/account.ts) use the account site's HttpOnly cookie. Both hosts restrict
-account requests to [API paths](../account.ts).
+origins, the account service and who receives the data den-kit may send through
+[`answerPage`](../web/answer.ts), and its [account requests](../web/account.ts) use the account
+site's HttpOnly cookie. Both hosts restrict account requests to [API paths](../account.ts), and
+both keep the person's answer about data and send what it allows with the same code (`consent/`).
 
 ## How a change moves
 
@@ -273,6 +274,28 @@ read-only.
 - The host decides whether a workspace is available. Without one, the editor can
   display the last successful build of a work's code parts.
 
+## Usage data and crash reports
+
+den-kit sends usage data and crash reports, each only while the person allows it
+([principle 1](principles.md#1-hold-no-secret-you-do-not-need)). [usage-data.md](usage-data.md)
+lists everything that is sent and when.
+
+- `editor` asks the question, shows the answer in Settings, and makes the usage records
+  (`src/editor/usage/`). [catalog.ts](../src/editor/usage/catalog.ts) is the one list of the
+  records and of what each may hold: a value is a flag, a number or a word from den-kit's own
+  code, and a record with anything else is dropped, so no record carries text or a work's content.
+- The host's Consent ([Interfaces](#interfaces)) keeps the answer, keeps the records until they
+  are sent, and has what a device sent deleted when the answer turns to no. In the desktop app
+  and the browser editor (`consent/`) the answer is the account's while the person is signed in
+  and the device's own otherwise, and the records go to the host's account service with a
+  random ID made only for them.
+- Crash reports go to Sentry from each host's own code (`desktop/crash-reports.ts`,
+  `web/crash-reports.ts`). [crash-report.ts](../consent/crash-report.ts) says what a report holds
+  and what is taken out of it in both.
+- A release of the app and a deployment of the browser editor say who receives the data
+  ([settings.ts](../consent/settings.ts)). Without that den-kit asks nothing and sends nothing
+  ([principle 7](principles.md#7-den-kit-does-not-know-where-it-is-deployed)).
+
 ## Interfaces
 
 | Interface      | What the host provides                                                                                                                                                                         | In the desktop app                                                                  |
@@ -286,7 +309,7 @@ read-only.
 | Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                      | A capture of the app's own window                                                   |
 | Page video     | A video of den-kit's own page and of nothing else, for a recording                                                                                                                             | The app's own window, without asking                                                |
 | Host audio     | An AudioContext for den-kit's sound inside the host's own audio, the audio an effect processes, and a call from den-kit once it has started its sound, as in a DAW that den-kit is a plugin of | Not provided: den-kit plays through the computer's devices                          |
-| Consent        | Asking at first launch, sending analytics only with consent, and keeping the choice when the person makes an account                                                                           | Not provided: den-kit sends no analytics                                            |
+| Consent        | The person's answer about usage data and crash reports, who receives them, sending only what the answer allows, and having what was sent deleted when the answer turns to no                   | The app's data folder, and the main process for the requests and for Sentry         |
 | Build          | The running version and, when available, its Git commit                                                                                                                                        | The version and commit recorded in the app package                                  |
 | Lifecycle      | Updates that download in the background and install on quit, and saving before a restart                                                                                                       | electron-updater                                                                    |
 | Keys           | The names of the keys on the person's keyboard, for the shortcuts den-kit shows ([keys.ts](../src/host/keys.ts))                                                                               | The names of the system the window runs on                                          |

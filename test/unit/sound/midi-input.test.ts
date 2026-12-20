@@ -1,7 +1,8 @@
 // Notes from MIDI keyboards, without a browser: every input plays, tagged with the
-// input it came from; an input that goes away lets go of only its own notes; All Notes
-// Off and All Sound Off are read and nothing else, the sustain pedal included; and the
-// sound lets go of a source's presses and of no one else's.
+// input it came from; an input that goes away lets go of only its own notes; the number
+// of inputs heard is told as they come and go; All Notes Off and All Sound Off are read
+// and nothing else, the sustain pedal included; and the sound lets go of a source's
+// presses and of no one else's.
 import { describe, expect, it } from 'vite-plus/test';
 import { AudioEngine } from '../../../src/sound/audio-engine.ts';
 import { listenToMidi, type MidiTarget } from '../../../src/sound/midi-input.ts';
@@ -52,6 +53,18 @@ describe('MIDI input', () => {
       ['allNotesOff'],
       ['allSoundOff'],
     ]);
+  });
+
+  it('says how many inputs are heard, at the start and whenever inputs come or go', () => {
+    const midi = fakeAccess();
+    const one = midi.plug('one');
+    const counts: number[] = [];
+    listenToMidi(midi.access, { ...recorder().target, inputs: count => counts.push(count) });
+    midi.plug('two');
+    midi.inputs.delete('one');
+    one.state = 'disconnected';
+    midi.access.onstatechange?.({ port: one } as never);
+    expect(counts).toEqual([1, 2, 1]);
   });
 
   it('an input that goes away is released; one plugged in later plays; stopping hears nothing more', () => {

@@ -1,4 +1,4 @@
-// Settings for appearance, sound, accounts, AI and app updates.
+// Settings for appearance, sound, the data den-kit may send, accounts, AI and app updates.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
@@ -6,7 +6,15 @@ import type { AIAccess, AISettingsInfo, AISettingsControl, AccessInfo } from '..
 import type { AppBuild, Lifecycle } from '../host/index.ts';
 import Settings, { type SettingsSection } from './Settings.vue';
 import { accountSettings } from './account-settings.ts';
-import { editorParameters, mount, storySession } from './story-frame.ts';
+import { dataConsent, type DataConsentView } from './data-consent.ts';
+import {
+  editorParameters,
+  mount,
+  STORY_INSTALL,
+  STORY_POLICY,
+  storyConsent,
+  storySession,
+} from './story-frame.ts';
 import { theme, useTheme } from './theme.ts';
 
 const build: AppBuild = { version: '0.2.0', commit: 'a17e4c9b612d4163bd94a9703e2d7f06ac301b58' };
@@ -29,6 +37,7 @@ type DialogHost = {
   build?: AppBuild;
   lifecycle: Lifecycle | null;
   account?: ReturnType<typeof accountSettings>;
+  data?: DataConsentView;
   access?: AIAccess;
   settings?: AISettingsControl;
   section?: SettingsSection;
@@ -72,23 +81,19 @@ type Story = StoryObj;
 export const Theme: Story = dialog({ lifecycle: null });
 
 const email = 'studio@example.com';
-function account(): DialogHost {
-  let signedIn = false;
-  return {
-    lifecycle: null,
-    build,
-    account: accountSettings({
-      state: async () => ({ signedIn, email: signedIn ? email : undefined, features: [] }),
-      signIn: async () => {
-        signedIn = true;
-      },
-      signOut: async () => {
-        signedIn = false;
-      },
-      fetch: async () => new Response(null, { status: 404 }),
-    }),
-  };
-}
+/** The account settings of a host with accounts, signed in or not. */
+const accountOf = (signedIn = false) =>
+  accountSettings({
+    state: async () => ({ signedIn, email: signedIn ? email : undefined, features: [] }),
+    signIn: async () => {
+      signedIn = true;
+    },
+    signOut: async () => {
+      signedIn = false;
+    },
+    fetch: async () => new Response(null, { status: 404 }),
+  });
+const account = (): DialogHost => ({ lifecycle: null, build, account: accountOf() });
 export const SignedIn: Story = {
   ...dialog(account),
   play: async ({ canvasElement }) => {
@@ -113,6 +118,57 @@ export const SignedOut: Story = {
 };
 
 export const UpdateReady: Story = dialog({ lifecycle, build, section: 'updates' });
+
+/**
+ * A host that can send data, with the answer of `of`: usage data on and crash reports off. Usage
+ * data goes to the account service, so the host has accounts.
+ */
+const data = (of: 'device' | 'account') => (): DialogHost => ({
+  lifecycle: null,
+  build,
+  section: 'data',
+  account: accountOf(of === 'account'),
+  data: dataConsent(
+    storyConsent({
+      is: 'answered',
+      of,
+      usage: { install: STORY_INSTALL },
+      crashes: false,
+      untold: [],
+    }),
+  ),
+});
+/** What the person allowed, the ID their usage data carries and where to write about it. */
+export const Data: Story = {
+  ...dialog(data('device')),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await expect(await view.findByTestId('settings-install-id')).toHaveTextContent(STORY_INSTALL);
+    const usage = view.getByTestId('settings-data-usage');
+    const crashes = view.getByTestId('settings-data-crashes');
+    await expect(usage).toBeChecked();
+    await expect(crashes).not.toBeChecked();
+    await expect(view.queryByTestId('settings-data-account')).toBeNull();
+    await expect(view.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute(
+      'href',
+      STORY_POLICY,
+    );
+    await userEvent.click(crashes);
+    await waitFor(() => expect(crashes).toBeChecked());
+    // Turning usage data off takes its ID away with it.
+    await userEvent.click(usage);
+    await waitFor(() => expect(view.queryByTestId('settings-install-id')).toBeNull());
+    await expect(view.getByTestId('settings-data')).toHaveTextContent('Crash reports on');
+  },
+};
+/** Signed in: the answer is the account's. */
+export const DataOfAccount: Story = {
+  ...dialog(data('account')),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await expect(await view.findByTestId('settings-data-account')).toBeVisible();
+  },
+};
 
 const fast = {
   id: 'fast',

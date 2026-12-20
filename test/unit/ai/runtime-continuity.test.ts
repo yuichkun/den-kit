@@ -244,6 +244,35 @@ it('starts fresh when access to a saved conversation is denied, preserving the o
   }
 });
 
+it('says what a request used, apart from what all its conversation has used', async () => {
+  const engine = new ConversationEngine(directory, () =>
+    musicProvider(() => [{ type: 'text', text: 'Bass.' }]),
+  );
+  const ask = async (thread?: string) => {
+    const turn = recorder();
+    engine.start(request(randomUUID(), thread), connection, settings, turn.sink);
+    await turn.done;
+    return {
+      thread: turn.events.find(e => e.kind === 'thread')!.thread,
+      usage: turn.events.find(e => e.kind === 'usage')!,
+    };
+  };
+  // The fixture model's call uses 12 tokens of input and 4 of output.
+  const one = { input: 12, cached: 0, output: 4, reasoning: 0, total: 16 };
+  try {
+    const first = await ask();
+    expect(first.usage).toMatchObject({ total: one, last: one, request: one });
+    const second = await ask(first.thread);
+    expect(second.usage).toMatchObject({
+      total: { input: 24, cached: 0, output: 8, reasoning: 0, total: 32 },
+      last: one,
+      request: one,
+    });
+  } finally {
+    await engine.close();
+  }
+});
+
 it('limits four requests across editor windows during authorization and checks again at install time', async () => {
   let authorize!: () => void;
   const waiting = new Promise<void>(ready => {

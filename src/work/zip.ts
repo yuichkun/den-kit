@@ -19,9 +19,12 @@ export interface ZipLimits {
   maxEntries: number;
 }
 export class ZipError extends Error {
-  constructor(message: string) {
+  /** What is wrong with the file: it is no work file, it is one that is damaged, or it holds too much. */
+  readonly why: 'not-a-work' | 'damaged' | 'too-large';
+  constructor(message: string, why: ZipError['why'] = 'damaged') {
     super(message);
     this.name = 'ZipError';
+    this.why = why;
   }
 }
 
@@ -56,7 +59,7 @@ export function writeZip(entries: readonly ZipEntry[]): Uint8Array {
   for (let i = 0; i < entries.length; i++)
     size += 30 + names[i]!.length + entries[i]!.data.length + 46 + names[i]!.length;
   if (entries.length > 0xffff || size > 0xffffffff)
-    throw new ZipError('The work is too large to write as one file.');
+    throw new ZipError('The work is too large to write as one file.', 'too-large');
   const out = new Uint8Array(size);
   const view = new DataView(out.buffer);
   const offsets: number[] = [];
@@ -115,12 +118,14 @@ export function writeZip(entries: readonly ZipEntry[]): Uint8Array {
 
 /** The entries of a ZIP archive written by writeZip (stored, no comment, no ZIP64). */
 export function readZip(bytes: Uint8Array, limits: ZipLimits): ZipEntry[] {
-  if (bytes.length < 22) throw new ZipError('This is not a den-kit work file (it is too short).');
+  if (bytes.length < 22)
+    throw new ZipError('This is not a den-kit work file (it is too short).', 'not-a-work');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const end = bytes.length - 22;
   if (view.getUint32(end, true) !== END)
     throw new ZipError(
       'This is not a den-kit work file, or it is incomplete (no archive directory at its end).',
+      'not-a-work',
     );
   const count = view.getUint16(end + 10, true);
   const centralSize = view.getUint32(end + 12, true);
@@ -130,6 +135,7 @@ export function readZip(bytes: Uint8Array, limits: ZipLimits): ZipEntry[] {
   if (count > limits.maxEntries)
     throw new ZipError(
       `The work file has ${count} files; a work holds at most ${limits.maxEntries}.`,
+      'too-large',
     );
   if (centralAt + centralSize !== end)
     throw new ZipError('The work file is damaged (its directory is not where it says).');
@@ -150,11 +156,15 @@ export function readZip(bytes: Uint8Array, limits: ZipLimits): ZipEntry[] {
     const extra = view.getUint16(at + 30, true);
     const comment = view.getUint16(at + 32, true);
     const offset = view.getUint32(at + 42, true);
-    if (flags & 0x0001) throw new ZipError('The work file is encrypted; den-kit cannot read it.');
+    if (flags & 0x0001)
+      throw new ZipError('The work file is encrypted; den-kit cannot read it.', 'not-a-work');
     if (method !== 0 || packed !== size)
-      throw new ZipError('The work file is compressed in a way den-kit does not read.');
+      throw new ZipError(
+        'The work file is compressed in a way den-kit does not read.',
+        'not-a-work',
+      );
     if (size === 0xffffffff || offset === 0xffffffff)
-      throw new ZipError('The work file is too large for den-kit to read.');
+      throw new ZipError('The work file is too large for den-kit to read.', 'too-large');
     let path: string;
     try {
       path = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
@@ -169,10 +179,16 @@ export function readZip(bytes: Uint8Array, limits: ZipLimits): ZipEntry[] {
         ? limits.maxBytesOf[path]!
         : limits.maxEntryBytes;
     if (size > most)
-      throw new ZipError(`${path} is ${megabytes(size)}; it may hold at most ${megabytes(most)}.`);
+      throw new ZipError(
+        `${path} is ${megabytes(size)}; it may hold at most ${megabytes(most)}.`,
+        'too-large',
+      );
     total += size;
     if (total > limits.maxTotalBytes)
-      throw new ZipError(`The work's files are larger than ${megabytes(limits.maxTotalBytes)}.`);
+      throw new ZipError(
+        `The work's files are larger than ${megabytes(limits.maxTotalBytes)}.`,
+        'too-large',
+      );
     if (offset + 30 > centralAt || view.getUint32(offset, true) !== LOCAL)
       throw new ZipError(`The work file is damaged (${path} is not where the directory says).`);
     const start =

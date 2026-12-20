@@ -42,6 +42,17 @@ export type RecordState =
   | { is: 'starting' | 'saving'; target: Target }
   | { is: 'recording'; target: Target; since: number; take: Take };
 
+/** What became of a recording the person started: it was saved, they declined when the host asked, or it failed. */
+export interface Taken {
+  target: Target;
+  result: 'saved' | 'canceled' | 'failed';
+  /** A video carries den-kit's mark. */
+  mark?: boolean;
+  reason?: 'declined' | 'refused' | 'error';
+  /** How long it ran, in milliseconds. */
+  ms?: number;
+}
+
 /** What the recorder works with. */
 export interface RecorderParts {
   /**
@@ -53,6 +64,8 @@ export interface RecorderParts {
   name(): string;
   save(name: string, file: Blob): void;
   toast(kind: 'info' | 'warn' | 'error', text: string): void;
+  /** Told what became of each recording. */
+  taken?(take: Taken): void;
 }
 
 /** A recording ends by itself after this long: it is kept in memory until it is saved. */
@@ -63,6 +76,8 @@ const words = (error: unknown) => (error instanceof Error ? error.message : Stri
 export class Recorder {
   readonly state = shallowRef<RecordState>({ is: 'idle' });
   private readonly parts: RecorderParts;
+  /** Whether the recording that runs carries den-kit's mark (a video). */
+  private mark: boolean | undefined;
 
   constructor(parts: RecorderParts) {
     this.parts = parts;
@@ -71,6 +86,7 @@ export class Recorder {
   async start(choice: Choice): Promise<void> {
     if (this.state.value.is !== 'idle') return;
     const { target } = choice;
+    const mark = 'mark' in choice ? choice.mark : undefined;
     this.state.value = { is: 'starting', target };
     /** The recording ended by itself, before or after it began to run. */
     let over: { says?: string } | null = null;
@@ -89,6 +105,17 @@ export class Recorder {
       if (!(error instanceof NotStarted))
         this.parts.toast('error', `Could not start recording: ${words(error)}`);
       else if (error.kind !== 'declined') this.parts.toast(error.kind, error.message);
+      const declined = error instanceof NotStarted && error.kind === 'declined';
+      this.parts.taken?.({
+        target,
+        mark,
+        result: declined ? 'canceled' : 'failed',
+        reason: declined
+          ? 'declined'
+          : error instanceof NotStarted && error.kind === 'warn'
+            ? 'refused'
+            : 'error',
+      });
       return;
     }
     const recording: RecordState = {
@@ -97,6 +124,7 @@ export class Recorder {
       since: performance.now(),
       take: markRaw(take),
     };
+    this.mark = mark;
     this.state.value = recording;
     if (over) return end();
     setTimeout(() => {
@@ -111,11 +139,14 @@ export class Recorder {
     const state = this.state.value;
     if (state.is !== 'recording') return;
     this.state.value = { is: 'saving', target: state.target };
+    const taken = { target: state.target, mark: this.mark, ms: performance.now() - state.since };
     try {
       const { file, extension } = await state.take.finish();
       this.parts.save(`${fileStem(this.parts.name())}.${extension}`, file);
+      this.parts.taken?.({ ...taken, result: 'saved' });
     } catch (error) {
       this.parts.toast('error', `Could not save the recording: ${words(error)}`);
+      this.parts.taken?.({ ...taken, result: 'failed', reason: 'error' });
     } finally {
       this.state.value = { is: 'idle' };
     }

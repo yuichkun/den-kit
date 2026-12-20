@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildCommit } from './build-commit.ts';
+import { crashDsn, dataSettings } from '../consent/settings.ts';
 import { BUNDLED_PACKAGES, desktopLicenses } from './licenses.ts';
 import { buildWorkFiles } from './work-files.ts';
 
@@ -12,6 +13,25 @@ const app = join(staging, 'app');
 const resources = join(staging, 'resources');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const commit = buildCommit(root);
+// Who receives usage data and crash reports (consent/settings.ts). A build that names nobody sends
+// nothing; one that names them wrongly stops here, instead of sending nothing without a word.
+const { KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY, KIT_CRASH_REPORTS } = process.env;
+if (KIT_DATA_RECEIVER || KIT_DATA_CONTACT || KIT_DATA_POLICY || KIT_CRASH_REPORTS) {
+  if (
+    !dataSettings({
+      receiver: KIT_DATA_RECEIVER,
+      contact: KIT_DATA_CONTACT,
+      policy: KIT_DATA_POLICY,
+    })
+  )
+    throw new Error(
+      'Sending data needs KIT_DATA_RECEIVER (who receives it, as den-kit names them to people), KIT_DATA_CONTACT (an email address for requests about the data) and KIT_DATA_POLICY (the https address of the privacy policy).',
+    );
+  if (KIT_CRASH_REPORTS && !crashDsn(KIT_CRASH_REPORTS))
+    throw new Error(
+      'KIT_CRASH_REPORTS must be a Sentry DSN: https://<public key>@<host>/<project number>.',
+    );
+}
 rmSync(staging, { recursive: true, force: true });
 mkdirSync(app, { recursive: true });
 mkdirSync(resources, { recursive: true });
@@ -84,6 +104,10 @@ writeFileSync(
       denKitDataFolder: 'den-kit',
       denKitAccountApi: process.env.KIT_ACCOUNT_API || undefined,
       denKitWebOrigin: process.env.KIT_WEB_ORIGIN || undefined,
+      denKitDataReceiver: KIT_DATA_RECEIVER || undefined,
+      denKitDataContact: KIT_DATA_CONTACT || undefined,
+      denKitDataPolicy: KIT_DATA_POLICY || undefined,
+      denKitCrashReports: KIT_CRASH_REPORTS || undefined,
       description: pkg.description,
       author: pkg.author,
       license: pkg.license,
