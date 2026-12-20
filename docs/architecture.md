@@ -291,7 +291,10 @@ lists everything that is sent and when.
   random ID made only for them.
 - Crash reports go to Sentry from each host's own code (`desktop/crash-reports.ts`,
   `web/crash-reports.ts`). [crash-report.ts](../consent/crash-report.ts) says what a report holds
-  and what is taken out of it in both.
+  and what is taken out of it in both. A report names places in den-kit's built code: the builds
+  mark the code that sends reports with debug IDs ([debug-ids.ts](../scripts/debug-ids.ts)), and
+  a release gives Sentry the source maps that go with them
+  ([source-maps.ts](../scripts/source-maps.ts)).
 - A release of the app and a deployment of the browser editor say who receives the data
   ([settings.ts](../consent/settings.ts)). Without that den-kit asks nothing and sends nothing
   ([principle 7](principles.md#7-den-kit-does-not-know-where-it-is-deployed)).

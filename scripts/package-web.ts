@@ -49,7 +49,8 @@ function manifest(version: string, files: ZipEntry[]) {
 export async function packageWeb(web: string, out: string, version: string) {
   const entries: ZipEntry[] = [];
   for (const entry of readdirSync(web, { recursive: true, withFileTypes: true })) {
-    if (!entry.isFile()) continue;
+    // The build's source maps are for Sentry (scripts/debug-ids.ts): they do not ship.
+    if (!entry.isFile() || entry.name.endsWith('.map')) continue;
     const file = join(entry.parentPath, entry.name);
     entries.push({
       path: 'web/' + relative(web, file).split(sep).join('/'),

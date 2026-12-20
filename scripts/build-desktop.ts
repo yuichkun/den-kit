@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildCommit } from './build-commit.ts';
+import { esbuildDebugIds } from './debug-ids.ts';
 import { crashDsn, dataSettings } from '../consent/settings.ts';
 import { BUNDLED_PACKAGES, desktopLicenses } from './licenses.ts';
 import { buildWorkFiles } from './work-files.ts';
@@ -48,8 +49,9 @@ const main = await build({
   bundle: true,
   external: ['electron'],
   target: 'node24',
-  sourcemap: true,
   metafile: true,
+  // The main process sends crash reports (desktop/crash-reports.ts).
+  ...esbuildDebugIds(),
 });
 const preload = await build({
   absWorkingDir: root,

@@ -13,6 +13,7 @@ import { dataSettings } from '../consent/settings.ts';
 import { MAC_ARCHES, machoArch, type MacArch } from './mac-arch.ts';
 import { describeFailure, withNetworkRetries } from './notarize.ts';
 import { windowsSigning } from './package-desktop.ts';
+import { debugIdOf } from './source-maps.ts';
 
 const yaml = createRequire(import.meta.url)('js-yaml');
 
@@ -77,6 +78,30 @@ export function checkKeylessResources(resources: string) {
   );
 }
 
+/**
+ * What a package holds for crash reports (scripts/debug-ids.ts): the app's own code carries its debug
+ * IDs, its main process runs in strict mode, and no source map ships.
+ */
+export function checkDebugIds(resources: string) {
+  const archive = join(resources, 'app.asar');
+  assert.ok(
+    !listPackage(archive, { isPack: false }).some(file => file.endsWith('.map')),
+    'The desktop package must not contain source maps.',
+  );
+  const read = (...path: string[]) => extractFile(archive, join(...path)).toString();
+  const main = read('main.cjs');
+  assert.ok(main.startsWith('"use strict";'), 'main.cjs must run in strict mode.');
+  const page = [
+    ...read('renderer', 'desktop.html').matchAll(/<script type="module"[^>]* src="\/([^"]+)"/g),
+  ].map(([, src]) => ['renderer', ...src.split('/')]);
+  assert.ok(page.length > 0, 'desktop.html loads no script.');
+  for (const [name, code] of [
+    ['main.cjs', main],
+    ...page.map(path => [path.join('/'), read(...path)]),
+  ])
+    assert.ok(debugIdOf(code), `${name} carries no debug ID for crash reports.`);
+}
+
 async function checkApp(
   app: string,
   arch: MacArch,
@@ -113,6 +138,7 @@ async function checkApp(
   const feed = readFileSync(join(app, 'Contents/Resources/app-update.yml'), 'utf8');
   checkGithubFeed(yaml.load(feed));
   checkKeylessResources(join(app, 'Contents/Resources'));
+  checkDebugIds(join(app, 'Contents/Resources'));
   // Help → Licenses (scripts/licenses.ts), and Electron's notices that it links to.
   const licenses = readFileSync(join(app, 'Contents/Resources/licenses.html'), 'utf8');
   for (const name of ['den-kit', 'Electron', 'electron-updater', 'typescript'])
@@ -233,6 +259,7 @@ export function checkWindowsArtifacts(
   );
   assert.ok(!existsSync(join(resources, 'codex')), 'The installer must not bundle the native CLI.');
   checkKeylessResources(resources);
+  checkDebugIds(resources);
   const metadata = JSON.parse(extractFile(join(resources, 'app.asar'), 'package.json').toString());
   assert.equal(metadata.version, version);
   const config = yaml.load(readFileSync(join(resources, 'app-update.yml'), 'utf8'));

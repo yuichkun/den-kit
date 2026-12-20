@@ -47,15 +47,24 @@ unworklet publish without such secrets, so they run on the pull request event.
    `codesign`, `stapler` and `spctl`. electron-builder runs `scripts/notarize.ts` after signing each
    app; its own notarization is turned off because it gives up on the first dropped connection while
    stapling. It cannot write to the repository.
-   It writes the account service from the repository's variables into the apps and checks it.
+   It writes the account service and who receives data from the repository's variables into the
+   apps and checks both.
 4. **build-windows** packages the x64 app as a per-user NSIS installer. It checks the production
-   identity and GitHub feed, the account service, the version, file size, SHA-512 and blockmap.
+   identity and GitHub feed, the account service, who receives data, the version, file size,
+   SHA-512 and blockmap.
    When Azure signing is enabled, it also verifies the publisher and the Authenticode signatures of
    both the app and the installer. Any failure stops the release.
 5. **build-web** packages the [browser editor, share player and sandbox](docs/architecture.md#the-work)
    as `den-kit-<version>-web.zip` and writes its SHA-256 to `den-kit-<version>-web.zip.sha256`.
    It reads the ZIP back and checks each file against the manifest.
-6. **publish** runs without signing secrets. It rechecks the source, tags and web checksum and matches the
+6. **source-maps** runs in the `release` environment. Each build gathers the source maps of its
+   own code that sends crash reports ([scripts/source-maps.ts](scripts/source-maps.ts)), and this
+   job uploads them with Sentry's CLI to the Sentry project that takes the reports, so that
+   Sentry shows where in den-kit's source an error happened. It cannot write to the repository,
+   and nothing is published until it has uploaded them. Sentry deletes source maps that no report
+   has used for some time
+   ([its retention policy](https://docs.sentry.io/platforms/javascript/guides/electron/sourcemaps/troubleshooting_js/debug-ids/#retention-policy)).
+7. **publish** runs without signing secrets. It rechecks the source, tags and web checksum and matches the
    downloaded files against all three build digests before tagging the commit. It attaches
    both Mac architectures' DMGs, ZIPs and ZIP blockmaps, the Windows installer and its blockmap,
    both update feeds, the web ZIP and its checksum to a draft and publishes it as the latest release.
@@ -112,7 +121,19 @@ None of this is needed to open or test pull requests.
    origins. The release writes them into the app, which offers no account without them, and a
    release without them stops before publishing. The repository names no deployment
    ([principle 7](docs/principles.md#7-den-kit-does-not-know-where-it-is-deployed)).
-6. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
+6. **Who receives data.** In the same place, set `KIT_DATA_RECEIVER` to the name den-kit's
+   question gives for who receives usage data and crash reports, `KIT_DATA_CONTACT` to the email
+   address a person writes to about their data, `KIT_DATA_POLICY` to the `https` address of the
+   receiver's privacy policy, and `KIT_CRASH_REPORTS` to the DSN of the Sentry project that
+   takes crash reports. The release writes them into the app, which asks nothing and sends
+   nothing without them ([docs/usage-data.md](docs/usage-data.md)), and a release without them
+   stops before publishing.
+7. **Source maps.** Add the secret `SENTRY_AUTH_TOKEN` to the `release` environment: an
+   organization token of the Sentry organization that takes crash reports. In the same place as
+   the variables above, set `SENTRY_ORG` and `SENTRY_PROJECT` to the slugs of that organization
+   and of the project that `KIT_CRASH_REPORTS` names. The release uploads the source maps of its
+   builds with them, and a release without them stops before publishing.
+8. **Repository settings.** Enable immutable releases, and allow only collaborators to create pull
    requests (Settings → General → Features). Protect `main` with pull requests and the `verify`,
    `desktop-package` and `UI Tests` checks, and make sure tag rules allow the workflow to create
    `v*` tags. A maintainer reviews every release pull request before merging it. The ruleset

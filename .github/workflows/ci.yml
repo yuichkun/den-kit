@@ -59,6 +59,7 @@ jobs:
           vp run web:build
           node scripts/package-web.ts
           node scripts/release-publish.ts release --digest web
+          node scripts/source-maps.ts dist-web "$RUNNER_TEMP/source-maps"
           vp run test:unit
           vp run test:stories
       # The checks runner already type-checks this commit. Build just the files needed here.
@@ -114,8 +115,11 @@ jobs:
         run: vp run desktop:check-artifacts release
       - name: Check the Mac release file set
         run: node scripts/release-publish.ts release --digest mac
-      # The works' sandbox in Electron: what a code part can reach, its frame, WebRTC, DNS prefetching, devices.
-      - name: Check the sandbox in Electron
+      - name: Gather the source maps of the app's own code as a release does
+        run: node scripts/source-maps.ts .desktop-build/app "$RUNNER_TEMP/source-maps"
+      # In Electron: the works' sandbox (what a code part can reach, its frame, WebRTC, DNS prefetching,
+      # devices) and crash reports (what reaches Sentry with the person's yes, and nothing without it).
+      - name: Check the sandbox and crash reports in Electron
         run: vp run test:desktop
       - name: Start BrowserPod in the packaged Mac app and run the code tools
         timeout-minutes: 24
@@ -149,6 +153,8 @@ jobs:
         run: npm run desktop:check-artifacts -- release --windows-release
       - name: Check the Windows release file set
         run: node scripts/release-publish.ts release --digest win
+      - name: Gather the source maps of the app's own code as a release does
+        run: node scripts/source-maps.ts .desktop-build/app "$env:RUNNER_TEMP/source-maps"
       - name: Install and update an isolated copy from a loopback feed
         run: npm run desktop:check-update
       - name: Start BrowserPod in the packaged Windows app and run the code tools
