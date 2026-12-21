@@ -1,5 +1,6 @@
 // The desktop app's crash reports, sent to Sentry only while the person allows them. A release names
-// its Sentry project with a DSN (consent/settings.ts); a build without one has no crash reports.
+// its Sentry project with a DSN and its environment there, such as `production`
+// (consent/settings.ts); a build without them has no crash reports.
 //
 // When the person allowed crash reports, Sentry starts in the main process before the app is ready, so
 // that the crash reporter watches every process the app starts; when they allow them later, it starts
@@ -37,6 +38,8 @@ export type SentryMain = Pick<
 
 export interface CrashReportsOptions {
   dsn: string;
+  /** The name the release gives its environment in Sentry (consent/settings.ts). */
+  environment: string;
   /** crashRelease() of den-kit's version. */
   release: string;
   /** Whether the person allows crash reports now. */
@@ -56,6 +59,7 @@ export function mainOptions(
 ): ElectronMainOptions {
   return {
     dsn: o.dsn,
+    environment: o.environment,
     release: o.release,
     // The page hands its reports over through den-kit's preload: no protocol and no preload of Sentry's own.
     ipcMode: sentry.IPCMode.Classic,

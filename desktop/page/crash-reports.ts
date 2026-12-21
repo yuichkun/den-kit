@@ -6,12 +6,17 @@ import { DATA_COLLECTION, PAGE_INTEGRATIONS } from '../../consent/crash-report.t
 
 let started: Promise<void> | null = null;
 
-/** Starts Sentry in the page, once; it stays until the page closes, and turning crash reports off stops the sending in the main process. */
-export function startCrashReports(): Promise<void> {
+/**
+ * Starts Sentry in the page, once, with the name the release gives its environment in Sentry
+ * (consent/settings.ts); it stays until the page closes, and turning crash reports off stops the
+ * sending in the main process.
+ */
+export function startCrashReports(environment: string): Promise<void> {
   // Crash reports never stop den-kit: Sentry that cannot start takes nothing.
   started ??= import('./sentry.ts')
     .then(sentry =>
       sentry.init({
+        environment,
         integrations: defaults => defaults.filter(i => PAGE_INTEGRATIONS.has(i.name)),
         dataCollection: DATA_COLLECTION,
         beforeBreadcrumb: () => null,

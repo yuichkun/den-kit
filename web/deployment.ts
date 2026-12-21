@@ -20,6 +20,7 @@ const NAMES = {
   contact: 'den-kit-data-contact',
   policy: 'den-kit-data-policy',
   crashReports: 'den-kit-crash-reports',
+  crashEnvironment: 'den-kit-crash-environment',
 } as const;
 
 const escape = (value: string) =>
@@ -33,7 +34,8 @@ export function deploymentMeta({ work, account, data }: Deployment): string {
     receiver: data?.receiver ?? null,
     contact: data?.contact ?? null,
     policy: data?.policy ?? null,
-    crashReports: data?.crashReports ?? null,
+    crashReports: data?.crashReports?.dsn ?? null,
+    crashEnvironment: data?.crashReports?.environment ?? null,
   };
   return (Object.keys(NAMES) as (keyof typeof NAMES)[])
     .flatMap(key => {
@@ -55,6 +57,7 @@ export function readDeployment(document: Pick<Document, 'querySelector'>): Deplo
       contact: read('contact'),
       policy: read('policy'),
       crashReports: read('crashReports'),
+      crashEnvironment: read('crashEnvironment'),
     }),
   };
 }

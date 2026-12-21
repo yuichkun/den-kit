@@ -72,6 +72,7 @@ const sandbox = workSandbox(
   storage,
   shell.workPermissions,
 );
+const crashReporting = shell.runtime.data?.crashReports ?? null;
 const sending = pageConsent({
   storage,
   account: shell.account ? desktopAccount(shell.account) : absent(),
@@ -80,9 +81,9 @@ const sending = pageConsent({
   policy: shell.runtime.data?.policy ?? null,
   scope: 'install',
   // The main process follows the kept answer itself (desktop/main.ts): the page only starts taking its own errors.
-  crashes: shell.runtime.data?.crashReports
+  crashes: crashReporting
     ? on => {
-        if (on) void startCrashReports();
+        if (on) void startCrashReports(crashReporting.environment);
       }
     : null,
   header: () => runFacts('desktop', shell.runtime.build.version, shell.runtime.device),

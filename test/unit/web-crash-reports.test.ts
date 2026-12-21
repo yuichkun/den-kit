@@ -1,6 +1,7 @@
 // The browser editor's crash reports (web/crash-reports.ts): nothing of Sentry loads before the
-// person allows them, it starts once, with only the kept parts and every report scrubbed, and
-// nothing is sent once they are turned off, in this window or in another.
+// person allows them, it starts once, under the deployment's environment, with only the kept parts
+// and every report scrubbed, and nothing is sent once they are turned off, in this window or in
+// another.
 import { describe, expect, it } from 'vite-plus/test';
 import { DATA_COLLECTION, PAGE_INTEGRATIONS } from '../../consent/crash-report.ts';
 import {
@@ -43,6 +44,7 @@ function setup(options: Partial<WebCrashReportsOptions> = {}) {
   const state = { loads: 0 };
   const set = webCrashReports({
     dsn: DSN,
+    environment: 'staging',
     version: '1.2.3',
     redactions: () => [[KEY, '[key]']],
     sentry: async () => {
@@ -82,7 +84,12 @@ describe('the browser editor’s crash reports', () => {
     await settled();
     expect(state.loads).toBe(1);
     expect(inits).toHaveLength(1);
-    expect(inits[0]).toMatchObject({ dsn: DSN, release: 'den-kit@1.2.3' });
+    // The deployment's environment tells its reports apart from other deployments' in the same project.
+    expect(inits[0]).toMatchObject({
+      dsn: DSN,
+      environment: 'staging',
+      release: 'den-kit@1.2.3',
+    });
   });
 
   it('start with only the kept parts, nothing collected beyond the error, and every report scrubbed', async () => {
@@ -90,6 +97,7 @@ describe('the browser editor’s crash reports', () => {
     const { sentry } = fakeSentry();
     const options = pageOptions(sentry, {
       dsn: DSN,
+      environment: 'staging',
       version: undefined,
       redactions: () => [[KEY, '[key]']],
       allowed: () => allowed,

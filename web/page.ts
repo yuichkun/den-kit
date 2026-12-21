@@ -55,7 +55,7 @@ const sending = pageConsent({
   scope: 'browser',
   crashes: data?.crashReports
     ? webCrashReports({
-        dsn: data.crashReports,
+        ...data.crashReports,
         version: version?.content,
         redactions: () => (bridgeToken ? [[bridgeToken, '[key]']] : []),
         sentry: () => import('./sentry.ts'),

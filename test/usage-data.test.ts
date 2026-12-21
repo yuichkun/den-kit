@@ -162,7 +162,11 @@ it('sends usage data after a yes, has it deleted with a no, and follows the acco
 });
 
 it('sends no crash report from a second window once they are turned off in the first', async t => {
-  const crashes = { ...settings, KIT_CRASH_REPORTS: 'https://publickey@reports.test/1' };
+  const crashes = {
+    ...settings,
+    KIT_CRASH_REPORTS: 'https://publickey@reports.test/1',
+    KIT_CRASH_ENVIRONMENT: 'usage-test',
+  };
   Object.assign(process.env, crashes);
   t.after(() => {
     for (const key of Object.keys(crashes)) delete process.env[key];
@@ -220,6 +224,8 @@ it('sends no crash report from a second window once they are turned off in the f
   await second.getByTestId('work-refused').waitFor();
   assert.equal(await second.getByTestId('data-consent').count(), 0);
   await reports(second, 'second window while on');
+  // Reports name the environment the deployment gives them.
+  assert.ok(reported.some(report => report.includes('"environment":"usage-test"')));
 
   // Settings takes changes again once den-kit's storage has the answer.
   const setting = first.locator('[data-testid="settings-data-crashes"]:enabled');

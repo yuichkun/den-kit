@@ -13,6 +13,7 @@ import {
 } from '../../../desktop/crash-reports.ts';
 
 const DSN = 'https://0123456789abcdef@reports.test/4507';
+const ENVIRONMENT = 'production';
 const RELEASE = 'den-kit@1.2.3';
 const HOME = '/Users/somebody';
 const KEY = 'bp_live_0123456789abcdef';
@@ -49,6 +50,7 @@ function setup(options: Partial<CrashReportsOptions> = {}) {
   const fake = fakeSentry();
   const reports = new CrashReports({
     dsn: DSN,
+    environment: ENVIRONMENT,
     release: RELEASE,
     allowed: () => state.allowed,
     redactions: () => [
@@ -96,11 +98,14 @@ describe('desktop crash reports', () => {
     const { sentry } = fakeSentry();
     const options = mainOptions(sentry, {
       dsn: DSN,
+      environment: ENVIRONMENT,
       release: RELEASE,
       allowed: () => allowed,
       redactions: () => [[HOME, '~']],
     });
     expect(options.dsn).toBe(DSN);
+    // The release's environment tells its reports apart from other builds' in the same project.
+    expect(options.environment).toBe(ENVIRONMENT);
     expect(options.release).toBe(RELEASE);
     expect(options.ipcMode).toBe(sentry.IPCMode.Classic);
     expect(options.getSessions!()).toEqual([]);

@@ -251,12 +251,13 @@ it('requires a release to carry the account service it was given', () => {
     expect(() => checkAccount(bad)).toThrow('Set KIT_ACCOUNT_API and KIT_WEB_ORIGIN');
 });
 
-it('requires a release to say who receives usage data and crash reports', () => {
+it('requires a release to say who receives usage data and crash reports, and as which environment', () => {
   const values = {
     denKitDataReceiver: 'Example Studio',
     denKitDataContact: 'privacy@example.com',
     denKitDataPolicy: 'https://example.com/privacy',
     denKitCrashReports: 'https://key@reports.test/7',
+    denKitCrashEnvironment: 'production',
   };
   expect(() => checkData(values)).not.toThrow();
   for (const bad of [
@@ -266,9 +267,11 @@ it('requires a release to say who receives usage data and crash reports', () => 
     { ...values, denKitDataPolicy: 'http://example.com/privacy' },
     { ...values, denKitCrashReports: undefined },
     { ...values, denKitCrashReports: 'https://reports.test/7' },
+    { ...values, denKitCrashEnvironment: undefined },
+    { ...values, denKitCrashEnvironment: 'pre view' },
   ])
     expect(() => checkData(bad)).toThrow(
-      'Set KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY and KIT_CRASH_REPORTS',
+      'Set KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY, KIT_CRASH_REPORTS and KIT_CRASH_ENVIRONMENT',
     );
 });
 

@@ -64,6 +64,7 @@ const sends = dataSettings({
   contact: process.env.KIT_DATA_CONTACT || metadata.denKitDataContact,
   policy: process.env.KIT_DATA_POLICY || metadata.denKitDataPolicy,
   crashReports: process.env.KIT_CRASH_REPORTS || metadata.denKitCrashReports,
+  crashEnvironment: process.env.KIT_CRASH_ENVIRONMENT || metadata.denKitCrashEnvironment,
 });
 app.setName(metadata.denKitAppName);
 beforeReady(app);
@@ -110,7 +111,7 @@ function prepare() {
     /* an answer that cannot be read allows nothing */
   }
   crashReports = new CrashReports({
-    dsn: sends.crashReports,
+    ...sends.crashReports,
     release: crashRelease(build.version),
     allowed: () => crashesAllowed,
     redactions: (): Redaction[] => [

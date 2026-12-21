@@ -202,6 +202,8 @@ A report holds:
   message (the first 500 characters) and where in den-kit's code it happened, with the ID each
   of those files got when den-kit was built, the same for everyone who runs that build
 - den-kit's version
+- the name of the environment that sent it, such as `production` or `staging`, as the release or
+  the deployment gives it: the same for everyone who uses that release or deployment
 - in the app, the system and its version, the processor's kind, the memory size, the graphics
   card and Electron's version
 - in the app, when one of its processes crashes, that process's crash dump. A crash dump is the
