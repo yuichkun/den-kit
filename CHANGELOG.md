@@ -3,6 +3,26 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.11.1 — 2026-12-21
+
+A crash report also names the environment it comes from, such as `production` for the apps of
+this release, so that reports from den-kit's test builds are never mistaken for yours.
+[Everything a crash report holds](https://github.com/yuichkun/den-kit/blob/main/docs/usage-data.md#crash-reports)
+is listed with the rest of what den-kit sends.
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.11.1-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.11.1-web.zip` includes the browser editor, the
+  handler that serves it (`server/page.js`), the share player and the files for serving
+  code parts. Beside the page, work and account origins, the server can pass that handler
+  `data`: who receives the data, the email address for questions about it, the address of the
+  privacy policy, and for crash reports the Sentry DSN with the name of the server's
+  environment, `{ dsn, environment }`, or `null`. A DSN alone is refused. Without `data` the
+  browser editor asks nothing and sends nothing. Usage data goes to the account service. Use
+  `den-kit-0.11.1-web.zip.sha256` to verify the download.
+
 ## 0.11.0 — 2026-12-20
 
 den-kit now asks once whether it may send **usage data** and **crash reports** to help improve
