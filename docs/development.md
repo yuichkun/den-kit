@@ -87,8 +87,9 @@ den-kit asks what it may send only when it is told who receives the data: `KIT_D
 (the name the question shows), `KIT_DATA_CONTACT` (an email address for questions about the
 data) and `KIT_DATA_POLICY` (the https address of the privacy policy). Usage data goes to the
 account service, so the question offers it only where there is one. `KIT_CRASH_REPORTS` (a
-Sentry DSN) adds crash reports. `vp run dev` and `vp preview --mode web` read the four
-variables at startup, and the desktop app reads them when it is built or launched. The web
+Sentry DSN) with `KIT_CRASH_ENVIRONMENT` (the name Sentry shows for where the reports come from,
+such as `development`) adds crash reports. `vp run dev` and `vp preview --mode web` read the
+five variables at startup, and the desktop app reads them when it is built or launched. The web
 server gives its page the same values through `answerPage`.
 [usage-data.md](usage-data.md) lists what is sent.
 

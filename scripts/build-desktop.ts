@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildCommit } from './build-commit.ts';
 import { esbuildDebugIds } from './debug-ids.ts';
-import { crashDsn, dataSettings } from '../consent/settings.ts';
+import { crashDsn, crashEnvironment, dataSettings } from '../consent/settings.ts';
 import { BUNDLED_PACKAGES, desktopLicenses } from './licenses.ts';
 import { buildWorkFiles } from './work-files.ts';
 
@@ -16,8 +16,20 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const commit = buildCommit(root);
 // Who receives usage data and crash reports (consent/settings.ts). A build that names nobody sends
 // nothing; one that names them wrongly stops here, instead of sending nothing without a word.
-const { KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY, KIT_CRASH_REPORTS } = process.env;
-if (KIT_DATA_RECEIVER || KIT_DATA_CONTACT || KIT_DATA_POLICY || KIT_CRASH_REPORTS) {
+const {
+  KIT_DATA_RECEIVER,
+  KIT_DATA_CONTACT,
+  KIT_DATA_POLICY,
+  KIT_CRASH_REPORTS,
+  KIT_CRASH_ENVIRONMENT,
+} = process.env;
+if (
+  KIT_DATA_RECEIVER ||
+  KIT_DATA_CONTACT ||
+  KIT_DATA_POLICY ||
+  KIT_CRASH_REPORTS ||
+  KIT_CRASH_ENVIRONMENT
+) {
   if (
     !dataSettings({
       receiver: KIT_DATA_RECEIVER,
@@ -31,6 +43,16 @@ if (KIT_DATA_RECEIVER || KIT_DATA_CONTACT || KIT_DATA_POLICY || KIT_CRASH_REPORT
   if (KIT_CRASH_REPORTS && !crashDsn(KIT_CRASH_REPORTS))
     throw new Error(
       'KIT_CRASH_REPORTS must be a Sentry DSN: https://<public key>@<host>/<project number>.',
+    );
+  // Reports without the name of their environment could not be told apart from another
+  // deployment's in the same Sentry project.
+  if ((KIT_CRASH_REPORTS || KIT_CRASH_ENVIRONMENT) && !crashEnvironment(KIT_CRASH_ENVIRONMENT))
+    throw new Error(
+      "Crash reports need KIT_CRASH_REPORTS with KIT_CRASH_ENVIRONMENT, the name of the build's environment in Sentry, such as production: 1 to 64 letters, digits, '.', '_' or '-'.",
+    );
+  if (KIT_CRASH_ENVIRONMENT && !KIT_CRASH_REPORTS)
+    throw new Error(
+      'KIT_CRASH_ENVIRONMENT names where crash reports come from: set KIT_CRASH_REPORTS too.',
     );
 }
 rmSync(staging, { recursive: true, force: true });
@@ -110,6 +132,7 @@ writeFileSync(
       denKitDataContact: KIT_DATA_CONTACT || undefined,
       denKitDataPolicy: KIT_DATA_POLICY || undefined,
       denKitCrashReports: KIT_CRASH_REPORTS || undefined,
+      denKitCrashEnvironment: KIT_CRASH_ENVIRONMENT || undefined,
       description: pkg.description,
       author: pkg.author,
       license: pkg.license,

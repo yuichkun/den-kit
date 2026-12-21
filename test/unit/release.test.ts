@@ -109,7 +109,8 @@ describe('release checks', () => {
     const mac = jobs.build.steps.map((step: { run?: string }) => step.run).join('\n');
     expect(mac).toContain('-c.forceCodeSigning=true');
     expect(mac).toContain('desktop:check-artifacts release --notarized --account --data');
-    // What a release says of its deployment: the account service, and who receives data.
+    // What a release says of its deployment: the account service, who receives data, and where
+    // crash reports go as which environment.
     const deployment = {
       KIT_ACCOUNT_API: '${{ vars.KIT_ACCOUNT_API }}',
       KIT_WEB_ORIGIN: '${{ vars.KIT_WEB_ORIGIN }}',
@@ -117,6 +118,7 @@ describe('release checks', () => {
       KIT_DATA_CONTACT: '${{ vars.KIT_DATA_CONTACT }}',
       KIT_DATA_POLICY: '${{ vars.KIT_DATA_POLICY }}',
       KIT_CRASH_REPORTS: '${{ vars.KIT_CRASH_REPORTS }}',
+      KIT_CRASH_ENVIRONMENT: '${{ vars.KIT_CRASH_ENVIRONMENT }}',
     };
     expect(jobs.build.steps).toContainEqual(
       expect.objectContaining({

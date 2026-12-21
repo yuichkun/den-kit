@@ -2,8 +2,8 @@
 // loopback listener: a work hostname always dispatches to the sandbox, including when its label is
 // unknown. The preview of a web build answers through answerPage, as a deployment's server does.
 // Both give the page the account service named by KIT_ACCOUNT_ORIGIN, if any, and what
-// KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY and KIT_CRASH_REPORTS say about the data
-// den-kit may send.
+// KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY, KIT_CRASH_REPORTS and
+// KIT_CRASH_ENVIRONMENT say about the data den-kit may send.
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import type { Plugin } from 'vite-plus';
@@ -22,6 +22,7 @@ const data = () =>
     contact: process.env.KIT_DATA_CONTACT,
     policy: process.env.KIT_DATA_POLICY,
     crashReports: process.env.KIT_CRASH_REPORTS,
+    crashEnvironment: process.env.KIT_CRASH_ENVIRONMENT,
   });
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',

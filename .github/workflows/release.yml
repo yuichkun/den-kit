@@ -105,6 +105,7 @@ jobs:
           KIT_DATA_CONTACT: ${{ vars.KIT_DATA_CONTACT }}
           KIT_DATA_POLICY: ${{ vars.KIT_DATA_POLICY }}
           KIT_CRASH_REPORTS: ${{ vars.KIT_CRASH_REPORTS }}
+          KIT_CRASH_ENVIRONMENT: ${{ vars.KIT_CRASH_ENVIRONMENT }}
         run: |
           vp run desktop:build
           vp exec electron-builder --config electron-builder.yml --mac --publish never -c.forceCodeSigning=true
@@ -160,6 +161,7 @@ jobs:
           KIT_DATA_CONTACT: ${{ vars.KIT_DATA_CONTACT }}
           KIT_DATA_POLICY: ${{ vars.KIT_DATA_POLICY }}
           KIT_CRASH_REPORTS: ${{ vars.KIT_CRASH_REPORTS }}
+          KIT_CRASH_ENVIRONMENT: ${{ vars.KIT_CRASH_ENVIRONMENT }}
       - name: Package the unsigned x64 application and NSIS installer
         if: vars.WINDOWS_SIGNING != 'azure'
         env:

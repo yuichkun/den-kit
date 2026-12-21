@@ -321,17 +321,18 @@ export function checkAccount(metadata: Record<string, unknown>) {
   }
 }
 
-/** A release carries who receives usage data and crash reports, their privacy policy, and where crash reports go (RELEASE.md). */
+/** A release carries who receives usage data and crash reports, their privacy policy, and where crash reports go as which environment (RELEASE.md). */
 export function checkData(metadata: Record<string, unknown>) {
   const data = dataSettings({
     receiver: metadata.denKitDataReceiver,
     contact: metadata.denKitDataContact,
     policy: metadata.denKitDataPolicy,
     crashReports: metadata.denKitCrashReports,
+    crashEnvironment: metadata.denKitCrashEnvironment,
   });
   assert.ok(
     data?.crashReports,
-    'The package does not say who receives usage data and crash reports. Set KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY and KIT_CRASH_REPORTS when building a release.',
+    'The package does not say who receives usage data and crash reports. Set KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY, KIT_CRASH_REPORTS and KIT_CRASH_ENVIRONMENT when building a release.',
   );
 }
 

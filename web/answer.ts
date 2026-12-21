@@ -3,7 +3,7 @@
 // Every response keeps the page cross-origin isolated (the pod needs SharedArrayBuffer). The page
 // frames only the work origins, and the workers that run a work's code load only den-kit's scripts.
 import { deploymentMeta } from './deployment.ts';
-import { crashDsn, dataSettings } from '../consent/settings.ts';
+import { crashDsn, crashEnvironment, dataSettings } from '../consent/settings.ts';
 import {
   compileWorkerPolicy,
   isCompileWorkerScript,
@@ -34,10 +34,22 @@ export interface PageOrigins {
     contact: string;
     /** The address of the receiver's privacy policy: an https page. */
     policy: string;
-    /** The Sentry DSN crash reports go to, or null to send none. */
-    crashReports: string | null;
+    /** Where crash reports go, or null to send none. */
+    crashReports: {
+      /** The Sentry DSN. */
+      dsn: string;
+      /** The name of this deployment's environment in Sentry, such as `production` or `staging`. */
+      environment: string;
+    } | null;
   } | null;
 }
+
+/** The data settings as dataSettings() reads them, value by value. */
+const given = (data: NonNullable<PageOrigins['data']>) => ({
+  ...data,
+  crashReports: data.crashReports?.dsn,
+  crashEnvironment: data.crashReports?.environment,
+});
 
 export interface PageFiles {
   /**
@@ -68,10 +80,12 @@ function checkOrigins({ page, work, account, data }: PageOrigins) {
     );
   if (
     data != null &&
-    (!dataSettings(data) || (data.crashReports !== null && !crashDsn(data.crashReports)))
+    (!dataSettings(given(data)) ||
+      (data.crashReports !== null &&
+        !(crashDsn(data.crashReports.dsn) && crashEnvironment(data.crashReports.environment))))
   )
     throw Error(
-      'answerPage needs, to send data: a receiver, an email address as the contact, the https address of the privacy policy, and a Sentry DSN or null for crash reports.',
+      "answerPage needs, to send data: a receiver, an email address as the contact, the https address of the privacy policy, and for crash reports a Sentry DSN with the name of the deployment's environment, or null.",
     );
 }
 
@@ -106,7 +120,10 @@ export async function answerPage(
     headers.set('content-type', 'text/html; charset=utf-8');
     headers.set('cache-control', 'no-cache');
     headers.set('content-security-policy', 'frame-src ' + (origins.work ?? "'none'"));
-    const meta = deploymentMeta({ ...origins, data: dataSettings(origins.data ?? {}) });
+    const meta = deploymentMeta({
+      ...origins,
+      data: origins.data ? dataSettings(given(origins.data)) : null,
+    });
     const page = html.slice(0, end) + meta + html.slice(end);
     return new Response(head ? null : page, { headers });
   }

@@ -1,6 +1,6 @@
 // The browser editor's crash reports, sent to Sentry only while the person allows them. A
-// deployment names its Sentry project with a DSN (web/deployment.ts); one without has no crash
-// reports.
+// deployment names its Sentry project with a DSN and its environment there, such as `staging`
+// (web/deployment.ts); one without has no crash reports.
 //
 // Nothing of Sentry loads before the person allows crash reports. Once they do, Sentry's browser
 // SDK takes the page's errors nobody caught; what a report holds and what is taken out of it is in
@@ -25,6 +25,8 @@ export type SentryBrowser = Pick<typeof import('@sentry/browser'), 'init' | 'mak
 
 export interface WebCrashReportsOptions {
   dsn: string;
+  /** The name the deployment gives its environment in Sentry (consent/settings.ts). */
+  environment: string;
   /** den-kit's version; a page that does not say it names no release. */
   version: string | undefined;
   /** The texts to take out of every report, read when a report is made. */
@@ -52,10 +54,11 @@ async function mayGo(o: Allowed): Promise<boolean> {
 /** The options Sentry starts with in the page. */
 export function pageOptions(
   sentry: SentryBrowser,
-  o: Pick<WebCrashReportsOptions, 'dsn' | 'version' | 'redactions'> & Allowed,
+  o: Pick<WebCrashReportsOptions, 'dsn' | 'environment' | 'version' | 'redactions'> & Allowed,
 ): BrowserOptions {
   return {
     dsn: o.dsn,
+    environment: o.environment,
     release: o.version === undefined ? undefined : crashRelease(o.version),
     integrations: defaults => defaults.filter(i => PAGE_INTEGRATIONS.has(i.name)),
     transport: gate(sentry.makeFetchTransport, o.allowed),

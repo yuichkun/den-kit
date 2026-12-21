@@ -124,10 +124,12 @@ None of this is needed to open or test pull requests.
 6. **Who receives data.** In the same place, set `KIT_DATA_RECEIVER` to the name den-kit's
    question gives for who receives usage data and crash reports, `KIT_DATA_CONTACT` to the email
    address a person writes to about their data, `KIT_DATA_POLICY` to the `https` address of the
-   receiver's privacy policy, and `KIT_CRASH_REPORTS` to the DSN of the Sentry project that
-   takes crash reports. The release writes them into the app, which asks nothing and sends
-   nothing without them ([docs/usage-data.md](docs/usage-data.md)), and a release without them
-   stops before publishing.
+   receiver's privacy policy, `KIT_CRASH_REPORTS` to the DSN of the Sentry project that takes
+   crash reports, and `KIT_CRASH_ENVIRONMENT` to `production`, the name Sentry shows for the
+   environment of the released apps' reports. Other builds that send to the same project give
+   another name, such as `staging`. The release writes them into the app, which asks nothing and
+   sends nothing without them ([docs/usage-data.md](docs/usage-data.md)), and a release without
+   them stops before publishing.
 7. **Source maps.** Add the secret `SENTRY_AUTH_TOKEN` to the `release` environment: an
    organization token of the Sentry organization that takes crash reports. In the same place as
    the variables above, set `SENTRY_ORG` and `SENTRY_PROJECT` to the slugs of that organization

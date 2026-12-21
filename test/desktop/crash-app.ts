@@ -2,9 +2,10 @@
 // desktop/main.ts starts them (desktop/crash-reports.ts), in a window under den-kit's window
 // rules (desktop/window-rules.ts) with den-kit's preload (desktop/preload.ts) and a page that
 // starts them as den-kit's page does (test/desktop/crash-page.ts). The test passes in, through
-// the environment: the app's data folder (KIT_DESKTOP_USER_DATA), the Sentry DSN (DSN),
-// whether the person allowed crash reports (ALLOWED), and a key that must not reach a report
-// (KEY). globalThis.crashTest lets the test change the answer and look inside.
+// the environment: the app's data folder (KIT_DESKTOP_USER_DATA), the Sentry DSN (DSN), the name
+// of the build's environment in Sentry (ENVIRONMENT), whether the person allowed crash reports
+// (ALLOWED), and a key that must not reach a report (KEY). globalThis.crashTest lets the test
+// change the answer and look inside.
 import { app, BrowserWindow, ipcMain, session } from 'electron';
 import { rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -31,6 +32,7 @@ process.on('uncaughtException', () => {});
 let allowed = env.ALLOWED === 'yes';
 const reports = new CrashReports({
   dsn: env.DSN!,
+  environment: env.ENVIRONMENT!,
   release: crashRelease(app.getVersion()),
   allowed: () => allowed,
   redactions: (): Redaction[] => [
@@ -61,7 +63,7 @@ void app.whenReady().then(async () => {
         receiver: 'Example Studio',
         contact: 'privacy@example.com',
         policy: 'https://example.com/privacy',
-        crashReports: env.DSN,
+        crashReports: { dsn: env.DSN, environment: env.ENVIRONMENT },
       },
     };
   });

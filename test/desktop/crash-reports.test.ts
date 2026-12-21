@@ -1,7 +1,7 @@
 // Crash reports in Electron (desktop/crash-reports.ts): with the person's yes, Sentry starts
 // before the app is ready, and errors nobody caught in the main process and in den-kit's page
-// reach Sentry without the computer's name, the IP address, breadcrumbs, the person's home
-// folder or the app's keys, with the debug ID of the built file they came from
+// reach Sentry under the build's environment, without the computer's name, the IP address,
+// breadcrumbs, the person's home folder or the app's keys, with the debug ID of the built file they came from
 // (scripts/debug-ids.ts), around den-kit's refusing proxy; turning crash reports off stops
 // all sending, reports waiting to be sent included; a launch without a yes starts no Sentry
 // and removes what an earlier launch left; a later yes starts them at once. Runs
@@ -35,6 +35,8 @@ const dir = mkdtempSync(join(tmpdir(), 'den-kit-crash-test-'));
 const data = join(dir, 'profile');
 /** A stand-in for one of the app's keys. */
 const KEY = 'test-key-5f0c2e9a7b31d4';
+/** The name the test's build gives its environment in Sentry. */
+const ENVIRONMENT = 'crash-test';
 
 interface Item {
   header: Record<string, unknown>;
@@ -129,6 +131,7 @@ async function launch(allowed: boolean) {
       ),
       KIT_DESKTOP_USER_DATA: data,
       DSN: `https://publickey@sentry.test:${port}/1`,
+      ENVIRONMENT,
       ALLOWED: allowed ? 'yes' : 'no',
       KEY,
     },
@@ -282,7 +285,8 @@ describe('crash reports in Electron', () => {
       withoutThePerson(event, envelope);
       namesItsFile(event, 'main.cjs');
       assert.deepEqual(new Set(event.sdk.integrations), MAIN_INTEGRATIONS);
-      // What it takes to tell releases, systems and CPU types apart.
+      // What it takes to tell environments, releases, systems and CPU types apart.
+      assert.equal(event.environment, ENVIRONMENT);
       assert.equal(event.release, crashRelease(await app.evaluate(({ app }) => app.getVersion())));
       assert.equal(event.contexts.app.app_arch, process.arch);
       assert.ok(event.contexts.os.name, 'the OS');
@@ -297,6 +301,7 @@ describe('crash reports in Electron', () => {
       withoutThePerson(event, envelope);
       namesItsFile(event, join('renderer', 'page.js'));
       assert.equal(event.tags['event.process'], 'renderer');
+      assert.equal(event.environment, ENVIRONMENT);
       assert.equal(event.release, crashRelease(await app.evaluate(({ app }) => app.getVersion())));
       assert.deepEqual(
         new Set(event.sdk.integrations),
@@ -333,6 +338,7 @@ describe('crash reports in Electron', () => {
       );
       assert.equal(event.tags['event.process'], 'renderer');
       assert.equal(event.platform, 'native');
+      assert.equal(event.environment, ENVIRONMENT);
       withoutThePerson(event, envelope);
       // Which of the app's pages crashed: its address in the app, without what follows a ? or a #.
       assert.match(event.contexts.electron.crashed_url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
