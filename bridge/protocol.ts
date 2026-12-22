@@ -31,7 +31,7 @@ export { MAX_INSTRUCTIONS, MAX_LLM_IMAGES, MAX_LLM_TEXT, MAX_TOOL_IMAGE, MAX_TOO
 /** The bridge's status message. */
 export type BridgeStatus = RuntimeStatus;
 
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 export const WS_PATH = '/__kit/ws';
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
@@ -80,7 +80,7 @@ export type ClientMessage =
   | { t: 'llm.stop'; id: string }
   | { t: 'llm.forget'; thread: string; id?: string }
   | { t: 'tool.result'; id: string; callId: string; output: ToolOutput }
-  | { t: 'runtime.restart' }
+  | { t: 'runtime.restart'; id: string }
   | { t: 'access.get' | 'access.reconnect'; id: string }
   | {
       t: 'access.turnOn' | 'access.cancel' | 'access.use' | 'access.remove' | 'access.openUsage';
@@ -263,7 +263,7 @@ function parse(data: Record<string, unknown> & { t: string }): ClientMessage | R
       };
     }
     case 'runtime.restart':
-      return { t: data.t };
+      return isId(data.id) ? { t: data.t, id: data.id } : { error: 'Missing restart ID' };
     case 'access.get':
     case 'access.reconnect':
       return isId(data.id) ? { t: data.t, id: data.id } : { error: 'Missing access request ID' };

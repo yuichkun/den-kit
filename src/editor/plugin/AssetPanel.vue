@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // One work's files, shared across views. Selection belongs to this list, independently
 // of the canvas. Only the visible part of a selection can be dragged or removed.
+import ActivityIndicator from '../../screen/ActivityIndicator.vue';
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { assetType, listAssets } from '../../work/asset-list.ts';
 import { mayReadAssetsInCode, workAssetUses } from '../../work/asset-uses.ts';
@@ -351,7 +352,7 @@ function keys(e: KeyboardEvent) {
           :disabled="importing"
         />
         <button type="submit" :disabled="importing || !address.trim()">
-          {{ importing ? 'Importing…' : 'Import URL' }}
+          <ActivityIndicator v-if="importing" />{{ importing ? 'Importing…' : 'Import URL' }}
         </button>
       </form>
       <div v-if="assets.length" class="selection">

@@ -1088,6 +1088,23 @@ export default part({ mount(root, kit) {
         );
       const tail = await peakAfter(2200, 400);
       assert.ok(tail > 0.1, `the tone past 1.4 s plays (peak ${tail})`);
+
+      // The server sent the file, but the browser never finishes decoding it.
+      await player.clock.install();
+      await player.addInitScript(() => {
+        OfflineAudioContext.prototype.decodeAudioData = () => {
+          (window as any).decoding = true;
+          return new Promise<AudioBuffer>(() => {});
+        };
+      });
+      await player.reload();
+      await player.getByTestId('player-start').click();
+      await player.waitForFunction(() => (window as any).decoding);
+      await player.clock.fastForward(90_001);
+      await player
+        .getByRole('alert')
+        .filter({ hasText: /assets\/long.wav.*reload/i })
+        .waitFor();
       assert.deepEqual(errors, []);
       await player.close();
       await page.close();
@@ -1368,6 +1385,26 @@ describe('the player page', () => {
     );
     await player.click('[data-testid=player-start]');
     await waitPlaying(player);
+    await player.close();
+  });
+
+  it('shows a stopped download and a way back when the build never arrives', async () => {
+    const site = await serve(build, ISOLATED);
+    const player = await h.browser.newPage();
+    await player.clock.install();
+    await player.route('**/build.json', () => {});
+    await player.goto(`${site}/index.html`);
+    await player.getByTestId('player').waitFor();
+    assert.ok(await player.getByRole('status').filter({ hasText: 'Loading work' }).isVisible());
+    await player.clock.fastForward(60_001);
+    await player
+      .getByTestId('player-message')
+      .filter({ hasText: /timed out.*reload/i })
+      .waitFor();
+    assert.equal(await player.getByTestId('player-start').count(), 0);
+    await player.unrouteAll();
+    await player.reload();
+    await player.getByTestId('player-start').waitFor();
     await player.close();
   });
 

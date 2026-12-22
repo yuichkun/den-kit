@@ -4,6 +4,7 @@
 // an undo step), a terminal into the pod (the AI's commands show here too, with
 // their output), and the pod check (what working in the pod feels like, measured).
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import { useKeys, useSession } from './context.ts';
 import { GENERATED_FILES, checkPath, isGenerated, textFiles } from '../work/files.ts';
 import { kitFiles } from '../screen/kit-files.ts';
@@ -261,7 +262,12 @@ export function podCheck(): PodCheck {
       <span class="state" data-testid="pod-state" :data-state="state">{{
         STATE_LABEL[state]
       }}</span>
-      <span class="message" data-testid="pod-message">{{ said }}</span>
+      <span
+        class="message"
+        data-testid="pod-message"
+        :role="state === 'failed' || state === 'unavailable' ? 'alert' : 'status'"
+        >{{ said }}</span
+      >
       <span v-if="fix" class="fix" data-testid="pod-fix">{{ fix }}</span>
       <span class="spacer" />
       <a href="https://browserpod.io/" class="small" target="_blank" rel="noreferrer"
@@ -366,7 +372,9 @@ export function podCheck(): PodCheck {
             :disabled="check.running.value"
             @click="runCheck"
           >
-            {{ check.running.value ? 'Checking…' : 'Run diagnostics' }}
+            <ActivityIndicator v-if="check.running.value" />{{
+              check.running.value ? 'Checking…' : 'Run diagnostics'
+            }}
           </button>
         </div>
         <div class="check" data-testid="pod-check-panel">
@@ -482,6 +490,11 @@ export function podCheck(): PodCheck {
 @keyframes blink {
   50% {
     opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .head .dot {
+    animation: none;
   }
 }
 .state {

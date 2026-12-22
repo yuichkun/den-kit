@@ -204,6 +204,83 @@ describe('edits during project startup', () => {
   );
 });
 
+describe('project file synchronization', () => {
+  it('blocks queued commands and readback when a pending write fails, until retry', async () => {
+    const h = harness();
+    await boot(h);
+    const doc = h.session.doc as Ref<PatchDocument>;
+    const part = 'src/parts/mine.ts';
+    const text = 'export default { mount() { return 1; } };';
+    const write = h.host.writeFile.bind(h.host);
+    let fail!: (error: Error) => void;
+    h.host.writeFile = () =>
+      new Promise<void>((_, reject) => {
+        fail = reject;
+      });
+    doc.value = { ...doc.value, files: { ...doc.value.files, [part]: { text } } };
+    await vi.advanceTimersByTimeAsync(400);
+    expect(h.pod.status.value.is).toBe('syncing');
+
+    const command = 'cat ' + part;
+    const land = vi.fn(() => ({ ok: true as const }));
+    h.session.commit = land;
+    const queued = Promise.allSettled([
+      h.pod.runForYou(command),
+      h.pod.readFile(part),
+      h.pod.keepChanges(land),
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+    fail(new Error('Disk full'));
+    const results = await queued;
+    for (const result of results)
+      expect(result).toMatchObject({
+        status: 'rejected',
+        reason: { message: expect.stringMatching(/could not update the project files/i) },
+      });
+    expect(h.commands.some(c => c.script === command)).toBe(false);
+    expect(h.pod.log.value.some(e => e.command === command)).toBe(false);
+    expect(land).not.toHaveBeenCalled();
+    expect(textFiles(doc.value.files)[part]).toBe(text);
+    h.host.writeFile = write;
+    await h.pod.retry();
+    expect(await h.pod.readFile(part)).toBe(text);
+    expect(h.starts).toHaveLength(1);
+  });
+
+  it.each(['listing', 'removal'])(
+    'retries initial file %s before starting the builder',
+    async step => {
+      const h = harness();
+      pods.push(h.pod);
+      const stale = '/home/test/work/src/parts/old.ts';
+      h.files.set(stale, 'old');
+      const run = h.host.run.bind(h.host);
+      let fail = true;
+      h.host.run = async (script, options) => {
+        const result = await run(script, options);
+        const removal = script.startsWith('rm -f --') && script.includes('old.ts');
+        if (fail && (step === 'listing' ? script.includes('find .') : removal))
+          return { ...result, exitCode: 1 };
+        if (removal) h.files.delete(stale);
+        return result;
+      };
+      await expect(h.pod.ensure()).rejects.toThrow(/update the project files/);
+      expect(h.pod.retryable).toBe(true);
+      await expect(h.pod.retry()).rejects.toThrow(/update the project files/);
+      expect(h.starts).toHaveLength(0);
+      fail = false;
+      const retry = h.pod.retry();
+      await vi.advanceTimersByTimeAsync(1000);
+      await retry;
+      expect(h.files.has(stale)).toBe(false);
+      expect(h.commands.some(c => c.script.includes('init -q'))).toBe(true);
+      expect(h.create).toHaveBeenCalledTimes(1);
+      expect(h.starts).toHaveLength(1);
+      expect(h.pod.status.value.is).toBe('ready');
+    },
+  );
+});
+
 describe('explicit project preview retry', () => {
   it('reports an unwritable builder and recovers on the same project disk', async () => {
     const h = harness();

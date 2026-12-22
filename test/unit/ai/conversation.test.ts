@@ -59,6 +59,22 @@ function session(storage: HostStorage, bridge?: FakeLlmTransport) {
 const tick = () => new Promise(r => setTimeout(r, 0));
 
 describe("a work's conversation", () => {
+  it('reports when the host cannot read or save the conversation link', async () => {
+    const storage = new HostStorage();
+    storage.read = storage.write = async () => {
+      throw new Error('private host details');
+    };
+    const s = session(storage);
+    s.loadStarter('bass');
+    await tick();
+    expect(s.toasts.value.at(-1)?.text).toMatch(/previous conversation/);
+    s.keepConversation('new-thread');
+    await tick();
+    expect(s.toasts.value.at(-1)?.text).toMatch(/confirm the conversation was saved/);
+    expect(s.conversation.value).toBe('new-thread');
+    expect(JSON.stringify(s.toasts.value)).not.toContain('private host details');
+  });
+
   it("is the runtime's: den-kit keeps only its id, by work, in the host's storage", async () => {
     const storage = new HostStorage();
     const t = new FakeLlmTransport();

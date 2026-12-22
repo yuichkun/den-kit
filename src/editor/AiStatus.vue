@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import type { AI } from '../host/ai.ts';
 import { useSession } from './context.ts';
 
@@ -66,7 +67,9 @@ function activate() {
     >
       ● {{ status.text }}
     </button>
-    <span v-else class="chip" :class="status.cls" :title="status.title">● {{ status.text }}</span>
+    <span v-else class="chip" :class="status.cls" :title="status.title" role="status">
+      <ActivityIndicator />{{ status.text }}
+    </span>
   </span>
 </template>
 

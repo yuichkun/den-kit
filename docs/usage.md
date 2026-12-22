@@ -281,8 +281,10 @@ The copy carries the original patch and available files, without a playable buil
 need the version of den-kit that saved it. If the record is too damaged to identify a
 patch, you can save the original text for manual recovery.
 
-While the Patch menu shows **Importing…**, New, Import and Share are unavailable. If you undo or
-redo a work replacement during the import, den-kit keeps the work you switched to.
+The editor shows the import step and the file count while it saves the contents. New,
+Import and Share are unavailable during the import. If reading or saving the files times out,
+your current work stays open and you can try the import again. If you undo or redo a work
+replacement during the import, den-kit keeps the work you switched to.
 
 If the patch structure is missing or damaged, den-kit refuses the import and keeps your
 current work. If only a module or cable is damaged, den-kit opens the work and reports the repair.

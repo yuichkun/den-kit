@@ -1950,6 +1950,40 @@ describe('the Sound view', () => {
     assert.match(await openFile.innerText(), /Import…/);
     await page.close();
   });
+  it('shows import progress outside the menu and keeps the current work after a stalled write', async () => {
+    const { page, errors } = await fresh();
+    await page.clock.install();
+    await startSlowImport(page);
+    const status = page.getByRole('status').filter({ hasText: 'Saving file 1 of 1' });
+    assert.ok(await status.isVisible());
+    await page.clock.fastForward(120_001);
+    await page.getByRole('alert').filter({ hasText: 'Import timed out' }).waitFor();
+    assert.equal(await status.count(), 0);
+    await page.getByTestId('patch-menu').click();
+    for (const item of ['menu-new', 'menu-import'])
+      assert.ok(await page.getByTestId(item).isEnabled());
+    await kit(page, k => k.releaseAssetWrite());
+    await page.waitForTimeout(100);
+    assert.equal(await kit(page, k => k.doc.value.name), 'Bass');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('keeps the import error visible if the start screen opened while choosing a file', async () => {
+    const { page } = await fresh();
+    await page.clock.install();
+    await startSlowImport(page, () => page.keyboard.press('Control+Alt+n'));
+    await page.clock.fastForward(120_001);
+    const error = page.getByRole('alert').filter({ hasText: 'Import timed out' });
+    await error.waitFor();
+    const layer = await error.evaluate(el => Number(getComputedStyle(el.parentElement!).zIndex));
+    const screen = await page
+      .getByTestId('start-screen')
+      .evaluate(el => Number(getComputedStyle(el).zIndex));
+    assert.ok(layer > screen);
+    await page.close();
+  });
+
   it('keeps an open start screen from starting a work while a file is importing', async () => {
     const { page } = await fresh();
     await startSlowImport(page, () => page.keyboard.press('Control+Alt+n'));

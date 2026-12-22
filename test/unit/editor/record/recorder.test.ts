@@ -60,6 +60,53 @@ describe('a recording', () => {
     expect(recorder.state.value).toMatchObject({ is: 'recording', target: 'audio' });
   });
 
+  it('lets the person try again after a stalled start and ignores the old stop callback', async () => {
+    const { recorder, parts } = setup();
+    let late!: (says?: string) => void;
+    parts.begin.mockImplementationOnce((_choice, ended) => {
+      late = ended;
+      return new Promise(() => {});
+    });
+    const starting = recorder.start(choice);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(recorder.state.value.is).toBe('idle');
+    await starting;
+    expect(parts.toast).toHaveBeenCalledWith(
+      'error',
+      expect.stringMatching(/timed out.*try again/i),
+    );
+    await recorder.start(choice);
+    late('Old take');
+    expect(recorder.state.value.is).toBe('recording');
+    expect(parts.toast).toHaveBeenCalledOnce();
+    await recorder.stop();
+  });
+
+  it('stops waiting for a stuck save without downloading its late result', async () => {
+    const { recorder, parts, take, file } = setup();
+    let finish!: () => void;
+    vi.mocked(take.finish).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = () => resolve({ file, extension: 'wav' });
+        }),
+    );
+    await recorder.start(choice);
+    const saving = recorder.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(recorder.state.value.is).toBe('idle');
+    await saving;
+    expect(parts.toast).toHaveBeenCalledWith('error', expect.stringMatching(/saving.*timed out/i));
+    expect(parts.taken).toHaveBeenCalledWith(expect.objectContaining({ result: 'failed' }));
+    await recorder.start(choice);
+    finish();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(parts.save).not.toHaveBeenCalled();
+    expect(recorder.state.value.is).toBe('recording');
+    await recorder.stop();
+    expect(parts.save).toHaveBeenCalledOnce();
+  });
+
   it('says why it did not start, and nothing to the person who declined', async () => {
     const refused = setup(async () => {
       throw new NotStarted('warn', 'den-kit records only its own screen.');

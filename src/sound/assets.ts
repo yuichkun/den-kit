@@ -4,6 +4,7 @@
 // samples (bytes in a buffer). A resident holds as many frames as its slot's
 // sound needs (assetCapacity); pointing at another asset sends new samples, and
 // recompiles only when the new sound is longer than the resident holds.
+import { withDeadline } from '../work/deadline.ts';
 import type { NodeId } from '../work/schema.ts';
 
 /** The sample rate the sound runs at (den-kit's AudioContext): audio assets are decoded at it. */
@@ -40,6 +41,8 @@ export interface AssetLoad {
   /** Changes when the contents do (the content's hash, or the URL of a file den-kit ships); '' for nothing. */
   key: string;
   read: () => Promise<Uint8Array | null>;
+  /** Whether the contents were usable, including decoding a sound after its bytes arrived. */
+  report?: (usable: boolean) => void;
   /** left and right: the frames the slot's resident holds; more are not sent. */
   capacity?: number;
 }
@@ -99,14 +102,17 @@ export function decodedAsset(
     decoding: Promise.resolve<Decoded | null | undefined>(undefined),
     samples: 0,
   };
-  entry.decoding = read()
-    .catch(() => null)
-    .then(async bytes => {
-      if (!bytes) {
+  entry.decoding = withDeadline(90_000, async signal => {
+    const bytes = await read();
+    signal.throwIfAborted();
+    return bytes ? decodeAudio(bytes, sampleRate) : undefined;
+  })
+    .catch(() => undefined)
+    .then(audio => {
+      if (audio === undefined) {
         if (decodings.get(id) === entry) decodings.delete(id);
         return undefined;
       }
-      const audio = await decodeAudio(bytes, sampleRate);
       entry.samples = audio ? audio.length * audio.numberOfChannels : 0;
       let total = 0;
       for (const e of decodings.values()) total += e.samples;

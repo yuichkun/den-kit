@@ -2,6 +2,7 @@
 // compile→audio pipeline and the hooks the AI plugs into. Every change goes
 // through commit() with an author, so humans and AI edit the same way.
 import { shallowRef, ref, computed, markRaw, triggerRef, watch, type ShallowRef } from 'vue';
+import { withDeadline } from '../work/deadline.ts';
 import { catalog } from '../sound/blocks/index.ts';
 import {
   currentAssets,
@@ -218,7 +219,7 @@ export class KitSession {
   readonly doc = shallowRef<PatchDocument>(emptyDocument('Untitled'));
   readonly history = markRaw(new History());
   /** The open work is this window's alone (another window holding it is refused). */
-  readonly lock: Pick<WorkLock, 'claim'>;
+  readonly lock: Pick<WorkLock, 'claim' | 'release'>;
   /** Why this window cannot open the editor. A refused window saves nothing. */
   readonly refused = ref<string | null>(null);
   readonly historyVersion = ref(0);
@@ -332,7 +333,9 @@ export class KitSession {
   get importEpoch() {
     return this.loadEpoch.value + this.historyMoves;
   }
-  readonly importing = ref(false);
+  readonly importProgress = ref('');
+  readonly importing = computed(() => !!this.importProgress.value);
+  readonly addingFiles = shallowRef(new Map<symbol, string>());
   readonly importWarnings = shallowRef<string[]>([]);
   readonly loadingAssets = shallowRef<ReadonlySet<string>>(new Set());
   /** Where the bytes of the work's assets are kept (the host's storage), and the URLs the page shows them with. */
@@ -374,7 +377,9 @@ export class KitSession {
     // The project disk belongs to the host. Standalone sessions with their own
     // storage can open the same starter without claiming another window's disk.
     this.lock =
-      this.host || options.storage === undefined ? new WorkLock() : { claim: async () => true };
+      this.host || options.storage === undefined
+        ? new WorkLock()
+        : { claim: async () => true, release: () => {} };
     this.autosaveHeld = !!options.deferAutosave;
     this.keys = this.host?.keys ?? macKeys;
     this.environment = shallowRef<Environment>(
@@ -385,9 +390,9 @@ export class KitSession {
       },
     );
     if (!options.environment)
-      void videoFile().then(can => {
+      void videoFile().then(result => {
         const env = this.environment.value;
-        const browser: Environment['browser'] = { ...env.browser, videoFile: can ? 'yes' : 'no' };
+        const browser: Environment['browser'] = { ...env.browser, videoFile: result };
         this.environment.value = { ...env, browser };
       });
     const soundInHost = this.feature('soundInHost');
@@ -395,7 +400,7 @@ export class KitSession {
     this.screen = markRaw(new ScreenShare(this.feature('screenForAI')));
     this.recorder = markRaw(
       new Recorder({
-        begin: (choice, ended) => beginTake(this, choice, ended),
+        begin: (choice, ended, signal) => beginTake(this, choice, ended, signal),
         name: () => this.doc.value.name,
         save: saveFile,
         toast: (kind, text) => this.toast(kind, text),
@@ -1523,6 +1528,10 @@ export class KitSession {
         kind: slot.kind,
         key: meta ? (meta.hash ?? meta.url ?? '') : '',
         read: () => (meta ? this.assets.read(meta) : Promise.resolve(null)),
+        report: usable => {
+          if (!usable && this.doc.value.files[path] === files[path])
+            this.toast('warn', `Could not play "${path}". Check the file in Assets.`, path);
+        },
         capacity: slot.capacity,
       };
     });
@@ -1821,7 +1830,19 @@ export class KitSession {
     const loading = new Set(stale.map(asset => asset.id));
     this.loadingAssets.value = loading;
     if (!stale.length) return;
-    const urls = await Promise.all(stale.map(a => this.assets.url(a).catch(() => null)));
+    const urls = await Promise.all(
+      stale.map(a =>
+        this.assets.url(a).catch(error => {
+          if (
+            this.loadingAssets.value === loading &&
+            error instanceof Error &&
+            error.name === 'TimeoutError'
+          )
+            this.toast('warn', `Loading "${a.name}" timed out. Reopen the work to try again.`);
+          return null;
+        }),
+      ),
+    );
     // A path that changed again meanwhile is left to the call that change made.
     const now = assetsOf(this.doc.value.files);
     const next = { ...this.assetUrls.value };
@@ -1844,7 +1865,7 @@ export class KitSession {
     });
     this.assetUrls.value = next;
     if (this.loadingAssets.value === loading) this.loadingAssets.value = new Set();
-    for (const asset of fonts) await this.registerFont(asset, next[asset.id]!);
+    await Promise.all(fonts.map(asset => this.registerFont(asset, next[asset.id]!)));
   }
   /** The work's files whose contents the storage does not hold (a read that fails counts as missing), sorted. */
   private async missingContents(doc: PatchDocument): Promise<string[]> {
@@ -1870,8 +1891,10 @@ export class KitSession {
     if (typeof FontFace === 'undefined') return;
     let faces: FontFace[] = [];
     try {
-      faces = await Promise.all(
-        assetFontFamilies(asset.id).map(family => new FontFace(family, `url("${url}")`).load()),
+      faces = await withDeadline(30_000, () =>
+        Promise.all(
+          assetFontFamilies(asset.id).map(family => new FontFace(family, `url("${url}")`).load()),
+        ),
       );
     } catch {
       this.toast('warn', `The font "${asset.name}" could not be read.`);
@@ -1895,22 +1918,41 @@ export class KitSession {
     const epoch = this.importEpoch;
     const kept: { meta: AssetMeta; file: NamedBlob }[] = [];
     const failed: string[] = [];
-    for (const file of files) {
-      const name = file.name ?? 'file';
-      if (then?.soundsOnly && typeOfPath(assetName(name)).as !== 'audio') {
-        failed.push(`"${name}" is not a sound file den-kit reads (${SOUND_FORMATS}).`);
-        continue;
+    const batch = Symbol();
+    try {
+      for (const [index, file] of files.entries()) {
+        const name = file.name ?? 'file';
+        this.addingFiles.value = new Map(this.addingFiles.value).set(
+          batch,
+          `Adding file ${index + 1} of ${files.length}…`,
+        );
+        if (then?.soundsOnly && typeOfPath(assetName(name)).as !== 'audio') {
+          failed.push(`"${name}" is not a sound file den-kit reads (${SOUND_FORMATS}).`);
+          continue;
+        }
+        try {
+          const meta = await withDeadline(120_000, () =>
+            this.assets.add(file, path => !!this.doc.value.files[path]),
+          );
+          kept.push({ meta, file });
+        } catch (error) {
+          if (error instanceof Error && error.name === 'TimeoutError') {
+            this.toast(
+              'error',
+              `Adding "${name}" timed out. No files from this batch were added. Try again.`,
+            );
+            return [];
+          }
+          failed.push(error instanceof Error ? error.message : String(error));
+        }
+        if (epoch !== this.importEpoch) {
+          this.toast('info', 'The work changed. Add the files again to keep them here.');
+          return [];
+        }
       }
-      try {
-        const meta = await this.assets.add(file, path => !!this.doc.value.files[path]);
-        kept.push({ meta, file });
-      } catch (error) {
-        failed.push(error instanceof Error ? error.message : String(error));
-      }
-      if (epoch !== this.importEpoch) {
-        this.toast('info', 'The work changed. Add the files again to keep them here.');
-        return [];
-      }
+    } finally {
+      this.addingFiles.value.delete(batch);
+      triggerRef(this.addingFiles);
     }
 
     const filesAtCommit = { ...this.doc.value.files };
@@ -1995,7 +2037,7 @@ export class KitSession {
   async importFromUrl(url: string, name?: string): Promise<{ asset: AssetMeta; url: string }> {
     const from = this.feature('importFromUrl');
     if (from.is === 'unavailable') throw new Error(from.says.reason);
-    const got = await from.fetch.get(url, MAX_ASSET_BYTES);
+    const got = await withDeadline(120_000, () => from.fetch.get(url, MAX_ASSET_BYTES));
     // The URL names the file only when the caller does not. Escapes that are not UTF-8 (a name in
     // Shift_JIS, a bare %) stay as written: the name is cleaned as a dropped file's is.
     let fromUrl = name ? '' : (new URL(got.url).pathname.split('/').at(-1) ?? '');
@@ -2007,7 +2049,9 @@ export class KitSession {
     const file = new File([got.bytes as BlobPart], name || fromUrl || 'imported', {
       type: got.type,
     });
-    const asset = await this.assets.add(file, path => !!this.doc.value.files[path]);
+    const asset = await withDeadline(120_000, () =>
+      this.assets.add(file, path => !!this.doc.value.files[path]),
+    );
     return { asset, url: got.url };
   }
 
@@ -2062,11 +2106,18 @@ export class KitSession {
   }
   /** Read which conversation is a work's, from the host's storage. */
   private async readConversation(work: string) {
-    let thread: string | null = null;
+    const storage = this.host?.storage;
+    if (!storage) return;
+    let thread: string | null;
     try {
-      thread = (await this.host?.storage.read(`${CONVERSATION_KEY}${work}`)) ?? null;
+      thread = await withDeadline(30_000, () => storage.read(`${CONVERSATION_KEY}${work}`));
     } catch {
-      thread = null;
+      if (this.doc.value.id === work && !this.conversations.has(work))
+        this.toast(
+          'warn',
+          'Could not open this work’s previous conversation. Reopen den-kit to try again.',
+        );
+      return;
     }
     // A conversation this window kept for the work meanwhile is newer than what was read.
     if (this.conversations.has(work)) return;
@@ -2077,13 +2128,19 @@ export class KitSession {
   keepConversation(thread: string | null) {
     this.conversation.value = thread;
     this.conversations.set(this.doc.value.id, thread);
-    if (this.refused.value || !this.host) return;
-    const key = `${CONVERSATION_KEY}${this.doc.value.id}`;
-    void (thread ? this.host.storage.write(key, thread) : this.host.storage.remove(key)).catch(
-      () => {
-        /* a full storage loses the conversation, never the work */
-      },
-    );
+    const storage = this.host?.storage;
+    if (this.refused.value || !storage) return;
+    const work = this.doc.value.id;
+    const key = `${CONVERSATION_KEY}${work}`;
+    void withDeadline(30_000, () =>
+      thread ? storage.write(key, thread) : storage.remove(key),
+    ).catch(() => {
+      if (this.doc.value.id === work && this.conversations.get(work) === thread)
+        this.toast(
+          'warn',
+          'Could not confirm the conversation was saved. It may be different when you reopen this work.',
+        );
+    });
   }
   exportText() {
     return serializeDocument(this.doc.value);
@@ -2153,7 +2210,12 @@ export class KitSession {
   }
   /** Download only. Importing the copy later goes through all the usual work file checks. */
   async exportAutosaveCopy(raw: string) {
-    const written = await writeAutosaveCopy(raw, hash => this.assets.bytes(hash).catch(() => null));
+    const written = await withDeadline(120_000, signal =>
+      writeAutosaveCopy(raw, hash => {
+        signal.throwIfAborted();
+        return this.assets.bytes(hash).catch(() => null);
+      }),
+    );
     if (!written) {
       this.toast(
         'warn',
@@ -2184,12 +2246,22 @@ export class KitSession {
       return false;
     }
     const epoch = this.loadEpoch.value;
-    this.importing.value = true;
+    this.importProgress.value = 'Reading the work file…';
     try {
-      const bytes = 'arrayBuffer' in file ? new Uint8Array(await file.arrayBuffer()) : file;
+      const bytes =
+        'arrayBuffer' in file
+          ? new Uint8Array(await withDeadline(120_000, () => file.arrayBuffer()))
+          : file;
       return await this.openWorkBytes(bytes, epoch);
+    } catch (error) {
+      if (!(error instanceof Error && error.name === 'TimeoutError')) throw error;
+      this.toast(
+        'error',
+        'Import timed out. Your work is still open. Check the file and try again.',
+      );
+      return false;
     } finally {
-      this.importing.value = false;
+      this.importProgress.value = '';
     }
   }
   private async openWorkBytes(bytes: Uint8Array, epoch: number): Promise<boolean> {
@@ -2198,15 +2270,21 @@ export class KitSession {
       this.usage?.event('work.import', { ok: false, reason, bytes: bytes.length }, took?.());
       return false;
     };
-    const read = await readWorkFile(bytes, catalog);
+    this.importProgress.value = 'Checking the work file…';
+    const read = await withDeadline(120_000, () => readWorkFile(bytes, catalog));
     if (!read.ok) {
       this.toast('error', `Import refused: ${read.error}`);
       return refused(read.why);
     }
     // The work opens only once its files' contents are kept.
     try {
-      for (const data of read.contents.values()) await this.assets.put(data);
+      let saved = 0;
+      for (const data of read.contents.values()) {
+        this.importProgress.value = `Saving file ${++saved} of ${read.contents.size}…`;
+        await withDeadline(120_000, () => this.assets.put(data));
+      }
     } catch (error) {
+      if (error instanceof Error && error.name === 'TimeoutError') throw error;
       this.toast(
         'error',
         `Import refused: its files could not be kept (${error instanceof Error ? error.message : String(error)}).`,
@@ -2225,18 +2303,23 @@ export class KitSession {
     this.report(read.report);
     // The code parts as the work file has them built show until the workspace runs them.
     const parts = Object.entries(read.build).filter(([path]) => path.startsWith(PARTS_FOLDER));
-    if (parts.length && this.codeParts)
-      await this.codeParts
-        .keep(
+    const previews = this.codeParts;
+    if (parts.length && previews) {
+      this.importProgress.value = 'Saving code part previews…';
+      await withDeadline(120_000, () =>
+        previews.keep(
           Object.fromEntries(parts.map(([path, data]) => [path.slice(PARTS_FOLDER.length), data])),
           null,
-        )
-        .catch((error: unknown) =>
-          this.toast(
-            'warn',
-            `The code parts as the work file has them built could not be kept (${error instanceof Error ? error.message : String(error)}); they show once the workspace builds them.`,
-          ),
-        );
+        ),
+      ).catch((error: unknown) =>
+        this.toast(
+          'warn',
+          error instanceof Error && error.name === 'TimeoutError'
+            ? 'Your work opened. Saving code part previews timed out. Open Code to rebuild them.'
+            : `The code parts as the work file has them built could not be kept (${error instanceof Error ? error.message : String(error)}); they show once the workspace builds them.`,
+        ),
+      );
+    }
     return true;
   }
   importText(text: string): boolean {

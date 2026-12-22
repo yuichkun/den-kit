@@ -5,6 +5,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import type { Page } from 'playwright';
+import type { Heard } from '../../src/sound/tap.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -83,6 +84,143 @@ describe('recording', () => {
       assert.equal(await page.locator('[data-testid=rec-frame]').count(), 0);
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('[data-testid=rec-menu]').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('shows a pending video check, then explains a failure and leaves Audio available', async () => {
+    const { page, errors } = await openKit(h, {
+      initScript:
+        VIDEO +
+        `
+        window.AudioEncoder.isConfigSupported = () => new Promise((_, reject) => {
+          window.failCheck = reject;
+        });
+      `,
+    });
+    try {
+      await page.getByTestId('rec-open').click();
+      const why = page.getByTestId('rec-why');
+      await why.locator('.activity-indicator').waitFor();
+      await page.evaluate(() => (window as any).failCheck(new Error('Encoder error')));
+      await why.filter({ hasText: /could not check video recording/i }).waitFor();
+      assert.equal(await why.locator('.activity-indicator').count(), 0);
+      assert.ok(await page.getByTestId('rec-window').isDisabled());
+      assert.ok(await page.getByTestId('rec-audio').isEnabled());
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('releases late capture and recovers from a stalled save', async () => {
+    const { page, errors } = await openKit(h, { initScript: VIDEO });
+    try {
+      await waitCompiled(page);
+      await page.clock.install();
+      await kit(page, k => {
+        const track = { stop: () => (k.stopped = true) };
+        k.feature('recordWindow').pageVideo.start = () =>
+          new Promise(resolve => {
+            k.allowCapture = () => resolve(track);
+          });
+      });
+      const button = page.getByTestId('rec-open');
+      const busy = button.locator('.activity-indicator');
+      await button.click();
+      await page.getByTestId('rec-window').click();
+      await page.getByTestId('rec-start').click();
+      await busy.waitFor();
+      assert.match(await button.innerText(), /starting/i);
+      await page.clock.fastForward(120_001);
+      await page
+        .getByTestId('toast')
+        .filter({ hasText: /starting the recording timed out/i })
+        .waitFor();
+      await button.click();
+      await page.getByTestId('rec-audio').click();
+      await kit(page, k => {
+        k.engine.listen = () => () => new Promise(() => {});
+        k.allowCapture();
+      });
+      await page.getByTestId('rec-start').click();
+      await page.getByTestId('rec-stop').click();
+      assert.equal(await kit(page, k => k.stopped), true);
+      await busy.waitFor();
+      assert.match(await button.innerText(), /saving/i);
+      await page.clock.fastForward(60_001);
+      await page
+        .getByTestId('toast')
+        .filter({ hasText: /saving the recording timed out/i })
+        .waitFor();
+      assert.ok(await button.isEnabled());
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('stops and offers the part recorded when the picture stream fails', async () => {
+    // This browser need not have H.264 or AAC. Simulate one screen picture and encoded chunks.
+    const { page, errors } = await openKit(h, {
+      initScript:
+        VIDEO +
+        `
+        window.MediaStreamTrackProcessor = class {
+          readable = new ReadableStream({
+            start(controller) {
+              window.pictures = controller;
+              controller.enqueue(new VideoFrame(new Uint8Array(32 * 32 * 4), {
+                format: 'RGBA', codedWidth: 32, codedHeight: 32, timestamp: 0
+              }));
+            }
+          });
+        };
+        window.AudioDecoder = undefined;
+        window.VideoEncoder = window.AudioEncoder = class {
+          static isConfigSupported = yes;
+          constructor({ output }) { this.output = output; }
+          configure() { this.state = 'configured'; }
+          encode() {
+            this.output({ byteLength: 1, type: 'key', copyTo() {} },
+              { decoderConfig: { description: new Uint8Array([1]) } });
+          }
+          async flush() {}
+          close() { this.state = 'closed'; }
+        };
+      `,
+    });
+    try {
+      await waitCompiled(page);
+      await kit(page, k => {
+        k.feature('recordWindow').pageVideo.start = async () =>
+          Object.assign(new EventTarget(), { stop: () => (k.stopped = true) });
+        k.engine.listen = (heard: (piece: Heard) => void) => {
+          heard({
+            channels: [new Float32Array(9600), new Float32Array(9600)],
+            madeAt: performance.now(),
+          });
+          return async () => {};
+        };
+      });
+      await page.getByTestId('rec-open').click();
+      await page.getByTestId('rec-window').click();
+      await page.getByTestId('rec-start').click();
+      await page.getByTestId('rec-stop').waitFor();
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        page.evaluate(() => (window as any).pictures.error(new Error('Lost stream'))),
+      ]);
+      await page
+        .getByTestId('toast')
+        .filter({ hasText: /ended early.*screen/i })
+        .waitFor();
+      assert.equal(await kit(page, k => k.stopped), true);
+      assert.ok(await page.getByTestId('rec-open').isEnabled());
+      assert.match(download.suggestedFilename(), /\.mp4$/);
+      assert.equal((await readFile(await download.path())).toString('ascii', 4, 8), 'ftyp');
       assert.deepEqual(errors, []);
     } finally {
       await page.close();

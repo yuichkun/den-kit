@@ -34,6 +34,8 @@ export interface PodProcess {
 }
 export interface PodHost {
   readonly kind: 'browserpod' | 'fake';
+  /** The workspace stopped responding and its runtime was released. A retry needs a fresh one. */
+  readonly closed?: boolean;
   /** The user's home inside the pod (absolute). */
   readonly home: string;
   run(script: string, options?: PodRunOptions): Promise<PodRunResult>;

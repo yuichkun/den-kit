@@ -32,9 +32,11 @@ export async function beginTake(
   session: Pick<KitSession, 'engine' | 'engineMessage' | 'ensureAudio' | 'feature'>,
   choice: Choice,
   ended: (says?: string) => void,
+  signal?: AbortSignal,
 ): Promise<Take> {
   const sound = async () => {
     if (!(await session.ensureAudio())) throw new NotStarted('error', session.engineMessage.value);
+    signal?.throwIfAborted();
   };
   if (choice.target === 'audio') {
     await sound();
@@ -56,17 +58,24 @@ export async function beginTake(
     if (track.is === 'declined') throw new NotStarted('declined');
     throw new NotStarted(track.is === 'refused' ? 'warn' : 'error', track.message);
   }
+  // The tab chooser can return after the recorder stopped waiting for it.
+  const stop = () => track.stop();
+  signal?.addEventListener('abort', stop);
   try {
+    signal?.throwIfAborted();
     await sound();
     if (choice.target === 'ui') {
       const screen = await RestrictionTarget.fromElement(choice.screen);
       await (track as BrowserCaptureMediaStreamTrack).restrictTo(screen);
     }
+    signal?.throwIfAborted();
     // Only an account that may leave the mark off records without it.
     const mark = choice.mark || session.feature('recordUnmarked').is === 'unavailable';
     return await videoTake(session.engine, track, { mark, drawn }, ended);
   } catch (error) {
-    track.stop();
+    if (track.readyState !== 'ended') track.stop();
     throw error;
+  } finally {
+    signal?.removeEventListener('abort', stop);
   }
 }

@@ -53,6 +53,18 @@ export const Choosing: Story = {
   },
 };
 
+/** The browser is still checking whether it can make a video. */
+export const Checking: Story = {
+  render: () => menu({ ...everything, browser: { videoFile: 'unknown', elementCapture: true } }),
+  play: async ({ canvasElement }) => {
+    const canvas = await open(canvasElement);
+    await expect(canvas.getByTestId('rec-why')).toHaveTextContent(
+      'Checking what this computer can record…',
+    );
+    await expect(canvas.getByTestId('rec-audio')).toBeEnabled();
+  },
+};
+
 /** The computer cannot make a video: only the sound can be recorded, and the menu says why. */
 export const NoVideo: Story = {
   render: () => menu({ ...everything, browser: { videoFile: 'no', elementCapture: true } }),

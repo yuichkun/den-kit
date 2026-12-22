@@ -469,6 +469,42 @@ describe('project startup in a work frame', () => {
     }
   });
 
+  it('bounds the page check before opening a work frame', async () => {
+    vi.useFakeTimers();
+    const { boot } = frames(() => {});
+    vi.stubGlobal('crossOriginIsolated', false);
+    vi.stubGlobal('location', { href: 'http://localhost:5180' });
+    vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal('window', { top: null });
+    vi.stubGlobal('fetch', () => new Promise(() => {}));
+    const failed = expect(framedWorkspace.create('a')).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await failed;
+    expect(boot).not.toHaveBeenCalled();
+  });
+
+  it('releases a stalled work frame before retrying and leaves the long-lived builder alone until then', async () => {
+    const { removed } = frames((work, port) => {
+      port.postMessage({ id: 0, result: { home: '/home/' + work } });
+    });
+    const host = await framedWorkspace.create('a');
+    vi.useFakeTimers();
+    try {
+      const builder = host.start('build', 'serve');
+      await vi.advanceTimersByTimeAsync(130_000);
+      expect(builder.running).toBe(true);
+      const done = expect(builder.done).rejects.toThrow('closed');
+      const failed = expect(host.writeFile('file', 'text')).rejects.toThrow(/did not respond/);
+      await vi.advanceTimersByTimeAsync(120_000);
+      await Promise.all([failed, done]);
+      expect(host.closed).toBe(true);
+      expect(removed).toHaveBeenCalledTimes(1);
+      await expect(host.readFile('file')).rejects.toThrow('closed');
+    } finally {
+      host.dispose!();
+    }
+  });
+
   it('isolates each work and rejects old commands when the frame closes', async () => {
     const { removed } = frames((work, port) => {
       port.postMessage({ id: 0, result: { home: '/home/' + work, settleMs: 1000 } });

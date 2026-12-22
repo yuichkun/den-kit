@@ -19,6 +19,8 @@ export type * from './workspace.ts';
 /** Why something cannot be used here and what the person can do about it, in the words den-kit shows. */
 export interface Says {
   reason: string;
+  /** The check is still in progress. */
+  checking?: true;
   /** What the person can do, as a sentence. */
   fix?: string;
   /** Where to go to do it. */
@@ -222,7 +224,7 @@ export type UpdateStatus =
   | { state: 'off' | 'move' | 'idle' | 'checking' | 'current' }
   | { state: 'downloading'; version: string; percent: number }
   | { state: 'preparing' | 'ready'; version: string }
-  | { state: 'error'; message: string };
+  | { state: 'error'; message: string; retry?: false };
 
 export interface Lifecycle {
   info(): Promise<{ version: string; update: UpdateStatus }>;

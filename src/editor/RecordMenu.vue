@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // The toolbar's Rec button: choosing what to record, starting, and stopping (src/editor/record). While the
 // person chooses, a frame on the screen shows what a video will hold, with den-kit's mark where it will be.
-import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
+import ActivityIndicator from '../screen/ActivityIndicator.vue';
+import type { Says } from '../host/index.ts';
 import { useSession } from './context.ts';
 import { videoSize } from './record/format.ts';
 import { MARK_MARGIN, drawMark, markReady, markScale, markSize } from './record/mark.ts';
@@ -26,18 +28,19 @@ const TILES: { target: Target; label: string; file: string }[] = [
   { target: 'ui', label: 'UI', file: 'MP4' },
 ];
 /** Why each thing cannot be recorded here; null for what can. */
-const cannot = computed<Record<Target, string | null>>(() => {
+const cannot = computed<Record<Target, Says | null>>(() => {
   const window = session.feature('recordWindow');
   const ui = session.feature('recordUI');
   return {
     audio: null,
-    window: window.is === 'unavailable' ? window.says.reason : null,
-    ui: ui.is === 'unavailable' ? ui.says.reason : null,
+    window: window.is === 'unavailable' ? window.says : null,
+    ui: ui.is === 'unavailable' ? ui.says : null,
   };
 });
-const reasons = computed(() => [
-  ...new Set([cannot.value.window, cannot.value.ui].filter(why => why !== null)),
-]);
+const reasons = computed(() => {
+  const { window, ui } = cannot.value;
+  return [window, ui?.reason === window?.reason ? null : ui].filter(why => why !== null);
+});
 /** What says that the mark stays on, where the person's account may not leave it off. */
 const markStays = computed(() => {
   const unmarked = session.feature('recordUnmarked');
@@ -64,9 +67,10 @@ async function start() {
   if (target.value === 'window') return recorder.start({ target: 'window', mark: mark.value });
   emit('showUi');
   // The UI view may have to be drawn first.
-  await new Promise(requestAnimationFrame);
+  await nextTick();
   const screen = pluginScreen();
   if (screen) await recorder.start({ target: 'ui', mark: mark.value, screen });
+  else session.toast('error', 'Could not find the plugin screen. Open UI and try again.');
 }
 
 function outside(event: PointerEvent) {
@@ -200,7 +204,10 @@ onBeforeUnmount(() => {
       :aria-expanded="open"
       @click="open = !open"
     >
-      <span class="dot" />{{ state.is === 'saving' ? 'Saving…' : 'Rec' }}
+      <template v-if="state.is === 'idle'"><span class="dot" />Rec</template>
+      <span v-else role="status"
+        ><ActivityIndicator />{{ state.is === 'saving' ? 'Saving…' : 'Starting…' }}</span
+      >
     </button>
     <div v-if="open && state.is === 'idle'" class="pop" data-testid="rec-menu">
       <div class="tiles" role="group" aria-label="What to record">
@@ -244,7 +251,9 @@ onBeforeUnmount(() => {
           {{ tile.label }}<small>{{ tile.file }}</small>
         </button>
       </div>
-      <p v-for="why in reasons" :key="why" class="why" data-testid="rec-why">{{ why }}</p>
+      <p v-for="why in reasons" :key="why.reason" class="why" role="status" data-testid="rec-why">
+        <ActivityIndicator v-if="why.checking" />{{ why.reason }}
+      </p>
       <label v-if="target !== 'audio'" class="opt">
         <input
           type="checkbox"
@@ -305,6 +314,10 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+}
+.rec-menu > button:disabled {
+  opacity: 1;
+  cursor: progress;
 }
 .rec-menu > button.open {
   background: color-mix(in srgb, var(--text-primary) 10%, var(--button-fill));

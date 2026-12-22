@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, watch, watchEffect 
 import { VIEW_LABELS, type SeenView } from '../ai/seeing.ts';
 import { SESSION } from './context.ts';
 import { POD } from '../screen/code-frames.ts';
+import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import { KitSession, MY_PARTS_KEY, type AutosaveCopy } from './session.ts';
 import { workFileName } from '../work/work-file.ts';
 import { saveFile } from './save-file.ts';
@@ -47,8 +48,10 @@ const codeView = ref<InstanceType<typeof CodeView> | null>(null);
 session.canLeave = () => codeView.value?.canLeave() ?? true;
 const codeStatus = computed(() => {
   const state = session.pod?.status.value.is;
-  if (!state || state === 'ready' || state === 'off' || state === 'unavailable') return;
-  return state === 'failed' ? 'Code tools need attention' : 'Preparing code tools';
+  if (!session.pod?.available || !state || state === 'ready' || state === 'off') return;
+  return state === 'failed' || state === 'unavailable'
+    ? 'Code tools need attention'
+    : 'Preparing code tools';
 });
 /** Leaving Code unmounts the editor and its unkept draft. */
 function switchView(next: typeof view.value) {
@@ -141,7 +144,7 @@ const sending = session.feature('sendingData');
 const data =
   sending.is === 'available' && !session.refused.value ? dataConsent(sending.consent) : null;
 if (data) stopHost.push(data.stop);
-/** The host could not keep the answer to the question: nothing is sent, and it asks again the next time den-kit opens. */
+/** Dismiss the question after a failed or unconfirmed choice. */
 const unkept = ref(false);
 /** The question waits for a dialog the person has open. */
 const asking = computed(
@@ -153,7 +156,9 @@ function answerUnkept() {
   unkept.value = true;
   session.toast(
     'error',
-    'den-kit could not keep your answer, so it sends nothing. It asks again the next time it opens.',
+    data?.unread
+      ? 'den-kit could not confirm your choice. Reopen den-kit and check Settings → Data.'
+      : 'den-kit could not keep your answer, so it sends nothing. It asks again the next time it opens.',
   );
 }
 function settingsForData() {
@@ -584,7 +589,9 @@ async function exportCopy({ raw, taken }: AutosaveCopy) {
   } catch (error) {
     session.toast(
       'error',
-      `Could not export the autosave: ${error instanceof Error ? error.message : String(error)}`,
+      error instanceof Error && error.name === 'TimeoutError'
+        ? 'Preparing the autosave copy timed out. Try downloading it again.'
+        : `Could not export the autosave: ${error instanceof Error ? error.message : String(error)}`,
     );
   } finally {
     copying.value = false;
@@ -712,7 +719,9 @@ async function importPatch(e: Event) {
           <i
             v-if="codeStatus"
             class="pod-dot"
-            :class="session.pod.status.value.is"
+            :class="
+              session.pod.status.value.is === 'unavailable' ? 'failed' : session.pod.status.value.is
+            "
             aria-hidden="true"
           />
         </button>
@@ -889,14 +898,35 @@ async function importPatch(e: Event) {
       @close="editingCanvas = null"
     />
     <DataConsent v-if="asking && data" :data="data" @unkept="answerUnkept" />
-    <div class="toasts" :class="{ recovering: starting && !newAsked && recovery }">
+    <div class="toasts" :class="{ recovering: starting }">
       <DataNotice
         v-if="begun.length && data"
         :data="data"
         :kinds="begun"
         @settings="settingsForData"
       />
-      <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind" data-testid="toast">
+      <div v-if="session.importProgress.value" role="status" class="toast">
+        <ActivityIndicator />{{ session.importProgress.value }}
+      </div>
+      <div
+        v-for="[id, progress] in session.addingFiles.value"
+        :key="id"
+        role="status"
+        class="toast"
+      >
+        <ActivityIndicator />{{ progress }}
+      </div>
+      <div v-if="copying && !starting" role="status" class="toast">
+        <ActivityIndicator />Preparing autosave copy…
+      </div>
+      <div
+        v-for="t in toasts"
+        :role="t.kind === 'error' ? 'alert' : 'status'"
+        :key="t.id"
+        class="toast"
+        :class="t.kind"
+        data-testid="toast"
+      >
         {{ t.text }}
       </div>
     </div>

@@ -250,9 +250,10 @@ The browser regression suite uses a local pod substitute. Pod tests execute loca
 and may download npm dependencies.
 
 The tests record the sound, and check the Rec menu and the files a recording is written as.
-No test makes a video: the Chromium the tests run in has no H.264 or AAC encoder. After a
-change to `src/editor/record`, record **Window** and **UI** by hand in Chrome and in the
-desktop app, and play the files.
+Tests simulate video capture and encoding failures. The Chromium used for tests may lack
+an H.264 or AAC encoder, so the tests do not check playback of real video. After a change to
+`src/editor/record`, record **Window** and **UI** by hand in Chrome and in the desktop app,
+and play the files.
 
 After packaging the desktop app, `vp run desktop:check` verifies it with an
 isolated profile. CI uses `--check-pod` on macOS and Windows to start BrowserPod,

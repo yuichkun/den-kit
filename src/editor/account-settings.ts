@@ -1,5 +1,6 @@
 // Settings and sharing use the same sign-in, independently of AI and update checks.
 import { shallowReactive } from 'vue';
+import { withDeadline } from '../work/deadline.ts';
 import type { AccountSession } from '../host/index.ts';
 import { settingsError, withTimeout } from './settings-presentation.ts';
 
@@ -51,14 +52,15 @@ export function accountSettings(
     try {
       if (action === 'sign-out' || action === 'cancel') {
         keepStartedFrom(null);
-        await withTimeout(account.signOut());
+        await withDeadline(90_000, () => account.signOut());
         view.info = { signedIn: false, features: [] };
         if (action === 'sign-out') changed?.('out');
         return;
       }
       if (action === 'sign-in') {
         keepStartedFrom(returnTo);
-        await account.signIn(returnTo);
+        // Leave room for the browser sign-in and the host's final account check.
+        await withDeadline(4 * 60_000, () => account.signIn(returnTo));
       }
       if (id !== request) return; // Canceled while waiting for the browser.
       view.pending = 'check';
@@ -68,7 +70,10 @@ export function accountSettings(
       if (from && view.info.signedIn) changed?.('in', from);
     } catch (error) {
       if (id !== request) return;
-      if (view.pending === 'check' || action === 'cancel') {
+      if (error instanceof Error && error.name === 'TimeoutError' && view.pending !== 'check') {
+        view.info = null;
+        view.error = 'The account request timed out. Try again to check whether it finished.';
+      } else if (view.pending === 'check' || action === 'cancel') {
         view.info = null;
         view.error = 'Could not check your account. Check your connection and try again.';
       } else {

@@ -9,6 +9,7 @@
 // words and as a picture (the chip above the prompt; × rubs them out). The lines
 // are the conversation about this patch; a patch opened before keeps its own, folded.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import { MAX_REQUEST, type AgentLane, type AiRequests, type Outcome } from '../ai/requests.ts';
 import { attachmentsOf, type Attachment } from '../ai/attachments.ts';
 import type { LlmController } from '../ai/llm.ts';
@@ -39,6 +40,7 @@ const text = ref('');
 const input = ref<HTMLTextAreaElement | null>(null);
 const list = ref<HTMLElement | null>(null);
 const turns = computed(() => requests.history.value);
+const connection = computed(() => requests.session.bridge?.state.value);
 // A line added to a running request is never the latest: the request it went into is.
 const latestId = computed(() => turns.value.findLast(o => o.status !== 'merged')?.id);
 const showEarlier = ref(false);
@@ -395,10 +397,35 @@ defineExpose({ focus });
         ⟩
       </button>
     </header>
+    <div
+      v-if="connection?.connection === 'online' && connection.runtime.state === 'error'"
+      class="screen-note"
+      role="alert"
+    >
+      {{ connection.runtime.detail }} {{ connection.runtime.fix }}
+    </div>
     <div v-if="screenNote" class="screen-note" data-testid="ai-screen-note">
       {{ screenNote }}
     </div>
     <ol ref="list" class="history" data-testid="ai-history" @scroll="onScroll">
+      <li v-if="requests.earlierRead.value.is === 'loading'" class="earlier" role="status">
+        <ActivityIndicator />Loading earlier messages…
+      </li>
+      <li v-else-if="requests.earlierRead.value.is === 'failed'" class="earlier" role="alert">
+        Could not load earlier messages.
+        <button
+          v-if="
+            !turns.length &&
+            connection?.connection === 'online' &&
+            connection.runtime.state === 'ok'
+          "
+          type="button"
+          class="small"
+          @click="requests.readEarlier()"
+        >
+          Retry
+        </button>
+      </li>
       <li v-if="!turns.length" class="empty" data-testid="ai-empty">
         <p>Say what you want, in your words.</p>
         <p class="examples">

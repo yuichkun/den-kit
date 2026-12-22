@@ -6,6 +6,7 @@
 // it. A page that does not change sends no new picture, and its last one is used again, so the video is as
 // long as its sound. The video is as large as what it holds is drawn (format.ts, drawnSize): a picture that
 // comes smaller, as the first ones do before the browser draws at its full scale, is enlarged to fill it.
+import { withDeadline } from '../../work/deadline.ts';
 import type { AudioEngine } from '../../sound/audio-engine.ts';
 import type { Heard } from '../../sound/tap.ts';
 import { AUDIO, FPS, videoConfig, videoSize } from './format.ts';
@@ -73,13 +74,14 @@ export async function videoTake(
     void reader.cancel().catch(() => {});
     track.stop();
   };
-  const first = await Promise.race([
-    reader.read(),
-    new Promise<null>(resolve => setTimeout(resolve, FIRST_PICTURE_MS, null)),
-  ]);
-  if (!first?.value) {
+  const first = await withDeadline(FIRST_PICTURE_MS, () => reader.read()).catch(() => null);
+  if (!first?.value || track.readyState === 'ended') {
+    first?.value?.close();
     release();
-    throw new NotStarted('error', 'den-kit got no picture of its screen.');
+    throw new NotStarted(
+      'error',
+      'den-kit got no picture of its screen. Try again or choose Audio.',
+    );
   }
   // The pictures not yet used, oldest first. The newest stays for as long as the page does not change.
   const shown: Shown[] = [{ frame: first.value, at: performance.now() }];
@@ -138,8 +140,11 @@ export async function videoTake(
       timestamp: Math.round((index * 1e6) / FPS),
       duration: Math.round(1e6 / FPS),
     });
-    videoEncoder.encode(out, { keyFrame: index % KEY_EVERY === 0 });
-    out.close();
+    try {
+      videoEncoder.encode(out, { keyFrame: index % KEY_EVERY === 0 });
+    } finally {
+      out.close();
+    }
   };
   /** Encodes the frames whose sound is in, up to `seconds` of it. */
   const encodeFramesTo = (seconds: number) => {
@@ -162,50 +167,72 @@ export async function videoTake(
       timestamp: Math.round((samples / AUDIO.sampleRate) * 1e6),
       data,
     });
-    audioEncoder.encode(sound);
-    sound.close();
+    try {
+      audioEncoder.encode(sound);
+    } finally {
+      sound.close();
+    }
     samples += left.length;
     encodeFramesTo(samples / AUDIO.sampleRate - PICTURE_WAIT);
   };
 
+  const stopped = () => {
+    if (!over) ended();
+  };
+  const dispose = () => {
+    over = true;
+    track.removeEventListener('ended', stopped);
+    release();
+    for (const { frame } of shown.splice(0)) frame.close();
+    if (videoEncoder.state !== 'closed') videoEncoder.close();
+    if (audioEncoder.state !== 'closed') audioEncoder.close();
+  };
+
+  let stopListening: () => Promise<void>;
+  try {
+    stopListening = engine.listen(
+      piece => {
+        try {
+          heard(piece);
+        } catch {
+          fail('the video could not be recorded. Try again or choose Audio.');
+        }
+      },
+      () => fail('den-kit could no longer record the sound.'),
+    );
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+  track.addEventListener('ended', stopped);
+  // A still screen does not send pictures. A closed or failed reader, though, will never send another.
+  const lost = () => fail('the screen could no longer be read. Try again or choose Audio.');
   void (async () => {
     for (;;) {
-      const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
-      if (done || !value) break;
+      const { value, done } = await reader.read();
+      if (over) return value?.close();
+      if (done) return track.readyState === 'ended' ? stopped() : lost();
       shown.push({ frame: value, at: value.metadata?.().captureTime ?? performance.now() });
       // While no sound comes in (the audio is held), no picture is used: only the newest ones stay.
       while (shown.length > MAX_SHOWN) shown.shift()!.frame.close();
     }
-  })();
-  track.addEventListener('ended', () => {
-    if (!over) ended();
-  });
-
-  let stopListening: () => Promise<void>;
-  try {
-    stopListening = engine.listen(heard, () => fail('den-kit could no longer record the sound.'));
-  } catch (error) {
-    release();
-    videoEncoder.close();
-    audioEncoder.close();
-    throw error;
-  }
+  })().catch(lost);
 
   return {
-    async finish() {
-      await stopListening();
-      over = true;
+    async finish(signal) {
+      signal?.addEventListener('abort', dispose);
       try {
+        await stopListening();
+        signal?.throwIfAborted();
+        over = true;
         // An encoder that failed is closed: the video is what was encoded until then.
         if (samples > 0 && videoEncoder.state === 'configured')
           encodeFramesTo(Math.max(1, Math.round((samples / AUDIO.sampleRate) * FPS)) / FPS);
         if (videoEncoder.state === 'configured') await videoEncoder.flush();
         if (audioEncoder.state === 'configured') await audioEncoder.flush();
       } finally {
-        release();
-        for (const { frame } of shown.splice(0)) frame.close();
-        if (videoEncoder.state !== 'closed') videoEncoder.close();
-        if (audioEncoder.state !== 'closed') audioEncoder.close();
+        signal?.removeEventListener('abort', dispose);
+        if (!signal?.aborted) dispose();
       }
       const pictures = videoSamples(video.frames, video.config);
       if (!pictures) throw new Error('No video was recorded.');

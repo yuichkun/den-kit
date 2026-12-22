@@ -148,6 +148,79 @@ describe('desktop interface', () => {
     }
   });
 
+  it('shows pending checks, lets the person retry a stalled account and never offers a second update during staging', async () => {
+    const { page, errors } = await openKit(h, {
+      path: 'desktop.html',
+      initScript: nativeAPI(h.bridge!.token, info({ update: { state: 'idle' } })),
+    });
+    try {
+      await page.clock.install();
+      await page.evaluate(() => {
+        const shell = window.denKitShell!;
+        shell.account!.state = () => new Promise(() => {});
+        shell.checkForUpdates = () => new Promise(() => {});
+      });
+      await page.getByTestId('desktop-settings-open').click();
+      const settings = page.getByTestId('desktop-settings');
+      const account = page.getByTestId('settings-account');
+      await account.click();
+      await settings.locator('.pane [role=status] .activity-indicator').waitFor();
+      assert.doesNotMatch(await account.innerText(), /not signed in/i);
+      await page.clock.fastForward(10_001);
+      await settings
+        .getByRole('alert')
+        .filter({ hasText: /could not check your account/i })
+        .waitFor();
+      await page.evaluate(() => {
+        window.denKitShell!.account!.state = async () => ({
+          signedIn: true,
+          features: [],
+          email: 'studio@example.com',
+        });
+      });
+      await settings.getByRole('button', { name: 'Try again' }).click();
+      await settings.getByText(/signed in as studio@example.com/i).waitFor();
+      await settings.getByTestId('settings-updates').click();
+      const check = settings.getByTestId('desktop-update-check');
+      await check.click();
+      await settings.getByText('Checking for updates…').locator('.activity-indicator').waitFor();
+      await page.clock.fastForward(90_001);
+      await settings
+        .getByRole('alert')
+        .filter({ hasText: /updates could not be checked/i })
+        .waitFor();
+      await page.evaluate(() => {
+        const shell = window.denKitShell!;
+        shell.checkForUpdates = async () => {
+          (window as any).__desktopTest.info.update = { state: 'preparing', version: '0.2.0' };
+          return shell.info();
+        };
+      });
+      await check.click();
+      await settings
+        .getByText(/preparing den-kit/i)
+        .locator('.activity-indicator')
+        .waitFor();
+      await page.evaluate(() => {
+        (window as any).__desktopTest.info.update = {
+          state: 'error',
+          message: 'Preparing the update timed out.',
+          retry: false,
+        };
+      });
+      await page.clock.fastForward(1501);
+      await settings
+        .getByRole('alert')
+        .filter({ hasText: /preparing the update timed out/i })
+        .waitFor();
+      assert.equal(await check.count(), 0);
+      assert.equal(await settings.getByTestId('desktop-update-install').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('shows update progress and offers a restart only for a staged update', async () => {
     const commit = 'abcdef0123456789abcdef0123456789abcdef01';
     const { page, errors } = await openKit(h, {

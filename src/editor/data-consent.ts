@@ -2,6 +2,7 @@
 // (DataConsent.vue), in Settings and in the notice that this device began to send (DataNotice.vue), and
 // the host's answer as those screens show it.
 import { shallowReactive } from 'vue';
+import { withDeadline } from '../work/deadline.ts';
 import type { Consent, ConsentState, DataChoice, DataKind } from '../host/index.ts';
 
 export const DATA_TITLE = 'Help improve den-kit';
@@ -50,7 +51,7 @@ export function dataConsent(consent: Consent) {
     consent,
     /** The answer; null until it is read, and when it cannot be read. */
     state: null as ConsentState | null,
-    /** The answer could not be read. Nothing is sent then. */
+    /** The answer could not be confirmed. */
     unread: false,
     /** An answer is being kept. */
     busy: false,
@@ -65,7 +66,7 @@ export function dataConsent(consent: Consent) {
   async function read() {
     const id = ++reads;
     try {
-      const state = await consent.state();
+      const state = await withDeadline(10_000, () => consent.state());
       if (id !== reads) return;
       view.state = state;
       view.unread = false;
@@ -75,17 +76,21 @@ export function dataConsent(consent: Consent) {
       view.unread = true;
     }
   }
-  /** Keeps the person's answer. False when the host could not keep it: the answer before stays. */
+  /** A timeout leaves the answer unknown until the host confirms it. */
   async function set(choice: DataChoice): Promise<boolean> {
     if (view.busy) return false;
     view.busy = true;
     view.failed = false;
     try {
-      await consent.set(choice);
+      await withDeadline(90_000, () => consent.set(choice));
       await read();
-      return true;
-    } catch {
-      view.failed = true;
+      return !view.unread;
+    } catch (error) {
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        ++reads;
+        view.state = null;
+        view.unread = true;
+      } else view.failed = true;
       return false;
     } finally {
       view.busy = false;

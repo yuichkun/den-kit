@@ -277,3 +277,61 @@ describe('attachments and the conversation', () => {
     await page.close();
   });
 });
+
+it('shows a stalled AI connection and unavailable history, then lets the person retry both', async () => {
+  const { page, errors } = await openKit(h);
+  await page.clock.install();
+  let connections = 0;
+  let restarts = 0;
+  let reads = 0;
+  let late = () => {};
+  await page.routeWebSocket('**/__kit/ws', socket => {
+    socket.onMessage(data => {
+      const { t, id } = JSON.parse(String(data));
+      const reply = (message: object) => socket.send(JSON.stringify(message));
+      if (t === 'hello' && ++connections > 1)
+        reply({ t: 'welcome', status: { state: 'starting' } });
+      if (t === 'runtime.restart') {
+        assert.ok(id);
+        if (++restarts === 1) reply({ t: 'error', ref: id, message: 'Private failure' });
+        else if (restarts === 2)
+          late = () => reply({ t: 'status', id, status: { state: 'setup', fix: 'Old reply' } });
+        else reply({ t: 'status', id, status: fixture.host.status });
+      }
+      if (t === 'llm.conversation' && ++reads > 1)
+        reply({ t: 'conversation', id, lines: [{ who: 'person', text: 'a bass' }] });
+    });
+  });
+  await reloadKit(page);
+  const status = page.getByTestId('ai-status');
+  await status.getByText('Connecting…').waitFor();
+  await status.locator('.activity-indicator').waitFor();
+  await page.getByTestId('start-overlay').click();
+  await page.clock.fastForward(31_000);
+  assert.equal(await status.getAttribute('data-state'), 'offline');
+  await status.getByRole('button', { name: /AI offline/ }).click();
+  await status.getByText('AI starting…').waitFor();
+  await page.clock.fastForward(31_000);
+  const retry = status.getByRole('button', { name: /Reconnect AI/ });
+  const alert = page.getByTestId('ai-panel').getByRole('alert');
+  await alert.filter({ hasText: 'too long to start' }).waitFor();
+  await retry.click();
+  await alert.filter({ hasText: 'could not reconnect' }).waitFor();
+  assert.doesNotMatch(await alert.innerText(), /Private failure/);
+  await retry.click();
+  await status.getByText('AI starting…').waitFor();
+  await page.clock.fastForward(31_000);
+  await retry.click();
+  await page.waitForFunction(() => window.__kit.llm?.ready);
+  late();
+  await page.evaluate(() => window.__kit.keepConversation('test-thread'));
+  await page.getByText('Loading earlier messages…').waitFor();
+  await page.clock.fastForward(31_000);
+  await alert.filter({ hasText: 'Could not load earlier messages' }).getByRole('button').click();
+  await page.getByTestId('ai-earlier').getByRole('button').click();
+  await page.getByText('a bass', { exact: true }).waitFor();
+  assert.equal(restarts, 3);
+  assert.equal(reads, 2);
+  assert.deepEqual(errors, []);
+  await page.close();
+});

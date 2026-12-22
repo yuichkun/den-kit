@@ -1,6 +1,7 @@
 // Recording a work from den-kit: its sound alone as a WAV file, or a video with its sound as an MP4 file.
 // One recording runs at a time. `state` says where it stands, and nothing outside this file changes it.
 import { markRaw, shallowRef } from 'vue';
+import { withDeadline } from '../../work/deadline.ts';
 import { fileStem } from '../../work/work-file.ts';
 
 /** What is recorded: the sound alone, den-kit's whole window with the sound, or the plugin screen alone with the sound. */
@@ -17,8 +18,8 @@ export type Choice =
 
 /** A recording that runs. */
 export interface Take {
-  /** Ends it and gives its file. */
-  finish(): Promise<{ file: Blob; extension: 'wav' | 'mp4' }>;
+  /** Ends it and gives its file. Release capture even if the encoders stall. */
+  finish(signal?: AbortSignal): Promise<{ file: Blob; extension: 'wav' | 'mp4' }>;
 }
 
 /**
@@ -40,7 +41,14 @@ export class NotStarted extends Error {
 export type RecordState =
   | { is: 'idle' }
   | { is: 'starting' | 'saving'; target: Target }
-  | { is: 'recording'; target: Target; since: number; take: Take };
+  | {
+      is: 'recording';
+      target: Target;
+      mark?: boolean;
+      since: number;
+      take: Take;
+      limit: ReturnType<typeof setTimeout>;
+    };
 
 /** What became of a recording the person started: it was saved, they declined when the host asked, or it failed. */
 export interface Taken {
@@ -59,7 +67,7 @@ export interface RecorderParts {
    * Starts a recording of what the person chose. `ended` is called when it ends by itself, with what to tell
    * the person if anything. Throws NotStarted when there is none.
    */
-  begin(choice: Choice, ended: (says?: string) => void): Promise<Take>;
+  begin(choice: Choice, ended: (says?: string) => void, signal: AbortSignal): Promise<Take>;
   /** The name of the work, which names the file. */
   name(): string;
   save(name: string, file: Blob): void;
@@ -70,14 +78,15 @@ export interface RecorderParts {
 
 /** A recording ends by itself after this long: it is kept in memory until it is saved. */
 export const LIMIT_MS = 10 * 60_000;
+// Starting may include the person choosing a tab. Saving waits only for the file, not a save dialog.
+const START_MS = 120_000;
+const SAVE_MS = 60_000;
 
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export class Recorder {
   readonly state = shallowRef<RecordState>({ is: 'idle' });
   private readonly parts: RecorderParts;
-  /** Whether the recording that runs carries den-kit's mark (a video). */
-  private mark: boolean | undefined;
 
   constructor(parts: RecorderParts) {
     this.parts = parts;
@@ -95,14 +104,21 @@ export class Recorder {
       void this.stop();
     };
     let take: Take;
+    let recording: RecordState | undefined;
+    const ended = (says?: string) => {
+      over ??= { says };
+      if (this.state.value === recording) end();
+    };
     try {
-      take = await this.parts.begin(choice, says => {
-        over ??= { says };
-        if (this.state.value.is === 'recording') end();
-      });
+      take = await withDeadline(START_MS, signal => this.parts.begin(choice, ended, signal));
     } catch (error) {
       this.state.value = { is: 'idle' };
-      if (!(error instanceof NotStarted))
+      if (error instanceof DOMException && error.name === 'TimeoutError')
+        this.parts.toast(
+          'error',
+          'Starting the recording timed out. Close any open prompt and try again.',
+        );
+      else if (!(error instanceof NotStarted))
         this.parts.toast('error', `Could not start recording: ${words(error)}`);
       else if (error.kind !== 'declined') this.parts.toast(error.kind, error.message);
       const declined = error instanceof NotStarted && error.kind === 'declined';
@@ -118,34 +134,40 @@ export class Recorder {
       });
       return;
     }
-    const recording: RecordState = {
+    recording = {
       is: 'recording',
       target,
+      mark,
       since: performance.now(),
       take: markRaw(take),
+      limit: setTimeout(() => {
+        if (this.state.value !== recording) return;
+        this.parts.toast('info', 'The recording stopped at its limit of 10 minutes.');
+        void this.stop();
+      }, LIMIT_MS),
     };
-    this.mark = mark;
     this.state.value = recording;
     if (over) return end();
-    setTimeout(() => {
-      if (this.state.value !== recording) return;
-      this.parts.toast('info', 'The recording stopped at its limit of 10 minutes.');
-      void this.stop();
-    }, LIMIT_MS);
   }
 
   /** Ends the recording that runs and saves its file. */
   async stop(): Promise<void> {
     const state = this.state.value;
     if (state.is !== 'recording') return;
+    clearTimeout(state.limit);
     this.state.value = { is: 'saving', target: state.target };
-    const taken = { target: state.target, mark: this.mark, ms: performance.now() - state.since };
+    const taken = { target: state.target, mark: state.mark, ms: performance.now() - state.since };
     try {
-      const { file, extension } = await state.take.finish();
+      const { file, extension } = await withDeadline(SAVE_MS, signal => state.take.finish(signal));
       this.parts.save(`${fileStem(this.parts.name())}.${extension}`, file);
       this.parts.taken?.({ ...taken, result: 'saved' });
     } catch (error) {
-      this.parts.toast('error', `Could not save the recording: ${words(error)}`);
+      this.parts.toast(
+        'error',
+        error instanceof DOMException && error.name === 'TimeoutError'
+          ? 'Saving the recording timed out. No file was saved. Try a shorter recording.'
+          : `Could not save the recording: ${words(error)}`,
+      );
       this.parts.taken?.({ ...taken, result: 'failed', reason: 'error' });
     } finally {
       this.state.value = { is: 'idle' };

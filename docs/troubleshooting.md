@@ -49,6 +49,7 @@ opens the plan's usage settings. For an API key, remove the connection and enter
 replacement in the separate window. For Ollama, start the local server and check that
 the installed model supports tool calls. If the AI process stops during a request,
 check your work before sending the request again. If the AI panel shows **Reconnect AI**, click it.
+If earlier messages do not load, choose **Retry** in the AI panel.
 Your instrument and manual edits stay available. If you removed the selected
 connection, choose the one you want under **Connected** in Settings → **AI**. See
 [Using den-kit](usage.md) for the choices about sharing previous messages.
@@ -63,7 +64,8 @@ tab to see the status and what to do next.
 - If you see **Preparing** or **Starting**, wait. Installing the project's packages
   can take a few minutes.
 - If you see **Needs attention** or **Unavailable**, follow the instructions next to
-  the message. **Retry code tools** leaves your work intact.
+  the message. **Retry code tools** leaves your work intact. If copying a saved edit to
+  the project failed, the edit stays in the work. Retry to update the project copy.
 
 The first start needs a connection to BrowserPod and the npm registry. The last successful
 build can still appear while the tools are stopped. See [Custom code parts](usage.md#custom-code-parts).
@@ -88,6 +90,7 @@ den-kit and open it again to read it again.
 
 **Rec** shows what it cannot record here as greyed out, with the reason under it:
 
+- **Could not check video recording** means the check failed. Choose **Audio** or reopen den-kit to try again.
 - **This computer cannot make MP4 video**: den-kit encodes a video with the computer's own
   H.264 and AAC encoders, and one of them is missing. Windows N editions have none until the
   Media Feature Pack is installed from Windows' optional features; Linux has no AAC encoder.
@@ -97,6 +100,9 @@ den-kit and open it again to read it again.
 
 If the browser's dialog offered another tab, a window or a screen and you chose it, den-kit
 stops and says that it records only its own screen: start again and choose this tab.
+
+If the picture stops arriving because the screen can no longer be read, den-kit stops
+recording and tries to save what it captured. Check the file before recording again.
 
 ## Windows warns about the installer
 
@@ -114,4 +120,6 @@ blocks unsigned apps, check with its administrator.
   **Move to Applications** when it asks. If it cannot move itself, quit it, drag it into the
   Applications folder in Finder, and open it from there.
 - When it says den-kit could not check for updates, or the update could not be downloaded,
-  den-kit tries again later by itself. **Check for updates** tries now.
+  den-kit tries again later by itself. **Check for updates** tries now when available.
+- If an update takes too long, it may still finish in the background. Keep working.
+  Quit and reopen den-kit later if the update still has not finished.

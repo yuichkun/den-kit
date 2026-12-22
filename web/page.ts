@@ -7,7 +7,8 @@ import { browserFetch } from './fetch.ts';
 import { accountReturn, browserAccount } from './account.ts';
 import type { Host } from '../src/host/index.ts';
 import { absent, part } from '../src/host/part.ts';
-import { startEditor } from '../src/editor/start.ts';
+import { withDeadline } from '../src/work/deadline.ts';
+import { showStartup, startEditor } from '../src/editor/start.ts';
 import { editorAI } from '../desktop/page/ai.ts';
 import { BridgeClient, fetchBridgeToken } from '../desktop/page/bridge-client.ts';
 import { browserStorage } from '../desktop/page/storage.ts';
@@ -29,7 +30,11 @@ const query = new URLSearchParams(location.search);
 const number = (key: string) =>
   query.has(key) && Number.isFinite(Number(query.get(key))) ? Number(query.get(key)) : undefined;
 // The bridge's token comes from the page's server by fetch(), not from a module that any script here could import.
-const bridgeToken = bridgeConfig.bridge ? await fetchBridgeToken().catch(() => null) : null;
+const connecting = bridgeConfig.bridge ? showStartup('#app', 'Connecting to AI…') : null;
+const bridgeToken = bridgeConfig.bridge
+  ? await withDeadline(10_000, fetchBridgeToken).catch(() => null)
+  : null;
+connecting?.close();
 const bridge = bridgeConfig.bridge ? new BridgeClient({ token: bridgeToken }) : null;
 bridge?.start();
 const storage = browserStorage();

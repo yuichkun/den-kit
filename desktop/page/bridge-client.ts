@@ -1,5 +1,6 @@
 // Keep one editor tab connected to the loopback bridge across socket interruptions.
 import { ref } from 'vue';
+import { withDeadline } from '../../src/work/deadline.ts';
 import {
   CLOSE,
   PROTOCOL_VERSION,
@@ -27,7 +28,7 @@ export interface BridgeClientOptions {
   tab?: string;
   createSocket?: (url: string) => SocketLike;
   /** Re-read the token after a bridge restart (fetchBridgeToken by default). */
-  fetchToken?: () => Promise<string | null>;
+  fetchToken?: typeof fetchBridgeToken;
   backoff?: { baseMs: number; maxMs: number };
 }
 
@@ -49,10 +50,11 @@ export class BridgeClient {
   private stopped = true;
   private attempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private welcomeTimer?: ReturnType<typeof setTimeout>;
   private readonly url: string;
   private readonly tab: string;
   private readonly createSocket: (url: string) => SocketLike;
-  private readonly fetchToken: () => Promise<string | null>;
+  private readonly fetchToken: typeof fetchBridgeToken;
   private readonly backoff: { baseMs: number; maxMs: number };
   constructor(options: BridgeClientOptions) {
     this.token = options.token;
@@ -82,6 +84,7 @@ export class BridgeClient {
 
   stop() {
     this.stopped = true;
+    clearTimeout(this.welcomeTimer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     const s = this.socket;
@@ -110,7 +113,15 @@ export class BridgeClient {
     }
     this.socket = socket;
     let welcomed = false;
+    this.welcomeTimer = setTimeout(() => {
+      if (socket !== this.socket || welcomed) return;
+      this.socket = null;
+      socket.close();
+      this.state.value = 'offline';
+      this.detail.value = 'Connecting to AI took too long. Click the AI status to try again.';
+    }, 30_000);
     socket.onopen = () => {
+      if (socket !== this.socket) return;
       socket.send(
         JSON.stringify({
           t: 'hello',
@@ -130,6 +141,7 @@ export class BridgeClient {
       if (!message || typeof message !== 'object') return;
       if (socket !== this.socket) return;
       if (message.t === 'welcome') {
+        clearTimeout(this.welcomeTimer);
         // A listener may immediately stop a turn cancelled while the tab was offline.
         welcomed = true;
         this.attempt = 0;
@@ -147,6 +159,7 @@ export class BridgeClient {
     };
     socket.onclose = event => {
       if (this.socket !== socket) return;
+      clearTimeout(this.welcomeTimer);
       this.socket = null;
       if (this.stopped) return;
       if (event.code === CLOSE.replaced) {
@@ -178,7 +191,8 @@ export class BridgeClient {
   }
 
   private async refreshToken() {
-    const fresh = await this.fetchToken().catch(() => null);
+    this.state.value = 'connecting';
+    const fresh = await withDeadline(10_000, this.fetchToken).catch(() => null);
     if (this.stopped) return;
     if (fresh && fresh !== this.token) {
       this.token = fresh;
@@ -235,8 +249,8 @@ function defaultUrl() {
 }
 
 /** The bridge's token, read with fetch() from the page's own server, which gives it to nothing else (bridge/server.ts). */
-export async function fetchBridgeToken(): Promise<string | null> {
-  const res = await fetch('/__kit/token', { cache: 'no-store' });
+export async function fetchBridgeToken(signal?: AbortSignal): Promise<string | null> {
+  const res = await fetch('/__kit/token', { cache: 'no-store', signal });
   if (!res.ok) return null;
   const data = (await res.json()) as { token?: unknown };
   return typeof data.token === 'string' ? data.token : null;

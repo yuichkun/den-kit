@@ -118,3 +118,38 @@ it('tells a sign-in with what it was started from, also after the page was left 
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['sign-in', 'sign-out'] as const)(
+  'checks the real account after an unanswered %s',
+  async action => {
+    vi.useFakeTimers();
+    try {
+      const account = host();
+      const view = accountSettings(account);
+      let finish!: () => void;
+      vi.mocked(action === 'sign-in' ? account.signIn : account.signOut).mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            finish = resolve;
+          }),
+      );
+      vi.mocked(account.state).mockResolvedValueOnce(action === 'sign-in' ? signedOut : signedIn);
+      await view.run('check');
+      const pending = view.run(action);
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      await pending;
+      expect(view).toMatchObject({
+        info: null,
+        pending: null,
+        error: expect.stringMatching(/timed out/i),
+      });
+      await view.run('check');
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(view).toMatchObject({ info: signedOut, pending: null, error: '' });
+      expect(account.state).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

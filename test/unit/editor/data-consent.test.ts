@@ -139,6 +139,31 @@ describe("the host's answer on den-kit's screens", () => {
     expect(view).toMatchObject({ state: on, unread: false });
   });
 
+  it('does not report whether data is sent until a stalled read or save is confirmed', async () => {
+    vi.useFakeTimers();
+    try {
+      const { consent, change } = host(on);
+      vi.mocked(consent.state).mockImplementationOnce(() => new Promise(() => {}));
+      const view = dataConsent(consent);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(view).toMatchObject({ state: null, unread: true });
+      change(on);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(view).toMatchObject({ state: on, unread: false });
+      vi.mocked(consent.set).mockImplementationOnce(() => new Promise(() => {}));
+      const pending = view.set({ usage: false, crashes: false });
+      await vi.advanceTimersByTimeAsync(90000);
+      expect(await pending).toBe(false);
+      expect(view).toMatchObject({ state: null, unread: true, busy: false });
+      const off = { ...on, usage: null };
+      change(off);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(view).toMatchObject({ state: off, unread: false, failed: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows the last answer when an earlier read ends later', async () => {
     const { consent, change } = host();
     let late!: (state: ConsentState) => void;
