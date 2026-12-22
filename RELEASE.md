@@ -16,9 +16,15 @@ Ordinary pull requests and merges never publish anything.
    It does not create a tag, commit, push or publish.
 3. In `CHANGELOG.md`, add `## X.Y.Z — YYYY-MM-DD` with what people using den-kit will notice since
    the previous release, from the "What people using den-kit will notice" sections of the pull
-   requests merged since then.
+   requests merged since then. End each entry with the pull requests it comes from and who made
+   them: `([#N](https://github.com/yuichkun/den-kit/pull/N)) 🚀 by @account`.
 4. Open the pull request with the title `vX.Y.Z — <headline>`. Its description becomes the public
    release notes, so make it the new CHANGELOG section, without the pull request template's sections.
+   Before its Downloads, add these two, and leave out one that would be empty
+   ([v0.4.0](https://github.com/yuichkun/den-kit/releases/tag/v0.4.0) shows the form):
+   - `### 📸 What changed on screen`: the before and after from the pull requests' Screenshots
+     sections, one pair for each change people notice, under its name and a link to its pull request.
+   - `### 🔧 Under the hood`: the title, link and author of each pull request that no entry names.
 5. Wait for all checks, including **desktop-package** for macOS and **windows-installer** for the x64 installer and updates. Bring the branch up to date with `main` and review again if it changes. Merge only
    when the release is ready to publish.
 

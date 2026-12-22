@@ -6,6 +6,14 @@
 
 <!-- The change as a person making instruments and effects sees it. Write "Nothing" if nothing visible changes. -->
 
+## Screenshots
+
+<!-- The same view before and after, for each change people see: the release notes reuse these pairs. Keep the images on the `pr-screenshots` branch and link them at a commit. For something new, leave Before empty. Write "None" if no look changes. -->
+
+| Before | After |
+| ------ | ----- |
+|        |       |
+
 ## Tests
 
 <!-- Tests added or changed. -->
