@@ -171,14 +171,18 @@ export async function buildPlayable(session: KitSession, doc: PatchDocument, sha
         parts = true;
         // The editor shows them from this build too while the workspace does not run them.
         await session.codeParts?.keep(built, session.codeParts.builtFrom(doc), doc.id);
-      } else {
-        const reason =
+      } else if (share) {
+        throw new BuildError(
           built === 'changed'
             ? 'The project changed during the build. Try again when the project is ready.'
-            : failed;
-        if (share) throw new BuildError(reason);
-        notes.push(`The build omits code parts. ${reason}`);
-      }
+            : failed,
+        );
+      } else
+        notes.push(
+          built === 'changed'
+            ? 'The build omits code parts because the project changed while it was made. Try again when the project is ready.'
+            : 'The build omits code parts. Start the code tools, check for errors and try again.',
+        );
     });
   }
   const manifest: PlayableManifest = {
