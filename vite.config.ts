@@ -308,6 +308,7 @@ export default defineConfig(({ mode, command }) => ({
       '@unworklet/core',
       '@unworklet/core/worklet',
       '@unworklet/offline',
+      'binaryen',
       'typescript',
       '@leaningtech/browserpod',
       ...denModules(),

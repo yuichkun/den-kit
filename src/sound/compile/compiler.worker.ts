@@ -28,6 +28,7 @@ const worker = globalThis as unknown as {
   postMessage(value: CompileResponse | RenderResponse, transfer?: Transferable[]): void;
 };
 let project: ReturnType<typeof createTypeProject> | undefined;
+let compilerLoaded = false;
 
 /**
  * Whether the host's policy is in force: it refuses a script from a data: URL, as it
@@ -134,6 +135,18 @@ worker.onmessage = async event => {
   }
   const request = event.data as CompileRequest;
   const { id } = request;
+  // Load the same module unworklet imports in compile() before starting the
+  // compile deadline. It covers type checking and every line of codebox code.
+  if (!compilerLoaded) {
+    try {
+      await import('binaryen');
+    } catch {
+      worker.postMessage({ id, phase: 'load-error' });
+      return;
+    }
+    compilerLoaded = true;
+    worker.postMessage({ id, phase: 'compiling' });
+  }
   const boxes = request.codeboxes.map(b => ({
     node: b.node,
     line: b.line,
