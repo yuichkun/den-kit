@@ -1,7 +1,9 @@
 // The local servers of the browser editor. The development page and the work origins share a
 // loopback listener: a work hostname always dispatches to the sandbox, including when its label is
 // unknown. The preview of a web build answers through answerPage, as a deployment's server does.
-// Both give the page the account service named by KIT_ACCOUNT_ORIGIN, if any.
+// Both give the page the account service named by KIT_ACCOUNT_ORIGIN, if any, and what
+// KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY, KIT_CRASH_REPORTS and
+// KIT_CRASH_ENVIRONMENT say about the data den-kit may send.
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import type { Plugin } from 'vite-plus';
@@ -9,10 +11,19 @@ import { buildWorkFiles } from '../scripts/work-files.ts';
 import { nodeFetch, nodeSandbox } from '../sandbox/node.ts';
 import { answerPage, type PageFiles } from './answer.ts';
 import { deploymentMeta } from './deployment.ts';
+import { dataSettings } from '../consent/settings.ts';
 
 /** The development server's work origins: a loopback name for each work, on the server's port. */
 const developmentWork = (port: number) => `http://*.localhost:${port}`;
 const account = () => process.env.KIT_ACCOUNT_ORIGIN || null;
+const data = () =>
+  dataSettings({
+    receiver: process.env.KIT_DATA_RECEIVER,
+    contact: process.env.KIT_DATA_CONTACT,
+    policy: process.env.KIT_DATA_POLICY,
+    crashReports: process.env.KIT_CRASH_REPORTS,
+    crashEnvironment: process.env.KIT_CRASH_ENVIRONMENT,
+  });
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -56,7 +67,11 @@ export function browserServing(): Plugin {
     transformIndexHtml(html, ctx) {
       const address = ctx.server?.httpServer?.address();
       if (!address || typeof address === 'string' || resolve(ctx.filename) !== index) return;
-      const meta = deploymentMeta({ work: developmentWork(address.port), account: account() });
+      const meta = deploymentMeta({
+        work: developmentWork(address.port),
+        account: account(),
+        data: data(),
+      });
       return html.replace('</head>', meta + '</head>');
     },
     async configureServer(server) {
@@ -104,7 +119,8 @@ export function browserServing(): Plugin {
       server.middlewares.use((req, res) => {
         const page = 'http://' + req.headers.host;
         nodeFetch(
-          request => answerPage(request, { page, work: null, account: account() }, files),
+          request =>
+            answerPage(request, { page, work: null, account: account(), data: data() }, files),
           req,
           res,
         );

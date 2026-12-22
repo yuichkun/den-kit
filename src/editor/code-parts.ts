@@ -373,6 +373,10 @@ export class CodeParts {
               : now.devices.filter(d => d !== change.device),
           };
     this.allowed.value = next;
+    this.session.usage?.event('permission.set', {
+      kind: 'origin' in change ? 'network' : change.device,
+      on: change.on,
+    });
     void this.host.storage
       .write(`${KEY}${this.session.doc.value.id}`, JSON.stringify(next))
       .catch(() => undefined);

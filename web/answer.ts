@@ -3,6 +3,7 @@
 // Every response keeps the page cross-origin isolated (the pod needs SharedArrayBuffer). The page
 // frames only the work origins, and the workers that run a work's code load only den-kit's scripts.
 import { deploymentMeta } from './deployment.ts';
+import { crashDsn, crashEnvironment, dataSettings } from '../consent/settings.ts';
 import {
   compileWorkerPolicy,
   isCompileWorkerScript,
@@ -14,7 +15,7 @@ import {
   CANVAS_WORKER_SCRIPTS,
 } from '../src/screen/canvas-policy.ts';
 
-/** One deployment's origins, which the server passes in. */
+/** One deployment's values, which the server passes in. */
 export interface PageOrigins {
   /** The editor's own origin. */
   page: string;
@@ -22,7 +23,33 @@ export interface PageOrigins {
   work: string | null;
   /** The account service's origin, or null to offer no accounts. */
   account: string | null;
+  /**
+   * What the page says about the data it may send (consent/settings.ts). Left out or null, the
+   * page asks nothing and sends nothing. Usage data goes to the account service.
+   */
+  data?: {
+    /** Who receives usage data and crash reports, as den-kit's question about data names them. */
+    receiver: string;
+    /** The email address a person writes to about their data. */
+    contact: string;
+    /** The address of the receiver's privacy policy: an https page. */
+    policy: string;
+    /** Where crash reports go, or null to send none. */
+    crashReports: {
+      /** The Sentry DSN. */
+      dsn: string;
+      /** The name of this deployment's environment in Sentry, such as `production` or `staging`. */
+      environment: string;
+    } | null;
+  } | null;
 }
+
+/** The data settings as dataSettings() reads them, value by value. */
+const given = (data: NonNullable<PageOrigins['data']>) => ({
+  ...data,
+  crashReports: data.crashReports?.dsn,
+  crashEnvironment: data.crashReports?.environment,
+});
 
 export interface PageFiles {
   /**
@@ -41,7 +68,7 @@ const ISOLATION = {
   'x-content-type-options': 'nosniff',
 };
 
-function checkOrigins({ page, work, account }: PageOrigins) {
+function checkOrigins({ page, work, account, data }: PageOrigins) {
   const isOrigin = (value: string) => URL.parse(value)?.origin === value;
   if (
     !isOrigin(page) ||
@@ -50,6 +77,15 @@ function checkOrigins({ page, work, account }: PageOrigins) {
   )
     throw Error(
       'answerPage needs origins: the page, the account service or null, and the work origins with * for the label or null.',
+    );
+  if (
+    data != null &&
+    (!dataSettings(given(data)) ||
+      (data.crashReports !== null &&
+        !(crashDsn(data.crashReports.dsn) && crashEnvironment(data.crashReports.environment))))
+  )
+    throw Error(
+      "answerPage needs, to send data: a receiver, an email address as the contact, the https address of the privacy policy, and for crash reports a Sentry DSN with the name of the deployment's environment, or null.",
     );
 }
 
@@ -84,7 +120,11 @@ export async function answerPage(
     headers.set('content-type', 'text/html; charset=utf-8');
     headers.set('cache-control', 'no-cache');
     headers.set('content-security-policy', 'frame-src ' + (origins.work ?? "'none'"));
-    const page = html.slice(0, end) + deploymentMeta(origins) + html.slice(end);
+    const meta = deploymentMeta({
+      ...origins,
+      data: origins.data ? dataSettings(given(origins.data)) : null,
+    });
+    const page = html.slice(0, end) + meta + html.slice(end);
     return new Response(head ? null : page, { headers });
   }
 

@@ -103,6 +103,7 @@ function start(
         session.replace(partStarter(session.catalog, request ? name : 'Part'), 'Start from a part');
         session.enterPart('part1');
       } else session.replace(emptyDocument(name), 'New patch');
+      session.usage?.workStarted({ how: part ? 'part' : asked ? 'describe' : 'empty' });
       emit('close', asked);
     };
     if (!asked) return open();
@@ -122,17 +123,27 @@ function start(
     });
     return;
   }
-  if (kind === 'work' && options.work) session.loadWork(options.work, options.look);
-  else if (
+  if (kind === 'work' && options.work) {
+    session.loadWork(options.work, options.look);
+    session.usage?.workStarted({
+      how: 'example',
+      name: options.work.id,
+      look: options.look && options.look.id !== options.work.id ? options.look.id : undefined,
+    });
+  } else if (
     kind === 'sound' &&
     options.sound &&
     options.sound !== 'empty' &&
     options.sound !== 'part'
-  )
+  ) {
     session.loadStarter(options.sound);
-  else if (kind === 'sound' && options.sound === 'empty')
-    session.replace(emptyStarter(session.catalog, name), 'New patch');
-  else session.replace(emptyDocument(name), 'New patch');
+    session.usage?.workStarted({ how: 'starter', name: options.sound });
+  } else {
+    if (kind === 'sound' && options.sound === 'empty')
+      session.replace(emptyStarter(session.catalog, name), 'New patch');
+    else session.replace(emptyDocument(name), 'New patch');
+    session.usage?.workStarted({ how: 'empty' });
+  }
   emit('close', false);
 }
 function enter() {

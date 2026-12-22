@@ -47,8 +47,30 @@ const activity = computed(() => {
   return `Step ${current.step} of ${current.total} · ${text}`;
 });
 
+/** The usage record that the dialog opened is made once, when it is known whether the person is signed in. */
+let shown = false;
+/** Why sharing failed, as usage records name it. */
+const failure = (cause: unknown) =>
+  !(cause instanceof ShareError)
+    ? 'other'
+    : cause.status === 401
+      ? 'signin'
+      : cause.status === 413
+        ? 'too-large'
+        : cause.status === 404
+          ? 'not-found'
+          : cause.status === 400
+            ? 'invalid'
+            : cause.status === 0
+              ? 'network'
+              : 'other';
+
 async function run(action: 'check' | 'publish' | 'stop') {
   if (busy.value || signal.aborted) return;
+  const took = session.usage?.timed();
+  const update = id.value !== null;
+  /** The playable build could not be made, so nothing was sent. */
+  let unbuilt = false;
   try {
     if (action === 'check') {
       status.value = { is: 'busy', text: 'Checking for a link…' };
@@ -62,6 +84,7 @@ async function run(action: 'check' | 'publish' | 'stop') {
         return;
       status.value = { is: 'busy', text: 'Stopping sharing…' };
       await stopShare(props.account, id.value, signal);
+      session.usage?.event('share.stop', { ok: true }, took?.());
       state.value = { is: 'ready', id: null };
       status.value = { is: 'success', text: 'Sharing stopped. The old link no longer works.' };
     } else {
@@ -73,6 +96,7 @@ async function run(action: 'check' | 'publish' | 'stop') {
         id: id.value,
         signal,
         async build() {
+          unbuilt = true;
           const made = await buildPlayable(session, doc, {
             signal,
             progress(value) {
@@ -82,6 +106,7 @@ async function run(action: 'check' | 'publish' | 'stop') {
           // Controls can keep moving. Only use the screen if it drew the same work and files.
           if (session.doc.value.id !== doc.id || session.assetUrls.value !== assets)
             throw new BuildError('The files changed while preparing the link. Try again.');
+          unbuilt = false;
           status.value = { is: 'busy', text: 'Starting the upload…', cancel: true };
           return made;
         },
@@ -92,11 +117,25 @@ async function run(action: 'check' | 'publish' | 'stop') {
               : { is: 'busy', text: `Uploading files… ${sent} of ${total}`, cancel: true };
         },
       });
+      const seq = session.usage?.event(
+        'share.publish',
+        { ok: true, update, bytes: result.bytes, files: result.files },
+        took?.(),
+      );
+      // What a work that is shared holds is recorded with it.
+      session.usage?.workState(doc, { parent: seq });
       status.value = { is: 'success', text: id.value ? 'Share updated.' : 'Your link is ready.' };
       state.value = { is: 'ready', id: result.id };
     }
   } catch (cause) {
     if (signal.aborted) return;
+    if (action === 'publish')
+      session.usage?.event(
+        'share.publish',
+        { ok: false, update, reason: unbuilt ? 'build' : failure(cause) },
+        took?.(),
+      );
+    else if (action === 'stop') session.usage?.event('share.stop', { ok: false }, took?.());
     if (cause instanceof ShareError && (cause.status === 401 || cause.status === 404)) {
       state.value = { is: cause.status === 401 ? 'signed-out' : 'unknown' };
       if (cause.status === 401 && action === 'check') {
@@ -111,11 +150,20 @@ async function run(action: 'check' | 'publish' | 'stop') {
           ? cause.message
           : 'Could not share this work. Try again.',
     };
+  } finally {
+    if (action === 'check' && !shown && !signal.aborted) {
+      shown = true;
+      session.usage?.event('share.show', {
+        signed_in:
+          state.value.is === 'ready' ? true : state.value.is === 'signed-out' ? false : undefined,
+      });
+    }
   }
 }
 
 async function useLink(action: 'copy' | 'open') {
   if (!id.value) return;
+  session.usage?.event('share.link', { action });
   status.value = { is: 'idle' };
   const current = status.value;
   try {

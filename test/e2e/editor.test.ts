@@ -655,10 +655,13 @@ describe('the Sound view', () => {
 
   it('fits every module in view, also one far from the others, on Shift+1 and when the work opens', async () => {
     const { page } = await fresh();
-    await kit(page, k =>
-      k.commit([{ op: 'addNode', node: { id: 'far9', type: 'den.lfo', pos: { x: 6000, y: 0 } } }]),
-    );
-    await page.waitForSelector('.vue-flow__node[data-id="far9"]');
+    // Shift+1 in the same task as the new module, before Vue Flow has measured it.
+    await kit(page, k => {
+      k.commit([{ op: 'addNode', node: { id: 'far9', type: 'den.lfo', pos: { x: 6000, y: 0 } } }]);
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { code: 'Digit1', key: '!', shiftKey: true }),
+      );
+    });
     const outside = () =>
       page.evaluate(() => {
         const view = document.querySelector('[data-testid=sound-view]')!.getBoundingClientRect();
@@ -674,7 +677,6 @@ describe('the Sound view', () => {
           })
           .map(n => n.dataset.id);
       });
-    await page.keyboard.press('Shift+Digit1');
     await page.waitForTimeout(600);
     assert.deepEqual(await outside(), []);
     // Zoomed in, the view zooms out again as far as the fit, and no further.

@@ -55,7 +55,9 @@ interface Request {
  * `full()` says so. `hold(name)` keeps the next transaction of a database from ending until it is
  * let go of, as a large write takes its time. `slow(value)` does so for every transaction that puts
  * `value`, as a record or as one written as a page went away, as a large value takes its time
- * wherever it is written. A database `refuse(name)` names cannot be opened.
+ * wherever it is written. A database `refuse(name)` names cannot be opened. `goAway()` is the page
+ * going away: no answer to what it asked for reaches it any more, so a transaction it made and did
+ * not commit never ends, and none after it in its database runs.
  */
 function database(
   full: () => boolean = () => false,
@@ -68,6 +70,9 @@ function database(
   const later = (fn: () => void) => setTimeout(fn, 0);
   /** Commits by database. */
   const stats = { commits: {} as Record<string, number> };
+  /** Transactions made so far, and how many of them the page made before it went away. */
+  let made = 0;
+  let madeBeforeGone = 0;
   const open = (name: string) => {
     const known = stores.has(name);
     if (!known) stores.set(name, new Map());
@@ -83,12 +88,18 @@ function database(
       onversionchange: null as Callback,
       close() {},
       transaction() {
+        const order = made++;
+        const ofGonePage = () => order < madeBeforeGone;
+        let committed = false;
         const tx = {
           error: null as unknown,
           oncomplete: null as Callback,
           onerror: null as Callback,
           onabort: null as Callback,
-          commit: () => void (stats.commits[name] = (stats.commits[name] ?? 0) + 1),
+          commit: () => {
+            committed = true;
+            stats.commits[name] = (stats.commits[name] ?? 0) + 1;
+          },
           objectStore: () => store,
         };
         const pending: (() => boolean)[] = [];
@@ -97,7 +108,7 @@ function database(
         let failed = false;
         const request = (run: (r: Request) => boolean): Request => {
           const r: Request = { onsuccess: null, onerror: null };
-          pending.push(() => run(r));
+          pending.push(() => run(ofGonePage() ? { onsuccess: null, onerror: null } : r));
           return r;
         };
         const store = {
@@ -154,6 +165,10 @@ function database(
               step();
               return;
             }
+            if (ofGonePage()) {
+              if (committed) next();
+              return;
+            }
             if (failed) {
               tx.error = new DOMException('', 'QuotaExceededError');
               tx.onerror?.();
@@ -200,6 +215,7 @@ function database(
     slowed.set(value, new Promise<void>(resolve => (letGo = resolve)));
     return letGo;
   };
+  const goAway = () => void (madeBeforeGone = made);
   /** What a database holds now, outside any transaction. */
   const peek = (name: string, key: string) => stores.get(name)?.get(key);
   type Left = { value: unknown; at: number; by: string };
@@ -215,7 +231,7 @@ function database(
       (n, l) => (!n || n.at < l.at || (n.at === l.at && n.by < l.by) ? l : n),
       undefined,
     )?.value;
-  return { factory, stats, hold, slow, peek, left, lefts };
+  return { factory, stats, hold, slow, goAway, peek, left, lefts };
 }
 
 const WORK = 'den-kit:editor:work';
@@ -357,6 +373,32 @@ describe("the development host's storage", () => {
     expect(peek(RECORDS_DB, WORK)).toBe('large');
     expect(await browserStorage(local(), factory).read(WORK)).toBe('last');
     expect(await browserStorage(local(), factory).keys('den-kit:')).toEqual([WORK]);
+  });
+
+  it('keeps what is saved as the page goes away, though the page is still reading or clearing out what pages saved as they went', async () => {
+    // Reading it (another window changed My parts, or the editor lists what it keeps), or taking
+    // out of it what a record just kept takes the place of.
+    const busy = [
+      (storage: ReturnType<typeof browserStorage>) => void storage.read(PARTS),
+      (storage: ReturnType<typeof browserStorage>) => void storage.keys('den-kit:'),
+      (storage: ReturnType<typeof browserStorage>) => void storage.write(PARTS, 'parts'),
+    ];
+    for (const doing of busy) {
+      const { factory, hold, goAway, left } = database();
+      const page = new EventTarget();
+      const storage = browserStorage(local(), factory, page);
+      await storage.keys('den-kit:');
+      // That takes its time; the page goes away meanwhile, saves the work as it goes, and is gone.
+      const letGo = hold(LEAVING_DB);
+      doing(storage);
+      await settle();
+      page.dispatchEvent(new Event('pagehide'));
+      await storage.write(WORK, 'last');
+      goAway();
+      letGo();
+      await settle();
+      expect(left(WORK)).toBe('last');
+    }
   });
 
   it('reads what was saved as the page went away where the database for the copies it let go cannot be opened', async () => {

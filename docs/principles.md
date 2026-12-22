@@ -12,7 +12,9 @@ information about the person, that it can work without.** Anyone who has the app
 what is in it, so the app ships only values that are safe to publish. What den-kit must use
 that costs money or can be abused is handed out by a server, so that its use can be limited,
 changed and stopped without a new release. Sign-in tokens and the keys a person enters stay in a host process outside the
-page. A host that consists only of a page asks for neither.
+page. A host that consists only of a page asks for neither. den-kit works without usage data
+and crash reports, so it sends each only after the person says yes to it;
+[usage-data.md](usage-data.md) lists what each holds.
 
 ## 2. Assume the worst intent
 

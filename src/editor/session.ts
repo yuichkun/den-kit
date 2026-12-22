@@ -76,13 +76,19 @@ import {
 import type { Artifact } from '../sound/compile/protocol.ts';
 import { keepOutput, savedOutput } from './output.ts';
 import type { OutputSettings } from '../work/output.ts';
-import { AudioEngine, type EngineState, type TestSignal } from '../sound/audio-engine.ts';
+import {
+  AudioEngine,
+  type AudioFailure,
+  type EngineState,
+  type TestSignal,
+} from '../sound/audio-engine.ts';
 import { listenToMidi } from '../sound/midi-input.ts';
 import {
   makeSaveRecord,
   readSaveRecord,
   parseDocument,
   serializeDocument,
+  type Refusal,
 } from '../work/persistence.ts';
 import CompilerWorker from '../sound/compile/compiler.worker.ts?worker';
 import { AssetStore, assetName } from '../work/asset-store.ts';
@@ -138,6 +144,8 @@ import { ScreenShare } from './screen-share.ts';
 import { CONVERSATION_KEY, WorkLock } from './work-lock.ts';
 import type { PodSession } from '../workspace/pod-session.ts';
 import type { CodeParts } from './code-parts.ts';
+import { compileFacts, importFacts } from './usage/facts.ts';
+import type { Place, Usage } from './usage/recorder.ts';
 
 /** Where the sound of the work as it is stands. Only a refusal has something to say: the reason. */
 export type CompileState =
@@ -237,6 +245,8 @@ export class KitSession {
   readonly wasmBytes = ref(0);
   readonly engineState = ref<EngineState>('off');
   readonly engineMessage = ref('Audio is off.');
+  /** Why the sound does not run, where the engine knows (for usage records). */
+  readonly engineFailure = shallowRef<AudioFailure | null>(null);
   readonly toasts = ref<Toast[]>([]);
   readonly output = shallowRef(savedOutput());
   readonly healthMuted = ref(false);
@@ -247,6 +257,8 @@ export class KitSession {
   /** Notes held from the on-screen keyboard, the computer keyboard or MIDI (for the keyboard display). */
   readonly heldNotes = ref<number[]>([]);
   readonly midiState = ref<'off' | 'on' | 'denied' | 'unsupported'>('off');
+  /** How many MIDI inputs are connected. */
+  readonly midiInputs = ref(0);
   /** What an effect patch hears (test material or the audio input); the audio input from the start where a host runs the audio. */
   readonly input = ref<TestSignal>('chords');
   readonly generated = shallowRef<Generated>(generate(this.doc.value, catalog));
@@ -281,10 +293,16 @@ export class KitSession {
   pod: PodSession | null = null;
   /** Where the code parts run and what the person allowed them; null when not wired (unit tests). */
   codeParts: CodeParts | null = null;
+  /** Makes the usage records (src/editor/usage); null when not wired (unit tests and stories). */
+  usage: Usage | null = null;
   /** What the person is looking at: the view and the plugin's mode (the editor keeps it up to date). */
   readonly seeing = shallowRef<Seeing>({ view: 'sound', edit: false, full: false });
   /** The view on screen adds what only it knows (the Sound view's zoom and the modules in sight; the plugin's scale). */
   viewDetails: (() => Partial<Seeing>) | null = null;
+  /** Whether the editor's side panels are open (the editor says), for usage records. */
+  panelsOpen: (() => { inspector: boolean; ai: boolean }) | null = null;
+  /** The start screen is showing (the editor keeps it up to date): `first` when it opened because no work could be restored. */
+  readonly startShown = shallowRef<{ first: boolean } | null>(null);
   /** Give the current view a chance to protect an unkept draft before navigation. */
   canLeave = () => true;
   /** The Sound view adds where its modules are drawn (boxes in the patch's positions), for reading sketches; out of sight, where they are now at the sizes it last drew. */
@@ -381,6 +399,12 @@ export class KitSession {
         name: () => this.doc.value.name,
         save: saveFile,
         toast: (kind, text) => this.toast(kind, text),
+        taken: ({ ms, ...take }) =>
+          this.usage?.event(
+            'record.take',
+            take,
+            ms === undefined ? {} : { at: this.usage.now() - ms, ms },
+          ),
       }),
     );
     this.storage = options.storage === undefined ? safeStorage() : options.storage;
@@ -389,12 +413,16 @@ export class KitSession {
       options.engine ??
         new AudioEngine(
           {
-            state: (state, message) => {
+            state: (state, message, failure) => {
+              this.engineFailure.value = failure;
               this.engineState.value = state;
               this.engineMessage.value = message;
               if (state === 'running') void this.hostedSoundRuns();
             },
             health: (message, muted) => {
+              // The safety stage muted the output: for a moment, or until the patch changes.
+              if (!this.healthMuted.value && (muted || message))
+                this.usage?.event('audio.muted', { kind: muted ? 'held' : 'once' });
               this.healthMuted.value = muted;
               if (message && !muted) this.toast('warn', message);
               this.healthMessage.value = muted ? message : '';
@@ -511,7 +539,10 @@ export class KitSession {
     // disk, its conversation) does not pass to it. Undoing the step goes back to the work before.
     const fresh = undoable && author.kind === 'human';
     const id = fresh ? newWorkId() : undoable ? previous.id : doc.id;
-    if (fresh) this.workBack.set(step, previous.id);
+    if (fresh) {
+      this.workBack.set(step, previous.id);
+      this.usage?.workReplaced(step);
+    }
     if (id !== previous.id) this.opened(id, doc.name);
     if (undoable)
       this.history.record({
@@ -1239,7 +1270,7 @@ export class KitSession {
       return null;
     }
     this.historyMoves++;
-    this.doc.value = this.otherSide(r.tx, r.doc);
+    this.doc.value = this.otherSide('undo', r.tx, r.doc);
     this.historyVersion.value++;
     this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
     this.pruneSelection();
@@ -1256,7 +1287,7 @@ export class KitSession {
     const r = this.history.redo(this.doc.value, { catalog });
     if (r) {
       this.historyMoves++;
-      this.doc.value = this.otherSide(r.tx, r.doc);
+      this.doc.value = this.otherSide('redo', r.tx, r.doc);
       this.historyVersion.value++;
       this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
       this.pruneSelection();
@@ -1281,9 +1312,10 @@ export class KitSession {
    * Undoing or redoing a fresh start opens the work on its other side again, with that work's own id (and so
    * what is kept for it); views re-fit and a request about the patch that was there stops (loadEpoch).
    */
-  private otherSide(tx: Transaction, doc: PatchDocument): PatchDocument {
+  private otherSide(kind: 'undo' | 'redo', tx: Transaction, doc: PatchDocument): PatchDocument {
     const other = this.workBack.get(tx.id);
     if (other === undefined) return doc;
+    this.usage?.workRestored(kind, tx.id);
     this.workBack.set(tx.id, doc.id);
     this.opened(other, doc.name);
     return { ...doc, id: other };
@@ -1532,6 +1564,8 @@ export class KitSession {
   /** Compiles and loads of the sound on their way: a host that runs the audio is told once there are none. */
   private soundWork = 0;
   private hostTold = false;
+  /** The compiler has compiled before: its first compile also starts it. */
+  private compilerStarted = false;
 
   /** Compile the current document and swap it in. Old sound keeps playing on failure. */
   async compileNow(): Promise<Artifact | null> {
@@ -1556,8 +1590,10 @@ export class KitSession {
     if (!generated.source) {
       this.compileIssues.value = [];
       const blocking = generated.issues.filter(i => i.severity === 'error');
-      if (blocking.length) this.compile.value = { is: 'error', message: blocking[0]!.message };
-      else {
+      if (blocking.length) {
+        this.compile.value = { is: 'error', message: blocking[0]!.message };
+        this.usage?.event('sound.compile', compileFacts(doc, generated, 'error', generated.issues));
+      } else {
         this.compile.value = { is: 'empty' };
         this.engine.unload();
       }
@@ -1566,8 +1602,25 @@ export class KitSession {
     const serial = ++this.compileSerial;
     const previous = this.compile.value;
     this.compile.value = { is: 'compiling' };
+    // A sound that was compiled before is not compiled again, so nothing is recorded for it.
+    const took = this.compiler.cached(generated.hash) ? undefined : this.usage?.timed();
+    const first = !this.compilerStarted;
+    const compiled = (
+      result: Parameters<typeof compileFacts>[2],
+      issues: readonly Issue[],
+      bytes?: number,
+    ) => {
+      if (took)
+        this.usage?.event(
+          'sound.compile',
+          { ...compileFacts(doc, generated, result, issues, bytes), first },
+          took(),
+        );
+    };
     try {
       const artifact = await this.compiler.compile(generated, compileInputs(doc, generated));
+      this.compilerStarted = true;
+      compiled('ok', generated.issues, artifact.wasm.byteLength);
       if (this.generated.value.hash !== artifact.hash) return artifact; // a newer edit is on its way
       this.compileIssues.value = [];
       this.wasmBytes.value = artifact.wasm.byteLength;
@@ -1575,6 +1628,8 @@ export class KitSession {
       if (this.engine.running) await this.loadIntoEngine(artifact);
       return artifact;
     } catch (error) {
+      if (error instanceof CompileFailure) compiled(error.kind, error.issues);
+      else compiled('error', []);
       if (error instanceof CompileFailure && error.kind === 'superseded') {
         // Superseded by something other than a newer compileNow: do not leave it compiling.
         if (serial === this.compileSerial && !this.compileTimer)
@@ -1740,7 +1795,11 @@ export class KitSession {
       try {
         const access = await nav.requestMIDIAccess();
         listenToMidi(access, {
-          noteOn: (note, velocity, source) => this.noteOn(note, velocity, source),
+          inputs: count => (this.midiInputs.value = count),
+          noteOn: (note, velocity, source) => {
+            this.usage?.tally('notes_midi');
+            this.noteOn(note, velocity, source);
+          },
           noteOff: (note, source) => this.noteOff(note, source),
           release: source => {
             this.engine.releaseSource(source);
@@ -2045,6 +2104,24 @@ export class KitSession {
    * contents are missing (named once, for the work file and its build), and what the build could not make.
    */
   async exportWork(): Promise<Uint8Array> {
+    const took = this.usage?.timed();
+    const modules = Object.keys(this.doc.value.nodes).length;
+    try {
+      const written = await this.writeWork();
+      const seq = this.usage?.event(
+        'work.export',
+        { ok: true, modules, ...written.facts },
+        took?.(),
+      );
+      // What a work that is exported holds is recorded with it.
+      this.usage?.workState(written.doc, { parent: seq });
+      return written.bytes;
+    } catch (error) {
+      this.usage?.event('work.export', { ok: false, modules }, took?.());
+      throw error;
+    }
+  }
+  private async writeWork() {
     const doc = this.doc.value;
     let build: PlayableBuild | undefined;
     let buildMissing: string[] = [];
@@ -2078,7 +2155,11 @@ export class KitSession {
         'warn',
         `The playable build leaves out ${listPaths(buildOnly)}: ${buildOnly.length === 1 ? 'it' : 'they'} could not be read (export again).`,
       );
-    return written.bytes;
+    return {
+      doc,
+      bytes: written.bytes,
+      facts: { bytes: written.bytes.length, playable: !!build, missing: written.missing.length },
+    };
   }
   /** Download only. Importing the copy later goes through all the usual work file checks. */
   async exportAutosaveCopy(raw: string) {
@@ -2109,6 +2190,7 @@ export class KitSession {
     // Read nothing larger than a work file can be (its files and its playable build).
     if ('size' in file && file.size > WORK_LIMITS.workBytes * 2) {
       this.toast('error', `Import refused: ${file.name} is larger than a work file can be.`);
+      this.usage?.event('work.import', { ok: false, reason: 'too-large', bytes: file.size });
       return false;
     }
     const epoch = this.loadEpoch.value;
@@ -2121,10 +2203,15 @@ export class KitSession {
     }
   }
   private async openWorkBytes(bytes: Uint8Array, epoch: number): Promise<boolean> {
+    const took = this.usage?.timed();
+    const refused = (reason: Refusal | 'other') => {
+      this.usage?.event('work.import', { ok: false, reason, bytes: bytes.length }, took?.());
+      return false;
+    };
     const read = await readWorkFile(bytes, catalog);
     if (!read.ok) {
       this.toast('error', `Import refused: ${read.error}`);
-      return false;
+      return refused(read.why);
     }
     // The work opens only once its files' contents are kept.
     try {
@@ -2134,16 +2221,17 @@ export class KitSession {
         'error',
         `Import refused: its files could not be kept (${error instanceof Error ? error.message : String(error)}).`,
       );
-      return false;
+      return refused('other');
     }
     if (this.loadEpoch.value !== epoch) {
       this.toast(
         'warn',
         'The work file was not opened, because another work was opened while it was read.',
       );
-      return false;
+      return refused('other');
     }
     this.replace(read.doc, 'Import');
+    this.imported(bytes.length, read.report, took?.());
     this.report(read.report);
     // The code parts as the work file has them built show until the workspace runs them.
     const parts = Object.entries(read.build).filter(([path]) => path.startsWith(PARTS_FOLDER));
@@ -2165,11 +2253,18 @@ export class KitSession {
     const parsed = parseDocument(text, catalog, 'import');
     if (!parsed.ok) {
       this.toast('error', `Import refused: ${parsed.error}`);
+      this.usage?.event('work.import', { ok: false, reason: parsed.why, bytes: text.length });
       return false;
     }
     this.replace(parsed.doc, 'Import');
+    this.imported(text.length, parsed.report);
     this.report(parsed.report);
     return true;
+  }
+  /** The usage records of the work that was just opened from a file. */
+  private imported(bytes: number, report: readonly Issue[], place?: Place) {
+    const seq = this.usage?.event('work.import', importFacts(this.doc.value, bytes, report), place);
+    this.usage?.workStarted({ how: 'import' }, { parent: seq });
   }
   private report(report: readonly Issue[]) {
     for (const issue of report.slice(0, 6))

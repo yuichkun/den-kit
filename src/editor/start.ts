@@ -15,6 +15,9 @@ import { CodeParts } from './code-parts.ts';
 import { hostRecords } from './records.ts';
 import { sweepContents } from '../work/asset-store.ts';
 import { savedTheme, useTheme } from './theme.ts';
+import { RECORDS } from './usage/catalog.ts';
+import { Usage, followConsent } from './usage/recorder.ts';
+import { watchUsage } from './usage/watch.ts';
 import './styles.ts';
 
 export interface EditorOptions {
@@ -25,6 +28,8 @@ export interface EditorOptions {
   rotateAfter?: number;
   /** Tests: never open on the start screen. */
   noStart?: boolean;
+  /** The word a link to den-kit gave for where it was placed, for usage records (docs/usage-data.md). */
+  from?: string;
 }
 
 export async function startEditor(host: Host, options: EditorOptions): Promise<KitSession> {
@@ -79,8 +84,39 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   void pruneWorkState(host, session, saved).catch(() => {});
   session.pod = new PodSession(session, session.feature('codeTools'), kitFiles());
   session.codeParts = new CodeParts(session, session.pod, host);
+  const sending = session.feature('sendingData');
+  if (sending.is === 'available') {
+    const { consent } = sending;
+    const usage = new Usage(consent, records);
+    session.usage = usage;
+    const broken = !restored && !!session.autosaveRecovery.value;
+    const from = RECORDS['app.start'].from.find(word => word === options.from);
+    watchUsage(session, usage, {
+      launch: {
+        first: !restored && !broken,
+        restore: restored ? 'ok' : broken ? 'broken' : 'none',
+        startup_ms: performance.now(),
+        from,
+      },
+      crashes: async () => {
+        const state = await consent.state();
+        return state.is === 'answered' && consent.kinds.includes('crashes')
+          ? state.crashes
+          : undefined;
+      },
+    });
+    followConsent(usage, consent);
+    // A page kept for the Back button may be shown again, and goes on with its run.
+    window.addEventListener('pagehide', event => {
+      if (!event.persisted) usage.stop();
+    });
+  }
   const app = session.feature('app');
-  if (app.is === 'available') app.lifecycle.beforeQuit(() => session.flush());
+  if (app.is === 'available')
+    app.lifecycle.beforeQuit(() => {
+      session.usage?.stop();
+      return session.flush();
+    });
   createApp({ render: () => h(App, { session, firstRun }) }).mount(options.mount);
   session.startHostedSound();
   return session;

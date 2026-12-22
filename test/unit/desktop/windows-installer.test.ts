@@ -1,5 +1,4 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test';
-import { createPackage } from '@electron/asar';
 import { blake2b } from '@noble/hashes/blake2b.js';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -8,7 +7,12 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { checkAccount, checkWindowsArtifacts } from '../../../scripts/check-desktop-artifacts.ts';
+import {
+  checkAccount,
+  checkData,
+  checkWindowsArtifacts,
+} from '../../../scripts/check-desktop-artifacts.ts';
+import { packApp } from '../../helpers/app-archive.ts';
 import { windowsReleaseConfig, windowsTestConfig } from '../../../scripts/package-desktop.ts';
 
 vi.mock('node:child_process', async importOriginal => ({
@@ -50,7 +54,16 @@ async function fixture(test = false) {
       denKitUpdates: test ? false : undefined,
     }),
   );
-  await createPackage(source, join(resources, 'app.asar'));
+  // The app's own code, marked for crash reports (scripts/debug-ids.ts).
+  const marked = '"use strict";\n//# debugId=0b9a44f0-5e5b-4b5b-9c3a-0e3f7a1d2c4b\n';
+  writeFileSync(join(source, 'main.cjs'), marked);
+  mkdirSync(join(source, 'renderer'));
+  writeFileSync(join(source, 'renderer/page.js'), marked);
+  writeFileSync(
+    join(source, 'renderer/desktop.html'),
+    '<script type="module" src="/page.js"></script>',
+  );
+  await packApp(source, join(resources, 'app.asar'));
   const exe = join(dir, filename);
   writeFileSync(exe, data);
   const checksums = [Buffer.from(blake2b(data, { dkLen: 18 })).toString('base64')];
@@ -236,6 +249,30 @@ it('requires a release to carry the account service it was given', () => {
     { ...values, denKitAccountApi: 'https://account.test/v1' },
   ])
     expect(() => checkAccount(bad)).toThrow('Set KIT_ACCOUNT_API and KIT_WEB_ORIGIN');
+});
+
+it('requires a release to say who receives usage data and crash reports, and as which environment', () => {
+  const values = {
+    denKitDataReceiver: 'Example Studio',
+    denKitDataContact: 'privacy@example.com',
+    denKitDataPolicy: 'https://example.com/privacy',
+    denKitCrashReports: 'https://key@reports.test/7',
+    denKitCrashEnvironment: 'production',
+  };
+  expect(() => checkData(values)).not.toThrow();
+  for (const bad of [
+    {},
+    { ...values, denKitDataReceiver: '' },
+    { ...values, denKitDataContact: 'not an address' },
+    { ...values, denKitDataPolicy: 'http://example.com/privacy' },
+    { ...values, denKitCrashReports: undefined },
+    { ...values, denKitCrashReports: 'https://reports.test/7' },
+    { ...values, denKitCrashEnvironment: undefined },
+    { ...values, denKitCrashEnvironment: 'pre view' },
+  ])
+    expect(() => checkData(bad)).toThrow(
+      'Set KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY, KIT_CRASH_REPORTS and KIT_CRASH_ENVIRONMENT',
+    );
 });
 
 it('never falls back to unsigned when signing was requested or misconfigured', () => {

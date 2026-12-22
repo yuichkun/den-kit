@@ -13,6 +13,8 @@ export interface MidiTarget {
   release(source: string): void;
   allNotesOff(): void;
   allSoundOff(): void;
+  /** How many inputs are heard, told at the start and whenever inputs come or go. */
+  inputs?(count: number): void;
 }
 
 /** The source a note from this input carries. */
@@ -44,6 +46,7 @@ export function listenToMidi(access: MIDIAccess, target: MidiTarget): () => void
         heard.delete(source);
         target.release(source);
       }
+    target.inputs?.(present.size);
   };
   sync();
   access.onstatechange = sync;

@@ -8,6 +8,7 @@ import { LlmController } from '../ai/llm.ts';
 import { AiRequests } from '../ai/requests.ts';
 import type { AI, AIState } from '../host/ai.ts';
 import type { Environment } from '../host/availability.ts';
+import type { Consent, ConsentState } from '../host/consent.ts';
 import { absent } from '../host/part.ts';
 // App.vue before the styles, as in start.ts: the components' styles come before the shell's.
 import './App.vue';
@@ -135,6 +136,52 @@ function storyAI(): AI {
       activity: () => null,
       retrying: message => message,
     },
+  };
+}
+
+/** The ID that usage data carries in the stories. */
+export const STORY_INSTALL = '3f2c8f8e-5b7a-4c1e-9d2a-6b0e4f1a7c55';
+/** The receiver's privacy policy in the stories. */
+export const STORY_POLICY = 'https://example.com/privacy';
+
+/**
+ * A host's Consent as the stories show it, from the answer `first`: it keeps the answer the
+ * story gives while the story is shown, and sends nothing.
+ */
+export function storyConsent(
+  first: ConsentState,
+  host: Partial<Pick<Consent, 'kinds' | 'scope'>> = {},
+): Consent {
+  let state = first;
+  const listeners = new Set<() => void>();
+  const change = (next: ConsentState) => {
+    state = next;
+    for (const listener of listeners) listener();
+  };
+  return {
+    kinds: host.kinds ?? ['usage', 'crashes'],
+    receiver: 'Example Studio',
+    contact: 'privacy@example.com',
+    policy: STORY_POLICY,
+    scope: host.scope ?? 'install',
+    state: async () => state,
+    set: async choice =>
+      change({
+        is: 'answered',
+        of: state.is === 'answered' ? state.of : 'device',
+        usage: choice.usage ? { install: STORY_INSTALL } : null,
+        crashes: choice.crashes,
+        untold: [],
+      }),
+    told: async () => {
+      if (state.is === 'answered') change({ ...state, untold: [] });
+    },
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    run: async () => null,
+    record() {},
   };
 }
 

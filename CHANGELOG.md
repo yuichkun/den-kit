@@ -3,6 +3,72 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.11.1 — 2026-12-21
+
+A crash report also names the environment it comes from, such as `production` for the apps of
+this release, so that reports from den-kit's test builds are never mistaken for yours.
+[Everything a crash report holds](https://github.com/yuichkun/den-kit/blob/main/docs/usage-data.md#crash-reports)
+is listed with the rest of what den-kit sends.
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.11.1-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.11.1-web.zip` includes the browser editor, the
+  handler that serves it (`server/page.js`), the share player and the files for serving
+  code parts. Beside the page, work and account origins, the server can pass that handler
+  `data`: who receives the data, the email address for questions about it, the address of the
+  privacy policy, and for crash reports the Sentry DSN with the name of the server's
+  environment, `{ dsn, environment }`, or `null`. A DSN alone is refused. Without `data` the
+  browser editor asks nothing and sends nothing. Usage data goes to the account service. Use
+  `den-kit-0.11.1-web.zip.sha256` to verify the download.
+
+## 0.11.0 — 2026-12-20
+
+den-kit now asks once whether it may send **usage data** and **crash reports** to help improve
+it. Both boxes start empty. It sends nothing before you answer, and nothing you did not turn on.
+
+- The question names who receives the data, and links to their privacy policy and to
+  [everything that is sent](https://github.com/yuichkun/den-kit/blob/main/docs/usage-data.md).
+- **Settings** → **Data** shows your answer and changes it at any time. It also shows the ID
+  your usage data carries, so that you can ask for a copy of your data. Turning off usage data
+  deletes the usage data already sent.
+- While you are signed in, the answer belongs to your account: every device where you sign in
+  follows it, and says so when signing in turns sending on.
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.11.0-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.11.0-web.zip` includes the browser editor, the
+  handler that serves it (`server/page.js`), the share player and the files for serving
+  code parts. Beside the page, work and account origins, the server can pass that handler
+  `data`: who receives the data, the email address for questions about it, the address of the
+  privacy policy, and a Sentry DSN or `null`. Without `data` the browser editor asks nothing
+  and sends nothing. Usage data goes to the account service. Use
+  `den-kit-0.11.0-web.zip.sha256` to verify the download.
+
+## 0.10.1 — 2026-12-20
+
+- In **Sound**, Shift+1 right after adding a module brings that module into view too.
+- While the code tools are preparing, the Code view no longer shows **Start code tools**,
+  which did nothing then. It still shows the button before they start, and
+  **Retry code tools** after a failure.
+- In a browser, a change you make just as the page closes or reloads is kept in one more
+  case: when it comes right after another save, while den-kit is clearing out what earlier
+  pages left.
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.10.1-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.10.1-web.zip` includes the browser editor, the
+  handler that serves it (`server/page.js`), the share player and the files for serving
+  code parts. When a server opens the share player with `?played=` and an address on the
+  player's own origin, the player posts there once, with nothing in it, the first time its
+  sound starts, so that the server can count plays. Use `den-kit-0.10.1-web.zip.sha256` to
+  verify the download.
+
 ## 0.10.0 — 2026-12-18
 
 In a browser, a change you make just before the page reloads or closes is kept,

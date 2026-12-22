@@ -15,7 +15,11 @@ let keys: ComputerKeys | null = null;
 onMounted(() => {
   keys = computerKeys({
     octaveStart: pc.value,
-    onNote: (note, velocity) => (velocity ? session.noteOn(note, velocity) : session.noteOff(note)),
+    onNote: (note, velocity) => {
+      if (!velocity) return session.noteOff(note);
+      session.usage?.tally('notes_keys');
+      session.noteOn(note, velocity);
+    },
     onOctave: start => (pc.value = start),
     onStopAll: () => session.panic(),
   });
@@ -25,8 +29,10 @@ onBeforeUnmount(() => {
 });
 function onNote(e: Event) {
   const d = (e as CustomEvent<{ note: number; on: boolean; velocity?: number }>).detail;
-  if (d.on) session.noteOn(d.note, d.velocity ?? 100);
-  else session.noteOff(d.note);
+  if (d.on) {
+    session.usage?.tally('notes_screen');
+    session.noteOn(d.note, d.velocity ?? 100);
+  } else session.noteOff(d.note);
 }
 </script>
 
