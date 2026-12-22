@@ -161,9 +161,9 @@ function kitVirtual(): Plugin {
     configResolved(config) {
       serving = config.command === 'serve';
     },
-    // Read on each development page load so switching branches needs only a refresh.
+    // Stamp the browser editor at build time and on each development page load.
     transformIndexHtml(_, ctx) {
-      if (!ctx.server || resolve(ctx.filename) !== join(kit, 'index.html')) return;
+      if (resolve(ctx.filename) !== join(kit, 'index.html')) return;
       const { version } = JSON.parse(readFileSync(join(kit, 'package.json'), 'utf8'));
       return [
         {
