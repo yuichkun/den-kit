@@ -35,7 +35,7 @@ export interface EditorOptions {
 }
 
 // The editor cannot be mounted until we know which records belong to this window.
-export function showStartup(mount: EditorOptions['mount'], text: string) {
+function showStartup(mount: EditorOptions['mount'], text: string) {
   const failure = ref('');
   const pending = createApp({
     render: () =>

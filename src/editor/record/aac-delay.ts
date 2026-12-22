@@ -2,6 +2,7 @@
 // the sound, and how many differs from one encoder to another. A file that says the number lets a player skip
 // them, so that the sound is in step with the video. den-kit measures it: it encodes a click, decodes it
 // again, and looks where the click comes out.
+import { withDeadline } from '../../work/deadline.ts';
 import { AUDIO } from './format.ts';
 
 const FRAME = 1024;
@@ -26,6 +27,15 @@ export function delayOf(decoded: Float32Array): number {
   return Math.abs(decoded[peak] ?? 0) > 0.1 && delay > 0 && delay <= FRAME * 4 ? delay : 0;
 }
 
+async function processClick(codec: AudioEncoder | AudioDecoder, queue: () => void) {
+  try {
+    queue();
+    await withDeadline(10_000, () => codec.flush());
+  } finally {
+    if (codec.state !== 'closed') codec.close();
+  }
+}
+
 async function measure(): Promise<number> {
   const chunks: EncodedAudioChunk[] = [];
   let description: AllowSharedBufferSource | undefined;
@@ -36,45 +46,51 @@ async function measure(): Promise<number> {
       description ??= meta?.decoderConfig?.description;
     },
   });
-  encoder.configure(AUDIO);
-  const sound = click();
-  for (let at = 0; at < LENGTH; at += FRAME) {
-    const piece = new Float32Array(FRAME * 2);
-    piece.set(sound.subarray(at, at + FRAME));
-    piece.set(sound.subarray(at, at + FRAME), FRAME);
-    const data = new AudioData({
-      format: 'f32-planar',
-      sampleRate: AUDIO.sampleRate,
-      numberOfFrames: FRAME,
-      numberOfChannels: 2,
-      timestamp: Math.round((at / AUDIO.sampleRate) * 1e6),
-      data: piece,
-    });
-    encoder.encode(data);
-    data.close();
-  }
-  await encoder.flush();
-  encoder.close();
+  await processClick(encoder, () => {
+    encoder.configure(AUDIO);
+    const sound = click();
+    for (let at = 0; at < LENGTH; at += FRAME) {
+      const piece = new Float32Array(FRAME * 2);
+      piece.set(sound.subarray(at, at + FRAME));
+      piece.set(sound.subarray(at, at + FRAME), FRAME);
+      const data = new AudioData({
+        format: 'f32-planar',
+        sampleRate: AUDIO.sampleRate,
+        numberOfFrames: FRAME,
+        numberOfChannels: 2,
+        timestamp: Math.round((at / AUDIO.sampleRate) * 1e6),
+        data: piece,
+      });
+      try {
+        encoder.encode(data);
+      } finally {
+        data.close();
+      }
+    }
+  });
 
   const decoded: Float32Array[] = [];
   const decoder = new AudioDecoder({
     error: () => {},
     output(data) {
-      const left = new Float32Array(data.numberOfFrames);
-      data.copyTo(left, { planeIndex: 0, format: 'f32-planar' });
-      decoded.push(left);
-      data.close();
+      try {
+        const left = new Float32Array(data.numberOfFrames);
+        data.copyTo(left, { planeIndex: 0, format: 'f32-planar' });
+        decoded.push(left);
+      } finally {
+        data.close();
+      }
     },
   });
-  decoder.configure({
-    codec: AUDIO.codec,
-    sampleRate: AUDIO.sampleRate,
-    numberOfChannels: AUDIO.numberOfChannels,
-    description,
+  await processClick(decoder, () => {
+    decoder.configure({
+      codec: AUDIO.codec,
+      sampleRate: AUDIO.sampleRate,
+      numberOfChannels: AUDIO.numberOfChannels,
+      description,
+    });
+    for (const chunk of chunks) decoder.decode(chunk);
   });
-  for (const chunk of chunks) decoder.decode(chunk);
-  await decoder.flush();
-  decoder.close();
   const all = new Float32Array(decoded.reduce((sum, piece) => sum + piece.length, 0));
   let at = 0;
   for (const piece of decoded) {
@@ -86,8 +102,14 @@ async function measure(): Promise<number> {
 
 let measured: Promise<number> | null = null;
 
-/** The encoder's delay in samples, measured once; 0 where it cannot be measured. */
+/** Keep the delay in samples, or 0 where measurement is unsupported. A stall fails this start only. */
 export function aacDelay(): Promise<number> {
-  measured ??= measure().catch(() => 0);
+  measured ??= measure().catch(error => {
+    if (error instanceof DOMException && error.name === 'TimeoutError') {
+      measured = null;
+      throw error;
+    }
+    return 0;
+  });
   return measured;
 }

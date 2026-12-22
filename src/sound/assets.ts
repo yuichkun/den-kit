@@ -84,9 +84,20 @@ const DECODED_SAMPLES = 24 * 1024 * 1024;
  * An asset decoded at a sample rate, shared by everything that needs it (its length, its samples): null when its
  * contents are not audio, undefined when they are not here (a read that finds nothing is not kept, so contents that
  * arrive later are read when asked next). The few sounds in use are kept, up to DECODED_SAMPLES samples together, not
- * every one ever heard.
+ * every one ever heard. Live sound can keep playing after a timeout. A build needs to know if it timed out
+ * because its sample capacity cannot grow after it has been compiled.
  */
 export function decodedAsset(
+  key: string,
+  read: () => Promise<Uint8Array | null>,
+  sampleRate: number,
+  use: 'live' | 'build' = 'live',
+): Promise<Decoded | null | undefined> {
+  const decoding = sharedDecoding(key, read, sampleRate);
+  return use === 'build' ? decoding : decoding.catch(() => undefined);
+}
+
+function sharedDecoding(
   key: string,
   read: () => Promise<Uint8Array | null>,
   sampleRate: number,
@@ -107,7 +118,13 @@ export function decodedAsset(
     signal.throwIfAborted();
     return bytes ? decodeAudio(bytes, sampleRate) : undefined;
   })
-    .catch(() => undefined)
+    .catch(error => {
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        if (decodings.get(id) === entry) decodings.delete(id);
+        throw error;
+      }
+      return undefined;
+    })
     .then(audio => {
       if (audio === undefined) {
         if (decodings.get(id) === entry) decodings.delete(id);

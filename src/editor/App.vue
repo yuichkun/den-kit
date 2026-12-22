@@ -48,7 +48,8 @@ const codeView = ref<InstanceType<typeof CodeView> | null>(null);
 session.canLeave = () => codeView.value?.canLeave() ?? true;
 const codeStatus = computed(() => {
   const state = session.pod?.status.value.is;
-  if (!session.pod?.available || !state || state === 'ready' || state === 'off') return;
+  if (!state || state === 'ready' || state === 'off') return;
+  if (state === 'unavailable' && !session.pod?.available) return;
   return state === 'failed' || state === 'unavailable'
     ? 'Code tools need attention'
     : 'Preparing code tools';

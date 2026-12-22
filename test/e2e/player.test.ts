@@ -1014,6 +1014,63 @@ export default part({ mount(root, kit) {
     await page.close();
   });
 
+  it('exports the work without a truncated build when sizing a sound times out, then retries', async () => {
+    const { page, errors } = await openKit(h);
+    try {
+      await waitCompiled(page);
+      await page.clock.install();
+      const wav = toneWav(0.5, 96000);
+      await page.evaluate(async wav => {
+        const k = (window as any).__kit;
+        await k.addAssetFile(new File([new Uint8Array(wav)], 'slow.wav', { type: 'audio/wav' }));
+        // The live sound starts this decode. Export needs the same length.
+        const decode = OfflineAudioContext.prototype.decodeAudioData;
+        OfflineAudioContext.prototype.decodeAudioData = () => {
+          OfflineAudioContext.prototype.decodeAudioData = decode;
+          (window as any).decoding = true;
+          return new Promise<AudioBuffer>(() => {});
+        };
+        const result = k.commit([
+          {
+            op: 'addNode',
+            node: { id: 'smp', type: 'den.samplePlayer', config: { sound: 'assets/slow.wav' } },
+          },
+          {
+            op: 'connect',
+            from: { node: 'smp', port: 'out' },
+            to: { node: 'out1', port: 'left' },
+            replace: true,
+          },
+        ]);
+        if (!result.ok) throw new Error(result.error.message);
+      }, wav);
+      await page.waitForFunction(() => (window as any).decoding);
+      const download = async (stall: boolean) => {
+        await page.getByTestId('patch-menu').click();
+        const file = page.waitForEvent('download');
+        await page.getByRole('button', { name: 'Export', exact: true }).click();
+        if (stall) await page.clock.fastForward(90_001);
+        return entriesOf(readFileSync(await (await file).path()));
+      };
+      const first = await download(true);
+      await page
+        .getByTestId('toast')
+        .filter({ hasText: /no playable build.*slow\.wav.*timed out/i })
+        .waitFor();
+      assert.ok(!first.has('build/build.json'));
+      const hash = json(first.get('work.json')).document.files['assets/slow.wav'].hash;
+      assert.deepEqual(first.get(`contents/${hash}`), new Uint8Array(wav));
+      const retry = await download(false);
+      assert.equal(
+        json(retry.get('build/build.json')).processor.assetFrames['assets/slow.wav'],
+        96000,
+      );
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it(
     'plays a sound longer than 1.4 s to its end, its Sampler sized as in the editor',
     { timeout: 300000 },

@@ -205,12 +205,55 @@ describe('edits during project startup', () => {
 });
 
 describe('project file synchronization', () => {
+  const part = 'src/parts/mine.ts';
+  const text = 'export default { mount() { return 1; } };';
+
+  async function failEdit(h: ReturnType<typeof harness>) {
+    const doc = h.session.doc as Ref<PatchDocument>;
+    vi.spyOn(h.host, 'writeFile').mockRejectedValueOnce(new Error('Disk full'));
+    doc.value = { ...doc.value, files: { ...doc.value.files, [part]: { text } } };
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.pod.status.value).toMatchObject({ is: 'failed', retry: 'sync' });
+    expect(h.files.get('/home/test/work/' + part)).not.toBe(text);
+  }
+
+  it('keeps stale files blocked across a builder restart until the edit reaches disk', async () => {
+    const h = harness();
+    await boot(h);
+    await failEdit(h);
+    h.starts.at(-1)!.crash();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.starts).toHaveLength(2);
+    const land = vi.fn(() => ({ ok: true as const }));
+    h.session.commit = land;
+    await expect(h.pod.readFile(part)).rejects.toThrow(/update the project files/);
+    await expect(h.pod.runForYou('cat ' + part)).rejects.toThrow(/update the project files/);
+    expect(land).not.toHaveBeenCalled();
+    expect(h.pod.status.value).toMatchObject({ is: 'failed', retry: 'sync' });
+    expect(h.pod.retryable).toBe(true);
+    await h.pod.retry();
+    expect(await h.pod.readFile(part)).toBe(text);
+    expect(h.pod.status.value.is).toBe('ready');
+    expect(h.starts).toHaveLength(2);
+  });
+
+  it('restores a builder timeout after retrying a failed document write', async () => {
+    const h = harness('hang');
+    await boot(h, 181_000);
+    const timeout = h.pod.status.value;
+    expect(statusMessage(timeout)).toMatch(/builder did not start/);
+    await failEdit(h);
+    await h.pod.retry();
+    expect(await h.pod.readFile(part)).toBe(text);
+    expect(h.pod.status.value).toEqual(timeout);
+    expect(h.pod.retryable).toBe(false);
+    expect(h.starts).toHaveLength(1);
+  });
+
   it('blocks queued commands and readback when a pending write fails, until retry', async () => {
     const h = harness();
     await boot(h);
     const doc = h.session.doc as Ref<PatchDocument>;
-    const part = 'src/parts/mine.ts';
-    const text = 'export default { mount() { return 1; } };';
     const write = h.host.writeFile.bind(h.host);
     let fail!: (error: Error) => void;
     h.host.writeFile = () =>

@@ -178,8 +178,10 @@ const NPM_INSTALL =
   'npm install --ignore-scripts --registry=https://registry.npmjs.org/ --no-audit --no-fund';
 
 export class PodSession {
-  /** Where the pod stands. Only `set` changes it. */
-  readonly status = shallowRef<PodStatus>({ is: 'off' });
+  /** File writes can fail independently of the builder, which can also restart on its own. */
+  private toolsStatus: PodStatus = { is: 'off' };
+  private fileStatus: PodStatus | null = null;
+  readonly status = shallowRef<PodStatus>(this.toolsStatus);
   readonly log = shallowRef<PodLogEntry[]>([]);
   /** The end of what the project builder printed. */
   readonly builderOutput = ref('');
@@ -347,6 +349,7 @@ export class PodSession {
     this.builder = null;
     this.work = null;
     this.syncQueued = false;
+    this.setFileStatus(null);
     this.controlsText = '';
     this.repository = null;
     this.known.clear();
@@ -406,7 +409,7 @@ export class PodSession {
       this.stopWatch?.();
       this.stopWatch = null;
       const written = this.session.doc.value;
-      await this.writeAll(false);
+      await this.syncFiles();
       await this.finishStartup(written);
       return host;
     }, 'sync');
@@ -488,7 +491,7 @@ export class PodSession {
   private builderReady() {
     if (
       this.stopWatch &&
-      this.status.value.is === 'starting' &&
+      this.toolsStatus.is === 'starting' &&
       this.builder?.running &&
       !this.installFailed
     )
@@ -496,6 +499,17 @@ export class PodSession {
   }
 
   private set(status: PodStatus) {
+    this.toolsStatus = status;
+    this.showStatus();
+  }
+
+  private setFileStatus(status: PodStatus | null) {
+    this.fileStatus = status;
+    this.showStatus();
+  }
+
+  private showStatus() {
+    const status = this.otherWork() ? this.toolsStatus : (this.fileStatus ?? this.toolsStatus);
     this.status.value =
       this.host?.closed && !this.otherWork() && status.is !== 'syncing'
         ? {
@@ -513,9 +527,8 @@ export class PodSession {
       if (this.otherWork() || work !== this.session.doc.value.id)
         throw new Error('The work changed.');
       // A preceding write may have failed while this job waited. Never read stale files back into the work.
-      const status = this.status.value;
-      if (kind !== 'sync' && status.is === 'failed' && status.retry === 'sync')
-        throw new Error(status.message);
+      if (kind !== 'sync' && this.fileStatus?.is === 'failed')
+        throw new Error(this.fileStatus.message);
       return job();
     });
     this.queue = run.catch(() => undefined);
@@ -534,22 +547,19 @@ export class PodSession {
 
   private async syncFiles() {
     const host = this.host!;
-    const status = this.status.value;
-    const retry = status.is === 'failed' && status.retry === 'sync';
     const syncing: PodStatus = { is: 'syncing', message: 'Updating project files…' };
     // Most edits take no time in the project. Avoid blinking on every turn of a knob.
-    if (retry && this.builder?.running) this.set(syncing);
+    if (this.fileStatus?.is === 'failed') this.setFileStatus(syncing);
     const timer = setTimeout(() => {
-      if (this.status.value.is === 'ready' && !this.otherWork()) this.set(syncing);
+      if (this.status.value.is === 'ready' && !this.otherWork()) this.setFileStatus(syncing);
     }, 300);
     try {
       await this.writeAll(false);
-      if (this.status.value === syncing && !this.otherWork() && this.builder?.running)
-        this.set(READY);
+      this.setFileStatus(null);
       return host;
     } catch (error) {
       if (!this.otherWork() && !this.disposed)
-        this.set({
+        this.setFileStatus({
           is: 'failed',
           message: 'Code tools could not update the project files.',
           fix: 'Your edits are in the work. Retry code tools to update the preview.',
@@ -1337,7 +1347,7 @@ export class PodSession {
     // its marker before npm runs so Undo can reinstall the last working set.
     if (!first && !this.installFailed && pkg === this.installedFor) return;
     const started = performance.now();
-    const ready = this.status.value.is === 'ready';
+    const ready = this.toolsStatus.is === 'ready';
     const paused = !first && !!this.builder?.running;
     this.set({ is: 'installing', message: 'Installing project dependencies…' });
     let r: PodRunResult;

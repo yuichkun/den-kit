@@ -63,6 +63,22 @@ describe('BridgeClient', () => {
     expect(c.detail.value).toMatch(/dev/);
   });
 
+  it('allows another attempt when the page server did not return an initial token', async () => {
+    const { bridge } = await setup();
+    let calls = 0;
+    const c = client(bridge, {
+      token: null,
+      fetchToken: async () => (++calls > 1 ? bridge.token : null),
+    });
+    c.start();
+    await until(() => c.state.value !== 'connecting');
+    expect(c.state.value).toBe('offline');
+    expect(c.detail.value).toContain('try again');
+    c.retryNow();
+    await until(() => c.online);
+    expect(calls).toBe(2);
+  });
+
   it('reports a disconnected bridge, refuses offline sends and reconnects when it returns', async () => {
     const first = await setup({ token: 'fixed' });
     const port = first.bridge.port;

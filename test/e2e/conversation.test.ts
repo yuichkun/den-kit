@@ -278,6 +278,31 @@ describe('attachments and the conversation', () => {
   });
 });
 
+it('opens the editor while AI is unavailable and retries a stalled initial connection', async () => {
+  const { page, errors } = await openKit(h);
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    let first = true;
+    window.fetch = (input, init) => {
+      if (first && input === '/__kit/token') {
+        first = false;
+        return new Promise<Response>(() => {});
+      }
+      return fetch(input, init);
+    };
+  });
+  await reloadKit(page);
+  await page.getByTestId('start-overlay').click();
+  const status = page.getByTestId('ai-status');
+  await status.getByText('Connecting…').waitFor();
+  await page.clock.fastForward(11_000);
+  await status.getByRole('button', { name: /AI offline/ }).click();
+  await page.waitForFunction(() => window.__kit.llm?.ready);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 it('shows a stalled AI connection and unavailable history, then lets the person retry both', async () => {
   const { page, errors } = await openKit(h);
   await page.clock.install();

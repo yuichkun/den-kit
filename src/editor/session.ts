@@ -1466,10 +1466,14 @@ export class KitSession {
     await Promise.all([...unknown].map(([key, meta]) => this.framesOfSound(key, meta)));
   }
   /** A sound's length, decoded if need be: undefined while its contents are not here (asked again next time). */
-  private async framesOfSound(key: string, meta: AssetMeta): Promise<number | undefined> {
+  private async framesOfSound(
+    key: string,
+    meta: AssetMeta,
+    use: 'live' | 'build' = 'live',
+  ): Promise<number | undefined> {
     const known = this.soundFrames.get(key);
     if (known !== undefined) return known;
-    const audio = await decodedAsset(key, () => this.assets.read(meta), SOUND_RATE);
+    const audio = await decodedAsset(key, () => this.assets.read(meta), SOUND_RATE, use);
     if (audio === undefined) return undefined;
     this.soundFrames.set(key, audio?.length ?? 0);
     return audio?.length ?? 0;
@@ -1482,7 +1486,11 @@ export class KitSession {
       const meta = path ? files[path] : undefined;
       const key = meta ? (meta.hash ?? meta.url ?? '') : '';
       if (!meta || !key || slot.kind === 'bytes' || path in frames) continue;
-      const n = await this.framesOfSound(key, meta);
+      const n = await this.framesOfSound(key, meta, 'build').catch(error => {
+        if (error instanceof Error && error.name === 'TimeoutError')
+          throw new DOMException(`Reading "${path}" timed out. Try again.`, 'TimeoutError');
+        throw error;
+      });
       if (n) frames[path] = n;
     }
     return frames;

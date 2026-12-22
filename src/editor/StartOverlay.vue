@@ -43,7 +43,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', key, true));
         <span class="logo"><i v-for="k in 8" :key="k" /></span>den-kit
       </div>
       <template v-if="state === 'off' || state === 'starting'">
-        <h1 role="status">
+        <h1 aria-live="polite">
           <ActivityIndicator v-if="state === 'starting'" />{{
             state === 'starting' ? 'Starting…' : 'Click anywhere to start'
           }}

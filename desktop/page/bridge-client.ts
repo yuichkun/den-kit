@@ -22,12 +22,12 @@ export interface SocketLike {
 }
 
 export interface BridgeClientOptions {
-  /** The bridge's per-launch token (from the host's preload, or fetchBridgeToken); null when no bridge was started. */
+  /** A per-launch token from the host. A page without one needs a token source to connect. */
   token: string | null;
   url?: string;
   tab?: string;
   createSocket?: (url: string) => SocketLike;
-  /** Re-read the token after a bridge restart (fetchBridgeToken by default). */
+  /** Read an initial token from the page server and refresh it after a bridge restart. */
   fetchToken?: typeof fetchBridgeToken;
   backoff?: { baseMs: number; maxMs: number };
 }
@@ -54,7 +54,8 @@ export class BridgeClient {
   private readonly url: string;
   private readonly tab: string;
   private readonly createSocket: (url: string) => SocketLike;
-  private readonly fetchToken: typeof fetchBridgeToken;
+  private readonly fetchToken?: typeof fetchBridgeToken;
+  private tokenRequest = 0;
   private readonly backoff: { baseMs: number; maxMs: number };
   constructor(options: BridgeClientOptions) {
     this.token = options.token;
@@ -62,7 +63,7 @@ export class BridgeClient {
     this.tab = options.tab ?? crypto.randomUUID();
     this.createSocket =
       options.createSocket ?? (url => new WebSocket(url) as unknown as SocketLike);
-    this.fetchToken = options.fetchToken ?? fetchBridgeToken;
+    this.fetchToken = options.fetchToken;
     this.backoff = options.backoff ?? { baseMs: 500, maxMs: 10000 };
   }
 
@@ -72,7 +73,7 @@ export class BridgeClient {
 
   start() {
     if (!this.stopped) return;
-    if (!this.token) {
+    if (!this.token && !this.fetchToken) {
       this.state.value = 'disabled';
       this.detail.value =
         'Bridge offline: start the editor with `vp run dev` to enable the bridge.';
@@ -84,6 +85,7 @@ export class BridgeClient {
 
   stop() {
     this.stopped = true;
+    this.tokenRequest++;
     clearTimeout(this.welcomeTimer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
@@ -103,6 +105,10 @@ export class BridgeClient {
   // ---- connection ------------------------------------------------------------
   private open() {
     if (this.stopped) return;
+    if (!this.token) {
+      void this.refreshToken();
+      return;
+    }
     this.state.value = 'connecting';
     let socket: SocketLike;
     try {
@@ -191,12 +197,18 @@ export class BridgeClient {
   }
 
   private async refreshToken() {
+    const request = ++this.tokenRequest;
     this.state.value = 'connecting';
-    const fresh = await withDeadline(10_000, this.fetchToken).catch(() => null);
-    if (this.stopped) return;
+    const fresh = await withDeadline(10_000, this.fetchToken ?? fetchBridgeToken).catch(() => null);
+    if (this.stopped || request !== this.tokenRequest) return;
     if (fresh && fresh !== this.token) {
       this.token = fresh;
-      this.scheduleRetry('bridge restarted; reconnecting…', 0);
+      this.open();
+      return;
+    }
+    if (!this.token) {
+      this.state.value = 'offline';
+      this.detail.value = 'Could not connect to AI. Click the AI status to try again.';
       return;
     }
     this.refuse('bridge rejected this page’s token. Reload the page.');
@@ -225,7 +237,7 @@ export class BridgeClient {
 
   /** Reconnect now (e.g. after the user restarted dev). */
   retryNow() {
-    if (this.state.value === 'online' || this.stopped) return;
+    if (this.state.value === 'online' || this.state.value === 'connecting' || this.stopped) return;
     this.attempt = 0;
     this.scheduleRetry(this.detail.value, 0);
   }
