@@ -1,0 +1,25 @@
+/* Keep the editor logo's colors and proportions at four times its toolbar size. */
+.launch-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  background: var(--app-canvas);
+  color: var(--text-primary);
+  font: 700 32px/36px var(--font-ui);
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  user-select: none;
+}
+.launch-splash .logo {
+  grid-template-columns: repeat(4, 16px);
+  gap: 8px;
+  margin: 0;
+}
+.launch-splash .logo i {
+  width: 16px;
+  height: 16px;
+}

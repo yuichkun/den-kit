@@ -283,6 +283,7 @@ async function checkDesktop() {
       node: typeof (window as unknown as { require?: unknown }).require,
       workspace: kit.pod?.kind,
       runtimeFields: Object.keys(window.denKitShell!.runtime).sort(),
+      firstLaunch: window.denKitShell!.runtime.firstLaunch,
       speechRecognition: typeof (window as unknown as { webkitSpeechRecognition?: unknown })
         .webkitSpeechRecognition,
     };
@@ -293,7 +294,8 @@ async function checkDesktop() {
   assert.equal(facts.secure, true);
   assert.equal(facts.node, 'undefined');
   assert.equal(facts.workspace, 'browserpod');
-  assert.deepEqual(facts.runtimeFields, ['build', 'data', 'device', 'token']);
+  assert.deepEqual(facts.runtimeFields, ['build', 'data', 'device', 'firstLaunch', 'token']);
+  assert.equal(facts.firstLaunch, true);
   const bundle = await app.evaluate(({ app }) => ({
     packaged: app.isPackaged,
     version: app.getVersion(),
@@ -710,6 +712,7 @@ async function checkDesktop() {
   const reopened = await app.firstWindow();
   reopened.setDefaultTimeout(STEP_TIMEOUT);
   await reopened.waitForFunction(() => !!(window as unknown as { __kit?: unknown }).__kit);
+  assert.equal(await reopened.evaluate(() => window.denKitShell!.runtime.firstLaunch), false);
   const restored = await reopened.evaluate(async () => {
     const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession }).__kit;
     return {

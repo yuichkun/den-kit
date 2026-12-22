@@ -11,6 +11,7 @@ export interface DesktopInfo {
 }
 export interface DesktopRuntime {
   build: AppBuild;
+  firstLaunch: boolean;
   token: string;
   /** What the release says about the data den-kit may send; null when it sends none. */
   data: DataSettings | null;
