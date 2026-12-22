@@ -175,6 +175,37 @@ it('signs in, shares, updates the same link on request and stops sharing', async
   assert.equal(updated.nodes.cut1.values.hz, 444);
   assert.equal(updated.files['src/parts/light.ts'], undefined);
   assert.equal(files.has('assets/lost.bin'), false);
+
+  // A codebox can name a file that has never been added to the work.
+  await page.evaluate(() => {
+    const code = `import { defineSubgraph, f32, i32, type Node } from '@unworklet/core';
+import { bytes } from '@den-kit/assets';
+export default defineSubgraph(() => {
+  const table = bytes('assets/table.bin');
+  return { tick: (i: { in: Node<'f32'> }) => ({ out: i.in.add(f32(table.at(i32(0)))) }) };
+});`;
+    const edit = window.__kit.commit([
+      { op: 'addNode', node: { id: 'box1', type: 'kit.codebox', code } },
+      {
+        op: 'connect',
+        from: { node: 'box1', port: 'out' },
+        to: { node: 'out1', port: 'left' },
+        replace: true,
+      },
+    ]);
+    if (!edit.ok) throw Error(edit.error.message);
+  });
+  await button('Update share').click();
+  await alert.filter({ hasText: /assets\/table\.bin.*add the missing file/i }).waitFor();
+  assert.equal(uploads, 2);
+  assert.equal(await link.inputValue(), url);
+  await page.evaluate(() => window.__kit.addAssetFile(new File(['data'], 'table.bin')));
+  await button('Update share').click();
+  await dialog.getByText('Share updated.').waitFor();
+  assert.equal(uploads, 3);
+  assert.equal(await link.inputValue(), url);
+  assert.equal(new TextDecoder().decode(files.get('assets/table.bin')), 'data');
+
   page.once('dialog', d => d.accept());
   await button('Stop sharing').click();
   await button('Share').waitFor();

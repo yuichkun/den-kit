@@ -82,7 +82,8 @@ export async function buildPlayable(session: KitSession, doc: PatchDocument, sha
   const output = session.output.value;
   const notes: string[] = [];
   const missing: string[] = [];
-  const assets = Object.values(assetsOf(doc.files));
+  const assetsByPath = assetsOf(doc.files);
+  const assets = Object.values(assetsByPath);
   const needsParts = Object.keys(textFiles(doc.files)).some(p => p.startsWith('src/parts/'));
   const steps = [
     'sound',
@@ -119,6 +120,10 @@ export async function buildPlayable(session: KitSession, doc: PatchDocument, sha
     );
   if (share) {
     for (const { slot, path } of currentAssets(doc, session.catalog, generated)) {
+      if (slot.kind === 'bytes' && !Object.hasOwn(assetsByPath, path))
+        throw new BuildError(
+          `A codebox needs "${path}". Add the missing file or fix the path and try again.`,
+        );
       if (path && slot.kind !== 'bytes' && !assetFrames[path])
         throw new BuildError(
           `Could not read ${path} as audio. Check the sound file and try again.`,
