@@ -42,6 +42,32 @@ describe('the work file container', () => {
     expect(() => readZip(count, limits)).toThrow(/at most 10/);
   });
 
+  it('says what is wrong with what it refuses: no work file, a damaged one, or one that holds too much', () => {
+    const why = (bytes: Uint8Array) => {
+      try {
+        readZip(bytes, limits);
+      } catch (error) {
+        return error instanceof ZipError ? error.why : error;
+      }
+      return null;
+    };
+    expect(why(text('short'))).toBe('not-a-work');
+    expect(why(text('not a zip at all, just some text'))).toBe('not-a-work');
+    const zip = writeZip([{ path: 'a.txt', data: text('hello') }]);
+    const flipped = zip.slice();
+    flipped[30 + 'a.txt'.length] ^= 0xff;
+    expect(why(flipped)).toBe('damaged');
+    expect(why(writeZip([{ path: '../evil', data: text('') }]))).toBe('damaged');
+    expect(why(writeZip([{ path: 'big.bin', data: new Uint8Array(2000) }]))).toBe('too-large');
+    const many = Array.from({ length: 5 }, (_, i) => ({
+      path: `f${i}`,
+      data: new Uint8Array(1000),
+    }));
+    expect(why(writeZip(many))).toBe('too-large');
+    const count = Array.from({ length: 11 }, (_, i) => ({ path: `f${i}`, data: text('') }));
+    expect(why(writeZip(count))).toBe('too-large');
+  });
+
   it('an entry with a limit of its own may hold more than the others', () => {
     const zip = writeZip([
       { path: 'work.json', data: new Uint8Array(2000) },

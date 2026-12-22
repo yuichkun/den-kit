@@ -64,6 +64,7 @@ const selectedEdges = computed({
 });
 /** The patch's snap grid (docs/design-system.md): a module dragged or added lands on it. */
 const GRID = 12;
+const MAX_ZOOM = 2;
 type Point = { x: number; y: number };
 const onGrid = (p: Point): Point => ({
   x: Math.round(p.x / GRID) * GRID,
@@ -494,7 +495,7 @@ function onKey(e: KeyboardEvent) {
   }
 }
 function fit() {
-  void flow.fitView({ padding: 0.08, maxZoom: 1, duration: 200 });
+  fitWhenDrawn({ padding: 0.08, maxZoom: 1, duration: 200 });
 }
 
 // ---- parts ------------------------------------------------------------------------
@@ -874,7 +875,7 @@ defineExpose({ openPalette, fit });
         :delete-key-code="null"
         :pan-activation-key-code="null"
         :min-zoom="minZoom"
-        :max-zoom="2"
+        :max-zoom="MAX_ZOOM"
         :selection-key-code="true"
         :pan-on-drag="[1, 2]"
         :pan-on-scroll="true"
@@ -915,6 +916,31 @@ defineExpose({ openPalette, fit });
       </VueFlow>
       <InkLayer v-if="session.requests" view="patch" :viewport="flow.viewport.value" />
       <InkToolbar v-if="session.requests && inking" view="patch" />
+      <div
+        v-if="!palette"
+        class="patch-zoom"
+        role="group"
+        aria-label="Patch zoom"
+        @keydown.tab.stop
+      >
+        <span>Zoom</span>
+        <button
+          aria-label="Zoom out"
+          :title="`Zoom out (${keyName('mod+-')})`"
+          :disabled="flow.viewport.value.zoom <= minZoom"
+          @click="flow.zoomOut()"
+        >
+          −
+        </button>
+        <button
+          aria-label="Zoom in"
+          :title="`Zoom in (${keyName('mod+=')})`"
+          :disabled="flow.viewport.value.zoom >= MAX_ZOOM"
+          @click="flow.zoomIn()"
+        >
+          +
+        </button>
+      </div>
       <Palette
         v-if="palette"
         :at="{ x: palette.x, y: palette.y }"
@@ -974,6 +1000,7 @@ defineExpose({ openPalette, fit });
 }
 .sound-view {
   position: relative;
+  isolation: isolate;
   flex: 1;
   outline: none;
   background: var(--app-canvas);
@@ -1032,6 +1059,29 @@ defineExpose({ openPalette, fit });
   border: 1px dashed color-mix(in srgb, var(--selection) 60%, transparent);
   background: transparent;
   pointer-events: none;
+}
+.patch-zoom {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 8px;
+  background: var(--app-chrome);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-panel);
+  font-family: var(--font-control);
+  font-size: 13px;
+  text-transform: var(--case-control);
+  letter-spacing: var(--tracking-control);
+}
+.patch-zoom button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 16px;
 }
 .sound-view .crumbs {
   position: absolute;

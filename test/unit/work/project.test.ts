@@ -244,6 +244,10 @@ describe("the work's files in the document", () => {
     const text = JSON.parse(serializeDocument(starter('bass', catalog)));
     text.version = 4;
     const parsed = parseDocument(JSON.stringify(text), catalog);
-    expect(parsed).toEqual({ ok: false, error: expect.stringMatching(/earlier preview/) });
+    expect(parsed).toEqual({
+      ok: false,
+      error: expect.stringMatching(/earlier preview/),
+      why: 'older',
+    });
   });
 });

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { createPackage } from '@electron/asar';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -19,7 +20,11 @@ import {
   packageNames,
   parseUpdateInfo,
 } from '../../scripts/check-desktop-artifacts.ts';
-import { releasePullRequest, type PullRequestSummary } from '../../scripts/release-pr.ts';
+import {
+  mergedPullNumber,
+  releasePullRequest,
+  type PullRequestSummary,
+} from '../../scripts/release-pr.ts';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -103,20 +108,27 @@ describe('release checks', () => {
     }
     const mac = jobs.build.steps.map((step: { run?: string }) => step.run).join('\n');
     expect(mac).toContain('-c.forceCodeSigning=true');
-    expect(mac).toContain('desktop:check-artifacts release --notarized --account');
-    const account = {
+    expect(mac).toContain('desktop:check-artifacts release --notarized --account --data');
+    // What a release says of its deployment: the account service, who receives data, and where
+    // crash reports go as which environment.
+    const deployment = {
       KIT_ACCOUNT_API: '${{ vars.KIT_ACCOUNT_API }}',
       KIT_WEB_ORIGIN: '${{ vars.KIT_WEB_ORIGIN }}',
+      KIT_DATA_RECEIVER: '${{ vars.KIT_DATA_RECEIVER }}',
+      KIT_DATA_CONTACT: '${{ vars.KIT_DATA_CONTACT }}',
+      KIT_DATA_POLICY: '${{ vars.KIT_DATA_POLICY }}',
+      KIT_CRASH_REPORTS: '${{ vars.KIT_CRASH_REPORTS }}',
+      KIT_CRASH_ENVIRONMENT: '${{ vars.KIT_CRASH_ENVIRONMENT }}',
     };
     expect(jobs.build.steps).toContainEqual(
       expect.objectContaining({
         run: expect.stringContaining('vp run desktop:build'),
-        env: expect.objectContaining(account),
+        env: expect.objectContaining(deployment),
       }),
     );
     expect(jobs['build-windows'].steps).toContainEqual({
       run: 'npm run desktop:build',
-      env: account,
+      env: deployment,
     });
     const installers = jobs['build-windows'].steps.filter(
       (step: { run?: string }) => step.run === 'node scripts/package-desktop.ts windows-release',
@@ -133,7 +145,7 @@ describe('release checks', () => {
     });
     expect(jobs['build-windows'].steps).toContainEqual(
       expect.objectContaining({
-        run: 'npm run desktop:check-artifacts -- release --windows-release --account',
+        run: 'npm run desktop:check-artifacts -- release --windows-release --account --data',
         env: expect.objectContaining({ WINDOWS_SIGNING: '${{ vars.WINDOWS_SIGNING }}' }),
       }),
     );
@@ -165,6 +177,116 @@ describe('release checks', () => {
     expect(publish).toMatch(
       /release-assets --verify[\s\S]+git tag [\s\S]+release-publish.ts release-assets/,
     );
+  });
+
+  it('gives Sentry the source maps of all three builds before publishing', () => {
+    const yaml = createRequire(import.meta.url)('js-yaml');
+    const workflow = (name: string) =>
+      yaml.load(
+        readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8'),
+      ).jobs;
+    const jobs = workflow('release');
+    const ci = workflow('ci');
+    // Each build gathers the source maps of its own code, under a name the published files do not match.
+    for (const [job, build, name, checked] of [
+      ['build', '.desktop-build/app', 'mac', 'desktop-package'],
+      ['build-windows', '.desktop-build/app', 'win', 'windows-installer'],
+      ['build-web', 'dist-web', 'web', 'suites'],
+    ] as const) {
+      expect(jobs[job].steps).toContainEqual(
+        expect.objectContaining({
+          run: `node scripts/source-maps.ts ${build} source-maps/${name}`,
+        }),
+      );
+      expect(jobs[job].steps).toContainEqual(
+        expect.objectContaining({
+          with: expect.objectContaining({
+            name: `den-kit-source-maps-${name}-\${{ github.sha }}`,
+            path: 'source-maps',
+          }),
+        }),
+      );
+      // CI gathers them from the same build, so that a pull request fails before a release would.
+      expect(ci[checked].steps.map((step: { run?: string }) => step.run).join('\n')).toContain(
+        `node scripts/source-maps.ts ${build} `,
+      );
+    }
+    // One job holds the token that may upload them, and nothing is published until it has.
+    const upload = jobs['source-maps'];
+    expect(upload.needs).toEqual(expect.arrayContaining(['build', 'build-windows', 'build-web']));
+    expect(upload.environment).toBe('release');
+    expect(upload.permissions).toEqual({ contents: 'read' });
+    // It installs the CLI without running any dependency's install script.
+    expect(upload.steps.map((step: { run?: string }) => step.run)).toContain(
+      'npm ci --ignore-scripts',
+    );
+    expect(upload.steps).toContainEqual(
+      expect.objectContaining({
+        with: {
+          pattern: 'den-kit-source-maps-*-${{ github.sha }}',
+          'merge-multiple': true,
+          path: 'source-maps',
+        },
+      }),
+    );
+    expect(upload.steps.at(-1).env).toEqual({
+      SENTRY_AUTH_TOKEN: '${{ secrets.SENTRY_AUTH_TOKEN }}',
+      SENTRY_ORG: '${{ vars.SENTRY_ORG }}',
+      SENTRY_PROJECT: '${{ vars.SENTRY_PROJECT }}',
+      // The upload is all the CLI sends: not its own telemetry, and no check for a newer version.
+      SENTRY_CLI_NO_TELEMETRY: '1',
+      SENTRY_CLI_NO_UPDATE_CHECK: '1',
+    });
+    expect(jobs.publish.needs).toContain('source-maps');
+    const withToken = Object.values<{ steps?: { env?: object }[] }>(jobs).flatMap(job =>
+      (job.steps ?? []).filter(step =>
+        JSON.stringify(step.env ?? {}).includes('SENTRY_AUTH_TOKEN'),
+      ),
+    );
+    expect(withToken).toEqual([upload.steps.at(-1)]);
+  });
+
+  it('uploads no source map unless the release names the token, the organization and the project', () => {
+    const { jobs } = createRequire(import.meta.url)('js-yaml').load(
+      readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8'),
+    );
+    const script: string = jobs['source-maps'].steps.at(-1).run;
+    // The step's script as GitHub runs it, with a stand-in for Sentry's CLI that records how it is called.
+    const dir = mkdtempSync(join(tmpdir(), 'den-kit-source-maps-step-'));
+    roots.push(dir);
+    const calls = join(dir, 'calls');
+    const cli = '#!/bin/sh\necho "$@" >> "$CALLS"\n[ "$3" != "$REFUSED" ]\n';
+    writeFileSync(join(dir, 'sentry'), cli, { mode: 0o755 });
+    const run = (values: Record<string, string>) => {
+      rmSync(calls, { force: true });
+      const r = spawnSync('bash', ['-e', '-c', script], {
+        env: { PATH: `${dir}:${process.env.PATH}`, CALLS: calls, ...values },
+        encoding: 'utf8',
+      });
+      return {
+        status: r.status,
+        error: r.stderr,
+        calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [],
+      };
+    };
+    const all = { SENTRY_AUTH_TOKEN: 'token', SENTRY_ORG: 'org', SENTRY_PROJECT: 'project' };
+    // One upload for each build, under the names the build jobs gather them by.
+    expect(run(all)).toMatchObject({
+      status: 0,
+      calls: ['mac', 'win', 'web'].map(build => `sourcemap upload source-maps/${build}`),
+    });
+    // An upload that fails stops the step, so the job fails and nothing is published.
+    expect(run({ ...all, REFUSED: 'source-maps/win' })).toMatchObject({
+      status: 1,
+      calls: ['mac', 'win'].map(build => `sourcemap upload source-maps/${build}`),
+    });
+    // Sentry's CLI would look for a missing organization or project itself.
+    for (const name of Object.keys(all)) {
+      const result = run({ ...all, [name]: '' });
+      expect(result.status).not.toBe(0);
+      expect(result.error).toContain(`${name}: is not set`);
+      expect(result.calls).toEqual([]);
+    }
   });
 
   it('runs code diagnostics and the AI delay scenario on both platforms for releases', () => {
@@ -450,5 +572,14 @@ describe('release pull request of a push to main', () => {
   ];
   it.each(ignored)('publishes nothing for %s', (_, changes) => {
     expect(releasePullRequest([pull(changes)], sha, repository)).toBeNull();
+  });
+
+  it.each([
+    ['Merge pull request #328 from yuichkun/release/v0.10.0', 328],
+    ['Merge pull request #7 from someone/den-kit', 7],
+    ['Keep the last change when a browser page closes (#325)', null],
+    ['Revert "Merge pull request #12 from yuichkun/feature"', null],
+  ])('reads the pull request number in %j as %s', (subject, number) => {
+    expect(mergedPullNumber(subject)).toBe(number);
   });
 });

@@ -28,8 +28,53 @@ it('refuses origins it cannot use', async () => {
     ).rejects.toThrow('answerPage needs origins');
 });
 
+it('gives the page what the deployment says about the data den-kit may send', async () => {
+  const crashReports = { dsn: 'https://key@reports.test/7', environment: 'staging' };
+  const data = {
+    receiver: 'Example & Co.',
+    contact: 'data@example.test',
+    policy: 'https://example.test/privacy',
+    crashReports,
+  };
+  const response = await answerPage(
+    new Request(pageOrigins.page + '/'),
+    { ...pageOrigins, data },
+    pageFiles,
+  );
+  expect(await response.text()).toContain(
+    '<meta name="den-kit-data-receiver" content="Example &amp; Co."><meta name="den-kit-data-contact" content="data@example.test"><meta name="den-kit-data-policy" content="https://example.test/privacy"><meta name="den-kit-crash-reports" content="https://key@reports.test/7"><meta name="den-kit-crash-environment" content="staging"></head>',
+  );
+  const none = await answerPage(
+    new Request(pageOrigins.page + '/'),
+    { ...pageOrigins, data: { ...data, crashReports: null } },
+    pageFiles,
+  );
+  expect(await none.text()).not.toContain('<meta name="den-kit-crash-');
+  for (const bad of [
+    { ...data, receiver: '' },
+    { ...data, contact: 'not an address' },
+    { ...data, policy: 'http://example.test/privacy' },
+    { ...data, crashReports: { ...crashReports, dsn: 'http://key@reports.test/7' } },
+    { ...data, crashReports: { ...crashReports, dsn: 'https://reports.test/7' } },
+    { ...data, crashReports: { ...crashReports, environment: '' } },
+    { ...data, crashReports: { ...crashReports, environment: 'pre view' } },
+  ])
+    await expect(
+      answerPage(new Request(pageOrigins.page + '/'), { ...pageOrigins, data: bad }, pageFiles),
+    ).rejects.toThrow('answerPage needs, to send data');
+});
+
 it('reads back the values it writes, escaped', () => {
-  const deployment = { work: 'https://*.works.test', account: 'https://account.test/"><script>' };
+  const deployment = {
+    work: 'https://*.works.test',
+    account: 'https://account.test/"><script>',
+    data: {
+      receiver: 'Example "Sound" <Co.>',
+      contact: 'data@example.test',
+      policy: 'https://example.test/privacy?a=1&b=2',
+      crashReports: { dsn: 'https://key@reports.test/7', environment: 'production' },
+    },
+  };
   const meta = deploymentMeta(deployment);
   expect(meta).not.toContain('<script>');
   const head = new Map(
@@ -52,5 +97,6 @@ it('reads back the values it writes, escaped', () => {
   expect(readDeployment({ querySelector: () => null } as unknown as Document)).toEqual({
     work: null,
     account: null,
+    data: null,
   });
 });

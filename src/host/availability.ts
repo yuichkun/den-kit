@@ -8,6 +8,7 @@ import type { AI, AIAccess } from './ai.ts';
 import type {
   Absent,
   Account,
+  Consent,
   Fetch,
   Host,
   HostAudio,
@@ -65,6 +66,7 @@ const NEEDS = {
       reason: 'den-kit cannot take pictures of its screen here.',
     }),
   account: (env): Account | Absent => asGiven(env.host?.account),
+  consent: (env): Consent | Absent => asGiven(env.host?.consent),
   workspace: (env): PodFactory | Worded =>
     orSays(env.host?.workspace, { reason: 'den-kit has no code tools here.' }),
   sandbox: (env): Sandbox | Worded =>
@@ -103,6 +105,8 @@ const FEATURES = {
   screenForAI: ['screenCapture'],
   /** Signing in, and sharing a work with a link. */
   account: ['account'],
+  /** Sending usage data and crash reports, each only when the person allows it. */
+  sendingData: ['consent'],
   /** Running the work's files as a web project: the Code view's tools, and what builds code parts. */
   codeTools: ['workspace'],
   /** Showing code parts live, apart from den-kit. */

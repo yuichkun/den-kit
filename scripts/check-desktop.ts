@@ -250,6 +250,20 @@ async function checkDesktop() {
   await page.waitForFunction(() => !!(window as unknown as { __kit?: unknown }).__kit, undefined, {
     timeout: 60000,
   });
+  // A build that names who receives data asks what it may send before anything else: the check
+  // chooses nothing, so it sends nothing, and the fresh profile keeps that answer.
+  if (
+    await page.evaluate(() => {
+      const shell = window.denKitShell;
+      return !!shell?.runtime.data && (!!shell.account || !!shell.runtime.data.crashReports);
+    })
+  ) {
+    const question = page.locator('[data-testid=data-consent]');
+    await question.waitFor();
+    assert.equal(await question.locator('input[type=checkbox]:checked').count(), 0);
+    await question.locator('[data-testid=data-consent-continue]').click();
+    await question.waitFor({ state: 'detached' });
+  }
   assert.deepEqual(
     await page.evaluate(() => {
       const k = (window as unknown as { __kit: import('../src/editor/session.ts').KitSession })
@@ -279,7 +293,7 @@ async function checkDesktop() {
   assert.equal(facts.secure, true);
   assert.equal(facts.node, 'undefined');
   assert.equal(facts.workspace, 'browserpod');
-  assert.deepEqual(facts.runtimeFields, ['build', 'token']);
+  assert.deepEqual(facts.runtimeFields, ['build', 'data', 'device', 'token']);
   const bundle = await app.evaluate(({ app }) => ({
     packaged: app.isPackaged,
     version: app.getVersion(),

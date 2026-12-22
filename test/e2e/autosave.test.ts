@@ -1,5 +1,6 @@
 // Only one window saves the work, even before a starter is chosen. Read the host's
-// stored record before pagehide, which would otherwise hide a missed autosave.
+// stored record before pagehide, which would otherwise hide a missed autosave or lose
+// one still on its way.
 import { after, before, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -7,7 +8,7 @@ import { catalog } from '../../src/sound/blocks/index.ts';
 import { makeSaveRecord } from '../../src/work/persistence.ts';
 import { starter } from '../../src/work/starters.ts';
 import { readWorkFile } from '../../src/work/work-file.ts';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { openKit, savedRecord, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
 before(async () => {
@@ -43,6 +44,7 @@ it('two simultaneous first launches share one autosave and leave it empty until 
     const start = refused.getByTestId('start-screen');
     await start.getByRole('button', { name: 'Pad', exact: true }).click();
     await start.waitFor({ state: 'detached' });
+    await savedRecord(refused, 'den-kit:editor:work', 'Pad');
     await refused.reload();
     await refused.getByTestId('start-screen').waitFor({ state: 'detached' });
     assert.equal(await refused.getByTestId('patch-name').inputValue(), 'Pad');

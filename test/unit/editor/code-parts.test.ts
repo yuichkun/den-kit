@@ -6,10 +6,13 @@ import type { PodStatus } from '../../../src/workspace/pod-session.ts';
 import type { Host, Sandbox, Storage } from '../../../src/host/index.ts';
 import { CodeParts } from '../../../src/editor/code-parts.ts';
 import { KitSession } from '../../../src/editor/session.ts';
+import { Usage } from '../../../src/editor/usage/recorder.ts';
+import type { UsageRecord } from '../../../src/host/usage.ts';
 import { PARTS_FOLDER } from '../../../src/work/playable.ts';
 import { writeWorkFile } from '../../../src/work/work-file.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
+import { id } from '../consent/fakes.ts';
 
 function hostStorage(): Storage & { data: Map<string, string> } {
   const data = new Map<string, string>(),
@@ -367,6 +370,27 @@ describe("the editor's code parts", () => {
     again.parts.set({ origin: 'https://api.example.com', on: false });
     await settled();
     expect(again.opened.at(-1)).toMatchObject({ origins: [], devices: ['midi'] });
+  });
+
+  it('record which kind of permission the person set, and never the origin', () => {
+    const { session, parts } = setup();
+    const made: UsageRecord[] = [];
+    const usage = new Usage({ record: (_run, record) => void made.push(record) }, null);
+    session.usage = usage;
+    usage.begin({
+      id: id(1),
+      install: id(2),
+      began: null,
+      off: [],
+      lost: { dropped: 0, invalid: 0, off: 0 },
+    });
+    parts.set({ origin: 'https://api.example.com', on: true });
+    parts.set({ device: 'midi', on: false });
+    expect(made.filter(record => record.name === 'permission.set').map(r => r.props)).toEqual([
+      { kind: 'network', on: true },
+      { kind: 'midi', on: false },
+    ]);
+    expect(JSON.stringify(made)).not.toContain('example.com');
   });
 
   it('shows the imported playable build until the workspace builds the actual sources', async () => {

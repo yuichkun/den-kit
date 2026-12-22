@@ -65,7 +65,8 @@ describe('faces', () => {
     // Play: turn the face's knob on the plugin.
     await page.keyboard.press('Control+Alt+KeyE');
     const knob = page.locator(`[data-widget=${reso}] dk-knob`);
-    await knob.waitFor();
+    // The plugin takes its scale from the view a frame after it opens: wait for the knob to settle.
+    await knob.hover();
     const started = await compiles(page);
     const b = (await knob.boundingBox())!;
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);

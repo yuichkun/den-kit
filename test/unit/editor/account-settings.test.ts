@@ -74,3 +74,47 @@ it('keeps sign-in and sign-out available after failures and clears the email on 
   expect(view.error).toBe('');
   expect(view.info).toEqual(signedOut);
 });
+
+it('tells a sign-in with what it was started from, also after the page was left for it, and a sign-out', async () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  });
+  try {
+    const account = host();
+    const changed = vi.fn();
+    const view = accountSettings(account, changed);
+    // A check is no sign-in.
+    vi.mocked(account.state).mockResolvedValueOnce(signedIn);
+    await view.run('check');
+    expect(changed).not.toHaveBeenCalled();
+
+    vi.mocked(account.state).mockResolvedValueOnce(signedIn);
+    await view.run('sign-in', 'share');
+    expect(changed).toHaveBeenCalledExactlyOnceWith('in', 'share');
+    await view.run('sign-out');
+    expect(changed).toHaveBeenLastCalledWith('out');
+    expect(changed).toHaveBeenCalledTimes(2);
+
+    // In a browser the sign-in leaves the page: the page that opens after it finds the person signed in.
+    vi.mocked(account.signIn).mockImplementationOnce(() => new Promise(() => {}));
+    void view.run('sign-in');
+    const told = vi.fn();
+    const next = accountSettings(account, told);
+    vi.mocked(account.state).mockResolvedValueOnce(signedIn);
+    await next.run('check');
+    expect(told).toHaveBeenCalledExactlyOnceWith('in', 'settings');
+    await next.run('check');
+    expect(told).toHaveBeenCalledOnce();
+
+    // A sign-in that did not sign the person in is not told.
+    const failed = vi.fn();
+    const third = accountSettings(account, failed);
+    await third.run('sign-in');
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

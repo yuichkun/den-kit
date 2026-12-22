@@ -9,9 +9,11 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dataSettings } from '../consent/settings.ts';
 import { MAC_ARCHES, machoArch, type MacArch } from './mac-arch.ts';
 import { describeFailure, withNetworkRetries } from './notarize.ts';
 import { windowsSigning } from './package-desktop.ts';
+import { debugIdOf } from './source-maps.ts';
 
 const yaml = createRequire(import.meta.url)('js-yaml');
 
@@ -76,6 +78,30 @@ export function checkKeylessResources(resources: string) {
   );
 }
 
+/**
+ * What a package holds for crash reports (scripts/debug-ids.ts): the app's own code carries its debug
+ * IDs, its main process runs in strict mode, and no source map ships.
+ */
+export function checkDebugIds(resources: string) {
+  const archive = join(resources, 'app.asar');
+  assert.ok(
+    !listPackage(archive, { isPack: false }).some(file => file.endsWith('.map')),
+    'The desktop package must not contain source maps.',
+  );
+  const read = (...path: string[]) => extractFile(archive, join(...path)).toString();
+  const main = read('main.cjs');
+  assert.ok(main.startsWith('"use strict";'), 'main.cjs must run in strict mode.');
+  const page = [
+    ...read('renderer', 'desktop.html').matchAll(/<script type="module"[^>]* src="\/([^"]+)"/g),
+  ].map(([, src]) => ['renderer', ...src.split('/')]);
+  assert.ok(page.length > 0, 'desktop.html loads no script.');
+  for (const [name, code] of [
+    ['main.cjs', main],
+    ...page.map(path => [path.join('/'), read(...path)]),
+  ])
+    assert.ok(debugIdOf(code), `${name} carries no debug ID for crash reports.`);
+}
+
 async function checkApp(
   app: string,
   arch: MacArch,
@@ -112,6 +138,7 @@ async function checkApp(
   const feed = readFileSync(join(app, 'Contents/Resources/app-update.yml'), 'utf8');
   checkGithubFeed(yaml.load(feed));
   checkKeylessResources(join(app, 'Contents/Resources'));
+  checkDebugIds(join(app, 'Contents/Resources'));
   // Help → Licenses (scripts/licenses.ts), and Electron's notices that it links to.
   const licenses = readFileSync(join(app, 'Contents/Resources/licenses.html'), 'utf8');
   for (const name of ['den-kit', 'Electron', 'electron-updater', 'typescript'])
@@ -232,6 +259,7 @@ export function checkWindowsArtifacts(
   );
   assert.ok(!existsSync(join(resources, 'codex')), 'The installer must not bundle the native CLI.');
   checkKeylessResources(resources);
+  checkDebugIds(resources);
   const metadata = JSON.parse(extractFile(join(resources, 'app.asar'), 'package.json').toString());
   assert.equal(metadata.version, version);
   const config = yaml.load(readFileSync(join(resources, 'app-update.yml'), 'utf8'));
@@ -293,6 +321,21 @@ export function checkAccount(metadata: Record<string, unknown>) {
   }
 }
 
+/** A release carries who receives usage data and crash reports, their privacy policy, and where crash reports go as which environment (RELEASE.md). */
+export function checkData(metadata: Record<string, unknown>) {
+  const data = dataSettings({
+    receiver: metadata.denKitDataReceiver,
+    contact: metadata.denKitDataContact,
+    policy: metadata.denKitDataPolicy,
+    crashReports: metadata.denKitCrashReports,
+    crashEnvironment: metadata.denKitCrashEnvironment,
+  });
+  assert.ok(
+    data?.crashReports,
+    'The package does not say who receives usage data and crash reports. Set KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY, KIT_CRASH_REPORTS and KIT_CRASH_ENVIRONMENT when building a release.',
+  );
+}
+
 export async function checkArtifacts(
   dir: string,
   options: { signed: boolean; notarized: boolean; team?: string; version: string },
@@ -325,9 +368,11 @@ if (import.meta.main) {
     const version = JSON.parse(readFileSync(join(root, '.desktop-build/app/package.json'), 'utf8'))
       .version as string;
     // Verify what ships, including both Mac architectures, against the checkout requested by Actions,
-    // and with --account, that it carries the release's account service.
+    // with --account, that it carries the release's account service, and with --data, that it says who
+    // receives usage data and crash reports.
     const account = args.includes('--account');
-    if (process.env.GITHUB_SHA || account) {
+    const data = args.includes('--data');
+    if (process.env.GITHUB_SHA || account || data) {
       const resources =
         process.platform === 'win32'
           ? [join(dir, 'win-unpacked/resources')]
@@ -337,6 +382,7 @@ if (import.meta.main) {
         if (process.env.GITHUB_SHA)
           assert.equal(pkg.denKitCommit, process.env.GITHUB_SHA, 'Unexpected packaged commit.');
         if (account) checkAccount(pkg);
+        if (data) checkData(pkg);
       }
     }
     if (process.platform === 'win32') {

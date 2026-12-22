@@ -20,6 +20,7 @@
     "bridge/**/*.ts",
     "web/**/*.ts",
     "sandbox/**/*.ts",
+    "consent/**/*.ts",
     "desktop/**/*.ts",
     "scripts/**/*.ts",
     "test/**/*.ts",

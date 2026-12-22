@@ -65,8 +65,36 @@ interface Live {
   sent: Map<string, string>;
 }
 
+/** Why the sound does not run: what went wrong when den-kit started it, or what stopped it. */
+export type AudioFailure =
+  /** The device, or the host, gave audio at this rate instead of 48 kHz. */
+  | { why: 'rate'; rate: number }
+  /** The audio did not begin to run in time. */
+  | { why: 'resume' }
+  /** The host's audio has not started. */
+  | { why: 'host' }
+  /** The browser or the device suspended the audio, or the device closed. */
+  | { why: 'interrupted' | 'closed' }
+  | { why: 'other' };
+
+class StartError extends Error {
+  readonly failure: AudioFailure;
+  constructor(message: string, failure: AudioFailure) {
+    super(message);
+    this.failure = failure;
+  }
+}
+const failureOf = (error: unknown): AudioFailure =>
+  error instanceof StartError ? error.failure : { why: 'other' };
+/** Tells a resume that failed apart from whatever else stops a start. */
+const resumed = (waiting: Promise<void>) =>
+  waiting.catch((error: unknown) => {
+    throw new StartError((error as Error).message || String(error), { why: 'resume' });
+  });
+
 export interface EngineEvents {
-  state?: (state: EngineState, message: string) => void;
+  /** `failure`: why the sound does not run, when the state is one den-kit did not ask for. */
+  state?: (state: EngineState, message: string, failure: AudioFailure | null) => void;
   health?: (message: string, muted: boolean) => void;
   /** The output was stopped by `panic`, or sounds again. */
   stopped?: (stopped: boolean) => void;
@@ -192,10 +220,10 @@ export class AudioEngine {
     this.output = readOutput(options.output);
   }
 
-  private setState(state: EngineState, message: string) {
+  private setState(state: EngineState, message: string, failure: AudioFailure | null = null) {
     this.state = state;
     this.message = message;
-    this.events.state?.(state, message);
+    this.events.state?.(state, message, failure);
   }
 
   /**
@@ -211,7 +239,9 @@ export class AudioEngine {
         this.setState('running', 'Audio running.');
         return true;
       } catch (e) {
-        this.setState('suspended', `Audio is suspended: ${(e as Error).message} Click to retry.`);
+        this.setState('suspended', `Audio is suspended: ${(e as Error).message} Click to retry.`, {
+          why: 'resume',
+        });
         return false;
       }
     }
@@ -220,7 +250,9 @@ export class AudioEngine {
       const kept = this.unstarted?.state === 'closed' ? null : this.unstarted;
       const ctx = kept ?? (await this.makeContext());
       if (!this.options.host) {
-        await timeout(ctx.resume(), 3000, 'Audio did not resume (the browser may need a click).');
+        await resumed(
+          timeout(ctx.resume(), 3000, 'Audio did not resume (the browser may need a click).'),
+        );
       } else {
         await Promise.race([ctx.resume().catch(() => {}), wait(3000)]);
         if (ctx.state !== 'running') {
@@ -230,7 +262,7 @@ export class AudioEngine {
               if (this.unstarted === ctx && ctx.state === 'running') this.events.startable?.();
             });
           }
-          if (asked) this.setState('error', "The host's audio has not started.");
+          if (asked) this.setState('error', "The host's audio has not started.", { why: 'host' });
           else this.setState('off', OFF);
           return false;
         }
@@ -240,7 +272,7 @@ export class AudioEngine {
       this.setState('running', 'Audio running.');
       return true;
     } catch (e) {
-      this.setState('error', (e as Error).message || String(e));
+      this.setState('error', (e as Error).message || String(e), failureOf(e));
       return false;
     }
   }
@@ -252,10 +284,11 @@ export class AudioEngine {
     const ctx = host ? await host.createContext(options) : new AudioContext(options);
     if (ctx.sampleRate !== 48000) {
       await ctx.close().catch(() => {});
-      throw new Error(
+      throw new StartError(
         host
           ? `den-kit needs a 48 kHz AudioContext; the host gave ${ctx.sampleRate} Hz.`
           : `den-kit needs a 48 kHz AudioContext; this device gave ${ctx.sampleRate} Hz. Set your audio output to 48 kHz and reload.`,
+        { why: 'rate', rate: ctx.sampleRate },
       );
     }
     // Without the tap the sound plays as it does with it; only `listen` cannot work.
@@ -300,11 +333,12 @@ export class AudioEngine {
         this.setState(
           'suspended',
           'Audio was suspended by the browser or device. Click anywhere or press a key to resume.',
+          { why: 'interrupted' },
         );
       else if (ctx.state === 'running' && this.state !== 'running')
         this.setState('running', 'Audio running.');
       else if (ctx.state === 'closed' && this.ctx === ctx)
-        this.setState('error', 'Audio device closed.');
+        this.setState('error', 'Audio device closed.', { why: 'closed' });
     };
   }
 

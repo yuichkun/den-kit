@@ -17,6 +17,7 @@ import {
   isCanvasWorkerScript,
 } from './src/screen/canvas-policy.ts';
 import { buildCommit } from './scripts/build-commit.ts';
+import { viteDebugIds } from './scripts/debug-ids.ts';
 import { bundledPackages } from './scripts/licenses.ts';
 import { build } from 'esbuild';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
@@ -248,7 +249,7 @@ const ISOLATION = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
 };
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command }) => ({
   root: kit,
   plugins: lazyPlugins(() => [
     kitVirtual(),
@@ -257,6 +258,8 @@ export default defineConfig(({ mode }) => ({
     workerPolicies(),
     vue({ template: { compilerOptions: { isCustomElement: tag => tag.startsWith('dk-') } } }),
     packages.plugin(),
+    // Last, as Sentry's plugins ask. A build only: the dev server and the tests make no bundles.
+    ...(command === 'build' ? viteDebugIds() : []),
   ]),
   resolve: { alias, dedupe: ['@unworklet/core'] },
   worker: { format: 'es', plugins: () => [kitVirtual(), packages.worker()] },
@@ -316,6 +319,8 @@ export default defineConfig(({ mode }) => ({
     target: 'es2022',
     chunkSizeWarningLimit: 20000,
     reportCompressedSize: false,
+    // Written beside the bundles for crash reports, without a comment that points to them (scripts/debug-ids.ts).
+    sourcemap: 'hidden',
     // The browser and desktop builds have separate entry points.
     outDir: mode === 'web' ? 'dist-web' : 'dist',
     rolldownOptions: {

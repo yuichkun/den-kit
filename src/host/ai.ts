@@ -103,8 +103,17 @@ export type LlmEvent =
       state: 'ended';
       status: 'completed' | 'interrupted' | 'failed';
     }
-  /** Tokens the turn's conversation has used so far (all of it, and the last model call). */
-  | { kind: 'usage'; total: TokenUsage; last: TokenUsage; window: number | null }
+  /**
+   * Tokens the turn's conversation has used so far (all of it, and the last model call), and what this
+   * request used of them when the runtime can tell.
+   */
+  | {
+      kind: 'usage';
+      total: TokenUsage;
+      last: TokenUsage;
+      window: number | null;
+      request?: TokenUsage;
+    }
   | { kind: 'started'; turn: string }
   | { kind: 'delta'; text: string }
   | { kind: 'message'; text: string }

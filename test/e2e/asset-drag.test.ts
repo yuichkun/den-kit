@@ -42,6 +42,10 @@ it('drops a picture through the narrow overlay in Edit and leaves Play untouched
 
   await page.keyboard.press('Control+KeyE');
   await page.locator('[data-testid=plugin-edit].active').waitFor();
+  // Edit's toolbar wraps differently, and the plugin takes its new room in the next frame.
+  await page.evaluate(
+    () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))),
+  );
   const box = (await panel.boundingBox())!;
   const at = { x: Math.round(box.x + box.width / 5), y: Math.round(box.y + box.height / 2) };
   const overlay = (await assets.boundingBox())!;

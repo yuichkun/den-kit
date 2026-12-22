@@ -188,17 +188,20 @@ describe('persistence', () => {
     expect(parseDocument('{nope', catalog)).toMatchObject({
       ok: false,
       error: expect.stringContaining('Not valid JSON'),
+      why: 'json',
     });
-    expect(parseDocument('[]', catalog)).toMatchObject({ ok: false });
+    expect(parseDocument('[]', catalog)).toMatchObject({ ok: false, why: 'not-a-work' });
     expect(parseDocument(JSON.stringify({ schema: 'other', version: 1 }), catalog)).toMatchObject({
       ok: false,
       error: expect.stringContaining('Not a den-kit patch'),
+      why: 'not-a-work',
     });
     expect(
       parseDocument(JSON.stringify({ schema: 'den-kit/patch', version: 9 }), catalog),
-    ).toMatchObject({ ok: false, error: expect.stringContaining('newer den-kit') });
+    ).toMatchObject({ ok: false, error: expect.stringContaining('newer den-kit'), why: 'newer' });
     expect(parseDocument(JSON.stringify({ schema: 'den-kit/patch' }), catalog)).toMatchObject({
       ok: false,
+      why: 'damaged',
     });
   });
   it('repairs and reports unknown blocks, bad ids, bad values and dangling cables', () => {

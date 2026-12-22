@@ -7,7 +7,9 @@
 // browser or device suspends it; the computer keys and MIDI play notes. On an origin
 // the browser does not let play (neither https nor localhost), it says so instead of
 // offering to play. The code parts come from their own origin, named by ?parts=:
-// never from the player's origin, where they could reach the player.
+// never from the player's origin, where they could reach the player. Opened with
+// ?played=, the player tells that address on its own origin when the sound first
+// starts (played.ts).
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
 import { AudioEngine } from '../sound/audio-engine.ts';
@@ -39,6 +41,7 @@ import {
   PROCESSOR_WASM,
   readPlayableManifest,
 } from '../work/playable.ts';
+import { firstSoundReport } from './played.ts';
 
 const state = ref<'loading' | 'ready' | 'starting' | 'playing' | 'failed'>('loading');
 const stopped = ref(false);
@@ -146,6 +149,8 @@ const assetUrls = computed(() =>
 );
 const analyser = (probe: number) =>
   probe >= 0 ? (engine.probeAnalysers[probe] ?? null) : engine.outAnalyser;
+/** Tells the address of ?played= that the sound started, the first time it does. */
+const reportFirstSound = firstSoundReport(location.href);
 
 /** One of the build's own files, or why the build cannot be played without it. */
 async function buildFile(path: string): Promise<Response> {
@@ -307,6 +312,7 @@ async function start() {
       assets: loads(),
     });
     state.value = 'playing';
+    reportFirstSound();
   } catch (error) {
     state.value = 'failed';
     message.value = error instanceof Error ? error.message : String(error);
