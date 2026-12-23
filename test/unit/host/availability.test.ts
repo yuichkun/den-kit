@@ -117,6 +117,10 @@ describe('recording', () => {
     expect(says('recordUI', where(host({ video }), { browser: unknown }))).toBe(
       'Checking what this computer can record…',
     );
+    const failed = { videoFile: 'failed', elementCapture: true } as const;
+    expect(says('recordWindow', where(host({ video }), { browser: failed }))).toMatch(
+      /could not check video recording.*audio.*try again/i,
+    );
     const whole = { videoFile: 'yes', elementCapture: false } as const;
     expect(says('recordWindow', where(host({ video }), { browser: whole }))).toBeNull();
     expect(says('recordUI', where(host({ video }), { browser: whole }))).toBe(

@@ -1,6 +1,7 @@
 // The BrowserPod runtime inside a work's own frame. Each live process leases a
 // terminal until exit. Later commands reuse it, including after a timeout.
 import type { BrowserPod as Pod, Terminal, FetchInit } from '@leaningtech/browserpod';
+import { withDeadline } from '../../src/work/deadline.ts';
 import type { PodHost, PodProcess, PodRunOptions, PodRunResult } from '../../src/host/workspace.ts';
 import { MAX_OUTPUT, PodUnavailable, cleanOutput, keepEnd } from '../../src/workspace/pod-io.ts';
 
@@ -155,7 +156,9 @@ export function isolationProblem(f: PageFacts): { reason: string; fix: string } 
 async function pageFacts(): Promise<PageFacts> {
   let headers: PageFacts['headers'] = null;
   try {
-    const res = await fetch(location.href, { method: 'HEAD', cache: 'no-store' });
+    const res = await withDeadline(10_000, signal =>
+      fetch(location.href, { method: 'HEAD', cache: 'no-store', signal }),
+    );
     headers = {
       coop: res.headers.get('cross-origin-opener-policy'),
       coep: res.headers.get('cross-origin-embedder-policy'),

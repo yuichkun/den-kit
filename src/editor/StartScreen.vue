@@ -2,6 +2,7 @@
 // The first launch and Patch ▸ New: start from a work, its look, a sound, or a typed
 // request. A request waits for the person to submit it while the AI is ready. Choosing
 // a starter or submitting a request replaces the patch; Esc keeps it.
+import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import { assetsOf } from '../work/ui.ts';
 import { shippedPath } from '../work/files.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
@@ -286,7 +287,9 @@ onBeforeUnmount(() => {
           @focus="section = 'recovery'"
           @click="emit('exportCopy', recovery.copy)"
         >
-          {{ copying ? 'Preparing copy…' : 'Download autosave copy' }}
+          <ActivityIndicator v-if="copying" />{{
+            copying ? 'Preparing copy…' : 'Download autosave copy'
+          }}
         </button>
       </div>
       <p v-if="replaces" class="hint replaces" data-testid="start-replaces">
@@ -318,7 +321,7 @@ onBeforeUnmount(() => {
         class="hint field-hint"
         role="status"
       >
-        {{ requestReason || failure }}
+        <ActivityIndicator v-if="starting" />{{ requestReason || failure }}
       </p>
       <div v-if="text.length >= MAX_REQUEST" class="hint field-hint" data-testid="start-limit">
         Up to {{ MAX_REQUEST }} characters

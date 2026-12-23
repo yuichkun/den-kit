@@ -10,6 +10,8 @@
 // never from the player's origin, where they could reach the player. Opened with
 // ?played=, the player tells that address on its own origin when the sound first
 // starts (played.ts).
+import ActivityIndicator from '../screen/ActivityIndicator.vue';
+import { withDeadline } from '../work/deadline.ts';
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
 import { catalog } from '../sound/blocks/index.ts';
 import { AudioEngine } from '../sound/audio-engine.ts';
@@ -44,23 +46,28 @@ import {
 import { firstSoundReport } from './played.ts';
 
 const state = ref<'loading' | 'ready' | 'starting' | 'playing' | 'failed'>('loading');
+const loading = ref('Loading work…');
 const stopped = ref(false);
 const message = ref('');
 /** The work's assets the server did not send: the rest of the work plays and shows without them. */
 const missing = ref<string[]>([]);
+const unavailable = ref(new Set<string>());
 const shown = computed(() => {
-  if (!missing.value.length || state.value === 'failed') return message.value;
+  if (state.value === 'failed') return message.value;
+  const unreadable = [...unavailable.value].filter(path => !missing.value.includes(path));
+  const detail = unreadable.length
+    ? `Could not load ${unreadable.join(', ')}. Check the files and reload this page.`
+    : '';
+  return [message.value, detail, unsent.value].filter(Boolean).join(' ');
+});
+const unsent = computed(() => {
+  if (!missing.value.length) return '';
   const names =
     missing.value.length === 1
       ? missing.value[0]
       : `${missing.value.slice(0, -1).join(', ')} and ${missing.value.at(-1)}`;
   const it = missing.value.length === 1 ? 'it' : 'them';
-  return [
-    message.value,
-    `The server did not send ${names}, so the work plays without ${it}. Put the whole build folder on the server, then reload this page.`,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  return `The server did not send ${names}, so the work plays without ${it}. Put the whole build folder on the server, then reload this page.`;
 });
 const doc = shallowRef<PatchDocument | null>(null);
 const generated = shallowRef<Generated | null>(null);
@@ -153,13 +160,15 @@ const analyser = (probe: number) =>
 const reportFirstSound = firstSoundReport(location.href);
 
 /** One of the build's own files, or why the build cannot be played without it. */
-async function buildFile(path: string): Promise<Response> {
-  const r = await fetch(path);
-  if (!r.ok)
-    throw new Error(
-      `the server did not send ${path}. Put the whole build folder on the server, then reload this page.`,
-    );
-  return r;
+async function buildFile<T>(path: string, read: (response: Response) => Promise<T>): Promise<T> {
+  return withDeadline(60_000, async signal => {
+    const r = await fetch(path, { signal });
+    if (!r.ok)
+      throw new Error(
+        `the server did not send ${path}. Put the whole build folder on the server, then reload this page.`,
+      );
+    return read(r);
+  });
 }
 
 /** How many of the work's assets are asked for at once, and how long one may keep its request open. */
@@ -198,14 +207,15 @@ function checkAssets(work: PatchDocument) {
 
 onMounted(async () => {
   try {
-    const manifest = readPlayableManifest(await (await buildFile(PLAYABLE_MANIFEST)).json());
+    const manifest = readPlayableManifest(await buildFile(PLAYABLE_MANIFEST, r => r.json()));
     if ('error' in manifest) throw new Error(manifest.error);
     engine.setOutput(manifest.output);
     const read = parseDocument(manifest.document, catalog);
     if (!read.ok) throw new Error(read.error);
+    loading.value = 'Loading sound…';
     const [moduleSource, wasm] = await Promise.all([
-      buildFile(PROCESSOR_MODULE).then(r => r.text()),
-      buildFile(PROCESSOR_WASM).then(r => r.arrayBuffer()),
+      buildFile(PROCESSOR_MODULE, r => r.text()),
+      buildFile(PROCESSOR_WASM, r => r.arrayBuffer()),
     ]);
     // Once the sound's files are here, alongside, never in the way: a server slow to answer for an asset holds the
     // rest back neither by its time nor by the connections it keeps.
@@ -219,6 +229,7 @@ onMounted(async () => {
       sampleRate: manifest.processor.sampleRate,
       compileMs: 0,
     };
+    loading.value = 'Loading fonts…';
     await registerFonts(read.doc);
     doc.value = read.doc;
     // The slots hold what the build's sound was compiled for.
@@ -245,7 +256,10 @@ onMounted(async () => {
     state.value = 'ready';
   } catch (error) {
     state.value = 'failed';
-    message.value = `This build cannot be played: ${error instanceof Error ? error.message : String(error)}`;
+    message.value =
+      error instanceof Error && error.name === 'TimeoutError'
+        ? 'Loading the work timed out. Check your connection and reload this page.'
+        : `This build cannot be played: ${error instanceof Error ? error.message : String(error)}`;
   }
 });
 
@@ -257,12 +271,14 @@ async function registerFonts(work: PatchDocument) {
       .filter(isFontAsset)
       .map(async asset => {
         try {
-          const faces = await Promise.all(
-            assetFontFamilies(asset.id).map(f => new FontFace(f, `url("${asset.id}")`).load()),
+          const faces = await withDeadline(30_000, () =>
+            Promise.all(
+              assetFontFamilies(asset.id).map(f => new FontFace(f, `url("${asset.id}")`).load()),
+            ),
           );
           for (const face of faces) document.fonts.add(face);
         } catch {
-          // A font that cannot be read shows as the fallback font, as in the editor.
+          unavailable.value.add(asset.id);
         }
       }),
   );
@@ -285,10 +301,11 @@ function loads(): AssetLoad[] {
     event: slot.event,
     kind: slot.kind,
     key: path,
-    read: () =>
-      path
-        ? fetch(path).then(async r => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null))
-        : Promise.resolve(null),
+    read: async () => new Uint8Array(await buildFile(path, r => r.arrayBuffer())),
+    report: usable => {
+      if (usable) unavailable.value.delete(path);
+      else unavailable.value.add(path);
+    },
     capacity: slot.capacity,
   }));
 }
@@ -406,6 +423,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="player" data-testid="player" :data-state="state">
+    <p v-if="state === 'loading'" class="message" role="status">
+      <ActivityIndicator />{{ loading }}
+    </p>
     <p v-if="partsNotice" class="notice" data-testid="player-parts-message">{{ partsNotice }}</p>
     <p v-if="stopped && state === 'playing'" class="notice stopped" role="status">
       Sound is stopped. Play a note, and it plays again.
@@ -429,10 +449,14 @@ onBeforeUnmount(() => {
       @click="start"
     >
       <span v-if="doc?.name" class="name">{{ doc.name }}</span>
-      <span class="call">{{ state === 'starting' ? 'Starting…' : 'Click anywhere to play' }}</span>
+      <span class="call"
+        ><ActivityIndicator v-if="state === 'starting'" />{{
+          state === 'starting' ? 'Starting…' : 'Click anywhere to play'
+        }}</span
+      >
       <span class="hint">Then play with the keys A–K; Z and X change the octave.</span>
     </button>
-    <p v-if="shown" class="message" data-testid="player-message">{{ shown }}</p>
+    <p v-if="shown" role="alert" class="message" data-testid="player-message">{{ shown }}</p>
   </div>
 </template>
 

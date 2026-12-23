@@ -74,6 +74,28 @@ const host = (): NonNullable<EngineOptions['host']> =>
   ({ createContext: async () => new FakeContext() }) as never;
 
 describe('a start that fails', () => {
+  it('closes a late context without interrupting the next start', async () => {
+    vi.useFakeTimers();
+    const source = host();
+    const late = new FakeContext();
+    let finish!: (context: AudioContext) => void;
+    source.createContext = () =>
+      new Promise<AudioContext>(resolve => {
+        finish = resolve;
+      });
+    const { engine: audio } = engine({ host: source });
+    const start = audio.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await start).toBe(false);
+    expect(audio.message).toMatch(/timed out/);
+    source.createContext = host().createContext;
+    expect(await audio.start()).toBe(true);
+    finish(late as unknown as AudioContext);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(late.state).toBe('closed');
+    expect(audio.running).toBe(true);
+    await audio.dispose();
+  });
   it('says the rate the device gave when it is not 48 kHz', async () => {
     FakeContext.next = { sampleRate: 44100 };
     const { engine: audio, states } = engine();

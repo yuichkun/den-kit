@@ -195,6 +195,113 @@ describe('desktop updates', () => {
     expect(updater.autoRunAppAfterInstall).toBe(false);
   });
 
+  it('ends a stalled check for both callers without starting another check over it', async () => {
+    const { updater, updates, scheduled } = fakes();
+    updates.start();
+    vi.mocked(updater.checkForUpdates).mockImplementationOnce(() => new Promise(() => {}));
+    const first = updates.check();
+    const second = updates.check();
+    scheduled.at(-1)!.run();
+    const stalled = {
+      state: 'error',
+      message: expect.stringMatching(/check.*timed out/i),
+      retry: false,
+    };
+    expect(updates.status).toMatchObject(stalled);
+    expect(await first).toMatchObject(stalled);
+    expect(await second).toMatchObject(stalled);
+    await updates.check();
+    expect(updater.checkForUpdates).toHaveBeenCalledOnce();
+    updater.emit('update-not-available');
+    expect(updates.status).toEqual({ state: 'current' });
+  });
+
+  it('reports a stalled download, waits for new progress, and never restarts on its own', async () => {
+    const { updater, updates, scheduled, timers } = fakes('windows');
+    updates.start();
+    updater.emit('update-available', { version: '0.2.0' });
+    const initial = scheduled.at(-1)!;
+    expect(initial.ms).toBe(5 * 60_000);
+    const firstTimer = scheduled.length;
+    updater.emit('download-progress', { percent: 0.1 });
+    expect(timers.clear).toHaveBeenCalledWith(firstTimer);
+    expect(updates.status).toMatchObject({ percent: 0 });
+    updater.emit('download-progress', { percent: 42 });
+    initial.run();
+    expect(updates.status.state).toBe('downloading');
+    const progress = scheduled.at(-1)!;
+    updater.emit('download-progress', { percent: 42 });
+    progress.run();
+    expect(updates.status).toMatchObject({
+      state: 'error',
+      message: expect.stringMatching(/download.*timed out/i),
+      retry: false,
+    });
+    await updates.check();
+    await expect(updates.install(async () => {})).rejects.toThrow('not ready');
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    updater.emit('download-progress', { percent: 43 });
+    expect(updates.status).toEqual({ state: 'downloading', percent: 43, version: '0.2.0' });
+    updater.emit('update-downloaded');
+    expect(updates.status).toEqual({ state: 'ready', version: '0.2.0' });
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it('accepts late native staging but never offers to install an unconfirmed update', async () => {
+    const { updater, updates, scheduled, staged } = fakes();
+    updates.start();
+    updater.emit('update-downloaded', { version: '0.2.0' });
+    scheduled.at(-1)!.run();
+    expect(updates.status).toMatchObject({
+      state: 'error',
+      message: expect.stringMatching(/prepar.*timed out/i),
+      retry: false,
+    });
+    await updates.check();
+    await expect(updates.install(async () => {})).rejects.toThrow('not ready');
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    staged();
+    expect(updates.status).toEqual({ state: 'ready', version: '0.2.0' });
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it('handles a rejected background download and permits a new check', async () => {
+    const { updater, updates } = fakes();
+    updates.start();
+    vi.mocked(updater.checkForUpdates).mockImplementationOnce(async () => {
+      updater.emit('update-available', { version: '0.2.0' });
+      return { downloadPromise: Promise.reject(new Error('private details')) };
+    });
+    await updates.check();
+    await Promise.resolve();
+    expect(updates.status).toEqual({ state: 'error', message: UPDATE_DOWNLOAD_FAILED });
+    await updates.check();
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a rejected request after an error event and a new check', async () => {
+    const { updater, updates } = fakes();
+    updates.start();
+    let fail!: (e: Error) => void;
+    vi.mocked(updater.checkForUpdates)
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            fail = reject;
+          }),
+      )
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const first = updates.check();
+    updater.emit('error', new Error('offline'));
+    await first;
+    const second = updates.check();
+    fail(new Error('late failure'));
+    await Promise.resolve();
+    expect(updates.status.state).toBe('checking');
+    updater.emit('update-not-available');
+    expect(await second).toEqual({ state: 'current' });
+  });
+
   it('clears its timers when disposed', () => {
     const { updates, timers } = fakes();
     updates.start();

@@ -97,6 +97,25 @@ const asset = (name: string, hash: string, bytes: number) => ({
 });
 
 describe('asset preview URLs', () => {
+  it('lets the panel ask again after a preview read never answered', async () => {
+    const storage = hostStorage();
+    const meta = asset('sound.wav', 'hash', 4);
+    storage.readContent = () => new Promise(() => {});
+    const store = new AssetStore(storage);
+    vi.useFakeTimers();
+    try {
+      const failed = expect(store.url(meta)).rejects.toMatchObject({ name: 'TimeoutError' });
+      store.use([]); // Undo can drop the entry while its preview is still on the way.
+      await vi.advanceTimersByTimeAsync(60_000);
+      await failed;
+      store.use([meta.hash]);
+      storage.readContent = async () => bytesOf('data');
+      expect(await store.url(meta)).toMatch(/^blob:/);
+    } finally {
+      store.use([]);
+      vi.useRealTimers();
+    }
+  });
   it('gives a static SVG an opaque origin and preserves its bytes', async () => {
     const store = new AssetStore();
     const svg = bytesOf('<svg xmlns="http://www.w3.org/2000/svg"><title>音</title></svg>');

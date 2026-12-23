@@ -53,7 +53,12 @@ export function editorAI(
   manage: boolean,
   technical: boolean,
 ): AI {
-  const runtime = shallowRef<RuntimeStatus>({ state: 'starting' });
+  const runtime = shallowRef<RuntimeStatus | { state: 'starting'; restart: string }>({
+    state: 'starting',
+  });
+  function failed(detail: string) {
+    runtime.value = { state: 'error', detail, fix: 'Click Reconnect AI to try again.' };
+  }
   const listeners = new Set<(message: LlmInbound) => void>();
   const waits = new Map<string, (response: ServerMessage | null) => void>();
   const state = computed<AIState>(() => {
@@ -75,14 +80,26 @@ export function editorAI(
     },
     { flush: 'sync' },
   );
+  const stopStarting = watch(
+    () => bridge.online && runtime.value.state === 'starting',
+    (waiting, _, cleanup) => {
+      if (!waiting) return;
+      const timer = setTimeout(() => failed('AI took too long to start.'), 30_000);
+      cleanup(() => clearTimeout(timer));
+    },
+    { immediate: true, flush: 'sync' },
+  );
   const off = bridge.subscribe(m => {
-    if (m.t === 'welcome' || m.t === 'status') runtime.value = m.status;
+    // A restart owns the status until the matching reply. Ignore old replies after a timeout.
+    const pending = 'restart' in runtime.value ? runtime.value.restart : undefined;
+    if (m.t === 'welcome' || (m.t === 'status' && m.id === pending)) runtime.value = m.status;
     if (m.t === 'welcome' || m.t === 'llm.event' || m.t === 'tool.call') {
       const inbound: LlmInbound =
         m.t === 'welcome' ? { t: 'welcome', running: m.running ?? [] } : m;
       for (const listener of listeners) listener(inbound);
     } else if (m.t === 'error' && m.ref) {
-      if (waits.has(m.ref)) waits.get(m.ref)!(m);
+      if (m.ref === pending) failed('AI could not reconnect.');
+      else if (waits.has(m.ref)) waits.get(m.ref)!(m);
       else
         for (const listener of listeners) listener({ t: 'error', ref: m.ref, message: m.message });
     } else if ('id' in m && m.id) waits.get(m.id)?.(m);
@@ -138,12 +155,20 @@ export function editorAI(
     stop: () => {
       off();
       unwatch();
+      stopStarting();
       closeWaits();
       bridge.stop();
     },
     restart: () => {
-      if (bridge.online) return bridge.post({ t: 'runtime.restart' });
-      bridge.retryNow();
+      if (!bridge.online) {
+        bridge.retryNow();
+        return false;
+      }
+      if (runtime.value.state === 'starting') return false;
+      const id = crypto.randomUUID();
+      runtime.value = { state: 'starting', restart: id };
+      if (bridge.post({ t: 'runtime.restart', id })) return true;
+      failed('AI could not reconnect.');
       return false;
     },
     onLlm: listener => {

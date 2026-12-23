@@ -1,7 +1,8 @@
 // The prompt and the requests of this session; what was said earlier in the
 // work's conversation is read from the runtime, which keeps it. Every request
 // goes to the LLM.
-import { shallowRef, watch } from 'vue';
+import { computed, shallowRef, watch } from 'vue';
+import { withDeadline } from '../work/deadline.ts';
 import type { AiSession } from './session.ts';
 import { randomId } from '../work/schema.ts';
 import type { Attachment } from './attachments.ts';
@@ -114,10 +115,13 @@ export class AiRequests {
   /** This session's requests about the open work. */
   readonly history = shallowRef<Outcome[]>([]);
   /** What was said before, in the open work's conversation. */
-  readonly earlier = shallowRef<Outcome[]>([]);
+  readonly earlierRead = shallowRef<
+    { is: 'idle' | 'loading' | 'failed' } | { is: 'read'; lines: Outcome[] }
+  >({ is: 'idle' });
+  readonly earlier = computed(() =>
+    this.earlierRead.value.is === 'read' ? this.earlierRead.value.lines : [],
+  );
   readonly session: AiSession;
-  /** The conversation whose earlier lines were read. */
-  private readFor: string | null = null;
   private followers = new Set<(moment: RequestMoment) => void>();
 
   constructor(session: AiSession) {
@@ -127,8 +131,7 @@ export class AiRequests {
     const clear = () => {
       this.history.value = [];
       this.outcome.value = null;
-      this.earlier.value = [];
-      this.readFor = null;
+      this.earlierRead.value = { is: 'idle' };
     };
     watch(() => session.doc.value.id, clear, { flush: 'sync' });
     watch(
@@ -149,10 +152,11 @@ export class AiRequests {
       () => void this.readEarlier(),
     );
     watch(
-      () => session.bridge?.state.value,
       () => {
-        if (this.readFor !== session.conversation.value) void this.readEarlier();
+        const state = session.bridge?.state.value;
+        return state?.connection === 'online' ? state.runtime.state : state?.connection;
       },
+      () => void this.readEarlier(),
     );
     void this.readEarlier();
     session.onHistory((kind, tx) => {
@@ -178,20 +182,26 @@ export class AiRequests {
   }
 
   /** Read what was said earlier in the open work's conversation (the runtime keeps it); not this session's own requests. */
-  private async readEarlier() {
+  async readEarlier() {
     const thread = this.session.conversation.value;
     const bridge = this.session.bridge;
     if (
       !thread ||
       bridge?.state.value.connection !== 'online' ||
-      this.readFor === thread ||
+      bridge.state.value.runtime.state === 'starting' ||
+      bridge.state.value.runtime.state === 'error' ||
+      this.earlierRead.value.is === 'read' ||
+      this.earlierRead.value.is === 'loading' ||
       this.history.value.length
     )
       return;
-    const lines = await bridge.conversation(thread);
-    if (this.session.conversation.value !== thread || !lines) return;
-    this.readFor = thread;
-    this.earlier.value = earlierLines(lines).slice(-60);
+    const reading = { is: 'loading' } as const;
+    this.earlierRead.value = reading;
+    const lines = await withDeadline(30_000, () => bridge.conversation(thread)).catch(() => null);
+    if (this.earlierRead.value !== reading || this.session.conversation.value !== thread) return;
+    this.earlierRead.value = lines
+      ? { is: 'read', lines: earlierLines(lines).slice(-60) }
+      : { is: 'failed' };
   }
 
   /** The part the person is inside: only while they look at the patch, the one place a part shows its insides. */

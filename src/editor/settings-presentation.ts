@@ -81,7 +81,7 @@ export function updatePresentation(
         install: true,
       };
     case 'error':
-      return { text: update.message, check: true, install: false };
+      return { text: update.message, check: update.retry !== false, install: false };
   }
 }
 

@@ -36,7 +36,7 @@ export type AccountFeature = 'recording-unmarked';
 /** What the browser den-kit runs in can do that a feature needs. */
 export interface Browser {
   /** Whether it can make an MP4 file of a video with sound; unknown until den-kit has asked it. */
-  readonly videoFile: 'unknown' | 'yes' | 'no';
+  readonly videoFile: 'unknown' | 'yes' | 'no' | 'failed';
   /** Whether it can make a video of one element of the page alone. */
   readonly elementCapture: boolean;
 }
@@ -77,15 +77,22 @@ const NEEDS = {
   lifecycle: (env): Lifecycle | Absent => asGiven(env.host?.lifecycle),
   pageVideo: (env): PageVideo | Worded =>
     orSays(env.host?.video, { reason: 'den-kit cannot record its screen here.' }),
-  videoFile: (env): true | Worded =>
-    env.browser.videoFile === 'yes' || {
-      absent: {
-        reason:
-          env.browser.videoFile === 'no'
-            ? 'This computer cannot make MP4 video.'
-            : 'Checking what this computer can record…',
-      },
-    },
+  videoFile: (env): true | Worded => {
+    switch (env.browser.videoFile) {
+      case 'yes':
+        return true;
+      case 'unknown':
+        return { absent: { reason: 'Checking what this computer can record…', checking: true } };
+      case 'failed':
+        return {
+          absent: {
+            reason: 'Could not check video recording. Choose Audio or reopen den-kit to try again.',
+          },
+        };
+      case 'no':
+        return { absent: { reason: 'This computer cannot make MP4 video.' } };
+    }
+  },
   elementCapture: (env): true | Worded =>
     env.browser.elementCapture || {
       absent: { reason: 'Update your browser to record the UI alone.' },

@@ -643,7 +643,7 @@ input[type='range'] {
   z-index: 50;
   max-width: 440px;
 }
-/* Show feedback about the download above the start screen without blocking its controls. */
+/* Keep feedback from file operations visible above the start screen without blocking its controls. */
 .toasts.recovering {
   z-index: 1101;
   right: 14px;

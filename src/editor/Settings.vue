@@ -3,6 +3,7 @@
 // services connected, the one in use and the model it uses, in that order; Data shows what
 // den-kit may send (src/host/consent.ts) and the ID its usage data carries; every choice
 // applies when it is made.
+import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import { useSession } from './context.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { AIAccess, AISettings, AISettingsControl, AIWay } from '../host/ai.ts';
@@ -115,7 +116,8 @@ const effort = ref('');
 /** The person's speed: kept while they look at a model without it, which shows the standard speed. */
 const speed = ref('');
 const query = ref('');
-const busy = ref(false);
+const pending = ref<SettingsAction | null>(null);
+const busy = computed(() => pending.value !== null);
 const error = ref('');
 const loadError = ref('');
 /** Shows that the last choice was saved, by what it was about. */
@@ -183,7 +185,11 @@ const nav = computed(() => {
     items.push({
       id: 'data',
       label: 'Data',
-      sub: on.length ? on.map(kind => dataKinds![kind].title + ' on') : ['Sending nothing'],
+      sub: !props.data.state
+        ? []
+        : on.length
+          ? on.map(kind => dataKinds![kind].title + ' on')
+          : ['Sending nothing'],
     });
   }
   if (props.lifecycle)
@@ -205,7 +211,10 @@ async function refreshApp(id: number) {
     app.value = next;
     appError.value = '';
   } catch (e) {
-    if (!disposed && id === refreshId) appError.value = settingsError(e, 'load');
+    if (!disposed && id === refreshId) {
+      app.value = undefined;
+      appError.value = settingsError(e, 'load');
+    }
   }
 }
 
@@ -252,7 +261,8 @@ function showSaved(what: 'model' | 'way') {
   savedTimer = setTimeout(() => (saved.value = ''), 4000);
 }
 async function action(fn: () => Promise<unknown>, kind: SettingsAction) {
-  busy.value = true;
+  if (busy.value) return false;
+  pending.value = kind;
   error.value = '';
   ++refreshId;
   refreshing = false;
@@ -267,7 +277,7 @@ async function action(fn: () => Promise<unknown>, kind: SettingsAction) {
     await refresh();
     return false;
   } finally {
-    busy.value = false;
+    pending.value = null;
   }
 }
 /** Save a choice as soon as it is made; the model keeps an effort and a speed it offers. */
@@ -399,12 +409,22 @@ onBeforeUnmount(() => {
             </span>
             <span class="label">
               <b class="as-written">{{
-                account.info?.signedIn ? account.info.email || 'Signed in' : 'Not signed in'
+                !account.info
+                  ? 'Account'
+                  : account.info.signedIn
+                    ? account.info.email || 'Signed in'
+                    : 'Not signed in'
               }}</b>
               <small class="status" :class="{ on: account.info?.signedIn }">
-                <i aria-hidden="true" />{{
-                  account.info?.signedIn ? 'Signed in' : 'Sign in to share works'
-                }}
+                <template v-if="account.pending === 'check'"
+                  ><ActivityIndicator />Checking account…</template
+                >
+                <template v-else-if="!account.info">Check account</template>
+                <template v-else
+                  ><i aria-hidden="true" />{{
+                    account.info.signedIn ? 'Signed in' : 'Sign in to share works'
+                  }}</template
+                >
               </small>
             </span>
           </button>
@@ -448,7 +468,22 @@ onBeforeUnmount(() => {
             <p v-if="info?.ai?.runtime.state === 'setup'" class="note">
               {{ info.ai.runtime.fix }}
             </p>
-            <p v-else-if="managed && loading" class="help" role="status">Loading settings…</p>
+            <p v-else-if="managed && loading" class="help" role="status">
+              <ActivityIndicator />Loading settings…
+            </p>
+            <p
+              v-else-if="pending === 'settings' || pending === 'usage' || pending === 'access'"
+              class="help"
+              role="status"
+            >
+              <ActivityIndicator />{{
+                pending === 'settings'
+                  ? 'Saving settings…'
+                  : pending === 'usage'
+                    ? 'Opening usage…'
+                    : 'Updating connection…'
+              }}
+            </p>
 
             <template v-if="access && info?.access">
               <section class="group" aria-labelledby="settings-connected">
@@ -476,7 +511,8 @@ onBeforeUnmount(() => {
                           :class="status(way).tone"
                           :role="status(way).tone === 'warn' ? 'alert' : undefined"
                         >
-                          <i aria-hidden="true" />{{ status(way).text }}
+                          <ActivityIndicator v-if="way.state.is === 'turning-on'" />
+                          <i v-else aria-hidden="true" />{{ status(way).text }}
                         </small>
                       </span>
                       <span class="pill">In use</span>
@@ -645,7 +681,8 @@ onBeforeUnmount(() => {
                           :class="status(way).tone"
                           :role="status(way).tone === 'warn' ? 'alert' : undefined"
                         >
-                          <i aria-hidden="true" />{{ status(way).text }}
+                          <ActivityIndicator v-if="way.state.is === 'turning-on'" />
+                          <i v-else aria-hidden="true" />{{ status(way).text }}
                         </small>
                         <small v-if="way.choice" class="as-written">{{
                           choiceText(way.choice)
@@ -696,7 +733,8 @@ onBeforeUnmount(() => {
                       :class="status(way).tone"
                       :role="way.state.is === 'error' ? 'alert' : 'status'"
                     >
-                      <i aria-hidden="true" />{{ status(way).text }}
+                      <ActivityIndicator v-if="way.state.is === 'turning-on'" />
+                      <i v-else aria-hidden="true" />{{ status(way).text }}
                     </small>
                     <small v-if="way.note" class="help">{{ way.note }}</small>
                   </span>
@@ -873,8 +911,7 @@ onBeforeUnmount(() => {
               </p>
             </div>
             <p v-if="data.unread" class="error" role="alert">
-              den-kit could not read your answer, so it sends nothing. Close den-kit and open it
-              again.
+              den-kit could not confirm your choice. Reopen den-kit and check Settings → Data.
             </p>
             <template v-else-if="data.state">
               <p
@@ -911,7 +948,10 @@ onBeforeUnmount(() => {
                   />
                 </div>
               </div>
-              <p v-if="data.failed" class="error" role="alert">
+              <p v-if="data.busy" class="help" role="status">
+                <ActivityIndicator />Saving your choice…
+              </p>
+              <p v-else-if="data.failed" class="error" role="alert">
                 den-kit could not keep this choice. Try again.
               </p>
               <div v-if="install" class="card">
@@ -937,7 +977,7 @@ onBeforeUnmount(() => {
                 Turning off Usage data deletes the usage data already sent.
               </p>
             </template>
-            <p v-else class="help" role="status">Loading…</p>
+            <p v-else class="help" role="status"><ActivityIndicator />Loading…</p>
           </template>
 
           <template v-else-if="pane === 'account' && account">
@@ -965,18 +1005,18 @@ onBeforeUnmount(() => {
                     <template v-else>Signed in</template>
                   </b>
                 </template>
-                <b v-else>Not signed in</b>
+                <b v-else-if="account.info">Not signed in</b>
                 <small v-if="account.pending === 'sign-in'" role="status" class="help"
-                  >Continue in your browser.</small
+                  ><ActivityIndicator />Continue in your browser.</small
                 >
                 <small v-else-if="account.pending === 'cancel'" role="status" class="help"
-                  >Canceling…</small
+                  ><ActivityIndicator />Canceling…</small
                 >
                 <small v-else-if="account.pending === 'sign-out'" role="status" class="help"
-                  >Signing out…</small
+                  ><ActivityIndicator />Signing out…</small
                 >
                 <small v-else-if="account.pending === 'check'" role="status" class="help"
-                  >Checking account…</small
+                  ><ActivityIndicator />Checking account…</small
                 >
               </span>
               <div class="actions">
@@ -1002,13 +1042,28 @@ onBeforeUnmount(() => {
 
           <template v-else-if="pane === 'updates'">
             <div class="intro"><h3>Updates</h3></div>
-            <p v-if="update" data-testid="desktop-update" role="status">{{ update.text }}</p>
-            <p v-else-if="loading" class="help" role="status">Loading…</p>
+            <p v-if="pending === 'update-install'" role="status">
+              <ActivityIndicator />Preparing to restart…
+            </p>
+            <p v-else-if="pending === 'update-check' && !error && update?.check" role="status">
+              <ActivityIndicator />Checking for updates…
+            </p>
+            <p
+              v-else-if="update"
+              data-testid="desktop-update"
+              :role="app?.update.state === 'error' ? 'alert' : 'status'"
+              :class="{ error: app?.update.state === 'error' }"
+            >
+              <ActivityIndicator
+                v-if="app && ['checking', 'downloading', 'preparing'].includes(app.update.state)"
+              />{{ update.text }}
+            </p>
+            <p v-else-if="loading" class="help" role="status"><ActivityIndicator />Loading…</p>
             <div v-if="update?.install || update?.check" class="actions">
               <button
                 v-if="update.install"
                 class="primary"
-                :disabled="loading || busy || aiBusy"
+                :disabled="loading || holding"
                 data-testid="desktop-update-install"
                 @click="action(() => api.installUpdate(), 'update-install')"
               >
@@ -1035,9 +1090,9 @@ onBeforeUnmount(() => {
             </p>
           </template>
 
-          <p v-if="error || loadError || appError" class="error" role="alert">
-            {{ error || loadError || appError }}
-          </p>
+          <p v-if="error" class="error" role="alert">{{ error }}</p>
+          <p v-if="pane === 'ai' && loadError" class="error" role="alert">{{ loadError }}</p>
+          <p v-if="pane === 'updates' && appError" class="error" role="alert">{{ appError }}</p>
         </div>
       </div>
     </section>

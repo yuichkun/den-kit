@@ -3,6 +3,7 @@
 // a full-screen overlay: the first click or key starts audio (and MIDI) and the
 // overlay goes away. It comes back only when sound cannot run. Where a host runs
 // the audio, the sound starts on its own, and the overlay goes away once it runs.
+import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { VIEW_LABELS } from '../ai/seeing.ts';
 import { useKeys, useSession } from './context.ts';
@@ -42,7 +43,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', key, true));
         <span class="logo"><i v-for="k in 8" :key="k" /></span>den-kit
       </div>
       <template v-if="state === 'off' || state === 'starting'">
-        <h1>{{ state === 'starting' ? 'Starting…' : 'Click anywhere to start' }}</h1>
+        <h1 aria-live="polite">
+          <ActivityIndicator v-if="state === 'starting'" />{{
+            state === 'starting' ? 'Starting…' : 'Click anywhere to start'
+          }}
+        </h1>
         <ul class="hints">
           <li v-if="session.requests"><kbd>Enter</kbd> type a request</li>
           <li><kbd>A</kbd>–<kbd>K</kbd> play</li>

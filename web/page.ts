@@ -29,8 +29,17 @@ const query = new URLSearchParams(location.search);
 const number = (key: string) =>
   query.has(key) && Number.isFinite(Number(query.get(key))) ? Number(query.get(key)) : undefined;
 // The bridge's token comes from the page's server by fetch(), not from a module that any script here could import.
-const bridgeToken = bridgeConfig.bridge ? await fetchBridgeToken().catch(() => null) : null;
-const bridge = bridgeConfig.bridge ? new BridgeClient({ token: bridgeToken }) : null;
+let bridgeToken: string | null = null;
+const bridge = bridgeConfig.bridge
+  ? new BridgeClient({
+      token: null,
+      fetchToken: async signal => {
+        const token = await fetchBridgeToken(signal);
+        if (token) bridgeToken = token;
+        return token;
+      },
+    })
+  : null;
 bridge?.start();
 const storage = browserStorage();
 void navigator.storage?.persist?.().catch(() => false);

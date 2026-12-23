@@ -907,6 +907,58 @@ export default part({ mount(root, kit) {
 });
 
 describe('the Code view', () => {
+  it('shows startup and sync failures, then retries without losing a kept edit', async () => {
+    const { page, errors } = await openKit(h);
+    try {
+      await waitCompiled(page);
+      await page.getByTestId('view-code').click();
+      await page.evaluate(() => {
+        const tools = window.__kit.pod!.tools;
+        if (tools.is !== 'available') throw Error('Expected code tools.');
+        const create = tools.workspace.create;
+        tools.workspace.create = async () => {
+          tools.workspace.create = create;
+          throw Error('The project took too long to start.');
+        };
+      });
+      await page.getByRole('button', { name: 'Start code tools' }).click();
+      const code = page.getByTestId('view-code');
+      const dot = code.locator('.pod-dot.failed');
+      await dot.waitFor();
+      await page.getByTestId('pod-message').filter({ hasText: 'too long' }).waitFor();
+      const retry = page.getByRole('button', { name: 'Retry code tools' });
+      await retry.click();
+      const ready = page.getByTestId('pod-state').filter({ hasText: 'Ready' });
+      await ready.waitFor({ timeout: 180000 });
+      await page.evaluate(async () => {
+        const host = await window.__kit.pod!.ensure();
+        const write = host.writeFile.bind(host);
+        host.writeFile = async (path, body) => {
+          if (!path.endsWith('/src/main.ts')) return write(path, body);
+          host.writeFile = write;
+          throw Error('Write failed.');
+        };
+      });
+      await page.locator('[data-file="src/main.ts"]').click();
+      const file = page.getByTestId('file-text');
+      const text = (await file.inputValue()) + '\n// A kept edit';
+      await file.fill(text);
+      await page.getByTestId('file-keep').click();
+      await dot.waitFor();
+      await page.getByTestId('pod-message').filter({ hasText: 'could not update' }).waitFor();
+      assert.match(await page.getByTestId('pod-fix').innerText(), /retry code tools/i);
+      assert.equal(await file.inputValue(), text);
+      await retry.click();
+      await ready.waitFor();
+      assert.equal(await dot.count(), 0);
+      assert.equal(await file.inputValue(), text);
+      await waitForPodFile(page, 'src/main.ts', text);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it(
     "starts the pod, runs the person's commands into the work, keeps an edited file with ⌘S, and the pod check passes every step",
     { timeout: 420000 },

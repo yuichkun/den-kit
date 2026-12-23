@@ -66,6 +66,17 @@ describe('the lock of the open work', () => {
   });
 });
 
+it('releases a work lock granted after startup timed out', async () => {
+  const l = locks();
+  const lock = new WorkLock();
+  const pending = lock.claim('late');
+  lock.release();
+  l.pending.shift()!.grant();
+  await pending;
+  await tick();
+  expect(l.held.size).toBe(0);
+});
+
 function startup() {
   const records = new Map<string, string>();
   const disks = new Set<string>();

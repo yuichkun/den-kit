@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // One file in the work's Assets panel. The play control auditions a sound without
 // changing the selection that will be dragged onto the patch.
+import ActivityIndicator from '../../screen/ActivityIndicator.vue';
 import { computed, ref, watch } from 'vue';
 import { soundDuration } from '../../sound/duration.ts';
 import { assetType } from '../../work/asset-list.ts';
@@ -92,12 +93,14 @@ const waveform = computed(() =>
   }).join(''),
 );
 
+const loading = computed(
+  () => !problem.value && ((!props.inline && !url.value) || (audio.value && seconds.value == null)),
+);
 const info = computed(() => {
   if (problem.value) return problem.value;
-  if (!props.inline && !url.value) return 'Loading…';
+  if (loading.value) return 'Loading…';
   if (!audio.value) return props.size;
-  if (seconds.value == null) return 'Loading…';
-  const s = seconds.value;
+  const s = seconds.value!;
   if (s < 1) return `${Math.max(1, Math.round(s * 1000))} ms`;
   if (s < 60) return `${s.toFixed(2)} s`;
   return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -170,7 +173,7 @@ const info = computed(() => {
         <path :d="waveform" stroke="currentColor" stroke-width=".78" />
       </svg>
       <span class="name">{{ asset.name }}</span>
-      <span class="info" :class="{ problem }">{{ info }}</span>
+      <span class="info" :class="{ problem }"><ActivityIndicator v-if="loading" />{{ info }}</span>
       <svg
         v-if="protectedBy"
         class="used"

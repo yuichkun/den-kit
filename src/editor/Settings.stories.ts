@@ -119,6 +119,29 @@ export const SignedOut: Story = {
 
 export const UpdateReady: Story = dialog({ lifecycle, build, section: 'updates' });
 
+/** A download in progress, with no second check or restart while it runs. */
+export const DownloadingUpdate: Story = {
+  ...dialog({
+    lifecycle: {
+      ...lifecycle,
+      info: async () => ({
+        version: build.version,
+        update: { state: 'downloading', version: '0.2.1', percent: 42 },
+      }),
+    },
+    build,
+    section: 'updates',
+  }),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    const status = await view.findByTestId('desktop-update');
+    await expect(status).toHaveTextContent('Downloading den-kit 0.2.1… 42%');
+    await expect(status.querySelector('.activity-indicator')).toBeVisible();
+    await expect(view.queryByTestId('desktop-update-install')).toBeNull();
+    await expect(view.queryByTestId('desktop-update-check')).toBeNull();
+  },
+};
+
 /**
  * A host that can send data, with the answer of `of`: usage data on and crash reports off. Usage
  * data goes to the account service, so the host has accounts.

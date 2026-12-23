@@ -42,6 +42,13 @@ export class WorkLock {
     return claim;
   }
 
+  /** An editor that could not open must also let go of a lock granted later. */
+  release() {
+    this.wanted = null;
+    this.held?.release();
+    this.held = null;
+  }
+
   private async request(id: string): Promise<boolean> {
     const release = await claimLock(`den-kit:work:${id}`);
     if (this.wanted !== id) {

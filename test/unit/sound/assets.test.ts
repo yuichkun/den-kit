@@ -3,7 +3,7 @@
 // work and follows it when it is renamed, the samples a slot gets are mixed,
 // picked and cut as the slot says, and newer assets are never overwritten by
 // older ones still being read.
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import {
   ASSET_CHUNK_FRAMES,
@@ -515,6 +515,19 @@ describe('the samples a slot gets', () => {
 });
 
 describe('decoding an asset', () => {
+  it('does not let a stalled read keep the next attempt waiting', async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = decodedAsset('stalled', () => new Promise(() => {}), 48000);
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(await pending).toBeUndefined();
+      const retry = vi.fn(async () => null);
+      await decodedAsset('stalled', retry, 48000);
+      expect(retry).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('does not keep a read that found no contents: contents that arrive later are decoded', async () => {
     const decoder = globalThis as { OfflineAudioContext?: unknown };
     const before = decoder.OfflineAudioContext;

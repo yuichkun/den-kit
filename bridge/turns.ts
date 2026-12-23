@@ -117,7 +117,9 @@ export class EditorTurns {
         if (m.id) this.send({ t: 'forgotten', id: m.id });
         return;
       case 'runtime.restart':
-        return runtime.restart();
+        await runtime.restart();
+        send({ t: 'status', id: m.id, status: runtime.status });
+        return;
       case 'settings.get':
         send({ t: 'settings', id: m.id, info: await runtime.settings.info() });
         return;

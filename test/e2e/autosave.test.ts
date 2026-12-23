@@ -4,6 +4,8 @@
 import { after, before, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { nativeAPI } from '../helpers/desktop-shell.ts';
+import { sha256 } from '../../src/work/files.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { makeSaveRecord } from '../../src/work/persistence.ts';
 import { starter } from '../../src/work/starters.ts';
@@ -16,6 +18,81 @@ before(async () => {
 });
 after(async () => {
   await h?.close();
+});
+
+it('keeps saved work intact when storage does not answer at startup and opens on reload', async () => {
+  const page = await h.browser.newPage();
+  try {
+    await page.clock.install();
+    const shell = nativeAPI(h.bridge!.token, { version: '0.1.0', update: { state: 'off' } });
+    await page.addInitScript({
+      content: `${shell}
+      const storage = window.denKitShell.storage;
+      if (!sessionStorage.tried) {
+        sessionStorage.tried = 'yes';
+        window.denKitShell.storage = request => {
+          if (request.op === 'keys') return new Promise(resolve => { window.finishKeys = resolve; });
+          if (request.op === 'write') window.wroteRecord = true;
+          return storage(request);
+        };
+      }`,
+    });
+    await page.goto(h.url + 'desktop.html?noStart', { waitUntil: 'commit' });
+    await page.waitForFunction(() => !!(window as any).finishKeys);
+    assert.ok(await page.getByRole('status').filter({ hasText: 'Opening your work' }).isVisible());
+    await page.clock.fastForward(30_001);
+    await page.getByRole('alert').filter({ hasText: 'Reload den-kit' }).waitFor();
+    await page.evaluate(() => (window as any).finishKeys([]));
+    await page.clock.fastForward(3000);
+    assert.equal(await page.getByTestId('patch-name').count(), 0);
+    assert.equal(await page.evaluate(() => (window as any).wroteRecord), undefined);
+    await page.reload();
+    await page.getByTestId('start-overlay').waitFor();
+  } finally {
+    await page.close();
+  }
+});
+
+it('lets the person retry an autosave download after a stalled file read', async () => {
+  const doc = starter('pad', catalog);
+  const bytes = Uint8Array.of(1, 2, 3);
+  doc.files['assets/example.bin'] = {
+    bytes: bytes.length,
+    type: 'application/octet-stream',
+    hash: await sha256(bytes),
+  };
+  const raw = JSON.stringify(makeSaveRecord(doc));
+  const { page, errors } = await openKit(h, {
+    initScript: `localStorage.setItem('den-kit:editor:work:broken:1234', ${JSON.stringify(raw)});`,
+  });
+  try {
+    await page.clock.install();
+    await page.evaluate(bytes => {
+      let first = true;
+      window.__kit.assets.bytes = async () => {
+        if (first) {
+          first = false;
+          await new Promise(() => {});
+        }
+        return bytes;
+      };
+    }, bytes);
+    const menu = page.getByTestId('patch-menu');
+    const copy = page.getByTestId('export-autosave').first();
+    await menu.click();
+    await copy.click();
+    const busy = page.getByRole('status').filter({ hasText: 'Preparing autosave copy' });
+    await busy.waitFor();
+    await page.clock.fastForward(120_001);
+    await page.getByRole('alert').filter({ hasText: 'copy timed out' }).waitFor();
+    assert.equal(await busy.count(), 0);
+    await menu.click();
+    const [download] = await Promise.all([page.waitForEvent('download'), copy.click()]);
+    assert.equal(download.suggestedFilename(), 'Autosave-1234.denkit');
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
 });
 
 it('two simultaneous first launches share one autosave and leave it empty until a work opens', async () => {

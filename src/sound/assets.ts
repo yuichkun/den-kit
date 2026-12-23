@@ -4,6 +4,7 @@
 // samples (bytes in a buffer). A resident holds as many frames as its slot's
 // sound needs (assetCapacity); pointing at another asset sends new samples, and
 // recompiles only when the new sound is longer than the resident holds.
+import { withDeadline } from '../work/deadline.ts';
 import type { NodeId } from '../work/schema.ts';
 
 /** The sample rate the sound runs at (den-kit's AudioContext): audio assets are decoded at it. */
@@ -40,6 +41,8 @@ export interface AssetLoad {
   /** Changes when the contents do (the content's hash, or the URL of a file den-kit ships); '' for nothing. */
   key: string;
   read: () => Promise<Uint8Array | null>;
+  /** Whether the contents were usable, including decoding a sound after its bytes arrived. */
+  report?: (usable: boolean) => void;
   /** left and right: the frames the slot's resident holds; more are not sent. */
   capacity?: number;
 }
@@ -81,9 +84,20 @@ const DECODED_SAMPLES = 24 * 1024 * 1024;
  * An asset decoded at a sample rate, shared by everything that needs it (its length, its samples): null when its
  * contents are not audio, undefined when they are not here (a read that finds nothing is not kept, so contents that
  * arrive later are read when asked next). The few sounds in use are kept, up to DECODED_SAMPLES samples together, not
- * every one ever heard.
+ * every one ever heard. Live sound can keep playing after a timeout. A build needs to know if it timed out
+ * because its sample capacity cannot grow after it has been compiled.
  */
 export function decodedAsset(
+  key: string,
+  read: () => Promise<Uint8Array | null>,
+  sampleRate: number,
+  use: 'live' | 'build' = 'live',
+): Promise<Decoded | null | undefined> {
+  const decoding = sharedDecoding(key, read, sampleRate);
+  return use === 'build' ? decoding : decoding.catch(() => undefined);
+}
+
+function sharedDecoding(
   key: string,
   read: () => Promise<Uint8Array | null>,
   sampleRate: number,
@@ -99,14 +113,23 @@ export function decodedAsset(
     decoding: Promise.resolve<Decoded | null | undefined>(undefined),
     samples: 0,
   };
-  entry.decoding = read()
-    .catch(() => null)
-    .then(async bytes => {
-      if (!bytes) {
+  entry.decoding = withDeadline(90_000, async signal => {
+    const bytes = await read();
+    signal.throwIfAborted();
+    return bytes ? decodeAudio(bytes, sampleRate) : undefined;
+  })
+    .catch(error => {
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        if (decodings.get(id) === entry) decodings.delete(id);
+        throw error;
+      }
+      return undefined;
+    })
+    .then(audio => {
+      if (audio === undefined) {
         if (decodings.get(id) === entry) decodings.delete(id);
         return undefined;
       }
-      const audio = await decodeAudio(bytes, sampleRate);
       entry.samples = audio ? audio.length * audio.numberOfChannels : 0;
       let total = 0;
       for (const e of decodings.values()) total += e.samples;

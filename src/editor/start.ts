@@ -1,7 +1,9 @@
 // startEditor, which a host calls with what it provides (src/host). It opens the
 // last work, or the start screen if none could be restored, mounts den-kit's
 // screens, and saves the record before the host quits.
-import { createApp, h } from 'vue';
+import ActivityIndicator from '../screen/ActivityIndicator.vue';
+import { withDeadline } from '../work/deadline.ts';
+import { createApp, h, ref } from 'vue';
 import type { Host } from '../host/index.ts';
 import { AiRequests } from '../ai/requests.ts';
 import { LlmController } from '../ai/llm.ts';
@@ -32,28 +34,61 @@ export interface EditorOptions {
   from?: string;
 }
 
+// The editor cannot be mounted until we know which records belong to this window.
+function showStartup(mount: EditorOptions['mount'], text: string) {
+  const failure = ref('');
+  const pending = createApp({
+    render: () =>
+      h('div', { class: 'refused' }, [
+        failure.value
+          ? h('p', { role: 'alert' }, failure.value)
+          : h('p', { role: 'status' }, [h(ActivityIndicator), text]),
+      ]),
+  });
+  pending.mount(mount);
+  return {
+    close: () => pending.unmount(),
+    fail: (message: string) => {
+      failure.value = message;
+    },
+  };
+}
+
 export async function startEditor(host: Host, options: EditorOptions): Promise<KitSession> {
   useTheme(savedTheme());
   defineWidgets();
   let unsaved = (_key: string) => {};
   // Claim before reading: even two fresh works with different IDs share one record.
-  const release = await claimLock(AUTOSAVE_KEY);
-  const records = release
-    ? await hostRecords(host.storage, RECORD_PREFIX, key => unsaved(key))
-    : null;
+  const opening = showStartup(options.mount, 'Opening your work…');
+  let release: (() => void) | null = null;
+  const records = await withDeadline(30_000, async signal => {
+    const lock = await claimLock(AUTOSAVE_KEY);
+    if (signal.aborted) {
+      lock?.();
+      return null;
+    }
+    release = lock;
+    return lock ? hostRecords(host.storage, RECORD_PREFIX, key => unsaved(key), signal) : null;
+  }).catch(() => undefined);
   const session = new KitSession({
     host,
-    storage: records,
+    storage: records ?? null,
     deferAutosave: true,
     compileTimeoutMs: options.compileTimeoutMs,
     rotateAfter: options.rotateAfter,
   });
-  const refuse = (message: string) => {
+  const refuse = (message?: string) => {
     release?.();
-    session.refused.value = message;
-    createApp({ render: () => h(App, { session }) }).mount(options.mount);
+    session.lock.release();
+    session.refused.value =
+      message ?? 'Could not open your saved work in time. Reload den-kit to try again.';
+    if (message) {
+      opening.close();
+      createApp({ render: () => h(App, { session }) }).mount(options.mount);
+    } else opening.fail(session.refused.value);
     return session;
   };
+  if (records === undefined) return refuse();
   if (!records) return refuse('den-kit is already open in another window.');
   unsaved = key => session.recordNotSaved(key);
   // The start screen also offers recovery when the saved work could not be read.
@@ -65,8 +100,11 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
       'den-kit could not read some of what it saved, so it leaves that as it was and saves no changes over it. Reopen den-kit to try again.',
     );
   const opened = session.doc.value;
-  if (!(await session.lock.claim(opened.id)))
-    return refuse(`“${opened.name}” is open in another den-kit window.`);
+  const claimed = await withDeadline(30_000, () => session.lock.claim(opened.id)).catch(
+    () => undefined,
+  );
+  if (claimed === undefined) return refuse();
+  if (!claimed) return refuse(`“${opened.name}” is open in another den-kit window.`);
   if (!firstRun) session.beginAutosave();
   void sweepContents(host.storage, hash => {
     // An asset imported while the sweep runs may not be in the saved record yet.
@@ -117,6 +155,7 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
       session.usage?.stop();
       return session.flush();
     });
+  opening.close();
   createApp({ render: () => h(App, { session, firstRun }) }).mount(options.mount);
   session.startHostedSound();
   return session;

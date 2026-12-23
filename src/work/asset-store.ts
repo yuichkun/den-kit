@@ -6,6 +6,7 @@
 // bring back, are read from the storage again when they are wanted. Without
 // storage (tests) the bytes stay in memory for the session. At a start,
 // `sweepContents` removes from the storage the contents no record names.
+import { withDeadline } from './deadline.ts';
 import { checkFile, plainFileName, sha256, shippedPath, typeOfPath, WORK_LIMITS } from './files.ts';
 import { MAX_ASSET_BYTES, type AssetMeta } from './ui.ts';
 
@@ -145,12 +146,15 @@ export class AssetStore {
     for (const [key, { hash, url }] of this.urls)
       if (!inUse.has(hash)) {
         this.urls.delete(key);
-        void url.then(made => {
-          if (!made) return;
-          const entry = this.live.get(made);
-          this.live.delete(made);
-          if (entry?.readers === 0) URL.revokeObjectURL(made);
-        });
+        void url.then(
+          made => {
+            if (!made) return;
+            const entry = this.live.get(made);
+            this.live.delete(made);
+            if (entry?.readers === 0) URL.revokeObjectURL(made);
+          },
+          () => {},
+        );
       }
   }
 
@@ -295,7 +299,7 @@ export class AssetStore {
     const key = `${type} ${hash}`;
     let url = this.urls.get(key)?.url;
     if (!url) {
-      url = this.bytes(hash).then(bytes => {
+      url = withDeadline(60_000, () => this.bytes(hash)).then(bytes => {
         // Let go of while the contents were read (the work stopped naming them): no URL for them.
         if (!bytes || this.urls.get(key)?.url !== url) return null;
         if (type === 'image/svg+xml') return svgUrl(bytes);

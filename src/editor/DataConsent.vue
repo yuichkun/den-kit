@@ -3,12 +3,13 @@
 // person answers: each kind the host can send, unchecked, the receiver's privacy policy, and Continue. A
 // kind left unchecked is not sent. Settings changes the answer later.
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import { DATA_LIST_URL, type DataChoice } from '../host/consent.ts';
 import { DATA_TITLE, dataLater, dataText, type DataConsentView } from './data-consent.ts';
 import { holdKeys } from './keys.ts';
 
 const props = defineProps<{ data: DataConsentView }>();
-/** The host could not keep the answer: nothing is sent, and it asks again the next time den-kit opens. */
+/** The host could not confirm the answer. */
 const emit = defineEmits<{ unkept: [] }>();
 const { consent } = props.data;
 const text = dataText(consent);
@@ -83,7 +84,8 @@ onBeforeUnmount(() => {
         data-testid="data-consent-continue"
         @click="answer"
       >
-        Continue
+        <template v-if="data.busy"><ActivityIndicator />Saving…</template>
+        <template v-else>Continue</template>
       </button>
     </div>
   </dialog>

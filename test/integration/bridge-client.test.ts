@@ -63,6 +63,22 @@ describe('BridgeClient', () => {
     expect(c.detail.value).toMatch(/dev/);
   });
 
+  it('allows another attempt when the page server did not return an initial token', async () => {
+    const { bridge } = await setup();
+    let calls = 0;
+    const c = client(bridge, {
+      token: null,
+      fetchToken: async () => (++calls > 1 ? bridge.token : null),
+    });
+    c.start();
+    await until(() => c.state.value !== 'connecting');
+    expect(c.state.value).toBe('offline');
+    expect(c.detail.value).toContain('try again');
+    c.retryNow();
+    await until(() => c.online);
+    expect(calls).toBe(2);
+  });
+
   it('reports a disconnected bridge, refuses offline sends and reconnects when it returns', async () => {
     const first = await setup({ token: 'fixed' });
     const port = first.bridge.port;
@@ -178,6 +194,36 @@ function recordingRuntime() {
 }
 
 const start = { t: 'llm.start', id: 'a', text: 'Edit', instructions: '', workspace: true } as const;
+
+it('reports a rejected restart to its caller and accepts another attempt', async () => {
+  const runtime = recordingRuntime();
+  runtime.restart = vi
+    .fn()
+    .mockRejectedValueOnce(Error('Private detail'))
+    .mockResolvedValue(undefined);
+  const { bridge } = await setup({ runtime });
+  const c = client(bridge);
+  const ai = editorAI(c, absent(), false, false);
+  cleanup.push(() => ai.stop());
+  ai.start();
+  await until(() => c.online);
+  const state = () => ai.state.value;
+  expect(ai.restart()).toBe(true);
+  expect(state()).toMatchObject({ runtime: { state: 'starting' } });
+  await until(() => {
+    const current = state();
+    return current.connection === 'online' && current.runtime.state === 'error';
+  });
+  expect(state()).toMatchObject({
+    runtime: { detail: 'AI could not reconnect.', fix: expect.stringContaining('Reconnect AI') },
+  });
+  expect(ai.restart()).toBe(true);
+  await until(() => {
+    const current = state();
+    return current.connection === 'online' && current.runtime.state === 'ok';
+  });
+  expect(runtime.restart).toHaveBeenCalledTimes(2);
+});
 
 describe('turns across real socket interruptions', () => {
   it('recovers an unanswered call without applying the live edit twice and honors an offline stop', async () => {

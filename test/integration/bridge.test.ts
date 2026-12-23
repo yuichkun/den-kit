@@ -81,9 +81,9 @@ describe('connection policy', () => {
     rude.send({ t: 'status.get', id: '1' });
     expect((await rude.closed).code).toBe(CLOSE.protocol);
     const old = await connect(wsUrl(b), ORIGIN);
-    old.send({ t: 'hello', protocol: 0, token: b.token, tab: 'x' });
+    old.send({ t: 'hello', protocol: 8, token: b.token, tab: 'x' });
     const error = await old.next();
-    expect(error.t === 'error' && error.message).toMatch(/protocol 0/);
+    expect(error.t === 'error' && error.message).toMatch(/protocol 8/);
     expect((await old.closed).code).toBe(CLOSE.protocol);
     expect(b.tabs()).toHaveLength(0);
   });

@@ -14,6 +14,7 @@ import buildProcess from './build-process.mjs?raw';
 // The document is the record; the pod is the workbench. node_modules, .git and
 // dist live only in the pod.
 import { ref, shallowRef, watch, type Ref } from 'vue';
+import { withDeadline } from '../work/deadline.ts';
 import type { Author } from '../work/history.ts';
 import type { OpError } from '../work/op-error.ts';
 import type { Intent } from '../work/ops.ts';
@@ -101,7 +102,7 @@ export interface PodAccess {
 export type PodStatus =
   | { is: 'off' }
   | { is: 'booting' | 'syncing' | 'installing' | 'starting' | 'ready'; message: string }
-  | { is: 'unavailable' | 'failed'; message: string; fix?: string };
+  | { is: 'unavailable' | 'failed'; message: string; fix?: string; retry?: 'sync' };
 /** What a status says; nothing while the pod is off. */
 export const statusMessage = (status: PodStatus): string =>
   'message' in status ? status.message : '';
@@ -177,8 +178,10 @@ const NPM_INSTALL =
   'npm install --ignore-scripts --registry=https://registry.npmjs.org/ --no-audit --no-fund';
 
 export class PodSession {
-  /** Where the pod stands. Only `set` changes it. */
-  readonly status = shallowRef<PodStatus>({ is: 'off' });
+  /** File writes can fail independently of the builder, which can also restart on its own. */
+  private toolsStatus: PodStatus = { is: 'off' };
+  private fileStatus: PodStatus | null = null;
+  readonly status = shallowRef<PodStatus>(this.toolsStatus);
   readonly log = shallowRef<PodLogEntry[]>([]);
   /** The end of what the project builder printed. */
   readonly builderOutput = ref('');
@@ -196,8 +199,8 @@ export class PodSession {
   private known = new Map<string, string>();
   /** The work's assets in the pod as den-kit last wrote them (path → what their contents are). */
   private knownAssets = new Map<string, string>();
-  /** The project is a git repository. */
-  private repository = false;
+  /** Null until the initial file cleanup and git initialization have run on this disk. */
+  private repository: boolean | null = null;
   /** A command or the AI wrote in the project after it was last read back. */
   private unread = false;
   private installedFor: string | null = null;
@@ -257,14 +260,18 @@ export class PodSession {
     return this.tools.is === 'available' && !!this.tools.workspace.startEarly;
   }
   get retryable(): boolean {
-    const { is } = this.status.value;
-    return this.available && (is === 'failed' || is === 'unavailable') && !this.builder?.running;
+    const status = this.status.value;
+    return (
+      this.available &&
+      (status.is === 'failed' || status.is === 'unavailable') &&
+      (!this.builder?.running || status.retry === 'sync' || this.otherWork())
+    );
   }
 
   /** Flush an existing pod's disk before its renderer closes; never boot or wait on its command queue. */
   async flush(): Promise<void> {
     const host = this.host;
-    if (!host) return;
+    if (!host || host.closed) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await Promise.race([
@@ -292,8 +299,8 @@ export class PodSession {
   ensure(): Promise<PodHost> {
     if (this.tools.is === 'unavailable') return Promise.reject(noTools(this.tools.says));
     if (this.switching) return this.switching;
-    if (this.otherWork()) {
-      this.set({ is: 'syncing', message: 'Switching code tools to this work…' });
+    if (this.otherWork() || this.host?.closed) {
+      this.set({ is: 'syncing', message: 'Preparing code tools for this work…' });
       this.switching = (async () => {
         for (;;) {
           try {
@@ -302,7 +309,14 @@ export class PodSession {
           } catch (error) {
             if (!this.otherWork()) throw error;
             // Another work was selected during boot. Shutdown errors must preserve that disk.
-            if (!(error instanceof Error && error.message === 'Another work is open.')) throw error;
+            if (!(error instanceof Error && error.message === 'Another work is open.')) {
+              this.set({
+                is: 'failed',
+                message: 'Code tools could not close the previous work.',
+                fix: 'Retry code tools. If this continues, reopen den-kit.',
+              });
+              throw error;
+            }
           }
         }
       })().finally(() => {
@@ -324,7 +338,7 @@ export class PodSession {
     await this.booting?.catch(() => {});
     await this.queue;
     this.paused = this.builder;
-    await this.builder?.stop();
+    if (!this.host?.closed) await this.builder?.stop();
     await this.flush();
     this.paused = null;
     this.stopWatch?.();
@@ -335,8 +349,9 @@ export class PodSession {
     this.builder = null;
     this.work = null;
     this.syncQueued = false;
+    this.setFileStatus(null);
     this.controlsText = '';
-    this.repository = false;
+    this.repository = null;
     this.known.clear();
     this.knownAssets.clear();
     this.parts.value = {};
@@ -355,15 +370,22 @@ export class PodSession {
     return this.booting;
   }
 
-  /** Explicit recovery: restart the failed build process on the same disk. */
+  /** Explicit recovery: keep a running builder for a file retry, otherwise restart on the same disk. */
   retry(): Promise<PodHost> {
-    if (!this.available) return this.ensure();
+    if (!this.available || this.otherWork() || this.host?.closed) return this.ensure();
     if (this.retrying) return this.retrying;
+    const status = this.status.value;
+    if (status.is === 'failed' && status.retry === 'sync' && this.builder?.running) {
+      this.retrying = this.enqueue(() => this.syncFiles(), 'sync').finally(() => {
+        this.retrying = null;
+      });
+      return this.retrying;
+    }
     if (this.builder?.running) return Promise.reject(new ProjectRetryFailed());
     const previous = this.booting;
     const recovery = this.recover(previous).catch(error => {
       // A still-running process must not be duplicated by a later ordinary ensure().
-      this.booting = this.host ? Promise.resolve(this.host) : null;
+      this.booting = this.host && this.repository !== null ? Promise.resolve(this.host) : null;
       throw this.failed(error);
     });
     this.retrying = recovery.finally(() => {
@@ -375,7 +397,7 @@ export class PodSession {
 
   private async recover(previous: Promise<PodHost> | null): Promise<PodHost> {
     await previous?.catch(() => undefined);
-    if (!this.host) return this.boot();
+    if (!this.host || this.repository === null) return this.boot();
     return this.enqueue(async () => {
       const host = this.host!;
       if (this.builder?.running) throw new ProjectRetryFailed();
@@ -387,10 +409,10 @@ export class PodSession {
       this.stopWatch?.();
       this.stopWatch = null;
       const written = this.session.doc.value;
-      await this.writeAll(false);
+      await this.syncFiles();
       await this.finishStartup(written);
       return host;
-    });
+    }, 'sync');
   }
 
   private failed(error: unknown): unknown {
@@ -469,7 +491,7 @@ export class PodSession {
   private builderReady() {
     if (
       this.stopWatch &&
-      this.status.value.is === 'starting' &&
+      this.toolsStatus.is === 'starting' &&
       this.builder?.running &&
       !this.installFailed
     )
@@ -477,15 +499,36 @@ export class PodSession {
   }
 
   private set(status: PodStatus) {
-    this.status.value = status;
+    this.toolsStatus = status;
+    this.showStatus();
+  }
+
+  private setFileStatus(status: PodStatus | null) {
+    this.fileStatus = status;
+    this.showStatus();
+  }
+
+  private showStatus() {
+    const status = this.otherWork() ? this.toolsStatus : (this.fileStatus ?? this.toolsStatus);
+    this.status.value =
+      this.host?.closed && !this.otherWork() && status.is !== 'syncing'
+        ? {
+            is: 'failed',
+            message: 'Code tools did not respond in time.',
+            fix: 'Retry code tools. Your saved edits are still in this work.',
+          }
+        : status;
   }
 
   /** Work in order (file writes, installs and commands touch the same files). */
-  private enqueue<T>(job: () => Promise<T>): Promise<T> {
+  private enqueue<T>(job: () => Promise<T>, kind: 'command' | 'sync' = 'command'): Promise<T> {
     const work = this.session.doc.value.id;
     const run = this.queue.then(() => {
       if (this.otherWork() || work !== this.session.doc.value.id)
         throw new Error('The work changed.');
+      // A preceding write may have failed while this job waited. Never read stale files back into the work.
+      if (kind !== 'sync' && this.fileStatus?.is === 'failed')
+        throw new Error(this.fileStatus.message);
       return job();
     });
     this.queue = run.catch(() => undefined);
@@ -494,16 +537,38 @@ export class PodSession {
   /** One pending write of the document into the pod at a time (a knob drag changes the document many times). */
   private scheduleSync() {
     // Another work's files never go onto this work's disk.
-    if (this.syncQueued || !this.host || this.otherWork()) return;
+    if (this.syncQueued || !this.host || this.host.closed || this.otherWork()) return;
     this.syncQueued = true;
     void this.enqueue(async () => {
       this.syncQueued = false;
+      await this.syncFiles();
+    }, 'sync').catch(() => {});
+  }
+
+  private async syncFiles() {
+    const host = this.host!;
+    const syncing: PodStatus = { is: 'syncing', message: 'Updating project files…' };
+    // Most edits take no time in the project. Avoid blinking on every turn of a knob.
+    if (this.fileStatus?.is === 'failed') this.setFileStatus(syncing);
+    const timer = setTimeout(() => {
+      if (this.status.value.is === 'ready' && !this.otherWork()) this.setFileStatus(syncing);
+    }, 300);
+    try {
       await this.writeAll(false);
-    }).catch(error =>
-      this.note(
-        `Writing into the pod failed: ${error instanceof Error ? error.message : String(error)}`,
-      ),
-    );
+      this.setFileStatus(null);
+      return host;
+    } catch (error) {
+      if (!this.otherWork() && !this.disposed)
+        this.setFileStatus({
+          is: 'failed',
+          message: 'Code tools could not update the project files.',
+          fix: 'Your edits are in the work. Retry code tools to update the preview.',
+          retry: 'sync',
+        });
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // ---- files ------------------------------------------------------------------------------------
@@ -523,20 +588,22 @@ export class PodSession {
     const doc = this.session.doc.value;
     const wanted = this.wanted(doc);
     const assets = assetsOf(doc.files);
+    const filesCommand = async (command: string, cwd = this.projectDir) => {
+      const result = await host.run(command, { cwd, timeoutMs: 60_000 });
+      if (result.timedOut || result.exitCode !== 0)
+        throw new PodUnavailable('Could not update the project files.', 'Retry code tools.');
+      return result.output;
+    };
     if (first) {
-      const listed = await host.run(
+      const listed = await filesCommand(
         `mkdir -p ${q(this.projectDir)} && cd ${q(this.projectDir)} && find . -path ./node_modules -prune -o -path ./.git -prune -o -path ./dist -prune -o -type f -print`,
-        { cwd: host.home, timeoutMs: 60_000 },
+        host.home,
       );
-      const stale = listed.output
+      const stale = listed
         .split('\n')
         .map(l => l.trim().replace(/^\.\//, ''))
         .filter(p => p && !wanted.has(p) && !assets[p] && !checkPath(p));
-      if (stale.length)
-        await host.run(`rm -f -- ${stale.map(q).join(' ')}`, {
-          cwd: this.projectDir,
-          timeoutMs: 60_000,
-        });
+      if (stale.length) await filesCommand(`rm -f -- ${stale.map(q).join(' ')}`);
       this.known.clear();
       this.knownAssets.clear();
     }
@@ -551,10 +618,7 @@ export class PodSession {
     }
     const gone = [...this.known.keys()].filter(p => !wanted.has(p));
     if (gone.length) {
-      await host.run(`rm -f -- ${gone.map(q).join(' ')}`, {
-        cwd: this.projectDir,
-        timeoutMs: 60_000,
-      });
+      await filesCommand(`rm -f -- ${gone.map(q).join(' ')}`);
       for (const p of gone) this.known.delete(p);
       if (gone.some(shown)) changed = true;
     }
@@ -563,7 +627,7 @@ export class PodSession {
     for (const asset of Object.values(assets)) {
       if (this.knownAssets.get(asset.id) === assetSource(asset)) continue;
       // Contents that are not here are written with the next change.
-      const bytes = await this.session.assets.read(asset);
+      const bytes = await withDeadline(120_000, () => this.session.assets.read(asset));
       if (!bytes) continue;
       await host.writeFile(`${this.projectDir}/${asset.id}`, bytes);
       this.knownAssets.set(asset.id, assetSource(asset));
@@ -572,17 +636,17 @@ export class PodSession {
     const goneAssets = [...this.knownAssets.keys()].filter(p => !assets[p]);
     // A text file that took an asset's path was written above: it stays.
     const removed = goneAssets.filter(p => !wanted.has(p));
-    if (removed.length)
-      await host.run(`rm -f -- ${removed.map(q).join(' ')}`, {
-        cwd: this.projectDir,
-        timeoutMs: 60_000,
-      });
+    if (removed.length) await filesCommand(`rm -f -- ${removed.map(q).join(' ')}`);
     for (const p of goneAssets) this.knownAssets.delete(p);
     if ([...this.knownAssets.keys()].sort().join('\n') !== assetsBefore) await this.excludeAssets();
     // On the first sync the index is made again after git init (boot).
     if (!first) await this.indexAssets(written, goneAssets);
     this.controlsText = wanted.get('src/kit/controls.ts') ?? '';
-    if (!first && packageChanged) await this.install(false).catch(() => undefined);
+    if (
+      !first &&
+      (packageChanged || (!this.installFailed && wanted.get('package.json') !== this.installedFor))
+    )
+      await this.install(false).catch(() => undefined);
     if (!first && changed) this.reloads.value++;
   }
 
@@ -889,17 +953,18 @@ export class PodSession {
       MAX_COMMAND_TIMEOUT,
       Math.max(1000, options.timeoutMs ?? COMMAND_TIMEOUT),
     );
-    const entry = this.begin(options.who, command);
-    const result = await this.enqueue(() => {
+    const result = await this.enqueue(async () => {
+      const entry = this.begin(options.who, command);
       // den-kit's own commands put back what they change; others are read back after them.
       if (options.who !== 'den-kit') this.unread = true;
-      return host.run(command, {
+      const completed = await host.run(command, {
         cwd: this.projectDir,
         timeoutMs,
         onOutput: text => this.progress(entry, text),
       });
+      this.end(entry, completed);
+      return completed;
     });
-    this.end(entry, result);
     // A command may have stopped the project builder, or fixed what kept it from starting: start it again.
     if (host === this.host && !this.otherWork() && !this.builder?.running) {
       this.crashes = 0;
@@ -1282,7 +1347,7 @@ export class PodSession {
     // its marker before npm runs so Undo can reinstall the last working set.
     if (!first && !this.installFailed && pkg === this.installedFor) return;
     const started = performance.now();
-    const ready = this.status.value.is === 'ready';
+    const ready = this.toolsStatus.is === 'ready';
     const paused = !first && !!this.builder?.running;
     this.set({ is: 'installing', message: 'Installing project dependencies…' });
     let r: PodRunResult;
@@ -1437,6 +1502,10 @@ export class PodSession {
         this.buildEpoch !== epoch
       )
         return;
+      if (host.closed) {
+        this.failed(new PodUnavailable('Code tools timed out.'));
+        return;
+      }
       this.crashes = performance.now() - started < 15000 ? this.crashes + 1 : 0;
       if (this.crashes >= 3) {
         this.set({

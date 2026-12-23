@@ -25,6 +25,7 @@ export async function hostRecords(
   storage: Storage,
   prefix: string,
   failed: (key: string) => void = () => undefined,
+  signal?: AbortSignal,
 ): Promise<HostRecords> {
   const keptValues = new Map<string, string>();
   // Keys whose record the host has but could not give back; when it could not list them, every key.
@@ -37,6 +38,7 @@ export async function hostRecords(
     listed = false;
   }
   for (const key of keys) {
+    signal?.throwIfAborted();
     try {
       const value = await storage.read(key);
       if (value !== null) keptValues.set(key, value);

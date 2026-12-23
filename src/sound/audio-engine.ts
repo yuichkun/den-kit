@@ -10,6 +10,7 @@
 // The sound plays on in the old context, with its volume, health mute and input, until the
 // next swap crossfades into the new one. While something listens to what the speakers get
 // (`listen`), the context is not replaced for upkeep, so that what is heard has no gap.
+import { withDeadline } from '../work/deadline.ts';
 import { createNode, type CompiledProcessor, type UnworkletNode } from '@unworklet/core';
 import { makeWorkletNamespaceFromMeta } from '@unworklet/core/worklet';
 import type { Artifact } from './compile/protocol.ts';
@@ -272,7 +273,13 @@ export class AudioEngine {
       this.setState('running', 'Audio running.');
       return true;
     } catch (e) {
-      this.setState('error', (e as Error).message || String(e), failureOf(e));
+      this.setState(
+        'error',
+        e instanceof Error && e.name === 'TimeoutError'
+          ? 'Starting audio timed out. Check the audio device and try again.'
+          : (e as Error).message || String(e),
+        failureOf(e),
+      );
       return false;
     }
   }
@@ -281,9 +288,15 @@ export class AudioEngine {
   private async makeContext(): Promise<AudioContext> {
     const options: AudioContextOptions = { sampleRate: 48000, latencyHint: 'interactive' };
     const host = this.options.host;
-    const ctx = host ? await host.createContext(options) : new AudioContext(options);
+    const ctx = host
+      ? await withDeadline(30_000, async signal => {
+          const made = await host.createContext(options);
+          if (signal.aborted) void made.close().catch(() => {});
+          return made;
+        })
+      : new AudioContext(options);
     if (ctx.sampleRate !== 48000) {
-      await ctx.close().catch(() => {});
+      void ctx.close().catch(() => {});
       throw new StartError(
         host
           ? `den-kit needs a 48 kHz AudioContext; the host gave ${ctx.sampleRate} Hz.`
@@ -292,7 +305,9 @@ export class AudioEngine {
       );
     }
     // Without the tap the sound plays as it does with it; only `listen` cannot work.
-    await prepareTap(ctx).catch(() => {});
+    await withDeadline(15_000, () => prepareTap(ctx)).catch(() => {
+      this.events.error?.('Could not prepare audio recording. Reopen den-kit to try again.');
+    });
     return ctx;
   }
 
@@ -722,13 +737,17 @@ export class AudioEngine {
       const current = (l: AssetLoad) => sent.get(l.event) === l.key;
       try {
         if (load.kind === 'bytes') {
-          const bytes = load.key ? await load.read() : null;
-          if (current(load)) events[load.event]!.emit!(bytesPayload(bytes));
+          const bytes = load.key ? await withDeadline(90_000, load.read).catch(() => null) : null;
+          if (current(load)) {
+            if (load.key) load.report?.(!!bytes);
+            events[load.event]!.emit!(bytesPayload(bytes));
+          }
           continue;
         }
         const ctx = this.ctx;
         const audio =
           load.key && ctx ? await decodedAsset(load.key, load.read, ctx.sampleRate) : null;
+        if (load.key && due.some(current)) load.report?.(!!audio);
         const streams = due.map(l => ({
           load: l,
           emit: events[l.event]!.emit!,
