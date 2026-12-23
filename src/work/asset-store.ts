@@ -273,12 +273,12 @@ export class AssetStore {
   }
 
   /** The bytes of an asset: its stored contents, or the file den-kit ships. */
-  async read(meta: AssetMeta): Promise<Uint8Array | null> {
+  async read(meta: AssetMeta, signal?: AbortSignal): Promise<Uint8Array | null> {
     if (meta.hash) return this.bytes(meta.hash);
     const at = meta.url ? shippedPath(meta.url) : null;
     if (!at) return null;
     try {
-      const r = await fetch(at);
+      const r = await fetch(at, { signal });
       return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
     } catch {
       return null;

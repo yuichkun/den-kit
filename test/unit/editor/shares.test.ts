@@ -10,9 +10,7 @@ const root = '/v1/shares';
 const uploads = `${root}/${id}/uploads`;
 const bytes = new Uint8Array([0, 255, 200, 1]).subarray(1, 3);
 const cover = new Uint8Array([137, 80, 78, 71]);
-const notes = ['Could not build a code part.'];
-const missing = ['assets/texture.png'];
-const build = async () => ({ build: { 'build.json': bytes }, cover, notes, missing });
+const build = async () => ({ build: { 'build.json': bytes }, cover });
 const empty = () => new Response(null, { status: 204 });
 const start = () => Response.json({ upload_id: 'take1' }, { status: 201 });
 
@@ -56,11 +54,11 @@ it('gets the share before building and publishes the title after every file arri
       progress,
       build: async () => {
         expect(fetch).toHaveBeenCalledTimes(1);
-        return { build: files, cover, notes, missing };
+        return { build: files, cover };
       },
     },
   );
-  expect(result).toEqual({ id, notes, missing, files: 7, bytes: 16 });
+  expect(result).toEqual({ id, files: 7, bytes: 16 });
   const put = uploads + '/take1/files/';
   expect(fetch.mock.calls.map(([path, init]) => [init?.method, path, init?.body])).toEqual([
     ['POST', root, JSON.stringify({ work_id: doc.id })],
@@ -159,10 +157,7 @@ it('reports a lost session and a rejected upload without disclosing service deta
 it('checks paths and limits including the picture before starting an upload', async () => {
   const fetch = vi.fn<Account['fetch']>();
   const check = (files: PlayableBuild) =>
-    publishShare(
-      { fetch },
-      { doc, id, build: async () => ({ build: files, cover, notes, missing }) },
-    );
+    publishShare({ fetch }, { doc, id, build: async () => ({ build: files, cover }) });
   await expect(check({ 'parts/../other': bytes })).rejects.toMatchObject({ status: 400 });
   const large = new Uint8Array(100 * 1024 * 1024 + 1);
   await expect(check({ 'assets/video.mp4': large })).rejects.toMatchObject({ status: 413 });

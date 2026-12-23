@@ -1,13 +1,5 @@
-// The open work's playable build (src/work/playable.ts), made from one document of
-// it and what the editor has: that document without its text files outside assets/
-// (build.json), its compiled sound (nothing soloed), its assets, the player den-kit
-// was built with (player/ next to den-kit's page), and, when the work has code parts,
-// their build from the workspace (npm run build) while it holds that document's
-// files. A part that cannot be made is left out and said so, and an asset whose
-// contents are missing or cannot be read is left out and listed; the rest still
-// plays. A sound that does not compile, or no player, stops the build. Every file
-// goes in through putPlayableFile, so a file from the work that is not in its own
-// place, or would take another file's place, stops the build too.
+// Export includes the local player and lists anything it could not include.
+// A share uses the server's player and must be complete before upload.
 import { serializeDocument } from '../work/persistence.ts';
 import {
   PARTS_FOLDER,
@@ -24,30 +16,130 @@ import type { PlayableBuild } from '../work/work-file.ts';
 import { ASSETS, isContent, textFiles } from '../work/files.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import { assetsOf } from '../work/ui.ts';
-import { generate } from '../sound/codegen.ts';
+import { currentAssets, generate } from '../sound/codegen.ts';
+import { checkPluginFiles } from '../screen/checks.ts';
+import { CompileFailure } from '../sound/compile/compile-client.ts';
 import type { KitSession } from './session.ts';
+import { shareStep } from './share-step.ts';
+import { sharePicture } from './share-picture.ts';
 
-export async function buildPlayable(
-  session: KitSession,
-  doc: PatchDocument,
-): Promise<{ build: PlayableBuild; notes: string[]; missing: string[] }> {
-  const output = session.output.value;
-  const notes: string[] = [];
-  const missing: string[] = [];
-  // Each slot's resident holds its sound, as in the editor; the player sizes them the same from the manifest.
-  const assetFrames = await session.soundFramesOf(doc);
-  const generated = generate(doc, session.catalog, { assetFrames: (_, path) => assetFrames[path] });
-  const artifact = generated.source
-    ? await session.compileApart(doc, generated).catch(() => null)
-    : null;
-  if (!artifact) throw new Error('The sound does not compile. Fix the patch and try again.');
+export class BuildError extends Error {}
+
+const stages = {
+  sound: { text: 'Reading sound files', ms: 120_000 },
+  compile: { text: 'Compiling sound', ms: 300_000 },
+  files: { text: 'Reading files', ms: 300_000 },
+  // First use can include starting code tools, installing dependencies and starting the builder.
+  parts: { text: 'Building code parts', ms: 25 * 60_000 },
+  preview: { text: 'Drawing the link preview', ms: 90_000 },
+};
+
+export interface PreparationProgress {
+  step: number;
+  total: number;
+  stage: keyof typeof stages;
+  text: string;
+}
+
+interface Preparation {
+  signal: AbortSignal;
+  progress(value: PreparationProgress): void;
+}
+
+async function localPlayer() {
   const base = new URL('player/', location.href);
   const player = await playerFiles(async path => {
     const response = await fetch(new URL(path, base));
     return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
   });
-  if (!player) throw new Error('Could not load the player. Reopen den-kit and try again.');
-  const build: PlayableBuild = { ...player };
+  if (!player) throw new BuildError('Could not load the player. Reopen den-kit and try again.');
+  return player;
+}
+
+const patchError = 'The sound could not compile. Check the patch for errors and try again.';
+
+function compileError(cause: unknown) {
+  if (cause instanceof CompileFailure) {
+    if (cause.kind === 'timeout')
+      return cause.issues.some(issue => issue.code === 'compile-timeout')
+        ? 'Compiling sound timed out. Check for loops in your codeboxes and try again.'
+        : 'Preparing the sound timed out. Check your connection and reopen den-kit to try again.';
+    if (cause.kind === 'error') return patchError;
+  }
+  return 'Could not run the sound compiler. Check your connection and reopen den-kit to try again.';
+}
+
+export function buildPlayable(
+  session: KitSession,
+  doc: PatchDocument,
+): Promise<{ build: PlayableBuild; notes: string[]; missing: string[] }>;
+export function buildPlayable(
+  session: KitSession,
+  doc: PatchDocument,
+  share: Preparation,
+): Promise<{ build: PlayableBuild; cover: Uint8Array }>;
+export async function buildPlayable(session: KitSession, doc: PatchDocument, share?: Preparation) {
+  const output = session.output.value;
+  const notes: string[] = [];
+  const missing: string[] = [];
+  const assetsByPath = assetsOf(doc.files);
+  const assets = Object.values(assetsByPath);
+  const needsParts = Object.keys(textFiles(doc.files)).some(p => p.startsWith('src/parts/'));
+  const steps = [
+    'sound',
+    'compile',
+    ...(assets.length ? ['files'] : []),
+    ...(needsParts ? ['parts'] : []),
+    'preview',
+  ];
+  function progress(stage: keyof typeof stages, text = stages[stage].text) {
+    share?.signal.throwIfAborted();
+    share?.progress({ stage, step: steps.indexOf(stage) + 1, total: steps.length, text });
+  }
+  async function prepare<T>(stage: keyof typeof stages, run: (signal?: AbortSignal) => Promise<T>) {
+    if (!share) return run();
+    progress(stage);
+    const { text, ms } = stages[stage];
+    try {
+      return await shareStep(share.signal, ms, run);
+    } catch (cause) {
+      share.signal.throwIfAborted();
+      if (cause instanceof BuildError) throw cause;
+      const reason =
+        cause instanceof Error && cause.name === 'TimeoutError' ? 'timed out' : 'failed';
+      throw new BuildError(`${text} ${reason}. Try again.`);
+    }
+  }
+  const assetFrames = await prepare('sound', signal => session.soundFramesOf(doc, signal));
+  const generated = generate(doc, session.catalog, { assetFrames: (_, path) => assetFrames[path] });
+  if (!generated.source)
+    throw new BuildError(
+      generated.issues.some(issue => issue.severity === 'error')
+        ? patchError
+        : 'There is no sound to compile. Connect a sound to Out and try again.',
+    );
+  if (share) {
+    for (const { slot, path } of currentAssets(doc, session.catalog, generated)) {
+      if (slot.kind === 'bytes' && !Object.hasOwn(assetsByPath, path))
+        throw new BuildError(
+          `A codebox needs "${path}". Add the missing file or fix the path and try again.`,
+        );
+      if (path && slot.kind !== 'bytes' && !assetFrames[path])
+        throw new BuildError(
+          `Could not read ${path} as audio. Check the sound file and try again.`,
+        );
+    }
+    const [missingFile] = checkPluginFiles(doc, session.catalog);
+    if (missingFile) throw new BuildError(`${missingFile.message} Restore the file and try again.`);
+  }
+  const artifact = await prepare('compile', async signal => {
+    try {
+      return await session.compileApart(doc, generated, signal);
+    } catch (cause) {
+      throw new BuildError(compileError(cause), { cause });
+    }
+  });
+  const build: PlayableBuild = share ? {} : await localPlayer();
   putPlayableFile(
     build,
     'den-kit',
@@ -55,30 +147,48 @@ export async function buildPlayable(
     new TextEncoder().encode(artifact.moduleSource),
   );
   putPlayableFile(build, 'den-kit', PROCESSOR_WASM, new Uint8Array(artifact.wasm));
-  const assets = assetsOf(doc.files);
-  for (const [path, file] of Object.entries(doc.files)) {
-    const asset = assets[path];
-    if (!isContent(file) || !asset) continue;
-    // A read that fails counts as missing, as contents that are gone do.
-    const bytes = await session.assets.read(asset).catch(() => null);
-    if (bytes) putPlayableFile(build, 'asset', path, bytes);
-    else missing.push(path);
-  }
+  if (assets.length)
+    await prepare('files', async signal => {
+      for (const [index, asset] of assets.entries()) {
+        signal?.throwIfAborted();
+        progress('files', `Reading file ${index + 1} of ${assets.length}`);
+        const bytes = await session.assets.read(asset, signal).catch(() => null);
+        if (bytes) putPlayableFile(build, 'asset', asset.id, bytes);
+        else if (share)
+          throw new BuildError(`Could not read ${asset.id}. Check the file and try again.`);
+        else missing.push(asset.id);
+      }
+    });
   let parts = false;
-  if (Object.keys(textFiles(doc.files)).some(p => p.startsWith('src/parts/'))) {
-    const built = await session.pod?.buildParts(doc).catch(() => null);
-    if (built && built !== 'changed') {
-      for (const [path, bytes] of Object.entries(built))
-        putPlayableFile(build, 'part', PARTS_FOLDER + path, bytes);
-      parts = true;
-      // The editor shows them from this build too while the workspace does not run them.
-      await session.codeParts?.keep(built, session.codeParts.builtFrom(doc), doc.id);
-    } else
-      notes.push(
-        built === 'changed'
-          ? 'The build omits code parts because the project changed while it was made. Try again when the project is ready.'
-          : 'The build omits code parts. Start the code tools, check for errors and try again.',
-      );
+  if (needsParts) {
+    await prepare('parts', async signal => {
+      const failed = 'Could not build the code parts. Open Code, check for errors and try again.';
+      let built;
+      try {
+        built = await session.pod?.buildParts(doc);
+      } catch (cause) {
+        if (share) throw new BuildError(failed, { cause });
+      }
+      signal?.throwIfAborted();
+      if (built && built !== 'changed' && (!share || built['index.html']?.byteLength)) {
+        for (const [path, bytes] of Object.entries(built))
+          putPlayableFile(build, 'part', PARTS_FOLDER + path, bytes);
+        parts = true;
+        // The editor shows them from this build too while the workspace does not run them.
+        await session.codeParts?.keep(built, session.codeParts.builtFrom(doc), doc.id);
+      } else if (share) {
+        throw new BuildError(
+          built === 'changed'
+            ? 'The project changed during the build. Try again when the project is ready.'
+            : failed,
+        );
+      } else
+        notes.push(
+          built === 'changed'
+            ? 'The build omits code parts because the project changed while it was made. Try again when the project is ready.'
+            : 'The build omits code parts. Start the code tools, check for errors and try again.',
+        );
+    });
   }
   const manifest: PlayableManifest = {
     format: PLAYABLE_FORMAT,
@@ -109,5 +219,7 @@ export async function buildPlayable(
     PLAYABLE_MANIFEST,
     new TextEncoder().encode(JSON.stringify(manifest)),
   );
-  return { build, notes, missing };
+  if (!share) return { build, notes, missing };
+  const cover = await prepare('preview', signal => sharePicture(session, doc, parts, signal));
+  return { build, cover };
 }

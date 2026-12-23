@@ -30,7 +30,10 @@ choose it to see your email or sign out on this device. The app and each browser
 Choose **Share** to publish a playable copy. Anyone with the link can play it in a
 browser, and it can appear in search results. The copy includes the patch, codebox
 code, plugin screen, assets and built code parts. The code parts' project files stay
-on your device. Check for any missing assets or code parts listed after sharing.
+on your device. The dialog shows the current step and the number of files uploaded.
+Choose **Cancel** during preparation or upload to keep the current link as it is.
+If an asset cannot be read or a code part cannot be built, sharing stops before
+upload. Check the file or the **Code** tab, then try again.
 
 - **Copy link** copies the address. **Open** lets you try it in your browser.
   Link previews use the work's name and a picture of its plugin screen. Code parts
@@ -313,8 +316,8 @@ Code parts run from another origin than the page, so that a part cannot reach th
 Serve `build/parts/` from a second origin, such as another host name or port, and add its
 address to the page's address: `index.html?parts=https://parts.example.com/`. den-kit builds
 the code parts when you export or share. If the code tools cannot run or the project
-changes during the build, den-kit leaves the code parts out of the playable build and
-tells you.
+changes during the build, the exported file leaves out the built code parts and
+den-kit tells you. [Sharing](#sharing-a-work) stops instead.
 
 ## Recording a work
 

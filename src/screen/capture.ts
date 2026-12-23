@@ -94,6 +94,8 @@ const URL_PROPS = [
 ];
 
 export interface CaptureOptions {
+  /** Stop drawing and release the frame used to read styles. */
+  signal?: AbortSignal;
   /** Size of the picture in CSS pixels of `root` (it is drawn from its top-left corner). */
   width: number;
   height: number;
@@ -355,7 +357,11 @@ function renameRefs(root: Element, ids: Map<string, string>) {
 
 /** Draw `root` (as the browser shows it now) into a canvas. */
 export async function capture(root: HTMLElement, options: CaptureOptions): Promise<Captured> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   const sandbox = new Sandbox();
+  const dispose = () => sandbox.dispose();
+  signal?.addEventListener('abort', dispose, { once: true });
   try {
     const ctx: Ctx = {
       sandbox,
@@ -381,7 +387,9 @@ export async function capture(root: HTMLElement, options: CaptureOptions): Promi
         .join(';')}`,
     );
     await Promise.all(ctx.work);
+    signal?.throwIfAborted();
     const fonts = await fontCss(ctx.families, ctx.inliner, options.fontUrls ?? {});
+    signal?.throwIfAborted();
     const { width, height } = options;
     const holder = document.createElementNS(XHTML_NS, 'div');
     holder.setAttribute(
@@ -399,6 +407,7 @@ export async function capture(root: HTMLElement, options: CaptureOptions): Promi
     const img = new Image();
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(wholeText(svg))}`;
     await img.decode();
+    signal?.throwIfAborted();
     const scale = options.scale ?? 1;
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(width * scale));
@@ -408,12 +417,17 @@ export async function capture(root: HTMLElement, options: CaptureOptions): Promi
     g.drawImage(img, 0, 0, width, height);
     return { canvas, width: canvas.width, height: canvas.height };
   } finally {
-    sandbox.dispose();
+    signal?.removeEventListener('abort', dispose);
+    dispose();
   }
 }
 
-export async function pngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+export async function pngBytes(
+  canvas: HTMLCanvasElement,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+  signal?.throwIfAborted();
   if (!blob) throw new Error('Could not make a PNG of the plugin.');
   return new Uint8Array(await blob.arrayBuffer());
 }
