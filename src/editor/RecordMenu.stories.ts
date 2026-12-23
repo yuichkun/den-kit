@@ -50,6 +50,7 @@ export const Choosing: Story = {
     const canvas = await open(canvasElement);
     await expect(canvas.getByTestId('rec-ui')).toHaveAttribute('aria-pressed', 'true');
     await expect(canvas.getByTestId('rec-mark')).toBeChecked();
+    await expect(canvas.getByRole('checkbox', { name: 'Full screen' })).toBeChecked();
   },
 };
 

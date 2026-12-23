@@ -15,10 +15,8 @@ export const AUDIO = {
 } as const;
 
 /**
- * How large a browser draws what it records, in pixels, for something `width` × `height` CSS pixels on the
- * screen: at up to twice its size, sharper than the screen shows it (Chromium draws a captured page at up to
- * twice its scale when the capture asks for that much, and never more), or at the screen's own scale where
- * that is higher.
+ * Requested capture size in pixels for a rectangle in CSS pixels. Ask for twice its size, or the
+ * display's own scale when higher. The browser can deliver fewer pixels throughout a recording.
  */
 export function drawnSize(
   width: number,
@@ -30,11 +28,19 @@ export function drawnSize(
 }
 
 /** The size of the video of a picture of `width` × `height` pixels: never larger, and even on both sides. */
-export function videoSize(width: number, height: number): { width: number; height: number } {
+export function videoSize(
+  width: number,
+  height: number,
+  target: 'window' | 'ui' = 'window',
+): { width: number; height: number } {
   const long = Math.max(width, height);
   const short = Math.min(width, height);
   const scale = Math.min(1, MAX_LONG / long, MAX_SHORT / short);
-  const even = (side: number) => Math.max(2, Math.floor((side * scale) / 2) * 2);
+  // A fitted UI can span fractional CSS pixels. Round a reduced side to the nearest even
+  // pixel so a fraction lost in drawnSize doesn't turn a 16:9 picture into 1920 × 1078.
+  const round = target === 'ui' ? Math.round : Math.floor;
+  const even = (side: number) =>
+    Math.max(2, Math.min(Math.floor(side / 2), round((side * scale) / 2)) * 2);
   return { width: even(width), height: even(height) };
 }
 

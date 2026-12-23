@@ -13,7 +13,7 @@ export type Target = 'audio' | 'window' | 'ui';
 export type Choice =
   | { target: 'audio' }
   | { target: 'window'; mark: boolean }
-  | { target: 'ui'; mark: boolean; screen: Element };
+  | { target: 'ui'; mark: boolean; screen: Element; enterFullScreen?(): Promise<void> };
 
 /** A recording that runs. */
 export interface Take {

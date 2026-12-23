@@ -44,6 +44,24 @@ const markStays = computed(() => {
   return unmarked.is === 'unavailable' ? unmarked.says.reason : null;
 });
 
+const displayKey = 'den-kit:record-ui-display';
+function savedFullScreen() {
+  try {
+    return localStorage.getItem(displayKey) !== 'window';
+  } catch {
+    return true;
+  }
+}
+const fullScreen = ref(savedFullScreen());
+const canExpand = document.fullscreenEnabled;
+watch(fullScreen, checked => {
+  try {
+    localStorage.setItem(displayKey, checked ? 'fullscreen' : 'window');
+  } catch {
+    /* Keep the choice for this session. */
+  }
+});
+
 const open = ref(false);
 const picked = ref<Target>('ui');
 const target = computed<Target>(() => (cannot.value[picked.value] ? 'audio' : picked.value));
@@ -66,7 +84,39 @@ async function start() {
   // The UI view may have to be drawn first.
   await new Promise(requestAnimationFrame);
   const screen = pluginScreen();
-  if (screen) await recorder.start({ target: 'ui', mark: mark.value, screen });
+  if (!screen) return;
+  const alreadyFull = !!document.fullscreenElement;
+  await recorder.start({
+    target: 'ui',
+    mark: mark.value,
+    screen,
+    enterFullScreen: canExpand && fullScreen.value ? () => expand(alreadyFull) : undefined,
+  });
+}
+
+// The tab picker can leave full screen. Restore it after sharing, and undo only our own request.
+let expanded = false;
+async function expand(alreadyFull: boolean) {
+  if (document.fullscreenElement || !root.value) return;
+  try {
+    await document.documentElement.requestFullscreen();
+  } catch {
+    session.toast('warn', 'Full screen is unavailable. Recording in this window.');
+    return;
+  }
+  // Let the entry event run and the plugin fit the larger editor before restricting the track.
+  await new Promise(requestAnimationFrame);
+  expanded = !alreadyFull && document.fullscreenElement === document.documentElement;
+  if (!root.value) restoreWindow();
+}
+function restoreWindow() {
+  if (expanded && document.fullscreenElement === document.documentElement)
+    void document.exitFullscreen().catch(() => {});
+  expanded = false;
+}
+function fullscreenChanged() {
+  // An exit and a manual re-entry can both arrive in the same frame.
+  expanded = false;
 }
 
 function outside(event: PointerEvent) {
@@ -79,6 +129,7 @@ onMounted(() => {
   window.addEventListener('pointerdown', outside, true);
   window.addEventListener('keydown', key);
   window.addEventListener('resize', resized);
+  document.addEventListener('fullscreenchange', fullscreenChanged);
 });
 
 // ---- the time a recording has run ----
@@ -87,6 +138,7 @@ let ticking: ReturnType<typeof setInterval> | undefined;
 watch(
   state,
   now => {
+    if (now.is === 'idle') restoreWindow();
     clearInterval(ticking);
     seconds.value = 0;
     if (now.is !== 'recording') return;
@@ -173,6 +225,8 @@ watchEffect(async () => {
 });
 
 onBeforeUnmount(() => {
+  restoreWindow();
+  document.removeEventListener('fullscreenchange', fullscreenChanged);
   window.removeEventListener('pointerdown', outside, true);
   window.removeEventListener('keydown', key);
   window.removeEventListener('resize', resized);
@@ -245,6 +299,9 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <p v-for="why in reasons" :key="why" class="why" data-testid="rec-why">{{ why }}</p>
+      <label v-if="target === 'ui' && canExpand" class="opt">
+        <input v-model="fullScreen" type="checkbox" data-testid="rec-fullscreen" />Full screen
+      </label>
       <label v-if="target !== 'audio'" class="opt">
         <input
           type="checkbox"
@@ -334,11 +391,25 @@ onBeforeUnmount(() => {
   right: 0;
   z-index: 60;
   width: 300px;
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
   padding: 10px;
   background: var(--app-card);
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-menu);
+}
+/* Rec can wrap to the left edge of the toolbar. Keep the choices within the window. */
+@media (max-width: 639px) {
+  .pop {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    right: auto;
+    transform: translate(-50%, -50%);
+    width: min(300px, 94vw);
+    max-height: calc(100dvh - 16px);
+  }
 }
 .tiles {
   display: grid;

@@ -331,11 +331,16 @@ the file under the work's name; the desktop app asks where.
 - **UI** records a video of the plugin screen alone with the sound. It goes on while you look
   at Sound or Code, and the UI stays in Play until you stop.
 
+For **UI**, **Full screen** is on by default. It gives the editor more room to draw the work
+and keeps the keyboard and panels available. A browser may fit that larger view inside the
+shared tab. Stop to return to the usual view. Clear **Full screen** to keep the current size.
+den-kit remembers your choice on this device.
+
 A video is an MP4 file (H.264 and AAC, 30 frames a second, at most 1920 × 1200) and carries a
 small den-kit mark in a corner unless you clear **den-kit mark** before you start. While you
-choose, a frame on the screen shows what the video will hold. A video holds it at up to twice
-the size it has on the screen: for a large, sharp video of the UI, give the plugin screen room
-before you start. In a browser, the browser first asks to share the tab: choose this tab,
+choose, a frame shows what the video will hold. A small window can make the video blurry,
+even if you shrink it after you start. Keep the window large throughout the recording.
+In a browser, when asked to share the tab, choose this tab,
 because den-kit records only its own screen.
 
 ## Custom code parts
