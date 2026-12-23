@@ -429,7 +429,7 @@ it('starts a fresh thread when the saved conversation uses an older storage layo
     );
     const first = events.find(e => e.kind === 'thread');
     expect(first?.thread).not.toBe(old);
-    expect(first?.fresh).toBe(true);
+    expect(first?.fresh).toBe('unopened');
     expect(await readFile(oldFile, 'utf8')).toBe('previous-format fixture');
   } finally {
     await engine.close();

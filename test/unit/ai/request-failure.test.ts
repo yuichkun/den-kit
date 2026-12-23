@@ -17,6 +17,11 @@ it.each([
   ['fetch failed', 'connection', 'internet connection'],
   ['413 request_too_large', 'attachment', 'attachments'],
   ['context_length_exceeded', 'context', 'larger context'],
+  ['400 Your input exceeds the context window of this model.', 'context', 'larger context'],
+  ['400 prompt is too long: 213462 tokens > 200000 maximum', 'context', 'larger context'],
+  ['Unhandled stop reason: model_context_window_exceeded', 'context', 'larger context'],
+  ['Compaction failed: Summarization hit the token limit', 'context', 'larger context'],
+  ['Compaction failed: Summarization failed: 429 rate_limit_exceeded', 'busy', 'Wait'],
   ['subscription_sharing_unsupported_capability', 'permission', 'permissions'],
 ])('gives a recovery step for %s without exposing provider detail', (detail, code, fix) => {
   const report = requestFailure(Error(detail + ' private-text'), 'plan');

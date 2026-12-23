@@ -1,9 +1,16 @@
 // Provider messages can contain request text or credentials. Return only known
 // categories and recovery steps, including for errors before model dispatch.
+import type { AssistantMessage } from '@earendil-works/pi-ai';
+import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import type { LlmError } from '../../src/host/ai.ts';
 import type { Route } from './providers.ts';
 
-export function requestFailure(error: unknown, route: Route, opening = false): LlmError {
+/** `during`: opening the connection, or a request whose conversation is new or goes on. */
+export function requestFailure(
+  error: unknown,
+  route: Route,
+  during: 'opening' | 'new' | 'going-on' = 'new',
+): LlmError {
   const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
   const detail = raw.slice(0, 4096);
@@ -59,12 +66,22 @@ export function requestFailure(error: unknown, route: Route, opening = false): L
       message: 'The request is too large.',
       fix: 'Remove some sketches or attachments and send your request again.',
     };
-  if (/context_length_exceeded|context window|too many tokens|prompt is too long/i.test(detail))
-    return {
-      code: 'context',
-      message: 'The conversation is too long for this model.',
-      fix: 'Choose a model with a larger context in Settings or send a shorter request.',
-    };
+  // The provider refused the length, or Pi could not summarize earlier messages to make room.
+  if (
+    isContextOverflow({ stopReason: 'error', errorMessage: detail } as AssistantMessage) ||
+    /context window|Summarization (?:hit|attempted|produced)/i.test(detail)
+  )
+    return during === 'going-on'
+      ? {
+          code: 'context',
+          message: 'The conversation is too long for this model.',
+          fix: 'Send your request again to start a new conversation, or choose a model with a larger context in Settings to keep this one.',
+        }
+      : {
+          code: 'context',
+          message: 'This request needs more context than the model has.',
+          fix: 'Choose a model with a larger context in Settings or ask for less at a time.',
+        };
   if (/\b(?:408|504)\b|timed? out|timeout|ETIMEDOUT|did not answer/i.test(detail))
     return {
       code: 'timeout',
@@ -96,7 +113,8 @@ export function requestFailure(error: unknown, route: Route, opening = false): L
       fix: 'Check the account permissions or choose another connection in Settings.',
     };
   return {
-    message: opening ? 'Could not open this connection.' : 'The request could not finish.',
+    message:
+      during === 'opening' ? 'Could not open this connection.' : 'The request could not finish.',
     fix: 'Check the connection in Settings and try again.',
   };
 }

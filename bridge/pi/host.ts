@@ -458,7 +458,7 @@ export class RuntimeHost implements AgentRuntime {
           kind: 'done',
           status: 'failed',
           ms: 0,
-          error: requestFailure(error, id, true),
+          error: requestFailure(error, id, 'opening'),
         }),
       );
   }

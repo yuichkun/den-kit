@@ -19,7 +19,7 @@ export function musicProvider(
   answer: (
     ...args: Parameters<StreamFunction>
   ) => Promise<AssistantMessage['content']> | AssistantMessage['content'],
-  chosen = fixtureModel,
+  ...chosen: Model<'openai-responses'>[]
 ) {
   const stream: StreamFunction = (model, context, options) => {
     const result = createAssistantMessageEventStream();
@@ -49,8 +49,9 @@ export function musicProvider(
         message.stopReason = reason;
         result.push({ type: 'done', reason, message });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         message.stopReason = 'error';
+        if (error instanceof Error) message.errorMessage = error.message;
         result.push({ type: 'error', reason: 'error', error: message });
       });
     return result;
@@ -61,7 +62,7 @@ export function musicProvider(
   models.setProvider(
     createProvider({
       id: 'fixture',
-      models: [chosen],
+      models: chosen.length ? chosen : [fixtureModel],
       auth: { apiKey: { name: 'Fixture', resolve: async () => ({ auth: {} }) } },
       api: { stream, streamSimple: stream },
     }),

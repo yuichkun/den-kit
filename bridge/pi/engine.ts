@@ -21,6 +21,7 @@ import {
   type Conversation,
   type Cursor,
   type HarnessOptions,
+  type ModelRef,
   type Submission,
   type ToolExecutionApi,
 } from '@earendil-works/pi-durable';
@@ -29,6 +30,7 @@ import { EDITOR_TOOL_MS, toolsFor, toolDeadlineMs, type ToolSpec } from '../../s
 import type {
   AISettings,
   ConversationLine,
+  LlmEvent,
   PlanLimit,
   ToolOutput,
   LlmStartOptions,
@@ -39,7 +41,7 @@ import { editFeedback, editRefusal, record } from './music-tools.ts';
 import { watchProgress } from './progress.ts';
 import { reportReply, textOf } from './reply.ts';
 import { sectionTool } from './sections.ts';
-import { connectionModels, supportsFastMode, type Connection } from './providers.ts';
+import { connectionModels, supportsFastMode, type Connection, type Route } from './providers.ts';
 import { requestFailure } from './request-failure.ts';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -74,6 +76,16 @@ async function openThread(path: string, options: HarnessOptions, existing: boole
     await harness.close(ctx);
     throw error;
   }
+}
+/**
+ * Whether the conversation's last request was too long for this same model. The next one would
+ * bring all of it again and fail again. Another model may have room for it.
+ */
+async function tooLongFor(model: ModelRef, route: Route, harness: Harness, root: Conversation) {
+  const detail = (await harness.snapshot(LiveDoc, root.id, ctx))?.runFailure?.detail;
+  if (!detail || requestFailure(detail, route).code !== 'context') return false;
+  const last = (await root.agent(ctx)).model;
+  return last?.provider === model.provider && last.modelId === model.modelId;
 }
 function contentOf(input: LlmStartOptions & { text: string }) {
   const text = input.text;
@@ -127,6 +139,7 @@ class Turn {
   rateLimit?: PlanLimit;
   root?: Conversation;
   thread?: string;
+  fresh: Extract<LlmEvent, { kind: 'thread' }>['fresh'] = false;
   /** Only a directory created for a new work that has not opened yet. */
   provisional?: string;
   stopped = false;
@@ -168,7 +181,11 @@ export class ConversationEngine {
                 kind: 'done',
                 status: 'failed',
                 ms: Date.now() - start,
-                error: requestFailure(error, connection.route),
+                error: requestFailure(
+                  error,
+                  connection.route,
+                  request.thread && !turn.fresh ? 'going-on' : 'new',
+                ),
               } as const),
       )
       .then(async event => {
@@ -215,11 +232,7 @@ export class ConversationEngine {
     const announce = () => {
       if (!turn.thread || turn.stopped) return;
       turn.provisional = undefined;
-      sink.event({
-        kind: 'thread',
-        thread: turn.thread,
-        fresh: !!request.thread && turn.thread !== request.thread,
-      });
+      sink.event({ kind: 'thread', thread: turn.thread, fresh: turn.fresh });
       sink.event({ kind: 'started', turn: request.id });
     };
     const call = (spec: ToolSpec) =>
@@ -343,6 +356,7 @@ export class ConversationEngine {
     if (!opened) {
       await mkdir(join(this.directory, id), { mode: 0o700 });
       if (request.newWork) turn.provisional = id;
+      if (request.thread) turn.fresh = 'unopened';
       opened = await openThread(join(this.directory, id, database), options, false);
     }
     const { harness, root } = opened;
@@ -351,9 +365,15 @@ export class ConversationEngine {
       turn.root = root;
       if (turn.stopped) return;
       active = models;
+      const model = { provider, modelId: settings.model };
+      if (await tooLongFor(model, c.route, harness, root)) {
+        // What was said stays in the conversation's history. Only the model starts without it.
+        await root.reset(undefined, ctx);
+        turn.fresh = 'too-long';
+      }
       await root.configure(
         {
-          model: { provider, modelId: settings.model },
+          model,
           // null clears the persisted override when the user chooses the model default.
           thinkingLevel: (settings.effort as ModelThinkingLevel) || null,
           instructions: request.instructions,
