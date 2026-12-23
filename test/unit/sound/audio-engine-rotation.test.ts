@@ -2,7 +2,8 @@
 // running until its context closes), a quiet moment is taken when there is one, the sound plays on in the old
 // context until the swap, with its volume, health mute, stop (⌘.) and input, and a node that cannot be made is
 // tried once more in a new context while its load is still the newest. And listening to what the speakers get
-// (`listen`): the copy has no gap, because the context is not replaced for upkeep while it is made.
+// (`listen`): the copy has no gap, because the context is not replaced for upkeep while it is made. And what a node is
+// sent to go silent.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createNode } from '@unworklet/core';
 import { AudioEngine, type EngineOptions, type LoadInfo } from '../../../src/sound/audio-engine.ts';
@@ -125,6 +126,8 @@ let roomFor = Infinity;
 const made: Array<{
   ctx: FakeContext;
   dispose: ReturnType<typeof vi.fn>;
+  /** What the node was sent, in order: its MIDI, and each reset. */
+  sent: unknown[];
   /** Reports runaway audio from the node's processor. */
   runaway: () => void;
 }> = [];
@@ -150,16 +153,20 @@ beforeEach(() => {
       );
     ctx.nodes++;
     const health: Array<() => void> = [];
+    const sent: unknown[] = [];
     const node = {
       outputs: { main: new FakeNode(ctx) },
       inputs: {},
       params: {},
-      midi: { midi: { send: vi.fn() } },
-      events: { kitHealth: { on: (listener: () => void) => health.push(listener) } },
+      midi: { midi: { send: (event: unknown) => sent.push(event) } },
+      events: {
+        kitHealth: { on: (listener: () => void) => health.push(listener) },
+        reset: { emit: () => sent.push('reset') },
+      },
       onError: vi.fn(),
       dispose: vi.fn(),
     };
-    made.push({ ctx, dispose: node.dispose, runaway: () => health.forEach(h => h()) });
+    made.push({ ctx, dispose: node.dispose, sent, runaway: () => health.forEach(h => h()) });
     return node;
   }) as never);
 });
@@ -414,6 +421,29 @@ describe('replacing the audio context', () => {
     expect(old.gain.value).toBe(1);
     engine.setTestSignal('off');
     await engine.dispose();
+  });
+});
+
+describe('going silent', () => {
+  it('frees the voices among the notes, on ⌘. and on runaway audio', async () => {
+    const engine = await running({});
+    await engine.load(artifact('a'), info());
+    const { sent, runaway } = made[0]!;
+    const noteOn = (note: number) => ({ type: 'noteOn', channel: 0, note, velocity: 100 });
+    const allSoundOff = { type: 'cc', channel: 0, controller: 120, value: 0 };
+    engine.noteOn(48);
+    engine.panic();
+    engine.noteOn(50);
+    expect(sent).toEqual([
+      noteOn(48),
+      { type: 'noteOff', channel: 0, note: 48, velocity: 0 },
+      allSoundOff,
+      'reset',
+      noteOn(50),
+    ]);
+    sent.length = 0;
+    runaway();
+    expect(sent).toEqual([allSoundOff, 'reset']);
   });
 });
 

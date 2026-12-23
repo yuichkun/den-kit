@@ -923,6 +923,16 @@ export class AudioEngine {
   }
 
   /**
+   * Frees every voice of a node at once and resets its blocks. All Sound Off frees the voices, because it keeps its
+   * order among the notes and the reset does not: a note played right after this sounds, even when both reach the
+   * processor in the same audio block.
+   */
+  private silence(node: Node | null | undefined) {
+    node?.midi.midi?.send({ type: 'cc', channel: 0, controller: 120, value: 0 } as never);
+    node?.events.reset?.emit({ value: 1 } as never);
+  }
+
+  /**
    * Panic: release everything, reset all DSP state (History, codebox state, delays) and stop the output, so that
    * the test input of an effect and a patch that sounds by itself are quiet too. The output stays stopped until a
    * note is played, a patch is swapped in, the test input is picked or the session opens a work (`resume`): to
@@ -931,9 +941,8 @@ export class AudioEngine {
   panic() {
     this.stopPreview();
     this.stopPhrase();
-    this.allNotesOff();
-    for (const live of [this.current, ...this.fading])
-      live?.node.events.reset?.emit({ value: 1 } as never);
+    this.releaseHeld();
+    for (const live of [this.current, ...this.fading]) this.silence(live?.node);
     this.healthTimes = [];
     // A patch the safety stage muted is turned back on instead: it is quiet already.
     if (this.healthMuted) {
@@ -977,9 +986,8 @@ export class AudioEngine {
       master.gain.cancelScheduledValues(ctx.currentTime);
       master.gain.setTargetAtTime(0, ctx.currentTime, 0.002);
     }
-    for (const live of [this.current, ...this.fading])
-      live?.node.events.reset?.emit({ value: 1 } as never);
-    this.incoming?.events.reset?.emit({ value: 1 } as never);
+    for (const live of [this.current, ...this.fading]) this.silence(live?.node);
+    this.silence(this.incoming);
     if (this.healthTimes.length >= 3) {
       this.healthMuted = true;
       this.events.health?.(

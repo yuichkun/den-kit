@@ -246,6 +246,77 @@ describe('runtime semantics', () => {
     const tail = after.outputs.main![0]!;
     expect(Math.max(...tail.slice(128).map(Math.abs))).toBe(0);
   });
+  it('⌘. silences the notes before it and keeps the note after it, all in one audio block', async () => {
+    // A voice gives its note's number from the trigger on, whatever its gate does, so the output says which notes
+    // sound.
+    const code = `import { bool, defineSubgraph, f32, select, state } from '@unworklet/core';
+export default defineSubgraph(() => {
+  const struck = state.f32(0).named('struck');
+  return {
+    tick({ hit, note }) {
+      struck.write(select(hit, note, struck.read()));
+      return { out: struck.read(), done: bool(false) };
+    },
+  };
+});`;
+    const ports = {
+      inputs: [
+        { id: 'hit', type: 'gate' as const },
+        { id: 'note', type: 'signal' as const },
+      ],
+      outputs: [
+        { id: 'out', type: 'signal' as const },
+        { id: 'done', type: 'gate' as const },
+      ],
+    };
+    const doc = applyIntents(
+      emptyDocument(),
+      [
+        { op: 'addNode', node: { id: 'voice1', type: 'kit.voiceIn', config: { capacity: 4 } } },
+        { op: 'addNode', node: { id: 'box1', type: 'kit.codebox', ports, code } },
+        { op: 'addNode', node: { id: 'mix1', type: 'kit.voiceMix' } },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        wire('voice1.trigger', 'box1.hit'),
+        wire('voice1.note', 'box1.note'),
+        wire('box1.out', 'mix1.in'),
+        wire('box1.done', 'mix1.done'),
+        wire('mix1.out', 'out1.left'),
+      ],
+      catalog,
+    ).doc;
+    const g = generate(doc, catalog);
+    expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
+    const { processor } = evaluate(g.source, registry);
+    const midi = (quantum: number, payload: object) => ({
+      name: 'midi',
+      atSample: quantum * 128,
+      payload: { channel: 0, ...payload },
+    });
+    const press = (quantum: number, note: number) =>
+      midi(quantum, { type: 'noteOn', note, velocity: 100 });
+    const release = (quantum: number, note: number) =>
+      midi(quantum, { type: 'noteOff', note, velocity: 0 });
+    const r = await renderOffline(processor, {
+      sampleRate: 48000,
+      duration: (16 * 128) / 48000,
+      params: params(g.values),
+      events: [
+        press(2, 10),
+        press(8, 20),
+        // What the audio engine sends to stop: the note-offs, All Sound Off and the reset.
+        release(8, 10),
+        release(8, 20),
+        midi(8, { type: 'cc', controller: 120, value: 0 }),
+        press(8, 30),
+      ],
+      messages: [{ name: 'reset', atQuantum: 8, payload: { value: 1 } }],
+    });
+    const sounding = (from: number, to: number) => [
+      ...new Set(r.outputs.main![0]!.subarray(from * 128, to * 128)),
+    ];
+    expect(sounding(2, 8)).toEqual([10]);
+    expect(sounding(8, 16)).toEqual([0, 30]);
+  });
   it('Musical LFO in free mode runs at its rate whatever beatsPerCycle holds', async () => {
     const doc = applyIntents(
       emptyDocument(),

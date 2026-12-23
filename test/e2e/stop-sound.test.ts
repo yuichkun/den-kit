@@ -154,6 +154,13 @@ describe('⌘. stops all sound', () => {
     await page.keyboard.down('KeyS');
     assert.ok((await outputPeak(page, 500)) > 0.005, 'the next note sounds');
     assert.equal(await banner(page).count(), 0);
+    // A note played at once after the stop reaches the sound together with it.
+    await kit(page, k => {
+      k.panic();
+      k.noteOn(50);
+    });
+    assert.ok((await peakAfterStop(page)) > 0.005, 'a note played at once after the stop sounds');
+    await kit(page, k => k.noteOff(50));
     await page.keyboard.up('KeyS');
     assert.deepEqual(errors, []);
     await page.close();
