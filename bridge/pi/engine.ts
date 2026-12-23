@@ -382,10 +382,12 @@ export class ConversationEngine {
       if (turn.stopped) await root.abort(ctx);
       let settled = await sub.wait(ctx);
       // A steer at a final-answer boundary can start another Pi run. Keep the same editor
-      // request and Undo group open until the last admitted input has an answer.
+      // request and Undo group open until the last admitted input has an answer. A run that
+      // fails ends the request: Pi leaves the steers behind it queued, with no answer to wait
+      // for, and openThread withdraws them before the next request.
       for (const pending of turn.steers) {
         const follow = await pending;
-        if (follow && !turn.stopped) settled = await follow.wait(ctx);
+        if (follow && !turn.stopped && settled.status === 'done') settled = await follow.wait(ctx);
       }
       if (turn.stopped) return;
       if (settled.type !== 'input' || settled.status !== 'done')

@@ -133,6 +133,58 @@ it('keeps additions during authorization and database startup in the original tu
   expect(late.events).toMatchObject([{ kind: 'done', error: { code: 'not-steerable' } }]);
 });
 
+it.each([
+  ['before any answer', [{ add: 'Keep it dark.', fails: true }]],
+  ['after an answer', [{ add: 'Use a low octave.' }, { add: 'Keep it dark.', fails: true }]],
+])(
+  'ends a request that fails %s with its reason even while an addition waits, and answers the next one',
+  async (_when, script) => {
+    type Reply = { add?: string; fails?: boolean };
+    let replies: Reply[] = [];
+    let running = '';
+    const inputs: string[] = [];
+    const additions: LlmEvent[] = [];
+    const factory = vi.fn(
+      () =>
+        new ConversationEngine(directory, () =>
+          musicProvider(async (_model, context) => {
+            inputs.push(JSON.stringify(context.messages));
+            const { add, fails } = replies.shift()!;
+            if (add) {
+              const addition = recorder();
+              shared.steer({ id: randomUUID(), target: running, text: add }, addition.sink);
+              await addition.done;
+              additions.push(...addition.events);
+            }
+            if (fails) throw Error('insufficient_quota');
+            return [{ type: 'text', text: 'Bass.' }];
+          }),
+        ),
+    );
+    const shared = runtime(factory);
+    let thread: string | undefined;
+    const ask = async (...script: Reply[]) => {
+      replies = script;
+      running = randomUUID();
+      const turn = recorder();
+      shared.startTurn(request(running, thread), turn.sink);
+      await turn.done;
+      thread = turn.events.find(e => e.kind === 'thread')!.thread;
+      return turn.events.at(-1)!;
+    };
+    const alone = await ask({ fails: true });
+    expect(alone).toMatchObject({ kind: 'done', status: 'failed', error: { code: 'quota' } });
+    expect(await ask(...script)).toEqual({ ...alone, ms: expect.any(Number) });
+    expect(additions.map(e => e.kind)).toEqual(script.map(() => 'steered'));
+    expect(await ask({})).toMatchObject({ kind: 'done', status: 'completed' });
+    // The waiting addition reached no model, and the runtime never restarted.
+    expect(inputs).toHaveLength(script.length + 2);
+    expect(inputs.join()).not.toContain('Keep it dark.');
+    expect(factory).toHaveBeenCalledOnce();
+    expect(shared.status.state).toBe('ok');
+  },
+);
+
 it('clears explicit reasoning at the provider on Default, including a new model and connection', async () => {
   const sent: Array<[string, string, string | undefined]> = [];
   const engine = new ConversationEngine(directory, c =>

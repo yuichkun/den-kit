@@ -49,8 +49,9 @@ export function musicProvider(
         message.stopReason = reason;
         result.push({ type: 'done', reason, message });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         message.stopReason = 'error';
+        if (error instanceof Error) message.errorMessage = error.message;
         result.push({ type: 'error', reason: 'error', error: message });
       });
     return result;
