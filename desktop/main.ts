@@ -19,7 +19,7 @@ import {
   type IpcMainEvent,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { desktopAI } from './ai.ts';
@@ -45,7 +45,6 @@ import { NoticesWindows } from './licenses.ts';
 
 let window: BrowserWindow | null = null;
 let bridge: Bridge | null = null;
-let storage: FileStorage;
 /** Crash reports, in a build that names where they go; whether the person's answer allows them now. */
 let crashReports: CrashReports | null = null;
 let crashesAllowed = false;
@@ -74,6 +73,7 @@ const DIRECT_HOSTS = ['browserpod.io', '*.browserpod.io', 'registry.npmjs.org'];
 if (process.env.KIT_DESKTOP_USER_DATA)
   app.setPath('userData', resolve(process.env.KIT_DESKTOP_USER_DATA));
 else app.setPath('userData', join(app.getPath('appData'), metadata.denKitDataFolder));
+const storagePath = join(app.getPath('userData'), 'storage');
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => {
@@ -81,10 +81,13 @@ else {
     window?.show();
     window?.focus();
   });
-  prepare();
+  // Check an existing profile's answer before ready. A new profile waits until after
+  // the move to Applications, which can quit and relaunch the app.
+  const existing = existsSync(storagePath) ? new FileStorage(storagePath) : null;
+  prepare(existing);
   void app
     .whenReady()
-    .then(start)
+    .then(() => start(existing))
     .catch(error => {
       dialog.showErrorBox(
         'den-kit could not start',
@@ -100,13 +103,12 @@ else {
  * Before the app is ready: the app's storage, and crash reports when the person's answer allows them, so
  * that the crash reporter watches every process the app starts.
  */
-function prepare() {
+function prepare(storage: FileStorage | null) {
   const data = app.getPath('userData');
   mkdirSync(data, { recursive: true, mode: 0o700 });
-  storage = new FileStorage(join(data, 'storage'));
   if (!sends?.crashReports) return;
   try {
-    answerKept(storage.read(CONSENT_KEY));
+    if (storage) answerKept(storage.read(CONSENT_KEY));
   } catch {
     /* an answer that cannot be read allows nothing */
   }
@@ -236,7 +238,7 @@ async function installUpdate(runtime: ReturnType<typeof desktopAI>) {
   });
 }
 
-async function start() {
+async function start(existing: FileStorage | null) {
   const root = app.getAppPath();
   const resources = app.isPackaged ? process.resourcesPath : resolve(root, '../resources');
   const icon = nativeImage.createFromPath(join(resources, 'icon.png'));
@@ -255,6 +257,8 @@ async function start() {
   if ((await offerMoveToApplications()) === 'moved') return; // The moved copy relaunches itself.
   updates = setupUpdates();
   const data = app.getPath('userData');
+  const storage = existing ?? new FileStorage(storagePath);
+  let firstLaunch = !existing;
   const renderer = rendererServer(join(root, 'renderer'));
   const runtime = desktopAI(root, data, () => window);
   bridge = await createBridge({
@@ -288,11 +292,13 @@ async function start() {
       trusted(event);
       event.returnValue = {
         build,
+        firstLaunch,
         token: bridge!.token,
         webOrigin: service?.webOrigin ?? null,
         data: sends,
         device,
       } satisfies DesktopRuntime & { webOrigin: string | null };
+      firstLaunch = false; // A reload gets a new preload bridge.
     } catch {
       event.returnValue = null;
     }

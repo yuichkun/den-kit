@@ -20,12 +20,14 @@ import { desktopCodeToolsError } from './code-tools-errors.ts';
 import { runFacts } from '../../consent/header.ts';
 import { pageConsent } from '../../consent/page.ts';
 import { startCrashReports } from './crash-reports.ts';
+import { showSplash } from './splash.ts';
 
 // A service worker another app left on this address would keep the page from being cross-origin isolated (see browserpod.ts).
 if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator)
   void import('./browserpod.ts').then(m => m.clearForeignServiceWorkers());
 
 const shell = window.denKitShell!;
+const splash = shell.runtime.firstLaunch && showSplash();
 const listen = (event: string, listener: () => void) => {
   window.addEventListener(event, listener);
   return () => window.removeEventListener(event, listener);
@@ -88,6 +90,7 @@ const sending = pageConsent({
     : null,
   header: () => runFacts('desktop', shell.runtime.build.version, shell.runtime.device),
 });
+const { consent } = sending;
 const host: Host = {
   build: shell.runtime.build,
   storage,
@@ -103,7 +106,17 @@ const host: Host = {
   sandbox,
   fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },
   audio: absent(),
-  consent: sending.consent,
+  // The data question opens as a modal. Keep it clear of the gesture that skips the logo.
+  consent:
+    splash && !isAbsent(consent)
+      ? {
+          ...consent,
+          async state() {
+            await splash;
+            return consent.state();
+          },
+        }
+      : consent,
   lifecycle,
   video: pageVideo(),
   keys: browserKeys(),
