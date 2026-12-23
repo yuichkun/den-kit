@@ -14,7 +14,7 @@ import {
   workToSend,
 } from '../../../src/editor/feedback.ts';
 import { KitSession } from '../../../src/editor/session.ts';
-import type { Account, Picture } from '../../../src/host/index.ts';
+import type { Account, ConversationLine, Picture } from '../../../src/host/index.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import type { Intent } from '../../../src/work/ops.ts';
 import { starter } from '../../../src/work/starters.ts';
@@ -130,6 +130,13 @@ describe('the assets that go with the work', () => {
     const none = workBytes(doc.value, new Set());
     expect(workBytes(doc.value, usedAssets(doc.value))).toBe(none + 40_000);
     expect(workBytes(doc.value, chosenAssets(doc.value, { is: 'all' }))).toBe(none + 120_000);
+  });
+
+  it('count once when two of them hold the same contents, as the work file carries them once', () => {
+    const { doc } = makeSession([sound('Take', 1, 60 * MB), sound('Take again', 1, 60 * MB)]);
+    const all = chosenAssets(doc.value, { is: 'all' });
+    expect(all.size).toBe(2);
+    expect(workBytes(doc.value, all) - workBytes(doc.value, new Set())).toBe(60 * MB);
   });
 
   it('are the files the person added, text ones too, and not the ones den-kit ships', () => {
@@ -274,6 +281,31 @@ describe('the form', () => {
     expect(feedback.read()).toBe('The delay clicks when I turn Time.');
     feedback.write('x'.repeat(30_000));
     expect(feedback.text.value).toHaveLength(20_000);
+  });
+
+  it('shows the conversation the work has now, not one that was still being read', async () => {
+    const session = makeSession();
+    const reads = new Map<string, (lines: ConversationLine[]) => void>();
+    session.bridge = {
+      state: { value: { connection: 'offline', detail: '' } },
+      conversation: (thread: string) =>
+        new Promise<ConversationLine[]>(resolve => reads.set(thread, resolve)),
+    } as never;
+    session.conversation.value = 'first';
+    const feedback = new Feedback(session, service().account, null);
+    await feedback.open();
+    await vi.waitFor(() => expect(reads.has('first')).toBe(true));
+    // The runtime moves the work to another conversation while the first is still being read.
+    session.conversation.value = 'second';
+    await vi.waitFor(() => expect(reads.has('second')).toBe(true));
+    reads.get('second')!([{ who: 'person', text: 'Now.' }]);
+    await vi.waitFor(() => expect(feedback.requests.value).toBe(1));
+    reads.get('first')!([
+      { who: 'person', text: 'Before.' },
+      { who: 'person', text: 'Before that.' },
+    ]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(feedback.chat.value).toEqual([{ who: 'person', text: 'Now.' }]);
   });
 
   it('keeps what the person chose when it closes, and their picked assets only for that work', async () => {

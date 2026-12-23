@@ -75,8 +75,16 @@ export function usedAssets(doc: PatchDocument): Set<string> {
   return new Set([...workAssetUses(doc).keys()].filter(path => sendable.has(path)));
 }
 
+/** The sizes together. Contents that two files share count once, as a work file carries them. */
+const sum = (sizes: Iterable<number>) => [...sizes].reduce((total, bytes) => total + bytes, 0);
 const bytesOf = (assets: readonly AssetMeta[], paths: ReadonlySet<string>) =>
-  assets.reduce((sum, asset) => sum + (paths.has(asset.id) ? asset.bytes : 0), 0);
+  sum(
+    new Map(
+      assets
+        .filter(asset => paths.has(asset.id))
+        .map(asset => [asset.hash ?? asset.id, asset.bytes]),
+    ).values(),
+  );
 
 /**
  * The assets that go with the work until the person chooses: what the work needs, when that is
@@ -122,11 +130,12 @@ export function workBytes(doc: PatchDocument, assets: ReadonlySet<string>): numb
   // The record's text files are counted one by one below: they can hold megabytes, and the
   // rest of the record is small enough to write out whenever the work changes.
   let bytes = serializeDocument({ ...doc, files: {} }).length;
+  const contents = new Map<string, number>();
   for (const file of Object.values(files)) {
     if (isText(file)) bytes += file.text.length;
-    else if (isContent(file) && file.hash) bytes += file.bytes;
+    else if (isContent(file) && file.hash) contents.set(file.hash, file.bytes);
   }
-  return bytes;
+  return bytes + sum(contents.values());
 }
 
 /** The names the added files are sent under: a name that comes twice gets a number. */
@@ -210,8 +219,15 @@ export class Feedback {
         );
         return `${session.doc.value.id} ${session.conversation.value} ${said?.id}`;
       },
-      showing => {
-        if (showing) void this.readChat();
+      (showing, _, onCleanup) => {
+        if (!showing) return;
+        // A read that another one follows, as when the runtime moves the work to another
+        // conversation, is of what the form no longer shows.
+        let current = true;
+        onCleanup(() => {
+          current = false;
+        });
+        void this.readChat(() => current);
       },
     );
   }
@@ -428,15 +444,15 @@ export class Feedback {
     return new TextEncoder().encode(JSON.stringify({ messages: this.chat.value }, null, 2) + '\n');
   }
 
-  private async readChat(): Promise<void> {
+  /** Reads the open work's conversation, and keeps it while `current` says the read still counts. */
+  private async readChat(current: () => boolean): Promise<void> {
     const { bridge, conversation } = this.session;
     const thread = conversation.value;
-    const work = this.session.doc.value.id;
     const lines =
       bridge && thread
         ? await withDeadline(30_000, () => bridge.conversation(thread)).catch(() => null)
         : null;
-    if (this.session.doc.value.id === work) this.chat.value = lines ?? [];
+    if (current()) this.chat.value = lines ?? [];
   }
 
   private async readAI(): Promise<void> {
