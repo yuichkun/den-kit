@@ -119,6 +119,11 @@ async function checkApp(
     /voice/i,
     'den-kit does not offer voice input.',
   );
+  assert.equal(
+    plist(app, 'CFBundleDocumentTypes:0:CFBundleTypeExtensions:0'),
+    'denkit',
+    'Finder must open work files with den-kit.',
+  );
   // English variants only (en_GB, Chromium's gendered en_* packs); macOS and Chromium would otherwise use the system language.
   for (const resources of [
     join(app, 'Contents/Resources'),
