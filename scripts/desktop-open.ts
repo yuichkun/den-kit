@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium, type ElectronApplication, type Locator, type Page } from 'playwright';
 import { emptyDocument } from '../src/work/schema.ts';
 import { writeWorkFile } from '../src/work/work-file.ts';
@@ -41,17 +42,34 @@ function run([file]) {
     icon: 'data:image/png;base64,' + ObjC.unwrap(png.base64EncodedStringWithOptions(0)),
   });
 }`;
-/** The file as Finder has it: the apps in Open With, and the icon. */
-const inFinder = (file: string): { apps: string[]; icon: string } =>
+const EXPLORER = `
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -ReferencedAssemblies System.Drawing -Path $env:CHECK_EXPLORER
+$file = $env:CHECK_FILE
+@{ apps = [Explorer]::Apps($file); command = [Explorer]::Command($file); icon = [Explorer]::Icon($file) } | ConvertTo-Json -Compress`;
+/** The file as Finder or Explorer has it: the apps in Open With, the icon and, on Windows, what a double-click runs. */
+export const inSystem = (file: string): { apps: string[]; icon: string; command?: string } =>
   JSON.parse(
-    execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', FINDER, file], {
-      encoding: 'utf8',
-    }),
+    mac
+      ? execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', FINDER, file], {
+          encoding: 'utf8',
+        })
+      : execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', EXPLORER], {
+          env: {
+            ...process.env,
+            CHECK_EXPLORER: fileURLToPath(new URL('explorer.cs', import.meta.url)),
+            CHECK_FILE: file,
+          },
+          encoding: 'utf8',
+        }),
   );
-/** Whether Finder has this app in the file's Open With. One folder can have two paths, /var and /private/var. */
-export function macOffers(app: string, file: string): boolean {
-  const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
-  return inFinder(file).apps.some(path => real(path) === real(app));
+/**
+ * Whether Finder or Explorer has this app in the file's Open With. One folder can have two paths: /var and
+ * /private/var on macOS, and a short one on Windows.
+ */
+export function offers(app: PackagedApp, file: string): boolean {
+  const real = (path: string) => (existsSync(path) ? realpathSync.native(path) : path);
+  return inSystem(file).apps.some(path => real(path) === real(mac ? app.app : app.executable));
 }
 
 /** den-kit's page, once den-kit has opened the person's work. */
@@ -72,17 +90,22 @@ async function question(page: Page, file: string, work: string): Promise<Locator
   return asked;
 }
 
-/** `launch` starts the closed app on an isolated profile, which `env` names. The work files go to `folder`. */
+/**
+ * `launch` starts the closed app on an isolated profile, which `env` names. The work files go to `folder`. The system
+ * knows a `registered` app: macOS from the first time it opens the app, and Windows once the app is installed.
+ */
 export async function checkOpening({
   app,
   env,
   launch,
   folder,
+  registered = mac,
 }: {
   app: PackagedApp;
   env: Record<string, string>;
   launch: (files?: string[]) => Promise<ElectronApplication>;
   folder: string;
+  registered?: boolean;
 }) {
   const files = join(folder, '作品 の フォルダ');
   mkdirSync(files, { recursive: true });
@@ -131,18 +154,23 @@ export async function checkOpening({
   } finally {
     await started.close();
   }
-  if (mac) {
+  if (registered) {
     const [archive, unknown] = ['archive.zip', 'file.den-kit-unknown'].map(name => {
       const path = join(files, name);
       writeFileSync(path, '');
       return path;
     });
-    const { apps, icon } = inFinder(drums.path);
+    const workFile = inSystem(drums.path);
     // A browser shows the icon when its data: address is opened there.
-    console.log(JSON.stringify({ workFileInFinder: { apps, icon } }));
-    assert.ok(macOffers(app.app, drums.path), 'Finder does not open .denkit files with den-kit.');
-    assert.ok(!macOffers(app.app, archive!), 'Finder must not open .zip files with den-kit.');
-    assert.notEqual(icon, inFinder(unknown!).icon, '.denkit files have no icon of their own.');
+    console.log(JSON.stringify({ workFile }));
+    assert.ok(offers(app, drums.path), 'The system does not open .denkit files with den-kit.');
+    assert.ok(!offers(app, archive!), 'The system must not open .zip files with den-kit.');
+    if (!mac) assert.equal(workFile.command, `"${app.executable}" "%1"`);
+    assert.notEqual(
+      workFile.icon,
+      inSystem(unknown!).icon,
+      '.denkit files have no icon of their own.',
+    );
   }
   console.log(JSON.stringify({ openedBySystem: ['while running', 'from closed'] }));
 

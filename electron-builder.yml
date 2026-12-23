@@ -59,6 +59,7 @@ win:
 nsis:
   oneClick: true
   perMachine: false
+  include: build/work-files.nsh
 dmg:
   writeUpdateInfo: false
 publish:

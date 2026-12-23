@@ -269,8 +269,8 @@ inspector sets how many rows and steps the module has. Pressing a step does not 
 den-kit keeps one work locally and autosaves it with its assets. On first launch, saving
 starts when you choose a work or dismiss the start screen. Starting another work or
 importing a work file replaces the current work. Export it first to keep it. Use the
-**Patch** menu to export a work file (`.denkit`) or import one. On a Mac, you can also
-double-click a work file in Finder: the desktop app imports it, and asks first when that
+**Patch** menu to export a work file (`.denkit`) or import one. You can also double-click a
+work file in Finder or Explorer: the desktop app imports it, and asks first when that
 replaces your work. A work file carries the work and the contents of its files, so it
 opens on another computer; use it for backups. It also carries the work's playable build
 when den-kit can make one. A file may hold at most 100 MB (a text file 1 MB), and a work

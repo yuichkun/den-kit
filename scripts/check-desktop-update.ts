@@ -1,7 +1,7 @@
 // Desktop update check: an installed older den-kit finds, downloads and installs two newer versions through the
 // real updater, the first when den-kit quits normally (without reopening it) and the second through Restart now, and
-// keeps the work and settings. Windows also tests a publisher-pinned app rejecting an unsigned update. On a Mac the
-// older den-kit opens no files, and the updated one opens work files from Finder.
+// keeps the work and settings. Windows also tests a publisher-pinned app rejecting an unsigned update. The older
+// den-kit opens no files, and the updated one opens work files from Finder or Explorer, until Windows uninstalls it.
 // It builds the versions locally and serves them from 127.0.0.1, so no release is published and
 // the person's own den-kit profile is never used. Squirrel.Mac installs only signed updates, so a
 // Developer ID Application identity must be available for the Mac check. Windows uses per-user NSIS test packages. Run `vp run desktop:build` first.
@@ -32,7 +32,7 @@ import { parseVersion } from './release-version.ts';
 import type { MacArch } from './mac-arch.ts';
 import { waitForShell } from './desktop-shell.ts';
 import { denKitRunning, listProcesses } from './clean-desktop.ts';
-import { checkOpening, macOffers, macOpen } from './desktop-open.ts';
+import { checkOpening, inSystem, macOpen, offers } from './desktop-open.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const stagedPackage = join(root, '.desktop-build/app/package.json');
@@ -78,6 +78,7 @@ async function build(version: string, output: string) {
       config: {
         extends: './electron-builder.yml',
         ...config,
+        nsis: { ...config.nsis, include: version === older ? null : undefined },
         directories: { output },
         extraMetadata: { ...config.extraMetadata, version },
       },
@@ -136,6 +137,18 @@ const requests: string[] = [];
 // The app's own output, printed only when the check fails.
 const output: string[] = [];
 const step = (text: string) => console.error(`Update check: ${text}`);
+/** Runs the NSIS uninstaller of the installed test app, which cannot remove its own file. */
+function uninstall() {
+  const uninstallers = readdirSync(app).filter(name => /^Uninstall .+\.exe$/i.test(name));
+  if (!windowsInstalled && !uninstallers.length) return;
+  assert.equal(
+    uninstallers.length,
+    1,
+    'Expected the installed test app to contain one NSIS uninstaller.',
+  );
+  execFileSync(join(app, uninstallers[0]), ['/S', `_?=${app}`], { stdio: 'inherit' });
+  rmSync(app, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+}
 try {
   step(`building ${versions.join(', ')} for ${arch}`);
   for (const version of versions) await build(version, join(work, version));
@@ -299,23 +312,28 @@ try {
     });
     assert.deepEqual(selected, { using: 'openai', settings });
   };
-  const launch = async () => {
+  const start = async (files: string[] = []) => {
     const launched = (running = await electron.launch({
       executablePath: packagedLayout(app).executable,
+      args: files,
       env,
       timeout: 60000,
     }));
     launched.on('console', message => output.push(message.text()));
     for (const stream of [launched.process().stdout, launched.process().stderr])
       stream?.on('data', data => output.push(String(data)));
+    return launched;
+  };
+  const launch = async () => {
+    const launched = await start();
     const page = await launched.firstWindow();
     await page.waitForFunction(
       () => !!(window as unknown as { __kit?: unknown }).__kit,
       undefined,
       { timeout: 60000 },
     );
-    const start = page.getByTestId('start-overlay');
-    if (await start.isVisible()) await start.click();
+    const overlay = page.getByTestId('start-overlay');
+    if (await overlay.isVisible()) await overlay.click();
     return { launched, page };
   };
   const readWork = (page: Page) =>
@@ -352,12 +370,11 @@ try {
   serve(second);
   step(`installed ${older}; serving ${second} from 127.0.0.1`);
   let { launched, page } = await launch();
-  if (!windows) {
-    const file = join(work, 'work.denkit');
-    writeFileSync(file, '');
-    macOpen(app, profileEnv); // macOS learns what this version opens, as when a person starts it.
-    assert.ok(!macOffers(app, file), `${older} must not open work files yet.`);
-  }
+  const workFile = join(work, 'work.denkit');
+  writeFileSync(workFile, '');
+  if (!windows) macOpen(app, profileEnv); // macOS learns what this version opens, as when a person starts it.
+  assert.ok(!offers(packagedLayout(app), workFile), `${older} must not open work files yet.`);
+  const unregistered = inSystem(workFile);
   await verifyProfile(launched, page);
   if (await page.getByTestId('start-screen').isVisible())
     await page
@@ -452,19 +469,27 @@ try {
   }
   await launched.close();
   running = undefined;
-  if (!windows) {
-    step(`opening work files with ${third}`);
-    await checkOpening({
-      app: packagedLayout(app),
-      env: profileEnv,
-      launch: async () => (await launch()).launched,
-      folder: work,
-    });
-  }
+  step(`opening work files with ${third}`);
+  await checkOpening({
+    app: packagedLayout(app),
+    env: profileEnv,
+    launch: start,
+    folder: work,
+    registered: true,
+  });
   assert.equal(readFileSync(connections, 'utf8'), routes);
   assert.equal(bundleVersion(app), third);
   assert.deepEqual(after, { version: third, name: 'Update check work' });
   assert.equal(JSON.parse(readFileSync(accounts, 'utf8')), sealed[0]);
+  if (windows) {
+    step(`uninstalling ${third}`);
+    uninstall();
+    assert.deepEqual(
+      inSystem(workFile),
+      unregistered,
+      'Explorer still has den-kit for work files.',
+    );
+  }
   console.log(
     JSON.stringify({
       arch,
@@ -474,7 +499,7 @@ try {
       settings: 'theme, model, account and key preserved',
       served: [...new Set(requests)],
       work: 'kept after both installs',
-      workFiles: windows ? undefined : 'opened from Finder only after the update',
+      workFiles: 'opened from the system only after the update',
       rejectedUnsignedUpdate: windows ? fourth : undefined,
     }),
   );
@@ -487,17 +512,7 @@ try {
   await running?.close().catch(() => undefined);
   writeFileSync(stagedPackage, staged);
   server?.close();
-  if (windows && existsSync(app)) {
-    const uninstallers = readdirSync(app).filter(name => /^Uninstall .+\.exe$/i.test(name));
-    if (windowsInstalled || uninstallers.length) {
-      assert.equal(
-        uninstallers.length,
-        1,
-        'Expected the installed test app to contain one NSIS uninstaller.',
-      );
-      execFileSync(join(app, uninstallers[0]), ['/S', `_?=${app}`], { stdio: 'inherit' });
-    }
-  }
+  if (windows && existsSync(app)) uninstall();
   for (const path of createdCaches) rmSync(path, { recursive: true, force: true });
   try {
     rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
