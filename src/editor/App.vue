@@ -798,7 +798,7 @@ async function importPatch(e: Event) {
         data-testid="feedback-open"
         title="Send feedback"
         aria-label="Send feedback"
-        :aria-expanded="feedback.state.value.is !== 'closed'"
+        :aria-expanded="!!feedback.shown.value"
         @click="toggleFeedback"
       >
         <span class="feedback-mark" aria-hidden="true" />

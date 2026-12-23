@@ -9,6 +9,7 @@ import type { Account, ConversationLine, PagePicture, Picture } from '../host/in
 import { mayReadAssetsInCode, workAssetUses } from '../work/asset-uses.ts';
 import { withDeadline } from '../work/deadline.ts';
 import { isContent, isText } from '../work/files.ts';
+import { serializeDocument } from '../work/persistence.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import { assetsOf, type AssetMeta } from '../work/ui.ts';
 import { writeWorkFile } from '../work/work-file.ts';
@@ -95,9 +96,11 @@ export function chosenAssets(doc: PatchDocument, choice: AssetChoice): Set<strin
   return choice.is === 'none' ? new Set() : usedAssets(doc);
 }
 
-/** About how large the work file is with those assets: its text files and the contents it carries. */
+/** About how large the work file is with those assets: its record and the contents it carries. */
 export function workBytes(doc: PatchDocument, assets: ReadonlySet<string>): number {
-  let bytes = 0;
+  // The record's text files are counted one by one below: they can hold megabytes, and the
+  // rest of the record is small enough to write out whenever the work changes.
+  let bytes = serializeDocument({ ...doc, files: {} }).length;
   for (const [path, file] of Object.entries(doc.files)) {
     if (isText(file)) bytes += file.text.length;
     else if (isContent(file) && file.hash && (!path.startsWith('assets/') || assets.has(path)))

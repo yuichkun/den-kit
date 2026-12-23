@@ -46,7 +46,7 @@ watch(
 );
 
 // A picture's bytes as an address an <img> shows, for as long as the picture is shown.
-function shown(bytes: () => Uint8Array | null | undefined, type: string) {
+function pictureUrl(bytes: () => Uint8Array | null | undefined, type: string) {
   const url = ref<string | null>(null);
   watch(
     bytes,
@@ -59,8 +59,8 @@ function shown(bytes: () => Uint8Array | null | undefined, type: string) {
   );
   return url;
 }
-const screenshotUrl = shown(() => feedback.screenshot.value?.data, 'image/jpeg');
-const workUrl = shown(() => feedback.workPicture.value, 'image/png');
+const screenshotUrl = pictureUrl(() => feedback.screenshot.value?.data, 'image/jpeg');
+const workUrl = pictureUrl(() => feedback.workPicture.value, 'image/png');
 const addedUrls = ref<Array<string | null>>([]);
 watch(
   feedback.files,
@@ -82,12 +82,14 @@ const BOX = { w: 150, h: 64 };
 const CORNER = { w: 1000, h: 625 };
 const patch = computed(() => {
   const nodes = Object.values(session.doc.value.nodes).filter(node => node.inside === undefined);
-  const x0 = Math.min(0, ...nodes.map(n => n.pos.x));
-  const y0 = Math.min(0, ...nodes.map(n => n.pos.y));
-  const x1 = Math.max(...nodes.map(n => n.pos.x + BOX.w), x0 + BOX.w);
-  const y1 = Math.max(...nodes.map(n => n.pos.y + BOX.h), y0 + BOX.h);
+  const edge = (pick: (...values: number[]) => number, axis: 'x' | 'y') =>
+    nodes.length ? pick(...nodes.map(node => node.pos[axis])) : 0;
+  const x0 = edge(Math.min, 'x');
+  const y0 = edge(Math.min, 'y');
+  const width = Math.min(edge(Math.max, 'x') + BOX.w - x0, CORNER.w);
+  const height = Math.min(edge(Math.max, 'y') + BOX.h - y0, CORNER.h);
   return {
-    view: `${x0} ${y0} ${Math.min(x1 - x0, CORNER.w)} ${Math.min(y1 - y0, CORNER.h)}`,
+    view: `${x0} ${y0} ${width} ${height}`,
     boxes: nodes
       .filter(n => n.pos.x < x0 + 2 * CORNER.w && n.pos.y < y0 + 2 * CORNER.h)
       .map(node => ({
@@ -353,37 +355,38 @@ function escape(event: KeyboardEvent) {
         >
           Diagnostics included
         </button>
-        <span class="spacer" />
-        <template v-if="state.is === 'sending'">
-          <span class="activity" role="status"><ActivityIndicator />{{ state.text }}</span>
-          <button @click="feedback.cancel()">Cancel</button>
-        </template>
-        <template v-else-if="login.pending === 'sign-in'">
-          <span role="status">Continue in your browser.</span>
-          <button @click="login.run('cancel')">Cancel</button>
-        </template>
-        <span v-else-if="login.pending" class="activity" role="status"
-          ><ActivityIndicator />Checking account…</span
-        >
-        <template v-else-if="signedOut">
-          <span class="muted">Sending needs an account.</span>
-          <button
-            class="primary"
-            data-testid="feedback-sign-in"
-            @click="login.run('sign-in', 'feedback')"
+        <div class="actions">
+          <template v-if="state.is === 'sending'">
+            <span class="activity" role="status"><ActivityIndicator />{{ state.text }}</span>
+            <button @click="feedback.cancel()">Cancel</button>
+          </template>
+          <template v-else-if="login.pending === 'sign-in'">
+            <span role="status">Continue in your browser.</span>
+            <button @click="login.run('cancel')">Cancel</button>
+          </template>
+          <span v-else-if="login.pending" class="activity" role="status"
+            ><ActivityIndicator />Checking account…</span
           >
-            Sign in with Google
+          <template v-else-if="signedOut">
+            <span class="muted">Sending needs an account.</span>
+            <button
+              class="primary"
+              data-testid="feedback-sign-in"
+              @click="login.run('sign-in', 'feedback')"
+            >
+              Sign in with Google
+            </button>
+          </template>
+          <button
+            v-else
+            class="primary"
+            data-testid="feedback-send"
+            :disabled="!feedback.canSend.value"
+            @click="feedback.send()"
+          >
+            Send
           </button>
-        </template>
-        <button
-          v-else
-          class="primary"
-          data-testid="feedback-send"
-          :disabled="!feedback.canSend.value"
-          @click="feedback.send()"
-        >
-          Send
-        </button>
+        </div>
       </footer>
     </div>
   </section>
@@ -408,6 +411,7 @@ function escape(event: KeyboardEvent) {
 }
 header,
 footer,
+.actions,
 .attach-head,
 .line,
 .choose,
@@ -598,8 +602,13 @@ footer {
   flex-wrap: wrap;
   gap: 10px;
 }
-.spacer {
-  flex: 1;
+/* What stands in Send's place keeps to the right, also on a line of its own. */
+.actions {
+  gap: 10px;
+  margin-left: auto;
+}
+.actions button {
+  flex: none;
 }
 .activity {
   display: inline-flex;

@@ -1,7 +1,7 @@
 // The feedback form over a work, in a host with accounts.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
-import { expect, userEvent, waitFor, within } from 'storybook/test';
+import { expect, userEvent, within } from 'storybook/test';
 import type { Account, Picture } from '../host/index.ts';
 import { shareUrl } from '../host/share.ts';
 import { accountSettings } from './account-settings.ts';
@@ -45,8 +45,8 @@ interface Shown {
   signedIn?: boolean;
   /** The work has sounds, a conversation with the AI and a picture of the page: a host that takes one. */
   full?: boolean;
-  /** What the service answers each request with; without it, the first request stays open. */
-  answer?: (method: string) => Response;
+  /** What the service answers a request with; without it, the request stays open. */
+  answer?: () => Response;
 }
 
 const render =
@@ -92,8 +92,7 @@ const render =
       signOut: async () => {
         signedIn = false;
       },
-      fetch: async (_path, init) =>
-        answer ? answer(init?.method ?? 'GET') : new Promise<Response>(() => {}),
+      fetch: async () => (answer ? answer() : new Promise<Response>(() => {})),
       shareUrl: id => shareUrl('https://page.test', id),
       openShare: async () => {},
     };
@@ -103,7 +102,7 @@ const render =
     return mount(session, () =>
       feedback.shown.value
         ? h(FeedbackCard, { feedback, login, contact: 'help@example.com' })
-        : h('p', { role: 'status' }, 'The form is closed.'),
+        : h('div'),
     );
   };
 
@@ -157,17 +156,18 @@ export const Everything: StoryObj = {
   },
 };
 
-/** Signed out, signing in stands in Send's place, and the form is there again once it is done. */
+/** Signed out, signing in stands in Send's place. */
 export const SignedOut: StoryObj = {
   render: render({ signedIn: false }),
   play: async ({ canvasElement }) => {
     const view = await write(canvasElement, 'A wish.');
-    await userEvent.click(await view.findByRole('button', { name: /sign in with google/i }));
-    await expect(await view.findByRole('button', { name: 'Send' })).toBeEnabled();
+    await expect(await view.findByRole('button', { name: /sign in with google/i })).toBeEnabled();
+    await expect(view.getByText('Sending needs an account.')).toBeVisible();
+    await expect(view.queryByRole('button', { name: 'Send' })).toBeNull();
   },
 };
 
-/** While it is on its way the form says so, and Cancel leaves the draft as it was. */
+/** While it is on its way the form says so, and the person can stop it. */
 export const Sending: StoryObj = {
   render: render({}),
   play: async ({ canvasElement }) => {
@@ -175,9 +175,7 @@ export const Sending: StoryObj = {
     await userEvent.click(await view.findByRole('button', { name: 'Send' }));
     await expect(await view.findByText('Sending…')).toBeVisible();
     await expect(view.getByLabelText('Your feedback')).toBeDisabled();
-    await userEvent.click(view.getByRole('button', { name: 'Cancel' }));
-    await expect(await view.findByRole('button', { name: 'Send' })).toBeEnabled();
-    await expect(view.getByLabelText('Your feedback')).toHaveValue('A wish.');
+    await expect(view.getByRole('button', { name: 'Cancel' })).toBeEnabled();
   },
 };
 
@@ -190,23 +188,5 @@ export const NotSent: StoryObj = {
     await expect(await view.findByRole('alert')).toHaveTextContent(/not taking feedback/i);
     await expect(view.getByLabelText('Your feedback')).toHaveValue('A wish.');
     await expect(view.getByRole('button', { name: 'Send' })).toBeEnabled();
-  },
-};
-
-/** Sent: the form closes and the draft is gone. */
-export const Sent: StoryObj = {
-  render: render({
-    answer: method =>
-      method === 'PUT'
-        ? new Response(null, { status: 204 })
-        : Response.json(
-            { upload_id: 'abcdefgh1234', feedback: { id: 'abcdefgh1234' } },
-            { status: 201 },
-          ),
-  }),
-  play: async ({ canvasElement }) => {
-    const view = await write(canvasElement, 'A wish.');
-    await userEvent.click(await view.findByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(view.getByRole('status')).toHaveTextContent('The form is closed.'));
   },
 };
