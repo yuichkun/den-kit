@@ -3,6 +3,52 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.12.0 — 2026-12-23
+
+den-kit now shows what it is doing while you wait. When sharing, importing, recording or
+another step stalls, it stops waiting and tells you how to try again. ([#342](https://github.com/yuichkun/den-kit/pull/342), [#344](https://github.com/yuichkun/den-kit/pull/344)) 🚀 by @BINGE-japan
+
+### Sharing
+
+- **Share** shows the current step and how many files are uploaded. **Cancel** stops it
+  during preparation or upload, and an existing link keeps its previous version. ([#342](https://github.com/yuichkun/den-kit/pull/342)) 🚀 by @BINGE-japan
+- Sharing now stops before the upload when a file is missing or a code part cannot be built,
+  and says what to fix. **Export** still saves a copy and lists what it left out. ([#342](https://github.com/yuichkun/den-kit/pull/342)) 🚀 by @BINGE-japan
+
+### Sound
+
+- **Zoom − / +** in the lower left of **Sound** changes the patch's scale. Hover over a button
+  to see its keyboard shortcut. ([#340](https://github.com/yuichkun/den-kit/pull/340)) 🚀 by @BINGE-japan
+- On a slow connection, the first sound no longer fails because the sound compiler takes
+  longer than 20 seconds to download: den-kit waits up to two minutes for it. ([#332](https://github.com/yuichkun/den-kit/pull/332)) 🚀 by @BINGE-japan
+
+### AI and code
+
+- When a request can be read in more than one way, the AI may ask you about it before it
+  changes your work. ([#346](https://github.com/yuichkun/den-kit/pull/346)) 🚀 by @yuichkun
+- If AI stops responding, choose **Reconnect AI**. If earlier messages do not load, choose
+  **Retry** in the AI panel. ([#344](https://github.com/yuichkun/den-kit/pull/344)) 🚀 by @BINGE-japan
+- If the code tools stall, **Retry code tools** starts them again and keeps your saved edits. ([#344](https://github.com/yuichkun/den-kit/pull/344)) 🚀 by @BINGE-japan
+
+### Importing, recording and updates
+
+- **Import** shows its step and file count. If it times out, your current work stays open. ([#344](https://github.com/yuichkun/den-kit/pull/344)) 🚀 by @BINGE-japan
+- **Audio** can be recorded while den-kit checks whether this computer can record video, and
+  when that check fails. If the picture stops during a recording, den-kit stops and tries to
+  save what it captured. ([#344](https://github.com/yuichkun/den-kit/pull/344)) 🚀 by @BINGE-japan
+- If an update takes too long, **Settings** → **Updates** says so. It may still finish in
+  the background. ([#344](https://github.com/yuichkun/den-kit/pull/344)) 🚀 by @BINGE-japan
+- In a browser, **Settings** shows den-kit's version. ([#331](https://github.com/yuichkun/den-kit/pull/331)) 🚀 by @BINGE-japan
+- A shared or exported work names the files it could not load. ([#344](https://github.com/yuichkun/den-kit/pull/344)) 🚀 by @BINGE-japan
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.12.0-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.12.0-web.zip` includes the browser editor, the
+  handler that serves it (`server/page.js`), the share player and the files for serving
+  code parts. Use `den-kit-0.12.0-web.zip.sha256` to verify the download.
+
 ## 0.11.1 — 2026-12-21
 
 A crash report also names the environment it comes from, such as `production` for the apps of
