@@ -482,6 +482,11 @@ try {
   assert.deepEqual(after, { version: third, name: 'Update check work' });
   assert.equal(JSON.parse(readFileSync(accounts, 'utf8')), sealed[0]);
   if (windows) {
+    assert.equal(
+      inSystem(workFile).command,
+      unregistered.command || `"${packagedLayout(app).executable}" "%1"`,
+      'A double-click must start the app that opened work files before, or else den-kit.',
+    );
     step(`uninstalling ${third}`);
     uninstall();
     assert.deepEqual(

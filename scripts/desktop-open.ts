@@ -169,7 +169,6 @@ export async function checkOpening({
     console.log(JSON.stringify({ workFile }));
     assert.ok(offers(app, drums.path), 'The system does not open .denkit files with den-kit.');
     assert.ok(!offers(app, archive!), 'The system must not open .zip files with den-kit.');
-    if (!mac) assert.equal(workFile.command, `"${app.executable}" "%1"`);
     assert.notEqual(
       workFile.icon,
       inSystem(unknown!).icon,
