@@ -38,6 +38,16 @@ describe('one file at a time', () => {
     expect(requests.news()).toEqual({ file: null, refused: [] });
   });
 
+  it('names files as they are written when macOS splits their letters from the marks, and reads the path it was given', async () => {
+    const requests = new OpenRequests(() => {});
+    requests.open(file('グラス.denkit'.normalize('NFD'), 'contents'));
+    requests.open(file('Café.denkit'.normalize('NFD')));
+    const { file: given, refused } = requests.news();
+    expect(given!.name).toBe('グラス.denkit'.normalize('NFC'));
+    expect(refused).toEqual(['Café.denkit'.normalize('NFC')]);
+    expect(await requests.read({ id: given!.id, maxBytes: MOST })).toMatchObject({ is: 'read' });
+  });
+
   it('refuses another file until the page has finished with the first, and never opens it later', async () => {
     const changed = vi.fn();
     const requests = new OpenRequests(changed);

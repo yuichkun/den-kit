@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium, type ElectronApplication, type Page } from 'playwright';
+import { chromium, type ElectronApplication, type Locator, type Page } from 'playwright';
 import { emptyDocument } from '../src/work/schema.ts';
 import { writeWorkFile } from '../src/work/work-file.ts';
 import { listProcesses } from './clean-desktop.ts';
@@ -61,8 +61,16 @@ async function ready(page: Page): Promise<Page> {
   return page;
 }
 const workName = (page: Page) => page.evaluate(() => window.__kit.doc.value.name);
-const question = (page: Page, file: string) =>
-  page.getByRole('dialog', { name: `Open ${file}?`, exact: true });
+/** den-kit's question about a file, which names the file and the work it would replace. */
+async function question(page: Page, file: string, work: string): Promise<Locator> {
+  const asked = page.getByTestId('open-dialog');
+  await asked.waitFor();
+  assert.deepEqual(
+    await asked.locator('h2, p').evaluateAll(lines => lines.map(line => line.textContent!.trim())),
+    [`Open ${file}?`, `This will replace “${work}” and its autosave.`],
+  );
+  return asked;
+}
 
 /** `launch` starts the closed app on an isolated profile, which `env` names. The work files go to `folder`. */
 export async function checkOpening({
@@ -97,8 +105,7 @@ export async function checkOpening({
     const before = await workName(page);
     assert.equal(await page.getByRole('dialog').count(), 0);
     open(glass.path);
-    const asked = question(page, glass.name);
-    await asked.getByText(`This will replace “${before}” and its autosave.`).waitFor();
+    const asked = await question(page, glass.name, before);
     open(drums.path);
     await asked
       .getByRole('status')
@@ -117,8 +124,7 @@ export async function checkOpening({
   const started = mac ? await startedByMac() : await startedWith(await launch([drums.path]));
   try {
     const page = await ready(started.page);
-    const asked = question(page, drums.name);
-    await asked.getByText('This will replace “Glass” and its autosave.').waitFor();
+    const asked = await question(page, drums.name, 'Glass');
     await page.keyboard.press('Escape');
     await asked.waitFor({ state: 'detached' });
     assert.equal(await workName(page), 'Glass');

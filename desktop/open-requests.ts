@@ -20,6 +20,9 @@ type State =
   /** The page has asked for its contents, which it can do once. */
   | { is: 'read'; path: string; id: string };
 
+/** A file's name as it is written: macOS splits the letters of a path from the marks on them, such as グ into two. */
+const nameOf = (path: string) => basename(path).normalize('NFC');
+
 /** The work files among the arguments of a start in the folder `cwd`. */
 export const workFilesIn = (args: readonly string[], cwd: string): string[] =>
   args.filter(arg => !arg.startsWith('-') && /\.denkit$/i.test(arg)).map(arg => resolve(cwd, arg));
@@ -40,7 +43,7 @@ export class OpenRequests {
     if (state.is === 'free') this.#state = { is: 'waiting', path };
     // Another double-click on the file that is already being opened asks for nothing new.
     else if (state.path === path) return;
-    else this.#refused.push(basename(path));
+    else this.#refused.push(nameOf(path));
     this.#changed();
   }
 
@@ -58,7 +61,7 @@ export class OpenRequests {
     if (state.is !== 'waiting') return { file: null, refused };
     const id = randomUUID();
     this.#state = { is: 'given', path: state.path, id };
-    return { file: { id, name: basename(state.path) }, refused };
+    return { file: { id, name: nameOf(state.path) }, refused };
   }
 
   async read(value: unknown): Promise<OpenedContents> {
