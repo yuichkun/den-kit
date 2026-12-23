@@ -1,9 +1,11 @@
 // The container of a work file: a ZIP archive whose entries are stored without
 // compression (the contents are mostly pictures, audio and other files that are
-// compressed already). Reading never trusts the archive: entries are checked
-// against the central directory, their sizes against the caller's limits, and
-// their CRC-32 against the data, and anything else (compression, encryption,
-// ZIP64, paths that leave the archive) is refused with a reason.
+// compressed already). Reading never trusts the archive: each entry must be
+// where the central directory says, under the name it has there, and after the
+// entry before it, so the entries together hold no more bytes than the archive
+// has. Their sizes are checked against the caller's limits and their CRC-32
+// against the data, and anything else (compression, encryption, ZIP64, paths
+// that leave the archive) is refused with a reason.
 
 export interface ZipEntry {
   path: string;
@@ -12,8 +14,8 @@ export interface ZipEntry {
 export interface ZipLimits {
   /** The most bytes one entry may hold. */
   maxEntryBytes: number;
-  /** The most bytes the entries named here may hold, in place of maxEntryBytes. */
-  maxBytesOf?: Readonly<Record<string, number>>;
+  /** The most bytes the entry at a path may hold, where that is not maxEntryBytes. */
+  maxBytesOf?: (path: string) => number | undefined;
   /** The most bytes all entries may hold together. */
   maxTotalBytes: number;
   maxEntries: number;
@@ -116,7 +118,7 @@ export function writeZip(entries: readonly ZipEntry[]): Uint8Array {
   return out;
 }
 
-/** The entries of a ZIP archive written by writeZip (stored, no comment, no ZIP64). */
+/** The entries of a ZIP archive written by writeZip (stored, in the directory's order, no comment, no ZIP64). */
 export function readZip(bytes: Uint8Array, limits: ZipLimits): ZipEntry[] {
   if (bytes.length < 22)
     throw new ZipError('This is not a den-kit work file (it is too short).', 'not-a-work');
@@ -144,6 +146,8 @@ export function readZip(bytes: Uint8Array, limits: ZipLimits): ZipEntry[] {
   const seen = new Set<string>();
   let total = 0;
   let at = centralAt;
+  /** Where the entry before ends: the next one starts no earlier, so no byte is read into two entries. */
+  let previousEnd = 0;
   for (let i = 0; i < count; i++) {
     if (at + 46 > end || view.getUint32(at, true) !== CENTRAL)
       throw new ZipError('The work file is damaged (a directory entry is broken).');
@@ -165,19 +169,17 @@ export function readZip(bytes: Uint8Array, limits: ZipLimits): ZipEntry[] {
       );
     if (size === 0xffffffff || offset === 0xffffffff)
       throw new ZipError('The work file is too large for den-kit to read.', 'too-large');
+    const name = bytes.subarray(at + 46, at + 46 + nameLength);
     let path: string;
     try {
-      path = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
+      path = decoder.decode(name);
     } catch {
       throw new ZipError('The work file is damaged (a file name is not text).');
     }
     if (!safePath(path)) throw new ZipError(`The work file holds a file outside the work: ${path}`);
     if (seen.has(path)) throw new ZipError(`The work file holds ${path} twice.`);
     seen.add(path);
-    const most =
-      limits.maxBytesOf && Object.hasOwn(limits.maxBytesOf, path)
-        ? limits.maxBytesOf[path]!
-        : limits.maxEntryBytes;
+    const most = limits.maxBytesOf?.(path) ?? limits.maxEntryBytes;
     if (size > most)
       throw new ZipError(
         `${path} is ${megabytes(size)}; it may hold at most ${megabytes(most)}.`,
@@ -189,16 +191,23 @@ export function readZip(bytes: Uint8Array, limits: ZipLimits): ZipEntry[] {
         `The work's files are larger than ${megabytes(limits.maxTotalBytes)}.`,
         'too-large',
       );
+    if (offset < previousEnd)
+      throw new ZipError(
+        `The work file is damaged (${path} is out of order or overlaps another file).`,
+      );
     if (offset + 30 > centralAt || view.getUint32(offset, true) !== LOCAL)
       throw new ZipError(`The work file is damaged (${path} is not where the directory says).`);
-    const start =
-      offset + 30 + view.getUint16(offset + 26, true) + view.getUint16(offset + 28, true);
+    const nameEnd = offset + 30 + view.getUint16(offset + 26, true);
+    const start = nameEnd + view.getUint16(offset + 28, true);
     if (start + size > centralAt)
       throw new ZipError(`The work file is damaged (${path} runs past the end).`);
+    if (!sameBytes(bytes.subarray(offset + 30, nameEnd), name))
+      throw new ZipError(`The work file is damaged (${path} is not where the directory says).`);
     const data = bytes.slice(start, start + size);
     if (crc32(data) !== crc)
       throw new ZipError(`The work file is damaged (${path} does not check out).`);
     entries.push({ path, data });
+    previousEnd = start + size;
     at += 46 + nameLength + extra + comment;
   }
   return entries;
@@ -212,3 +221,6 @@ export function safePath(path: string): boolean {
 }
 
 export const megabytes = (bytes: number) => `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`;
+
+const sameBytes = (a: Uint8Array, b: Uint8Array) =>
+  a.length === b.length && a.every((byte, i) => byte === b[i]);
