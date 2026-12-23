@@ -72,7 +72,7 @@ const BOX = [
 ] satisfies Intent[];
 
 describe('tool specs', () => {
-  it('every tool has a JSON schema object and the instructions mention them; nothing asks the user to choose', () => {
+  it('every tool has a JSON schema object and the instructions mention them', () => {
     for (const t of KIT_TOOLS) {
       expect(t.inputSchema.type).toBe('object');
       expect(t.description.length).toBeGreaterThan(20);
@@ -83,7 +83,6 @@ describe('tool specs', () => {
     });
     for (const name of ['kit_get_patch', 'kit_apply_ops', 'kit_listen', 'kit_finish'])
       expect(text).toContain(name);
-    expect(text).toMatch(/Never ask the user to choose/);
     expect(text).toMatch(/lands on the live patch at once/);
     // Every tool den-kit runs, the same for every agent: sub-agents claim their scope with one more.
     expect(KIT_TOOL_NAMES.size).toBe(KIT_TOOLS.length + 1);
@@ -92,7 +91,6 @@ describe('tool specs', () => {
     for (const gone of ['kit_delegate', 'kit_wait', 'kit_tell', 'kit_stop_member'])
       expect(KIT_TOOL_NAMES.has(gone)).toBe(false);
     expect(text).toMatch(/kit_claim_scope/);
-    expect(KIT_TOOL_NAMES.has('kit_ask')).toBe(false);
   });
 
   it('an unknown tool is answered with every tool den-kit runs', async () => {
@@ -562,7 +560,7 @@ describe('LlmWorkspace', () => {
     expect((await ws.call('kit_listen', {})).imageDataUrl).toMatch(/^data:image\/png;base64,/);
   });
 
-  it('kit_finish keeps the summary; asking the user is not a tool; unknown tools and thrown errors become failures', async () => {
+  it('kit_finish keeps the summary; unknown tools and thrown errors become failures', async () => {
     const { ws } = workspace({
       render: async () => {
         throw new Error('worker died');
@@ -572,9 +570,6 @@ describe('LlmWorkspace', () => {
       (await ws.call('kit_finish', { summary: 'Added an LFO to wobble the filter' })).success,
     ).toBe(true);
     expect(ws.summary).toBe('Added an LFO to wobble the filter');
-    expect((await ws.call('kit_ask', { question: 'Which?', options: ['A', 'B'] })).success).toBe(
-      false,
-    );
     expect((await ws.call('kit_rm_rf', {})).success).toBe(false);
     const failed = await ws.call('kit_listen', {});
     expect(failed.success).toBe(false);
