@@ -2,22 +2,8 @@
 // (docs/usage-data.md, "What each run says"): put together from what the page can read and
 // what its host tells it. Sizes are classes and versions are numbers, so that no value tells
 // one device from the others like it.
+import type { DeviceFacts } from '../src/host/index.ts';
 import { USAGE_FORMAT, type UsageValue } from '../src/host/usage.ts';
-
-/** What a host tells about the device. A value the host cannot tell is left out. */
-export interface DeviceFacts {
-  /** mac, windows, linux, ios, android, chromeos or other. */
-  os: string;
-  /** The system's version, as numbers with dots. */
-  os_version?: string;
-  /** The processor's kind, such as arm64 or x64. */
-  arch?: string;
-  /** The memory, in GB. */
-  memory_gb?: number;
-  /** In a browser: chromium, webkit, gecko or other, and its major version. */
-  engine?: string;
-  engine_version?: number;
-}
 
 /** What the page reads about the device and the person's settings. */
 export interface PageFacts {
@@ -68,6 +54,15 @@ export function versionNumbers(version: string): string | undefined {
   return /^\d+(\.\d+){0,2}/.exec(version)?.[0];
 }
 
+/** The device's facts as den-kit sends them: the system's version as numbers, and the memory as its class. */
+export function sentDevice(device: DeviceFacts): DeviceFacts {
+  return {
+    ...device,
+    os_version: device.os_version && versionNumbers(device.os_version),
+    memory_gb: device.memory_gb === undefined ? undefined : memoryClass(device.memory_gb),
+  };
+}
+
 /** What a run says about den-kit and the device. */
 export function runFacts(
   host: string,
@@ -75,18 +70,19 @@ export function runFacts(
   device: DeviceFacts,
   page: PageFacts = thisPage(),
 ): Record<string, UsageValue> {
+  const sent = sentDevice(device);
   return usageValues({
     version,
     host,
-    os: device.os,
-    os_version: device.os_version && versionNumbers(device.os_version),
-    arch: device.arch,
-    engine: device.engine,
-    engine_version: device.engine_version,
+    os: sent.os,
+    os_version: sent.os_version,
+    arch: sent.arch,
+    engine: sent.engine,
+    engine_version: sent.engine_version,
     lang: page.language,
     tz: utcOffset(page.timezoneOffset),
     cores: page.cores,
-    memory_gb: device.memory_gb === undefined ? undefined : memoryClass(device.memory_gb),
+    memory_gb: sent.memory_gb,
   });
 }
 

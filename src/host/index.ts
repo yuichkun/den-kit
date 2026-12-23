@@ -41,9 +41,26 @@ export interface AppBuild {
   commit: string | null;
 }
 
+/** What a host tells about the device. A value the host cannot tell is left out. */
+export interface DeviceFacts {
+  /** mac, windows, linux, ios, android, chromeos or other. */
+  os: string;
+  /** The system's version, as numbers with dots. */
+  os_version?: string;
+  /** The processor's kind, such as arm64 or x64. */
+  arch?: string;
+  /** The memory, in GB. */
+  memory_gb?: number;
+  /** In a browser: chromium, webkit, gecko or other, and its major version. */
+  engine?: string;
+  engine_version?: number;
+}
+
 export interface Host {
   /** Available even when the host has no updater. */
   build?: AppBuild;
+  /** The host's own name in one word, such as desktop or web, and the device it runs on, for the diagnostics a person sends with feedback. */
+  about?: { host: string; device: DeviceFacts };
   /** Optional diagnostics sink for this host. */
   telemetry?(record: Record<string, unknown>): void;
   /** What den-kit keeps on this computer (docs/architecture.md, Interfaces: Storage). */
@@ -66,6 +83,8 @@ export interface Host {
   lifecycle: Lifecycle | Absent;
   /** A video of den-kit's own page, for a recording. */
   video: PageVideo | Absent;
+  /** A picture of den-kit's own page as it is now, for the feedback a person sends. */
+  picture: PagePicture | Absent;
   /** The names of the keys on the person's keyboard, for the shortcuts den-kit shows (keys.ts). */
   keys: KeyNames;
 }
@@ -89,7 +108,7 @@ export interface Storage {
 export interface AccountSession {
   state(): Promise<{ signedIn: boolean; email?: string; features: string[] }>;
   /** Where to return if signing in takes the person away from the editor. */
-  signIn(returnTo?: 'settings' | 'share'): Promise<void>;
+  signIn(returnTo?: 'settings' | 'share' | 'feedback'): Promise<void>;
   /** Also cancels a sign-in still waiting for the browser. */
   signOut(): Promise<void>;
   /** A /v1/ request with the host's session. A signed-out request returns the service's 401. */
@@ -177,6 +196,15 @@ export interface ScreenCapture {
   picture(rect: PageRect, maxSide: number, wanted: () => boolean): Promise<Picture>;
   /** Sharing ended from outside den-kit (the browser's own Stop sharing). */
   onEnded(listener: () => void): () => void;
+}
+
+/**
+ * A picture of den-kit's own page as the person sees it, taken at once and without asking the person. A host
+ * that would have to ask for each picture, as a browser does, does not have it.
+ */
+export interface PagePicture {
+  /** The whole page, at most `maxSide` pixels on its long side. */
+  take(maxSide: number): Promise<Picture>;
 }
 
 /** Why a video did not start: the person said no when the host asked, the host refused it, or it failed. */

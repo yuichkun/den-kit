@@ -298,7 +298,7 @@ export const RECORDS = {
     mark: 'flag',
     reason: ['declined', 'refused', 'error'],
   },
-  'account.state': { state: ['in', 'out'], for: ['share', 'settings'] },
+  'account.state': { state: ['in', 'out'], for: ['share', 'settings', 'feedback'] },
   'update.state': {
     state: ['current', 'downloading', 'ready', 'error', 'move'],
     reason: ['check', 'download'],

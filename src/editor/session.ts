@@ -141,6 +141,7 @@ import type { Seeing } from '../ai/seeing.ts';
 import { MARK_COLORS, type Box, type Mark, type SketchView } from '../ai/sketch.ts';
 /** What drawing on a view does: a mark kind, or rubbing marks out. */
 export type InkTool = Mark['kind'] | 'eraser';
+import { Feedback } from './feedback.ts';
 import { ScreenShare } from './screen-share.ts';
 import { CONVERSATION_KEY, WorkLock } from './work-lock.ts';
 import type { PodSession } from '../workspace/pod-session.ts';
@@ -282,6 +283,8 @@ export class KitSession {
   private readonly environment: ShallowRef<Environment>;
   /** Recording the work's sound and screen (src/editor/record). */
   readonly recorder: Recorder;
+  /** The feedback the person can send to the people who make den-kit (feedback.ts); null where the host has no account. */
+  readonly feedback: Feedback | null;
   /** The audio of a host that runs den-kit's sound inside its own (src/host, HostAudio). */
   private readonly hostAudio: HostAudio | null;
   /** The host's names of the keys, for the shortcuts den-kit shows; a Mac's where there is no host (unit tests and stories). */
@@ -398,6 +401,18 @@ export class KitSession {
     const soundInHost = this.feature('soundInHost');
     this.hostAudio = soundInHost.is === 'available' ? soundInHost.hostAudio : null;
     this.screen = markRaw(new ScreenShare(this.feature('screenForAI')));
+    const feedback = this.feature('feedback');
+    const picture = this.feature('feedbackPicture');
+    this.feedback =
+      feedback.is === 'available'
+        ? markRaw(
+            new Feedback(
+              this,
+              feedback.account,
+              picture.is === 'available' ? picture.pagePicture : null,
+            ),
+          )
+        : null;
     this.recorder = markRaw(
       new Recorder({
         begin: (choice, ended, signal) => beginTake(this, choice, ended, signal),

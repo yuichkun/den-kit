@@ -13,11 +13,11 @@ import { BridgeClient } from './bridge-client.ts';
 import { desktopStorage } from './storage.ts';
 import { desktopAccount } from './account.ts';
 import { workSandbox } from '../../sandbox/page.ts';
-import { windowCapture } from './window-capture.ts';
+import { pagePicture, windowCapture } from './window-capture.ts';
 import { pageVideo } from './page-video.ts';
 import { browserKeys } from './keys.ts';
 import { desktopCodeToolsError } from './code-tools-errors.ts';
-import { runFacts } from '../../consent/header.ts';
+import { browserDevice, runFacts, sentDevice } from '../../consent/header.ts';
 import { pageConsent } from '../../consent/page.ts';
 import { startCrashReports } from './crash-reports.ts';
 
@@ -90,6 +90,8 @@ const sending = pageConsent({
 });
 const host: Host = {
   build: shell.runtime.build,
+  // The page knows its own engine, and the main process the rest.
+  about: { host: 'desktop', device: sentDevice({ ...browserDevice(), ...shell.runtime.device }) },
   storage,
   ai: editorAI(
     bridge,
@@ -106,6 +108,7 @@ const host: Host = {
   consent: sending.consent,
   lifecycle,
   video: pageVideo(),
+  picture: pagePicture(rect => shell.capturePage(rect)),
   keys: browserKeys(),
 };
 // Checks open the page with ?noStart to begin on the starter instead of the start screen.
