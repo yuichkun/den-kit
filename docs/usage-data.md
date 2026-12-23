@@ -10,8 +10,9 @@ says what they do with it and how long they keep it. A den-kit that was built wi
 receiver asks nothing and sends nothing
 ([development.md](development.md#check-usage-data-and-crash-reports-locally)).
 
-This page lists everything that is sent as usage data or as a crash report. The player of a
-shared work is apart from both: it asks nothing, and tells the share's server when its sound
+This page lists everything that is sent as usage data or as a crash report, and what goes
+with the [feedback](#feedback) a person sends themselves. The player of a
+shared work is apart from all three: it asks nothing, and tells the share's server when its sound
 first starts, in a request with nothing in it, so that the server can count plays
 ([architecture.md](architecture.md#the-work)).
 
@@ -164,7 +165,7 @@ described with "whether" is true or false.
 | `share.stop`    | Sharing a work is stopped, or that fails.                                    | `ok`: whether it worked                                                                                                                                                                                                                           |
 | `share.link`    | A share's link is used.                                                      | `action`: `copy` or `open`                                                                                                                                                                                                                        |
 | `record.take`   | A recording ends, with how long it ran.                                      | `target`: `audio`, `window` or `ui` (the plugin screen alone)<br>`result`: `saved`, `canceled` or `failed`<br>`mark`: whether the video carries den-kit's mark<br>`reason`: why it did not start: `declined`, `refused` or `error`                |
-| `account.state` | The person signs in or out.                                                  | `state`: `in` or `out`<br>`for`: `share` or `settings`, where they did it                                                                                                                                                                         |
+| `account.state` | The person signs in or out.                                                  | `state`: `in` or `out`<br>`for`: `share`, `settings` or `feedback`, where they did it                                                                                                                                                             |
 | `update.state`  | The state of the app's updates changes.                                      | `state`: `current`, `downloading`, `ready`, `error` or `move`<br>`reason`: what failed: `check` or `download`                                                                                                                                     |
 
 ### When it is sent
@@ -222,6 +223,37 @@ Nothing is sent while crash reports are off. The app starts Sentry only when the
 a launch with them off removes the crash dumps and unsent reports an earlier launch left.
 Turning them off stops all sending at once, unsent reports included. The browser editor loads
 Sentry's SDK only once they are on.
+
+## Feedback
+
+Feedback is what a person writes to the people who make den-kit and sends from the feedback
+form ([usage.md](usage.md#sending-feedback)). den-kit's question about usage data and crash
+reports does not cover it: nothing of a feedback leaves the device before the person chooses
+**Send**, and the form shows all of it first. It goes to the account service den-kit was built
+with, under the account the person is signed in to, so the people who run that service know
+who sent it. A den-kit built without an account service has no feedback form.
+
+A feedback holds:
+
+- the text the person wrote
+- the files that have a check mark in the form: a picture of den-kit's window as it was when
+  the form opened (the app only), the open work as a work file with the assets the form
+  counts, the work's conversation with the AI, and the files the person added
+- the diagnostics, which the form shows under **Diagnostics included** exactly as they are
+  sent ([src/editor/feedback-diagnostics.ts](../src/editor/feedback-diagnostics.ts)):
+  den-kit's version and build, and whether it runs as the app or in a browser; the system and
+  its version, the processor's kind and number, the memory size as in usage data, the browser
+  engine, the language and the window's size; the sound's state, sample rate and output
+  latency, and how many MIDI inputs there are; how the AI is reached, its model and its state;
+  the open view, and den-kit's own messages about the open work, which can name its modules
+  and quote its code
+
+The diagnostics hold no ID of the install or the device, no names of audio or MIDI devices
+and no time zone, and nothing links a feedback to usage data or a crash report.
+
+The draft is kept in den-kit's own storage on the device until it is sent or deleted. The AI
+can read and write it when the person asks it to ([architecture.md](architecture.md#feedback)),
+and only the person sends it.
 
 ## Changing what is sent
 

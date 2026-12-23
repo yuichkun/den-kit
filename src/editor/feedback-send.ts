@@ -21,7 +21,7 @@ export const FEEDBACK_LIMITS = {
 const messages: Record<number, string> = {
   0: 'Could not send your feedback. Check your connection and try again.',
   401: 'Sign in to send feedback.',
-  413: 'This is too much to send. Attach at most 300 MiB in total, with at most 100 MiB per file.',
+  413: 'This is too much to send. Attach at most 300 MB in total, with at most 100 MB per file.',
   429: 'You have sent as much feedback as one account can send in a day. Try again tomorrow.',
   503: 'den-kit is not taking feedback right now. Your draft stays here.',
 };

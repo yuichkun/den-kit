@@ -47,6 +47,36 @@ Manage the link from the original work. Starting a new work or importing a file
 replaces it, and an imported copy has its own identity. Stop sharing before replacing
 the work if you want the link to expire.
 
+## Sending feedback
+
+In the app or on [den-kit.app](https://den-kit.app), choose the flag at the right end of the
+toolbar to tell the people who make den-kit what went wrong or what you wish for. The form
+opens beside your work, which stays in use, and keeps your text on this device until you
+send it, also while the form is closed.
+
+**Attach** lists everything that goes with your text. Take a check mark off to leave that
+out:
+
+- **Screenshot**, in the app: den-kit's window as it was when the form opened.
+- Your work, with its sound, its plugin screen and its code. **Assets** says how many of its
+  assets go with it, and opens the list to choose them one by one. Until you choose, the
+  assets the work uses go, unless they hold more than 10 MB together. A work with code parts
+  can read any asset, so all of them count as used. Text kept in the work, such as an SVG
+  picture, is part of the work and goes with it.
+- **AI chat**: the work's conversation with the AI, when it has one.
+- The files you add with **+ File…**.
+
+**Diagnostics included** shows what den-kit adds about itself, your device and the open
+work. It goes with every feedback ([what it holds](usage-data.md#feedback)).
+
+**Send** needs an account, so that the team can tell who wrote. Signed out, the form offers
+**Sign in with Google** in its place. In a browser the sign-in leaves the page: your text is
+there when you come back, and the files you added are not. A file or a work can hold up to
+100 MB and a feedback 300 MB, and one account can send 10 a day.
+
+You can also ask the AI to write the feedback. It puts a draft in the form, where you read
+it, choose what goes with it and send it yourself.
+
 ## The desktop app
 
 Open **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust AI, appearance, sound, data and updates;

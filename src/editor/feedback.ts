@@ -4,6 +4,7 @@
 // the form. Everything that goes is shown in the form first: the files with a check mark, and the
 // diagnostics as they are sent (docs/usage-data.md, "Feedback").
 import { computed, ref, shallowRef, watch } from 'vue';
+import type { AIWay } from '../host/ai.ts';
 import type { Account, ConversationLine, PagePicture, Picture } from '../host/index.ts';
 import { mayReadAssetsInCode, workAssetUses } from '../work/asset-uses.ts';
 import { withDeadline } from '../work/deadline.ts';
@@ -20,13 +21,26 @@ export type AssetChoice =
   | { is: 'used' | 'all' | 'none' }
   | { is: 'some'; paths: ReadonlySet<string> };
 
+/** What the form was opened with. */
+interface Shown {
+  /** The page as it was before the form covered it; null where the host takes no picture. */
+  screenshot: Picture | null;
+  /** The person opened the form, so it takes the keyboard. The AI's writing leaves the keyboard where it is. */
+  byPerson: boolean;
+}
+/** What the form does while it shows. */
+type Step =
+  | { is: 'writing' }
+  /** `text` says how far it is; `stop` ends it without sending. */
+  | { is: 'sending'; text: string; stop(): void }
+  /** It was not sent: what happened, and whether signing in is what the person can do. */
+  | { is: 'failed'; text: string; signedOut: boolean };
 /** Where the form is. */
 export type FeedbackState =
   | { is: 'closed' }
-  | { is: 'writing' }
-  | { is: 'sending'; text: string }
-  /** It was not sent: what happened, and whether signing in is what the person can do. */
-  | { is: 'failed'; text: string; signedOut: boolean };
+  /** The picture of the page is being taken, before the form covers it. */
+  | { is: 'opening' }
+  | (Shown & Step);
 
 /** A row of the form that the person can leave out. */
 export type Row = 'screenshot' | 'work' | 'chat';
@@ -106,14 +120,6 @@ export function addedNames(files: readonly File[]): string[] {
   });
 }
 
-/** A size as people read it. */
-export function sizeText(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  const mb = bytes / (1024 * 1024);
-  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
-}
-
 export class Feedback {
   readonly state = shallowRef<FeedbackState>({ is: 'closed' });
   /** The draft. It stays when the form closes, and on this device until it is sent. */
@@ -124,21 +130,22 @@ export class Feedback {
   readonly choice = shallowRef<AssetChoice | null>(null);
   /** The files the person added. */
   readonly files = shallowRef<readonly File[]>([]);
-  /** The page as it was when the form opened; null where the host takes no picture. */
-  readonly screenshot = shallowRef<Picture | null>(null);
-  /** The open work's conversation with the AI; empty when there is none. */
+  /** The open work's conversation with the AI, as the runtime keeps it; empty when there is none. */
   readonly chat = shallowRef<readonly ConversationLine[]>([]);
-  /** The form was opened by the person: it takes the keyboard. The AI's writing leaves it where it is. */
-  readonly byPerson = ref(true);
+  /** The way the AI is reached, as the host names its kind; undefined where the host does not say. */
+  private readonly aiKind = shallowRef<AIWay['kind']>();
+  /** The plugin screen as it was drawn for a work (null: it could not be drawn, or is being drawn). */
+  private readonly drawn = shallowRef<{ of: PatchDocument; png: Uint8Array | null } | null>(null);
+
+  /**
+   * Keeps the draft on this device now. It is kept a moment after every change; the form asks for
+   * it at once before the page can be left, as a sign-in in a browser leaves it.
+   */
+  readonly keep: () => void;
 
   private readonly session: KitSession;
   private readonly account: Account;
   private readonly picture: PagePicture | null;
-  /** The way the AI is reached, as the host names its kind; undefined where the host does not say. */
-  private aiKind: string | undefined;
-  private sending: AbortController | null = null;
-  private keepTimer: ReturnType<typeof setTimeout> | null = null;
-  private opening = false;
 
   constructor(session: KitSession, account: Account, picture: PagePicture | null) {
     this.session = session;
@@ -152,12 +159,15 @@ export class Feedback {
         if (kept && !this.text.value) this.text.value = kept;
       })
       .catch(() => {});
-    watch(this.text, text => {
-      if (!storage) return;
-      if (this.keepTimer) clearTimeout(this.keepTimer);
-      this.keepTimer = setTimeout(() => {
-        void (text ? storage.write(DRAFT_KEY, text) : storage.remove(DRAFT_KEY)).catch(() => {});
-      }, 400);
+    let waiting: ReturnType<typeof setTimeout> | undefined;
+    this.keep = () => {
+      clearTimeout(waiting);
+      const text = this.text.value;
+      void (text ? storage?.write(DRAFT_KEY, text) : storage?.remove(DRAFT_KEY))?.catch(() => {});
+    };
+    watch(this.text, () => {
+      clearTimeout(waiting);
+      waiting = setTimeout(this.keep, 400);
     });
     // The assets the person picked one by one are the open work's.
     watch(
@@ -165,10 +175,38 @@ export class Feedback {
       () => {
         this.choice.value = null;
         this.chat.value = [];
-        if (this.state.value.is !== 'closed') void this.readChat();
+      },
+    );
+    // The conversation is read while the form shows: when it opens, and again when the work or
+    // what was said changes, so that the row counts what goes.
+    watch(
+      () => {
+        if (!this.shown.value) return null;
+        const said = session.requests?.history.value.findLast(
+          request => request.status !== 'working' && request.status !== 'thinking',
+        );
+        return `${session.doc.value.id} ${session.conversation.value} ${said?.id}`;
+      },
+      showing => {
+        if (showing) void this.readChat();
       },
     );
   }
+
+  /** What the form was opened with; null while it does not show. */
+  readonly shown = computed<Shown | null>(() => {
+    const state = this.state.value;
+    return state.is === 'closed' || state.is === 'opening'
+      ? null
+      : { screenshot: state.screenshot, byPerson: state.byPerson };
+  });
+  /** The page as it was when the form opened; null where the host takes no picture. */
+  readonly screenshot = computed(() => this.shown.value?.screenshot ?? null);
+  /** A picture of the open work's plugin screen, for the work's row; null until it is drawn. */
+  readonly workPicture = computed(() => {
+    const drawn = this.drawn.value;
+    return drawn?.of.id === this.session.doc.value.id ? drawn.png : null;
+  });
 
   /** The assets a work file can carry, the ones the work uses first. */
   readonly assets = computed(() => {
@@ -218,11 +256,11 @@ export class Feedback {
   /** Why the feedback cannot be sent as it is, in the form's words; empty when it can. */
   readonly problem = computed(() => {
     if (this.attached('work') && this.workBytes.value > FEEDBACK_LIMITS.fileBytes)
-      return 'The work is larger than 100 MiB. Attach fewer assets.';
+      return 'The work is larger than 100 MB. Attach fewer assets.';
     if (this.files.value.some(file => file.size > FEEDBACK_LIMITS.fileBytes))
-      return 'A file is larger than 100 MiB. Remove it to send.';
+      return 'A file is larger than 100 MB. Remove it to send.';
     if (this.totalBytes.value > FEEDBACK_LIMITS.totalBytes)
-      return 'This is more than 300 MiB. Attach less to send.';
+      return 'This is more than 300 MB. Attach less to send.';
     if (this.text.value.length > FEEDBACK_LIMITS.textLength)
       return `Shorten your text to ${FEEDBACK_LIMITS.textLength.toLocaleString('en')} characters.`;
     return '';
@@ -258,7 +296,7 @@ export class Feedback {
       },
       ai: ai
         ? {
-            kind: this.aiKind,
+            kind: this.aiKind.value,
             model: runtime?.state === 'ok' ? runtime.model : undefined,
             state: runtime ? runtime.state : ai.connection,
           }
@@ -278,26 +316,56 @@ export class Feedback {
    * form opened by the AI's writing leaves the keyboard where it is.
    */
   async open(by: 'person' | 'ai' = 'person'): Promise<void> {
-    if (this.state.value.is !== 'closed' || this.opening) return;
-    this.opening = true;
-    try {
-      this.screenshot.value = this.picture
-        ? await withDeadline(3000, () => this.picture!.take(PICTURE_SIDE)).catch(() => null)
-        : null;
-    } finally {
-      this.opening = false;
-    }
-    this.byPerson.value = by === 'person';
-    this.state.value = { is: 'writing' };
-    void this.readChat();
+    if (this.state.value.is !== 'closed') return;
+    const opening = { is: 'opening' } as const;
+    this.state.value = opening;
+    const { picture } = this;
+    const screenshot = picture
+      ? await withDeadline(3000, () => picture.take(PICTURE_SIDE)).catch(() => null)
+      : null;
+    // Closed again while the picture was taken.
+    if (this.state.value !== opening) return;
+    this.state.value = { is: 'writing', screenshot, byPerson: by === 'person' };
     void this.readAI();
+    void this.drawWork();
+  }
+
+  /** Moves the form that shows to another step. */
+  private step(step: Step): void {
+    const shown = this.shown.value;
+    if (shown) this.state.value = { ...shown, ...step };
+  }
+
+  /** Draws the plugin screen for the work's row. It takes seconds, so the picture is kept until the work changes. */
+  private async drawWork(): Promise<void> {
+    const doc = this.session.doc.value;
+    if (this.drawn.value?.of === doc) return;
+    // The picture of the same work as it was stays until the new one is drawn.
+    const before = this.drawn.value?.of.id === doc.id ? this.drawn.value.png : null;
+    this.drawn.value = { of: doc, png: before };
+    const look = await this.session.look({ picture: true, maxBytes: 400_000 }).catch(() => null);
+    if (this.drawn.value?.of === doc) this.drawn.value = { of: doc, png: look?.png ?? before };
   }
 
   /** Closes the form. The draft and what the person chose stay. Sending, if it runs, stops. */
   close(): void {
-    this.sending?.abort();
-    this.sending = null;
+    const state = this.state.value;
+    if (state.is === 'sending') state.stop();
     this.state.value = { is: 'closed' };
+  }
+
+  /** The person signed in: what was not sent for want of it can be sent. */
+  signedIn(): void {
+    const state = this.state.value;
+    if (state.is === 'failed' && state.signedOut) this.step({ is: 'writing' });
+  }
+
+  /** Stops sending. The form stays as it was before. */
+  cancel(): void {
+    const state = this.state.value;
+    if (state.is !== 'sending') return;
+    state.stop();
+    this.step({ is: 'writing' });
   }
 
   /** Puts a check mark on a row or takes it off. */
@@ -352,7 +420,7 @@ export class Feedback {
     const connections = this.session.feature('aiConnections');
     if (connections.is !== 'available') return;
     const info = await withDeadline(10_000, () => connections.aiAccess.info()).catch(() => null);
-    this.aiKind = info?.ways.find(way => way.id === info.using)?.kind;
+    this.aiKind.value = info?.ways.find(way => way.id === info.using)?.kind;
   }
 
   /** Sends what the form shows. It closes the form when it is sent, and says why when it is not. */
@@ -360,12 +428,14 @@ export class Feedback {
     if (!this.canSend.value) return;
     const controller = new AbortController();
     const { signal } = controller;
-    this.sending = controller;
-    this.state.value = { is: 'sending', text: 'Preparing…' };
+    const stop = () => controller.abort();
+    const text = this.text.value;
+    this.step({ is: 'sending', text: 'Preparing…', stop });
     try {
       const files: Array<[string, Uint8Array]> = [];
-      if (this.attached('screenshot'))
-        files.push([FILE_NAMES.screenshot, this.screenshot.value!.data]);
+      const screenshot = this.screenshot.value;
+      if (screenshot && this.attached('screenshot'))
+        files.push([FILE_NAMES.screenshot, screenshot.data]);
       if (this.attached('work')) {
         const doc = this.session.doc.value;
         const chosen = this.chosen.value;
@@ -384,7 +454,7 @@ export class Feedback {
         );
         signal.throwIfAborted();
         if (written.bytes.byteLength > FEEDBACK_LIMITS.fileBytes)
-          throw new FeedbackError(413, 'The work is larger than 100 MiB. Attach fewer assets.');
+          throw new FeedbackError(413, 'The work is larger than 100 MB. Attach fewer assets.');
         files.push([FILE_NAMES.work, written.bytes]);
       }
       if (this.attached('chat')) files.push([FILE_NAMES.chat, this.chatFile()]);
@@ -393,20 +463,24 @@ export class Feedback {
         files.push([FILE_NAMES.added + names[index], new Uint8Array(await file.arrayBuffer())]);
         signal.throwIfAborted();
       }
+      this.step({ is: 'sending', text: 'Sending…', stop });
       await sendFeedback(this.account, {
-        text: this.text.value,
+        text,
         diagnostics: this.diagnostics.value,
         files,
         signal,
         progress: (sent, total) => {
-          this.state.value = {
+          if (signal.aborted) return;
+          this.step({
             is: 'sending',
             text: sent === total ? 'Sending…' : `Uploading files… ${sent} of ${total}`,
-          };
+            stop,
+          });
         },
       });
       if (signal.aborted) return;
-      this.text.value = '';
+      // What the AI wrote while this was on its way is the next draft.
+      if (this.text.value === text) this.text.value = '';
       this.without.value = new Set();
       this.choice.value = null;
       this.files.value = [];
@@ -414,16 +488,14 @@ export class Feedback {
       this.session.toast('info', 'Feedback sent. Thank you.');
     } catch (cause) {
       if (signal.aborted) return;
-      this.state.value = {
+      this.step({
         is: 'failed',
         text:
           cause instanceof FeedbackError
             ? cause.message
             : 'Could not send your feedback. Try again.',
         signedOut: cause instanceof FeedbackError && cause.status === 401,
-      };
-    } finally {
-      if (this.sending === controller) this.sending = null;
+      });
     }
   }
 }

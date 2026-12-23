@@ -248,8 +248,8 @@ read-only.
 - `ai` holds the request flow (sending, progress, stopping), the context sent with a request
   (the selection, sketches and sticky notes, what the person is looking at, pictures of a
   shared screen), the tools (reading the work, applying operations, listening, looking at
-  the screen, handling assets, running workspace commands), each sub-agent's scope and one
-  conversation per work. A sub-agent states its scope through a tool before it edits, and
+  the screen, handling assets, running workspace commands, drafting feedback), each
+  sub-agent's scope and one conversation per work. A sub-agent states its scope through a tool before it edits, and
   the scopes of agents running at once do not overlap.
 - The agent runtime holds model calls, retries, error handling, sub-agents and conversation
   state ([principle 5](principles.md#5-build-what-makes-music-not-chat-infrastructure)). It
@@ -299,6 +299,22 @@ lists everything that is sent and when.
   ([settings.ts](../consent/settings.ts)). Without that den-kit asks nothing and sends nothing
   ([principle 7](principles.md#7-den-kit-does-not-know-where-it-is-deployed)).
 
+## Feedback
+
+A person sends feedback to the people who make den-kit from a form in `editor`
+([usage.md](usage.md#sending-feedback)). [usage-data.md](usage-data.md#feedback) lists what
+goes with it.
+
+- [feedback.ts](../src/editor/feedback.ts) holds the draft, what goes with it and where the
+  form is. The form and the AI's tool `kit_feedback_draft` read and write the same draft, and
+  only the form sends it.
+- [feedback-send.ts](../src/editor/feedback-send.ts) sends it through the host's Account:
+  each file under an upload the service names, then the text and the diagnostics. The work
+  goes as a work file ([The work](#the-work)) that carries only the contents the person chose.
+- The picture of the window comes from the host's Page picture, and what the diagnostics say
+  about the host and the device from its About ([Interfaces](#interfaces)). The form is
+  offered wherever the host has an Account.
+
 ## Interfaces
 
 | Interface      | What the host provides                                                                                                                                                                         | In the desktop app                                                                  |
@@ -311,17 +327,19 @@ lists everything that is sent and when.
 | Fetch          | Getting a file from a URL for asset import, from public addresses only and up to a size limit                                                                                                  | The main process                                                                    |
 | Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                      | A capture of the app's own window                                                   |
 | Page video     | A video of den-kit's own page and of nothing else, for a recording                                                                                                                             | The app's own window, without asking                                                |
+| Page picture   | A picture of den-kit's own page as the person sees it, taken at once and without asking the person, for the feedback they send                                                                 | A capture of the app's own window                                                   |
 | Host audio     | An AudioContext for den-kit's sound inside the host's own audio, the audio an effect processes, and a call from den-kit once it has started its sound, as in a DAW that den-kit is a plugin of | Not provided: den-kit plays through the computer's devices                          |
 | Consent        | The person's answer about usage data and crash reports, who receives them, sending only what the answer allows, and having what was sent deleted when the answer turns to no                   | The app's data folder, and the main process for the requests and for Sentry         |
 | Build          | The running version and, when available, its Git commit                                                                                                                                        | The version and commit recorded in the app package                                  |
+| About          | The host's own name in a word and what it can tell about the device, for the diagnostics that go with feedback                                                                                 | `desktop`, with what the main process reads of the system                           |
 | Lifecycle      | Updates that download in the background and install on quit, and saving before a restart                                                                                                       | electron-updater                                                                    |
 | Keys           | The names of the keys on the person's keyboard, for the shortcuts den-kit shows ([keys.ts](../src/host/keys.ts))                                                                               | The names of the system the window runs on                                          |
 
 Other hosts implement the same interfaces. The [README](../README.md) lists the
 available desktop builds.
 
-A host may lack AI, Account, Workspace, Sandbox, Fetch, Screen capture, Page video, Host
-audio, Consent or Lifecycle, and may say why. One table ([availability.ts](../src/host/availability.ts))
+A host may lack AI, Account, Workspace, Sandbox, Fetch, Screen capture, Page video, Page
+picture, Host audio, Consent or Lifecycle, and may say why. One table ([availability.ts](../src/host/availability.ts))
 decides what den-kit then offers and what it shows in place of the rest: each feature that
 is not there everywhere names what it needs from the host, the browser or the person's
 account, and den-kit's code asks the table instead of

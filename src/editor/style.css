@@ -577,7 +577,8 @@ input[type='range'] {
 }
 .sound-mark,
 .ui-mark,
-.code-mark {
+.code-mark,
+.feedback-mark {
   display: inline-block;
   flex: none;
   width: 14px;
@@ -596,6 +597,18 @@ input[type='range'] {
 }
 .code-mark {
   mask-image: url('./code-brackets.svg');
+}
+.feedback-mark {
+  mask-image: url('./feedback-flag.svg');
+}
+/* The feedback button is its mark alone, as wide as it is high. */
+.toolbar .feedback-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 6px;
+}
+.toolbar .feedback-toggle[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--text-primary) 12%, var(--button-fill));
 }
 .tabs :is(.sound-mark, .ui-mark, .code-mark) {
   margin-right: 4px;
