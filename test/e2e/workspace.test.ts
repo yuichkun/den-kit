@@ -1,10 +1,10 @@
 // The workspace in the browser: the AI panel sits next to the canvas on a wide window
 // (never over it), work goes by keyboard (request, stop, undo, back to the canvas),
 // playing and editing go on while the AI works, nothing ever asks you to choose, the
-// patch keys (⌘A, nudge, duplicate, redo, fit, zoom) and zoom buttons, the UI view that scales to
-// its window (Sound ⇄ UI, Play ⇄ Edit, full screen), the computer keys (octaves,
-// ⌘. stops every note) and the start screen that appears only when asked for. Fake
-// the model only.
+// keyboard bar folds and comes back as it was left, the patch keys (⌘A, nudge, duplicate,
+// redo, fit, zoom) and zoom buttons, the UI view that scales to its window (Sound ⇄ UI,
+// Play ⇄ Edit, full screen), the computer keys (octaves, ⌘. stops every note) and the
+// start screen that appears only when asked for. Fake the model only.
 import { instrumentSession } from '../fakes/instrument-session.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -164,6 +164,60 @@ describe('the AI panel', () => {
     await page.keyboard.press('Control+k');
     await page.keyboard.press('Escape');
     assert.equal((await settled(page, 'slow please')).status, 'stopped');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
+describe('the keyboard bar', () => {
+  it('folds to a rail and opens again with its button or ⇧⌘K, and the canvas takes the room; the computer keys play on', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const keys = page.locator('[data-testid=keyboard] dk-keyboard');
+    const canvas = async () => (await box(page, '[data-testid=workspace]')).height;
+    const height = await canvas();
+    await page.getByTestId('keyboard-close').click();
+    await keys.waitFor({ state: 'hidden' });
+    assert.ok((await canvas()) > height + 40, 'the canvas takes the room');
+    await page.keyboard.down('a');
+    assert.deepEqual(await kit(page, k => [...k.heldNotes.value]), [48]);
+    assert.ok((await outputPeak(page)) > 0.005, 'the note sounds');
+    await page.keyboard.up('a');
+    await page.getByTestId('keyboard-open').click();
+    await keys.waitFor({ state: 'visible' });
+    assert.equal(await canvas(), height);
+
+    await page.keyboard.press('Control+Shift+KeyK');
+    await keys.waitFor({ state: 'hidden' });
+    // In the prompt too, which keeps what is typed; there, ⌘K alone is what goes to it.
+    assert.notEqual(await active(page), 'textarea[ai-input]');
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('longer');
+    await page.keyboard.press('Control+Shift+KeyK');
+    await keys.waitFor({ state: 'visible' });
+    assert.equal(await page.inputValue('[data-testid=ai-input]'), 'longer');
+    assert.equal(await active(page), 'textarea[ai-input]');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('comes back from full screen and from a reload as it was left', async () => {
+    const { page, errors } = await openKit(h, { clearStorage: false });
+    await waitCompiled(page);
+    const keys = page.locator('[data-testid=keyboard] dk-keyboard');
+    await page.getByTestId('keyboard-close').click();
+    await page.keyboard.press('Control+Shift+KeyF');
+    await page.getByTestId('leave-focus').waitFor();
+    assert.ok(await page.getByTestId('keyboard').isHidden());
+    await page.keyboard.press('Control+Shift+KeyK'); // nothing to open here
+    await page.keyboard.press('Escape');
+    await page.getByTestId('leave-focus').waitFor({ state: 'hidden' });
+    assert.ok(await page.getByTestId('keyboard-open').isVisible());
+    assert.ok(await keys.isHidden());
+
+    await reloadKit(page);
+    await page.getByTestId('keyboard-open').waitFor();
+    assert.ok(await keys.isHidden());
     assert.deepEqual(errors, []);
     await page.close();
   });

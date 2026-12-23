@@ -99,6 +99,7 @@ describe('a narrow window', () => {
         workspace.width,
         'opens over the workspace, which keeps its size',
       );
+      assert.ok(await reachable(page.getByTestId('keyboard-close')));
       await page.keyboard.press('Control+j');
       await page.waitForSelector('[data-testid=ai-dock]', { state: 'hidden' });
       // The plugin is scaled to the workspace, large enough to read, in Play and in Edit
