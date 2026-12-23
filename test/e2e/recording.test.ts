@@ -245,12 +245,24 @@ describe('recording', () => {
       await page.click('[data-testid=rec-ui]');
       await page.locator('[data-testid=ui-view]').waitFor();
       const screen = page.locator('[data-testid=ui-view] [data-testid=plugin-screen]');
+      // Until the plugin window knows its size, the plugin screen is centred on the window's top left
+      // corner, and the frame follows it there.
       await page.waitForFunction(() => {
         const frame = document.querySelector('[data-testid=rec-frame]')?.getBoundingClientRect();
+        const pluginWindow = document
+          .querySelector('[data-testid=ui-view] [data-testid=plugin-window]')
+          ?.getBoundingClientRect();
         const screen = document
           .querySelector('[data-testid=ui-view] [data-testid=plugin-screen]')
           ?.getBoundingClientRect();
-        return !!frame && !!screen && frame.width > 0 && Math.abs(frame.left - screen.left) < 1;
+        return (
+          !!frame &&
+          !!pluginWindow &&
+          !!screen &&
+          frame.width > 0 &&
+          screen.left >= pluginWindow.left &&
+          Math.abs(frame.left - screen.left) < 1
+        );
       });
       assert.deepEqual(await frame.boundingBox(), await screen.boundingBox());
       assert.deepEqual(
