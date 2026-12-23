@@ -1,11 +1,13 @@
 // The Storage of the development host's page: records and the contents of work files in
-// IndexedDB, records an earlier den-kit kept in localStorage moved there when they are read,
-// and records in localStorage where IndexedDB cannot be opened. What the database refuses is
-// not reported as kept, and the contents kept can be listed and removed. What is saved as the
-// page goes away is kept even while a write before it is still on its way.
+// IndexedDB, records an earlier den-kit kept in localStorage moved there when they are written,
+// and records in localStorage where IndexedDB cannot be opened. What the page keeps in
+// localStorage itself stays there. What the database refuses is not reported as kept, and the
+// contents kept can be listed and removed. What is saved as the page goes away is kept even
+// while a write before it is still on its way.
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { browserStorage } from '../../../desktop/page/storage.ts';
 import { hostRecords } from '../../../src/editor/records.ts';
+import { sweepContents } from '../../../src/work/asset-store.ts';
 
 /** A localStorage of its own that holds at most `quota` characters, as a browser's holds about 5 MB. */
 function records(quota = Infinity): globalThis.Storage {
@@ -305,31 +307,44 @@ describe("the development host's storage", () => {
     expect(await storage.read('den-kit:editor:work')).toBe('a');
   });
 
-  it('moves a record an earlier den-kit kept in localStorage when it is read; a write made meanwhile wins', async () => {
+  it('reads a record an earlier den-kit kept in localStorage, and moves it when it is written', async () => {
     const { factory } = database();
     const local = records();
-    local.setItem('den-kit:editor:work', 'from localStorage');
-    local.setItem('den-kit:editor:my-parts', 'parts');
-    local.setItem('den-kit:theme', 'tile-light');
+    local.setItem(WORK, 'from localStorage');
+    local.setItem(PARTS, 'parts');
     const storage = browserStorage(local, factory);
-    expect((await storage.keys('den-kit:editor:')).sort()).toEqual([
-      'den-kit:editor:my-parts',
-      'den-kit:editor:work',
-    ]);
-    expect(await storage.read('den-kit:editor:work')).toBe('from localStorage');
-    // Moved: the database keeps it, localStorage no longer does; what den-kit does not read stays.
-    expect(local.getItem('den-kit:editor:work')).toBeNull();
-    expect(local.getItem('den-kit:theme')).toBe('tile-light');
-    expect(await browserStorage(records(), factory).read('den-kit:editor:work')).toBe(
-      'from localStorage',
-    );
-    // A read that moves a record, and a write of it made before the read is done: the write stays.
-    const read = storage.read('den-kit:editor:my-parts');
-    const write = storage.write('den-kit:editor:my-parts', 'newer parts');
-    expect(await read).toBe('parts');
+    expect((await storage.keys('den-kit:editor:')).sort()).toEqual([PARTS, WORK]);
+    expect(await storage.read(WORK)).toBe('from localStorage');
+    // A write made before a read is done: the write stays.
+    const read = storage.read(WORK);
+    const write = storage.write(WORK, 'newer');
+    expect(await read).toBe('from localStorage');
     await write;
-    expect(await storage.read('den-kit:editor:my-parts')).toBe('newer parts');
-    expect(local.getItem('den-kit:editor:my-parts')).toBeNull();
+    // Moved: the database keeps it, localStorage no longer does.
+    expect(local.getItem(WORK)).toBeNull();
+    expect(await browserStorage(records(), factory).read(WORK)).toBe('newer');
+    expect(await storage.read(PARTS)).toBe('parts');
+  });
+
+  it('takes a removed record out of localStorage too, though the page goes away before the database answers', async () => {
+    const { factory } = database();
+    const local = records();
+    local.setItem(WORK, 'from localStorage');
+    const page = new EventTarget();
+    const storage = browserStorage(local, factory, page);
+    expect(await storage.read(WORK)).toBe('from localStorage');
+    const removed = storage.remove(WORK);
+    page.dispatchEvent(new Event('pagehide'));
+    await removed;
+    expect(await browserStorage(local, factory).read(WORK)).toBeNull();
+  });
+
+  it('leaves what the page keeps in localStorage itself, such as the theme, as the sweep at a start reads every record', async () => {
+    const { factory } = database();
+    const local = records();
+    local.setItem('den-kit:theme', 'plate-dark');
+    await sweepContents(browserStorage(local, factory));
+    expect(local.getItem('den-kit:theme')).toBe('plate-dark');
   });
 
   it('keeps records in localStorage where IndexedDB cannot be opened', async () => {
