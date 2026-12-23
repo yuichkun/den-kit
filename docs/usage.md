@@ -61,8 +61,8 @@ out:
 - Your work, with its sound, its plugin screen and its code. **Assets** says how many of its
   assets go with it, and opens the list to choose them one by one. Until you choose, the
   assets the work uses go, unless they hold more than 10 MB together. A work with code parts
-  can read any asset, so all of them count as used. Text kept in the work, such as an SVG
-  picture, is part of the work and goes with it.
+  can read any asset, so all of them count as used. An asset without a check mark is not in
+  the work that is sent.
 - **AI chat**: the work's conversation with the AI, when it has one.
 - The files you add with **+ File…**.
 

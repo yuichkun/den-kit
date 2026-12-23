@@ -80,7 +80,12 @@ it('leaves the feedback button out on a host without accounts', async () => {
 it('takes the page before the form shows, signs in from the form and sends what it shows', async () => {
   const { page, errors, requests, files, sent } = await openApp();
   try {
-    await page.evaluate(() => window.__kit.addAssetFile(new File(['notes'], 'take.bin')));
+    await page.evaluate(async () => {
+      await window.__kit.addAssetFile(new File(['notes'], 'take.bin'));
+      window.__kit.commit([
+        { op: 'setProjectFiles', files: { 'assets/plan.json': '{"plan":"b"}' } },
+      ]);
+    });
     const toggle = page.getByTestId('feedback-open');
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     await toggle.click();
@@ -110,9 +115,9 @@ it('takes the page before the form shows, signs in from the form and sends what 
       buffer: Buffer.from('late'),
     });
     // An asset the work does not use stays here until the person picks it.
-    await dialog.getByRole('button', { name: /assets 0 of 1/i }).click();
+    await dialog.getByRole('button', { name: /assets 0 of 2/i }).click();
     await dialog.getByRole('checkbox', { name: /take\.bin/i }).check();
-    await dialog.getByRole('button', { name: /assets 1 of 1/i }).waitFor();
+    await dialog.getByRole('button', { name: /assets 1 of 2/i }).waitFor();
     await dialog.getByRole('button', { name: /diagnostics included/i }).click();
     const shown = JSON.parse((await dialog.getByLabel('Diagnostics').textContent())!);
     assert.equal(shown.den_kit.version, '0.1.0');
@@ -141,6 +146,9 @@ it('takes the page before the form shows, signs in from the form and sends what 
     assert.equal(record.document.name, 'Bass');
     const asset = record.document.files['assets/take.bin'];
     assert.equal(text(work[`contents/${asset.hash}`]!), 'notes');
+    // The text asset without a check mark is not in the work that went.
+    assert.deepEqual(Object.keys(record.document.files), ['assets/take.bin']);
+    assert.ok(!text(files.get('work.denkit')!).includes('plan'));
     assert.equal(sent.length, 1);
     assert.equal(sent[0]!.text, 'The sampler plays late.');
     assert.equal(sent[0]!.upload_id, ID);

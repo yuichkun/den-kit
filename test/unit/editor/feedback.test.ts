@@ -11,12 +11,14 @@ import {
   sendableAssets,
   usedAssets,
   workBytes,
+  workToSend,
 } from '../../../src/editor/feedback.ts';
 import { KitSession } from '../../../src/editor/session.ts';
 import type { Account, Picture } from '../../../src/host/index.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import type { Intent } from '../../../src/work/ops.ts';
 import { starter } from '../../../src/work/starters.ts';
+import { readWorkFile, writeWorkFile } from '../../../src/work/work-file.ts';
 
 const MB = 1024 * 1024;
 const hash = (n: number) => `sha256-${String(n).padStart(64, '0')}`;
@@ -128,6 +130,82 @@ describe('the assets that go with the work', () => {
     const none = workBytes(doc.value, new Set());
     expect(workBytes(doc.value, usedAssets(doc.value))).toBe(none + 40_000);
     expect(workBytes(doc.value, chosenAssets(doc.value, { is: 'all' }))).toBe(none + 120_000);
+  });
+
+  it('are the files the person added, text ones too, and not the ones den-kit ships', () => {
+    const { doc } = makeSession([
+      sound('Kick 01', 1),
+      { op: 'setProjectFiles', files: { 'assets/notes.json': '{"take":3}' } },
+      {
+        op: 'addAsset',
+        asset: {
+          id: 'assets/knob.svg',
+          name: 'knob.svg',
+          mime: 'image/svg+xml',
+          bytes: 6649,
+          url: '/showcase/brass-knob.svg',
+        },
+      },
+    ]);
+    expect(sendableAssets(doc.value).map(asset => [asset.id, asset.bytes])).toEqual([
+      ['assets/Kick 01.wav', 40_000],
+      ['assets/notes.json', 10],
+    ]);
+    const all = chosenAssets(doc.value, { is: 'all' });
+    expect(workBytes(doc.value, all) - workBytes(doc.value, new Set())).toBe(40_010);
+  });
+
+  it('are left out of the work that is sent, record and contents, unless they go', async () => {
+    const { doc } = makeSession([
+      sound('Kick 01', 1, 4),
+      sound('Kick 02', 2, 4),
+      sampler('s1', 'Kick 02'),
+      {
+        op: 'setProjectFiles',
+        files: {
+          'assets/notes.json': '{"take":3}',
+          'assets/private.json': '{"plan":"b"}',
+          'src/parts/reels.ts': 'export default {};\n',
+        },
+      },
+      {
+        op: 'addAsset',
+        asset: {
+          id: 'assets/knob.svg',
+          name: 'knob.svg',
+          mime: 'image/svg+xml',
+          bytes: 6649,
+          url: '/showcase/brass-knob.svg',
+        },
+      },
+    ]);
+    const sent = workToSend(doc.value, new Set(['assets/Kick 02.wav', 'assets/notes.json']));
+    // The project's files and den-kit's own asset stay: only the person's assets are theirs to leave out.
+    expect(Object.keys(sent.files).sort()).toEqual([
+      'assets/Kick 02.wav',
+      'assets/knob.svg',
+      'assets/notes.json',
+      'src/parts/reels.ts',
+    ]);
+    expect(doc.value.files['assets/private.json']).toBeDefined();
+    const asked: string[] = [];
+    const written = await writeWorkFile(sent, async hash => {
+      asked.push(hash);
+      return new Uint8Array(4);
+    });
+    expect(asked).toEqual([hash(2)]);
+    expect(new TextDecoder().decode(written.bytes)).not.toContain('plan');
+    // What is left out does not keep the work from opening: it opens without those files.
+    const read = await readWorkFile(written.bytes, catalog);
+    if (!read.ok) throw Error(read.error);
+    expect(read.doc.nodes.s1!.config.sound).toBe('assets/Kick 02.wav');
+    expect(Object.keys(read.doc.files)).not.toContain('assets/private.json');
+    // Also without a sound that a module uses: the module is there, and its sound is not.
+    const bare = await writeWorkFile(workToSend(doc.value, new Set()), async () => null);
+    const opened = await readWorkFile(bare.bytes, catalog);
+    if (!opened.ok) throw Error(opened.error);
+    expect(opened.doc.nodes.s1).toBeDefined();
+    expect(Object.keys(opened.doc.files).sort()).toEqual(['assets/knob.svg', 'src/parts/reels.ts']);
   });
 });
 
@@ -245,9 +323,14 @@ describe('sending', () => {
     ]);
     // The work file carries the asset the work uses, and not the one it does not.
     expect(read.mock.calls.map(([asked]) => asked)).toEqual([hash(2)]);
-    const work = fetch.mock.calls.find(([path]) => path.endsWith('/work.denkit'))![1]!.body;
-    const names = Object.keys(unzipSync(work as Uint8Array));
-    expect(names.filter(name => name.includes('sha256-'))).toEqual([`contents/${hash(2)}`]);
+    const work = unzipSync(
+      fetch.mock.calls.find(([path]) => path.endsWith('/work.denkit'))![1]!.body as Uint8Array,
+    );
+    expect(Object.keys(work).filter(name => name.includes('sha256-'))).toEqual([
+      `contents/${hash(2)}`,
+    ]);
+    const record = JSON.parse(new TextDecoder().decode(work['work.json']));
+    expect(Object.keys(record.document.files)).toEqual(['assets/Kick 02.wav']);
     const last = JSON.parse(fetch.mock.calls.at(-1)![1]!.body as string);
     expect(last.text).toBe('The sampler plays late.');
     expect(last.diagnostics.state).toMatchObject({ view: 'sound' });
@@ -334,6 +417,37 @@ describe('sending', () => {
     expect(feedback.state.value).toMatchObject({ is: 'writing' });
     expect(feedback.text.value).toBe('A wish.');
     expect(session.toasts.value).toEqual([]);
+  });
+
+  it('sends the work, its chat and the diagnostics as they were when Send was pressed', async () => {
+    const session = makeSession([sound('Kick 02', 2), sampler('s1', 'Kick 02')]);
+    let give!: (bytes: Uint8Array) => void;
+    const reading = new Promise<Uint8Array>(resolve => (give = resolve));
+    vi.spyOn(session.assets, 'bytes').mockImplementation(() => reading);
+    const { account, fetch } = service();
+    const feedback = new Feedback(session, account, null);
+    await feedback.open();
+    feedback.text.value = 'The sampler plays late.';
+    feedback.chat.value = [{ who: 'person', text: 'Add a sampler.' }];
+    const sending = feedback.send();
+    // The form leaves the editor in use: the person opens another work while the files are read.
+    session.replace(starter('pad', catalog), 'Pad', false);
+    session.seeing.value = { view: 'ui', edit: true, full: false };
+    await vi.waitFor(() => expect(feedback.chat.value).toEqual([]));
+    give(new Uint8Array(40_000));
+    await sending;
+
+    const body = (name: string) =>
+      fetch.mock.calls.find(([path]) => path.endsWith(name))![1]!.body as Uint8Array;
+    const record = JSON.parse(
+      new TextDecoder().decode(unzipSync(body('/work.denkit'))['work.json']),
+    );
+    expect(record.document.name).toBe('Bass');
+    expect(JSON.parse(new TextDecoder().decode(body('/ai-chat.json'))).messages).toEqual([
+      { who: 'person', text: 'Add a sampler.' },
+    ]);
+    const last = JSON.parse(fetch.mock.calls.at(-1)![1]!.body as string);
+    expect(last.diagnostics.state.view).toBe('sound');
   });
 
   it('keeps what the AI wrote while a feedback was on its way as the next draft', async () => {

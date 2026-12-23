@@ -74,6 +74,8 @@ const render =
             config: { sound: `assets/${name}.wav` },
           },
         })),
+        // A text file is an asset like the others: it goes only with a check mark.
+        { op: 'setProjectFiles' as const, files: { 'assets/notes.json': '{"take":3}' } },
       ]);
       if (!added.ok) throw Error('The story could not make its work.');
       session.conversation.value = 'story';
@@ -140,14 +142,15 @@ export const Everything: StoryObj = {
       new File(['late'], 'late.txt', { type: 'text/plain' }),
     );
     await expect(view.getByLabelText('Attach late.txt')).toBeChecked();
-    const assets = view.getByRole('button', { name: /assets 3 of 7/i });
+    const assets = view.getByRole('button', { name: /assets 3 of 8/i });
     await userEvent.click(assets);
     await expect(view.getByRole('button', { name: /used 3/i })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
     await userEvent.click(view.getByRole('checkbox', { name: /kick 01\.wav/i }));
-    await expect(view.getByRole('button', { name: /assets 4 of 7/i })).toBeVisible();
+    await expect(view.getByRole('button', { name: /assets 4 of 8/i })).toBeVisible();
+    await expect(view.getByRole('checkbox', { name: /notes\.json/i })).not.toBeChecked();
     await expect(view.getByRole('button', { name: /used 3/i })).toHaveAttribute(
       'aria-pressed',
       'false',

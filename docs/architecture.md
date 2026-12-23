@@ -310,7 +310,7 @@ goes with it.
   only the form sends it.
 - [feedback-send.ts](../src/editor/feedback-send.ts) sends it through the host's Account:
   each file under an upload the service names, then the text and the diagnostics. The work
-  goes as a work file ([The work](#the-work)) that carries only the contents the person chose.
+  goes as a work file ([The work](#the-work)) written without the assets the person left out.
 - The picture of the window comes from the host's Page picture, and what the diagnostics say
   about the host and the device from its About ([Interfaces](#interfaces)). The form is
   offered wherever the host has an Account.

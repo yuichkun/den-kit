@@ -6,12 +6,13 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import type { AIWay } from '../host/ai.ts';
 import type { Account, ConversationLine, PagePicture, Picture } from '../host/index.ts';
+import { listAssets } from '../work/asset-list.ts';
 import { mayReadAssetsInCode, workAssetUses } from '../work/asset-uses.ts';
 import { withDeadline } from '../work/deadline.ts';
 import { isContent, isText } from '../work/files.ts';
 import { serializeDocument } from '../work/persistence.ts';
 import type { PatchDocument } from '../work/schema.ts';
-import { assetsOf, type AssetMeta } from '../work/ui.ts';
+import type { AssetMeta } from '../work/ui.ts';
 import { writeWorkFile } from '../work/work-file.ts';
 import { diagnosticsOf } from './feedback-diagnostics.ts';
 import { FEEDBACK_LIMITS, FeedbackError, sendFeedback } from './feedback-send.ts';
@@ -60,9 +61,12 @@ const DRAFT_KEY = 'den-kit:feedback-draft';
 /** The most a picture of the page measures on its long side, in pixels. */
 const PICTURE_SIDE = 2400;
 
-/** The work's assets that a work file can carry: the ones shipped with den-kit have no contents in the work. */
+/**
+ * The work's assets that the person can send or leave out: the files they added, text ones
+ * included. The ones shipped with den-kit are not theirs, and a work only names them.
+ */
 export function sendableAssets(doc: PatchDocument): AssetMeta[] {
-  return Object.values(assetsOf(doc.files)).filter(asset => asset.hash);
+  return listAssets(doc.files).filter(asset => !asset.url);
 }
 
 /** The paths of the sendable assets the work uses. */
@@ -96,15 +100,31 @@ export function chosenAssets(doc: PatchDocument, choice: AssetChoice): Set<strin
   return choice.is === 'none' ? new Set() : usedAssets(doc);
 }
 
+/**
+ * The work as it is sent: without the assets the person left out. A work file carries every
+ * file of the record it is written from, so the record itself leaves them out.
+ */
+export function workToSend(doc: PatchDocument, assets: ReadonlySet<string>): PatchDocument {
+  const left = new Set(
+    sendableAssets(doc)
+      .map(asset => asset.id)
+      .filter(path => !assets.has(path)),
+  );
+  return {
+    ...doc,
+    files: Object.fromEntries(Object.entries(doc.files).filter(([path]) => !left.has(path))),
+  };
+}
+
 /** About how large the work file is with those assets: its record and the contents it carries. */
 export function workBytes(doc: PatchDocument, assets: ReadonlySet<string>): number {
+  const { files } = workToSend(doc, assets);
   // The record's text files are counted one by one below: they can hold megabytes, and the
   // rest of the record is small enough to write out whenever the work changes.
   let bytes = serializeDocument({ ...doc, files: {} }).length;
-  for (const [path, file] of Object.entries(doc.files)) {
+  for (const file of Object.values(files)) {
     if (isText(file)) bytes += file.text.length;
-    else if (isContent(file) && file.hash && (!path.startsWith('assets/') || assets.has(path)))
-      bytes += file.bytes;
+    else if (isContent(file) && file.hash) bytes += file.bytes;
   }
   return bytes;
 }
@@ -426,50 +446,48 @@ export class Feedback {
     this.aiKind.value = info?.ways.find(way => way.id === info.using)?.kind;
   }
 
-  /** Sends what the form shows. It closes the form when it is sent, and says why when it is not. */
+  /**
+   * Sends what the form shows as the person pressed Send: the work, the conversation and the
+   * diagnostics are taken at once, so that they belong together even when the person goes on
+   * working while the files are prepared. It closes the form when it is sent, and says why when
+   * it is not.
+   */
   async send(): Promise<void> {
     if (!this.canSend.value) return;
     const controller = new AbortController();
     const { signal } = controller;
     const stop = () => controller.abort();
     const text = this.text.value;
+    const screenshot = this.attached('screenshot') ? this.screenshot.value : null;
+    const work = this.attached('work')
+      ? workToSend(this.session.doc.value, this.chosen.value)
+      : null;
+    const chat = this.attached('chat') ? this.chatFile() : null;
+    const names = this.addedNames.value;
+    const added = this.files.value.map((file, index) => [names[index]!, file] as const);
+    const diagnostics = this.diagnostics.value;
     this.step({ is: 'sending', text: 'Preparing…', stop });
     try {
       const files: Array<[string, Uint8Array]> = [];
-      const screenshot = this.screenshot.value;
-      if (screenshot && this.attached('screenshot'))
-        files.push([FILE_NAMES.screenshot, screenshot.data]);
-      if (this.attached('work')) {
-        const doc = this.session.doc.value;
-        const chosen = this.chosen.value;
-        // A content the work file is not given is left out of it: the assets the person did not choose.
-        const carried = new Set(
-          Object.entries(doc.files).flatMap(([path, file]) =>
-            isContent(file) && file.hash && (!path.startsWith('assets/') || chosen.has(path))
-              ? [file.hash]
-              : [],
-          ),
-        );
-        const written = await writeWorkFile(doc, hash =>
-          carried.has(hash)
-            ? this.session.assets.bytes(hash).catch(() => null)
-            : Promise.resolve(null),
+      if (screenshot) files.push([FILE_NAMES.screenshot, screenshot.data]);
+      if (work) {
+        const written = await writeWorkFile(work, hash =>
+          this.session.assets.bytes(hash).catch(() => null),
         );
         signal.throwIfAborted();
         if (written.bytes.byteLength > FEEDBACK_LIMITS.fileBytes)
           throw new FeedbackError(413, 'The work is larger than 100 MB. Attach fewer assets.');
         files.push([FILE_NAMES.work, written.bytes]);
       }
-      if (this.attached('chat')) files.push([FILE_NAMES.chat, this.chatFile()]);
-      const names = this.addedNames.value;
-      for (const [index, file] of this.files.value.entries()) {
-        files.push([FILE_NAMES.added + names[index], new Uint8Array(await file.arrayBuffer())]);
+      if (chat) files.push([FILE_NAMES.chat, chat]);
+      for (const [name, file] of added) {
+        files.push([FILE_NAMES.added + name, new Uint8Array(await file.arrayBuffer())]);
         signal.throwIfAborted();
       }
       this.step({ is: 'sending', text: 'Sending…', stop });
       await sendFeedback(this.account, {
         text,
-        diagnostics: this.diagnostics.value,
+        diagnostics,
         files,
         signal,
         progress: (sent, total) => {
