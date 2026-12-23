@@ -180,7 +180,7 @@ describe('codebox inlining', () => {
       "import { defineSubgraph, f32, type Node } from '@unworklet/core';\nimport type { State } from '@unworklet/core';\nexport default defineSubgraph(() => ({\n  tick(i: { in: Node<'f32'> }) { return { out: i.in.mul(f32(2)) }; },\n}));\n";
     const r = inlineCodebox('box1', code);
     expect(r.issues).toEqual([]);
-    expect(r.lines[0]).toBe('const { defineSubgraph, f32 } = core;');
+    expect(r.lines[0]).toBe('const { defineSubgraph, f32 } = boxCore;');
     expect(r.lines[2]).toBe('const __default = defineSubgraph(() => ({');
     expect(r.lines.at(-1)).toBe('return __default;');
     expect(r.lines.length).toBe(code.trimEnd().split('\n').length + 1);
@@ -201,6 +201,6 @@ describe('codebox inlining', () => {
         'b',
         "import * as uw from '@unworklet/core';\nexport default uw.defineSubgraph(() => ({}));",
       ).lines[0],
-    ).toContain('const uw = core;');
+    ).toContain('const uw = boxCore;');
   });
 });

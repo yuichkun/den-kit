@@ -40,7 +40,7 @@ describe('a codebox reads assets through @den-kit/assets', () => {
     const r = inlineCodebox('box1', code);
     expect(r.issues).toEqual([]);
     expect(r.lines[0]).toBe(
-      'const { defineSubgraph } = core; const { audio, bytes: raw } = assets;',
+      'const { defineSubgraph } = boxCore; const { audio, bytes: raw } = assets;',
     );
     expect(r.assets).toEqual({
       audio: ['assets/kick.wav', 'assets/snare.wav'],

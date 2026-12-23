@@ -40,6 +40,9 @@ export type TestSignal = 'off' | 'chords' | 'drums' | 'noise' | 'guitar' | 'inpu
  */
 export const PARAM_GLIDE_SECONDS = 0.015;
 
+/** The output stays silent after a bad signal (`onHealth`) until none has come for this long. */
+const HEALTH_PAUSE_MS = 250;
+
 export interface LoadInfo {
   values: Record<string, number>;
   /** AudioParams the load sets at once, including gates, pitch in steps and parameters with glide off. */
@@ -51,6 +54,13 @@ export interface LoadInfo {
   assets?: AssetLoad[];
 }
 type Node = UnworkletNode<unknown>;
+
+/**
+ * What the safety stage makes of the patch. `heard`: `times` are when the output was last silenced, and three bad
+ * signals within five seconds mute the patch. Those before `from` do not count: a loop whose gain is turned down can
+ * run away a few times more, until the value has reached it. `muted`: silent until the patch changes.
+ */
+type Health = { is: 'heard'; times: number[]; from: number } | { is: 'muted' };
 
 interface Live {
   node: Node;
@@ -186,10 +196,9 @@ export class AudioEngine {
   private guitar: AudioBuffer | null = null;
   private finishPreview: ((error?: string) => void) | null = null;
   private phraseTimers: Array<ReturnType<typeof setTimeout>> = [];
-  private healthTimes: number[] = [];
+  private health: Health = { is: 'heard', times: [], from: 0 };
   /** The node being swapped in (not yet `current`): it may run away in its very first render quanta. */
   private incoming: Node | null = null;
-  private healthMuted = false;
   /** `panic` stopped the output: it stays quiet until `resume`. */
   private stopped = false;
   private loadSerial = 0;
@@ -860,10 +869,13 @@ export class AudioEngine {
         node?.events.kitCheckHealth?.emit({ value: 1 } as never);
     }
     if (previous.mute && !output.mute) {
-      this.healthTimes = [];
-      if (this.healthMuted) this.retryAfterChange();
-      else this.setVolume(this.volume);
+      this.retryAfterChange();
+      this.setVolume(this.volume);
     }
+  }
+
+  private get healthMuted() {
+    return this.health.is === 'muted';
   }
 
   setVolume(volume: number) {
@@ -943,10 +955,10 @@ export class AudioEngine {
     this.stopPhrase();
     this.releaseHeld();
     for (const live of [this.current, ...this.fading]) this.silence(live?.node);
-    this.healthTimes = [];
+    const muted = this.healthMuted;
+    this.health = { is: 'heard', times: [], from: performance.now() + HEALTH_PAUSE_MS };
     // A patch the safety stage muted is turned back on instead: it is quiet already.
-    if (this.healthMuted) {
-      this.healthMuted = false;
+    if (muted) {
       this.setVolume(this.volume);
       this.events.health?.('Audio reset.', false);
     } else if (this.master && this.ctx && !this.stopped) {
@@ -967,12 +979,16 @@ export class AudioEngine {
     this.events.stopped?.(false);
   }
 
-  /** The patch changed: give a muted patch another chance (it mutes again if it still runs away). */
+  /** The patch changed: a muted patch is heard again once it gives no bad signal (it mutes again if it still runs away). */
   private retryAfterChange() {
-    if (!this.healthMuted) return;
-    this.healthMuted = false;
-    this.healthTimes = [];
-    this.setVolume(this.volume);
+    const now = performance.now();
+    const from = now + HEALTH_PAUSE_MS;
+    if (this.health.is === 'heard') {
+      this.health.from = from;
+      return;
+    }
+    this.health = { is: 'heard', times: [now], from };
+    this.hearAfterPause(this.health);
     this.events.health?.('', false);
   }
 
@@ -980,31 +996,41 @@ export class AudioEngine {
     if (!this.output.mute || !this.ctx || !this.master) return;
     this.stopPreview();
     this.stats.healthEvents++;
-    const now = performance.now();
-    this.healthTimes = [...this.healthTimes.filter(t => now - t < 5000), now];
     for (const { master, ctx } of this.masters()) {
       master.gain.cancelScheduledValues(ctx.currentTime);
       master.gain.setTargetAtTime(0, ctx.currentTime, 0.002);
     }
     for (const live of [this.current, ...this.fading]) this.silence(live?.node);
     this.silence(this.incoming);
-    if (this.healthTimes.length >= 3) {
-      this.healthMuted = true;
+    const { health } = this;
+    if (health.is === 'muted') return;
+    const now = performance.now();
+    const silent = now - (health.times.at(-1) ?? -Infinity) < HEALTH_PAUSE_MS;
+    health.times = [...health.times.filter(t => now - t < 5000), now];
+    if (health.times.filter(t => t >= health.from).length >= 3) {
+      this.health = { is: 'muted' };
       this.events.health?.(
         'Sound is muted: the patch keeps producing runaway or invalid audio (often a feedback loop). Change the patch or undo the last change and it comes back.',
         true,
       );
       return;
     }
-    this.events.health?.(
-      'The patch produced NaN/Inf or a runaway level; output was muted and the DSP state reset.',
-      false,
-    );
+    this.hearAfterPause(health);
+    if (!silent)
+      this.events.health?.(
+        'The patch produced NaN/Inf or a runaway level; output was muted and the DSP state reset.',
+        false,
+      );
+  }
+
+  /** The silenced output comes back once the pause is over, unless it was silenced again or stopped meanwhile. */
+  private hearAfterPause(health: Health & { is: 'heard' }) {
+    const silenced = health.times.at(-1);
     setTimeout(() => {
-      if (this.healthMuted || this.stopped || this.healthTimes.at(-1) !== now) return;
+      if (this.stopped || this.health !== health || health.times.at(-1) !== silenced) return;
       for (const { master, ctx } of this.masters())
         master.gain.setTargetAtTime(this.volume, ctx.currentTime, 0.05);
-    }, 250);
+    }, HEALTH_PAUSE_MS);
   }
 
   // ---- Probes (scope/meter widgets) ------------------------------------------

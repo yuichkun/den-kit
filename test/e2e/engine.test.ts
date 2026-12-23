@@ -52,6 +52,32 @@ async function settle(page: Page) {
   await page.waitForTimeout(150);
 }
 
+/** Puts a feedback loop on the left output: noise, and the sample before times `gain`. */
+async function addFeedback(page: Page, gain: number) {
+  const ok = await page.evaluate(
+    gain =>
+      (window as unknown as K).__kit.commit([
+        { op: 'addNode', node: { id: 'noise1', type: 'den.seededNoise' } },
+        { op: 'addNode', node: { id: 'h1', type: 'kit.history' } },
+        { op: 'addNode', node: { id: 'sum1', type: 'kit.add' } },
+        { op: 'addNode', node: { id: 'fb1', type: 'kit.gain', values: { gain } } },
+        { op: 'connect', from: { node: 'noise1', port: 'out' }, to: { node: 'sum1', port: 'a' } },
+        { op: 'connect', from: { node: 'h1', port: 'out' }, to: { node: 'fb1', port: 'in' } },
+        { op: 'connect', from: { node: 'fb1', port: 'out' }, to: { node: 'sum1', port: 'b' } },
+        { op: 'connect', from: { node: 'sum1', port: 'out' }, to: { node: 'h1', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'sum1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]).ok,
+    gain,
+  );
+  assert.equal(ok, true);
+  await settle(page);
+}
+
 describe('audio engine', () => {
   it('plays, survives a structural edit while a note is held, and keeps the old sound when compilation fails', async () => {
     const { page, errors } = await ready();
@@ -586,28 +612,7 @@ export default defineSubgraph(() => ({
 
   it('runaway feedback is muted, reported and recoverable; the safety stage bounds the output', async () => {
     const { page } = await ready();
-    const ok = await kit(
-      page,
-      k =>
-        k.commit([
-          { op: 'addNode', node: { id: 'noise1', type: 'den.seededNoise' } },
-          { op: 'addNode', node: { id: 'h1', type: 'kit.history' } },
-          { op: 'addNode', node: { id: 'sum1', type: 'kit.add' } },
-          { op: 'addNode', node: { id: 'fb1', type: 'kit.gain', values: { gain: 1.5 } } },
-          { op: 'connect', from: { node: 'noise1', port: 'out' }, to: { node: 'sum1', port: 'a' } },
-          { op: 'connect', from: { node: 'h1', port: 'out' }, to: { node: 'fb1', port: 'in' } },
-          { op: 'connect', from: { node: 'fb1', port: 'out' }, to: { node: 'sum1', port: 'b' } },
-          { op: 'connect', from: { node: 'sum1', port: 'out' }, to: { node: 'h1', port: 'in' } },
-          {
-            op: 'connect',
-            from: { node: 'sum1', port: 'out' },
-            to: { node: 'out1', port: 'left' },
-            replace: true,
-          },
-        ]).ok,
-    );
-    assert.equal(ok, true);
-    await settle(page);
+    await addFeedback(page, 1.5);
     await page.waitForFunction(
       () => (window as unknown as K).__kit.engine.stats.healthEvents > 0,
       null,
@@ -631,6 +636,44 @@ export default defineSubgraph(() => ({
       timeout: 20000,
     });
     assert.equal(await kit(page, k => k.healthMuted.value), false);
+    await page.close();
+  });
+
+  it('a muted feedback loop sounds again once its gain is turned down, and after ⌘.', async () => {
+    const { page, errors } = await ready();
+    const says = (text: string) =>
+      page.getByTestId('banner').getByText(text).waitFor({ timeout: 20000 });
+    /** A value in each frame, as a quick turn of the knob gives: the loop runs away until the last one reaches it. */
+    const turn = (gains: number[]) =>
+      page.evaluate(async gains => {
+        for (const value of gains) {
+          (window as unknown as K).__kit.commit([
+            { op: 'setValue', node: 'fb1', port: 'gain', value },
+          ]);
+          await new Promise(requestAnimationFrame);
+        }
+      }, gains);
+    /** Whether the loop is heard, and not muted again, within ten seconds. */
+    const heard = async () => {
+      for (let i = 0; i < 20; i++) {
+        const peak = await outputPeak(page, 500);
+        if (peak > 0.01 && !(await kit(page, k => k.healthMuted.value))) return true;
+      }
+      return false;
+    };
+    await addFeedback(page, 1.5);
+    await says('Sound is muted');
+    await turn([1.3, 1.1, 0.9]);
+    assert.ok(await heard(), 'the loop sounds at the lower gain');
+
+    await turn([1.5]);
+    await says('Sound is muted');
+    await turn([0.9]);
+    await page.keyboard.press('Control+Period');
+    await says('Sound is stopped');
+    await page.keyboard.press('KeyA');
+    assert.ok(await heard(), 'the loop sounds again after the stop');
+    assert.deepEqual(errors, []);
     await page.close();
   });
 

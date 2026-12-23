@@ -22,6 +22,12 @@ const wire = (a: string, b: string): Intent => ({
   from: { node: a.split('.')[0]!, port: a.split('.')[1]! },
   to: { node: b.split('.')[0]!, port: b.split('.')[1]! },
 });
+/** A MIDI message to the patch at the start of a render quantum. */
+const midi = (quantum: number, payload: object) => ({
+  name: 'midi',
+  atSample: quantum * 128,
+  payload: { channel: 0, ...payload },
+});
 
 const testable = catalog
   .list()
@@ -204,14 +210,14 @@ describe('runtime semantics', () => {
     expect(l![0]).toBe(0);
     for (let i = 1; i < 256; i++) expect(l![i]).toBe(rr![i - 1]);
   });
-  it('a runaway feedback loop raises one kitHealth event and a panic reset recovers', async () => {
+  it('a runaway feedback loop raises one kitHealth event, and sounds again after a reset once its gain is lower', async () => {
     const doc = applyIntents(
       emptyDocument(),
       [
         { op: 'addNode', node: { id: 'in1', type: 'kit.audioIn' } },
         { op: 'addNode', node: { id: 'h1', type: 'kit.history' } },
         { op: 'addNode', node: { id: 'add1', type: 'kit.add' } },
-        { op: 'addNode', node: { id: 'g1', type: 'kit.gain', values: { gain: 2 } } },
+        { op: 'addNode', node: { id: 'g1', type: 'kit.gain' } },
         { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
         wire('in1.left', 'add1.a'),
         wire('h1.out', 'g1.in'),
@@ -223,28 +229,137 @@ describe('runtime semantics', () => {
     ).doc;
     const g = generate(doc, catalog);
     const { processor } = evaluate(g.source, registry);
-    const impulse = new Float32Array(4800);
-    impulse[0] = 1;
+    const reset = 2 * 128;
+    const impulses = new Float32Array(4 * 128);
+    impulses[0] = impulses[reset + 4] = 1;
     const r = await renderOffline(processor, {
       sampleRate: 48000,
-      duration: 0.1,
-      inputs: { main: [impulse, impulse] },
-      params: params(g.values),
-      messages: [],
+      duration: impulses.length / 48000,
+      inputs: { main: [impulses, impulses] },
+      params: {
+        ...params(g.values),
+        g1_gain: Array.from(impulses, (_, i) => (i < reset ? 2 : 0.5)),
+      },
+      messages: [{ name: 'reset', atQuantum: 2, payload: { value: 1 } }],
     });
     const health = r.events.filter(e => e.name === 'kitHealth');
     expect(health.length).toBe(1);
     expect(health[0]!.atSample).toBeLessThan(10);
-    const after = await renderOffline(processor, {
+    expect([...r.outputs.main![0]!.subarray(reset, reset + 8)]).toEqual([
+      0, 0, 0, 0, 1, 0.5, 0.25, 0.125,
+    ]);
+  });
+  it('a reset puts History and codebox state back to their first values, globally and in a voice', async () => {
+    // Counts in every kind of state a codebox can declare, each from a first value of its own, and gives the sum.
+    const code = `import { bool, defineSubgraph, f32, i64, instantiate, select, state } from '@unworklet/core';
+const counter = defineSubgraph(() => {
+  const n = state.f32(0.5);
+  return { next: () => { n.write(n.read().add(1)); return n.read(); } };
+});
+export default defineSubgraph(({ sampleRate }) => {
+  const inner = instantiate(counter, {}, { name: 'inner' });
+  const double = state.named('double').f64(-0.25);
+  const whole = state.expose({ name: 'whole', snapshot: 'transient' }).i32(3);
+  const long = state.i64(4n);
+  const first = state.bool(true).named('first');
+  const line = state.buffer.f32({ size: 0.0001 * sampleRate });
+  const bytes = state.buffer.named('bytes').u8({ size: 2 });
+  return {
+    tick() {
+      double.write(double.read().add(1));
+      whole.write(whole.read().add(1));
+      long.write(long.read().add(i64(1n)));
+      line.write(3, line.read(3).add(1));
+      bytes.write(1, bytes.read(1).add(1));
+      const counts = [f32(double.read()), f32(whole.read()), f32(long.read()), line.read(3), f32(bytes.read(1))];
+      const out = counts.reduce((sum, n) => sum.add(n), inner.next()).add(select(first.read(), f32(1000), f32(0)));
+      first.write(bool(false));
+      return { out };
+    },
+  };
+});`;
+    const ports = {
+      inputs: [{ id: 'gate', type: 'gate' as const }],
+      outputs: [{ id: 'out', type: 'signal' as const }],
+    };
+    // Each codebox goes through a loop that adds up what it gives: on the left once, on the right in a voice.
+    const summed = (n: number): Intent[] => [
+      { op: 'addNode', node: { id: `box${n}`, type: 'kit.codebox', ports, code } },
+      { op: 'addNode', node: { id: `sum${n}`, type: 'kit.add' } },
+      { op: 'addNode', node: { id: `h${n}`, type: 'kit.history' } },
+      wire(`box${n}.out`, `sum${n}.a`),
+      wire(`h${n}.out`, `sum${n}.b`),
+      wire(`sum${n}.out`, `h${n}.in`),
+    ];
+    const doc = applyIntents(
+      emptyDocument(),
+      [
+        { op: 'addNode', node: { id: 'voice1', type: 'kit.voiceIn', config: { capacity: 1 } } },
+        { op: 'addNode', node: { id: 'mix1', type: 'kit.voiceMix' } },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        ...summed(1),
+        ...summed(2),
+        wire('sum1.out', 'out1.left'),
+        wire('voice1.gate', 'box2.gate'),
+        wire('sum2.out', 'mix1.in'),
+        wire('mix1.out', 'out1.right'),
+      ],
+      catalog,
+    ).doc;
+    const g = generate(doc, catalog);
+    expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
+    const { processor } = evaluate(g.source, registry);
+    const press = (quantum: number) => midi(quantum, { type: 'noteOn', note: 60, velocity: 100 });
+    const r = await renderOffline(processor, {
       sampleRate: 48000,
-      duration: 0.01,
-      inputs: { main: [new Float32Array(480), new Float32Array(480)] },
+      duration: (10 * 128) / 48000,
       params: params(g.values),
-      restore: r.state,
-      events: [{ name: 'reset', atSample: 0, payload: { value: 1 } }],
+      events: [press(1), midi(5, { type: 'cc', controller: 120, value: 0 }), press(6)],
+      messages: [{ name: 'reset', atQuantum: 5, payload: { value: 1 } }],
     });
-    const tail = after.outputs.main![0]!;
-    expect(Math.max(...tail.slice(128).map(Math.abs))).toBe(0);
+    // The sample of the reset itself is silent.
+    const from = (quantum: number) =>
+      r.outputs.main!.map(channel => [...channel.subarray(quantum * 128 + 1, (quantum + 4) * 128)]);
+    const [left, right] = from(0);
+    expect(Math.min(...left!)).toBeGreaterThan(0);
+    expect(Math.max(...right!)).toBeGreaterThan(0);
+    expect(from(5)).toEqual(from(0));
+  });
+  it.each([
+    { type: 'den.filter', input: 'input' },
+    { type: 'den.pitchGlide', input: 'target' },
+  ])('a reset starts $type over also when its reset input has a cable', async ({ type, input }) => {
+    const doc = applyIntents(
+      emptyDocument(),
+      [
+        { op: 'addNode', node: { id: 'in1', type: 'kit.audioIn' } },
+        { op: 'addNode', node: { id: 'off1', type: 'kit.compare' } },
+        { op: 'addNode', node: { id: 'block1', type } },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        wire('in1.left', `block1.${input}`),
+        wire('off1.out', 'block1.reset'),
+        wire('block1.out', 'out1.left'),
+      ],
+      catalog,
+    ).doc;
+    const g = generate(doc, catalog);
+    const { processor } = evaluate(g.source, registry);
+    // A ramp, then NaN, then the same ramp from the reset on.
+    const signal = Float32Array.from({ length: 3 * 128 }, (_, i) => 100 + (i % 128));
+    signal.fill(NaN, 128, 256);
+    const r = await renderOffline(processor, {
+      sampleRate: 48000,
+      duration: signal.length / 48000,
+      inputs: { main: [signal, signal] },
+      params: params(g.values),
+      messages: [{ name: 'reset', atQuantum: 2, payload: { value: 1 } }],
+    });
+    // The sample of the reset itself is silent.
+    const ramp = (quantum: number) => [
+      ...r.outputs.main![0]!.subarray(quantum * 128 + 1, (quantum + 1) * 128),
+    ];
+    expect(Math.max(...ramp(0))).toBeGreaterThan(0);
+    expect(ramp(2)).toEqual(ramp(0));
   });
   it('⌘. silences the notes before it and keeps the note after it, all in one audio block', async () => {
     // A voice gives its note's number from the trigger on, whatever its gate does, so the output says which notes
@@ -287,11 +402,6 @@ export default defineSubgraph(() => {
     const g = generate(doc, catalog);
     expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
     const { processor } = evaluate(g.source, registry);
-    const midi = (quantum: number, payload: object) => ({
-      name: 'midi',
-      atSample: quantum * 128,
-      payload: { channel: 0, ...payload },
-    });
     const press = (quantum: number, note: number) =>
       midi(quantum, { type: 'noteOn', note, velocity: 100 });
     const release = (quantum: number, note: number) =>
@@ -348,6 +458,22 @@ export default defineSubgraph(() => {
     for (let i = 1; i < out.length; i++) if (out[i - 1]! < 0 && out[i]! >= 0) rises++;
     // 10 Hz: a rise every 0.1 s after the first half cycle.
     expect(rises).toBe(9);
+  });
+  it('a codebox can import the whole core API under any name, also core', async () => {
+    const code = `import * as core from '@unworklet/core';
+export default core.defineSubgraph(() => ({ tick: () => ({ out: core.f32(0.5) }) }));`;
+    const doc = applyIntents(
+      emptyDocument(),
+      [
+        { op: 'addNode', node: { id: 'box1', type: 'kit.codebox', code } },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        wire('box1.out', 'out1.left'),
+      ],
+      catalog,
+    ).doc;
+    const { processor } = evaluate(generate(doc, catalog).source, registry);
+    const r = await renderOffline(processor, { sampleRate: 48000, duration: 128 / 48000 });
+    expect(r.outputs.main![0]![0]).toBe(0.5);
   });
   it('codebox capture errors point at the codebox node', async () => {
     const code =

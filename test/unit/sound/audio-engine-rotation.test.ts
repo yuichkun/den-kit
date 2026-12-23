@@ -3,10 +3,15 @@
 // context until the swap, with its volume, health mute, stop (⌘.) and input, and a node that cannot be made is
 // tried once more in a new context while its load is still the newest. And listening to what the speakers get
 // (`listen`): the copy has no gap, because the context is not replaced for upkeep while it is made. And what a node is
-// sent to go silent.
+// sent to go silent, and when a patch that was muted because it ran away is heard again.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createNode } from '@unworklet/core';
-import { AudioEngine, type EngineOptions, type LoadInfo } from '../../../src/sound/audio-engine.ts';
+import {
+  AudioEngine,
+  type EngineEvents,
+  type EngineOptions,
+  type LoadInfo,
+} from '../../../src/sound/audio-engine.ts';
 import type { Artifact } from '../../../src/sound/compile/protocol.ts';
 
 vi.mock('@unworklet/core', () => ({ createNode: vi.fn() }));
@@ -172,6 +177,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const artifact = (hash: string): Artifact =>
@@ -186,8 +192,8 @@ const artifact = (hash: string): Artifact =>
   }) as unknown as Artifact;
 const info = (): LoadInfo => ({ values: {}, voices: true, audioIn: false, probes: 0 });
 
-async function running(options: EngineOptions) {
-  const engine = new AudioEngine({}, { crossfadeMs: 0, ...options });
+async function running(options: EngineOptions, events: EngineEvents = {}) {
+  const engine = new AudioEngine(events, { crossfadeMs: 0, ...options });
   expect(await engine.start()).toBe(true);
   return engine;
 }
@@ -444,6 +450,82 @@ describe('going silent', () => {
     sent.length = 0;
     runaway();
     expect(sent).toEqual([allSoundOff, 'reset']);
+  });
+
+  /** A patch that has played for a second; `health` is what the engine says about its signal. */
+  async function playing() {
+    vi.useFakeTimers();
+    const health = vi.fn();
+    const engine = await running({}, { health });
+    const loaded = engine.load(artifact('a'), info());
+    await vi.advanceTimersByTimeAsync(1000);
+    await loaded;
+    return { engine, health, runaway: made[0]!.runaway };
+  }
+  /** A patch that ran away three times, and so stays muted. */
+  async function muted() {
+    const patch = await playing();
+    for (let n = 0; n < 3; n++) patch.runaway();
+    expect(patch.health).toHaveBeenLastCalledWith(expect.stringMatching(/^Sound is muted/), true);
+    vi.advanceTimersByTime(10_000);
+    expect(patch.engine.master!.gain.value).toBe(0);
+    patch.health.mockClear();
+    return patch;
+  }
+
+  it('says once that it silenced a patch, however often the patch runs away until it is heard again', async () => {
+    const { engine, health, runaway } = await playing();
+    const silenced = [expect.stringMatching(/output was muted and the DSP state reset/), false];
+    runaway();
+    runaway();
+    expect(health.mock.calls).toEqual([silenced]);
+    vi.advanceTimersByTime(250);
+    expect(engine.master!.gain.value).toBe(1);
+    vi.advanceTimersByTime(10_000);
+    runaway();
+    expect(health.mock.calls).toEqual([silenced, silenced]);
+  });
+
+  it('hears a muted patch again a moment after its last bad signal, once a knob has made it well', async () => {
+    const { engine, runaway, health } = await muted();
+    // A quick turn: the loop runs away in each frame until the last value has reached it.
+    for (const value of [1.5, 1.2, 0.9]) {
+      engine.setParam('loop_gain', value);
+      vi.advanceTimersByTime(16);
+      runaway();
+    }
+    vi.advanceTimersByTime(16);
+    runaway();
+    vi.advanceTimersByTime(249);
+    expect(engine.master!.gain.value).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(engine.master!.gain.value).toBe(1);
+    expect(health.mock.calls).toEqual([['', false]]);
+  });
+
+  it('mutes the patch again when it still runs away after the change', async () => {
+    const { engine, runaway, health } = await muted();
+    engine.setParam('loop_gain', 1.4);
+    for (let frame = 0; frame < 30; frame++) {
+      vi.advanceTimersByTime(16);
+      runaway();
+      expect(engine.master!.gain.value).toBe(0);
+    }
+    expect(health.mock.calls).toEqual([
+      ['', false],
+      [expect.stringMatching(/^Sound is muted/), true],
+    ]);
+  });
+
+  it('turns a muted patch back on with ⌘., whatever it reported before the reset reached it', async () => {
+    const { engine, runaway, health } = await muted();
+    engine.panic();
+    expect(health.mock.calls).toEqual([['Audio reset.', false]]);
+    expect(engine.master!.gain.value).toBe(1);
+    for (let n = 0; n < 3; n++) runaway();
+    expect(engine.master!.gain.value).toBe(0);
+    vi.advanceTimersByTime(250);
+    expect(engine.master!.gain.value).toBe(1);
   });
 });
 
