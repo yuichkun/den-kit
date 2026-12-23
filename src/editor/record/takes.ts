@@ -3,7 +3,7 @@
 import type { AudioEngine } from '../../sound/audio-engine.ts';
 import type { KitSession } from '../session.ts';
 import { NotStarted, type Choice, type Take } from './recorder.ts';
-import { drawnSize } from './format.ts';
+import { drawnSize, videoSize } from './format.ts';
 import { videoTake } from './video-take.ts';
 import { interleave, wavFile } from './wav.ts';
 
@@ -44,27 +44,39 @@ export async function beginTake(
   }
   const video = session.feature(choice.target === 'ui' ? 'recordUI' : 'recordWindow');
   if (video.is === 'unavailable') throw new NotStarted('warn', video.says.reason);
-  // The page is asked for as large as the browser can draw it, and the video is as large as what it holds is
-  // drawn: both are known before the browser draws anything larger (format.ts, drawnSize).
-  const held =
-    choice.target === 'ui'
-      ? choice.screen.getBoundingClientRect()
-      : { width: innerWidth, height: innerHeight };
-  const drawn = drawnSize(held.width, held.height, devicePixelRatio);
-  const track = await video.pageVideo.start(drawnSize(innerWidth, innerHeight, devicePixelRatio));
+  // The host caps the track at the size it is asked for, even if the window grows after sharing.
+  const expand = choice.target === 'ui' ? choice.enterFullScreen : undefined;
+  const page = expand
+    ? drawnSize(
+        Math.max(innerWidth, screen.width),
+        Math.max(innerHeight, screen.height),
+        devicePixelRatio,
+      )
+    : drawnSize(innerWidth, innerHeight, devicePixelRatio);
+  const track = await video.pageVideo.start(page);
   if ('is' in track) {
     if (track.is === 'declined') throw new NotStarted('declined');
     throw new NotStarted(track.is === 'refused' ? 'warn' : 'error', track.message);
   }
   try {
+    // Sharing can close full screen. Ask as soon as the person grants access, while that click counts.
+    if (expand) await expand();
     await sound();
     if (choice.target === 'ui') {
       const screen = await RestrictionTarget.fromElement(choice.screen);
       await (track as BrowserCaptureMediaStreamTrack).restrictTo(screen);
     }
+    // The first restricted picture comes after the plugin has fitted itself to the recording area.
+    // Measuring it on the click would use the editor's smaller layout, possibly still in Edit.
+    const size = () => {
+      if (choice.target === 'window') return videoSize(page.width, page.height);
+      const { width, height } = choice.screen.getBoundingClientRect();
+      const drawn = drawnSize(width, height, devicePixelRatio);
+      return videoSize(drawn.width, drawn.height, 'ui');
+    };
     // Only an account that may leave the mark off records without it.
     const mark = choice.mark || session.feature('recordUnmarked').is === 'unavailable';
-    return await videoTake(session.engine, track, { mark, drawn }, ended);
+    return await videoTake(session.engine, track, { mark, size }, ended);
   } catch (error) {
     track.stop();
     throw error;

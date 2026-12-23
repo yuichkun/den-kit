@@ -623,7 +623,7 @@ async function importPatch(e: Event) {
     :style="{ '--ai-w': aiShown && session.requests ? `${dockWidth}px` : '0px' }"
     @change="controlChanged"
   >
-    <div v-show="!focusMode" class="toolbar">
+    <div v-show="!focusMode || recordingUI" class="toolbar">
       <div class="group">
         <span class="logo"><i v-for="k in 8" :key="k" /></span><b>den-kit</b
         ><input

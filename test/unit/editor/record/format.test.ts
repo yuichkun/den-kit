@@ -7,6 +7,16 @@ describe('the size of a video', () => {
     expect(videoSize(1139, 641)).toEqual({ width: 1138, height: 640 });
   });
 
+  it('keeps a fitted 16:9 UI at Full HD without enlarging a smaller picture', () => {
+    for (const width of [960, 1283, 1366, 1470, 1920]) {
+      const drawn = drawnSize(width, (width * 9) / 16, 1);
+      expect(videoSize(drawn.width, drawn.height, 'ui')).toEqual({ width: 1920, height: 1080 });
+    }
+    expect(videoSize(1600, 900, 'ui')).toEqual({ width: 1600, height: 900 });
+    expect(videoSize(1139, 641, 'ui')).toEqual({ width: 1138, height: 640 });
+    expect(videoSize(1654, 2940, 'ui')).toEqual({ width: 1080, height: 1920 });
+  });
+
   it('is at most 1920 on the longer side and 1200 on the shorter, whichever way round', () => {
     expect(videoSize(2880, 1800)).toEqual({ width: 1920, height: 1200 });
     expect(videoSize(1800, 2880)).toEqual({ width: 1200, height: 1920 });
