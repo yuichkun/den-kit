@@ -98,6 +98,7 @@ const host: Host = {
   fetch: browserFetch,
   audio: audio ?? absent(),
   consent: sending.consent,
+  openedFiles: absent(),
   lifecycle: absent(),
   video: pageVideo(),
   keys: browserKeys(),

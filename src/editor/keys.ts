@@ -41,13 +41,14 @@ export function offerEnter(e: KeyboardEvent): boolean {
   return false;
 }
 
-// The dialog that holds the keys. It hears each key before any other listener,
-// whenever that listener was added: this one is added as den-kit's page loads.
-let holder: ((e: KeyboardEvent) => void) | null = null;
+// The dialogs that hold the keys: the last one is over the others and gets them. It hears each key
+// before any other listener, whenever that listener was added: this one is added as den-kit's page loads.
+const holders: ((e: KeyboardEvent) => void)[] = [];
 if (typeof window !== 'undefined')
   window.addEventListener(
     'keydown',
     e => {
+      const holder = holders.at(-1);
       if (!holder || stopsSound(e)) return;
       e.stopImmediatePropagation();
       holder(e);
@@ -55,11 +56,12 @@ if (typeof window !== 'undefined')
     true,
   );
 
-/** Give the dialog its keys until the release. */
+/** Give the dialog its keys until the release; the dialog under it, if any, gets them back then. */
 export function holdKeys(handler: (e: KeyboardEvent) => void): () => void {
-  holder = handler;
+  holders.push(handler);
   return () => {
-    if (holder === handler) holder = null;
+    const at = holders.lastIndexOf(handler);
+    if (at >= 0) holders.splice(at, 1);
   };
 }
 

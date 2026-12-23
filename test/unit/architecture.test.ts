@@ -125,7 +125,7 @@ const PART_READERS = ['src/host/availability.ts', 'src/host/part.ts'].map(path =
  * stands in a part's place. A part taken from the host is always there to a check for it, missing or not.
  */
 const PART_READS = [
-  /\bhost(?:\?|!)?\.(?:ai|account|workspace|sandbox|fetch|audio|consent|lifecycle|video)\b/,
+  /\bhost(?:\?|!)?\.(?:ai|account|workspace|sandbox|fetch|openedFiles|audio|consent|lifecycle|video)\b/,
   /import\s*\{[^}]*\b(part|isAbsent)\b[^}]*\}\s*from\s*['"][^'"]*\/part\.ts['"]/,
   /['"]absent['"]\s+in\b/,
   /\.absent\b/,
