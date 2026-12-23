@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { drawnSize, videoConfig, videoSize } from '../../../../src/editor/record/format.ts';
+import {
+  panelSize,
+  drawnSize,
+  videoConfig,
+  videoSize,
+} from '../../../../src/editor/record/format.ts';
 
 describe('the size of a video', () => {
   it('is the size of the picture when that fits, with even sides', () => {
@@ -41,5 +46,15 @@ describe('how a video is encoded', () => {
   it('spends more bits on a larger picture, and enough on a small one', () => {
     expect(videoConfig(320, 240).bitrate).toBe(2_000_000);
     expect(videoConfig(1920, 1200).bitrate).toBeGreaterThan(videoConfig(1280, 720).bitrate!);
+  });
+});
+
+describe('drawing a work directly into its video', () => {
+  it('fits the work to the encoding limits, independently of the visible screen', () => {
+    expect(panelSize(768, 432)).toEqual({ width: 1920, height: 1080 });
+    expect(panelSize(432, 768)).toEqual({ width: 1080, height: 1920 });
+    expect(panelSize(760, 580)).toEqual({ width: 1572, height: 1200 });
+    expect(panelSize(601, 601)).toEqual({ width: 1200, height: 1200 });
+    expect(panelSize(2070, 900)).toEqual({ width: 1920, height: 834 });
   });
 });

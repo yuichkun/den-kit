@@ -16,6 +16,7 @@ import { boxCss, fillCss, widgetVars, type AssetUrl } from './css.ts';
 import { LEVEL, TAP, analyserTap, type Meters } from './meters.ts';
 import { WORK_FONTS } from './code-frames.ts';
 import { workFontUrls } from './inline-assets.ts';
+import { usePanelVideo } from './panel-video.ts';
 import { providePixelRatio } from './pixel-ratio.ts';
 import type { PluginSpec, WidgetSpec } from './spec.ts';
 import PluginElement from './PluginElement.vue';
@@ -59,6 +60,8 @@ provide(
   computed(() => workFontUrls(props.spec.assets, url)),
 );
 const stage = ref<HTMLElement | null>(null);
+const panel = ref<HTMLElement | null>(null);
+const videoRatio = usePanelVideo(panel);
 const box = ref({ w: 0, h: 0 });
 const scale = computed(() => {
   const { w, h } = box.value;
@@ -183,9 +186,10 @@ watch(
     <slot v-if="editing" name="backdrop" :inset="placement.top + ' ' + placement.left" />
     <div class="screen" :style="screen" data-testid="plugin-screen">
       <div
+        ref="panel"
         class="panel"
         :class="{ clip: !editing }"
-        :style="[scaled, previewColors]"
+        :style="[scaled, previewColors, videoRatio ? { transform: 'none' } : null]"
         :data-plugin-root="scopeId"
         data-testid="panel"
         :data-scale="scale.toFixed(3)"
@@ -251,6 +255,7 @@ watch(
             />
             <dk-xy
               v-else-if="item.widget.type === 'ui.xy'"
+              :videoRatio.prop="videoRatio"
               :x="text(item.widget, 'x')"
               :y="text(item.widget, 'y')"
               :label="item.widget.label"
@@ -268,6 +273,7 @@ watch(
             />
             <dk-scope
               v-else-if="item.widget.type === 'ui.scope' || item.widget.type === 'ui.meter'"
+              :videoRatio.prop="videoRatio"
               :data-probe="item.widget.probe"
               :mode="item.widget.type === 'ui.meter' ? 'meter' : 'scope'"
               :label="item.widget.label"
@@ -329,6 +335,10 @@ watch(
   transform-origin: 0 0;
   color: var(--dk-fg);
   font-family: var(--dk-font);
+}
+/* Give each worker surface its own transform so HTML-in-Canvas also paints offset layers. */
+.panel[drawable] :deep(canvas) {
+  transform: translateZ(0);
 }
 .panel {
   background: var(--dk-bg);

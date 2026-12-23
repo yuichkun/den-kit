@@ -117,11 +117,13 @@ the sound to `screen`.
   ±0.98 clipper and the mute for runaway audio. Both default to on. A playable build carries
   the choices made when building it. Sound a code part plays on its own bypasses this stage.
 - den-kit records itself (`src/editor/record`). The sound is what the output plays, copied in
-  the audio thread and kept as it is. A video is the host's video of den-kit's own page
-  ([Interfaces](#interfaces), Page video), or of the plugin screen alone within it, encoded in
-  the page with the browser's H.264 and AAC encoders into an MP4 file. The sound is a video's
-  clock: each thirtieth of a second of sound gets the newest picture the page had shown when
-  that sound was made.
+  the audio thread and kept as it is. Video requires the host's own-page track
+  ([Interfaces](#interfaces), Page video). For a UI recording, the track is restricted to the
+  plugin screen. Where supported, the live panel draws directly into a video-sized canvas
+  (`src/screen/panel-video.ts`). The track supplies the pictures for a window recording and
+  for a UI that cannot draw directly. The browser encodes H.264 and AAC for an MP4 file.
+  The sound sets the clock. Each thirtieth of a second gets the newest picture the page
+  had shown when that sound was made.
 - A host may run den-kit's sound inside its own audio, as a DAW does for a plugin
   ([Interfaces](#interfaces), Host audio). den-kit then starts its sound as it opens, an
   effect hears the host's audio, and its output goes to the host.

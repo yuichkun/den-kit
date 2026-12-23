@@ -1,32 +1,21 @@
 // A video recording: pictures of den-kit's page at a fixed frame rate with the sound, as an MP4 file.
 // The sound is the clock. Each thirtieth of a second of sound gets one frame: the newest picture the page had
 // shown when that sound was made (sound-clock.ts), so that a key going down and its note are together in the
-// file whatever the listener's device adds on the way to the speakers. A picture reaches the video about a
-// frame of the display after the page drew it, so a sound is up to a frame of the video ahead of what shows
-// it. A page that does not change sends no new picture, and its last one is used again, so the video is as
-// long as its sound. The video is as large as what it holds is drawn (format.ts, drawnSize): a picture that
-// comes smaller, as the first ones do before the browser draws at its full scale, is enlarged to fill it.
-import { withDeadline } from '../../work/deadline.ts';
+// file whatever the listener's device adds on the way to the speakers. If no new picture arrives,
+// the last one is used again, so the video is as long as its sound.
+import { pictures as startPictures, type Shown } from './pictures.ts';
 import type { AudioEngine } from '../../sound/audio-engine.ts';
 import type { Heard } from '../../sound/tap.ts';
-import { AUDIO, FPS, videoConfig, videoSize } from './format.ts';
+import { AUDIO, FPS, videoConfig } from './format.ts';
 import { aacDelay } from './aac-delay.ts';
 import { videoSamples, type Encoded } from './h264.ts';
 import { markCorner, markReady } from './mark.ts';
 import { AAC_FRAME, mp4File, type AudioTrack } from './mp4.ts';
-import { NotStarted, type Take } from './recorder.ts';
+import type { Take } from './recorder.ts';
 import { soundClock } from './sound-clock.ts';
-
-/** A picture of the page and when the page showed it, on the page's clock. */
-interface Shown {
-  frame: VideoFrame;
-  at: number;
-}
 
 /** How long the pictures have to arrive after the sound they belong to was made, in seconds. */
 const PICTURE_WAIT = 0.1;
-/** How long the first picture may take, in milliseconds. */
-const FIRST_PICTURE_MS = 5000;
 /** A key frame, where a player can start, this often, in frames. */
 const KEY_EVERY = FPS * 2;
 /** Pictures kept at most while they wait for their sound. */
@@ -61,33 +50,28 @@ const configOf = (description: AllowSharedBufferSource | undefined) =>
 export async function videoTake(
   engine: AudioEngine,
   track: MediaStreamTrack,
-  { mark, drawn }: { mark: boolean; drawn: { width: number; height: number } },
+  {
+    mark,
+    drawn,
+    panel,
+  }: { mark: boolean; drawn: { width: number; height: number }; panel?: Element },
   ended: (says?: string) => void,
+  signal?: AbortSignal,
 ): Promise<Take> {
   // Before any picture or sound comes in, so that the first frames are not held up by them.
   const delay = await aacDelay();
   if (mark) await markReady();
-  const shownByPage = new MediaStreamTrackProcessor({ track })
-    .readable as ReadableStream<VideoFrame>;
-  const reader = shownByPage.getReader();
-  const release = () => {
-    void reader.cancel().catch(() => {});
-    track.stop();
-  };
-  const first = await withDeadline(FIRST_PICTURE_MS, () => reader.read()).catch(() => null);
-  if (!first?.value || track.readyState === 'ended') {
-    first?.value?.close();
-    release();
-    throw new NotStarted(
-      'error',
-      'den-kit got no picture of its screen. Try again or choose Audio.',
-    );
-  }
-  // The pictures not yet used, oldest first. The newest stays for as long as the page does not change.
-  const shown: Shown[] = [{ frame: first.value, at: performance.now() }];
-  const { width, height } = videoSize(drawn.width, drawn.height);
+  const source = await startPictures(track, drawn, panel, signal);
+  // The newest picture stays for as long as the page does not change.
+  const shown: Shown[] = [{ frame: source.first, at: performance.now() }];
+  const { width, height } = source.size;
   const canvas = new OffscreenCanvas(width, height);
-  const picture = canvas.getContext('2d', { alpha: false })!;
+  const picture = canvas.getContext('2d', { alpha: false });
+  if (!picture) {
+    source.stop();
+    source.first.close();
+    throw new Error('The video could not be drawn. Try again or choose Audio.');
+  }
 
   // What the encoders gave, as they gave it: the decoder's configuration beside the frames, when there is one.
   const video: { config: Uint8Array | null; frames: Encoded[] } = { config: null, frames: [] };
@@ -108,7 +92,6 @@ export async function videoTake(
       video.frames.push({ data: bytesOf(chunk), key: chunk.type === 'key' });
     },
   });
-  videoEncoder.configure(videoConfig(width, height));
   const audioEncoder = new AudioEncoder({
     error: fail,
     output(chunk, meta) {
@@ -118,7 +101,6 @@ export async function videoTake(
       audio.frames.push(data[0] === 0xff && (data[1]! & 0xf6) === 0xf0 ? data.slice(7) : data);
     },
   });
-  audioEncoder.configure(AUDIO);
 
   const clock = soundClock(AUDIO.sampleRate);
   let samples = 0;
@@ -182,7 +164,7 @@ export async function videoTake(
   const dispose = () => {
     over = true;
     track.removeEventListener('ended', stopped);
-    release();
+    source.stop();
     for (const { frame } of shown.splice(0)) frame.close();
     if (videoEncoder.state !== 'closed') videoEncoder.close();
     if (audioEncoder.state !== 'closed') audioEncoder.close();
@@ -190,6 +172,8 @@ export async function videoTake(
 
   let stopListening: () => Promise<void>;
   try {
+    videoEncoder.configure(videoConfig(width, height));
+    audioEncoder.configure(AUDIO);
     stopListening = engine.listen(
       piece => {
         try {
@@ -207,16 +191,14 @@ export async function videoTake(
   track.addEventListener('ended', stopped);
   // A still screen does not send pictures. A closed or failed reader, though, will never send another.
   const lost = () => fail('the screen could no longer be read. Try again or choose Audio.');
-  void (async () => {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (over) return value?.close();
-      if (done) return track.readyState === 'ended' ? stopped() : lost();
-      shown.push({ frame: value, at: value.metadata?.().captureTime ?? performance.now() });
-      // While no sound comes in (the audio is held), no picture is used: only the newest ones stay.
+  void source
+    .follow(picture => {
+      if (over) return picture.frame.close();
+      shown.push(picture);
+      // While the audio is held, only the newest pictures stay.
       while (shown.length > MAX_SHOWN) shown.shift()!.frame.close();
-    }
-  })().catch(lost);
+    })
+    .then(() => (track.readyState === 'ended' ? stopped() : lost()), lost);
 
   return {
     async finish(signal) {

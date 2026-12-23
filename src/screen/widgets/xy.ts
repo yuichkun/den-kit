@@ -105,8 +105,8 @@ export class DkXy extends DkElement {
     this.frame = requestAnimationFrame(this.drawTrail);
     const canvas = this.$<HTMLCanvasElement>('canvas');
     if (!canvas) return;
-    const w = canvas.clientWidth * devicePixelRatio,
-      h = canvas.clientHeight * devicePixelRatio;
+    const w = Math.round(canvas.clientWidth * this.pixelRatio),
+      h = Math.round(canvas.clientHeight * this.pixelRatio);
     if (!w || !h) return;
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
@@ -124,13 +124,13 @@ export class DkXy extends DkElement {
     g.lineJoin = 'round';
     g.strokeStyle = color;
     g.shadowColor = color;
-    g.shadowBlur = 12 * devicePixelRatio;
+    g.shadowBlur = 12 * this.pixelRatio;
     for (let i = 1; i < this.trail.length; i++) {
       const a = this.trail[i - 1]!,
         b = this.trail[i]!,
         k = 1 - (now - b.t) / life;
       g.globalAlpha = Math.max(0, k) * 0.9;
-      g.lineWidth = (2 + 6 * k) * devicePixelRatio;
+      g.lineWidth = (2 + 6 * k) * this.pixelRatio;
       g.beginPath();
       g.moveTo(a.x * w, (1 - a.y) * h);
       g.lineTo(b.x * w, (1 - b.y) * h);

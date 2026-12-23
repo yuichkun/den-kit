@@ -45,8 +45,8 @@ export class DkScope extends DkElement {
   private draw(t: number) {
     const canvas = this.root.querySelector('canvas');
     if (!canvas) return;
-    const w = Math.round(canvas.clientWidth * devicePixelRatio),
-      h = Math.round(canvas.clientHeight * devicePixelRatio);
+    const w = Math.round(canvas.clientWidth * this.pixelRatio),
+      h = Math.round(canvas.clientHeight * this.pixelRatio);
     if (!w || !h) return;
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
@@ -85,8 +85,8 @@ export class DkScope extends DkElement {
         g.globalAlpha = 0.5;
         for (const mark of [-48, -36, -24, -12, -6, 0]) {
           const m = (mark + 60) / 60;
-          if (w > h) g.fillRect(w * m, 0, devicePixelRatio, h * 0.3);
-          else g.fillRect(0, h * (1 - m), w * 0.3, devicePixelRatio);
+          if (w > h) g.fillRect(w * m, 0, this.pixelRatio, h * 0.3);
+          else g.fillRect(0, h * (1 - m), w * 0.3, this.pixelRatio);
         }
         g.globalAlpha = 1;
       }
@@ -103,7 +103,7 @@ export class DkScope extends DkElement {
       if (s.grid !== false) {
         g.strokeStyle = line;
         g.globalAlpha = 0.14;
-        g.lineWidth = devicePixelRatio;
+        g.lineWidth = this.pixelRatio;
         g.beginPath();
         for (let i = 1; i < 10; i++) {
           g.moveTo((w * i) / 10, 0);
@@ -117,14 +117,14 @@ export class DkScope extends DkElement {
         g.globalAlpha = 1;
       }
       g.shadowColor = line;
-      g.shadowBlur = Number(s.glow ?? 10) * devicePixelRatio;
+      g.shadowBlur = Number(s.glow ?? 10) * this.pixelRatio;
     } else {
       g.clearRect(0, 0, w, h);
       g.fillStyle = surface;
       g.fillRect(0, 0, w, h);
     }
     g.strokeStyle = line;
-    g.lineWidth = Number(s.width ?? 1.5) * devicePixelRatio;
+    g.lineWidth = Number(s.width ?? 1.5) * this.pixelRatio;
     g.lineJoin = 'round';
     g.beginPath();
     for (let i = 0; i < this.data.length; i++) {
@@ -175,7 +175,7 @@ export class DkScope extends DkElement {
     // The scale fits the face both ways: a wide face gets the full arc, a narrow one a smaller radius (labels stay inside)
     // and smaller labels, so the radius stays above 0; labels too small to read (under 6 px) are left out.
     const fontPx = Math.min(Math.round(h * 0.085), Math.floor(w / 6)),
-      figures = fontPx >= 6 * devicePixelRatio,
+      figures = fontPx >= 6 * this.pixelRatio,
       a0 = -48,
       a1 = 48;
     const r = Math.min(h * 0.98, (w / 2 - fontPx * 1.4) / (0.97 * Math.sin((a1 * Math.PI) / 180))),
@@ -184,13 +184,13 @@ export class DkScope extends DkElement {
     const ang = (p: number) => ((a0 + (a1 - a0) * p) * Math.PI) / 180;
     const at = (p: number, rr: number) =>
       [cx + rr * Math.sin(ang(p)), cy - rr * Math.cos(ang(p))] as const;
-    g.lineWidth = 1.2 * devicePixelRatio;
+    g.lineWidth = 1.2 * this.pixelRatio;
     g.strokeStyle = ink;
     g.beginPath();
     g.arc(cx, cy, r * 0.84, ang(0) - Math.PI / 2, ang(vuPos(0)) - Math.PI / 2);
     g.stroke();
     g.strokeStyle = red;
-    g.lineWidth = 4 * devicePixelRatio;
+    g.lineWidth = 4 * this.pixelRatio;
     g.beginPath();
     g.arc(cx, cy, r * 0.85, ang(vuPos(0)) - Math.PI / 2, ang(1) - Math.PI / 2);
     g.stroke();
@@ -204,7 +204,7 @@ export class DkScope extends DkElement {
         [x1, y1] = at(p, r * (mark === 0 || mark === -20 || mark === 3 ? 0.9 : 0.87)),
         [tx, ty] = at(p, r * 0.97);
       g.strokeStyle = mark >= 0 ? red : ink;
-      g.lineWidth = 1.4 * devicePixelRatio;
+      g.lineWidth = 1.4 * this.pixelRatio;
       g.beginPath();
       g.moveTo(x0, y0);
       g.lineTo(x1, y1);
@@ -217,11 +217,11 @@ export class DkScope extends DkElement {
     g.fillText(String(this.settings.caption ?? 'VU'), cx, h * 0.62);
     const [nx, ny] = at(this.needle, r * 1.02);
     g.strokeStyle = C('needle', '#1b1b1b');
-    g.lineWidth = 1.6 * devicePixelRatio;
+    g.lineWidth = 1.6 * this.pixelRatio;
     g.lineCap = 'round';
     g.shadowColor = '#0006';
-    g.shadowBlur = 3 * devicePixelRatio;
-    g.shadowOffsetX = 1.5 * devicePixelRatio;
+    g.shadowBlur = 3 * this.pixelRatio;
+    g.shadowOffsetX = 1.5 * this.pixelRatio;
     g.beginPath();
     g.moveTo(cx, cy);
     g.lineTo(nx, ny);
@@ -247,7 +247,7 @@ export class DkScope extends DkElement {
     const db = 20 * Math.log10(peak + 1e-9),
       lit = Math.round(n * Math.max(0, Math.min(1, (db + 48) / 51)));
     const vertical = h >= w,
-      gap = 2 * devicePixelRatio;
+      gap = 2 * this.pixelRatio;
     const size = ((vertical ? h : w) - gap * (n - 1)) / n;
     g.clearRect(0, 0, w, h);
     for (let i = 0; i < n; i++) {
@@ -259,7 +259,7 @@ export class DkScope extends DkElement {
             : C('low', '#3ddc84');
       g.fillStyle = i < lit ? color : C('off', 'track');
       g.shadowColor = color;
-      g.shadowBlur = i < lit ? 6 * devicePixelRatio : 0;
+      g.shadowBlur = i < lit ? 6 * this.pixelRatio : 0;
       if (vertical) g.fillRect(0, h - (i + 1) * size - i * gap, w, size);
       else g.fillRect(i * (size + gap), 0, size, h);
     }

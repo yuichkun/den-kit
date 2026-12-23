@@ -38,6 +38,13 @@ export function videoSize(width: number, height: number): { width: number; heigh
   return { width: even(width), height: even(height) };
 }
 
+/** Fill the recording limits at the panel's design aspect ratio. H.264 needs even sides. */
+export function panelSize(width: number, height: number) {
+  const scale = Math.min(MAX_LONG / Math.max(width, height), MAX_SHORT / Math.min(width, height));
+  const even = (side: number) => Math.max(2, Math.round((side * scale) / 2) * 2);
+  return { width: even(width), height: even(height) };
+}
+
 /** How a video of that size is encoded. */
 export function videoConfig(width: number, height: number): VideoEncoderConfig {
   // Level 4.0 holds frames up to 8192 macroblocks (1920 × 1088); larger ones need level 5.1.

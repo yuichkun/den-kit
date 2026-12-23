@@ -67,6 +67,11 @@ if (typeof document !== 'undefined')
  */
 export abstract class DkElement extends HTMLElement {
   protected root: ShadowRoot;
+  /** Raster controls draw at the panel's video scale during direct recording. */
+  videoRatio: number | null = null;
+  protected get pixelRatio() {
+    return this.videoRatio === null ? devicePixelRatio : Math.min(4, this.videoRatio);
+  }
   /** Attributes that only change what is painted (the rest rebuild). */
   protected static readonly painted: readonly string[] = [];
   /** A pointer gesture is in progress. */
@@ -83,6 +88,8 @@ export abstract class DkElement extends HTMLElement {
     this.fitter ??= new ResizeObserver(() => this.fitText());
     this.fitter.observe(this);
   }
+  // Moving the live controls into a recording canvas must not interrupt a held gesture.
+  connectedMoveCallback() {}
   disconnectedCallback() {
     live.delete(this);
     this.fitter?.disconnect();

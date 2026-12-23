@@ -5,7 +5,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect
 import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import type { Says } from '../host/index.ts';
 import { useSession } from './context.ts';
-import { videoSize } from './record/format.ts';
+import { canDrawPanel } from '../screen/panel-video.ts';
+import { panelSize, videoSize } from './record/format.ts';
 import { MARK_MARGIN, drawMark, markReady, markScale, markSize } from './record/mark.ts';
 import type { Target } from './record/recorder.ts';
 
@@ -158,7 +159,10 @@ const resized = () => (windowSize.value = { width: innerWidth, height: innerHeig
 const markOnScreen = computed(() => {
   const around = framed.value?.around === 'window' ? windowSize.value : screenRect.value;
   if (!around?.width) return 1;
-  const video = videoSize(around.width * devicePixelRatio, around.height * devicePixelRatio);
+  const video =
+    framed.value?.around === 'ui' && canDrawPanel(pluginScreen())
+      ? panelSize(around.width, around.height)
+      : videoSize(around.width * devicePixelRatio, around.height * devicePixelRatio);
   return markScale(video.width) / (video.width / around.width);
 });
 watchEffect(async () => {

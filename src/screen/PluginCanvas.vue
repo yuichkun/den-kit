@@ -10,6 +10,7 @@ import { inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { COLOR_TOKENS, tokenVar, type CanvasElement } from '../work/ui.ts';
 import { NOTCH_PX, notchesOf } from '../behaviors/index.ts';
 import { toUnit } from './format.ts';
+import { VIDEO_RATIO } from './panel-video.ts';
 import { PIXEL_RATIO } from './pixel-ratio.ts';
 import { TAP } from './meters.ts';
 import {
@@ -38,6 +39,7 @@ const emit = defineEmits<{
   /** The canvas moved a control, as part of `gesture` (one press, or one burst of wheel turns). */
   (e: 'set', id: string, values: Record<string, number | boolean>, gesture: string): void;
 }>();
+const videoRatio = inject(VIDEO_RATIO, null);
 const tap = inject(TAP, null);
 const showErrors = inject(SHOW_CANVAS_ERRORS, true);
 const box = ref<HTMLElement | null>(null);
@@ -67,7 +69,7 @@ function size() {
   return {
     w,
     h,
-    ratio: Math.min(4, Math.max(0.25, shown * devicePixelRatio)),
+    ratio: Math.min(4, Math.max(0.25, videoRatio?.value ?? shown * devicePixelRatio)),
   };
 }
 function readColors() {
@@ -350,7 +352,9 @@ watch(
 );
 
 // A plugin scale or display density change does not resize the canvas's layout box.
-watch(inject(PIXEL_RATIO)!, () => runner?.resize(size()), { flush: 'post' });
+watch([inject(PIXEL_RATIO)!, () => videoRatio?.value], () => runner?.resize(size()), {
+  flush: 'post',
+});
 </script>
 
 <template>

@@ -46,8 +46,7 @@ export async function beginTake(
   }
   const video = session.feature(choice.target === 'ui' ? 'recordUI' : 'recordWindow');
   if (video.is === 'unavailable') throw new NotStarted('warn', video.says.reason);
-  // The page is asked for as large as the browser can draw it, and the video is as large as what it holds is
-  // drawn: both are known before the browser draws anything larger (format.ts, drawnSize).
+  // The page supplies window video and the fallback for a UI that cannot draw directly.
   const held =
     choice.target === 'ui'
       ? choice.screen.getBoundingClientRect()
@@ -71,7 +70,8 @@ export async function beginTake(
     signal?.throwIfAborted();
     // Only an account that may leave the mark off records without it.
     const mark = choice.mark || session.feature('recordUnmarked').is === 'unavailable';
-    return await videoTake(session.engine, track, { mark, drawn }, ended);
+    const panel = choice.target === 'ui' ? choice.screen : undefined;
+    return await videoTake(session.engine, track, { mark, drawn, panel }, ended, signal);
   } catch (error) {
     if (track.readyState !== 'ended') track.stop();
     throw error;
