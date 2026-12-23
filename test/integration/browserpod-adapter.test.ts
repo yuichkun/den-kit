@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
@@ -49,7 +49,8 @@ afterAll(() => {
 describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => {
   let root: string, home: string, mock: MockBrowserPod, host: BrowserPodHost;
   beforeAll(async () => {
-    root = mkdtempSync(join(tmpdir(), 'den-kit-mock-bp-'));
+    // The folder as a shell names it: a Mac's temporary folder is behind a link.
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'den-kit-mock-bp-')));
     home = join(root, 'home', 'user');
     mkdirSync(home, { recursive: true });
     mock = new MockBrowserPod({ home });
