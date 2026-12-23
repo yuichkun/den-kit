@@ -245,11 +245,11 @@ A feedback holds:
   its version, the processor's kind and number, the memory size as in usage data, the browser
   engine, the language and the window's size; the sound's state, sample rate and output
   latency, and how many MIDI inputs there are; how the AI is reached, its model and its state;
-  the open view, and den-kit's own messages about the open work, which can name its modules
-  and quote its code
+  the open view, the state of the compiler and of the code tools, and den-kit's own messages
+  about the open work, which can name its modules and quote its code
 
 The diagnostics hold no ID of the install or the device, no names of audio or MIDI devices
-and no time zone, and nothing links a feedback to usage data or a crash report.
+and no time zone.
 
 The draft is kept in den-kit's own storage on the device until it is sent or deleted. The AI
 can read and write it when the person asks it to ([architecture.md](architecture.md#feedback)),

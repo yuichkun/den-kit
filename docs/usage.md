@@ -69,10 +69,10 @@ out:
 **Diagnostics included** shows what den-kit adds about itself, your device and the open
 work. It goes with every feedback ([what it holds](usage-data.md#feedback)).
 
-**Send** needs an account, so that the team can tell who wrote. Signed out, the form offers
-**Sign in with Google** in its place. In a browser the sign-in leaves the page: your text is
-there when you come back, and the files you added are not. A file or a work can hold up to
-100 MB and a feedback 300 MB, and one account can send 10 a day.
+**Send** needs an account. Signed out, the form offers **Sign in with Google** in its place.
+In a browser the sign-in leaves the page: your text is there when you come back, and the files
+you added and the check marks you changed are not. A file or a work can hold up to 100 MB and
+a feedback 300 MB.
 
 You can also ask the AI to write the feedback. It puts a draft in the form, where you read
 it, choose what goes with it and send it yourself.
