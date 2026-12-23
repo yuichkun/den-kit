@@ -5,13 +5,14 @@ import { isShareId } from '../host/share.ts';
 import { isPlayablePath, PLAYER_FOLDER, PLAYER_PAGE } from '../work/playable.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import type { PlayableBuild } from '../work/work-file.ts';
+import { shareStep } from './share-step.ts';
 
 type Client = Pick<Account, 'fetch'>;
 interface Publication {
   doc: Pick<PatchDocument, 'id' | 'name'>;
   /** Null until the work has a live link. */
   id: string | null;
-  build(): Promise<{ build: PlayableBuild; cover: Uint8Array; notes: string[]; missing: string[] }>;
+  build(): Promise<{ build: PlayableBuild; cover: Uint8Array }>;
   progress?(sent: number, total: number): void;
   signal?: AbortSignal;
 }
@@ -33,16 +34,14 @@ export class ShareError extends Error {
 
 async function request(account: Client, path: string, init: RequestInit) {
   const { signal, method } = init;
-  signal?.throwIfAborted();
-  const timeout = AbortSignal.timeout(method === 'PUT' ? 300_000 : 30_000);
   try {
-    const response = await account.fetch('/v1/shares' + path, {
-      ...init,
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    return await shareStep(signal, method === 'PUT' ? 300_000 : 30_000, async current => {
+      const response = await account.fetch('/v1/shares' + path, { ...init, signal: current });
+      current.throwIfAborted();
+      if (!response.ok) throw new ShareError(response.status);
+      if (method !== 'PUT' && method !== 'DELETE') return response.json();
+      if (response.status !== 204) throw new ShareError(0);
     });
-    if (!response.ok) throw new ShareError(response.status);
-    if (method !== 'PUT' && method !== 'DELETE') return await response.json();
-    if (response.status !== 204) throw new ShareError(0);
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof ShareError) throw error;
@@ -113,6 +112,7 @@ export async function publishShare(
   if (!isShareId(id)) throw new ShareError(0);
   signal?.throwIfAborted();
   const snapshot = await build();
+  signal?.throwIfAborted();
   const { files, bytes: size } = uploadFiles(snapshot.build, snapshot.cover);
   const uploads = `/${id}/uploads`;
   const upload = (await post(uploads))?.upload_id;
@@ -140,13 +140,7 @@ export async function publishShare(
   const result = await post(base + '/done', { title });
   const share = readShare(result?.share, work);
   if (!share.live || id !== share.id) throw new ShareError(0);
-  return {
-    id,
-    notes: snapshot.notes,
-    missing: snapshot.missing,
-    files: files.length,
-    bytes: size,
-  };
+  return { id, files: files.length, bytes: size };
 }
 
 export async function stopShare(account: Client, id: string, signal?: AbortSignal) {
