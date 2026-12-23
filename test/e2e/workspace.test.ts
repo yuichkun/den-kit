@@ -200,6 +200,139 @@ describe('patch zoom', () => {
   });
 });
 
+describe('coming back to the patch from another view', () => {
+  const pane = (page: Page) => page.locator('.vue-flow__transformationpane');
+  /** The patch's pan and zoom. */
+  const view = (page: Page) => pane(page).evaluate(el => (el as HTMLElement).style.transform);
+  /** The patch zoomed in and moved, as nothing but the person leaves it. */
+  async function look(page: Page) {
+    const zoomIn = page.getByRole('button', { name: 'Zoom in', exact: true });
+    for (let step = 0; step < 3; step++) await zoomIn.click();
+    const patch = await box(page, '[data-testid=sound-view]');
+    await page.mouse.move(patch.x + patch.width / 2, patch.y + patch.height / 2);
+    const zoomed = await view(page);
+    await page.mouse.wheel(120, 60);
+    await page.waitForFunction(
+      was =>
+        document.querySelector<HTMLElement>('.vue-flow__transformationpane')!.style.transform !==
+        was,
+      zoomed,
+    );
+    return view(page);
+  }
+  const away = async (page: Page, to = 'ui') => {
+    await page.getByTestId(`view-${to}`).click();
+    await page.getByTestId('sound-view').waitFor({ state: 'detached' });
+  };
+  /** Back in the Sound view, once a fit would have moved it. */
+  const back = async (page: Page) => {
+    await page.getByTestId('view-sound').click();
+    await page.locator('.vue-flow__node').first().waitFor();
+    await page.waitForTimeout(300);
+    return view(page);
+  };
+
+  it('keeps the pan and zoom the person left, in the main patch, inside a part and zoomed far out', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const left = await look(page);
+    for (const to of ['ui', 'code']) {
+      await away(page, to);
+      assert.equal(await back(page), left, `back from ${to}`);
+    }
+    await page.keyboard.press('Control+Shift+KeyF');
+    await page.getByTestId('sound-view').waitFor({ state: 'detached' });
+    await page.keyboard.press('Control+Shift+KeyF');
+    assert.equal(await back(page), left, 'back from full screen');
+
+    await kit(page, k => {
+      k.enterPart(k.commit([{ op: 'makePart', ids: ['osc1', 'filter1'] }]).created[0]);
+    });
+    await page.waitForTimeout(300);
+    const inside = await look(page);
+    await away(page);
+    assert.equal(await back(page), inside, 'inside a part');
+
+    // Zoomed out further than 20%, to see a module far from the others.
+    await kit(page, k => {
+      k.leavePart();
+      k.commit([{ op: 'addNode', node: { type: 'den.lfo', pos: { x: 12000, y: 0 } } }]);
+    });
+    await page.keyboard.press('Shift+Digit1');
+    await page.waitForTimeout(600);
+    const far = await view(page);
+    assert.ok(Number(/scale\((.+)\)/.exec(far)![1]) < 0.2, far);
+    await away(page);
+    assert.equal(await back(page), far, 'zoomed far out');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('fits the patch in view when an AI added modules to it, or another work was opened', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const opened = await view(page);
+    /** The view is the fitted one: Shift+1 does not move it. */
+    const assertFitted = async () => {
+      const now = await view(page);
+      await page.keyboard.press('Shift+Digit1');
+      await page.waitForTimeout(600);
+      assert.equal(await view(page), now);
+    };
+    /** A step of one AI request. */
+    const ai = (...ops: object[]) =>
+      page.evaluate(
+        step =>
+          (window as any).__kit.commit(step, {
+            author: { kind: 'ai-llm', take: 't1' },
+            group: 'request',
+          }),
+        ops,
+      );
+    const lfo = (id: string, x: number) => ({
+      op: 'addNode',
+      node: { id, type: 'den.lfo', pos: { x, y: 600 } },
+    });
+    await ai(lfo('near', 0));
+    await page.waitForTimeout(600);
+    const left = await look(page);
+    // The request goes on, with nothing new on the patch: a value, and a control on the plugin.
+    await away(page);
+    await ai(
+      { op: 'setValue', node: 'near', port: 'rate', value: 3 },
+      {
+        op: 'addNode',
+        node: { id: 'knob', type: 'ui.knob', binding: { node: 'near', port: 'rate' } },
+      },
+    );
+    assert.equal(await back(page), left);
+    await away(page);
+    await ai(lfo('far', 3000));
+    assert.notEqual(await back(page), left);
+    await assertFitted();
+
+    // Leaving as the view starts to move to a module the AI just added.
+    await page.evaluate(() => {
+      const pane = document.querySelector('.vue-flow__transformationpane')!;
+      new MutationObserver((_, moves) => {
+        moves.disconnect();
+        document.querySelector<HTMLElement>('[data-testid=view-ui]')!.click();
+      }).observe(pane, { attributes: true, attributeFilter: ['style'] });
+    });
+    await ai(lfo('farther', 6000));
+    await page.getByTestId('sound-view').waitFor({ state: 'detached' });
+    await back(page);
+    await assertFitted();
+
+    await look(page);
+    await away(page);
+    await kit(page, k => k.loadStarter('bass'));
+    assert.equal(await back(page), opened);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
 describe('patch keys', () => {
   it('⌘A selects all; arrows nudge (Shift: more) as one undo step; ⌘D duplicates, ⌘Y redoes; ⇧1 fits; ⌘= / ⌘- zoom', async () => {
     const { page, errors } = await openKit(h);
