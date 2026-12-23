@@ -18,10 +18,13 @@
 !macroend
 
 ; The uninstaller tells Explorer itself, after this. An update runs it too, during which the files stay den-kit's.
-; Windows ignores what is left in .denkit once its type is gone.
 !macro customUnInstall
   ${ifNot} ${isUpdated}
     DeleteRegKey SHELL_CONTEXT "Software\Classes\${WORK_FILE_TYPE}"
     DeleteRegValue SHELL_CONTEXT "Software\Classes\.denkit\OpenWithProgids" "${WORK_FILE_TYPE}"
+    ReadRegStr $0 SHELL_CONTEXT "Software\Classes\.denkit" ""
+    ${if} $0 == "${WORK_FILE_TYPE}"
+      DeleteRegValue SHELL_CONTEXT "Software\Classes\.denkit" ""
+    ${endIf}
   ${endIf}
 !macroend

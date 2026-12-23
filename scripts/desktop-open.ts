@@ -46,13 +46,21 @@ const EXPLORER = `
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -ReferencedAssemblies System.Drawing -Path $env:CHECK_EXPLORER
 $file = $env:CHECK_FILE
-@{ apps = [Explorer]::Apps($file); command = [Explorer]::Command($file); icon = [Explorer]::Icon($file) } | ConvertTo-Json -Compress`;
+@{
+  apps = [Explorer]::Apps($file)
+  command = [Explorer]::Command($file)
+  type = [Explorer]::TypeName($file)
+  icon = [Explorer]::Icon($file)
+} | ConvertTo-Json -Compress`;
 /**
- * The file as macOS or Windows reports it: the apps in Open With, the icon and, on Windows, what a double-click runs.
- * Finder itself can still draw another icon: the one it drew before den-kit could open such files, until Finder starts
- * again, or a generic one while macOS prefers another den-kit that declares no work files.
+ * The file as macOS or Windows reports it: the apps in Open With, the icon and, on Windows, what a double-click runs
+ * and the name of the file's type. Finder itself can still draw another icon: the one it drew before den-kit could open
+ * such files, until Finder starts again, or a generic one while macOS prefers another den-kit that declares no work
+ * files.
  */
-export const inSystem = (file: string): { apps: string[]; icon: string; command?: string } =>
+export const inSystem = (
+  file: string,
+): { apps: string[]; icon: string; command?: string; type?: string } =>
   JSON.parse(
     mac
       ? execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', FINDER, file], {

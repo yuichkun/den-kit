@@ -55,6 +55,14 @@ public static class Explorer {
     return text.ToString();
   }
 
+  /// The text in the Type column.
+  public static string TypeName(string file) {
+    const int SHGFI_TYPENAME = 0x400;
+    SHFILEINFO info;
+    SHGetFileInfo(file, 0, out info, Marshal.SizeOf(typeof(SHFILEINFO)), SHGFI_TYPENAME);
+    return info.szTypeName;
+  }
+
   /// The icon, as an address that a browser shows.
   public static string Icon(string file) {
     const int SHGFI_ICON = 0x100;
