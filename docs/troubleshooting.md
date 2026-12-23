@@ -104,6 +104,13 @@ stops and says that it records only its own screen: start again and choose this 
 If the picture stops arriving because the screen can no longer be read, den-kit stops
 recording and tries to save what it captured. Check the file before recording again.
 
+## Work files show a question mark in Finder
+
+On a Mac, Finder draws a work file (`.denkit`) with den-kit's icon when den-kit opens such files.
+If it still shows a page with a question mark after den-kit was installed or updated, Finder is
+showing the icon it drew before. It draws den-kit's icon once it starts again, for example after you
+restart your Mac. A double-click opens the file in den-kit either way.
+
 ## Windows warns about the installer
 
 The Windows installer is unsigned. If Windows shows an unknown publisher, check that you

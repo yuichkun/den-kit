@@ -41,7 +41,11 @@ function run([file]) {
     icon: 'data:image/png;base64,' + ObjC.unwrap(png.base64EncodedStringWithOptions(0)),
   });
 }`;
-/** The file as Finder has it: the apps in Open With, and the icon. */
+/**
+ * The file as macOS reports it: the apps in Finder's Open With, and the icon. Finder itself can still draw another
+ * icon: the one it drew before den-kit could open such files, until Finder starts again, or a generic one while
+ * macOS prefers another den-kit that declares no work files.
+ */
 const inFinder = (file: string): { apps: string[]; icon: string } =>
   JSON.parse(
     execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', FINDER, file], {
