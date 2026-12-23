@@ -9,7 +9,7 @@
 // offering to play. The code parts come from their own origin, named by ?parts=:
 // never from the player's origin, where they could reach the player. Opened with
 // ?played=, the player tells that address on its own origin when the sound first
-// starts (played.ts).
+// starts (played.ts). Opened with ?author=, its start button names that author.
 import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import { withDeadline } from '../work/deadline.ts';
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue';
@@ -158,6 +158,8 @@ const analyser = (probe: number) =>
   probe >= 0 ? (engine.probeAnalysers[probe] ?? null) : engine.outAnalyser;
 /** Tells the address of ?played= that the sound started, the first time it does. */
 const reportFirstSound = firstSoundReport(location.href);
+/** Who made the work, when the page that opens the player names them (?author=). */
+const author = new URLSearchParams(location.search).get('author');
 
 /** One of the build's own files, or why the build cannot be played without it. */
 async function buildFile<T>(path: string, read: (response: Response) => Promise<T>): Promise<T> {
@@ -449,6 +451,7 @@ onBeforeUnmount(() => {
       @click="start"
     >
       <span v-if="doc?.name" class="name">{{ doc.name }}</span>
+      <span v-if="author" class="author">by {{ author }}</span>
       <span class="call"
         ><ActivityIndicator v-if="state === 'starting'" />{{
           state === 'starting' ? 'Starting…' : 'Click anywhere to play'
@@ -512,11 +515,16 @@ body,
     15px system-ui,
     sans-serif;
   text-align: center;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .start .name {
   font-size: 20px;
   font-weight: 600;
+}
+/* One group with the name above it. */
+.start .author {
+  margin-top: -6px;
 }
 .start .call {
   font-size: 24px;

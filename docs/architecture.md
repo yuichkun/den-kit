@@ -155,7 +155,8 @@ the sound to `screen`.
   response policy on both and requires revalidation of the uploaded files. When the link page
   opens the player with `?played=` and an address on the player's origin, the player
   [posts there](../src/player/played.ts), with nothing in it, the first time its sound starts,
-  so that the server can count plays.
+  so that the server can count plays. With `?author=`, the player names that author under the
+  work's name on its start button.
 - Conversations and settings are not part of a work. The agent runtime keeps each
   conversation. The host's storage keeps which conversation belongs to which work and what the
   person allowed for each work, the host keeps its own settings, such as the AI model, and the
