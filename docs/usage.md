@@ -162,7 +162,8 @@ each copy by dragging across the bars. On a wired input the bars preview the
 spread at the stored value. Click the CPU icon for the module and patch estimates.
 
 Use the **Inspector** and **Assets** tabs on the left to switch between the selection
-and the work's files. In **Sound** and **UI**, drag the panel's right edge to resize it.
+and the work's files. Clicking a module also switches **Assets** to the **Inspector**.
+In **Sound** and **UI**, drag the panel's right edge to resize it.
 Collapse it with the arrow and open either tab from its icon on the left. The editor
 remembers the width and visibility. In a very narrow window the panel opens over the
 canvas. In **Code**, **Assets** opens over the files and the terminal.

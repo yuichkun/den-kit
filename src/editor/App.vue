@@ -272,6 +272,10 @@ function toggleInspector() {
   showPanel(activeTab.value === 'inspector' ? null : 'inspector');
   backToCanvas();
 }
+/** A click on a module shows its settings in place of Assets. A folded panel stays folded. */
+function onModuleClick() {
+  if (activeTab.value === 'assets') showPanel('inspector');
+}
 watch(aiOver, over => {
   if (over) aiOverOpen.value = false;
 });
@@ -812,7 +816,11 @@ async function importPatch(e: Event) {
             data-testid="workspace"
             @focusin="rememberCodeFocus"
           >
-            <SoundView v-if="view === 'sound'" @edit-code="id => (editing = id)" />
+            <SoundView
+              v-if="view === 'sound'"
+              @edit-code="id => (editing = id)"
+              @module-click="onModuleClick"
+            />
             <CodeView v-else-if="view === 'code'" ref="codeView" :open="codeFile" />
             <UIView
               v-if="view === 'ui' || recordingUI"

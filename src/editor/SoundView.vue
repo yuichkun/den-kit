@@ -50,7 +50,11 @@ import InkLayer from './InkLayer.vue';
 import InkToolbar from './InkToolbar.vue';
 import { steadyList } from './steady.ts';
 
-const emit = defineEmits<{ (e: 'edit-code', id: string): void }>();
+const emit = defineEmits<{
+  (e: 'edit-code', id: string): void;
+  /** A click on a module, not a drag of it or of a knob on it. */
+  (e: 'module-click'): void;
+}>();
 const session = useSession();
 const keyName = useKeys();
 /** What the AIs of a request with members just changed (outlined in their colour). */
@@ -295,6 +299,21 @@ function onDragStop(event: NodeDragEvent) {
     .map(n => ({ op: 'move', node: n.id, pos: onGrid(n.position) }));
   if (intents.length) commit(intents, 'Move');
   dragging.value = {};
+  onModuleRelease();
+}
+/** Where on the screen the pointer went down; null once it has travelled farther than a click may. */
+let pressed: Point | null = null;
+function onPress(event: PointerEvent) {
+  pressed = { x: event.clientX, y: event.clientY };
+  startBox(event);
+}
+function onTravel(event: PointerEvent) {
+  if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) >= 4)
+    pressed = null;
+}
+/** Vue Flow reports a click that shakes as a drag, and the turn of a knob as a click: the travel tells them apart. */
+function onModuleRelease() {
+  if (pressed) emit('module-click');
 }
 const multiSelectionKeys = ['Shift', 'Meta', 'Control'];
 let boxBase: { nodes: Set<string>; edges: Set<string>; pointerId: number } | null = null;
@@ -856,7 +875,8 @@ defineExpose({ openPalette, fit });
       class="sound-view"
       tabindex="0"
       data-testid="sound-view"
-      @pointerdown.capture="startBox"
+      @pointerdown.capture="onPress"
+      @pointermove.capture="onTravel"
       @pointerup.capture="endBox"
       @lostpointercapture="releaseBox"
       @selectstart="(event: Event) => onEmptyPatch(event.target) && event.preventDefault()"
@@ -889,6 +909,7 @@ defineExpose({ openPalette, fit });
         :disable-keyboard-a11y="true"
         @connect="onConnect"
         @node-drag-stop="onDragStop"
+        @node-click="onModuleRelease"
         @nodes-change="onNodesChange"
         @edges-change="onEdgesChange"
         @pane-click="palette = null"
