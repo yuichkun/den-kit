@@ -121,7 +121,7 @@ import {
   type AssetMeta,
   assetsOf,
 } from '../work/ui.ts';
-import type { Host, HostAudio } from '../host/index.ts';
+import type { Host, HostAudio, OpenedFile } from '../host/index.ts';
 import { elementCapture, videoFile } from './record/abilities.ts';
 import { Recorder } from './record/recorder.ts';
 import { beginTake } from './record/takes.ts';
@@ -2257,21 +2257,29 @@ export class KitSession {
     return written.bytes;
   }
   /** Open a work file in place of this work (one undo step); false when it is refused. */
-  async importWork(file: File | Uint8Array): Promise<boolean> {
+  async importWork(file: File | OpenedFile | Uint8Array): Promise<boolean> {
     if (this.importing.value) return false;
     // Read nothing larger than a work file can be (its files and its playable build).
-    if ('size' in file && file.size > WORK_LIMITS.workBytes * 2) {
-      this.toast('error', `Import refused: ${file.name} is larger than a work file can be.`);
-      this.usage?.event('work.import', { ok: false, reason: 'too-large', bytes: file.size });
+    const largest = WORK_LIMITS.workBytes * 2;
+    const tooLarge = (name: string, bytes: number) => {
+      this.toast('error', `Import refused: ${name} is larger than a work file can be.`);
+      this.usage?.event('work.import', { ok: false, reason: 'too-large', bytes });
       return false;
-    }
+    };
+    if ('size' in file && file.size > largest) return tooLarge(file.name, file.size);
     const epoch = this.loadEpoch.value;
     this.importProgress.value = 'Reading the work file…';
     try {
-      const bytes =
-        'arrayBuffer' in file
-          ? new Uint8Array(await withDeadline(120_000, () => file.arrayBuffer()))
-          : file;
+      let bytes: Uint8Array;
+      if ('read' in file) {
+        const contents = await withDeadline(120_000, () => file.read(largest));
+        if (contents.is === 'too-large') return tooLarge(file.name, contents.bytes);
+        if (contents.is === 'unreadable')
+          throw new Error(`den-kit could not read ${file.name}. Check the file and try again.`);
+        bytes = contents.bytes;
+      } else if ('arrayBuffer' in file)
+        bytes = new Uint8Array(await withDeadline(120_000, () => file.arrayBuffer()));
+      else bytes = file;
       return await this.openWorkBytes(bytes, epoch);
     } catch (error) {
       if (!(error instanceof Error && error.name === 'TimeoutError')) throw error;

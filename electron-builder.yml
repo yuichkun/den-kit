@@ -41,6 +41,13 @@ mac:
     CFBundleDisplayName: den-kit
     NSMicrophoneUsageDescription: den-kit uses your microphone or audio interface for audio input when you choose it.
     NSAudioCaptureUsageDescription: den-kit uses audio input when you choose it.
+    # Finder opens work files with den-kit. To leave a person's own choice of app for them alone, they are named by
+    # their extension and get no type (UTI) of their own. With no icon file, macOS makes one from the app's icon.
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: den-kit work file
+        CFBundleTypeExtensions: [denkit]
+        CFBundleTypeRole: Editor
+        LSHandlerRank: Owner
 win:
   # Only scripts/package-desktop.ts selects unsigned builds. Direct packaging requires signing.
   forceCodeSigning: true

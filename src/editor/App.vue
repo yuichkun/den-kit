@@ -27,11 +27,14 @@ import PluginInspector from './plugin/PluginInspector.vue';
 import CanvasEditor from './plugin/CanvasEditor.vue';
 import Settings, { type SettingsSection } from './Settings.vue';
 import ShareDialog from './ShareDialog.vue';
+import OpenDialog from './OpenDialog.vue';
 import DataConsent from './DataConsent.vue';
 import DataNotice from './DataNotice.vue';
 import { accountSettings } from './account-settings.ts';
 import { dataConsent } from './data-consent.ts';
+import { openedFiles } from './opened-files.ts';
 import { codeEditorOpen, composing } from './keys.ts';
+import type { OpenedFile } from '../host/index.ts';
 
 const props = defineProps<{
   session: KitSession;
@@ -130,10 +133,22 @@ const settingsOpen = ref(false);
 /** The section Settings opens on: AI unless something asked for another. */
 const settingsSection = ref<SettingsSection | undefined>();
 const shareOpen = ref(false);
+/** A work file that the person opens with den-kit from their system. */
+const opened = openedFiles(session, {
+  replaces: () => !starting.value || newAsked.value,
+  async open(file) {
+    settingsOpen.value = shareOpen.value = false;
+    if (await importFile(file)) starting.value = false;
+  },
+});
+/** The question whether it replaces the work, while den-kit asks it. */
+const replacing = computed(() => (opened.state.value.is === 'asking' ? opened.state.value : null));
+const openDialog = ref<InstanceType<typeof OpenDialog> | null>(null);
 const stopHost: Array<() => void> = [];
 const openSettings = (section?: SettingsSection | Event) => {
+  if (shareOpen.value || replacing.value) return;
   settingsSection.value = typeof section === 'string' ? section : undefined;
-  if (!shareOpen.value) settingsOpen.value = true;
+  settingsOpen.value = true;
 };
 function openShare() {
   if (!hostAccount || session.importing.value || starting.value || settingsOpen.value) return;
@@ -147,9 +162,14 @@ const data =
 if (data) stopHost.push(data.stop);
 /** Dismiss the question after a failed or unconfirmed choice. */
 const unkept = ref(false);
-/** The question waits for a dialog the person has open. */
+/** The question waits for a dialog the person has open, and for a file they open with den-kit. */
 const asking = computed(
-  () => data?.state?.is === 'asking' && !unkept.value && !settingsOpen.value && !shareOpen.value,
+  () =>
+    data?.state?.is === 'asking' &&
+    !unkept.value &&
+    !settingsOpen.value &&
+    !shareOpen.value &&
+    opened.state.value.is === 'none',
 );
 /** What this device began to send because the person's account allows it, until they have seen it. */
 const begun = computed(() => (data?.state?.is === 'answered' ? data.state.untold : []));
@@ -517,6 +537,9 @@ onMounted(() => {
     stopHost.push(lifecycle.onUpdate(refreshUpdate), lifecycle.onShowSettings(openSettings));
     void refreshUpdate();
   }
+  const fromSystem = session.feature('openFromSystem');
+  if (fromSystem.is === 'available' && !session.refused.value)
+    stopHost.push(fromSystem.openedFiles.onOpen(opened.listener));
   window.addEventListener('storage', storageChanged);
   window.addEventListener('focus', focused);
   window.addEventListener('keydown', keys);
@@ -609,15 +632,26 @@ async function importPatch(e: Event) {
   // Emptied first, so the same file can be chosen again whatever happens to this one.
   input.value = '';
   if (!file) return;
+  // The person opened another file from their system while they were choosing this one.
+  if (opened.state.value.is !== 'none') opened.listener.refused(file.name);
+  else await importFile(file);
+}
+/** Opens a work file in place of this work, and says why when it could not. */
+async function importFile(file: File | OpenedFile): Promise<boolean> {
   try {
-    if (await session.importWork(file)) name.value = session.doc.value.name;
+    if (!(await session.importWork(file))) return false;
+    name.value = session.doc.value.name;
+    return true;
   } catch (error) {
     session.toast(
       'error',
       `Import failed: ${error instanceof Error ? error.message : String(error)}`,
     );
+    return false;
   }
 }
+/** A start screen covers the views, and with them the notices, unless those are raised over it. */
+const covered = computed(() => starting.value || session.engineState.value !== 'running');
 </script>
 
 <template>
@@ -899,38 +933,46 @@ async function importPatch(e: Event) {
       @close="editingCanvas = null"
     />
     <DataConsent v-if="asking && data" :data="data" @unkept="answerUnkept" />
-    <div class="toasts" :class="{ recovering: starting }">
-      <DataNotice
-        v-if="begun.length && data"
-        :data="data"
-        :kinds="begun"
-        @settings="settingsForData"
-      />
-      <div v-if="session.importProgress.value" role="status" class="toast">
-        <ActivityIndicator />{{ session.importProgress.value }}
+    <OpenDialog
+      v-if="replacing"
+      ref="openDialog"
+      :name="replacing.name"
+      @answer="replacing.answer"
+    />
+    <Teleport :to="openDialog?.dialog" :disabled="!openDialog?.dialog">
+      <div class="toasts" :class="{ raised: covered }">
+        <DataNotice
+          v-if="begun.length && data"
+          :data="data"
+          :kinds="begun"
+          @settings="settingsForData"
+        />
+        <div v-if="session.importProgress.value" role="status" class="toast">
+          <ActivityIndicator />{{ session.importProgress.value }}
+        </div>
+        <div
+          v-for="[id, progress] in session.addingFiles.value"
+          :key="id"
+          role="status"
+          class="toast"
+        >
+          <ActivityIndicator />{{ progress }}
+        </div>
+        <div v-if="copying && !starting" role="status" class="toast">
+          <ActivityIndicator />Preparing autosave copy…
+        </div>
+        <div
+          v-for="t in toasts"
+          :role="t.kind === 'error' ? 'alert' : 'status'"
+          :key="t.id"
+          class="toast"
+          :class="t.kind"
+          data-testid="toast"
+        >
+          {{ t.text }}
+        </div>
       </div>
-      <div
-        v-for="[id, progress] in session.addingFiles.value"
-        :key="id"
-        role="status"
-        class="toast"
-      >
-        <ActivityIndicator />{{ progress }}
-      </div>
-      <div v-if="copying && !starting" role="status" class="toast">
-        <ActivityIndicator />Preparing autosave copy…
-      </div>
-      <div
-        v-for="t in toasts"
-        :role="t.kind === 'error' ? 'alert' : 'status'"
-        :key="t.id"
-        class="toast"
-        :class="t.kind"
-        data-testid="toast"
-      >
-        {{ t.text }}
-      </div>
-    </div>
+    </Teleport>
     <StartOverlay v-if="!starting" />
     <StartScreen
       v-if="starting"
