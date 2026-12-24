@@ -5,6 +5,7 @@
 import { cropRect } from '../src/ai/seeing.ts';
 import type { Absent, ScreenCapture } from '../src/host/index.ts';
 import { absent } from '../src/host/part.ts';
+import { pictureBytes } from '../src/screen/encode.ts';
 import { canShareTab, ownTab } from './own-tab.ts';
 
 export function tabCapture(): ScreenCapture | Absent {
@@ -98,11 +99,12 @@ export function tabCapture(): ScreenCapture | Absent {
           rect,
           maxSide,
         );
-        const canvas = new OffscreenCanvas(c.dw, c.dh);
+        const canvas = document.createElement('canvas');
+        canvas.width = c.dw;
+        canvas.height = c.dh;
         canvas.getContext('2d')!.drawImage(shot, c.sx, c.sy, c.sw, c.sh, 0, 0, c.dw, c.dh);
-        const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
         return {
-          data: new Uint8Array(await blob.arrayBuffer()),
+          data: pictureBytes(canvas, 'image/jpeg', 0.85),
           mime: 'image/jpeg',
           width: c.dw,
           height: c.dh,

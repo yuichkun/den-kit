@@ -11,7 +11,7 @@ import type { Size } from '../work/ops.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import { workFontUrls } from './inline-assets.ts';
 import { pluginSpec } from './build.ts';
-import { capture, pngBytes } from './capture.ts';
+import { capture } from './capture.ts';
 import {
   checkPlugin,
   contrastIssues,
@@ -19,6 +19,7 @@ import {
   type PluginIssue,
   type TextBox,
 } from './checks.ts';
+import { pictureBytes } from './encode.ts';
 import type { ProbeList, Rect } from './spec.ts';
 import PluginWindow from './PluginWindow.vue';
 import { POD } from './code-frames.ts';
@@ -150,9 +151,7 @@ export async function pluginPicture(
       message.style.display = 'none';
     const { canvas } = await capture(host, { ...size, fontUrls, signal });
     signal?.throwIfAborted();
-    const bytes = await pngBytes(canvas, signal);
-    signal?.throwIfAborted();
-    return bytes;
+    return pictureBytes(canvas, 'image/png');
   } finally {
     signal?.removeEventListener('abort', close);
     close();
@@ -402,13 +401,13 @@ export async function lookAt(
     if (options.picture) {
       let scale = Math.min(1, (options.maxSide ?? 1200) / Math.max(W, H));
       let shot = scale === 1 ? full : await capture(panel, { ...base, scale });
-      let bytes = await pngBytes(shot.canvas);
+      let bytes = pictureBytes(shot.canvas, 'image/png');
       // Photos make large PNGs: draw it smaller, by how much it is over and a little more.
       const max = options.maxBytes ?? Infinity;
       for (let tries = 0; bytes.length > max && tries < 3; tries++) {
         scale *= 0.9 * Math.sqrt(max / bytes.length);
         shot = await capture(panel, { ...base, scale });
-        bytes = await pngBytes(shot.canvas);
+        bytes = pictureBytes(shot.canvas, 'image/png');
       }
       if (bytes.length <= max) {
         png = bytes;

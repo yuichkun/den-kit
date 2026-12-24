@@ -143,7 +143,7 @@ export interface SeenResult {
   reason?: string;
 }
 export interface Picture {
-  png: Uint8Array | null;
+  png: Uint8Array;
   width: number;
   height: number;
   palette: Array<{ color: string; share: number }>;
@@ -1045,8 +1045,8 @@ export class LlmWorkspace {
         : '';
     return {
       success: true,
-      text: `Picture ${id}${where}: ${asset.width ?? seen.width}×${asset.height ?? seen.height}. Main colours: ${palette}.${this.deps.images && seen.png ? ' The picture is attached.' : ''}`,
-      imageDataUrl: this.deps.images && seen.png ? pngDataUrl(seen.png) : undefined,
+      text: `Picture ${id}${where}: ${asset.width ?? seen.width}×${asset.height ?? seen.height}. Main colours: ${palette}.${this.deps.images ? ' The picture is attached.' : ''}`,
+      imageDataUrl: this.deps.images ? pngDataUrl(seen.png) : undefined,
     };
   }
 

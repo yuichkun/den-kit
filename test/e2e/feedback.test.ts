@@ -169,6 +169,24 @@ it('takes the page before the form shows, signs in from the form and sends what 
   }
 });
 
+it('shows the form with the picture of the page while the page is never idle', async () => {
+  const { page, errors } = await openApp();
+  try {
+    await page.evaluate(() => {
+      // The browser puts these off until the page is idle.
+      OffscreenCanvas.prototype.convertToBlob = () => new Promise(() => {});
+      HTMLCanvasElement.prototype.toBlob = () => {};
+    });
+    await page.getByTestId('feedback-open').click();
+    const dialog = form(page);
+    await dialog.waitFor();
+    assert.ok(await dialog.getByRole('checkbox', { name: /screenshot/i }).isChecked());
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
 it('opens with the draft the AI wrote, leaves the keyboard in the prompt, and sends the AI chat', async () => {
   const { page, errors, files, sent } = await openApp();
   try {

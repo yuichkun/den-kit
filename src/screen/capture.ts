@@ -421,13 +421,3 @@ export async function capture(root: HTMLElement, options: CaptureOptions): Promi
     dispose();
   }
 }
-
-export async function pngBytes(
-  canvas: HTMLCanvasElement,
-  signal?: AbortSignal,
-): Promise<Uint8Array> {
-  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
-  signal?.throwIfAborted();
-  if (!blob) throw new Error('Could not make a PNG of the plugin.');
-  return new Uint8Array(await blob.arrayBuffer());
-}

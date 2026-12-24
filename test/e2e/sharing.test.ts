@@ -345,7 +345,8 @@ it('distinguishes compiler, project and preview failures without exposing intern
   await alert.filter({ hasText: /could not build the code parts/i }).waitFor();
   await page.evaluate(() => {
     window.__kit.pod!.buildParts = async () => ({ 'index.html': new Uint8Array([1]) });
-    HTMLCanvasElement.prototype.toBlob = done => done(null);
+    // What the browser gives when it cannot encode a canvas.
+    HTMLCanvasElement.prototype.toDataURL = () => 'data:,';
   });
   await update.click();
   await alert.filter({ hasText: /link preview failed/i }).waitFor();
@@ -411,7 +412,7 @@ it('shows the current step, ends stalled waits and ignores late results after ca
   await page.evaluate(() => {
     (window as any).finishBuild();
     window.__kit.pod!.buildParts = async () => ({ 'index.html': new Uint8Array([1]) });
-    HTMLCanvasElement.prototype.toBlob = () => {};
+    HTMLImageElement.prototype.decode = () => new Promise(() => {});
   });
   await update.click();
   await progress.filter({ hasText: /step 5 of 5.*drawing the link preview/i }).waitFor();

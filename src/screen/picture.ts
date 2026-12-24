@@ -1,9 +1,10 @@
 // A picture made small enough to hand over (to the AI), with its main colours:
 // a reference photo or sketch the person gave says "make it look like this",
 // and the palette says it in numbers too, for models that cannot see.
+import { pictureBytes } from './encode.ts';
 
 export interface PictureView {
-  png: Uint8Array | null;
+  png: Uint8Array;
   width: number;
   height: number;
   palette: Array<{ color: string; share: number }>;
@@ -95,9 +96,8 @@ export async function viewPicture(url: string, maxSide = 768): Promise<PictureVi
   const colors = palette(
     small.getContext('2d')!.getImageData(0, 0, small.width, small.height).data,
   );
-  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
   return {
-    png: blob ? new Uint8Array(await blob.arrayBuffer()) : null,
+    png: pictureBytes(canvas, 'image/png'),
     width: w,
     height: h,
     palette: colors,
