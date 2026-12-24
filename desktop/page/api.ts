@@ -6,6 +6,7 @@ import type {
   Allowed,
   AppBuild,
   DeviceFacts,
+  OpenedContents,
   PageRect,
   UpdateStatus,
 } from '../../src/host/index.ts';
@@ -44,6 +45,17 @@ export interface DesktopAPI {
   fetch(url: string, maxBytes: number): Promise<{ bytes: Uint8Array; type: string; url: string }>;
   /** The active frame's network and device permissions (desktop/window-rules.ts). */
   workPermissions(origin: string, allowed: Allowed | null): Promise<void>;
+  /** The files the person opens with den-kit from their system (desktop/open-requests.ts). */
+  openedFiles: {
+    news(): Promise<OpenedNews>;
+    read(id: string, maxBytes: number): Promise<OpenedContents>;
+    done(id: string): Promise<void>;
+  };
+}
+/** The file to open, told once, and the names of the files refused since the page last asked. */
+export interface OpenedNews {
+  file: { id: string; name: string } | null;
+  refused: string[];
 }
 /** Only the body bytes and ordinary HTTP fields can cross the preload bridge. */
 type Message = { headers: [string, string][]; body: Uint8Array<ArrayBuffer> | null };

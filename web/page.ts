@@ -99,6 +99,7 @@ const host: Host = {
   fetch: browserFetch,
   audio: audio ?? absent(),
   consent: sending.consent,
+  openedFiles: absent(),
   lifecycle: absent(),
   video: pageVideo(),
   // A browser asks the person before each picture of a page.

@@ -656,8 +656,8 @@ input[type='range'] {
   z-index: 50;
   max-width: 440px;
 }
-/* Keep feedback from file operations visible above the start screen without blocking its controls. */
-.toasts.recovering {
+/* Keep feedback visible above the start screen and the start overlay without blocking them. */
+.toasts.raised {
   z-index: 1101;
   right: 14px;
   pointer-events: none;

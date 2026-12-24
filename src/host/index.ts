@@ -75,6 +75,8 @@ export interface Host {
   sandbox: Sandbox | Absent;
   /** Files from URLs for asset import. */
   fetch: Fetch | Absent;
+  /** Files the person opens with den-kit from their system, such as with a double-click. */
+  openedFiles: OpenedFiles | Absent;
   /** den-kit's sound inside the host's own audio; without it den-kit plays through the computer's devices. */
   audio: HostAudio | Absent;
   /** Keeping the person's answer about usage data and crash reports, and sending what it allows; without it nothing is sent. */
@@ -160,6 +162,31 @@ export interface Sandbox {
 export interface Fetch {
   /** A file from a public address, up to `maxBytes`; refused for private addresses, redirects included. */
   get(url: string, maxBytes: number): Promise<{ bytes: Uint8Array; type: string; url: string }>;
+}
+
+/** What reading an opened file gave; `bytes` of one that is too large is its size. */
+export type OpenedContents =
+  | { readonly is: 'read'; readonly bytes: Uint8Array }
+  | { readonly is: 'too-large'; readonly bytes: number }
+  | { readonly is: 'unreadable' };
+
+/** A file the person opens with den-kit from their system. */
+export interface OpenedFile {
+  /** Its name, without its folder. */
+  readonly name: string;
+  /** Its contents, up to `maxBytes`. They can be read once. */
+  read(maxBytes: number): Promise<OpenedContents>;
+}
+
+export interface OpenedFiles {
+  /**
+   * Gives den-kit the files one at a time: a file opened before the promise of `open` settles is not kept for
+   * later, only its name is given to `refused`. The first file opened before den-kit listens waits for it.
+   */
+  onOpen(listener: {
+    open(file: OpenedFile): Promise<void>;
+    refused(name: string): void;
+  }): () => void;
 }
 
 /** A part of den-kit's page, in CSS pixels. */

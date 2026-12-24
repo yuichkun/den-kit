@@ -8,6 +8,8 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { readPublishedPart } from './desktop-shell.ts';
+import { denKitRunning, listProcesses } from './clean-desktop.ts';
+import { checkOpening } from './desktop-open.ts';
 import { packagedApp as defaultPackagedApp, packagedLayout } from './desktop-paths.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -28,6 +30,8 @@ const packaged = process.argv.includes('--packaged') || !!appPath;
 const quick = process.argv.includes('--quick');
 if (delay && (!real || quick || checkPod))
   throw Error('--delay requires --real without --quick or --check-pod.');
+// macOS can hand a file to any den-kit that runs, such as the person's own.
+const canOpenFiles = packaged && !(process.platform === 'darwin' && denKitRunning(listProcesses()));
 const profile = mkdtempSync(join(tmpdir(), 'den-kit-electron-check-'));
 const liveProject = checkPod || (real && !quick);
 let podDiskCheck: { persistent: boolean; rebootMs: number; packagesReused: boolean } | undefined;
@@ -41,20 +45,21 @@ const checkPort = await new Promise<number>((resolvePort, reject) => {
     server.close(error => (error ? reject(error) : resolvePort(port)));
   });
 });
-const launch = () =>
+const profileEnv = {
+  KIT_DESKTOP_USER_DATA: profile,
+  KIT_DESKTOP_CHECK_PORT: String(checkPort),
+};
+const launch = (files: string[] = []) =>
   electron.launch({
     ...(packaged ? { executablePath: packagedApp.executable } : {}),
     args: [
       ...(packaged ? [] : [join(root, '.desktop-build/app')]),
       '--use-fake-device-for-media-stream',
       '--use-fake-ui-for-media-stream',
+      ...files,
     ],
     cwd: root,
-    env: {
-      ...process.env,
-      KIT_DESKTOP_USER_DATA: profile,
-      KIT_DESKTOP_CHECK_PORT: String(checkPort),
-    },
+    env: { ...process.env, ...profileEnv },
     timeout: 60000,
   });
 
@@ -805,6 +810,10 @@ async function checkDesktop() {
   }
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ persistence: 'passed' }));
+  if (canOpenFiles) {
+    await app.close();
+    await checkOpening({ app: packagedApp, env: profileEnv, launch, folder: profile });
+  } else if (packaged) console.log('Quit den-kit to check opening work files too.');
   writeFileSync(
     join(profile, 'report.json'),
     JSON.stringify(

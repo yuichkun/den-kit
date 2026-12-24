@@ -260,6 +260,8 @@ After packaging the desktop app, `vp run desktop:check` verifies it with an
 isolated profile. CI uses `--check-pod` on macOS and Windows to start BrowserPod,
 install dependencies, publish a Vite build and run commands in the packaged app.
 The check reopens the app and switches works to verify persistence, isolation and undo.
+It also opens work files through the system. On macOS, which can hand them to any den-kit
+that runs, it does so only while no other den-kit is open.
 Use `--real` for a longer exercise including live edits. These checks require access to BrowserPod
 and the npm registry.
 Run `vp run desktop:check --real --delay`

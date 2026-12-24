@@ -6,7 +6,7 @@ export function nativeAPI(
   commit: string | null = null,
 ): string {
   return `(() => {
-    const fixture = window.__desktopTest = { info: ${JSON.stringify(initial)}, calls: [], captures: [], holdCapture: false, finishCapture: null, captureResult: null };
+    const fixture = window.__desktopTest = { info: ${JSON.stringify(initial)}, calls: [], captures: [], holdCapture: false, finishCapture: null, captureResult: null, opened: { file: null, refused: [] }, contents: async () => ({ is: 'unreadable' }) };
     window.denKitShell = {
       account: {
         webOrigin: 'https://page.test',
@@ -42,6 +42,19 @@ export function nativeAPI(
         };
       })(),
       workPermissions: async () => {},
+      // A test sets \`opened\` and dispatches den-kit:opened, as the main process does; \`contents\` answers a read.
+      openedFiles: {
+        news: async () => {
+          const news = fixture.opened;
+          fixture.opened = { file: null, refused: [] };
+          return news;
+        },
+        read: async (id, maxBytes) => {
+          fixture.calls.push('read:' + id);
+          return fixture.contents(maxBytes);
+        },
+        done: async id => { fixture.calls.push('done:' + id); },
+      },
       fetch: async () => { throw new Error('No network in this test.'); },
       capturePage: async rect => {
         fixture.captures.push(structuredClone(rect));

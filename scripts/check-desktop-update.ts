@@ -1,6 +1,7 @@
 // Desktop update check: an installed older den-kit finds, downloads and installs two newer versions through the
 // real updater, the first when den-kit quits normally (without reopening it) and the second through Restart now, and
-// keeps the work and settings. Windows also tests a publisher-pinned app rejecting an unsigned update.
+// keeps the work and settings. Windows also tests a publisher-pinned app rejecting an unsigned update. On a Mac the
+// older den-kit declares no work files, and the updated one declares them and opens the ones macOS hands it.
 // It builds the versions locally and serves them from 127.0.0.1, so no release is published and
 // the person's own den-kit profile is never used. Squirrel.Mac installs only signed updates, so a
 // Developer ID Application identity must be available for the Mac check. Windows uses per-user NSIS test packages. Run `vp run desktop:build` first.
@@ -31,6 +32,7 @@ import { parseVersion } from './release-version.ts';
 import type { MacArch } from './mac-arch.ts';
 import { waitForShell } from './desktop-shell.ts';
 import { denKitRunning, listProcesses } from './clean-desktop.ts';
+import { checkOpening } from './desktop-open.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const stagedPackage = join(root, '.desktop-build/app/package.json');
@@ -85,11 +87,19 @@ async function build(version: string, output: string) {
     return;
   }
   writeFileSync(stagedPackage, JSON.stringify({ ...JSON.parse(staged), version }, null, 2));
+  const opensNoFiles = join(work, 'opens-no-files.json');
+  writeFileSync(
+    opensNoFiles,
+    JSON.stringify({
+      extends: './electron-builder.yml',
+      mac: { extendInfo: { CFBundleDocumentTypes: null } },
+    }),
+  );
   execFileSync(
     join(root, 'node_modules/.bin/electron-builder'),
     [
       '--config',
-      'electron-builder.yml',
+      version === older ? opensNoFiles : 'electron-builder.yml',
       '--mac',
       'zip',
       `--${arch}`,
@@ -117,6 +127,23 @@ const bundleVersion = (app: string) =>
         ['-c', 'Print :CFBundleShortVersionString', join(app, 'Contents/Info.plist')],
         { encoding: 'utf8' },
       ).trim();
+/** Whether this Mac app declares work files as documents that it opens. */
+const declaresWorkFiles = (app: string) => {
+  try {
+    const extension = execFileSync(
+      '/usr/libexec/PlistBuddy',
+      [
+        '-c',
+        'Print :CFBundleDocumentTypes:0:CFBundleTypeExtensions:0',
+        join(app, 'Contents/Info.plist'),
+      ],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    return extension.trim() === 'denkit';
+  } catch {
+    return false;
+  }
+};
 
 const app = windows ? join(work, 'installed') : join(work, 'installed', 'den-kit.app');
 let server: ReturnType<typeof createHttpServer> | undefined;
@@ -181,12 +208,12 @@ try {
   const feedPort = await new Promise<number>(done =>
     server!.listen(0, '127.0.0.1', () => done((server!.address() as { port: number }).port)),
   );
-  const env = {
-    ...process.env,
+  const profileEnv = {
     KIT_DESKTOP_USER_DATA: join(work, 'profile'),
     KIT_DESKTOP_CHECK_PORT: String(await freePort()),
     KIT_DESKTOP_UPDATE_URL: `http://127.0.0.1:${feedPort}/`,
   };
+  const env = { ...process.env, ...profileEnv };
   // Only synthetic credentials in the test profile. No requests go to a provider.
   const aiDirectory = join(env.KIT_DESKTOP_USER_DATA, 'ai');
   mkdirSync(aiDirectory, { recursive: true });
@@ -342,6 +369,7 @@ try {
   serve(second);
   step(`installed ${older}; serving ${second} from 127.0.0.1`);
   let { launched, page } = await launch();
+  if (!windows) assert.ok(!declaresWorkFiles(app), `${older} must not declare work files yet.`);
   await verifyProfile(launched, page);
   if (await page.getByTestId('start-screen').isVisible())
     await page
@@ -436,6 +464,16 @@ try {
   }
   await launched.close();
   running = undefined;
+  if (!windows) {
+    assert.ok(declaresWorkFiles(app), `${third} must declare work files.`);
+    step(`opening work files with ${third}`);
+    await checkOpening({
+      app: packagedLayout(app),
+      env: profileEnv,
+      launch: async () => (await launch()).launched,
+      folder: work,
+    });
+  }
   assert.equal(readFileSync(connections, 'utf8'), routes);
   assert.equal(bundleVersion(app), third);
   assert.deepEqual(after, { version: third, name: 'Update check work' });
@@ -449,6 +487,7 @@ try {
       settings: 'theme, model, account and key preserved',
       served: [...new Set(requests)],
       work: 'kept after both installs',
+      workFiles: windows ? undefined : 'declared only after the update, and opened',
       rejectedUnsignedUpdate: windows ? fourth : undefined,
     }),
   );

@@ -2,8 +2,8 @@
 // (desktop/preload.ts) gives the page the local bridge token, what the release says about the data
 // den-kit may send, the device's facts, and the app's own services (account, updates,
 // pictures of the window, storage in the app's data folder, work permissions,
-// files from URLs); this file turns them into the Host (src/host), with the person's answer
-// about that data (consent/page.ts), and starts the editor.
+// files from URLs, files opened from the system); this file turns them into the Host (src/host),
+// with the person's answer about that data (consent/page.ts), and starts the editor.
 import configuredWorkspace from 'virtual:kit-workspace';
 import type { Absent, Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
 import { absent, isAbsent } from '../../src/host/part.ts';
@@ -12,6 +12,7 @@ import { editorAI } from './ai.ts';
 import { BridgeClient } from './bridge-client.ts';
 import { desktopStorage } from './storage.ts';
 import { desktopAccount } from './account.ts';
+import { desktopOpenedFiles } from './opened-files.ts';
 import { workSandbox } from '../../sandbox/page.ts';
 import { pagePicture, windowCapture } from './window-capture.ts';
 import { pageVideo } from './page-video.ts';
@@ -106,6 +107,7 @@ const host: Host = {
   fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },
   audio: absent(),
   consent: sending.consent,
+  openedFiles: desktopOpenedFiles(shell, listener => listen('den-kit:opened', listener)),
   lifecycle,
   video: pageVideo(),
   picture: pagePicture(rect => shell.capturePage(rect)),

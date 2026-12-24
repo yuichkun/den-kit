@@ -325,6 +325,7 @@ goes with it.
 | Workspace      | A pod that runs the work's files as a web project                                                                                                                                              | BrowserPod with a separate disk for each work.                                      |
 | Sandbox        | An isolated origin for each work's code parts and a service worker that serves files from the editor. See [Code in a work](#code-in-a-work) for network and device limits.                     | Fixed files on the local server and [window rules](../desktop/window-rules.ts)      |
 | Fetch          | Getting a file from a URL for asset import, from public addresses only and up to a size limit                                                                                                  | The main process                                                                    |
+| Opened files   | The work file the person opens with den-kit from their system, one at a time: its name, and its contents once, up to a size limit                                                              | The main process ([open-requests.ts](../desktop/open-requests.ts))                  |
 | Screen capture | Pictures of den-kit as the person sees it                                                                                                                                                      | A capture of the app's own window                                                   |
 | Page video     | A video of den-kit's own page and of nothing else, for a recording                                                                                                                             | The app's own window, without asking                                                |
 | Page picture   | A picture of den-kit's own page as the person sees it, taken at once and without asking the person, for the feedback they send                                                                 | A capture of the app's own window                                                   |
@@ -338,8 +339,8 @@ goes with it.
 Other hosts implement the same interfaces. The [README](../README.md) lists the
 available desktop builds.
 
-A host may lack AI, Account, Workspace, Sandbox, Fetch, Screen capture, Page video, Page
-picture, Host audio, Consent or Lifecycle, and may say why. One table ([availability.ts](../src/host/availability.ts))
+A host may lack AI, Account, Workspace, Sandbox, Fetch, Opened files, Screen capture, Page
+video, Page picture, Host audio, Consent or Lifecycle, and may say why. One table ([availability.ts](../src/host/availability.ts))
 decides what den-kit then offers and what it shows in place of the rest: each feature that
 is not there everywhere names what it needs from the host, the browser or the person's
 account, and den-kit's code asks the table instead of
