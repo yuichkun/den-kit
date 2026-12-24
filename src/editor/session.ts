@@ -311,6 +311,8 @@ export class KitSession {
   canLeave = () => true;
   /** The Sound view adds where its modules are drawn (boxes in the patch's positions), for reading sketches; out of sight, where they are now at the sizes it last drew. */
   patchBoxes: (() => Record<string, Box>) | null = null;
+  /** The pan and zoom the Sound view opens the patch at: as the person left it for another view, or null to fit the patch in view. */
+  patchView: () => { x: number; y: number; zoom: number } | null = () => null;
   /** Pictures of den-kit as the person sees it, once they let the AI see the screen. */
   readonly screen: ScreenShare;
   /** The person's rough sketch over each view: marks for the AI, not part of the work and not in the undo history. */

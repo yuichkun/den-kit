@@ -22,6 +22,7 @@ import { Background } from '@vue-flow/background';
 import '@vue-flow/core/dist/style.css';
 import '@vue-flow/core/dist/theme-default.css';
 import { createsCycle } from '../work/scope.ts';
+import type { Transaction } from '../work/history.ts';
 import type { Intent } from '../work/ops.ts';
 import { assetsOf } from '../work/ui.ts';
 import { typeOfPath } from '../work/files.ts';
@@ -745,19 +746,24 @@ const measured = computed(
       return !!node?.dimensions.width && !!node.dimensions.height && !!node.handleBounds;
     }),
 );
+/** The pan and zoom the person comes back to from another view; null: the patch is fitted in view. */
+const kept = session.patchView();
 /**
  * How far the view zooms out: to 20%, or as far as it takes to see every module shown, with the
- * widest padding a fit uses, so that a fit always shows them all.
+ * widest padding a fit uses, so that a fit always shows them all. Until the modules are drawn, as
+ * far as the person had zoomed out.
  */
 const minZoom = computed(() => {
   const { width, height } = flow.dimensions.value;
   const drawn = flow.getNodes.value.filter(n => n.dimensions.width && n.dimensions.height);
-  if (!width || !height || !drawn.length) return 0.2;
+  if (!width || !height || !drawn.length) return Math.min(0.2, kept?.zoom ?? 1);
   const all = getTransformForBounds(getRectOfNodes(drawn), width, height, 0, 1, 0.12);
   return Math.min(0.2, all.zoom);
 });
 /** The fit waiting for the modules to be drawn; a later one replaces it. */
 const waitingFit = shallowRef<FitViewParams | null>(null);
+/** When the last fit has moved the view all the way. */
+let fitted = 0;
 let unmounted = false;
 /**
  * Fits the modules in view once they are drawn with their final sizes: measured, with den-kit's
@@ -777,6 +783,7 @@ watch(
     await new Promise(requestAnimationFrame);
     if (unmounted || waitingFit.value !== params) return;
     waitingFit.value = null;
+    fitted = performance.now() + (params.duration ?? 0);
     void flow.fitView(params);
   },
   { flush: 'post' },
@@ -784,7 +791,7 @@ watch(
 watch(
   () => session.loadEpoch.value,
   () => fitWhenDrawn({ padding: 0.08, maxZoom: 1 }),
-  { immediate: true },
+  { immediate: !kept },
 );
 // An LLM request lands step by step: refit at most every 1.5 s.
 let lastFit = 0;
@@ -840,6 +847,24 @@ function keptBoxes() {
         }),
     );
 }
+/**
+ * Out of sight: the pan and zoom the person left the patch at. Null, to fit the patch in view, when
+ * a fit was not done yet, and once it is another work or part or an AI added modules to it.
+ */
+function keptView(): typeof session.patchView {
+  if (waitingFit.value || performance.now() < fitted) return () => null;
+  const viewport = { ...flow.viewport.value };
+  const { revision } = session.doc.value;
+  const shown = () => [session.loadEpoch.value, ...session.partPath.value].join('/');
+  const left = shown();
+  const addedByAI = (tx: Transaction) =>
+    tx.author.kind === 'ai-llm' &&
+    tx.ops.some((op, i) => {
+      const node = op.op === 'addNode' && session.doc.value.nodes[op.node.id];
+      return node && here(node) && tx.stamps![i]! > revision;
+    });
+  return () => (shown() === left && !session.history.entries().some(addedByAI) ? viewport : null);
+}
 /** Drawing on the patch: the pen is in hand while the person looks at the patch. */
 const inking = computed(() => !!session.inking.value && session.seeing.value.view === 'sound');
 onMounted(() => {
@@ -863,6 +888,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onEnter, true);
   if (session.viewDetails === viewDetails) session.viewDetails = null;
   if (session.patchBoxes === patchBoxes) session.patchBoxes = keptBoxes();
+  session.patchView = keptView();
 });
 defineExpose({ openPalette, fit });
 </script>
@@ -894,6 +920,7 @@ defineExpose({ openPalette, fit });
         :apply-default="false"
         :delete-key-code="null"
         :pan-activation-key-code="null"
+        :default-viewport="kept ?? undefined"
         :min-zoom="minZoom"
         :max-zoom="MAX_ZOOM"
         :selection-key-code="true"
