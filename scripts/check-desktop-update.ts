@@ -1,7 +1,8 @@
 // Desktop update check: an installed older den-kit finds, downloads and installs two newer versions through the
 // real updater, the first when den-kit quits normally (without reopening it) and the second through Restart now, and
-// keeps the work and settings. Windows also tests a publisher-pinned app rejecting an unsigned update. The older
-// den-kit opens no files, and the updated one opens work files from Finder or Explorer, until Windows uninstalls it.
+// keeps the work and settings. Windows also tests a publisher-pinned app rejecting an unsigned update. On a Mac the
+// older den-kit declares no work files, and the updated one declares them and opens the ones macOS hands it. On
+// Windows, Explorer offers only the updated one for them, which opens them, and forgets it once it is uninstalled.
 // It builds the versions locally and serves them from 127.0.0.1, so no release is published and
 // the person's own den-kit profile is never used. Squirrel.Mac installs only signed updates, so a
 // Developer ID Application identity must be available for the Mac check. Windows uses per-user NSIS test packages. Run `vp run desktop:build` first.
@@ -32,7 +33,7 @@ import { parseVersion } from './release-version.ts';
 import type { MacArch } from './mac-arch.ts';
 import { waitForShell } from './desktop-shell.ts';
 import { denKitRunning, listProcesses } from './clean-desktop.ts';
-import { checkOpening, inSystem, macOpen, offers } from './desktop-open.ts';
+import { checkOpening, inExplorer, offers } from './desktop-open.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const stagedPackage = join(root, '.desktop-build/app/package.json');
@@ -78,6 +79,7 @@ async function build(version: string, output: string) {
       config: {
         extends: './electron-builder.yml',
         ...config,
+        // The older installer registers no work files.
         nsis: { ...config.nsis, include: version === older ? null : undefined },
         directories: { output },
         extraMetadata: { ...config.extraMetadata, version },
@@ -128,6 +130,23 @@ const bundleVersion = (app: string) =>
         ['-c', 'Print :CFBundleShortVersionString', join(app, 'Contents/Info.plist')],
         { encoding: 'utf8' },
       ).trim();
+/** Whether this Mac app declares work files as documents that it opens. */
+const declaresWorkFiles = (app: string) => {
+  try {
+    const extension = execFileSync(
+      '/usr/libexec/PlistBuddy',
+      [
+        '-c',
+        'Print :CFBundleDocumentTypes:0:CFBundleTypeExtensions:0',
+        join(app, 'Contents/Info.plist'),
+      ],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    return extension.trim() === 'denkit';
+  } catch {
+    return false;
+  }
+};
 
 const app = windows ? join(work, 'installed') : join(work, 'installed', 'den-kit.app');
 let server: ReturnType<typeof createHttpServer> | undefined;
@@ -137,7 +156,7 @@ const requests: string[] = [];
 // The app's own output, printed only when the check fails.
 const output: string[] = [];
 const step = (text: string) => console.error(`Update check: ${text}`);
-/** Runs the NSIS uninstaller of the installed test app, which cannot remove its own file. */
+/** Runs the NSIS uninstaller of the test app, which leaves itself behind. */
 function uninstall() {
   const uninstallers = readdirSync(app).filter(name => /^Uninstall .+\.exe$/i.test(name));
   if (!windowsInstalled && !uninstallers.length) return;
@@ -147,7 +166,6 @@ function uninstall() {
     'Expected the installed test app to contain one NSIS uninstaller.',
   );
   execFileSync(join(app, uninstallers[0]), ['/S', `_?=${app}`], { stdio: 'inherit' });
-  rmSync(app, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 }
 try {
   step(`building ${versions.join(', ')} for ${arch}`);
@@ -312,7 +330,7 @@ try {
     });
     assert.deepEqual(selected, { using: 'openai', settings });
   };
-  const start = async (files: string[] = []) => {
+  const launch = async (files: string[] = []) => {
     const launched = (running = await electron.launch({
       executablePath: packagedLayout(app).executable,
       args: files,
@@ -322,18 +340,15 @@ try {
     launched.on('console', message => output.push(message.text()));
     for (const stream of [launched.process().stdout, launched.process().stderr])
       stream?.on('data', data => output.push(String(data)));
-    return launched;
-  };
-  const launch = async () => {
-    const launched = await start();
     const page = await launched.firstWindow();
     await page.waitForFunction(
       () => !!(window as unknown as { __kit?: unknown }).__kit,
       undefined,
       { timeout: 60000 },
     );
-    const overlay = page.getByTestId('start-overlay');
-    if (await overlay.isVisible()) await overlay.click();
+    // den-kit asks about a file over the start overlay.
+    const start = page.getByTestId('start-overlay');
+    if (!files.length && (await start.isVisible())) await start.click();
     return { launched, page };
   };
   const readWork = (page: Page) =>
@@ -372,9 +387,10 @@ try {
   let { launched, page } = await launch();
   const workFile = join(work, 'work.denkit');
   writeFileSync(workFile, '');
-  if (!windows) macOpen(app, profileEnv); // macOS learns what this version opens, as when a person starts it.
-  assert.ok(!offers(packagedLayout(app), workFile), `${older} must not open work files yet.`);
-  const unregistered = inSystem(workFile);
+  const opensWorkFiles = () =>
+    windows ? offers(packagedLayout(app), workFile) : declaresWorkFiles(app);
+  assert.ok(!opensWorkFiles(), `${older} must not open work files yet.`);
+  const explorerBefore = windows ? inExplorer(workFile) : undefined;
   await verifyProfile(launched, page);
   if (await page.getByTestId('start-screen').isVisible())
     await page
@@ -469,29 +485,31 @@ try {
   }
   await launched.close();
   running = undefined;
+  assert.ok(opensWorkFiles(), `${third} must open work files.`);
   step(`opening work files with ${third}`);
   await checkOpening({
     app: packagedLayout(app),
     env: profileEnv,
-    launch: start,
+    launch: async files => (await launch(files)).launched,
     folder: work,
-    registered: true,
+    installed: true,
   });
   assert.equal(readFileSync(connections, 'utf8'), routes);
   assert.equal(bundleVersion(app), third);
   assert.deepEqual(after, { version: third, name: 'Update check work' });
   assert.equal(JSON.parse(readFileSync(accounts, 'utf8')), sealed[0]);
-  if (windows) {
+  if (explorerBefore) {
     assert.equal(
-      inSystem(workFile).command,
-      unregistered.command || `"${packagedLayout(app).executable}" "%1"`,
+      inExplorer(workFile).command,
+      explorerBefore.command || `"${packagedLayout(app).executable}" "%1"`,
       'A double-click must start the app that opened work files before, or else den-kit.',
     );
     step(`uninstalling ${third}`);
     uninstall();
+    rmSync(app, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
     assert.deepEqual(
-      inSystem(workFile),
-      unregistered,
+      inExplorer(workFile),
+      explorerBefore,
       'Explorer still has den-kit for work files.',
     );
   }
@@ -504,7 +522,7 @@ try {
       settings: 'theme, model, account and key preserved',
       served: [...new Set(requests)],
       work: 'kept after both installs',
-      workFiles: 'opened from the system only after the update',
+      workFiles: `${windows ? 'offered' : 'declared'} only after the update, and opened`,
       rejectedUnsignedUpdate: windows ? fourth : undefined,
     }),
   );

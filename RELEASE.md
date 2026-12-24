@@ -172,10 +172,11 @@ None of this is needed to open or test pull requests.
 - After `vp run desktop:build`, quit den-kit and run `vp run desktop:check-update`. It serves local
   builds on `127.0.0.1` and installs updates on ordinary quit and through **Restart now**. It checks
   the complete instrument, theme, model settings and connection files in an isolated profile.
-  The first version opens no files, and the last one must open work files from Finder or Explorer.
+  On macOS, the first version declares no work files, and the last one must declare them and open
+  the ones macOS hands it. On Windows, Explorer must not offer the first version for work files. It
+  must offer the last one, which must open them, and forget it once it is uninstalled.
   Windows uses its own test identity and cache. It also checks that credentials encrypted with
-  Windows secure storage can be decrypted after each update, and that Explorer forgets the app
-  once it is uninstalled. All credentials are synthetic.
+  Windows secure storage can be decrypted after each update. All credentials are synthetic.
   The third Windows build requires a test publisher for updates and must reject the fourth unsigned
   installer. Test the transition with a real signed installer when a certificate is available.
   The Mac check needs a Developer ID Application identity and shares updater caches with the

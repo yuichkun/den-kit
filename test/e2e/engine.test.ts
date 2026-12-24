@@ -1197,7 +1197,7 @@ settle((0, eval)("import('/package.json?codebox-probe', { with: { type: 'json' }
     const { page } = await openKit(h);
     await waitCompiled(page);
     await page.click('[data-testid=patch-name]');
-    await page.keyboard.press('Control+a');
+    await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type('My first synth');
     assert.equal(await kit(page, k => k.doc.value.name), 'Bass', 'not entered yet');
     await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));

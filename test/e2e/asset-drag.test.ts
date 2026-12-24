@@ -151,7 +151,7 @@ it('places a Sampler inside a zoomed part and previews only a single-sound repla
     }, id);
   const before = await state();
   await kick.click();
-  await hat.click({ modifiers: ['Control'] });
+  await hat.click({ modifiers: ['ControlOrMeta'] });
   await kick.dragTo(target);
   await page.getByTestId('toast').filter({ hasText: 'Drop one sound' }).waitFor();
   assert.deepEqual(await state(), before);

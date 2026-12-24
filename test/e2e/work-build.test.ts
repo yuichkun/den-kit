@@ -56,7 +56,10 @@ test(
       await page.waitForSelector('[data-code-state=ready]');
       await label('Tint');
       await codeTab.click();
-      await shell.fill("sed -i 's/Tint/Shade/' " + file);
+      // The pod's stand-in runs the command with this computer's sed. A Mac's takes the suffix
+      // of a backup after -i, and an empty one for none.
+      const inPlace = process.platform === 'darwin' ? "sed -i ''" : 'sed -i';
+      await shell.fill(inPlace + " 's/Tint/Shade/' " + file);
       await shell.press('Enter');
       await uiTab.click();
       await label('Shade');

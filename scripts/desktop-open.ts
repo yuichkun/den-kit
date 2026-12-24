@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type ElectronApplication, type Locator, type Page } from 'playwright';
 import { emptyDocument } from '../src/work/schema.ts';
@@ -15,7 +16,7 @@ const mac = process.platform === 'darwin';
 const TIMEOUT = 60000;
 
 /** Has macOS open this app, with a file or without one, whatever app the person opens such files with. */
-export const macOpen = (
+const macOpen = (
   app: string,
   env: Record<string, string>,
   files: string[] = [],
@@ -42,42 +43,45 @@ function run([file]) {
     icon: 'data:image/png;base64,' + ObjC.unwrap(png.base64EncodedStringWithOptions(0)),
   });
 }`;
+/**
+ * The file as macOS reports it: the apps in Finder's Open With, and the icon. Finder itself can still draw another
+ * icon: the one it drew before den-kit could open such files, until Finder starts again, or a generic one while
+ * macOS prefers another den-kit that declares no work files.
+ */
+const inFinder = (file: string): { apps: string[]; icon: string } =>
+  JSON.parse(
+    execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', FINDER, file], {
+      encoding: 'utf8',
+    }),
+  );
 const EXPLORER = `
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -ReferencedAssemblies System.Drawing -Path $env:CHECK_EXPLORER
 $file = $env:CHECK_FILE
 @{
   apps = [Explorer]::Apps($file)
+  icon = [Explorer]::Icon($file)
   command = [Explorer]::Command($file)
   type = [Explorer]::TypeName($file)
-  icon = [Explorer]::Icon($file)
 } | ConvertTo-Json -Compress`;
-/**
- * The file as macOS or Windows reports it: the apps in Open With, the icon and, on Windows, what a double-click runs
- * and the name of the file's type. Finder itself can still draw another icon: the one it drew before den-kit could open
- * such files, until Finder starts again, or a generic one while macOS prefers another den-kit that declares no work
- * files.
- */
-export const inSystem = (
+/** The file as Explorer has it: the apps in its Open With, the icon, what a double-click runs, and its type's name. */
+export const inExplorer = (
   file: string,
-): { apps: string[]; icon: string; command?: string; type?: string } =>
+): { apps: string[]; icon: string; command: string; type: string } =>
   JSON.parse(
-    mac
-      ? execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', FINDER, file], {
-          encoding: 'utf8',
-        })
-      : execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', EXPLORER], {
-          env: {
-            ...process.env,
-            CHECK_EXPLORER: fileURLToPath(new URL('explorer.cs', import.meta.url)),
-            CHECK_FILE: file,
-          },
-          encoding: 'utf8',
-        }),
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', EXPLORER], {
+      env: {
+        ...process.env,
+        CHECK_EXPLORER: fileURLToPath(new URL('explorer.cs', import.meta.url)),
+        CHECK_FILE: file,
+      },
+      encoding: 'utf8',
+    }),
   );
+const inSystem = mac ? inFinder : inExplorer;
 /**
  * Whether Finder or Explorer has this app in the file's Open With. One folder can have two paths: /var and
- * /private/var on macOS, and a short one on Windows.
+ * /private/var on a Mac, and a short one such as C:\Users\RUNNER~1 on Windows.
  */
 export function offers(app: PackagedApp, file: string): boolean {
   const real = (path: string) => (existsSync(path) ? realpathSync.native(path) : path);
@@ -103,21 +107,21 @@ async function question(page: Page, file: string, work: string): Promise<Locator
 }
 
 /**
- * `launch` starts the closed app on an isolated profile, which `env` names. The work files go to `folder`. The system
- * knows a `registered` app: macOS from the first time it opens the app, and Windows once the app is installed.
+ * `launch` starts the closed app on an isolated profile, which `env` names. The work files go to `folder`. Explorer
+ * offers the app only once it is `installed`.
  */
 export async function checkOpening({
   app,
   env,
   launch,
   folder,
-  registered = mac,
+  installed = false,
 }: {
   app: PackagedApp;
   env: Record<string, string>;
   launch: (files?: string[]) => Promise<ElectronApplication>;
   folder: string;
-  registered?: boolean;
+  installed?: boolean;
 }) {
   const files = join(folder, '作品 の フォルダ');
   mkdirSync(files, { recursive: true });
@@ -166,7 +170,9 @@ export async function checkOpening({
   } finally {
     await started.close();
   }
-  if (registered) {
+  // macOS leaves an app that is in the temporary folder out of a file's Open With, so what Finder offers is
+  // checked only for an app outside it, and what Explorer offers only for an installed one.
+  if (mac ? !realpathSync(app.app).startsWith(realpathSync(tmpdir()) + sep) : installed) {
     const [archive, unknown] = ['archive.zip', 'file.den-kit-unknown'].map(name => {
       const path = join(files, name);
       writeFileSync(path, '');
