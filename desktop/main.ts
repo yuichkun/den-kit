@@ -30,7 +30,7 @@ import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo, DesktopRuntime } from './page/api.ts';
 import { allowsCrashes, CONSENT_KEY, readKept } from '../consent/answers.ts';
 import { crashRelease, type Redaction } from '../consent/crash-report.ts';
-import type { DeviceFacts } from '../consent/header.ts';
+import type { DeviceFacts } from '../src/host/index.ts';
 import { dataSettings } from '../consent/settings.ts';
 import { CrashReports } from './crash-reports.ts';
 import { DATA_LIST_URL } from '../src/host/consent.ts';

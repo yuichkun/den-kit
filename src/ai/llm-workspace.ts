@@ -124,6 +124,8 @@ export interface WorkspaceDeps {
   seen?(view?: 'plugin' | 'patch' | 'window'): Promise<SeenResult>;
   /** A file from a public URL, kept as an asset would be but not yet in the work (absent: den-kit cannot fetch here). */
   importFile?(url: string, name?: string): Promise<{ asset: AssetMeta; url: string }>;
+  /** The draft of the feedback the person can send to the people who make den-kit (absent: den-kit takes none here). */
+  feedback?: { read(): string; write(text: string): void } | null;
 }
 export interface SeenResult {
   /** What the person is looking at, in words. */
@@ -226,6 +228,26 @@ export class LlmWorkspace {
     this.started = deps.read().revision;
   }
 
+  /** kit_feedback_draft: the draft as it is, or a new one in its place. Sending stays with the person. */
+  private feedbackDraft(text: unknown): ToolOutput {
+    const draft = this.deps.feedback;
+    if (!draft)
+      return { success: false, text: 'den-kit has no feedback form here, so there is no draft.' };
+    if (text === undefined) {
+      this.steps.push('read the feedback draft');
+      const now = draft.read();
+      return { success: true, text: now ? `The draft:\n${now}` : 'The draft is empty.' };
+    }
+    if (typeof text !== 'string' || !text.trim())
+      return { success: false, text: '"text" is the whole draft, in plain text.' };
+    this.steps.push(draft.read() ? 'rewrote the feedback draft' : 'wrote the feedback draft');
+    draft.write(text);
+    return {
+      success: true,
+      text: 'The draft is in the feedback form, which is open. The person reads it there, chooses what to attach and sends it.',
+    };
+  }
+
   async call(tool: string, args: unknown): Promise<ToolOutput> {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     const deadline = this.deps.verifyEdits ? performance.now() + EDITOR_TOOL_MS : Infinity;
@@ -315,6 +337,8 @@ export class LlmWorkspace {
           );
         case 'kit_write_file':
           return await this.writeFile(a.path, a.content);
+        case 'kit_feedback_draft':
+          return this.feedbackDraft(a.text);
         case 'kit_claim_scope':
           return this.deps.claim
             ? this.deps.claim(args)

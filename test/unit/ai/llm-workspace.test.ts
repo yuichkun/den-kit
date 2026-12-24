@@ -560,6 +560,41 @@ describe('LlmWorkspace', () => {
     expect((await ws.call('kit_listen', {})).imageDataUrl).toMatch(/^data:image\/png;base64,/);
   });
 
+  it('kit_feedback_draft reads and writes the draft the person sends themselves', async () => {
+    let draft = '';
+    const opened: string[] = [];
+    const { ws, landed } = workspace({
+      feedback: {
+        read: () => draft,
+        write: text => {
+          draft = text;
+          opened.push(text);
+        },
+      },
+    });
+    expect((await ws.call('kit_feedback_draft', {})).text).toBe('The draft is empty.');
+    const wrote = await ws.call('kit_feedback_draft', { text: 'The delay clicks.' });
+    expect(wrote).toMatchObject({ success: true, text: expect.stringMatching(/sends it/) });
+    expect((await ws.call('kit_feedback_draft', {})).text).toBe('The draft:\nThe delay clicks.');
+    await ws.call('kit_feedback_draft', { text: 'The delay clicks when I turn Time.' });
+    expect(opened).toEqual(['The delay clicks.', 'The delay clicks when I turn Time.']);
+    expect(ws.steps).toEqual([
+      'read the feedback draft',
+      'wrote the feedback draft',
+      'read the feedback draft',
+      'rewrote the feedback draft',
+    ]);
+    for (const text of ['', '  ', 3])
+      expect((await ws.call('kit_feedback_draft', { text })).success).toBe(false);
+    expect(draft).toBe('The delay clicks when I turn Time.');
+    // The draft is not the work: nothing lands on the patch.
+    expect(landed).toEqual([]);
+    const without = workspace();
+    const none = await without.ws.call('kit_feedback_draft', { text: 'A wish.' });
+    expect(none).toMatchObject({ success: false, text: expect.stringMatching(/no feedback form/) });
+    expect(without.ws.steps).toEqual([]);
+  });
+
   it('kit_finish keeps the summary; unknown tools and thrown errors become failures', async () => {
     const { ws } = workspace({
       render: async () => {

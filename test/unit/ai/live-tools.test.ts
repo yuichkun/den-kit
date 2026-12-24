@@ -106,7 +106,7 @@ for (const route of ['plan', 'openai', 'anthropic', 'ollama'] as const)
         const offered = JSON.parse(requests.at(-2)!);
         const kit = offered.toolsAdded.filter((t: { name: string }) => t.name.startsWith('kit_'));
         if (!workspace) expect(JSON.stringify(kit)).not.toMatch(/kit_(read_file|write_file|bash)/);
-        expect(kit).toHaveLength(workspace ? 16 : 13);
+        expect(kit).toHaveLength(workspace ? 17 : 14);
         expect(kit.map((t: { name: string }) => t.name).sort()).toEqual(
           toolsFor(ctx)
             .map(t => t.name)

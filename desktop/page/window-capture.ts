@@ -1,7 +1,8 @@
-// Pictures of den-kit's own window, for the AI (the ScreenCapture interface).
-// The main process takes them with webContents.capturePage, which needs no OS
-// permission; the page asks for them through the preload bridge.
-import type { PageRect, Picture, ScreenCapture } from '../../src/host/index.ts';
+// Pictures of den-kit's own window: for the AI (the ScreenCapture interface), and of the whole
+// page for the feedback a person sends (PagePicture). The main process takes them with
+// webContents.capturePage, which needs no OS permission; the page asks for them through the
+// preload bridge.
+import type { PagePicture, PageRect, Picture, ScreenCapture } from '../../src/host/index.ts';
 
 export function windowCapture(capturePage: (rect: PageRect) => Promise<string>): ScreenCapture {
   return {
@@ -19,6 +20,15 @@ export function windowCapture(capturePage: (rect: PageRect) => Promise<string>):
       return fromDataUrl(url, maxSide);
     },
     onEnded: () => () => {},
+  };
+}
+
+export function pagePicture(capturePage: (rect: PageRect) => Promise<string>): PagePicture {
+  return {
+    async take(maxSide) {
+      const page = { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
+      return fromDataUrl(await capturePage(roundRect(page)), maxSide);
+    },
   };
 }
 

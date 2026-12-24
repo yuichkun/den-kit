@@ -25,6 +25,7 @@ const host = (parts: Partial<Host> = {}): Host =>
     openedFiles: absent(),
     lifecycle: absent(),
     video: absent(),
+    picture: absent(),
     ...parts,
   }) as Host;
 
@@ -83,6 +84,8 @@ describe('a feature with a need that is not met', () => {
         'ai',
         'aiConnections',
         'account',
+        'feedback',
+        'feedbackPicture',
         'soundInHost',
         'openFromSystem',
         'app',

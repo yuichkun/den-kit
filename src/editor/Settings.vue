@@ -984,8 +984,8 @@ onBeforeUnmount(() => {
             <div class="intro">
               <h3>Account</h3>
               <p class="help">
-                Your account is for sharing works by link. You can make and save works without
-                signing in.
+                Your account is for sharing works by link and for sending feedback. You can make and
+                save works without signing in.
               </p>
             </div>
             <p v-if="account.error" class="error" role="alert">{{ account.error }}</p>

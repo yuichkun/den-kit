@@ -17,7 +17,7 @@ import { browserKeys } from '../desktop/page/keys.ts';
 import { workSandbox } from '../sandbox/page.ts';
 import { readDeployment } from './deployment.ts';
 import { CONSENT_KEY, allowsCrashes, readKept } from '../consent/answers.ts';
-import { browserDevice, runFacts } from '../consent/header.ts';
+import { browserDevice, runFacts, sentDevice } from '../consent/header.ts';
 import { pageConsent } from '../consent/page.ts';
 import { webCrashReports } from './crash-reports.ts';
 
@@ -84,6 +84,7 @@ function linkedFrom(): string | undefined {
 }
 const host: Host = {
   build: version ? { version: version.content, commit: version.dataset.commit || null } : undefined,
+  about: { host: 'web', device: sentDevice(browserDevice()) },
   telemetry: record => bridge?.telemetry(record),
   storage,
   ai: bridge
@@ -101,6 +102,8 @@ const host: Host = {
   openedFiles: absent(),
   lifecycle: absent(),
   video: pageVideo(),
+  // A browser asks the person before each picture of a page.
+  picture: absent(),
   keys: browserKeys(),
 };
 const session = await startEditor(host, {

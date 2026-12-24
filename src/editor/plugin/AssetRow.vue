@@ -9,6 +9,7 @@ import { isOtherSound } from '../../work/files.ts';
 import { assetFontFamily, isFontAsset, isImageAsset, type AssetMeta } from '../../work/ui.ts';
 import { useSession } from '../context.ts';
 import { endAssetDrag } from '../asset-drag.ts';
+import { useAssetPeaks } from '../asset-peaks.ts';
 
 const props = defineProps<{
   asset: AssetMeta;
@@ -57,40 +58,11 @@ const problem = computed(() => {
   if (badImage.value) return 'Unreadable image';
   return '';
 });
-// A reopened work can have hundreds of sounds. Ask for peaks only for the
-// rows in view and drop pending requests when a row scrolls away or changes.
 const thumb = ref<HTMLButtonElement>();
-const peaks = ref<Uint8Array | null>(null);
-watch(
-  [thumb, () => props.active && audio.value && !problem.value && url.value],
-  ([row, src], _, onCleanup) => {
-    peaks.value = null;
-    if (!row || !src) return;
-    let request: AbortController | undefined;
-    const observer = new IntersectionObserver(entries => {
-      request?.abort();
-      if (!entries.at(-1)?.isIntersecting) return;
-      const controller = new AbortController();
-      request = controller;
-      void session.assets.waveform(props.asset, controller.signal).then(result => {
-        if (controller.signal.aborted) return;
-        peaks.value = result;
-        observer.disconnect();
-      });
-    });
-    observer.observe(row);
-    onCleanup(() => {
-      request?.abort();
-      observer.takeRecords();
-      observer.disconnect();
-    });
-  },
-);
-const waveform = computed(() =>
-  Array.from(peaks.value ?? [], (peak, i) => {
-    const height = Math.max(8, peak);
-    return `M${i + 0.5} -${height}V${height}`;
-  }).join(''),
+const { peaks, waveform } = useAssetPeaks(
+  thumb,
+  () => props.asset,
+  () => props.active && audio.value && !problem.value && url.value,
 );
 
 const loading = computed(

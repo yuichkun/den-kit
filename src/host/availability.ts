@@ -14,6 +14,7 @@ import type {
   HostAudio,
   Lifecycle,
   OpenedFiles,
+  PagePicture,
   PageVideo,
   Sandbox,
   Says,
@@ -79,6 +80,7 @@ const NEEDS = {
   lifecycle: (env): Lifecycle | Absent => asGiven(env.host?.lifecycle),
   pageVideo: (env): PageVideo | Worded =>
     orSays(env.host?.video, { reason: 'den-kit cannot record its screen here.' }),
+  pagePicture: (env): PagePicture | Absent => asGiven(env.host?.picture),
   videoFile: (env): true | Worded => {
     switch (env.browser.videoFile) {
       case 'yes':
@@ -114,6 +116,10 @@ const FEATURES = {
   screenForAI: ['screenCapture'],
   /** Signing in, and sharing a work with a link. */
   account: ['account'],
+  /** Sending feedback to the people who make den-kit, which takes an account. */
+  feedback: ['account'],
+  /** A picture of den-kit's page to send with feedback. */
+  feedbackPicture: ['pagePicture'],
   /** Sending usage data and crash reports, each only when the person allows it. */
   sendingData: ['consent'],
   /** Running the work's files as a web project: the Code view's tools, and what builds code parts. */

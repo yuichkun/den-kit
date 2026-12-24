@@ -244,7 +244,7 @@ onBeforeUnmount(() => {
           <button class="primary" @click="login.run('sign-in', 'share')">
             Sign in with Google
           </button>
-          <span class="muted">Only sharing requires an account.</span>
+          <span class="muted">Only sharing and feedback require an account.</span>
         </div>
       </template>
       <div v-else-if="state.is === 'unknown'" class="row">

@@ -203,6 +203,7 @@ export const TOOL_ACTIVITY: Record<string, string> = {
   kit_view_picture: 'looking at a picture…',
   kit_import_asset: 'importing a file…',
   kit_claim_scope: 'claiming its part…',
+  kit_feedback_draft: 'drafting feedback…',
 };
 const TOOL_DONE: Record<string, string> = {
   kit_get_patch: 'read the patch',
@@ -751,6 +752,7 @@ export class LlmController {
       },
       handEdits: () =>
         handEdits(this.session.history.entries(), this.session.doc.value, this.session.catalog),
+      feedback: this.session.feedback,
       pod: this.session.pod?.access(),
       scope: (before, after) => this.scopeCheck(turn, agent, before, after),
       project: () => this.projectCheck(turn, agent),

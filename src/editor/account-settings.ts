@@ -1,11 +1,11 @@
-// Settings and sharing use the same sign-in, independently of AI and update checks.
+// Settings, sharing and feedback use the same sign-in, independently of AI and update checks.
 import { shallowReactive } from 'vue';
 import { withDeadline } from '../work/deadline.ts';
 import type { AccountSession } from '../host/index.ts';
 import { settingsError, withTimeout } from './settings-presentation.ts';
 
 type Action = 'check' | 'sign-in' | 'sign-out' | 'cancel';
-type From = 'settings' | 'share';
+type From = 'settings' | 'share' | 'feedback';
 
 /**
  * What a sign-in was started from, kept until a check finds the person signed in: in a browser the sign-in
@@ -15,7 +15,7 @@ const STARTED_FROM = 'den-kit:sign-in-from';
 const startedFrom = (): From | null => {
   try {
     const from = sessionStorage.getItem(STARTED_FROM);
-    return from === 'settings' || from === 'share' ? from : null;
+    return from === 'settings' || from === 'share' || from === 'feedback' ? from : null;
   } catch {
     return null;
   }

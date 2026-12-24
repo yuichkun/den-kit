@@ -27,6 +27,7 @@ import PluginInspector from './plugin/PluginInspector.vue';
 import CanvasEditor from './plugin/CanvasEditor.vue';
 import Settings, { type SettingsSection } from './Settings.vue';
 import ShareDialog from './ShareDialog.vue';
+import FeedbackCard from './FeedbackCard.vue';
 import OpenDialog from './OpenDialog.vue';
 import DataConsent from './DataConsent.vue';
 import DataNotice from './DataNotice.vue';
@@ -155,8 +156,19 @@ function openShare() {
   menu.value = false;
   shareOpen.value = true;
 }
+// The feedback form shows beside the work: the patch, the plugin and the AI stay in use.
+const feedback = session.feedback;
+function openFeedback() {
+  if (!starting.value) void feedback?.open();
+}
+function toggleFeedback() {
+  if (feedback?.state.value.is === 'closed') openFeedback();
+  else feedback?.close();
+}
 // What den-kit may send. A window that was refused its work asks nothing of the host.
 const sending = session.feature('sendingData');
+/** Where the person can write to the people who run this den-kit, where the deployment names an address. */
+const contact = sending.is === 'available' ? sending.consent.contact : null;
 const data =
   sending.is === 'available' && !session.refused.value ? dataConsent(sending.consent) : null;
 if (data) stopHost.push(data.stop);
@@ -533,6 +545,7 @@ watch(
 onMounted(() => {
   window.addEventListener('den-kit:open-settings', openSettings);
   window.addEventListener('den-kit:open-share', openShare);
+  window.addEventListener('den-kit:open-feedback', openFeedback);
   if (lifecycle) {
     stopHost.push(lifecycle.onUpdate(refreshUpdate), lifecycle.onShowSettings(openSettings));
     void refreshUpdate();
@@ -557,6 +570,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('den-kit:open-settings', openSettings);
   window.removeEventListener('den-kit:open-share', openShare);
+  window.removeEventListener('den-kit:open-feedback', openFeedback);
   for (const stop of stopHost.splice(0)) stop();
   window.removeEventListener('storage', storageChanged);
   window.removeEventListener('focus', focused);
@@ -812,6 +826,17 @@ const covered = computed(() => starting.value || session.engineState.value !== '
         <span v-if="aiBusy" class="ai-spinner" aria-hidden="true" />
         ✦ AI <span class="kbd-hint">{{ keyName('mod+J') }}</span>
       </button>
+      <button
+        v-if="feedback"
+        class="feedback-toggle"
+        data-testid="feedback-open"
+        title="Send feedback"
+        aria-label="Send feedback"
+        :aria-expanded="!!feedback.shown.value"
+        @click="toggleFeedback"
+      >
+        <span class="feedback-mark" aria-hidden="true" />
+      </button>
     </div>
     <div class="body">
       <div class="left">
@@ -915,6 +940,12 @@ const covered = computed(() => starting.value || session.engineState.value !== '
       :account="hostAccount"
       :login="account"
       @close="shareOpen = false"
+    />
+    <FeedbackCard
+      v-if="feedback?.shown.value && account"
+      :feedback="feedback"
+      :login="account"
+      :contact="contact"
     />
     <Settings
       v-if="settingsOpen"

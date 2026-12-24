@@ -12,7 +12,7 @@ export function accountReturn() {
   if (target === null) return null;
   url.searchParams.delete(returnFlag);
   history.replaceState(history.state, '', url);
-  return target === 'share' ? 'share' : 'settings';
+  return target === 'share' || target === 'feedback' ? target : 'settings';
 }
 
 /** The account at the service the deployment names, or absent when it names none. */

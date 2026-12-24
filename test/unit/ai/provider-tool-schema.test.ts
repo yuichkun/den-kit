@@ -145,12 +145,16 @@ const examples: Record<string, [JsonObject, JsonObject]> = {
   ],
   kit_read_file: [{ path: 'AGENTS.md', from_line: 1 }, {}],
   kit_write_file: [{ path: 'src/parts/reels.ts', content: '' }, { path: 'src/parts/reels.ts' }],
+  kit_feedback_draft: [
+    { text: 'The delay clicks when I turn Time.' },
+    { text: { body: 'The delay clicks.' } },
+  ],
   kit_finish: [{ summary: 'Added a screen.', names: ['reels'] }, {}],
   kit_claim_scope: [{ scope: { project: 'all' } }, { scope: { project: 'partial' } }],
 };
 
 it.each(['plan', 'openai', 'anthropic', 'ollama'] as const)(
-  'delivers all 16 schemas to %s and checks valid and invalid arguments with Pi',
+  'delivers all 17 schemas to %s and checks valid and invalid arguments with Pi',
   async route => {
     const dir = await mkdtemp(join(tmpdir(), 'den-kit-schema-'));
     const { ws, read } = editor();

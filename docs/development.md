@@ -72,7 +72,8 @@ origins you pass to `answerPage`. For local previews, use `vp run dev`.
 
 With the account development service running on `http://localhost:5173`, run
 `vp run web:build`, `vp run desktop:build`, then `node --test test/accounts.test.ts`.
-The check uses the local test account, Chromium, Electron and a fresh profile.
+The check uses the local test account, Chromium, Electron and a fresh profile, and sends
+feedback to the service from the browser build and from the app.
 The app needs a working OS keychain.
 
 For a manual check, run `vp preview --mode web` with `KIT_ACCOUNT_ORIGIN=http://localhost:5173`
