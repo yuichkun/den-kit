@@ -1,7 +1,7 @@
 // Desktop update check: an installed older den-kit finds, downloads and installs two newer versions through the
 // real updater, the first when den-kit quits normally (without reopening it) and the second through Restart now, and
 // keeps the work and settings. Windows also tests a publisher-pinned app rejecting an unsigned update. On a Mac the
-// older den-kit opens no files, and the updated one opens work files from Finder.
+// older den-kit declares no work files, and the updated one declares them and opens the ones macOS hands it.
 // It builds the versions locally and serves them from 127.0.0.1, so no release is published and
 // the person's own den-kit profile is never used. Squirrel.Mac installs only signed updates, so a
 // Developer ID Application identity must be available for the Mac check. Windows uses per-user NSIS test packages. Run `vp run desktop:build` first.
@@ -32,7 +32,7 @@ import { parseVersion } from './release-version.ts';
 import type { MacArch } from './mac-arch.ts';
 import { waitForShell } from './desktop-shell.ts';
 import { denKitRunning, listProcesses } from './clean-desktop.ts';
-import { checkOpening, macOffers, macOpen } from './desktop-open.ts';
+import { checkOpening } from './desktop-open.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const stagedPackage = join(root, '.desktop-build/app/package.json');
@@ -127,6 +127,23 @@ const bundleVersion = (app: string) =>
         ['-c', 'Print :CFBundleShortVersionString', join(app, 'Contents/Info.plist')],
         { encoding: 'utf8' },
       ).trim();
+/** Whether this Mac app declares work files as documents that it opens. */
+const declaresWorkFiles = (app: string) => {
+  try {
+    const extension = execFileSync(
+      '/usr/libexec/PlistBuddy',
+      [
+        '-c',
+        'Print :CFBundleDocumentTypes:0:CFBundleTypeExtensions:0',
+        join(app, 'Contents/Info.plist'),
+      ],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    return extension.trim() === 'denkit';
+  } catch {
+    return false;
+  }
+};
 
 const app = windows ? join(work, 'installed') : join(work, 'installed', 'den-kit.app');
 let server: ReturnType<typeof createHttpServer> | undefined;
@@ -352,12 +369,7 @@ try {
   serve(second);
   step(`installed ${older}; serving ${second} from 127.0.0.1`);
   let { launched, page } = await launch();
-  if (!windows) {
-    const file = join(work, 'work.denkit');
-    writeFileSync(file, '');
-    macOpen(app, profileEnv); // macOS learns what this version opens, as when a person starts it.
-    assert.ok(!macOffers(app, file), `${older} must not open work files yet.`);
-  }
+  if (!windows) assert.ok(!declaresWorkFiles(app), `${older} must not declare work files yet.`);
   await verifyProfile(launched, page);
   if (await page.getByTestId('start-screen').isVisible())
     await page
@@ -453,6 +465,7 @@ try {
   await launched.close();
   running = undefined;
   if (!windows) {
+    assert.ok(declaresWorkFiles(app), `${third} must declare work files.`);
     step(`opening work files with ${third}`);
     await checkOpening({
       app: packagedLayout(app),
@@ -474,7 +487,7 @@ try {
       settings: 'theme, model, account and key preserved',
       served: [...new Set(requests)],
       work: 'kept after both installs',
-      workFiles: windows ? undefined : 'opened from Finder only after the update',
+      workFiles: windows ? undefined : 'declared only after the update, and opened',
       rejectedUnsignedUpdate: windows ? fourth : undefined,
     }),
   );

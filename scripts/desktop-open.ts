@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
 import { chromium, type ElectronApplication, type Locator, type Page } from 'playwright';
 import { emptyDocument } from '../src/work/schema.ts';
 import { writeWorkFile } from '../src/work/work-file.ts';
@@ -14,7 +15,7 @@ const mac = process.platform === 'darwin';
 const TIMEOUT = 60000;
 
 /** Has macOS open this app, with a file or without one, whatever app the person opens such files with. */
-export const macOpen = (
+const macOpen = (
   app: string,
   env: Record<string, string>,
   files: string[] = [],
@@ -53,7 +54,7 @@ const inFinder = (file: string): { apps: string[]; icon: string } =>
     }),
   );
 /** Whether Finder has this app in the file's Open With. One folder can have two paths, /var and /private/var. */
-export function macOffers(app: string, file: string): boolean {
+function macOffers(app: string, file: string): boolean {
   const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
   return inFinder(file).apps.some(path => real(path) === real(app));
 }
@@ -135,7 +136,9 @@ export async function checkOpening({
   } finally {
     await started.close();
   }
-  if (mac) {
+  // macOS leaves an app that is in the temporary folder out of a file's Open With, so what Finder offers is
+  // checked only for an app outside it.
+  if (mac && !realpathSync(app.app).startsWith(realpathSync(tmpdir()) + sep)) {
     const [archive, unknown] = ['archive.zip', 'file.den-kit-unknown'].map(name => {
       const path = join(files, name);
       writeFileSync(path, '');
