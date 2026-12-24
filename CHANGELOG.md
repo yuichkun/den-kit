@@ -3,6 +3,51 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.13.0 — 2026-12-24
+
+Tell us what went wrong or what you wish for without leaving den-kit, and open a work with a
+double-click in Finder. ([#351](https://github.com/yuichkun/den-kit/pull/351), [#349](https://github.com/yuichkun/den-kit/pull/349)) 🚀 by @yuichkun
+
+### Feedback
+
+- The flag at the right end of the toolbar opens a form beside your work, in the app and in a
+  browser. Write what happened or what you wish for, and choose **Send**. Sending needs an
+  account. ([#351](https://github.com/yuichkun/den-kit/pull/351)) 🚀 by @yuichkun
+- The form lists what goes with your text: your work, its AI chat and, in the app, a picture
+  of the window. Take a check mark off to leave that out. **Diagnostics included** shows what
+  den-kit adds about itself, your device and the work. ([#351](https://github.com/yuichkun/den-kit/pull/351)) 🚀 by @yuichkun
+- You can also ask the AI to write the feedback. It puts a draft in the form, and you read it
+  and send it yourself. ([#351](https://github.com/yuichkun/den-kit/pull/351)) 🚀 by @yuichkun
+
+### Work files
+
+- On a Mac, double-click a `.denkit` file in Finder to open it in the desktop app, including
+  files exported by earlier versions. den-kit asks first when it would replace your work. ([#349](https://github.com/yuichkun/den-kit/pull/349)) 🚀 by @yuichkun
+- den-kit opens one file at a time. If you open another meanwhile, a notice names it and asks
+  you to try again. ([#349](https://github.com/yuichkun/den-kit/pull/349)) 🚀 by @yuichkun
+- Work files get den-kit's icon in Finder. After this update, Finder may keep showing a page
+  with a question mark until it starts again, for example after you restart your Mac. A
+  double-click opens the file either way. ([#349](https://github.com/yuichkun/den-kit/pull/349)) 🚀 by @yuichkun
+
+### Panels and the keyboard
+
+- Click a module in **Sound** while **Assets** is open, and its settings are there: the
+  sidebar switches to the **Inspector**. Dragging a module or turning a knob on it leaves
+  **Assets** open. ([#356](https://github.com/yuichkun/den-kit/pull/356)) 🚀 by @yuichkun
+- The keyboard along the bottom folds away with the arrow at its left end or `⇧⌘K`
+  (`Ctrl+Shift+K` on Windows), and opens again from the piano icon left there. The computer
+  keys and a MIDI controller go on playing, and den-kit remembers how you left it. ([#357](https://github.com/yuichkun/den-kit/pull/357)) 🚀 by @yuichkun
+- In a browser, the theme, the output settings and the panels stay as you left them. They used
+  to go back to their defaults at the second restart. ([#357](https://github.com/yuichkun/den-kit/pull/357)) 🚀 by @yuichkun
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.13.0-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.13.0-web.zip` includes the browser editor, the
+  handler that serves it (`server/page.js`), the share player and the files for serving
+  code parts. Use `den-kit-0.13.0-web.zip.sha256` to verify the download.
+
 ## 0.12.0 — 2026-12-23
 
 den-kit now shows what it is doing while you wait. When sharing, importing, recording or
