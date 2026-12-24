@@ -208,7 +208,7 @@ async function refreshUpdate() {
     /* the next update event or Settings shows the state */
   }
 }
-// ---- the inspector and AI panel -------------------------------------------------------
+// ---- the inspector, AI panel and keyboard bar -----------------------------------------
 const stored = (key: string) => {
   try {
     return localStorage.getItem(key);
@@ -226,6 +226,8 @@ const store = (key: string, value: string) => {
 const aiOpen = ref(stored('den-kit:ai-open') !== '0');
 const aiWidth = ref(Math.min(720, Math.max(320, Number(stored('den-kit:ai-width')) || 400)));
 watch(aiOpen, open => store('den-kit:ai-open', open ? '1' : '0'));
+const keyboardOpen = ref(stored('den-kit:keyboard-open') !== '0');
+watch(keyboardOpen, open => store('den-kit:keyboard-open', open ? '1' : '0'));
 const ai = ref<InstanceType<typeof AiPanel> | null>(null);
 const aiBusy = computed(() => session.llm?.busy.value ?? false);
 const windowWidth = ref(window.innerWidth);
@@ -466,6 +468,11 @@ function keys(e: KeyboardEvent) {
     e.preventDefault();
     if (noAI) entrance.value?.togglePopover();
     else aiShown.value = !aiShown.value;
+    return;
+  }
+  if (mod && !e.altKey && e.shiftKey && e.code === 'KeyK' && !focusMode.value && !composing(e)) {
+    e.preventDefault();
+    if (!e.repeat) keyboardOpen.value = !keyboardOpen.value;
     return;
   }
   if (mod && e.code === 'KeyE' && (e.altKey || !e.shiftKey)) {
@@ -913,7 +920,7 @@ const covered = computed(() => starting.value || session.engineState.value !== '
             <slot name="workspace" />
           </div>
         </div>
-        <div v-show="!focusMode" class="bottom"><KeyboardBar /></div>
+        <div v-show="!focusMode" class="bottom"><KeyboardBar v-model:open="keyboardOpen" /></div>
       </div>
       <div
         v-if="session.requests"

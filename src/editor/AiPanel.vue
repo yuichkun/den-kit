@@ -273,7 +273,7 @@ function keydown(e: KeyboardEvent) {
   if (startScreenOpen()) return;
   if (e.isComposing || e.keyCode === 229) return; // Japanese input: Space converts, Enter confirms
   const mod = e.metaKey || e.ctrlKey;
-  if (mod && !e.altKey && e.code === 'KeyK') {
+  if (mod && !e.altKey && !e.shiftKey && e.code === 'KeyK') {
     e.preventDefault();
     focus();
     return;

@@ -39,6 +39,7 @@ function navigate(e: KeyboardEvent) {
   <div v-if="!active" class="rail" data-sidebar-tools>
     <div v-if="!assetsOnly" class="tool">
       <button
+        class="icon-button"
         aria-label="Show inspector"
         data-testid="inspector-open"
         aria-describedby="rail-inspector-tip"
@@ -54,6 +55,7 @@ function navigate(e: KeyboardEvent) {
     </div>
     <div class="tool">
       <button
+        class="icon-button"
         aria-label="Show assets"
         data-testid="assets-open"
         aria-describedby="rail-assets-tip"
@@ -101,6 +103,7 @@ function navigate(e: KeyboardEvent) {
       </div>
       <div class="tool close">
         <button
+          class="icon-button"
           :aria-label="active === 'inspector' ? 'Hide inspector' : 'Hide assets'"
           :data-testid="active === 'inspector' ? 'inspector-close' : 'assets-close'"
           aria-describedby="close-tip"
@@ -169,26 +172,6 @@ function navigate(e: KeyboardEvent) {
 .close {
   margin-left: auto;
 }
-.close button,
-.rail button {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  color: var(--text-muted);
-}
-svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
 .tabs button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
@@ -197,21 +180,8 @@ svg {
   position: relative;
 }
 [role='tooltip'] {
-  display: none;
-  position: absolute;
-  z-index: 24;
   top: calc(100% + 4px);
   left: 0;
-  pointer-events: none;
-  white-space: nowrap;
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: var(--radius-control);
-  color: var(--text-on-ink);
-  background: var(--ink);
-}
-button:is(:hover, :focus-visible) + [role='tooltip'] {
-  display: block;
 }
 .close [role='tooltip'] {
   left: auto;

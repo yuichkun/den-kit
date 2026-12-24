@@ -198,6 +198,10 @@ Collapse it with the arrow and open either tab from its icon on the left. The ed
 remembers the width and visibility. In a very narrow window the panel opens over the
 canvas. In **Code**, **Assets** opens over the files and the terminal.
 
+Fold the on-screen keyboard with the arrow at its left end, and open it again from the
+icon left there. The computer keys and a MIDI controller go on playing while it is folded.
+The editor remembers this too.
+
 ## Common shortcuts
 
 These shortcuts apply outside text inputs. In either inspector, `Tab` and `Shift+Tab`
@@ -210,6 +214,7 @@ screen with `Esc` or `⇧⌘F` before switching views with `⌥⌘E` or editing 
 | --------------------------------- | --------------------------------------------- |
 | `⌥⌘E`                             | Switch between Sound and UI.                  |
 | `⌘B` in Sound or UI               | Show or hide the inspector.                   |
+| `⇧⌘K`                             | Show or hide the on-screen keyboard.          |
 | `⌘E`                              | Switch the UI view between Play and Edit.     |
 | `⇧⌘F`                             | Toggle the full-screen UI view.               |
 | `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo.                                  |

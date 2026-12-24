@@ -58,6 +58,42 @@ button.primary {
 button.primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text-on-ink) 14%, var(--ink));
 }
+/* A button drawn as an icon: the ones that fold and open the panels around the views. */
+button.icon-button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+}
+.icon-button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+/* A button's name and shortcut, after the button in a box that the component places it from. */
+[role='tooltip'] {
+  display: none;
+  position: absolute;
+  z-index: 24;
+  pointer-events: none;
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  color: var(--text-on-ink);
+  background: var(--ink);
+}
+button:is(:hover, :focus-visible) + [role='tooltip'] {
+  display: block;
+}
 /* A name, or text that people or the AI wrote, out of the theme's letter case. */
 .as-written {
   text-transform: none;

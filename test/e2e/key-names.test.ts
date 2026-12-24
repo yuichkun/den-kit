@@ -92,6 +92,11 @@ describe('key names', () => {
       await page.keyboard.press('Tab');
       await page.getByTestId('inspector-open').focus();
       assert.match(await dock.getByRole('tooltip').innerText(), /Ctrl\+B/);
+      await page.getByTestId('keyboard-close').hover();
+      assert.match(
+        await page.getByTestId('keyboard').getByRole('tooltip').innerText(),
+        /Ctrl\+Shift\+K/,
+      );
       assert.deepEqual(
         all.filter(text => /[⌘⌥⇧⌃]/.test(text)),
         [],
@@ -173,6 +178,8 @@ describe('key names', () => {
     assert.ok(!text.includes('Ctrl+'), text);
     await page.getByTestId('inspector-close').hover();
     assert.match(await page.getByTestId('inspector-dock').getByRole('tooltip').innerText(), /⌘B/);
+    await page.getByTestId('keyboard-close').hover();
+    assert.match(await page.getByTestId('keyboard').getByRole('tooltip').innerText(), /⇧⌘K/);
     assert.deepEqual(errors, []);
     await page.close();
   });
