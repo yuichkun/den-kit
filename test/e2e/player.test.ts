@@ -567,7 +567,7 @@ describe('the playable build', () => {
       for (const n of [1, 2])
         await list.getByRole('button', { name: 'Preview tone-' + n + '.wav' }).click();
       await row(1).click();
-      await row(2).click({ modifiers: ['Control'] });
+      await row(2).click({ modifiers: ['ControlOrMeta'] });
       const sound = page.getByTestId('sound-view');
       await row(1).dragTo(sound, { targetPosition: { x: 100, y: 110 } });
       const target = page.locator('.vue-flow__node:has(.title:text-is("tone-1"))');
