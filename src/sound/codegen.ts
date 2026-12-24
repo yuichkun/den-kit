@@ -5,7 +5,9 @@
 //   with the descriptor default; current values are applied at node creation, so a
 //   knob turn never recompiles.
 // - Voice In / Voice Mix replicate den's createInstrument loop (voice controls,
-//   deferred retrigger, CC120 capture, release at block end). Unless a patch drives
+//   deferred retrigger, CC120 capture, release at block end), except that the reset
+//   event frees no voice: it has no order among the notes of its audio block, so a
+//   CC120 sent among them does (`silence` in audio-engine.ts). Unless a patch drives
 //   done, a voice waits for its note-gated Samplers to finish releasing. A
 //   note that starts on a voice that is still audible (a mono retrigger, a reused or
 //   stolen poly voice) waits while the voice fades out, keeping the old note's gate,
@@ -1071,12 +1073,10 @@ export function generate(
         );
         out.push('kitAssetChunks.write(0);');
       }
-      if (voiceInNode) {
-        out.push('policy.reset(panic.read());');
+      if (voiceInNode)
         out.push(
           'for (let note = 0; note < 128; note++) tuning.write(note, 440 * 2 ** ((note - 69) / 12));',
         );
-      }
       out.push('forSample(i => {');
     });
     for (const line of body) out.lines.push(line);
