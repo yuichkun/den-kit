@@ -28,8 +28,10 @@ Download den-kit from [GitHub Releases](https://github.com/yuichkun/den-kit/rele
 [Using den-kit](docs/usage.md) explains the app. [AGENTS.md](AGENTS.md) is how the team
 works on den-kit, with a table of where each topic is documented.
 
-Bug reports and suggestions are welcome as GitHub issues. Include reproduction steps and
-the relevant browser or app version, and do not include credentials or private logs.
+Send bug reports and suggestions from den-kit itself: the flag at the right end of its
+toolbar opens the feedback form ([Sending feedback](docs/usage.md#sending-feedback)). If you
+cannot sign in or den-kit does not start, write to info@escentier.com instead. Report a
+security vulnerability by email to that address, not in public.
 This repository does not accept pull requests from outside the maintainers.
 
 ## License

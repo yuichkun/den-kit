@@ -422,6 +422,16 @@ export const KIT_TOOLS: ToolSpec[] = [
     },
   },
   {
+    name: 'kit_feedback_draft',
+    description:
+      'Read or write the draft of the feedback the person can send to the den-kit team: a problem they met or something they wish for. Use it when they want to tell the team. Without "text": the draft as it is. With "text": replace it, in plain text. The person reads it in the feedback form, chooses what to attach and sends it themselves.',
+    inputSchema: {
+      type: 'object',
+      properties: { text: { type: 'string' } },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'kit_finish',
     description:
       'Finish: give a one-sentence summary of what you changed, in the language the user wrote in. Your edits are already live; the user can undo the whole request in one step. A sub-agent also reports to the agent that started it: names (ids and names others rely on, e.g. "knob3 Drive → drive1.amount"), needs (what it needed outside its scope) and problems (what is left).',

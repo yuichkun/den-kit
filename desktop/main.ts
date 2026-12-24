@@ -1,8 +1,9 @@
 // The desktop app's main process: one window on the app's local server, which
 // serves den-kit's page and the works' sandbox;
 // the host interfaces the page asks for over IPC (account, storage, fetch, work permissions,
-// settings, updates); crash reports (desktop/crash-reports.ts); the window's rules; the app
-// menu, whose Help → Licenses opens windows of their own (desktop/licenses.ts); and saving
+// settings, updates); the files the person opens with den-kit from their system
+// (desktop/open-requests.ts); crash reports (desktop/crash-reports.ts); the window's rules; the
+// app menu, whose Help → Licenses opens windows of their own (desktop/licenses.ts); and saving
 // before the app quits.
 import {
   app,
@@ -29,7 +30,7 @@ import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo, DesktopRuntime } from './page/api.ts';
 import { allowsCrashes, CONSENT_KEY, readKept } from '../consent/answers.ts';
 import { crashRelease, type Redaction } from '../consent/crash-report.ts';
-import type { DeviceFacts } from '../consent/header.ts';
+import type { DeviceFacts } from '../src/host/index.ts';
 import { dataSettings } from '../consent/settings.ts';
 import { CrashReports } from './crash-reports.ts';
 import { DATA_LIST_URL } from '../src/host/consent.ts';
@@ -38,6 +39,7 @@ import { shareUrl } from '../src/host/share.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
 import { FileStorage } from './storage.ts';
 import { FetchRefused, fetchPublic } from './fetch.ts';
+import { OpenRequests, workFilesIn } from './open-requests.ts';
 import { handleDownload } from './download.ts';
 import { applyWindowRules, AUTOPLAY_POLICY, beforeReady } from './window-rules.ts';
 import { DesktopUpdates } from './updates.ts';
@@ -52,6 +54,9 @@ let crashesAllowed = false;
 let updates = new DesktopUpdates({ updater: null, native: null });
 let quitting = false;
 let shutdownComplete = false;
+const openRequests = new OpenRequests(() => {
+  if (window && !window.isDestroyed()) window.webContents.send('den-kit:opened');
+});
 
 // The app's name, data folder, updates and account service are the package's own (scripts/build-desktop.ts,
 // and scripts/package-desktop.ts for a test installer): development and installed versions share them.
@@ -76,11 +81,17 @@ if (process.env.KIT_DESKTOP_USER_DATA)
 else app.setPath('userData', join(app.getPath('appData'), metadata.denKitDataFolder));
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => {
-    if (window?.isMinimized()) window.restore();
-    window?.show();
-    window?.focus();
+  app.on('second-instance', (_event, args, cwd) => {
+    bringForward();
+    openFiles(workFilesIn(args, cwd));
   });
+  // Before the app is ready: macOS names the file that den-kit was started with this early.
+  app.on('open-file', (event, path) => {
+    event.preventDefault();
+    bringForward();
+    openFiles([path]);
+  });
+  if (process.platform !== 'darwin') openFiles(workFilesIn(process.argv, process.cwd()));
   prepare();
   void app
     .whenReady()
@@ -94,6 +105,16 @@ else {
       );
       app.quit();
     });
+}
+
+function bringForward() {
+  if (window?.isMinimized()) window.restore();
+  window?.show();
+  window?.focus();
+}
+/** The person opens files with den-kit. A den-kit that is closing takes none: its page is saving the work. */
+function openFiles(paths: string[]) {
+  if (!quitting) for (const path of paths) openRequests.open(path);
 }
 
 /**
@@ -286,6 +307,7 @@ async function start() {
   ipcMain.on('den-kit:runtime', event => {
     try {
       trusted(event);
+      openRequests.pageStarted();
       event.returnValue = {
         build,
         token: bridge!.token,
@@ -376,6 +398,9 @@ async function start() {
       );
     }
   });
+  handle('den-kit:opened-news', () => openRequests.news());
+  handle('den-kit:opened-read', request => openRequests.read(request));
+  handle('den-kit:opened-done', id => openRequests.done(id));
   handle('den-kit:check-updates', async () => {
     await updates.check();
     return info();

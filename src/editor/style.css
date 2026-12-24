@@ -58,6 +58,42 @@ button.primary {
 button.primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text-on-ink) 14%, var(--ink));
 }
+/* A button drawn as an icon: the ones that fold and open the panels around the views. */
+button.icon-button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+}
+.icon-button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+/* A button's name and shortcut, after the button in a box that the component places it from. */
+[role='tooltip'] {
+  display: none;
+  position: absolute;
+  z-index: 24;
+  pointer-events: none;
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  color: var(--text-on-ink);
+  background: var(--ink);
+}
+button:is(:hover, :focus-visible) + [role='tooltip'] {
+  display: block;
+}
 /* A name, or text that people or the AI wrote, out of the theme's letter case. */
 .as-written {
   text-transform: none;
@@ -577,7 +613,8 @@ input[type='range'] {
 }
 .sound-mark,
 .ui-mark,
-.code-mark {
+.code-mark,
+.feedback-mark {
   display: inline-block;
   flex: none;
   width: 14px;
@@ -596,6 +633,18 @@ input[type='range'] {
 }
 .code-mark {
   mask-image: url('./code-brackets.svg');
+}
+.feedback-mark {
+  mask-image: url('./feedback-flag.svg');
+}
+/* The feedback button is its mark alone, as wide as it is high. */
+.toolbar .feedback-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 6px;
+}
+.toolbar .feedback-toggle[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--text-primary) 12%, var(--button-fill));
 }
 .tabs :is(.sound-mark, .ui-mark, .code-mark) {
   margin-right: 4px;
@@ -643,8 +692,8 @@ input[type='range'] {
   z-index: 50;
   max-width: 440px;
 }
-/* Keep feedback from file operations visible above the start screen without blocking its controls. */
-.toasts.recovering {
+/* Keep feedback visible above the start screen and the start overlay without blocking them. */
+.toasts.raised {
   z-index: 1101;
   right: 14px;
   pointer-events: none;

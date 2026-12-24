@@ -72,7 +72,8 @@ origins you pass to `answerPage`. For local previews, use `vp run dev`.
 
 With the account development service running on `http://localhost:5173`, run
 `vp run web:build`, `vp run desktop:build`, then `node --test test/accounts.test.ts`.
-The check uses the local test account, Chromium, Electron and a fresh profile.
+The check uses the local test account, Chromium, Electron and a fresh profile, and sends
+feedback to the service from the browser build and from the app.
 The app needs a working OS keychain.
 
 For a manual check, run `vp preview --mode web` with `KIT_ACCOUNT_ORIGIN=http://localhost:5173`
@@ -259,6 +260,8 @@ After packaging the desktop app, `vp run desktop:check` verifies it with an
 isolated profile. CI uses `--check-pod` on macOS and Windows to start BrowserPod,
 install dependencies, publish a Vite build and run commands in the packaged app.
 The check reopens the app and switches works to verify persistence, isolation and undo.
+It also opens work files through the system. On macOS, which can hand them to any den-kit
+that runs, it does so only while no other den-kit is open.
 Use `--real` for a longer exercise including live edits. These checks require access to BrowserPod
 and the npm registry.
 Run `vp run desktop:check --real --delay`

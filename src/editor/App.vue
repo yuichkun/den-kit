@@ -27,11 +27,15 @@ import PluginInspector from './plugin/PluginInspector.vue';
 import CanvasEditor from './plugin/CanvasEditor.vue';
 import Settings, { type SettingsSection } from './Settings.vue';
 import ShareDialog from './ShareDialog.vue';
+import FeedbackCard from './FeedbackCard.vue';
+import OpenDialog from './OpenDialog.vue';
 import DataConsent from './DataConsent.vue';
 import DataNotice from './DataNotice.vue';
 import { accountSettings } from './account-settings.ts';
 import { dataConsent } from './data-consent.ts';
+import { openedFiles } from './opened-files.ts';
 import { codeEditorOpen, composing } from './keys.ts';
+import type { OpenedFile } from '../host/index.ts';
 
 const props = defineProps<{
   session: KitSession;
@@ -130,26 +134,54 @@ const settingsOpen = ref(false);
 /** The section Settings opens on: AI unless something asked for another. */
 const settingsSection = ref<SettingsSection | undefined>();
 const shareOpen = ref(false);
+/** A work file that the person opens with den-kit from their system. */
+const opened = openedFiles(session, {
+  replaces: () => !starting.value || newAsked.value,
+  async open(file) {
+    settingsOpen.value = shareOpen.value = false;
+    if (await importFile(file)) starting.value = false;
+  },
+});
+/** The question whether it replaces the work, while den-kit asks it. */
+const replacing = computed(() => (opened.state.value.is === 'asking' ? opened.state.value : null));
+const openDialog = ref<InstanceType<typeof OpenDialog> | null>(null);
 const stopHost: Array<() => void> = [];
 const openSettings = (section?: SettingsSection | Event) => {
+  if (shareOpen.value || replacing.value) return;
   settingsSection.value = typeof section === 'string' ? section : undefined;
-  if (!shareOpen.value) settingsOpen.value = true;
+  settingsOpen.value = true;
 };
 function openShare() {
   if (!hostAccount || session.importing.value || starting.value || settingsOpen.value) return;
   menu.value = false;
   shareOpen.value = true;
 }
+// The feedback form shows beside the work: the patch, the plugin and the AI stay in use.
+const feedback = session.feedback;
+function openFeedback() {
+  if (!starting.value) void feedback?.open();
+}
+function toggleFeedback() {
+  if (feedback?.state.value.is === 'closed') openFeedback();
+  else feedback?.close();
+}
 // What den-kit may send. A window that was refused its work asks nothing of the host.
 const sending = session.feature('sendingData');
+/** Where the person can write to the people who run this den-kit, where the deployment names an address. */
+const contact = sending.is === 'available' ? sending.consent.contact : null;
 const data =
   sending.is === 'available' && !session.refused.value ? dataConsent(sending.consent) : null;
 if (data) stopHost.push(data.stop);
 /** Dismiss the question after a failed or unconfirmed choice. */
 const unkept = ref(false);
-/** The question waits for a dialog the person has open. */
+/** The question waits for a dialog the person has open, and for a file they open with den-kit. */
 const asking = computed(
-  () => data?.state?.is === 'asking' && !unkept.value && !settingsOpen.value && !shareOpen.value,
+  () =>
+    data?.state?.is === 'asking' &&
+    !unkept.value &&
+    !settingsOpen.value &&
+    !shareOpen.value &&
+    opened.state.value.is === 'none',
 );
 /** What this device began to send because the person's account allows it, until they have seen it. */
 const begun = computed(() => (data?.state?.is === 'answered' ? data.state.untold : []));
@@ -176,7 +208,7 @@ async function refreshUpdate() {
     /* the next update event or Settings shows the state */
   }
 }
-// ---- the inspector and AI panel -------------------------------------------------------
+// ---- the inspector, AI panel and keyboard bar -----------------------------------------
 const stored = (key: string) => {
   try {
     return localStorage.getItem(key);
@@ -194,6 +226,8 @@ const store = (key: string, value: string) => {
 const aiOpen = ref(stored('den-kit:ai-open') !== '0');
 const aiWidth = ref(Math.min(720, Math.max(320, Number(stored('den-kit:ai-width')) || 400)));
 watch(aiOpen, open => store('den-kit:ai-open', open ? '1' : '0'));
+const keyboardOpen = ref(stored('den-kit:keyboard-open') !== '0');
+watch(keyboardOpen, open => store('den-kit:keyboard-open', open ? '1' : '0'));
 const ai = ref<InstanceType<typeof AiPanel> | null>(null);
 const aiBusy = computed(() => session.llm?.busy.value ?? false);
 const windowWidth = ref(window.innerWidth);
@@ -271,6 +305,10 @@ function showPanel(tab: 'inspector' | 'assets' | null) {
 function toggleInspector() {
   showPanel(activeTab.value === 'inspector' ? null : 'inspector');
   backToCanvas();
+}
+/** A click on a module shows its settings in place of Assets. A folded panel stays folded. */
+function onModuleClick() {
+  if (activeTab.value === 'assets') showPanel('inspector');
 }
 watch(aiOver, over => {
   if (over) aiOverOpen.value = false;
@@ -432,6 +470,11 @@ function keys(e: KeyboardEvent) {
     else aiShown.value = !aiShown.value;
     return;
   }
+  if (mod && !e.altKey && e.shiftKey && e.code === 'KeyK' && !focusMode.value && !composing(e)) {
+    e.preventDefault();
+    if (!e.repeat) keyboardOpen.value = !keyboardOpen.value;
+    return;
+  }
   if (mod && e.code === 'KeyE' && (e.altKey || !e.shiftKey)) {
     e.preventDefault();
     if (focusMode.value) return;
@@ -513,10 +556,14 @@ watch(
 onMounted(() => {
   window.addEventListener('den-kit:open-settings', openSettings);
   window.addEventListener('den-kit:open-share', openShare);
+  window.addEventListener('den-kit:open-feedback', openFeedback);
   if (lifecycle) {
     stopHost.push(lifecycle.onUpdate(refreshUpdate), lifecycle.onShowSettings(openSettings));
     void refreshUpdate();
   }
+  const fromSystem = session.feature('openFromSystem');
+  if (fromSystem.is === 'available' && !session.refused.value)
+    stopHost.push(fromSystem.openedFiles.onOpen(opened.listener));
   window.addEventListener('storage', storageChanged);
   window.addEventListener('focus', focused);
   window.addEventListener('keydown', keys);
@@ -534,6 +581,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('den-kit:open-settings', openSettings);
   window.removeEventListener('den-kit:open-share', openShare);
+  window.removeEventListener('den-kit:open-feedback', openFeedback);
   for (const stop of stopHost.splice(0)) stop();
   window.removeEventListener('storage', storageChanged);
   window.removeEventListener('focus', focused);
@@ -609,15 +657,26 @@ async function importPatch(e: Event) {
   // Emptied first, so the same file can be chosen again whatever happens to this one.
   input.value = '';
   if (!file) return;
+  // The person opened another file from their system while they were choosing this one.
+  if (opened.state.value.is !== 'none') opened.listener.refused(file.name);
+  else await importFile(file);
+}
+/** Opens a work file in place of this work, and says why when it could not. */
+async function importFile(file: File | OpenedFile): Promise<boolean> {
   try {
-    if (await session.importWork(file)) name.value = session.doc.value.name;
+    if (!(await session.importWork(file))) return false;
+    name.value = session.doc.value.name;
+    return true;
   } catch (error) {
     session.toast(
       'error',
       `Import failed: ${error instanceof Error ? error.message : String(error)}`,
     );
+    return false;
   }
 }
+/** A start screen covers the views, and with them the notices, unless those are raised over it. */
+const covered = computed(() => starting.value || session.engineState.value !== 'running');
 </script>
 
 <template>
@@ -778,6 +837,17 @@ async function importPatch(e: Event) {
         <span v-if="aiBusy" class="ai-spinner" aria-hidden="true" />
         ✦ AI <span class="kbd-hint">{{ keyName('mod+J') }}</span>
       </button>
+      <button
+        v-if="feedback"
+        class="feedback-toggle"
+        data-testid="feedback-open"
+        title="Send feedback"
+        aria-label="Send feedback"
+        :aria-expanded="!!feedback.shown.value"
+        @click="toggleFeedback"
+      >
+        <span class="feedback-mark" aria-hidden="true" />
+      </button>
     </div>
     <div class="body">
       <div class="left">
@@ -812,7 +882,11 @@ async function importPatch(e: Event) {
             data-testid="workspace"
             @focusin="rememberCodeFocus"
           >
-            <SoundView v-if="view === 'sound'" @edit-code="id => (editing = id)" />
+            <SoundView
+              v-if="view === 'sound'"
+              @edit-code="id => (editing = id)"
+              @module-click="onModuleClick"
+            />
             <CodeView v-else-if="view === 'code'" ref="codeView" :open="codeFile" />
             <UIView
               v-if="view === 'ui' || recordingUI"
@@ -846,7 +920,7 @@ async function importPatch(e: Event) {
             <slot name="workspace" />
           </div>
         </div>
-        <div v-show="!focusMode" class="bottom"><KeyboardBar /></div>
+        <div v-show="!focusMode" class="bottom"><KeyboardBar v-model:open="keyboardOpen" /></div>
       </div>
       <div
         v-if="session.requests"
@@ -882,6 +956,12 @@ async function importPatch(e: Event) {
       :login="account"
       @close="shareOpen = false"
     />
+    <FeedbackCard
+      v-if="feedback?.shown.value && account"
+      :feedback="feedback"
+      :login="account"
+      :contact="contact"
+    />
     <Settings
       v-if="settingsOpen"
       :account="account"
@@ -899,38 +979,46 @@ async function importPatch(e: Event) {
       @close="editingCanvas = null"
     />
     <DataConsent v-if="asking && data" :data="data" @unkept="answerUnkept" />
-    <div class="toasts" :class="{ recovering: starting }">
-      <DataNotice
-        v-if="begun.length && data"
-        :data="data"
-        :kinds="begun"
-        @settings="settingsForData"
-      />
-      <div v-if="session.importProgress.value" role="status" class="toast">
-        <ActivityIndicator />{{ session.importProgress.value }}
+    <OpenDialog
+      v-if="replacing"
+      ref="openDialog"
+      :name="replacing.name"
+      @answer="replacing.answer"
+    />
+    <Teleport :to="openDialog?.dialog" :disabled="!openDialog?.dialog">
+      <div class="toasts" :class="{ raised: covered }">
+        <DataNotice
+          v-if="begun.length && data"
+          :data="data"
+          :kinds="begun"
+          @settings="settingsForData"
+        />
+        <div v-if="session.importProgress.value" role="status" class="toast">
+          <ActivityIndicator />{{ session.importProgress.value }}
+        </div>
+        <div
+          v-for="[id, progress] in session.addingFiles.value"
+          :key="id"
+          role="status"
+          class="toast"
+        >
+          <ActivityIndicator />{{ progress }}
+        </div>
+        <div v-if="copying && !starting" role="status" class="toast">
+          <ActivityIndicator />Preparing autosave copy…
+        </div>
+        <div
+          v-for="t in toasts"
+          :role="t.kind === 'error' ? 'alert' : 'status'"
+          :key="t.id"
+          class="toast"
+          :class="t.kind"
+          data-testid="toast"
+        >
+          {{ t.text }}
+        </div>
       </div>
-      <div
-        v-for="[id, progress] in session.addingFiles.value"
-        :key="id"
-        role="status"
-        class="toast"
-      >
-        <ActivityIndicator />{{ progress }}
-      </div>
-      <div v-if="copying && !starting" role="status" class="toast">
-        <ActivityIndicator />Preparing autosave copy…
-      </div>
-      <div
-        v-for="t in toasts"
-        :role="t.kind === 'error' ? 'alert' : 'status'"
-        :key="t.id"
-        class="toast"
-        :class="t.kind"
-        data-testid="toast"
-      >
-        {{ t.text }}
-      </div>
-    </div>
+    </Teleport>
     <StartOverlay v-if="!starting" />
     <StartScreen
       v-if="starting"

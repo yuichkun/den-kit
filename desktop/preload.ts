@@ -39,12 +39,18 @@ if (process.isMainFrame && location.origin === expectedOrigin) {
     fetch: (url, maxBytes) => ipcRenderer.invoke('den-kit:fetch', { url, maxBytes }),
     workPermissions: (origin, allowed) =>
       ipcRenderer.invoke('den-kit:work-permissions', { origin, allowed }),
+    openedFiles: {
+      news: () => ipcRenderer.invoke('den-kit:opened-news'),
+      read: (id, maxBytes) => ipcRenderer.invoke('den-kit:opened-read', { id, maxBytes }),
+      done: id => ipcRenderer.invoke('den-kit:opened-done', id),
+    },
   };
   contextBridge.exposeInMainWorld('denKitShell', api);
   if (runtime.data?.crashReports) hookupIpc();
   ipcRenderer.on('den-kit:open-settings', () =>
     window.dispatchEvent(new Event('den-kit:show-settings')),
   );
-  // The page reads the new state through info(); event details do not cross the isolated world.
+  // The page reads the new state through info() and openedFiles.news(); event details do not cross the isolated world.
   ipcRenderer.on('den-kit:update', () => window.dispatchEvent(new Event('den-kit:update')));
+  ipcRenderer.on('den-kit:opened', () => window.dispatchEvent(new Event('den-kit:opened')));
 }

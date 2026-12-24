@@ -22,8 +22,10 @@ const host = (parts: Partial<Host> = {}): Host =>
     fetch: absent(),
     audio: absent(),
     consent: absent(),
+    openedFiles: absent(),
     lifecycle: absent(),
     video: absent(),
+    picture: absent(),
     ...parts,
   }) as Host;
 
@@ -78,7 +80,16 @@ describe('a feature with a need that is not met', () => {
 
   it('is absent where nothing is said and den-kit shows nothing in its place', () => {
     for (const env of [where(host()), where(null)])
-      for (const feature of ['ai', 'aiConnections', 'account', 'soundInHost', 'app'] as const)
+      for (const feature of [
+        'ai',
+        'aiConnections',
+        'account',
+        'feedback',
+        'feedbackPicture',
+        'soundInHost',
+        'openFromSystem',
+        'app',
+      ] as const)
         expect(availability(feature, env)).toEqual({ is: 'absent' });
   });
 

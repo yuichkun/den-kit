@@ -14,6 +14,7 @@ import { useAudition } from '../audition.ts';
 import { useSession } from '../context.ts';
 import { composing } from '../keys.ts';
 import { vLabelled } from '../labelled.ts';
+import { sizeText } from '../size-text.ts';
 import AssetRow from './AssetRow.vue';
 
 const props = defineProps<{ active: boolean }>();
@@ -145,8 +146,7 @@ async function copyPath(path: string) {
     session.toast('warn', `Could not copy the asset path. Select and copy ${path}.`);
   }
 }
-const size = (a: AssetMeta) =>
-  `${a.bytes >= 1048576 ? `${(a.bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(a.bytes / 1024))} KB`}${a.width ? ` · ${a.width}×${a.height}` : ''}`;
+const size = (a: AssetMeta) => `${sizeText(a.bytes)}${a.width ? ` · ${a.width}×${a.height}` : ''}`;
 function insert(a: AssetMeta) {
   const frame = { x: 0, y: 0, w: doc.value.panel.width, h: doc.value.panel.height };
   const r = commit(

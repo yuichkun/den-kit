@@ -47,6 +47,36 @@ Manage the link from the original work. Starting a new work or importing a file
 replaces it, and an imported copy has its own identity. Stop sharing before replacing
 the work if you want the link to expire.
 
+## Sending feedback
+
+In the app or on [den-kit.app](https://den-kit.app), choose the flag at the right end of the
+toolbar to tell the people who make den-kit what went wrong or what you wish for. The form
+opens beside your work, which stays in use, and keeps your text on this device until you
+send it, also while the form is closed.
+
+**Attach** lists everything that goes with your text. Take a check mark off to leave that
+out:
+
+- **Screenshot**, in the app: den-kit's window as it was when the form opened.
+- Your work, with its sound, its plugin screen and its code. **Assets** says how many of its
+  assets go with it, and opens the list to choose them one by one. Until you choose, the
+  assets the work uses go, unless they hold more than 10 MB together. A work with code parts
+  can read any asset, so all of them count as used. An asset without a check mark is not in
+  the work that is sent.
+- **AI chat**: the work's conversation with the AI, when it has one.
+- The files you add with **+ File…**.
+
+**Diagnostics included** shows what den-kit adds about itself, your device and the open
+work. It goes with every feedback ([what it holds](usage-data.md#feedback)).
+
+**Send** needs an account. Signed out, the form offers **Sign in with Google** in its place.
+In a browser the sign-in leaves the page: your text is there when you come back, and the files
+you added and the check marks you changed are not. A file or a work can hold up to 100 MB and
+a feedback 300 MB.
+
+You can also ask the AI to write the feedback. It puts a draft in the form, where you read
+it, choose what goes with it and send it yourself.
+
 ## The desktop app
 
 Open **Settings** (`Ctrl+,` on Windows or `⌘,` on Mac) to adjust AI, appearance, sound, data and updates;
@@ -162,10 +192,15 @@ each copy by dragging across the bars. On a wired input the bars preview the
 spread at the stored value. Click the CPU icon for the module and patch estimates.
 
 Use the **Inspector** and **Assets** tabs on the left to switch between the selection
-and the work's files. In **Sound** and **UI**, drag the panel's right edge to resize it.
+and the work's files. Clicking a module also switches **Assets** to the **Inspector**.
+In **Sound** and **UI**, drag the panel's right edge to resize it.
 Collapse it with the arrow and open either tab from its icon on the left. The editor
 remembers the width and visibility. In a very narrow window the panel opens over the
 canvas. In **Code**, **Assets** opens over the files and the terminal.
+
+Fold the on-screen keyboard with the arrow at its left end, and open it again from the
+icon left there. The computer keys and a MIDI controller go on playing while it is folded.
+The editor remembers this too.
 
 ## Common shortcuts
 
@@ -179,6 +214,7 @@ screen with `Esc` or `⇧⌘F` before switching views with `⌥⌘E` or editing 
 | --------------------------------- | --------------------------------------------- |
 | `⌥⌘E`                             | Switch between Sound and UI.                  |
 | `⌘B` in Sound or UI               | Show or hide the inspector.                   |
+| `⇧⌘K`                             | Show or hide the on-screen keyboard.          |
 | `⌘E`                              | Switch the UI view between Play and Edit.     |
 | `⇧⌘F`                             | Toggle the full-screen UI view.               |
 | `⌘Z` / `⇧⌘Z` or `⌘Y`              | Undo / redo.                                  |
@@ -269,10 +305,12 @@ inspector sets how many rows and steps the module has. Pressing a step does not 
 den-kit keeps one work locally and autosaves it with its assets. On first launch, saving
 starts when you choose a work or dismiss the start screen. Starting another work or
 importing a work file replaces the current work. Export it first to keep it. Use the
-**Patch** menu to export a work file (`.denkit`) or import one. A work file carries the
-work and the contents of its files, so it opens on another computer; use it for backups.
-It also carries the work's playable build when den-kit can make one. A file may hold at
-most 100 MB (a text file 1 MB), and a work at most 2,000 files and 500 MB together.
+**Patch** menu to export a work file (`.denkit`) or import one. On a Mac, you can also
+double-click a work file in Finder: the desktop app imports it, and asks first when that
+replaces your work. A work file carries the work and the contents of its files, so it
+opens on another computer; use it for backups. It also carries the work's playable build
+when den-kit can make one. A file may hold at most 100 MB (a text file 1 MB), and a work
+at most 2,000 files and 500 MB together.
 
 If den-kit cannot open the autosave, choose **Download autosave copy** on the start
 screen. You can also choose a date under **Patch → Export autosave copy**. Downloading

@@ -2,8 +2,8 @@
 // (desktop/preload.ts) gives the page the local bridge token, what the release says about the data
 // den-kit may send, the device's facts, and the app's own services (account, updates,
 // pictures of the window, storage in the app's data folder, work permissions,
-// files from URLs); this file turns them into the Host (src/host), with the person's answer
-// about that data (consent/page.ts), and starts the editor.
+// files from URLs, files opened from the system); this file turns them into the Host (src/host),
+// with the person's answer about that data (consent/page.ts), and starts the editor.
 import configuredWorkspace from 'virtual:kit-workspace';
 import type { Absent, Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
 import { absent, isAbsent } from '../../src/host/part.ts';
@@ -12,12 +12,13 @@ import { editorAI } from './ai.ts';
 import { BridgeClient } from './bridge-client.ts';
 import { desktopStorage } from './storage.ts';
 import { desktopAccount } from './account.ts';
+import { desktopOpenedFiles } from './opened-files.ts';
 import { workSandbox } from '../../sandbox/page.ts';
-import { windowCapture } from './window-capture.ts';
+import { pagePicture, windowCapture } from './window-capture.ts';
 import { pageVideo } from './page-video.ts';
 import { browserKeys } from './keys.ts';
 import { desktopCodeToolsError } from './code-tools-errors.ts';
-import { runFacts } from '../../consent/header.ts';
+import { browserDevice, runFacts, sentDevice } from '../../consent/header.ts';
 import { pageConsent } from '../../consent/page.ts';
 import { startCrashReports } from './crash-reports.ts';
 
@@ -90,6 +91,8 @@ const sending = pageConsent({
 });
 const host: Host = {
   build: shell.runtime.build,
+  // The page knows its own engine, and the main process the rest.
+  about: { host: 'desktop', device: sentDevice({ ...browserDevice(), ...shell.runtime.device }) },
   storage,
   ai: editorAI(
     bridge,
@@ -104,8 +107,10 @@ const host: Host = {
   fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },
   audio: absent(),
   consent: sending.consent,
+  openedFiles: desktopOpenedFiles(shell, listener => listen('den-kit:opened', listener)),
   lifecycle,
   video: pageVideo(),
+  picture: pagePicture(rect => shell.capturePage(rect)),
   keys: browserKeys(),
 };
 // Checks open the page with ?noStart to begin on the starter instead of the start screen.

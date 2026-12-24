@@ -121,7 +121,7 @@ import {
   type AssetMeta,
   assetsOf,
 } from '../work/ui.ts';
-import type { Host, HostAudio } from '../host/index.ts';
+import type { Host, HostAudio, OpenedFile } from '../host/index.ts';
 import { elementCapture, videoFile } from './record/abilities.ts';
 import { Recorder } from './record/recorder.ts';
 import { beginTake } from './record/takes.ts';
@@ -141,6 +141,7 @@ import type { Seeing } from '../ai/seeing.ts';
 import { MARK_COLORS, type Box, type Mark, type SketchView } from '../ai/sketch.ts';
 /** What drawing on a view does: a mark kind, or rubbing marks out. */
 export type InkTool = Mark['kind'] | 'eraser';
+import { Feedback } from './feedback.ts';
 import { ScreenShare } from './screen-share.ts';
 import { CONVERSATION_KEY, WorkLock } from './work-lock.ts';
 import type { PodSession } from '../workspace/pod-session.ts';
@@ -282,6 +283,8 @@ export class KitSession {
   private readonly environment: ShallowRef<Environment>;
   /** Recording the work's sound and screen (src/editor/record). */
   readonly recorder: Recorder;
+  /** The feedback the person can send to the people who make den-kit (feedback.ts); null where the host has no account. */
+  readonly feedback: Feedback | null;
   /** The audio of a host that runs den-kit's sound inside its own (src/host, HostAudio). */
   private readonly hostAudio: HostAudio | null;
   /** The host's names of the keys, for the shortcuts den-kit shows; a Mac's where there is no host (unit tests and stories). */
@@ -398,6 +401,18 @@ export class KitSession {
     const soundInHost = this.feature('soundInHost');
     this.hostAudio = soundInHost.is === 'available' ? soundInHost.hostAudio : null;
     this.screen = markRaw(new ScreenShare(this.feature('screenForAI')));
+    const feedback = this.feature('feedback');
+    const picture = this.feature('feedbackPicture');
+    this.feedback =
+      feedback.is === 'available'
+        ? markRaw(
+            new Feedback(
+              this,
+              feedback.account,
+              picture.is === 'available' ? picture.pagePicture : null,
+            ),
+          )
+        : null;
     this.recorder = markRaw(
       new Recorder({
         begin: (choice, ended, signal) => beginTake(this, choice, ended, signal),
@@ -2257,21 +2272,29 @@ export class KitSession {
     return written.bytes;
   }
   /** Open a work file in place of this work (one undo step); false when it is refused. */
-  async importWork(file: File | Uint8Array): Promise<boolean> {
+  async importWork(file: File | OpenedFile | Uint8Array): Promise<boolean> {
     if (this.importing.value) return false;
     // Read nothing larger than a work file can be (its files and its playable build).
-    if ('size' in file && file.size > WORK_LIMITS.workBytes * 2) {
-      this.toast('error', `Import refused: ${file.name} is larger than a work file can be.`);
-      this.usage?.event('work.import', { ok: false, reason: 'too-large', bytes: file.size });
+    const largest = WORK_LIMITS.workBytes * 2;
+    const tooLarge = (name: string, bytes: number) => {
+      this.toast('error', `Import refused: ${name} is larger than a work file can be.`);
+      this.usage?.event('work.import', { ok: false, reason: 'too-large', bytes });
       return false;
-    }
+    };
+    if ('size' in file && file.size > largest) return tooLarge(file.name, file.size);
     const epoch = this.loadEpoch.value;
     this.importProgress.value = 'Reading the work file…';
     try {
-      const bytes =
-        'arrayBuffer' in file
-          ? new Uint8Array(await withDeadline(120_000, () => file.arrayBuffer()))
-          : file;
+      let bytes: Uint8Array;
+      if ('read' in file) {
+        const contents = await withDeadline(120_000, () => file.read(largest));
+        if (contents.is === 'too-large') return tooLarge(file.name, contents.bytes);
+        if (contents.is === 'unreadable')
+          throw new Error(`den-kit could not read ${file.name}. Check the file and try again.`);
+        bytes = contents.bytes;
+      } else if ('arrayBuffer' in file)
+        bytes = new Uint8Array(await withDeadline(120_000, () => file.arrayBuffer()));
+      else bytes = file;
       return await this.openWorkBytes(bytes, epoch);
     } catch (error) {
       if (!(error instanceof Error && error.name === 'TimeoutError')) throw error;

@@ -69,6 +69,8 @@ export interface AiSession {
   readonly conversation: Ref<string | null>;
   /** Keep which conversation is the open work's (null: none, the next request starts one). */
   keepConversation(thread: string | null): void;
+  /** The draft of the feedback the person can send to the people who make den-kit; null where den-kit takes none. */
+  readonly feedback: { read(): string; write(text: string): void } | null;
   /** A file from a public URL, kept and checked as an asset but not yet in the work; throws with the reason it cannot. */
   importFromUrl(url: string, name?: string): Promise<{ asset: AssetMeta; url: string }>;
 }

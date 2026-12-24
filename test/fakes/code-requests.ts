@@ -103,6 +103,18 @@ export const delayPrompt = 'create a delay plugin';
 export const screenPrompt = '音はそのままで Three.js でかっこいい UI を作って';
 export const codeRequests = new Map<string, Step[]>([
   [
+    'tell the den-kit team that the delay clicks when I turn Time',
+    [
+      { name: 'kit_feedback_draft', args: {}, expect: /^The draft is empty\.$/ },
+      {
+        name: 'kit_feedback_draft',
+        args: { text: 'The delay clicks when I turn Time.' },
+        expect: /The person reads it there/,
+      },
+      finish('Wrote the feedback draft. Read it in the feedback form and send it.'),
+    ],
+  ],
+  [
     'write a bitcrusher',
     [
       readPatch,

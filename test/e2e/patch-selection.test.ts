@@ -1,7 +1,7 @@
-// The patch selection after a box selection, adding modules, or undoing an edit.
+// The patch selection after a box selection, adding modules, or undoing an edit, and the sidebar beside it.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
@@ -71,6 +71,68 @@ describe('box selection on the patch', () => {
     const voiceCables = await selected(page, 'edge');
     assert.ok(voiceCables.length);
     assert.deepEqual(combined, [...cables, ...voiceCables].sort());
+    await page.close();
+  });
+});
+
+describe('Assets beside the patch', () => {
+  /** Press on the middle of the target, travel by way of these distances from it, in screen pixels, and let go. */
+  async function press(page: Page, target: Locator, ...way: [dx: number, dy: number][]) {
+    const box = (await target.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (const [dx, dy] of way) await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    await page.mouse.up();
+  }
+
+  it('gives way to the settings of a clicked module, not to a drag, a turned knob or a box', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const list = page.getByTestId('asset-panel');
+    const settings = page.getByTestId('inspector').locator('[data-glide=gain]');
+    const title = node(page, 'gain1').locator('header');
+    const knob = node(page, 'gain1').locator('.knobs svg');
+    await page.getByTestId('assets-tab').click();
+    for (const [gesture, act] of [
+      ['a knob turned and turned back', () => press(page, knob, [0, -30], [0, 0])],
+      ['a dragged module', () => press(page, title, [0, 90])],
+      ['a box', () => boxModule(page, 'gain1')],
+    ] as const) {
+      await act();
+      assert.deepEqual(await selected(page, 'node'), ['gain1'], gesture);
+      assert.ok(await list.isVisible(), gesture);
+    }
+    for (const [gesture, act] of [
+      ['a click', () => title.click()],
+      ['a click that shakes', () => press(page, title, [2, 1])],
+      ['a click on a knob', () => knob.click()],
+    ] as const) {
+      await page.getByTestId('assets-tab').click();
+      await act();
+      assert.ok(await settings.isVisible(), gesture);
+      assert.equal(await list.isVisible(), false, gesture);
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('leaves the keys to the clicked module, and a folded panel folded', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const title = node(page, 'filter1').locator('header');
+    const x = () => kit(page, k => k.doc.value.nodes.filter1.pos.x);
+    await page.getByTestId('assets-tab').click();
+    const start = await x();
+    await title.click();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await x(), start + 12);
+    await page.getByTestId('assets-tab').click();
+    await page.getByTestId('assets-close').click();
+    await title.click();
+    assert.deepEqual(await selected(page, 'node'), ['filter1']);
+    assert.ok(await page.getByTestId('assets-open').isVisible());
+    assert.deepEqual(errors, []);
     await page.close();
   });
 });

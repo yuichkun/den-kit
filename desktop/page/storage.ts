@@ -1,10 +1,10 @@
 // The Storage interface (src/host) in the page. In a browser (the dev host):
 // records and the contents of work files in IndexedDB, kept in the window's own
 // profile on disk, so a work may be as large as the work limits allow. A record
-// an earlier den-kit kept in localStorage moves to IndexedDB when it is first
-// read. Records written as the page goes away go to a database of their own, and
-// copies of the writes it lets go then to another, so what it saves as it goes
-// never waits for a write still on its way. Without IndexedDB (a private
+// an earlier den-kit kept in localStorage moves to IndexedDB when it is next
+// written. Records written as the page goes away go to a database of their own,
+// and copies of the writes it lets go then to another, so what it saves as it
+// goes never waits for a write still on its way. Without IndexedDB (a private
 // window) records stay in localStorage and contents in memory. In the desktop
 // app: the main process's files in the app's data folder (desktop/storage.ts).
 import type { Storage } from '../../src/host/index.ts';
@@ -94,9 +94,9 @@ function kept(tx: IDBTransaction): Promise<void> {
  * once: what is written then goes to `leaving.saved`, and a copy of each write let go to
  * `leaving.letGo`. Each transaction on those, a read too, is committed as it is made: one waiting
  * for the page to answer would hold back what the page saves as it goes, and the browser drops both
- * once the page is gone. A record found only in
- * localStorage moves here when it is read, in the transaction that reads it, so a write that
- * comes later always wins.
+ * once the page is gone. A record found only in localStorage is read there and left there: the
+ * page keeps values of its own there too, such as the theme, and the sweep at a start
+ * (`sweepContents`) reads them all.
  */
 function idbRecords(
   db: IDBDatabase,
@@ -187,19 +187,14 @@ function idbRecords(
     async read(key) {
       // Both transactions start now: a write made after this read comes after it in the records too.
       const newer = left(key);
-      const { tx, records: s } = records('readwrite');
+      const { tx, records: s } = records('readonly');
       const done = kept(tx);
       let value: string | null = null;
       const get = s.get(key);
       get.onsuccess = () => {
-        if (typeof get.result === 'string') value = get.result;
-        else {
-          value = store.getItem(key);
-          if (value !== null) s.put(value, key);
-        }
+        value = typeof get.result === 'string' ? get.result : store.getItem(key);
       };
       await done;
-      forget(key);
       return (await newer) ?? value;
     },
     async write(key, value) {
@@ -228,13 +223,14 @@ function idbRecords(
     async remove(key) {
       last.set(key, ++asked);
       // From all of them at once: the page may go away before any is kept.
+      forget(key);
       const done = [db, ...leftIn].map(where => {
         const { tx, records: s } = records('readwrite', where);
         s.delete(where === db ? key : leftRange(key));
         tx.commit?.();
         return keptHere(tx);
       });
-      if ((await Promise.all(done)).every(Boolean)) forget(key);
+      await Promise.all(done);
     },
     async keys(prefix) {
       const found = new Set<string>();
