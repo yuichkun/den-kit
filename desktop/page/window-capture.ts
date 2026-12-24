@@ -3,6 +3,7 @@
 // webContents.capturePage, which needs no OS permission; the page asks for them through the
 // preload bridge.
 import type { PagePicture, PageRect, Picture, ScreenCapture } from '../../src/host/index.ts';
+import { pictureBytes } from '../../src/screen/encode.ts';
 
 export function windowCapture(capturePage: (rect: PageRect) => Promise<string>): ScreenCapture {
   return {
@@ -45,11 +46,12 @@ async function fromDataUrl(url: string, maxSide: number): Promise<Picture> {
     const k = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
     const w = Math.max(1, Math.round(bitmap.width * k)),
       h = Math.max(1, Math.round(bitmap.height * k));
-    const canvas = new OffscreenCanvas(w, h);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
     canvas.getContext('2d')!.drawImage(bitmap, 0, 0, w, h);
-    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
     return {
-      data: new Uint8Array(await blob.arrayBuffer()),
+      data: pictureBytes(canvas, 'image/jpeg', 0.85),
       mime: 'image/jpeg',
       width: w,
       height: h,

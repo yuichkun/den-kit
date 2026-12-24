@@ -10,7 +10,8 @@ function native(capturePage = vi.fn(async () => 'data:image/png;base64,picture')
   return { share, capturePage };
 }
 
-function imageConversion(convertToBlob = async () => new Blob(['image'])) {
+/** A browser that makes a picture file of what was captured; `decoded` is when it can be drawn. */
+function imageConversion(decoded: () => Promise<void> = async () => {}) {
   const close = vi.fn();
   vi.stubGlobal(
     'fetch',
@@ -18,17 +19,17 @@ function imageConversion(convertToBlob = async () => new Blob(['image'])) {
   );
   vi.stubGlobal(
     'createImageBitmap',
-    vi.fn(async () => ({ width: 160, height: 100, close })),
+    vi.fn(async () => {
+      await decoded();
+      return { width: 160, height: 100, close };
+    }),
   );
-  vi.stubGlobal(
-    'OffscreenCanvas',
-    class {
-      getContext() {
-        return { drawImage: vi.fn() };
-      }
-      convertToBlob = convertToBlob;
-    },
-  );
+  vi.stubGlobal('document', {
+    createElement: () => ({
+      getContext: () => ({ drawImage: vi.fn() }),
+      toDataURL: () => `data:image/jpeg;base64,${btoa('image')}`,
+    }),
+  });
   return close;
 }
 
@@ -83,15 +84,15 @@ describe('screen sharing of the app window', () => {
   });
 
   it('also discards a captured picture if sharing stops while it is converted', async () => {
-    let resolveConversion!: (blob: Blob) => void;
+    let finishConversion!: () => void;
     let conversionStarted!: () => void;
     const started = new Promise<void>(resolve => {
       conversionStarted = resolve;
     });
     const close = imageConversion(() => {
       conversionStarted();
-      return new Promise<Blob>(resolve => {
-        resolveConversion = resolve;
+      return new Promise<void>(resolve => {
+        finishConversion = resolve;
       });
     });
     const { share } = native();
@@ -100,7 +101,7 @@ describe('screen sharing of the app window', () => {
     const rejected = expect(picture).rejects.toThrow('The screen is not shared.');
     await started;
     share.stop();
-    resolveConversion(new Blob(['image']));
+    finishConversion();
     await rejected;
     expect(close).toHaveBeenCalledOnce();
     expect(share.source).toBeNull();

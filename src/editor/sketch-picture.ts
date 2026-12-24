@@ -15,7 +15,6 @@ export interface SketchPicture {
   height: number;
   how: 'redrawn' | 'tab' | 'shell' | 'schematic';
 }
-type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 const NOTE_PAPER = '#fff8d6';
 
@@ -50,7 +49,7 @@ export function badgeAt(m: Mark): Point {
   return m.points?.[0] ?? [0, 0];
 }
 
-function drawMarks(ctx: Ctx, marks: readonly Mark[], at: Placement) {
+function drawMarks(ctx: CanvasRenderingContext2D, marks: readonly Mark[], at: Placement) {
   const P = ([x, y]: Point): Point => [(x - at.ox) * at.k, (y - at.oy) * at.k];
   const line = Math.max(2, 3 * at.k);
   for (const m of marks) {
@@ -146,26 +145,25 @@ function drawMarks(ctx: Ctx, marks: readonly Mark[], at: Placement) {
   }
 }
 
-const toDataUrl = async (blob: Blob) =>
-  `data:${blob.type};base64,${base64(new Uint8Array(await blob.arrayBuffer()))}`;
-function base64(bytes: Uint8Array): string {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000)
-    s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
+function canvasOf(width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
 }
 
-/** The canvas as a data URL the AI takes: PNG when it is small enough, else JPEG, else smaller. */
-async function encode(
-  canvas: OffscreenCanvas,
-): Promise<{ dataUrl: string; width: number; height: number }> {
+/**
+ * The canvas as a data URL the AI takes: PNG when it is small enough, else JPEG, else smaller.
+ * It is encoded at once, for the reason src/screen/encode.ts gives.
+ */
+function encode(canvas: HTMLCanvasElement): { dataUrl: string; width: number; height: number } {
   let c = canvas;
   for (let tries = 0; tries < 4; tries++) {
-    const png = await toDataUrl(await c.convertToBlob({ type: 'image/png' }));
+    const png = c.toDataURL('image/png');
     if (png.length <= MAX_TOOL_IMAGE) return { dataUrl: png, width: c.width, height: c.height };
-    const jpeg = await toDataUrl(await c.convertToBlob({ type: 'image/jpeg', quality: 0.85 }));
+    const jpeg = c.toDataURL('image/jpeg', 0.85);
     if (jpeg.length <= MAX_TOOL_IMAGE) return { dataUrl: jpeg, width: c.width, height: c.height };
-    const smaller = new OffscreenCanvas(
+    const smaller = canvasOf(
       Math.max(1, Math.round(c.width * 0.7)),
       Math.max(1, Math.round(c.height * 0.7)),
     );
@@ -185,7 +183,7 @@ export async function pluginPicture(
   const k0 = Math.min(1, maxSide / Math.max(design.width, design.height));
   const width = base.png ? base.width : Math.round(design.width * k0),
     height = base.png ? base.height : Math.round(design.height * k0);
-  const canvas = new OffscreenCanvas(width, height);
+  const canvas = canvasOf(width, height);
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = design.background;
   ctx.fillRect(0, 0, width, height);
@@ -198,7 +196,7 @@ export async function pluginPicture(
     }
   }
   drawMarks(ctx, marks, { ox: 0, oy: 0, k: width / design.width });
-  return { ...(await encode(canvas)), how: 'redrawn' };
+  return { ...encode(canvas), how: 'redrawn' };
 }
 
 /** Where everything is, so the picture holds the modules and the marks with a margin around. */
@@ -238,14 +236,14 @@ export function fit(
 }
 
 /** The patch drawn plainly — modules as named boxes, cables as lines — with the numbered marks on it. */
-export async function patchSchematic(
+export function patchSchematic(
   modules: readonly Target[],
   cables: ReadonlyArray<{ from: string; to: string }>,
   marks: readonly Mark[],
   maxSide = 1280,
-): Promise<SketchPicture> {
+): SketchPicture {
   const at = fit([...modules.map(t => t.box), ...marks.map(markBox)], maxSide);
-  const canvas = new OffscreenCanvas(at.width, at.height);
+  const canvas = canvasOf(at.width, at.height);
   const ctx = canvas.getContext('2d')!;
   const P = (x: number, y: number): Point => [(x - at.ox) * at.k, (y - at.oy) * at.k];
   ctx.fillStyle = '#0e0e0e';
@@ -288,5 +286,5 @@ export async function patchSchematic(
     ctx.restore();
   }
   drawMarks(ctx, marks, at);
-  return { ...(await encode(canvas)), how: 'schematic' };
+  return { ...encode(canvas), how: 'schematic' };
 }

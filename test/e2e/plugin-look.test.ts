@@ -32,7 +32,7 @@ after(async () => {
 });
 
 describe('looking the plugin over', () => {
-  for (const stage of ['fonts', 'capture', 'PNG']) {
+  for (const stage of ['fonts', 'capture']) {
     it(`cancelling a link picture during ${stage} closes the plugin before the browser answers`, async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
@@ -52,10 +52,9 @@ describe('looking the plugin over', () => {
         };
         if (stage === 'fonts') Object.defineProperty(document.fonts, 'ready', { get: cancel });
         if (stage === 'capture') HTMLImageElement.prototype.decode = cancel;
-        HTMLCanvasElement.prototype.toBlob = callback => {
+        HTMLCanvasElement.prototype.toDataURL = () => {
           encoded = true;
-          if (stage === 'PNG') void cancel().then(() => callback(new Blob()));
-          else callback(new Blob());
+          return 'data:,';
         };
         const picture = sharePicture(k, k.doc.value, false, controller.signal);
         const stopped = await picture.then(
@@ -64,7 +63,7 @@ describe('looking the plugin over', () => {
         );
         return { closed, encoded, stopped };
       }, stage);
-      assert.deepEqual(result, { closed: true, encoded: stage === 'PNG', stopped: true });
+      assert.deepEqual(result, { closed: true, encoded: false, stopped: true });
       assert.deepEqual(errors, []);
       await page.close();
     });

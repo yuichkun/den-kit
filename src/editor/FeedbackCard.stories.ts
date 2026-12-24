@@ -4,6 +4,7 @@ import { h } from 'vue';
 import { expect, userEvent, within } from 'storybook/test';
 import type { Account, Picture } from '../host/index.ts';
 import { shareUrl } from '../host/share.ts';
+import { pictureBytes } from '../screen/encode.ts';
 import { accountSettings } from './account-settings.ts';
 import { Feedback } from './feedback.ts';
 import FeedbackCard from './FeedbackCard.vue';
@@ -20,7 +21,9 @@ const hash = (n: number) => `sha256-${String(n).padStart(64, '0')}`;
 
 /** A picture of a page, as a host that takes one gives it. */
 async function pagePicture(): Promise<Picture> {
-  const canvas = new OffscreenCanvas(480, 300);
+  const canvas = document.createElement('canvas');
+  canvas.width = 480;
+  canvas.height = 300;
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = 'white';
   ctx.fillRect(0, 0, 480, 300);
@@ -31,9 +34,8 @@ async function pagePicture(): Promise<Picture> {
     [320, 80],
   ])
     ctx.fillRect(x!, y!, 100, 60);
-  const blob = await canvas.convertToBlob({ type: 'image/jpeg' });
   return {
-    data: new Uint8Array(await blob.arrayBuffer()),
+    data: pictureBytes(canvas, 'image/jpeg'),
     mime: 'image/jpeg',
     width: 480,
     height: 300,
