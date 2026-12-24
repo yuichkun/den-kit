@@ -955,13 +955,10 @@ export class AudioEngine {
     this.stopPhrase();
     this.releaseHeld();
     for (const live of [this.current, ...this.fading]) this.silence(live?.node);
-    const muted = this.healthMuted;
-    this.health = { is: 'heard', times: [], from: performance.now() + HEALTH_PAUSE_MS };
     // A patch the safety stage muted is turned back on instead: it is quiet already.
-    if (muted) {
-      this.setVolume(this.volume);
-      this.events.health?.('Audio reset.', false);
-    } else if (this.master && this.ctx && !this.stopped) {
+    if (this.healthMuted) return this.unmute('Audio reset.');
+    this.health = { is: 'heard', times: [], from: performance.now() + HEALTH_PAUSE_MS };
+    if (this.master && this.ctx && !this.stopped) {
       this.stopped = true;
       for (const { master, ctx } of this.masters()) {
         master.gain.cancelScheduledValues(ctx.currentTime);
@@ -979,26 +976,28 @@ export class AudioEngine {
     this.events.stopped?.(false);
   }
 
-  /** The patch changed: a muted patch is heard again once it gives no bad signal (it mutes again if it still runs away). */
+  /** The patch changed: a muted patch gets another chance. */
   private retryAfterChange() {
+    if (this.health.is === 'muted') this.unmute('');
+    else this.health.from = performance.now() + HEALTH_PAUSE_MS;
+  }
+
+  /** A muted patch is heard again once it gives no bad signal (it mutes again if it still runs away). */
+  private unmute(message: string) {
     const now = performance.now();
-    const from = now + HEALTH_PAUSE_MS;
-    if (this.health.is === 'heard') {
-      this.health.from = from;
-      return;
-    }
-    this.health = { is: 'heard', times: [now], from };
+    this.health = { is: 'heard', times: [now], from: now + HEALTH_PAUSE_MS };
     this.hearAfterPause(this.health);
-    this.events.health?.('', false);
+    this.events.health?.(message, false);
   }
 
   private onHealth() {
     if (!this.output.mute || !this.ctx || !this.master) return;
     this.stopPreview();
     this.stats.healthEvents++;
+    // At once, not in a fade: the reset starts the loop over, and it runs up so far that a fade would let it through.
     for (const { master, ctx } of this.masters()) {
       master.gain.cancelScheduledValues(ctx.currentTime);
-      master.gain.setTargetAtTime(0, ctx.currentTime, 0.002);
+      master.gain.setValueAtTime(0, ctx.currentTime);
     }
     for (const live of [this.current, ...this.fading]) this.silence(live?.node);
     this.silence(this.incoming);

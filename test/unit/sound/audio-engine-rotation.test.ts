@@ -473,6 +473,14 @@ describe('going silent', () => {
     return patch;
   }
 
+  it('silences a patch that runs away at once, without a fade', async () => {
+    const { engine, runaway } = await playing();
+    const fade = vi.spyOn(engine.master!.gain, 'setTargetAtTime');
+    runaway();
+    expect(engine.master!.gain.value).toBe(0);
+    expect(fade).not.toHaveBeenCalled();
+  });
+
   it('says once that it silenced a patch, however often the patch runs away until it is heard again', async () => {
     const { engine, health, runaway } = await playing();
     const silenced = [expect.stringMatching(/output was muted and the DSP state reset/), false];
@@ -521,10 +529,10 @@ describe('going silent', () => {
     const { engine, runaway, health } = await muted();
     engine.panic();
     expect(health.mock.calls).toEqual([['Audio reset.', false]]);
-    expect(engine.master!.gain.value).toBe(1);
     for (let n = 0; n < 3; n++) runaway();
+    vi.advanceTimersByTime(249);
     expect(engine.master!.gain.value).toBe(0);
-    vi.advanceTimersByTime(250);
+    vi.advanceTimersByTime(1);
     expect(engine.master!.gain.value).toBe(1);
   });
 });
