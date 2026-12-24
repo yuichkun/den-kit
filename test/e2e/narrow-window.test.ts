@@ -208,9 +208,11 @@ describe('the left inspector', () => {
     assert.equal(await assets.getAttribute('aria-selected'), 'true');
     assert.ok(await list.isVisible());
     await page.locator('.vue-flow__node[data-id=osc1]').click();
-    assert.ok(await list.isVisible());
+    const waveform = page.getByTestId('inspector').locator('[data-config=waveform]');
+    assert.ok(await waveform.isVisible());
+    await assets.click();
     await page.keyboard.press('Control+b');
-    assert.ok(await page.getByTestId('inspector').locator('[data-config=waveform]').isVisible());
+    assert.ok(await waveform.isVisible());
     await page.keyboard.press('Control+b');
     assert.ok(await reachable(page.getByTestId('inspector-open')));
     await page.getByTestId('assets-open').click();
