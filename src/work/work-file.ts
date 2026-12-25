@@ -3,15 +3,16 @@
 // tree), `contents/<hash>` (the contents of the files that are not text) and,
 // when the work was built, `build/` (the playable build). Reading never trusts
 // the file: sizes are checked before anything is read, every content must hash
-// to its name, and what den-kit reads itself must be what it says; what is
-// broken is dropped and reported, so the work opens without it. Writing leaves
-// out the contents it cannot get and says which files they are: the record
-// still names those files, and reading leaves them out.
+// to its name, what den-kit reads itself must be what it says, and the build's
+// code parts, which den-kit keeps to show them, must fit in a work's limits;
+// what is broken is dropped and reported, so the work opens without it. Writing
+// leaves out the contents it cannot get and says which files they are: the
+// record still names those files, and reading leaves them out.
 import type { Catalog } from './catalog.ts';
 import { HASH, WORK_LIMITS, isContent, readFiles, sha256, sniff, typeOfPath } from './files.ts';
 import type { Issue } from './issues.ts';
 import { parseDocument, serializeDocument, type Refusal } from './persistence.ts';
-import { PLAYABLE_MANIFEST } from './playable.ts';
+import { PARTS_FOLDER, PLAYABLE_MANIFEST } from './playable.ts';
 import { PATCH_SCHEMA, type PatchDocument } from './schema.ts';
 import { ZipError, readZip, writeZip, type ZipEntry } from './zip.ts';
 
@@ -144,13 +145,28 @@ export type ReadResult =
     }
   | { ok: false; error: string; why: Refusal };
 
+/** Whether files of these sizes are as many, and as large each and together, as a work's files may be. */
+function fitsInWork(sizes: readonly number[]): boolean {
+  return (
+    sizes.length <= WORK_LIMITS.files &&
+    sizes.every(size => size <= WORK_LIMITS.fileBytes) &&
+    sizes.reduce((sum, size) => sum + size, 0) <= WORK_LIMITS.workBytes
+  );
+}
+
 /** Read a work file. A file that is not a work file, or is damaged as a whole, is refused with a reason. */
 export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise<ReadResult> {
   let entries: ZipEntry[];
   try {
     entries = readZip(bytes, {
       maxEntryBytes: WORK_LIMITS.fileBytes,
-      maxBytesOf: { [RECORD]: RECORD_BYTES, [BUILD + PLAYABLE_MANIFEST]: RECORD_BYTES },
+      maxBytesOf: path =>
+        path === RECORD || path === BUILD + PLAYABLE_MANIFEST
+          ? RECORD_BYTES
+          : // A code part too large for a work does not refuse the work: the code parts are left out below.
+            path.startsWith(BUILD + PARTS_FOLDER)
+            ? Infinity
+            : undefined,
       // The playable build is made from the record and the contents, and may add as much again.
       maxTotalBytes: 2 * (RECORD_BYTES + WORK_LIMITS.workBytes),
       maxEntries: WORK_LIMITS.files * 4,
@@ -203,6 +219,16 @@ export async function readWorkFile(bytes: Uint8Array, catalog: Catalog): Promise
       }
       stored.set(hash, entry.data);
     } else if (entry.path.startsWith(BUILD)) build[entry.path.slice(BUILD.length)] = entry.data;
+  }
+  const parts = Object.keys(build).filter(path => path.startsWith(PARTS_FOLDER));
+  if (!fitsInWork(parts.map(path => build[path]!.length))) {
+    for (const path of parts) delete build[path];
+    report.push({
+      severity: 'warning',
+      code: 'dropped-built-parts',
+      message:
+        'The code parts as the work file has them built are more than a work may hold; left out. They show once the workspace builds them.',
+    });
   }
   const contents = new Map<string, Uint8Array>();
   const files = { ...doc.files };

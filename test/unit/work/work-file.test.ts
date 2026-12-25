@@ -1,7 +1,7 @@
 // The work file: what is written comes back as the same work; what is damaged,
 // too large or not what it says is refused or left out with a reason, and the
 // work still opens.
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
 import { documentHash } from '../../../src/work/persistence.ts';
@@ -59,6 +59,23 @@ async function work() {
   const contents = new Map([[hash, PNG]]);
   return { doc, hash, contents };
 }
+
+/** Read a work file of the bass starter whose playable build holds these files. */
+async function readWithBuild(build: Record<string, Uint8Array>) {
+  const written = await writeWorkFile(starter('bass', catalog), async () => null, build);
+  const read = await readWorkFile(written.bytes, catalog);
+  if (!read.ok) throw new Error(read.error);
+  return read;
+}
+const PAGE = { 'index.html': new TextEncoder().encode('<!doctype html>') };
+const PARTS_LEFT_OUT = [
+  {
+    severity: 'warning',
+    code: 'dropped-built-parts',
+    message:
+      'The code parts as the work file has them built are more than a work may hold; left out. They show once the workspace builds them.',
+  },
+];
 
 describe('the work file', () => {
   it('is named after the work, with letters and digits of any script kept', () => {
@@ -140,6 +157,51 @@ describe('the work file', () => {
     if (!withBuild.ok) throw new Error(withBuild.error);
     expect(withBuild.build['build.json']!.length).toBe(WORK_LIMITS.fileBytes + 1);
   }, 60_000);
+
+  it("keeps a build's code parts while they are as many and as large as a work's files may be; past that, the work opens without them and says so once", async () => {
+    const parts = (count: number) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, i) => [`parts/p${i}.js`, new Uint8Array([i % 256])]),
+      );
+    const fits = await readWithBuild({ ...PAGE, ...parts(WORK_LIMITS.files) });
+    expect(Object.keys(fits.build)).toHaveLength(1 + WORK_LIMITS.files);
+    expect(fits.report).toEqual([]);
+    const tooMany = await readWithBuild({ ...PAGE, ...parts(WORK_LIMITS.files + 1) });
+    expect(Object.keys(tooMany.build)).toEqual(['index.html']);
+    expect(tooMany.report).toEqual(PARTS_LEFT_OUT);
+    // One file larger than a file may be: the other code parts are left out with it.
+    const tooLarge = await readWithBuild({
+      ...PAGE,
+      ...parts(1),
+      'parts/big.wasm': new Uint8Array(WORK_LIMITS.fileBytes + 1),
+    });
+    expect(Object.keys(tooLarge.build)).toEqual(['index.html']);
+    expect(tooLarge.report).toEqual(PARTS_LEFT_OUT);
+  }, 60_000);
+
+  it("measures a build's code parts each and together, up to what a work's files may hold", async () => {
+    // Small limits, in place of files of 100 MB and 500 MB.
+    const { fileBytes, workBytes } = WORK_LIMITS;
+    onTestFinished(() => {
+      Object.assign(WORK_LIMITS, { fileBytes, workBytes });
+    });
+    Object.assign(WORK_LIMITS, { fileBytes: 1000, workBytes: 3000 });
+    const full = {
+      ...PAGE,
+      'parts/a.js': new Uint8Array(1000),
+      'parts/b.js': new Uint8Array(1000),
+      'parts/c.js': new Uint8Array(1000),
+    };
+    const fits = await readWithBuild(full);
+    expect(Object.keys(fits.build)).toEqual(Object.keys(full));
+    expect(fits.report).toEqual([]);
+    const tooLarge = await readWithBuild({ ...PAGE, 'parts/a.js': new Uint8Array(1001) });
+    expect(Object.keys(tooLarge.build)).toEqual(['index.html']);
+    expect(tooLarge.report).toEqual(PARTS_LEFT_OUT);
+    const tooMuch = await readWithBuild({ ...full, 'parts/d.js': new Uint8Array(1) });
+    expect(Object.keys(tooMuch.build)).toEqual(['index.html']);
+    expect(tooMuch.report).toEqual(PARTS_LEFT_OUT);
+  });
 
   it('leaves out the contents it cannot get, says which files they are, and still opens', async () => {
     const { doc } = await work();
