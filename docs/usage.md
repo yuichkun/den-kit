@@ -133,7 +133,7 @@ The desktop app restricts these connections.
 
 Work is saved in this browser profile. Export a work from the Patch menu to move
 it to another device.
-To import a file from a URL, open **Assets** on the left, paste
+To import a file from a URL, open **Assets** on the left, choose **From URL**, paste
 the address and choose **Import URL**. The browser needs a public address and
 permission from the source site to read the file. If the site does not allow this,
 import a local copy.
@@ -244,13 +244,14 @@ plugin do nothing.
 
 ## Assets
 
-To try sounds before placing them, drop several files on **Assets** or choose **+**.
+To try sounds before placing them, drop several files on **Assets** or choose **Add files…**.
 Search by name or filter by file type. The waveform behind each sound shows its shape,
 scaled to its loudest peak. Click the play button beside a sound to listen
 and click again to stop. Starting another preview stops the first. Previews follow the
 output volume and mute. Closing Assets or pressing `⌘.` stops the preview.
 
-- Click a file for its details. Use `⌘`-click to select several or `Shift`-click for a range.
+- Click a file for its details. Expand **Source and licence** to edit its credits.
+  Use `⌘`-click to select several or `Shift`-click for a range.
   Drag sounds onto an empty spot in **Sound** to place one Sampler per sound, or drag one
   sound onto a Sampler to change just its file. `⌘Z` undoes the placement and keeps the files.
 - Drag a picture into **UI** in Edit mode to place it. In the picture's details,

@@ -664,7 +664,8 @@ describe('building the plugin screen by hand', () => {
     // The asset panel lists it; a licence can be noted.
     await page.getByTestId('assets-tab').click();
     await page.click(`[data-asset="${asset.id}"]`);
-    await page.fill('[data-testid=asset-detail] [data-field=license]', 'Own work');
+    await page.getByText('Source and licence', { exact: true }).click();
+    await page.getByLabel('Licence', { exact: true }).fill('Own work');
     await page.keyboard.press('Enter');
     assert.equal(
       await kit(

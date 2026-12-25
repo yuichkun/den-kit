@@ -58,6 +58,13 @@ export const Files: Story = {
     await expect(view.getByTestId('asset-detail')).toHaveTextContent(
       'assets/Snare with a long reverb tail.wav',
     );
+    const credits = view.getByText('Source and licence');
+    const licence = view.getByLabelText('Licence');
+    await expect(licence).not.toBeVisible();
+    await userEvent.click(credits);
+    await expect(licence).toBeVisible();
+    await userEvent.click(credits);
+    await expect(licence).not.toBeVisible();
     const panel = view.getByTestId('asset-panel');
     await expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
   },

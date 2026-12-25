@@ -99,13 +99,14 @@ function commit(...args: Parameters<typeof session.commit>) {
 }
 const input = ref<HTMLInputElement>();
 const over = ref(false);
+const showUrl = ref(false);
 const address = ref('');
 const importing = ref(false);
 watch(session.loadEpoch, () => {
   select([]);
   kind.value = 'all';
   query.value = address.value = '';
-  importing.value = over.value = false;
+  showUrl.value = importing.value = over.value = false;
   if (list.value) list.value.scrollTop = 0;
 });
 async function addFiles(files?: FileList | null) {
@@ -301,31 +302,25 @@ function keys(e: KeyboardEvent) {
   >
     <div class="tools">
       <div class="row">
-        <input
-          v-model="query"
-          type="text"
-          data-testid="asset-search"
-          aria-label="Search assets"
-          placeholder="Search files"
-          spellcheck="false"
-        />
-        <select v-model="kind" data-testid="asset-type" aria-label="Asset type">
-          <option value="all">All</option>
-          <option value="audio">Audio</option>
-          <option value="image">Images</option>
-          <option value="font">Fonts</option>
-          <option value="other">Other</option>
-        </select>
         <button
           type="button"
           ref="add"
-          class="add"
+          class="primary"
           :title="`Add audio (${SOUND_FORMATS}), pictures or fonts`"
           aria-label="Add files"
           data-testid="asset-add"
           @click="input?.click()"
         >
-          +
+          Add files…
+        </button>
+        <button
+          v-if="canImportUrl"
+          type="button"
+          :aria-expanded="showUrl"
+          :disabled="importing"
+          @click="showUrl = !showUrl"
+        >
+          From URL
         </button>
       </div>
       <input
@@ -340,7 +335,7 @@ function keys(e: KeyboardEvent) {
           ($event.target as HTMLInputElement).value = '';
         "
       />
-      <form v-if="canImportUrl" class="row" @submit.prevent="importUrl">
+      <form v-if="canImportUrl && showUrl" class="row" @submit.prevent="importUrl">
         <input
           v-model="address"
           type="text"
@@ -355,7 +350,26 @@ function keys(e: KeyboardEvent) {
           <ActivityIndicator v-if="importing" />{{ importing ? 'Importing…' : 'Import URL' }}
         </button>
       </form>
-      <div v-if="assets.length" class="selection">
+    </div>
+    <div v-if="assets.length" class="browse">
+      <div class="row">
+        <input
+          v-model="query"
+          type="text"
+          data-testid="asset-search"
+          aria-label="Search assets"
+          placeholder="Search files"
+          spellcheck="false"
+        />
+        <select v-model="kind" data-testid="asset-type" aria-label="Asset type">
+          <option value="all">All types</option>
+          <option value="audio">Audio</option>
+          <option value="image">Images</option>
+          <option value="font">Fonts</option>
+          <option value="other">Other</option>
+        </select>
+      </div>
+      <div class="selection">
         <input
           type="checkbox"
           aria-label="Select all visible files"
@@ -438,6 +452,19 @@ function keys(e: KeyboardEvent) {
       </div>
     </div>
     <div v-else-if="asset" :key="asset.id" class="detail" data-testid="asset-detail">
+      <div v-if="!isText(files[asset.id])" v-labelled class="row">
+        <label>Name</label
+        ><input
+          type="text"
+          :value="name.stem"
+          :data-committed="name.stem"
+          data-field="name"
+          @change="rename(asset, $event.target as HTMLInputElement)"
+        /><span v-if="name.ext" class="ext muted">{{ name.ext }}</span>
+      </div>
+      <div class="muted small">
+        {{ asset.mime }} · {{ size(asset) }}{{ asset.url ? ' · ships with den-kit' : '' }}
+      </div>
       <div class="row">
         <span class="path">{{ asset.id }}</span>
         <button type="button" data-testid="asset-copy" @click="copyPath(asset.id)">
@@ -447,71 +474,15 @@ function keys(e: KeyboardEvent) {
       <div class="muted small">
         {{ protectedBy(asset) || 'No known uses' }}
       </div>
-      <div v-if="isText(files[asset.id])" class="muted small">
-        {{ asset.mime }} · {{ size(asset) }}
-      </div>
-      <template v-else>
+      <template v-if="!isText(files[asset.id])">
         <div v-if="checkCode" class="caution">
           Code may refer to this path. Check it before renaming or removing the file.
         </div>
-        <div v-labelled class="row">
-          <label>Name</label
-          ><input
-            type="text"
-            :value="name.stem"
-            :data-committed="name.stem"
-            data-field="name"
-            @change="rename(asset, $event.target as HTMLInputElement)"
-          /><span v-if="name.ext" class="ext muted">{{ name.ext }}</span>
-        </div>
-        <div class="muted small">
-          {{ asset.mime }} · {{ size(asset) }}{{ asset.url ? ' · ships with den-kit' : '' }}
-        </div>
-        <div v-labelled class="row">
-          <label>Source</label
-          ><input
-            type="text"
-            placeholder="title"
-            :value="asset.source?.title ?? ''"
-            :data-committed="asset.source?.title ?? ''"
-            @change="source('title', ($event.target as HTMLInputElement).value)"
-          />
-        </div>
-        <div v-labelled class="row">
-          <label>Author</label
-          ><input
-            type="text"
-            :value="asset.source?.author ?? ''"
-            :data-committed="asset.source?.author ?? ''"
-            @change="source('author', ($event.target as HTMLInputElement).value)"
-          />
-        </div>
-        <div v-labelled class="row">
-          <label>Link</label
-          ><input
-            type="text"
-            placeholder="https://"
-            :value="asset.source?.url ?? ''"
-            :data-committed="asset.source?.url ?? ''"
-            @change="source('url', ($event.target as HTMLInputElement).value)"
-          />
-        </div>
-        <div v-labelled class="row">
-          <label>Licence</label
-          ><input
-            type="text"
-            placeholder="e.g. CC0, own work"
-            :value="asset.source?.license ?? ''"
-            :data-committed="asset.source?.license ?? ''"
-            data-field="license"
-            @change="source('license', ($event.target as HTMLInputElement).value)"
-          />
-        </div>
-        <div v-if="isImageAsset(asset) && session.screenFocus.value" class="row actions">
-          <button type="button" @click="insert(asset)">Add to UI</button>
-          <button type="button" @click="background(asset)">Background</button>
-        </div>
         <div class="row actions">
+          <template v-if="isImageAsset(asset) && session.screenFocus.value">
+            <button type="button" @click="insert(asset)">Add to UI</button>
+            <button type="button" @click="background(asset)">Background</button>
+          </template>
           <button
             type="button"
             :disabled="!!protectedBy(asset)"
@@ -521,6 +492,47 @@ function keys(e: KeyboardEvent) {
             Remove
           </button>
         </div>
+        <details class="credits">
+          <summary>Source and licence</summary>
+          <div v-labelled class="row">
+            <label>Title</label
+            ><input
+              type="text"
+              :value="asset.source?.title ?? ''"
+              :data-committed="asset.source?.title ?? ''"
+              @change="source('title', ($event.target as HTMLInputElement).value)"
+            />
+          </div>
+          <div v-labelled class="row">
+            <label>Author</label
+            ><input
+              type="text"
+              :value="asset.source?.author ?? ''"
+              :data-committed="asset.source?.author ?? ''"
+              @change="source('author', ($event.target as HTMLInputElement).value)"
+            />
+          </div>
+          <div v-labelled class="row">
+            <label>Link</label
+            ><input
+              type="text"
+              placeholder="https://"
+              :value="asset.source?.url ?? ''"
+              :data-committed="asset.source?.url ?? ''"
+              @change="source('url', ($event.target as HTMLInputElement).value)"
+            />
+          </div>
+          <div v-labelled class="row">
+            <label>Licence</label
+            ><input
+              type="text"
+              placeholder="e.g. CC0, own work"
+              :value="asset.source?.license ?? ''"
+              :data-committed="asset.source?.license ?? ''"
+              @change="source('license', ($event.target as HTMLInputElement).value)"
+            />
+          </div>
+        </details>
       </template>
     </div>
   </div>
@@ -538,17 +550,11 @@ function keys(e: KeyboardEvent) {
 .assets.over {
   outline-color: var(--accent);
 }
-.tools {
+.tools,
+.browse {
   flex: none;
   padding: 6px 10px;
   border-bottom: 1px solid var(--line-subtle);
-}
-.tools .add {
-  padding: 0;
-  width: 26px;
-  height: 26px;
-  line-height: 1;
-  font-size: 20px;
 }
 .selection {
   display: flex;
@@ -571,7 +577,8 @@ function keys(e: KeyboardEvent) {
   overflow-wrap: anywhere;
   color: var(--state-warn);
 }
-.warnings summary {
+.warnings summary,
+.credits summary {
   cursor: pointer;
 }
 .hint {
@@ -621,6 +628,14 @@ function keys(e: KeyboardEvent) {
 }
 .caution {
   color: var(--state-warn);
+}
+.credits {
+  margin-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+}
+.credits summary {
+  padding: 6px 0;
+  font-weight: var(--weight-title);
 }
 .actions {
   flex-wrap: wrap;
