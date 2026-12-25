@@ -23,16 +23,17 @@ type Link =
   | { is: 'unknown' | 'signed-out' }
   /** `badge` is whether the link's page shows the badge or, before there is a link, whether it will. */
   | { is: 'ready'; id: string | null; badge: boolean };
+type Outcome = { is: 'error' | 'success'; text: string };
 type Status =
   | { is: 'idle' }
-  | { is: 'error' | 'success'; text: string }
+  | Outcome
+  /** The badge is changing. The last outcome stays on the screen meanwhile, so that nothing moves. */
+  | { is: 'changing'; last: Outcome | null }
   | { is: 'busy'; text: string; cancel?: boolean }
   | ({ is: 'preparing' } & PreparationProgress);
 
 const state = shallowRef<Link>({ is: 'unknown' });
 const status = shallowRef<Status>({ is: 'idle' });
-/** The badge is changing. The dialog keeps its last message meanwhile, so that nothing in it moves. */
-const changing = ref(false);
 const id = computed(() => (state.value.is === 'ready' ? state.value.id : null));
 const link = computed(() => (id.value ? props.account.shareUrl(id.value) : ''));
 /** What says that the badge stays, where the person's account may not hide it. */
@@ -44,8 +45,15 @@ const badge = computed(
   () => badgeStays.value !== null || (state.value.is === 'ready' && state.value.badge),
 );
 const busy = computed(
-  () => changing.value || status.value.is === 'busy' || status.value.is === 'preparing',
+  () =>
+    status.value.is === 'changing' || status.value.is === 'busy' || status.value.is === 'preparing',
 );
+/** How the last action ended, while the dialog says so. */
+const outcome = computed(() => {
+  const current = status.value;
+  if (current.is === 'changing') return current.last;
+  return current.is === 'error' || current.is === 'success' ? current : null;
+});
 const activity = computed(() => {
   const current = status.value;
   if (current.is !== 'preparing') return current.is === 'busy' ? current.text : '';
@@ -97,7 +105,7 @@ async function run(action: 'check' | 'publish' | 'badge' | 'stop') {
     } else if (action === 'badge') {
       if (!id.value) return;
       const change = { id: id.value, badge: !badge.value };
-      changing.value = true;
+      status.value = { is: 'changing', last: outcome.value };
       await setBadge(props.account, change.id, change.badge, signal);
       state.value = { is: 'ready', ...change };
       status.value = {
@@ -182,7 +190,6 @@ async function run(action: 'check' | 'publish' | 'badge' | 'stop') {
             : 'Could not share this work. Try again.',
     };
   } finally {
-    changing.value = false;
     if (action === 'check' && !shown && !signal.aborted) {
       shown = true;
       session.usage?.event('share.show', {
@@ -331,8 +338,8 @@ onBeforeUnmount(() => {
           <button class="primary" @click="run('publish')">Share</button>
         </div>
       </template>
-      <p v-if="status.is === 'success'" role="status" class="success">{{ status.text }}</p>
-      <p v-if="status.is === 'error'" role="alert">{{ status.text }}</p>
+      <p v-if="outcome?.is === 'success'" role="status" class="success">{{ outcome.text }}</p>
+      <p v-if="outcome?.is === 'error'" role="alert">{{ outcome.text }}</p>
     </div>
   </dialog>
 </template>
