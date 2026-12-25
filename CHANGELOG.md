@@ -3,6 +3,33 @@
 Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-MM-DD`);
 [RELEASE.md](RELEASE.md#prepare-a-release) says where its entries come from.
 
+## 0.13.1 — 2026-12-25
+
+- Zoom in on some modules in **Sound**, go to **UI** or **Code** and come back: the patch is
+  where you left it, at the same zoom. ([#354](https://github.com/yuichkun/den-kit/pull/354)) 🚀 by @yuichkun
+- **Assets** has more room for the list of your files. The address field opens from
+  **From URL**, and a file's credits from **Source and licence**. The search and the type
+  filter appear once the work has files. ([#326](https://github.com/yuichkun/den-kit/pull/326)) 🚀 by @BINGE-japan
+- A note played right after you stop the sound with `⌘.` (`Ctrl+.` on Windows) always sounds,
+  in den-kit and in exported works. A work you exported or shared earlier behaves as before
+  until you export or share it again. ([#361](https://github.com/yuichkun/den-kit/pull/361)) 🚀 by @yuichkun
+- In the app, the feedback form opens without waiting a second or more while a work moves on
+  the screen, and on a slow computer it no longer comes without its **Screenshot**. Pictures
+  for the AI and link previews no longer wait that second either. ([#364](https://github.com/yuichkun/den-kit/pull/364)) 🚀 by @yuichkun
+- **See everything that is sent**, in the question about data and in **Settings**, opens the
+  list of the version you use. ([#365](https://github.com/yuichkun/den-kit/pull/365)) 🚀 by @yuichkun
+
+### Downloads
+
+- **Windows x64** — The `den-kit-0.13.1-win-x64.exe` installer is **unsigned**, so Windows
+  may warn about an unknown publisher. **Mac** builds are signed and notarized.
+- **Web** — For web servers, `den-kit-0.13.1-web.zip` includes the browser editor, the
+  handler that serves it (`server/page.js`), the share player and the files for serving
+  code parts. The server now also passes that handler `share`, the origin that share links
+  open, and `app`, the `https` page that **Get the app** opens. The handler throws when a
+  value is left out: pass `null` for `work`, `account`, `app` or `data` to offer none. Use
+  `den-kit-0.13.1-web.zip.sha256` to verify the download. ([#365](https://github.com/yuichkun/den-kit/pull/365)) 🚀 by @yuichkun
+
 ## 0.13.0 — 2026-12-24
 
 Tell us what went wrong or what you wish for without leaving den-kit, and open a work with a
