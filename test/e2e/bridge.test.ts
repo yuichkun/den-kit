@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 import { createBridge } from '../../bridge/server.ts';
-import { deploymentMeta } from '../../web/deployment.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
@@ -50,9 +49,10 @@ describe('the local bridge', () => {
 });
 
 describe('without a bridge', () => {
+  const app = 'https://site.test/#download';
   let h: Harness;
   before(async () => {
-    h = await startHarness({ bridge: false });
+    h = await startHarness({ bridge: false, env: { KIT_APP_PAGE: app } });
   });
   after(async () => {
     await h?.close();
@@ -65,7 +65,7 @@ describe('without a bridge', () => {
       is: 'unavailable',
       says: {
         reason: 'Use the den-kit app to make music with AI.',
-        link: { label: 'Get the app', url: 'https://github.com/yuichkun/den-kit/releases/latest' },
+        link: { label: 'Get the app', url: app },
       },
     });
     assert.equal(await page.getByTestId('ai-open').count(), 1);
@@ -74,19 +74,13 @@ describe('without a bridge', () => {
     await page.close();
   });
 
-  it('links to the page its deployment names for the app', async () => {
-    const app = 'https://site.test/#download';
-    const page = await h.browser.newPage();
-    await page.route(h.url, async route => {
-      const response = await route.fetch();
-      const meta = deploymentMeta({ work: null, account: null, share: null, app, data: null });
-      const body = (await response.text()).replace('</head>', meta + '</head>');
-      await route.fulfill({ response, body });
-    });
-    await page.goto(h.url);
+  it('links to no app when its deployment names no page for one', async () => {
+    delete process.env.KIT_APP_PAGE;
+    const { page } = await openKit(h);
     await page.waitForFunction(() => !!(window as any).__kit);
-    const { says } = await kit(page, k => k.feature('ai'));
-    assert.equal(says.link.url, app);
+    assert.deepEqual((await kit(page, k => k.feature('ai'))).says, {
+      reason: 'Use the den-kit app to make music with AI.',
+    });
     await page.close();
   });
 });

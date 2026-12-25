@@ -76,7 +76,8 @@ test('development Settings saves model, effort and speed as they are chosen and 
   }
 });
 test('a host without AI explains the toolbar entry and keeps the manual editor available', async () => {
-  const h = await startHarness({ bridge: false, localBrowser: true });
+  const env = { KIT_APP_PAGE: 'https://site.test/#download' };
+  const h = await startHarness({ bridge: false, localBrowser: true, env });
   try {
     const { page } = await openKit(h);
     await page.getByTestId('ai-open').click();

@@ -23,15 +23,15 @@ export interface PageOrigins {
   work: string | null;
   /** The account service's origin, or null to offer no accounts. */
   account: string | null;
-  /** The origin that share links open. Left out or null, it is the editor's own. */
-  share?: string | null;
-  /** The https page that offers the desktop app. Left out or null, it is den-kit's release page. */
-  app?: string | null;
+  /** The origin that share links open. */
+  share: string;
+  /** The https page that offers the desktop app, or null to link to none. */
+  app: string | null;
   /**
-   * What the page says about the data it may send (consent/settings.ts). Left out or null, the
-   * page asks nothing and sends nothing. Usage data goes to the account service.
+   * What the page says about the data it may send (consent/settings.ts), or null to ask nothing
+   * and send nothing. Usage data goes to the account service.
    */
-  data?: {
+  data: {
     /** Who receives usage data and crash reports, as den-kit's question about data names them. */
     receiver: string;
     /** The email address a person writes to about their data. */
@@ -72,22 +72,25 @@ const ISOLATION = {
   'x-content-type-options': 'nosniff',
 };
 
+/** Throws on a value the page cannot use and on one that is left out: null is how a server offers none. */
 function checkOrigins({ page, work, account, share, app, data }: PageOrigins) {
-  const isOrigin = (value: string) => URL.parse(value)?.origin === value;
+  const isOrigin = (value: unknown) =>
+    typeof value === 'string' && URL.parse(value)?.origin === value;
   if (
     !isOrigin(page) ||
+    !isOrigin(share) ||
     (account !== null && !isOrigin(account)) ||
-    (share != null && !isOrigin(share)) ||
     (work !== null && !(/^https?:\/\/\*\.[^*]+$/.test(work) && isOrigin(work.replace('*', 'w'))))
   )
     throw Error(
-      'answerPage needs origins: the page, the account service or null, share links or null, and the work origins with * for the label or null.',
+      'answerPage needs origins: the page, share links, the account service or null, and the work origins with * for the label or null.',
     );
-  if (app != null && !pageAddress(app))
+  if (app !== null && !pageAddress(app))
     throw Error('answerPage needs the https page that offers the desktop app, or null.');
   if (
-    data != null &&
-    (!dataSettings(given(data)) ||
+    data !== null &&
+    (!data ||
+      !dataSettings(given(data)) ||
       (data.crashReports !== null &&
         !(crashDsn(data.crashReports.dsn) && crashEnvironment(data.crashReports.environment))))
   )
@@ -129,9 +132,7 @@ export async function answerPage(
     headers.set('content-security-policy', 'frame-src ' + (origins.work ?? "'none'"));
     const meta = deploymentMeta({
       ...origins,
-      share: origins.share ?? null,
-      app: pageAddress(origins.app),
-      data: origins.data ? dataSettings(given(origins.data)) : null,
+      data: origins.data && dataSettings(given(origins.data)),
     });
     const page = html.slice(0, end) + meta + html.slice(end);
     return new Response(head ? null : page, { headers });

@@ -21,6 +21,8 @@ export interface DesktopRuntime {
   token: string;
   /** What the release says about the data den-kit may send; null when it sends none. */
   data: DataSettings | null;
+  /** The address of the list of everything this version sends (scripts/data-list.ts). */
+  dataList: string;
   /** What the app tells about the computer, for usage records (consent/header.ts) and feedback. */
   device: DeviceFacts;
 }

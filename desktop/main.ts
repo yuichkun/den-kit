@@ -33,7 +33,6 @@ import { crashRelease, type Redaction } from '../consent/crash-report.ts';
 import type { DeviceFacts } from '../src/host/index.ts';
 import { dataSettings } from '../consent/settings.ts';
 import { CrashReports } from './crash-reports.ts';
-import { DATA_LIST_URL } from '../src/host/consent.ts';
 import type { AppBuild, PageRect } from '../src/host/index.ts';
 import { shareUrl } from '../src/host/share.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
@@ -313,6 +312,7 @@ async function start() {
         token: bridge!.token,
         webOrigin: service?.webOrigin ?? null,
         data: sends,
+        dataList: metadata.denKitDataList,
         device,
       } satisfies DesktopRuntime & { webOrigin: string | null };
     } catch {
@@ -462,7 +462,7 @@ async function start() {
   });
   // The page opens no window. Its link to the list of what den-kit sends opens in the person's browser.
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url === DATA_LIST_URL || url === sends?.policy) void shell.openExternal(url);
+    if (url === metadata.denKitDataList || url === sends?.policy) void shell.openExternal(url);
     return { action: 'deny' };
   });
   // The sandbox's rules for what its headers cannot cover (desktop/window-rules.ts).

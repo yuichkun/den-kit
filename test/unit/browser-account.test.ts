@@ -5,13 +5,14 @@ import { isAbsent } from '../../src/host/part.ts';
 import { accountReturn, browserAccount } from '../../web/account.ts';
 
 const service = 'https://account.test';
+const shares = 'https://links.test';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function setup(origin = 'https://page.test', shares: string | null = null) {
-  const href = origin + '/?work=one#patch';
+function setup() {
+  const href = 'https://page.test/?work=one#patch';
   const assign = vi.fn<(url: URL) => void>();
-  vi.stubGlobal('location', { href, origin, assign });
+  vi.stubGlobal('location', { href, assign });
   const page = new EventTarget();
   vi.stubGlobal('window', Object.assign(page, { top: page }));
   const fetch = vi.fn<typeof globalThis.fetch>();
@@ -22,7 +23,7 @@ function setup(origin = 'https://page.test', shares: string | null = null) {
 }
 
 it('offers no account when the deployment names no account service', () => {
-  expect(isAbsent(browserAccount(null, null, async () => true))).toBe(true);
+  expect(isAbsent(browserAccount(null, shares, async () => true))).toBe(true);
 });
 
 it.each([undefined, 'share'] as const)(
@@ -51,25 +52,19 @@ it.each([undefined, 'share'] as const)(
   },
 );
 
-it.each([
-  { shares: null, origin: 'https://other-page.test' },
-  { shares: 'https://links.test', origin: 'https://links.test' },
-])(
-  'opens a share on $origin without access to the editor tab when the deployment names $shares for share links',
-  async ({ shares, origin }) => {
-    const { account } = setup('https://other-page.test', shares);
-    const open = vi.fn();
-    window.open = open;
-    const id = 'a123456789bc';
-    expect(account.shareUrl(id)).toBe(origin + '/s/' + id);
-    await account.openShare(id);
-    expect(open).toHaveBeenCalledWith(account.shareUrl(id), '_blank', 'noopener,noreferrer');
-    for (const bad of ['https://other.example/', '../settings', id + '?x', 'A123456789bc', '']) {
-      await expect(account.openShare(bad)).rejects.toThrow('Invalid share ID');
-    }
-    expect(open).toHaveBeenCalledOnce();
-  },
-);
+it('opens a share on the origin the deployment names, without access to the editor tab', async () => {
+  const { account } = setup();
+  const open = vi.fn();
+  window.open = open;
+  const id = 'a123456789bc';
+  expect(account.shareUrl(id)).toBe(shares + '/s/' + id);
+  await account.openShare(id);
+  expect(open).toHaveBeenCalledWith(account.shareUrl(id), '_blank', 'noopener,noreferrer');
+  for (const bad of ['https://other.example/', '../settings', id + '?x', 'A123456789bc', '']) {
+    await expect(account.openShare(bad)).rejects.toThrow('Invalid share ID');
+  }
+  expect(open).toHaveBeenCalledOnce();
+});
 
 it('preserves HTTP errors, sends the cookie and handles a lost session', async () => {
   const { account, fetch } = setup();

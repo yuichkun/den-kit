@@ -7,6 +7,7 @@ export const pageOrigins: PageOrigins = {
   account: 'https://account.test',
   share: 'https://links.test',
   app: 'https://site.test/#download',
+  data: null,
 };
 
 export const pageFiles: PageFiles = {

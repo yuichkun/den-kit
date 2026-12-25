@@ -2,16 +2,16 @@
 // service, where share links and the link to the desktop app go, and what it says about the data
 // den-kit may send. The page's server writes them into the page's head (answerPage in
 // web/answer.ts, and the local servers in web/vite-host.ts), and the page reads them here.
-import { dataSettings, pageAddress, type DataSettings } from '../consent/settings.ts';
+import { dataSettings, type DataSettings } from '../consent/settings.ts';
 
 export interface Deployment {
   /** The work origins, with * where a work's label goes, or null when code parts are not offered. */
   work: string | null;
   /** The account service's origin, or null when accounts are not offered. */
   account: string | null;
-  /** The origin that share links open, or null when it is the page's own. */
-  share: string | null;
-  /** The https page that offers the desktop app, or null when it is den-kit's release page. */
+  /** The origin that share links open. */
+  share: string;
+  /** The https page that offers the desktop app, or null when the editor links to none. */
   app: string | null;
   /** Who receives usage data and crash reports (consent/settings.ts), or null when none are sent. */
   data: DataSettings | null;
@@ -57,11 +57,13 @@ export function deploymentMeta({ work, account, share, app, data }: Deployment):
 export function readDeployment(document: Pick<Document, 'querySelector'>): Deployment {
   const read = (key: keyof typeof NAMES) =>
     document.querySelector<HTMLMetaElement>(`meta[name="${NAMES[key]}"]`)?.content || null;
+  const share = read('share');
+  if (!share) throw Error('The server of this page did not say which origin share links open.');
   return {
     work: read('work'),
     account: read('account'),
-    share: read('share'),
-    app: pageAddress(read('app')),
+    share,
+    app: read('app'),
     data: dataSettings({
       receiver: read('receiver'),
       contact: read('contact'),

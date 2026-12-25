@@ -1,6 +1,6 @@
 // The editor page carries the values the deployment passes in, and nothing else names one.
 import { expect, it } from 'vite-plus/test';
-import { answerPage } from '../../web/answer.ts';
+import { answerPage, type PageOrigins } from '../../web/answer.ts';
 import { deploymentMeta, readDeployment } from '../../web/deployment.ts';
 import { pageContract, pageFiles, pageOrigins } from '../page-contract.ts';
 
@@ -8,11 +8,24 @@ it('answers the editor page and its files with the given origins', async () => {
   await pageContract(request => answerPage(request, pageOrigins, pageFiles));
 });
 
-it('offers no code parts or accounts when the deployment names none', async () => {
-  const origins = { page: pageOrigins.page, work: null, account: null };
+it('offers no code parts, accounts or app when the deployment says so', async () => {
+  const origins = { ...pageOrigins, work: null, account: null, app: null };
   const response = await answerPage(new Request(origins.page + '/'), origins, pageFiles);
   expect(response.headers.get('content-security-policy')).toBe("frame-src 'none'");
-  expect(await response.text()).not.toContain('<meta name="den-kit-');
+  expect((await response.text()).match(/<meta [^>]*>/g)).toEqual([
+    `<meta name="den-kit-share-origin" content="${origins.share}">`,
+  ]);
+});
+
+it('stops when the deployment leaves a value out', async () => {
+  for (const name of Object.keys(pageOrigins) as (keyof PageOrigins)[]) {
+    const origins = { ...pageOrigins };
+    delete (origins as Partial<PageOrigins>)[name];
+    await expect(
+      answerPage(new Request(pageOrigins.page + '/'), origins, pageFiles),
+      name,
+    ).rejects.toThrow('answerPage needs');
+  }
 });
 
 it('refuses origins it cannot use', async () => {
@@ -72,21 +85,8 @@ it('gives the page what the deployment says about the data den-kit may send', as
     ).rejects.toThrow('answerPage needs, to send data');
 });
 
-it('reads back the values it writes, escaped', () => {
-  const deployment = {
-    work: 'https://*.works.test',
-    account: 'https://account.test/"><script>',
-    share: 'https://links.test',
-    app: 'https://site.test/?a=1&b=2#download',
-    data: {
-      receiver: 'Example "Sound" <Co.>',
-      contact: 'data@example.test',
-      policy: 'https://example.test/privacy?a=1&b=2',
-      crashReports: { dsn: 'https://key@reports.test/7', environment: 'production' },
-    },
-  };
-  const meta = deploymentMeta(deployment);
-  expect(meta).not.toContain('<script>');
+/** A page with `meta` in its head. */
+function pageWith(meta: string) {
   const head = new Map(
     [...meta.matchAll(/<meta name="([^"]+)" content="([^"]*)">/g)].map(([, name, content]) => [
       name,
@@ -97,18 +97,35 @@ it('reads back the values it writes, escaped', () => {
         .replace(/&amp;/g, '&'),
     ]),
   );
-  const document = {
+  return {
     querySelector: (selector: string) => {
       const name = /^meta\[name="([^"]+)"\]$/.exec(selector)?.[1];
       return name && head.has(name) ? { content: head.get(name) } : null;
     },
   } as unknown as Pick<Document, 'querySelector'>;
-  expect(readDeployment(document)).toEqual(deployment);
-  expect(readDeployment({ querySelector: () => null } as unknown as Document)).toEqual({
-    work: null,
-    account: null,
-    share: null,
-    app: null,
-    data: null,
-  });
+}
+
+it('reads back the values it writes, escaped', () => {
+  const share = 'https://links.test';
+  const deployment = {
+    work: 'https://*.works.test',
+    account: 'https://account.test/"><script>',
+    share,
+    app: 'https://site.test/?a=1&b=2#download',
+    data: {
+      receiver: 'Example "Sound" <Co.>',
+      contact: 'data@example.test',
+      policy: 'https://example.test/privacy?a=1&b=2',
+      crashReports: { dsn: 'https://key@reports.test/7', environment: 'production' },
+    },
+  };
+  const meta = deploymentMeta(deployment);
+  expect(meta).not.toContain('<script>');
+  expect(readDeployment(pageWith(meta))).toEqual(deployment);
+  const none = { work: null, account: null, share, app: null, data: null };
+  expect(readDeployment(pageWith(deploymentMeta(none)))).toEqual(none);
+});
+
+it('does not open a page whose server passed no values', () => {
+  expect(() => readDeployment(pageWith(''))).toThrow('share links');
 });

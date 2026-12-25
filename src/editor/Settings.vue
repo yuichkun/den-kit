@@ -8,7 +8,6 @@ import { useSession } from './context.ts';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { AIAccess, AISettings, AISettingsControl, AIWay } from '../host/ai.ts';
 import type { AppBuild, DataKind, Lifecycle } from '../host/index.ts';
-import { DATA_LIST_URL } from '../host/consent.ts';
 import type { accountSettings } from './account-settings.ts';
 import { dataChoice, dataText, type DataConsentView } from './data-consent.ts';
 import {
@@ -931,7 +930,7 @@ onBeforeUnmount(() => {
                     </label>
                     <a
                       v-if="kind === 'usage'"
-                      :href="DATA_LIST_URL"
+                      :href="data.consent.list"
                       target="_blank"
                       rel="noopener noreferrer"
                       @click="session.usage?.event('link.open', { link: 'data-list' })"

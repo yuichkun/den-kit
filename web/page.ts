@@ -60,6 +60,7 @@ const sending = pageConsent({
   receiver: data?.receiver ?? null,
   contact: data?.contact ?? null,
   policy: data?.policy ?? null,
+  list: document.querySelector<HTMLMetaElement>('meta[name="den-kit-data-list"]')!.content,
   scope: 'browser',
   crashes: data?.crashReports
     ? webCrashReports({
@@ -90,10 +91,7 @@ const host: Host = {
     ? editorAI(bridge, tabCapture(), false, true)
     : absent({
         reason: 'Use the den-kit app to make music with AI.',
-        link: {
-          label: 'Get the app',
-          url: app ?? 'https://github.com/yuichkun/den-kit/releases/latest',
-        },
+        ...(app && { link: { label: 'Get the app', url: app } }),
       }),
   account: sending.account,
   workspace,
