@@ -16,9 +16,9 @@
 // instead of offering to play, and a page opened as a file says how to open it. A
 // Sampler whose gate was left on plays its sound as the page starts. A shared
 // build plays inside the link page and its code part reads the sound, and the player
-// reports its first sound once to the address the link page names; a build on a static
-// server, opened without one, reports nowhere. Needs den-kit's player build (vp run build
-// makes dist/player/).
+// names the author the link page gives and reports its first sound once to the address
+// the link page names; a build on a static server, opened without them, names no one and
+// reports nowhere. Needs den-kit's player build (vp run build makes dist/player/).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -176,7 +176,7 @@ async function playShare(page: Page, build: Map<string, Uint8Array>) {
     const { origin, pathname } = new URL(request.url);
     if (origin === link)
       return new Response(
-        `<iframe width="900" height="650" allow="midi" src="${origins.player}/?parts=${origins.parts}/parts/&played=/played"></iframe>`,
+        `<iframe width="900" height="650" allow="midi" src="${origins.player}/?parts=${origins.parts}/parts/&played=/played&author=Mika+%26+Co."></iframe>`,
         { headers: { 'content-type': 'text/html' } },
       );
     if (origin === origins.player && pathname === '/played' && request.method === 'POST') {
@@ -187,7 +187,9 @@ async function playShare(page: Page, build: Map<string, Uint8Array>) {
   }
   await page.goto(link);
   const player = page.frameLocator('iframe');
-  await player.getByTestId('player-start').click();
+  const start = player.getByTestId('player-start');
+  await start.getByText('by Mika & Co.', { exact: true }).waitFor();
+  await start.click();
   await player.locator('[data-testid=player][data-state=playing]').waitFor();
   // The first sound is reported from the player's own page, with nothing in it.
   for (let waited = 0; !played.length && waited < 10_000; waited += 50)
@@ -1234,6 +1236,7 @@ describe('the player page', () => {
     const start = await clicked.waitForSelector('[data-testid=player-start]', { timeout: 30000 });
     const text = (await start.textContent()) ?? '';
     assert.ok(text.includes(name), text);
+    assert.doesNotMatch(text, /\bby\b/, 'no author is named without ?author=');
     assert.match(text, /Click anywhere to play/);
     assert.match(text, /Then play with the keys A–K; Z and X change the octave\./);
     // A corner of the page, far from where a button would sit.
