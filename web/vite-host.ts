@@ -1,8 +1,9 @@
 // The local servers of the browser editor. The development page and the work origins share a
 // loopback listener: a work hostname always dispatches to the sandbox, including when its label is
 // unknown. The preview of a web build answers through answerPage, as a deployment's server does.
-// Both give the page the account service named by KIT_ACCOUNT_ORIGIN, if any, and what
-// KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY, KIT_CRASH_REPORTS and
+// Both give the page their own origin for share links, the account service named by
+// KIT_ACCOUNT_ORIGIN and the page that offers the desktop app named by KIT_APP_PAGE, if any, and
+// what KIT_DATA_RECEIVER, KIT_DATA_CONTACT, KIT_DATA_POLICY, KIT_CRASH_REPORTS and
 // KIT_CRASH_ENVIRONMENT say about the data den-kit may send.
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
@@ -13,9 +14,11 @@ import { answerPage, type PageFiles } from './answer.ts';
 import { deploymentMeta } from './deployment.ts';
 import { dataSettings } from '../consent/settings.ts';
 
+const developmentPage = (port: number) => `http://127.0.0.1:${port}`;
 /** The development server's work origins: a loopback name for each work, on the server's port. */
 const developmentWork = (port: number) => `http://*.localhost:${port}`;
 const account = () => process.env.KIT_ACCOUNT_ORIGIN || null;
+const app = () => process.env.KIT_APP_PAGE || null;
 const data = () =>
   dataSettings({
     receiver: process.env.KIT_DATA_RECEIVER,
@@ -70,6 +73,8 @@ export function browserServing(): Plugin {
       const meta = deploymentMeta({
         work: developmentWork(address.port),
         account: account(),
+        share: developmentPage(address.port),
+        app: app(),
         data: data(),
       });
       return html.replace('</head>', meta + '</head>');
@@ -86,7 +91,7 @@ export function browserServing(): Plugin {
       });
       server.middlewares.use((req, res, next) => {
         const port = req.socket.localPort!;
-        const origin = 'http://127.0.0.1:' + port;
+        const origin = developmentPage(port);
         const host = req.headers.host;
         const url = URL.parse(req.url ?? '/', origin);
         if (!url) {
@@ -118,12 +123,15 @@ export function browserServing(): Plugin {
       const files = builtFiles(built);
       server.middlewares.use((req, res) => {
         const page = 'http://' + req.headers.host;
-        nodeFetch(
-          request =>
-            answerPage(request, { page, work: null, account: account(), data: data() }, files),
-          req,
-          res,
-        );
+        const origins = {
+          page,
+          work: null,
+          account: account(),
+          share: page,
+          app: app(),
+          data: data(),
+        };
+        nodeFetch(request => answerPage(request, origins, files), req, res);
       });
     },
   };

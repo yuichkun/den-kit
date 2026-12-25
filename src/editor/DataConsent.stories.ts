@@ -4,7 +4,6 @@ import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import type { Consent } from '../host/index.ts';
-import { DATA_LIST_URL } from '../host/consent.ts';
 import DataConsent from './DataConsent.vue';
 import DataNotice from './DataNotice.vue';
 import { dataChoice, dataConsent } from './data-consent.ts';
@@ -12,6 +11,7 @@ import {
   editorParameters,
   mount,
   STORY_INSTALL,
+  STORY_LIST,
   STORY_POLICY,
   storyConsent,
   storySession,
@@ -61,7 +61,7 @@ export const FirstLaunch: StoryObj = {
     await expect(view.getByText(/random IDs for this install/)).toBeVisible();
     await expect(view.getByRole('link', { name: 'See everything that is sent' })).toHaveAttribute(
       'href',
-      DATA_LIST_URL,
+      STORY_LIST,
     );
     await expect(view.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute(
       'href',

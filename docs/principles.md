@@ -89,9 +89,11 @@ error, and code that reads it handles every case, because the type checker refus
 **den-kit's code and repository name no deployment: no domain, origin or environment. Whoever
 deploys den-kit passes these values in: the server of the web version, and the release settings
 for the desktop app. den-kit's code uses what it is given without checking which deployment it
-is.** A new environment, such as a staging or a preview, is a new set of values, with no change
-to den-kit. The app's own name, ID and release page are den-kit's, the same in every deployment,
-and the docs may tell people where the public web version is.
+is, and never puts a value of its own in place of one it was not given.** A new environment,
+such as a staging or a preview, is a new set of values, with no change to den-kit. The app's own
+name and ID are den-kit's, the same in every deployment, and so is the address of its repository,
+which the builds take from `package.json`. The docs may tell people where the public web version
+is.
 
 ## Priority
 
@@ -165,11 +167,11 @@ not justify breaking any principle.
 | Wrong reason | "It is only one more field."                                                                                                                                                                                                                                                                                                               |
 | Correction   | Make the state one union type in which each case carries its own data, and change it in one place. Where code you change has this shape, give it the union instead of adding a field.                                                                                                                                                      |
 
-### den-kit's code checks which deployment it runs in
+### den-kit's code picks a deployment's value itself
 
-| Aspect       | Detail                                                                                          |
-| ------------ | ----------------------------------------------------------------------------------------------- |
-| Breaks       | 7. den-kit does not know where it is deployed                                                   |
-| Pattern      | Code compares `location.origin` with a domain, or reads an environment's name, to pick a value. |
-| Wrong reason | "There are only production and staging."                                                        |
-| Correction   | Take the value from whoever deploys den-kit, so that a new environment needs no change.         |
+| Aspect       | Detail                                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Breaks       | 7. den-kit does not know where it is deployed                                                                                                                      |
+| Pattern      | Code compares `location.origin` with a domain, or reads an environment's name, to pick a value; or it uses an address written in it when it is given none.         |
+| Wrong reason | "There are only production and staging.", or "It is only the default."                                                                                             |
+| Correction   | Take the value from whoever deploys den-kit, and stop without it, so that a new environment needs no change and a forgotten value is found before den-kit is used. |

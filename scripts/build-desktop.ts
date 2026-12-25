@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildCommit } from './build-commit.ts';
+import { dataList } from './data-list.ts';
 import { esbuildDebugIds } from './debug-ids.ts';
 import { crashDsn, crashEnvironment, dataSettings } from '../consent/settings.ts';
 import { BUNDLED_PACKAGES, desktopLicenses } from './licenses.ts';
@@ -131,6 +132,7 @@ writeFileSync(
       denKitDataReceiver: KIT_DATA_RECEIVER || undefined,
       denKitDataContact: KIT_DATA_CONTACT || undefined,
       denKitDataPolicy: KIT_DATA_POLICY || undefined,
+      denKitDataList: dataList(root),
       denKitCrashReports: KIT_CRASH_REPORTS || undefined,
       denKitCrashEnvironment: KIT_CRASH_ENVIRONMENT || undefined,
       description: pkg.description,

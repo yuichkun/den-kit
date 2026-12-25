@@ -67,6 +67,8 @@ export interface ConsentParts {
   receiver: string | null;
   contact: string | null;
   policy: string | null;
+  /** The address of the list of everything this version sends, which the build gives the host (scripts/data-list.ts). */
+  list: string;
   /** What one ID stands for in this host: this install of the app, or this browser. */
   scope: Consent['scope'];
   /**
@@ -423,6 +425,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     receiver,
     contact,
     policy,
+    list: parts.list,
     scope: parts.scope,
     async state() {
       await loaded;

@@ -30,6 +30,7 @@ function device(initial: Record<string, string> = {}) {
       receiver: 'Example Inc.',
       contact: 'data@example.test',
       policy: 'https://example.test/privacy',
+      list: 'https://example.test/usage-data',
       scope: 'install',
       crashes: on => crashes.push(on),
       header: () => ({ version: '1.2.3', host: 'web', lang: 'en-GB' }),
@@ -80,12 +81,13 @@ describe('what a host offers', () => {
     });
   });
 
-  it('names the receiver, the contact and the privacy policy the release gives', () => {
+  it('names the receiver, the contact and the privacy policy the release gives, and the list of what is sent', () => {
     const { consent } = device().open();
     expect(consent).toMatchObject({
       receiver: 'Example Inc.',
       contact: 'data@example.test',
       policy: 'https://example.test/privacy',
+      list: 'https://example.test/usage-data',
       scope: 'install',
     });
   });

@@ -298,7 +298,7 @@ async function checkDesktop() {
   assert.equal(facts.secure, true);
   assert.equal(facts.node, 'undefined');
   assert.equal(facts.workspace, 'browserpod');
-  assert.deepEqual(facts.runtimeFields, ['build', 'data', 'device', 'token']);
+  assert.deepEqual(facts.runtimeFields, ['build', 'data', 'dataList', 'device', 'token']);
   const bundle = await app.evaluate(({ app }) => ({
     packaged: app.isPackaged,
     version: app.getVersion(),

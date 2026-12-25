@@ -143,6 +143,8 @@ function storyAI(): AI {
 export const STORY_INSTALL = '3f2c8f8e-5b7a-4c1e-9d2a-6b0e4f1a7c55';
 /** The receiver's privacy policy in the stories. */
 export const STORY_POLICY = 'https://example.com/privacy';
+/** The list of everything that is sent in the stories. */
+export const STORY_LIST = 'https://example.com/usage-data';
 
 /**
  * A host's Consent as the stories show it, from the answer `first`: it keeps the answer the
@@ -163,6 +165,7 @@ export function storyConsent(
     receiver: 'Example Studio',
     contact: 'privacy@example.com',
     policy: STORY_POLICY,
+    list: STORY_LIST,
     scope: host.scope ?? 'install',
     state: async () => state,
     set: async choice =>

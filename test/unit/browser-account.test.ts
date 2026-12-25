@@ -5,23 +5,25 @@ import { isAbsent } from '../../src/host/part.ts';
 import { accountReturn, browserAccount } from '../../web/account.ts';
 
 const service = 'https://account.test';
+const shares = 'https://links.test';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function setup(origin = 'https://page.test') {
-  const href = origin + '/?work=one#patch';
+function setup() {
+  const href = 'https://page.test/?work=one#patch';
   const assign = vi.fn<(url: URL) => void>();
-  vi.stubGlobal('location', { href, origin, assign });
+  vi.stubGlobal('location', { href, assign });
   const page = new EventTarget();
   vi.stubGlobal('window', Object.assign(page, { top: page }));
   const fetch = vi.fn<typeof globalThis.fetch>();
   vi.stubGlobal('fetch', fetch);
   const leave = vi.fn(async () => true);
-  return { account: browserAccount(service, leave) as Account, assign, leave, fetch, href };
+  const account = browserAccount(service, shares, leave) as Account;
+  return { account, assign, leave, fetch, href };
 }
 
 it('offers no account when the deployment names no account service', () => {
-  expect(isAbsent(browserAccount(null, async () => true))).toBe(true);
+  expect(isAbsent(browserAccount(null, shares, async () => true))).toBe(true);
 });
 
 it.each([undefined, 'share'] as const)(
@@ -50,12 +52,12 @@ it.each([undefined, 'share'] as const)(
   },
 );
 
-it('opens a share on the editor origin without access to the editor tab', async () => {
-  const { account } = setup('https://other-page.test');
+it('opens a share on the origin the deployment names, without access to the editor tab', async () => {
+  const { account } = setup();
   const open = vi.fn();
   window.open = open;
   const id = 'a123456789bc';
-  expect(account.shareUrl(id)).toBe('https://other-page.test/s/' + id);
+  expect(account.shareUrl(id)).toBe(shares + '/s/' + id);
   await account.openShare(id);
   expect(open).toHaveBeenCalledWith(account.shareUrl(id), '_blank', 'noopener,noreferrer');
   for (const bad of ['https://other.example/', '../settings', id + '?x', 'A123456789bc', '']) {

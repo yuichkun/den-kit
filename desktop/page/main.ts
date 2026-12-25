@@ -80,6 +80,7 @@ const sending = pageConsent({
   receiver: shell.runtime.data?.receiver ?? null,
   contact: shell.runtime.data?.contact ?? null,
   policy: shell.runtime.data?.policy ?? null,
+  list: shell.runtime.dataList,
   scope: 'install',
   // The main process follows the kept answer itself (desktop/main.ts): the page only starts taking its own errors.
   crashes: crashReporting

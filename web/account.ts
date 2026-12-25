@@ -15,9 +15,13 @@ export function accountReturn() {
   return target === 'share' || target === 'feedback' ? target : 'settings';
 }
 
-/** The account at the service the deployment names, or absent when it names none. */
+/**
+ * The account at the service the deployment names, or absent when it names none. `shares` is the
+ * origin its share links open.
+ */
 export function browserAccount(
   api: string | null,
+  shares: string,
   beforeLeave: () => Promise<boolean>,
 ): Account | Absent {
   if (!api) return absent();
@@ -66,9 +70,9 @@ export function browserAccount(
     async fetch(path, init) {
       return request(accountUrl(api, path), init);
     },
-    shareUrl: id => shareUrl(location.origin, id),
+    shareUrl: id => shareUrl(shares, id),
     async openShare(id) {
-      window.open(shareUrl(location.origin, id), '_blank', 'noopener,noreferrer');
+      window.open(shareUrl(shares, id), '_blank', 'noopener,noreferrer');
     },
   };
 }

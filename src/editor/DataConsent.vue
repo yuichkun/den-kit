@@ -4,7 +4,7 @@
 // kind left unchecked is not sent. Settings changes the answer later.
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import ActivityIndicator from '../screen/ActivityIndicator.vue';
-import { DATA_LIST_URL, type DataChoice } from '../host/consent.ts';
+import type { DataChoice } from '../host/consent.ts';
 import { DATA_TITLE, dataLater, dataText, type DataConsentView } from './data-consent.ts';
 import { holdKeys } from './keys.ts';
 
@@ -61,7 +61,7 @@ onBeforeUnmount(() => {
         >
         <a
           v-if="kind === 'usage'"
-          :href="DATA_LIST_URL"
+          :href="consent.list"
           target="_blank"
           rel="noopener noreferrer"
           data-testid="data-consent-list"

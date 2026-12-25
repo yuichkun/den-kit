@@ -1,5 +1,4 @@
-// The browser editor's page. Its server gives it the work origins, the account service and what
-// the deployment says about the data den-kit may send (web/deployment.ts).
+// The browser editor's page. Its server gives it the values of its deployment (web/deployment.ts).
 import bridgeConfig from 'virtual:kit-bridge';
 import audio from 'virtual:kit-host-audio';
 import workspace from 'virtual:kit-workspace';
@@ -44,11 +43,11 @@ bridge?.start();
 const storage = browserStorage();
 void navigator.storage?.persist?.().catch(() => false);
 const version = document.querySelector<HTMLMetaElement>('meta[name="den-kit-version"]');
-const { work, account, data } = readDeployment(document);
+const { work, account, share, app, data } = readDeployment(document);
 const originFor = work ? (label: string) => work.replace('*', label) : null;
 const sending = pageConsent({
   storage,
-  account: browserAccount(account, async () => {
+  account: browserAccount(account, share, async () => {
     if (session.importing.value || !session.canLeave()) return false;
     await session.flush();
     return (
@@ -61,6 +60,7 @@ const sending = pageConsent({
   receiver: data?.receiver ?? null,
   contact: data?.contact ?? null,
   policy: data?.policy ?? null,
+  list: document.querySelector<HTMLMetaElement>('meta[name="den-kit-data-list"]')!.content,
   scope: 'browser',
   crashes: data?.crashReports
     ? webCrashReports({
@@ -91,7 +91,7 @@ const host: Host = {
     ? editorAI(bridge, tabCapture(), false, true)
     : absent({
         reason: 'Use the den-kit app to make music with AI.',
-        link: { label: 'Get the app', url: 'https://github.com/yuichkun/den-kit/releases/latest' },
+        ...(app && { link: { label: 'Get the app', url: app } }),
       }),
   account: sending.account,
   workspace,

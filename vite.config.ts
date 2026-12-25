@@ -17,6 +17,7 @@ import {
   isCanvasWorkerScript,
 } from './src/screen/canvas-policy.ts';
 import { buildCommit } from './scripts/build-commit.ts';
+import { dataList } from './scripts/data-list.ts';
 import { viteDebugIds } from './scripts/debug-ids.ts';
 import { bundledPackages } from './scripts/licenses.ts';
 import { build } from 'esbuild';
@@ -174,6 +175,7 @@ function kitVirtual(): Plugin {
             'data-commit': buildCommit(kit) ?? '',
           },
         },
+        { tag: 'meta', attrs: { name: 'den-kit-data-list', content: dataList(kit) } },
       ];
     },
     resolveId(id) {

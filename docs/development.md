@@ -61,8 +61,8 @@ The development server serves the editor on 127.0.0.1 and the fixed
 ### Browser build
 
 Run `vp run web:build` to build the browser editor and player into `dist-web/`.
-Serve the files with [`answerPage`](../web/answer.ts). It gives the page the work origins and
-the account service you pass it, and sends the isolation and worker policies.
+Serve the files with [`answerPage`](../web/answer.ts). It gives the page the values you pass it,
+such as the work origins and the account service, and sends the isolation and worker policies.
 The browser build uses IndexedDB, requests persistent storage and has no AI connection.
 Run `vp run web:dist` to include the work origin files and Fetch handlers in the
 [web ZIP](../RELEASE.md#what-the-release-workflow-does). Serve the work files on the work
