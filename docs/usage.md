@@ -124,8 +124,8 @@ includes.
 
 ## The browser editor
 
-Open [den-kit.app](https://den-kit.app) or the [local editor](development.md) in a recent
-Chromium browser. Both can preview [code parts](#custom-code-parts).
+Open [make.den-kit.app](https://make.den-kit.app) or the [local editor](development.md) in a
+recent Chromium browser. Both can preview [code parts](#custom-code-parts).
 
 **Open works from sources you trust.** In the browser, a code part can use WebRTC
 to contact a site even if you have allowed no network connections for the work.
