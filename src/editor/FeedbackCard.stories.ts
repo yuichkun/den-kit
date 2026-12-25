@@ -112,7 +112,10 @@ const render =
 
 const write = async (canvasElement: HTMLElement, text: string) => {
   const view = within(canvasElement);
-  await userEvent.type(await view.findByLabelText('Your feedback'), text);
+  // The form opens once the page's picture is taken, or after three seconds (feedback.ts). In a busy
+  // page Chromium takes one second to encode the picture: as long as a find waits by itself.
+  const box = await view.findByLabelText('Your feedback', {}, { timeout: 4000 });
+  await userEvent.type(box, text);
   return view;
 };
 

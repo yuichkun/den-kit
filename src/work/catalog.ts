@@ -52,7 +52,8 @@ export type Unit =
  * What an unconnected gate input means. In a voice: `gate`/`retrigger` follow the
  * note, `reset` restarts phase on a new note or a cleared voice, `clear` only on
  * a cleared voice. Globally, `reset`/`clear` follow the panic reset, `retrigger`
- * is false and `gate` becomes a toggle parameter.
+ * is false and `gate` becomes a toggle parameter. With a cable, `reset`/`clear`
+ * follow the panic reset as well as the cable.
  */
 export type Binding = 'gate' | 'retrigger' | 'reset' | 'clear';
 

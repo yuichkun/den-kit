@@ -1,9 +1,9 @@
 // Codebox source → an IIFE that can be inlined into the generated processor.
 // The source is a normal core-API module; we only rewrite its imports into a
-// destructure of the core namespace (and of the asset API) and its default
-// export into a return, and keep line numbers stable so diagnostics map back
-// onto the codebox. Assets are named by their path written out, so the
-// processor knows which ones to hold before it runs.
+// destructure of the core namespace (`boxCore` in codegen.ts) and of the asset
+// API, and its default export into a return, and keep line numbers stable so
+// diagnostics map back onto the codebox. Assets are named by their path written
+// out, so the processor knows which ones to hold before it runs.
 import { assetApiNames, assetCalls } from '../work/codebox-assets.ts';
 import type { Issue } from '../work/issues.ts';
 
@@ -143,8 +143,8 @@ export function inlineCodebox(node: string, code: string): InlinedCodebox {
   const destructure = names.filter(n => !n.startsWith('__ns:'));
   const namespaces = names.filter(n => n.startsWith('__ns:')).map(n => n.slice(5));
   const head = [
-    destructure.length ? `const { ${destructure.join(', ')} } = core;` : '',
-    ...namespaces.map(n => `const ${n} = core;`),
+    destructure.length ? `const { ${destructure.join(', ')} } = boxCore;` : '',
+    ...namespaces.map(n => `const ${n} = boxCore;`),
     assetNames.size
       ? `const { ${[...assetNames].map(([local, api]) => (local === api ? api : `${api}: ${local}`)).join(', ')} } = assets;`
       : '',
