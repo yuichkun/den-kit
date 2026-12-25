@@ -1,6 +1,9 @@
-// What app users read when the code tools fail, worded as
+// What people read when the code tools fail, worded as
 // docs/design-system.md#what-the-screens-say says.
 import { PodUnavailable } from '../../src/workspace/pod-io.ts';
+
+/** The app offers its own recovery even when the browser details are hidden. */
+export class BrowserIsolationError extends PodUnavailable {}
 
 /** An installed-app failure with an action the person can actually take. */
 class CodeToolsUnavailable extends PodUnavailable {}
@@ -48,6 +51,7 @@ export function desktopCodeToolsError(error: unknown): PodUnavailable {
     );
   }
   if (
+    error instanceof BrowserIsolationError ||
     /cross-origin|isolation headers|browser is too old|resizable WebAssembly|Atomics\.waitAsync/i.test(
       detail,
     )

@@ -11,6 +11,7 @@ import { PodSession, statusFix } from '../../src/workspace/pod-session.ts';
 import { starterPart } from '../../src/workspace/template.ts';
 import { kitFiles } from '../../src/screen/kit-files.ts';
 import { framedWorkspace } from '../../web/framed-workspace.ts';
+import { desktopCodeToolsError } from '../../desktop/page/code-tools-errors.ts';
 import { testSession } from '../helpers/test-session.ts';
 import { answerPart } from '../../sandbox/part.ts';
 import type { BrowserPod, FetchInit } from '@leaningtech/browserpod';
@@ -439,7 +440,43 @@ describe('project startup in a work frame', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
+
+  it.each([
+    { secure: false, framed: false, fix: /HTTPS/ },
+    { secure: true, framed: true, fix: /tab of its own/ },
+    { secure: true, framed: false, fix: /Reload den-kit/ },
+  ])(
+    'offers recovery without local setup in a built editor ($fix)',
+    async ({ secure, framed, fix }) => {
+      vi.stubEnv('DEV', false);
+      vi.stubGlobal('crossOriginIsolated', false);
+      vi.stubGlobal('isSecureContext', secure);
+      vi.stubGlobal('location', { href: 'http://127.0.0.1:5180/' });
+      vi.stubGlobal('window', globalThis);
+      vi.stubGlobal('top', framed ? {} : globalThis);
+      vi.stubGlobal('fetch', async () => new Response());
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const error = await framedWorkspace.create('work').catch(error => error);
+      expect(error).toMatchObject({
+        message: 'Code tools cannot start in this tab.',
+        fix: expect.stringMatching(fix),
+      });
+      const app = desktopCodeToolsError(error);
+      expect(app.fix).toMatch(/Update den-kit/);
+      for (const failure of [error, app])
+        expect(`${failure.message} ${failure.fix}`).not.toMatch(
+          /vp run dev|127\.0\.0\.1|localhost|5180/,
+        );
+      vi.stubEnv('DEV', true);
+      await expect(framedWorkspace.create('work')).rejects.toMatchObject({
+        message: expect.stringContaining('not cross-origin isolated'),
+        fix: expect.stringContaining('127.0.0.1:5180'),
+      });
+    },
+  );
 
   it('shares a slow start and removes its frame at the deadline before retrying', async () => {
     const kit = testSession();

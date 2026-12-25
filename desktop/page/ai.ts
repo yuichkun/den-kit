@@ -67,7 +67,11 @@ export function editorAI(
     if (connection === 'connecting') return { connection };
     return {
       connection: connection === 'refused' ? connection : 'offline',
-      detail: bridge.detail.value,
+      detail: technical
+        ? bridge.detail.value
+        : connection === 'offline'
+          ? 'Click to reconnect to AI. If it stays offline, reopen den-kit.'
+          : 'Reopen den-kit to reconnect to AI.',
     };
   });
   const closeWaits = () => {

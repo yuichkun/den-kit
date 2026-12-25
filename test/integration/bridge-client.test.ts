@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { WebSocket } from 'ws';
 import { BridgeClient, type SocketLike } from '../../desktop/page/bridge-client.ts';
 import { createBridge, type Bridge, type BridgeOptions } from '../../bridge/server.ts';
-import { WS_PATH, type ServerMessage } from '../../bridge/protocol.ts';
+import { CLOSE, WS_PATH, type ServerMessage } from '../../bridge/protocol.ts';
 import type { AgentRuntime } from '../../bridge/runtime.ts';
 import { editorAI } from '../../desktop/page/ai.ts';
 import { LlmController } from '../../src/ai/llm.ts';
@@ -56,6 +56,49 @@ function client(
 }
 
 describe('BridgeClient', () => {
+  it.each([null, CLOSE.badOrigin, CLOSE.protocol, CLOSE.helloTimeout])(
+    'keeps connection diagnostics in the developer AI status for close code %s',
+    code => {
+      const socket: SocketLike = {
+        readyState: 0,
+        onopen: null,
+        onclose: null,
+        onmessage: null,
+        onerror: null,
+        send() {},
+        close() {},
+      };
+      const bridge = new BridgeClient({
+        token: code === null ? null : 'test',
+        createSocket: () => socket,
+      });
+      const app = editorAI(bridge, absent(), true, false);
+      const developer = editorAI(bridge, absent(), false, true);
+      cleanup.push(
+        () => app.stop(),
+        () => developer.stop(),
+      );
+      bridge.start();
+      if (code !== null) {
+        socket.onmessage!({ data: JSON.stringify({ t: 'error', message: ORIGIN }) });
+        socket.onclose!({ code, reason: '' });
+      }
+      const connection =
+        code === CLOSE.badOrigin || code === CLOSE.protocol ? 'refused' : 'offline';
+      expect(developer.state.value).toEqual({
+        connection,
+        detail: expect.stringContaining('vp run dev'),
+      });
+      expect(app.state.value).toEqual({
+        connection,
+        detail:
+          code === CLOSE.helloTimeout
+            ? 'Click to reconnect to AI. If it stays offline, reopen den-kit.'
+            : 'Reopen den-kit to reconnect to AI.',
+      });
+    },
+  );
+
   it('without a token it is disabled', async () => {
     const c = new BridgeClient({ token: null });
     c.start();

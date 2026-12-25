@@ -4,6 +4,7 @@ import type { BrowserPod as Pod, Terminal, FetchInit } from '@leaningtech/browse
 import { withDeadline } from '../../src/work/deadline.ts';
 import type { PodHost, PodProcess, PodRunOptions, PodRunResult } from '../../src/host/workspace.ts';
 import { MAX_OUTPUT, PodUnavailable, cleanOutput, keepEnd } from '../../src/workspace/pod-io.ts';
+import { BrowserIsolationError } from './code-tools-errors.ts';
 
 // BrowserPod's timeout can terminate even a short command before it produces
 // output. Let the pod's Bash supervise both jobs and reap them before the
@@ -272,10 +273,20 @@ export function registryFetch(
   };
 }
 
-export async function requireBrowserFeatures() {
+export async function requireBrowserFeatures(audience: 'user' | 'developer' = 'user') {
   if (!globalThis.crossOriginIsolated) {
-    const problem = isolationProblem(await pageFacts());
-    throw new PodUnavailable(
+    const facts = await pageFacts();
+    if (audience === 'user')
+      throw new BrowserIsolationError(
+        'Code tools cannot start in this tab.',
+        !facts.secure
+          ? 'Open den-kit over HTTPS in a new tab.'
+          : facts.framed
+            ? 'Open den-kit in a tab of its own in Chrome.'
+            : 'Reload den-kit. If the problem continues, try an up-to-date version of Chrome.',
+      );
+    const problem = isolationProblem(facts);
+    throw new BrowserIsolationError(
       `This page is not cross-origin isolated. ${problem.reason}.`,
       problem.fix,
     );
