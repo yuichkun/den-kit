@@ -7,6 +7,9 @@ Each release pull request adds a dated version section here (`## X.Y.Z — YYYY-
 
 - Zoom in on some modules in **Sound**, go to **UI** or **Code** and come back: the patch is
   where you left it, at the same zoom. ([#354](https://github.com/yuichkun/den-kit/pull/354)) 🚀 by @yuichkun
+- **Assets** has more room for the list of your files. The address field opens from
+  **From URL**, and a file's credits from **Source and licence**. The search and the type
+  filter appear once the work has files. ([#326](https://github.com/yuichkun/den-kit/pull/326)) 🚀 by @BINGE-japan
 - A note played right after you stop the sound with `⌘.` (`Ctrl+.` on Windows) always sounds,
   in den-kit and in exported works. A work you exported or shared earlier behaves as before
   until you export or share it again. ([#361](https://github.com/yuichkun/den-kit/pull/361)) 🚀 by @yuichkun
