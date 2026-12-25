@@ -1,11 +1,11 @@
 import { expect, it, vi } from 'vite-plus/test';
-import { getShare, publishShare, stopShare } from '../../../src/editor/shares.ts';
+import { getShare, publishShare, setBadge, stopShare } from '../../../src/editor/shares.ts';
 import type { Account } from '../../../src/host/index.ts';
 import type { PlayableBuild } from '../../../src/work/work-file.ts';
 
 const doc = { id: 'patch-123', name: 'Tape Loop' };
 const id = 'z2cd3456789a';
-const share = { id, work_id: doc.id, live: true };
+const share = { id, work_id: doc.id, live: true, badge: true };
 const root = '/v1/shares';
 const uploads = `${root}/${id}/uploads`;
 const bytes = new Uint8Array([0, 255, 200, 1]).subarray(1, 3);
@@ -16,16 +16,20 @@ const start = () => Response.json({ upload_id: 'take1' }, { status: 201 });
 
 it('only looks up this work and only shows a live link', async () => {
   const fetch = vi.fn<Account['fetch']>();
-  for (const shares of [[], [{ ...share, live: false }], [share]]) {
+  for (const shares of [[], [{ ...share, live: false }], [share], [{ ...share, badge: false }]]) {
     fetch.mockResolvedValueOnce(Response.json({ shares }));
-    expect(await getShare({ fetch }, doc.id)).toBe(shares[0]?.live ? id : null);
+    expect(await getShare({ fetch }, doc.id)).toEqual(
+      shares[0]?.live ? { id, badge: shares[0].badge } : null,
+    );
   }
   for (const [path, init] of fetch.mock.calls) {
     expect(path).toBe(root + '?work_id=patch-123');
     expect(init?.method).toBe('GET');
   }
-  fetch.mockResolvedValueOnce(Response.json({ shares: [{ ...share, work_id: 'another' }] }));
-  await expect(getShare({ fetch }, doc.id)).rejects.toMatchObject({ status: 0 });
+  for (const wrong of [{ work_id: 'another' }, { badge: undefined }]) {
+    fetch.mockResolvedValueOnce(Response.json({ shares: [{ ...share, ...wrong }] }));
+    await expect(getShare({ fetch }, doc.id)).rejects.toMatchObject({ status: 0 });
+  }
 });
 
 it('gets the share before building and publishes the title after every file arrives', async () => {
@@ -51,6 +55,7 @@ it('gets the share before building and publishes the title after every file arri
     {
       doc,
       id: null,
+      badge: true,
       progress,
       build: async () => {
         expect(fetch).toHaveBeenCalledTimes(1);
@@ -58,7 +63,7 @@ it('gets the share before building and publishes the title after every file arri
       },
     },
   );
-  expect(result).toEqual({ id, files: 7, bytes: 16 });
+  expect(result).toEqual({ id, badge: true, files: 7, bytes: 16 });
   const put = uploads + '/take1/files/';
   expect(fetch.mock.calls.map(([path, init]) => [init?.method, path, init?.body])).toEqual([
     ['POST', root, JSON.stringify({ work_id: doc.id })],
@@ -77,6 +82,37 @@ it('gets the share before building and publishes the title after every file arri
   expect(progress.mock.calls).toEqual(Array.from({ length: 8 }, (_, i) => [i, 7]));
 });
 
+it('hides the badge on a new link before the link can show anything', async () => {
+  const fetch = vi.fn<Account['fetch']>().mockImplementation(async (path, init) => {
+    if (path === root) return Response.json({ share: { ...share, live: false } }, { status: 201 });
+    if (path === uploads) return start();
+    if (init?.method === 'PUT') return empty();
+    return Response.json({ share: { ...share, badge: false } });
+  });
+  const made = await publishShare({ fetch }, { doc, id: null, badge: false, build });
+  expect(made.badge).toBe(false);
+  expect(fetch.mock.calls.slice(0, 3).map(([path, init]) => [init?.method, path])).toEqual([
+    ['POST', root],
+    ['PATCH', `${root}/${id}`],
+    ['POST', uploads],
+  ]);
+});
+
+it('changes the badge of a link without an upload, and only when the server confirms it', async () => {
+  const fetch = vi
+    .fn<Account['fetch']>()
+    .mockResolvedValueOnce(Response.json({ share: { ...share, badge: false } }))
+    .mockResolvedValueOnce(Response.json({ share: { ...share, badge: false } }));
+  await setBadge({ fetch }, id, false);
+  expect(fetch.mock.calls.map(([path, init]) => [init?.method, path, init?.body])).toEqual([
+    ['PATCH', `${root}/${id}`, JSON.stringify({ badge: false })],
+  ]);
+  expect(new Headers(fetch.mock.calls[0]![1]?.headers).get('content-type')).toBe(
+    'application/json',
+  );
+  await expect(setBadge({ fetch }, id, true)).rejects.toMatchObject({ status: 0 });
+});
+
 it('updates the same link with a fresh upload and never finishes a failed upload', async () => {
   const fetch = vi
     .fn<Account['fetch']>()
@@ -86,12 +122,12 @@ it('updates the same link with a fresh upload and never finishes a failed upload
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(Response.json({ share }));
-  await expect(publishShare({ fetch }, { doc, id, build })).rejects.toMatchObject({
+  await expect(publishShare({ fetch }, { doc, id, badge: true, build })).rejects.toMatchObject({
     status: 0,
     message: expect.stringMatching(/connection.*try again/i),
   });
   const changed = { ...doc, name: 'Double Loop' };
-  expect((await publishShare({ fetch }, { doc: changed, id, build })).id).toBe(id);
+  expect((await publishShare({ fetch }, { doc: changed, id, badge: true, build })).id).toBe(id);
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
     uploads,
     uploads + '/take1/files/build.json',
@@ -112,6 +148,7 @@ it('never finishes a canceled upload', async () => {
       {
         doc,
         id,
+        badge: true,
         build,
         signal: controller.signal,
         progress(sent, total) {
@@ -131,9 +168,13 @@ it('refuses unsafe upload IDs and waits for the server to confirm the live link'
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(empty())
     .mockResolvedValueOnce(Response.json({ share: { ...share, live: false } }));
-  await expect(publishShare({ fetch }, { doc, id, build })).rejects.toMatchObject({ status: 0 });
+  await expect(publishShare({ fetch }, { doc, id, badge: true, build })).rejects.toMatchObject({
+    status: 0,
+  });
   expect(fetch).toHaveBeenCalledTimes(1);
-  await expect(publishShare({ fetch }, { doc, id, build })).rejects.toMatchObject({ status: 0 });
+  await expect(publishShare({ fetch }, { doc, id, badge: true, build })).rejects.toMatchObject({
+    status: 0,
+  });
   expect(fetch.mock.calls.at(-1)![0]).toBe(uploads + '/take1/done');
 });
 
@@ -147,7 +188,7 @@ it('reports a lost session and a rejected upload without disclosing service deta
     status: 401,
     message: expect.stringMatching(/sign in/i),
   });
-  await expect(publishShare({ fetch }, { doc, id, build })).rejects.toMatchObject({
+  await expect(publishShare({ fetch }, { doc, id, badge: true, build })).rejects.toMatchObject({
     status: 413,
     message: expect.stringMatching(/300 MiB/),
   });
@@ -157,7 +198,7 @@ it('reports a lost session and a rejected upload without disclosing service deta
 it('checks paths and limits including the picture before starting an upload', async () => {
   const fetch = vi.fn<Account['fetch']>();
   const check = (files: PlayableBuild) =>
-    publishShare({ fetch }, { doc, id, build: async () => ({ build: files, cover }) });
+    publishShare({ fetch }, { doc, id, badge: true, build: async () => ({ build: files, cover }) });
   await expect(check({ 'parts/../other': bytes })).rejects.toMatchObject({ status: 400 });
   const large = new Uint8Array(100 * 1024 * 1024 + 1);
   await expect(check({ 'assets/video.mp4': large })).rejects.toMatchObject({ status: 413 });

@@ -147,7 +147,9 @@ the sound to `screen`.
   state.
 - The editor [shares a playable build](../src/editor/shares.ts) through the host's account.
   It leaves out the player and adds a [picture of the plugin](../src/editor/share-picture.ts)
-  for link previews. The host supplies the public link and opens it in the browser.
+  for link previews. The host supplies the public link and opens it in the browser. Whether
+  the link page shows den-kit's badge is kept with the share, not in the build, so it changes
+  without another upload.
 - The server for the browser editor and shared works reads the
   [web ZIP](../RELEASE.md#what-the-release-workflow-does). Its manifest lists the supported
   playable versions and each file's SHA-256. The server supplies the origins and file readers to

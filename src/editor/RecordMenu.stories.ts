@@ -83,7 +83,7 @@ export const MarkStays: Story = {
   play: async ({ canvasElement }) => {
     const canvas = await open(canvasElement);
     await expect(canvas.getByTestId('rec-mark')).toBeDisabled();
-    await expect(canvas.getByTestId('rec-mark-plan')).toHaveTextContent('Unlimited');
+    await expect(canvas.getByTestId('plan')).toHaveTextContent('Unlimited');
   },
 };
 

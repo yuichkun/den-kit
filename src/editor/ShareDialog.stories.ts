@@ -1,7 +1,8 @@
-// Sharing an open work in a host with accounts.
+// Sharing an open work in a host with accounts, and the badge where the person's account keeps it on.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, userEvent, within } from 'storybook/test';
+import { EVERYONE_HAS } from '../host/availability.ts';
 import type { Account } from '../host/index.ts';
 import { shareUrl } from '../host/share.ts';
 import { accountSettings } from './account-settings.ts';
@@ -14,14 +15,21 @@ export default {
   parameters: editorParameters,
 } satisfies Meta;
 
-const render = (initial: 'signed-out' | 'shared' | 'preparing' | 'failed') => () => {
-  const session = storySession();
+type Initial = 'signed-out' | 'shared' | 'badge-stays' | 'preparing' | 'failed';
+const render = (initial: Initial) => () => {
+  const session = storySession(undefined, {
+    environment: {
+      host: null,
+      browser: { videoFile: 'yes', elementCapture: true },
+      account: initial === 'badge-stays' ? [] : EVERYONE_HAS,
+    },
+  });
   if (initial === 'preparing') session.compileApart = () => new Promise(() => {});
   if (initial === 'failed')
     session.compileApart = async () => {
       throw new Error();
     };
-  const share = { id: 'abcdefgh1234', work_id: session.doc.value.id, live: true };
+  const share = { id: 'abcdefgh1234', work_id: session.doc.value.id, live: true, badge: true };
   let signedIn = initial !== 'signed-out';
   const account: Account = {
     state: async () => ({ signedIn, features: [] }),
@@ -57,6 +65,7 @@ export const BeforeSharing: StoryObj = {
     await userEvent.click(await view.findByRole('button', { name: /sign in with google/i }));
     await expect(await view.findByRole('button', { name: /^share$/i })).toBeEnabled();
     await expect(view.getByText(/search results/)).toBeVisible();
+    await expect(view.getByTestId('share-badge')).toBeChecked();
   },
 };
 
@@ -69,6 +78,19 @@ export const Shared: StoryObj = {
     );
     await expect(view.getByRole('button', { name: /update share/i })).toBeEnabled();
     await expect(view.getByRole('button', { name: /stop sharing/i })).toBeEnabled();
+    await expect(view.getByTestId('share-badge')).toBeEnabled();
+  },
+};
+
+/** The person's account does not let them hide the badge. */
+export const BadgeStays: StoryObj = {
+  render: render('badge-stays'),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    const badge = await view.findByTestId('share-badge');
+    await expect(badge).toBeChecked();
+    await expect(badge).toBeDisabled();
+    await expect(view.getByTestId('plan')).toHaveTextContent('Unlimited');
   },
 };
 

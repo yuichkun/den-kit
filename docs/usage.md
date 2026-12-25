@@ -38,6 +38,8 @@ upload. Check the file or the **Code** tab, then try again.
 - **Copy link** copies the address. **Open** lets you try it in your browser.
   Link previews use the work's name and a picture of its plugin screen. Code parts
   that the editor cannot display are missing from the picture.
+- **Show a “Made with den-kit” badge** puts a small link to den-kit's site in a corner over
+  your work. Clear it before or after you share: the link follows at once, without an update.
 - **Update share** replaces the version at the same address with your latest edits.
   Saving locally leaves the shared version alone.
 - **Stop sharing** removes the shared copy and disables the link. Sharing again

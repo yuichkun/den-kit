@@ -1,13 +1,15 @@
 <script setup lang="ts">
 // Ask about this work only while the dialog is open. Each publication takes a
-// fresh snapshot, and only the finished upload can supply a link.
+// fresh snapshot, and only the finished upload can supply a link. Whether the link's
+// page shows den-kit's badge changes at once, without a publication.
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { Account } from '../host/index.ts';
 import type { accountSettings } from './account-settings.ts';
 import { useSession } from './context.ts';
 import { holdKeys } from './keys.ts';
+import PlanCheckbox from './PlanCheckbox.vue';
 import { buildPlayable, BuildError, type PreparationProgress } from './playable.ts';
-import { getShare, publishShare, ShareError, stopShare } from './shares.ts';
+import { getShare, publishShare, setBadge, ShareError, stopShare } from './shares.ts';
 
 const props = defineProps<{ account: Account; login: ReturnType<typeof accountSettings> }>();
 const emit = defineEmits<{ close: [] }>();
@@ -17,7 +19,10 @@ const dialog = ref<HTMLDialogElement>();
 const field = ref<HTMLInputElement>();
 const controller = new AbortController();
 const { signal } = controller;
-type Link = { is: 'unknown' | 'signed-out' } | { is: 'ready'; id: string | null };
+type Link =
+  | { is: 'unknown' | 'signed-out' }
+  /** `badge` is whether the link's page shows the badge or, before there is a link, whether it will. */
+  | { is: 'ready'; id: string | null; badge: boolean };
 type Status =
   | { is: 'idle' }
   | { is: 'error' | 'success'; text: string }
@@ -26,9 +31,21 @@ type Status =
 
 const state = shallowRef<Link>({ is: 'unknown' });
 const status = shallowRef<Status>({ is: 'idle' });
+/** The badge is changing. The dialog keeps its last message meanwhile, so that nothing in it moves. */
+const changing = ref(false);
 const id = computed(() => (state.value.is === 'ready' ? state.value.id : null));
 const link = computed(() => (id.value ? props.account.shareUrl(id.value) : ''));
-const busy = computed(() => status.value.is === 'busy' || status.value.is === 'preparing');
+/** What says that the badge stays, where the person's account may not hide it. */
+const badgeStays = computed(() => {
+  const unbadged = session.feature('shareUnbadged');
+  return unbadged.is === 'unavailable' ? unbadged.says.reason : null;
+});
+const badge = computed(
+  () => badgeStays.value !== null || (state.value.is === 'ready' && state.value.badge),
+);
+const busy = computed(
+  () => changing.value || status.value.is === 'busy' || status.value.is === 'preparing',
+);
 const activity = computed(() => {
   const current = status.value;
   if (current.is !== 'preparing') return current.is === 'busy' ? current.text : '';
@@ -65,7 +82,7 @@ const failure = (cause: unknown) =>
               ? 'network'
               : 'other';
 
-async function run(action: 'check' | 'publish' | 'stop') {
+async function run(action: 'check' | 'publish' | 'badge' | 'stop') {
   if (busy.value || signal.aborted) return;
   const took = session.usage?.timed();
   const update = id.value !== null;
@@ -74,8 +91,19 @@ async function run(action: 'check' | 'publish' | 'stop') {
   try {
     if (action === 'check') {
       status.value = { is: 'busy', text: 'Checking for a link…' };
-      state.value = { is: 'ready', id: await getShare(props.account, work, signal) };
+      const share = await getShare(props.account, work, signal);
+      state.value = { is: 'ready', ...(share ?? { id: null, badge: true }) };
       status.value = { is: 'idle' };
+    } else if (action === 'badge') {
+      if (!id.value) return;
+      const change = { id: id.value, badge: !badge.value };
+      changing.value = true;
+      await setBadge(props.account, change.id, change.badge, signal);
+      state.value = { is: 'ready', ...change };
+      status.value = {
+        is: 'success',
+        text: change.badge ? 'Badge shown on your link.' : 'Badge hidden on your link.',
+      };
     } else if (action === 'stop') {
       if (
         !id.value ||
@@ -85,7 +113,7 @@ async function run(action: 'check' | 'publish' | 'stop') {
       status.value = { is: 'busy', text: 'Stopping sharing…' };
       await stopShare(props.account, id.value, signal);
       session.usage?.event('share.stop', { ok: true }, took?.());
-      state.value = { is: 'ready', id: null };
+      state.value = { is: 'ready', id: null, badge: badge.value };
       status.value = { is: 'success', text: 'Sharing stopped. The old link no longer works.' };
     } else {
       const doc = session.doc.value;
@@ -94,6 +122,7 @@ async function run(action: 'check' | 'publish' | 'stop') {
       const result = await publishShare(props.account, {
         doc,
         id: id.value,
+        badge: badge.value,
         signal,
         async build() {
           unbuilt = true;
@@ -125,7 +154,7 @@ async function run(action: 'check' | 'publish' | 'stop') {
       // What a work that is shared holds is recorded with it.
       session.usage?.workState(doc, { parent: seq });
       status.value = { is: 'success', text: id.value ? 'Share updated.' : 'Your link is ready.' };
-      state.value = { is: 'ready', id: result.id };
+      state.value = { is: 'ready', id: result.id, badge: result.badge };
     }
   } catch (cause) {
     if (signal.aborted) return;
@@ -146,11 +175,14 @@ async function run(action: 'check' | 'publish' | 'stop') {
     status.value = {
       is: 'error',
       text:
-        cause instanceof ShareError || cause instanceof BuildError
-          ? cause.message
-          : 'Could not share this work. Try again.',
+        action === 'badge' && id.value
+          ? 'Could not change the badge. Check your connection and try again.'
+          : cause instanceof ShareError || cause instanceof BuildError
+            ? cause.message
+            : 'Could not share this work. Try again.',
     };
   } finally {
+    changing.value = false;
     if (action === 'check' && !shown && !signal.aborted) {
       shown = true;
       session.usage?.event('share.show', {
@@ -159,6 +191,15 @@ async function run(action: 'check' | 'publish' | 'stop') {
       });
     }
   }
+}
+
+/** Takes the person's choice for the link they have, or keeps it for the one they make next. */
+async function chooseBadge(box: HTMLInputElement) {
+  if (id.value) {
+    await run('badge');
+    // A change that failed leaves the badge as it was.
+    box.checked = badge.value;
+  } else state.value = { is: 'ready', id: null, badge: box.checked };
 }
 
 async function useLink(action: 'copy' | 'open') {
@@ -227,7 +268,7 @@ onBeforeUnmount(() => {
         <span role="status">Continue in your browser.</span>
         <button @click="login.run('cancel')">Cancel</button>
       </div>
-      <div v-else-if="login.pending || busy" class="row">
+      <div v-else-if="login.pending || activity" class="row">
         <p class="activity" role="status">
           {{ login.pending ? 'Checking account…' : activity }}
         </p>
@@ -250,8 +291,8 @@ onBeforeUnmount(() => {
       <div v-else-if="state.is === 'unknown'" class="row">
         <button @click="run('check')">Try again</button>
       </div>
-      <template v-else-if="link">
-        <div class="row">
+      <template v-else>
+        <div v-if="link" class="row">
           <input
             ref="field"
             aria-label="Share link"
@@ -260,23 +301,33 @@ onBeforeUnmount(() => {
             :value="link"
             @focus="field?.select()"
           />
-          <button class="primary" @click="useLink('copy')">Copy link</button>
-          <button @click="useLink('open')">Open</button>
+          <button class="primary" :disabled="busy" @click="useLink('copy')">Copy link</button>
+          <button :disabled="busy" @click="useLink('open')">Open</button>
         </div>
-        <p class="muted">
-          Your edits stay here until you update the share. The link stays the same.
-        </p>
-        <div class="row">
-          <button @click="run('publish')">Update share</button>
-          <button class="stop" @click="run('stop')">Stop sharing</button>
-        </div>
-      </template>
-      <template v-else>
-        <p class="muted">
+        <p v-else class="muted">
           The link includes your patch, codebox code and assets. Later edits stay here until you
           update the share.
         </p>
-        <div class="row">
+        <!-- While it changes, it takes no press but keeps the keyboard's focus, which a disabled one loses. -->
+        <PlanCheckbox
+          data-testid="share-badge"
+          :checked="badge"
+          :stays="badgeStays"
+          @click="busy && $event.preventDefault()"
+          @change="chooseBadge($event.target as HTMLInputElement)"
+        >
+          Show a “Made with den-kit” badge in the corner
+        </PlanCheckbox>
+        <template v-if="link">
+          <p class="muted">
+            Your edits stay here until you update the share. The link stays the same.
+          </p>
+          <div class="row">
+            <button :disabled="busy" @click="run('publish')">Update share</button>
+            <button class="stop" :disabled="busy" @click="run('stop')">Stop sharing</button>
+          </div>
+        </template>
+        <div v-else class="row">
           <button class="primary" @click="run('publish')">Share</button>
         </div>
       </template>
@@ -335,12 +386,17 @@ h2 {
 button {
   padding: 7px 12px;
 }
+/* The badge has usually changed by then, so the buttons do not blink. */
+button:disabled {
+  transition: opacity 0s 0.3s;
+}
 input[type='text'] {
   flex: 1 1 240px;
   min-width: 0;
   padding: 7px 8px;
 }
-.muted {
+.muted,
+label {
   font-size: 13px;
 }
 .stop,

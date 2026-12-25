@@ -37,6 +37,7 @@ it('signs in, shares, updates the same link on request and stops sharing', async
   const files = new Map<string, Uint8Array>();
   const titles: string[] = [];
   let live = false;
+  let badge = true;
   let uploads = 0;
   const playerRequests: string[] = [];
   page.on('request', request => {
@@ -49,12 +50,16 @@ it('signs in, shares, updates the same link on request and stops sharing', async
       headers: [],
       body: data ? new TextEncoder().encode(JSON.stringify(data)) : null,
     });
-    const share = { id, work_id: work, live };
+    const share = { id, work_id: work, live, badge };
     if (method === 'GET' && path === `/v1/shares?work_id=${work}`)
       return reply(200, { shares: live ? [share] : [] });
     if (method === 'DELETE' && path === `/v1/shares/${id}`) {
       live = false;
       return reply(204);
+    }
+    if (method === 'PATCH' && path === `/v1/shares/${id}`) {
+      badge = JSON.parse(new TextDecoder().decode(body!)).badge;
+      return reply(200, { share: { ...share, badge } });
     }
     if (path === '/v1/shares' && !live) return reply(201, { share });
     if (path === `/v1/shares/${id}/uploads`) {
@@ -93,12 +98,18 @@ it('signs in, shares, updates the same link on request and stops sharing', async
   const dialog = page.getByRole('dialog');
   const button = (name: string) => dialog.getByRole('button', { name, exact: true });
   const link = dialog.getByLabel('Share link');
+  const badgeBox = dialog.getByRole('checkbox', { name: /made with den-kit/i });
   await open();
   await button('Sign in with Google').click();
   await dialog.getByText(/search/i).waitFor();
   assert.deepEqual(titles, []);
+  assert.equal(await badgeBox.isChecked(), true);
+  await badgeBox.uncheck();
+  assert.equal(badge, true);
   await button('Share').click();
   assert.equal(await link.inputValue(), url);
+  assert.equal(badge, false);
+  assert.equal(await badgeBox.isChecked(), false);
   assert.deepEqual(titles, ['Bass']);
   assert.deepEqual([...files.keys()].sort(), [
     'assets/take%20%40%2B1.bin',
@@ -143,6 +154,12 @@ it('signs in, shares, updates the same link on request and stops sharing', async
   });
   await open();
   assert.equal(await link.inputValue(), url);
+  assert.equal(await badgeBox.isChecked(), false);
+  // The badge changes on the link as it is: nothing is uploaded, not even the edits above.
+  await badgeBox.check();
+  await dialog.getByText('Badge shown on your link.').waitFor();
+  assert.equal(badge, true);
+  assert.equal(uploads, 1);
   assert.deepEqual(titles, ['Bass']);
   await button('Update share').click();
   const alert = dialog.getByRole('alert');
@@ -225,7 +242,8 @@ async function openUpdate() {
   await page.exposeFunction('recordRequest', (path: string) => requests.push(path));
   await page.evaluate(() => {
     const account = window.denKitShell!.account!;
-    const share = { id: 'abcdefgh1234', work_id: window.__kit.doc.value.id, live: true };
+    const work_id = window.__kit.doc.value.id;
+    const share = { id: 'abcdefgh1234', work_id, live: true, badge: true };
     account.fetch = async request => {
       if (request.method !== 'GET') await (window as any).recordRequest(request.path);
       const data = request.method === 'GET' ? { shares: [share] } : { upload_id: 'upload' };
@@ -247,6 +265,39 @@ async function openUpdate() {
   await update.waitFor();
   return { page, dialog, open, update, errors, requests };
 }
+
+it('leaves the badge as it was when the change does not reach the server', async () => {
+  const { page, dialog, update, errors, requests } = await openUpdate();
+  const badge = dialog.getByRole('checkbox', { name: /made with den-kit/i });
+  // The stand-in answers this request with something that is not the changed share.
+  await badge.click();
+  await dialog
+    .getByRole('alert')
+    .filter({ hasText: /could not change the badge/i })
+    .waitFor();
+  assert.equal(await badge.isChecked(), true);
+
+  // Until the next try has its answer, the dialog keeps its message and takes no other press.
+  await page.evaluate(() => {
+    const account = window.denKitShell!.account!;
+    const { fetch } = account;
+    account.fetch = async request => {
+      await new Promise<void>(answer => ((window as any).answer = answer));
+      return fetch(request);
+    };
+  });
+  await badge.click();
+  await badge.click();
+  assert.equal(await badge.isChecked(), false);
+  assert.equal(await dialog.getByRole('alert').count(), 1);
+  assert.equal(await update.isDisabled(), true);
+  await page.evaluate(() => (window as any).answer());
+  await dialog.getByRole('button', { name: 'Update share', disabled: false }).waitFor();
+  assert.equal(await badge.isChecked(), true);
+  assert.deepEqual(requests, Array(2).fill('/v1/shares/abcdefgh1234'));
+  assert.deepEqual(errors, []);
+  await page.close();
+});
 
 it('refuses a missing code part or an unreadable sound before uploading', async () => {
   const { page, dialog, update, errors, requests } = await openUpdate();
