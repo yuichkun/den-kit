@@ -66,10 +66,11 @@ drawing code gets only the frame its worker passes in (`src/screen/canvas.worker
 The desktop app (`desktop/`) and browser editor (`web/`) implement `host`. The desktop
 app and local development editor use a local bridge (`bridge/`) for AI connections
 and telemetry. The public browser build runs without the bridge. Its server passes it the work
-origins, the account service and who receives the data den-kit may send through
-[`answerPage`](../web/answer.ts), and its [account requests](../web/account.ts) use the account
-site's HttpOnly cookie. Both hosts restrict account requests to [API paths](../account.ts), and
-both keep the person's answer about data and send what it allows with the same code (`consent/`).
+origins, the account service, where share links and the link to the desktop app go, and who
+receives the data den-kit may send through [`answerPage`](../web/answer.ts), and its
+[account requests](../web/account.ts) use the account site's HttpOnly cookie. Both hosts restrict
+account requests to [API paths](../account.ts), and both keep the person's answer about data and
+send what it allows with the same code (`consent/`).
 
 ## How a change moves
 

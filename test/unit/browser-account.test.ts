@@ -8,7 +8,7 @@ const service = 'https://account.test';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function setup(origin = 'https://page.test') {
+function setup(origin = 'https://page.test', shares: string | null = null) {
   const href = origin + '/?work=one#patch';
   const assign = vi.fn<(url: URL) => void>();
   vi.stubGlobal('location', { href, origin, assign });
@@ -17,11 +17,12 @@ function setup(origin = 'https://page.test') {
   const fetch = vi.fn<typeof globalThis.fetch>();
   vi.stubGlobal('fetch', fetch);
   const leave = vi.fn(async () => true);
-  return { account: browserAccount(service, leave) as Account, assign, leave, fetch, href };
+  const account = browserAccount(service, shares, leave) as Account;
+  return { account, assign, leave, fetch, href };
 }
 
 it('offers no account when the deployment names no account service', () => {
-  expect(isAbsent(browserAccount(null, async () => true))).toBe(true);
+  expect(isAbsent(browserAccount(null, null, async () => true))).toBe(true);
 });
 
 it.each([undefined, 'share'] as const)(
@@ -50,19 +51,25 @@ it.each([undefined, 'share'] as const)(
   },
 );
 
-it('opens a share on the editor origin without access to the editor tab', async () => {
-  const { account } = setup('https://other-page.test');
-  const open = vi.fn();
-  window.open = open;
-  const id = 'a123456789bc';
-  expect(account.shareUrl(id)).toBe('https://other-page.test/s/' + id);
-  await account.openShare(id);
-  expect(open).toHaveBeenCalledWith(account.shareUrl(id), '_blank', 'noopener,noreferrer');
-  for (const bad of ['https://other.example/', '../settings', id + '?x', 'A123456789bc', '']) {
-    await expect(account.openShare(bad)).rejects.toThrow('Invalid share ID');
-  }
-  expect(open).toHaveBeenCalledOnce();
-});
+it.each([
+  { shares: null, origin: 'https://other-page.test' },
+  { shares: 'https://links.test', origin: 'https://links.test' },
+])(
+  'opens a share on $origin without access to the editor tab when the deployment names $shares for share links',
+  async ({ shares, origin }) => {
+    const { account } = setup('https://other-page.test', shares);
+    const open = vi.fn();
+    window.open = open;
+    const id = 'a123456789bc';
+    expect(account.shareUrl(id)).toBe(origin + '/s/' + id);
+    await account.openShare(id);
+    expect(open).toHaveBeenCalledWith(account.shareUrl(id), '_blank', 'noopener,noreferrer');
+    for (const bad of ['https://other.example/', '../settings', id + '?x', 'A123456789bc', '']) {
+      await expect(account.openShare(bad)).rejects.toThrow('Invalid share ID');
+    }
+    expect(open).toHaveBeenCalledOnce();
+  },
+);
 
 it('preserves HTTP errors, sends the cookie and handles a lost session', async () => {
   const { account, fetch } = setup();

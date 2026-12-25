@@ -21,7 +21,7 @@ says so when that turns sending on. Turning off usage data deletes the usage dat
 
 ## Sharing a work
 
-In the app or on [den-kit.app](https://den-kit.app), choose **Patch → Share…**.
+In the app or the [browser editor](#the-browser-editor), choose **Patch → Share…**.
 If asked, choose **Sign in with Google** and follow the steps in your browser.
 Signing in alone keeps the work private. You can create, play, save and export works
 and write code parts without signing in. The top of the Settings sidebar shows whether you are signed in;
@@ -49,7 +49,7 @@ the work if you want the link to expire.
 
 ## Sending feedback
 
-In the app or on [den-kit.app](https://den-kit.app), choose the flag at the right end of the
+In the app or the [browser editor](#the-browser-editor), choose the flag at the right end of the
 toolbar to tell the people who make den-kit what went wrong or what you wish for. The form
 opens beside your work, which stays in use, and keeps your text on this device until you
 send it, also while the form is closed.

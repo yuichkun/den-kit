@@ -5,6 +5,8 @@ export const pageOrigins: PageOrigins = {
   page: 'https://page.test',
   work: 'https://*.works.test',
   account: 'https://account.test',
+  share: 'https://links.test',
+  app: 'https://site.test/#download',
 };
 
 export const pageFiles: PageFiles = {
@@ -30,7 +32,7 @@ export async function pageContract(send: (request: Request) => Promise<Response>
   const check = (ok: boolean, message: string) => {
     if (!ok) throw Error(message);
   };
-  const { page, work, account } = pageOrigins;
+  const { page, work, account, share, app } = pageOrigins;
   const get = (path: string, init?: RequestInit) => send(new Request(page + path, init));
   const isolated = (res: Response, path: string) => {
     for (const [key, value] of Object.entries({
@@ -40,7 +42,7 @@ export async function pageContract(send: (request: Request) => Promise<Response>
     }))
       check(res.headers.get(key) === value, 'Wrong ' + key + ' on ' + path);
   };
-  const meta = `<meta name="den-kit-work-origin" content="${work}"><meta name="den-kit-account-origin" content="${account}"></head>`;
+  const meta = `<meta name="den-kit-work-origin" content="${work}"><meta name="den-kit-account-origin" content="${account}"><meta name="den-kit-share-origin" content="${share}"><meta name="den-kit-app-page" content="${app}"></head>`;
   for (const path of ['/', '/index.html']) {
     const res = await get(path);
     check(res.status === 200 && (await res.text()).includes(meta), 'No values in ' + path);

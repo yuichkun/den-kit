@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 import { createBridge } from '../../bridge/server.ts';
+import { deploymentMeta } from '../../web/deployment.ts';
 
 const kit = (page: Page, fn: (k: any) => unknown): Promise<any> =>
   page.evaluate(`(${fn.toString()})(window.__kit)`);
@@ -70,6 +71,22 @@ describe('without a bridge', () => {
     assert.equal(await page.getByTestId('ai-open').count(), 1);
     assert.equal(await page.getByTestId('ai-input').count(), 0);
     assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('links to the page its deployment names for the app', async () => {
+    const app = 'https://site.test/#download';
+    const page = await h.browser.newPage();
+    await page.route(h.url, async route => {
+      const response = await route.fetch();
+      const meta = deploymentMeta({ work: null, account: null, share: null, app, data: null });
+      const body = (await response.text()).replace('</head>', meta + '</head>');
+      await route.fulfill({ response, body });
+    });
+    await page.goto(h.url);
+    await page.waitForFunction(() => !!(window as any).__kit);
+    const { says } = await kit(page, k => k.feature('ai'));
+    assert.equal(says.link.url, app);
     await page.close();
   });
 });

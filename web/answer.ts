@@ -3,7 +3,7 @@
 // Every response keeps the page cross-origin isolated (the pod needs SharedArrayBuffer). The page
 // frames only the work origins, and the workers that run a work's code load only den-kit's scripts.
 import { deploymentMeta } from './deployment.ts';
-import { crashDsn, crashEnvironment, dataSettings } from '../consent/settings.ts';
+import { crashDsn, crashEnvironment, dataSettings, pageAddress } from '../consent/settings.ts';
 import {
   compileWorkerPolicy,
   isCompileWorkerScript,
@@ -23,6 +23,10 @@ export interface PageOrigins {
   work: string | null;
   /** The account service's origin, or null to offer no accounts. */
   account: string | null;
+  /** The origin that share links open. Left out or null, it is the editor's own. */
+  share?: string | null;
+  /** The https page that offers the desktop app. Left out or null, it is den-kit's release page. */
+  app?: string | null;
   /**
    * What the page says about the data it may send (consent/settings.ts). Left out or null, the
    * page asks nothing and sends nothing. Usage data goes to the account service.
@@ -68,16 +72,19 @@ const ISOLATION = {
   'x-content-type-options': 'nosniff',
 };
 
-function checkOrigins({ page, work, account, data }: PageOrigins) {
+function checkOrigins({ page, work, account, share, app, data }: PageOrigins) {
   const isOrigin = (value: string) => URL.parse(value)?.origin === value;
   if (
     !isOrigin(page) ||
     (account !== null && !isOrigin(account)) ||
+    (share != null && !isOrigin(share)) ||
     (work !== null && !(/^https?:\/\/\*\.[^*]+$/.test(work) && isOrigin(work.replace('*', 'w'))))
   )
     throw Error(
-      'answerPage needs origins: the page, the account service or null, and the work origins with * for the label or null.',
+      'answerPage needs origins: the page, the account service or null, share links or null, and the work origins with * for the label or null.',
     );
+  if (app != null && !pageAddress(app))
+    throw Error('answerPage needs the https page that offers the desktop app, or null.');
   if (
     data != null &&
     (!dataSettings(given(data)) ||
@@ -122,6 +129,8 @@ export async function answerPage(
     headers.set('content-security-policy', 'frame-src ' + (origins.work ?? "'none'"));
     const meta = deploymentMeta({
       ...origins,
+      share: origins.share ?? null,
+      app: pageAddress(origins.app),
       data: origins.data ? dataSettings(given(origins.data)) : null,
     });
     const page = html.slice(0, end) + meta + html.slice(end);

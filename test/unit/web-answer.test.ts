@@ -19,6 +19,7 @@ it('refuses origins it cannot use', async () => {
   for (const origins of [
     { ...pageOrigins, page: 'https://page.test/editor' },
     { ...pageOrigins, account: 'account.test' },
+    { ...pageOrigins, share: 'https://links.test/s' },
     { ...pageOrigins, work: 'https://works.test' },
     { ...pageOrigins, work: 'https://*.works.test/path' },
     { ...pageOrigins, work: 'https://a.*.works.test' },
@@ -26,6 +27,13 @@ it('refuses origins it cannot use', async () => {
     await expect(
       answerPage(new Request(pageOrigins.page + '/'), origins, pageFiles),
     ).rejects.toThrow('answerPage needs origins');
+});
+
+it('refuses a page for the desktop app that is not https', async () => {
+  for (const app of ['http://site.test/', 'javascript:alert(1)', ''])
+    await expect(
+      answerPage(new Request(pageOrigins.page + '/'), { ...pageOrigins, app }, pageFiles),
+    ).rejects.toThrow('answerPage needs the https page');
 });
 
 it('gives the page what the deployment says about the data den-kit may send', async () => {
@@ -68,6 +76,8 @@ it('reads back the values it writes, escaped', () => {
   const deployment = {
     work: 'https://*.works.test',
     account: 'https://account.test/"><script>',
+    share: 'https://links.test',
+    app: 'https://site.test/?a=1&b=2#download',
     data: {
       receiver: 'Example "Sound" <Co.>',
       contact: 'data@example.test',
@@ -97,6 +107,8 @@ it('reads back the values it writes, escaped', () => {
   expect(readDeployment({ querySelector: () => null } as unknown as Document)).toEqual({
     work: null,
     account: null,
+    share: null,
+    app: null,
     data: null,
   });
 });

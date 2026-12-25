@@ -70,6 +70,8 @@ export function browserServing(): Plugin {
       const meta = deploymentMeta({
         work: developmentWork(address.port),
         account: account(),
+        share: null,
+        app: null,
         data: data(),
       });
       return html.replace('</head>', meta + '</head>');

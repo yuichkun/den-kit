@@ -123,9 +123,9 @@ None of this is needed to open or test pull requests.
    `WINDOWS_SIGNING` to `azure`. Missing settings or a failed signature stop both apps from publishing.
 5. **Account service.** Under Settings → Secrets and variables → Actions → Variables, set
    `KIT_ACCOUNT_API` to the origin of the account service the desktop app signs in with, and
-   `KIT_WEB_ORIGIN` to the origin of the web version that share links open. Both are `https`
-   origins. The release writes them into the app, which offers no account without them, and a
-   release without them stops before publishing. The repository names no deployment
+   `KIT_WEB_ORIGIN` to the origin that share links open. Both are `https` origins. The release
+   writes them into the app, which offers no account without them, and a release without them
+   stops before publishing. The repository names no deployment
    ([principle 7](docs/principles.md#7-den-kit-does-not-know-where-it-is-deployed)).
 6. **Who receives data.** In the same place, set `KIT_DATA_RECEIVER` to the name den-kit's
    question gives for who receives usage data and crash reports, `KIT_DATA_CONTACT` to the email

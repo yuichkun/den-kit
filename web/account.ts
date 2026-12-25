@@ -15,12 +15,17 @@ export function accountReturn() {
   return target === 'share' || target === 'feedback' ? target : 'settings';
 }
 
-/** The account at the service the deployment names, or absent when it names none. */
+/**
+ * The account at the service the deployment names, or absent when it names none. Its share links
+ * open the origin the deployment names for them, or the editor's own when it names none.
+ */
 export function browserAccount(
   api: string | null,
+  shares: string | null,
   beforeLeave: () => Promise<boolean>,
 ): Account | Absent {
   if (!api) return absent();
+  const link = (id: unknown) => shareUrl(shares ?? location.origin, id);
   const request = (url: URL, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
     headers.delete('authorization');
@@ -66,9 +71,9 @@ export function browserAccount(
     async fetch(path, init) {
       return request(accountUrl(api, path), init);
     },
-    shareUrl: id => shareUrl(location.origin, id),
+    shareUrl: link,
     async openShare(id) {
-      window.open(shareUrl(location.origin, id), '_blank', 'noopener,noreferrer');
+      window.open(link(id), '_blank', 'noopener,noreferrer');
     },
   };
 }
