@@ -177,7 +177,7 @@ interface Turn {
   /** Why it was stopped by something other than Esc. */
   stopNote?: string;
   firstChange: number | null;
-  /** It runs in a new conversation because the work's earlier one could not be opened. */
+  /** It runs in a new conversation because the work's earlier one could not be opened or was too long. */
   fresh: boolean;
   /** How full the context window was at the last model call, in percent; null until the runtime says. */
   windowPercent: number | null;
@@ -279,7 +279,10 @@ export class LlmController {
   /** Requests waiting for the running request to end (an addition that came too late). */
   private queue: Outcome[] = [];
   private steering = new Map<string, Outcome>();
-  /** When the request's AI last started a turn of this work's conversation (for "since your last turn"). */
+  /**
+   * When the request's AI last started a turn of this work's conversation (for "since your last
+   * turn"). Unset after one that was too long, as the next may start without what was said.
+   */
   private lastStarted = new Map<string, number>();
   /** Each agent checks its edits on its own compiler (the request's AI keeps one between requests). */
   private compilers = new Map<string, CompileClient>();
@@ -1167,7 +1170,7 @@ export class LlmController {
     switch (event.kind) {
       case 'thread':
         if (lead) {
-          turn.fresh = event.fresh;
+          turn.fresh = event.fresh !== false;
           if (turn.newWork) {
             turn.newWork.thread = event.thread;
             return;
@@ -1182,7 +1185,7 @@ export class LlmController {
             this.step(
               turn,
               agent,
-              'started a new conversation (the earlier one could not be opened)',
+              `started a new conversation (the earlier one ${event.fresh === 'too-long' ? 'was too long for this model' : 'could not be opened'})`,
             );
         }
         return;
@@ -1304,9 +1307,10 @@ export class LlmController {
         note: kept ? keptNote(this.session.keys) : landed ? undefined : 'Nothing was changed.',
       });
     else {
-      const failure = this.bridge.wording.failure(
-        done.status === 'failed' ? done.error : undefined,
-      );
+      const error = done.status === 'failed' ? done.error : undefined;
+      // The next request may start a new conversation, which has to hear of every edit by hand.
+      if (error?.code === 'context') this.lastStarted.delete(turn.work);
+      const failure = this.bridge.wording.failure(error);
       this.close(
         turn,
         {
@@ -1317,7 +1321,7 @@ export class LlmController {
           fix: failure.fix,
           note: kept ? keptNote(this.session.keys) : undefined,
         },
-        done.status === 'failed' ? done.error.code : undefined,
+        error?.code,
       );
     }
     this.next();

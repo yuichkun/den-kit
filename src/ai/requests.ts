@@ -84,7 +84,7 @@ export type RequestMoment =
       tokens: Omit<TokenUsage, 'total'> | null;
       /** How full the context window was at its last model call, in percent. */
       windowPercent: number | null;
-      /** It ran in a new conversation because the work's earlier one could not be opened. */
+      /** It ran in a new conversation because the work's earlier one could not be opened or was too long. */
       fresh: boolean;
       /** The runtime's code for why it failed. */
       error?: string;

@@ -92,8 +92,11 @@ export interface LlmError {
 }
 /** Progress of one LLM request (`id`), in order. Exactly one `done` ends it. */
 export type LlmEvent =
-  /** The conversation this turn runs in; `fresh` when the one asked for could not be opened (a new one began). */
-  | { kind: 'thread'; thread: string; fresh: boolean }
+  /**
+   * The conversation this turn runs in. `fresh`: why the AI starts without what was said in the one
+   * asked for: it could not be opened, or its last request was too long for this model.
+   */
+  | { kind: 'thread'; thread: string; fresh: false | 'unopened' | 'too-long' }
   /** A sub-agent the request's AI started (the runtime's id for it), and when it ends. */
   | { kind: 'agent'; agent: string; name: string; state: 'started' }
   | {

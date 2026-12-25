@@ -51,7 +51,7 @@ describe('a request that runs', () => {
     expect(moments).toEqual([
       { kind: 'started', request: id, line: expect.objectContaining({ id }) },
     ]);
-    t.event(id, { kind: 'thread', thread: 'th1', fresh: true });
+    t.event(id, { kind: 'thread', thread: 'th1', fresh: 'too-long' });
     expect((await t.call(id, 'c1', 'kit_apply_ops', set('filter1', 'cutoff', 900))).success).toBe(
       true,
     );

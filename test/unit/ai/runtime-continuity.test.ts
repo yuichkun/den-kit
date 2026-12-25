@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SimpleStreamOptions } from '@earendil-works/pi-ai';
-import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
+import type { AssistantMessage, SimpleStreamOptions } from '@earendil-works/pi-ai';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { ConversationEngine } from '../../../bridge/pi/engine.ts';
 import { RuntimeHost, type HostSetup } from '../../../bridge/pi/host.ts';
 import type { Connection } from '../../../bridge/pi/providers.ts';
@@ -192,7 +192,7 @@ it.each(['not a SQLite file', ''])(
     try {
       expect(await engine.conversation(old)).toBeNull();
       let thread: string = old;
-      for (const fresh of [true, false]) {
+      for (const fresh of ['unopened', false]) {
         const turn = recorder();
         engine.start(request(randomUUID(), thread), connection, settings, turn.sink);
         await turn.done;
@@ -233,7 +233,7 @@ it('starts fresh when access to a saved conversation is denied, preserving the o
     await expect(engine.forget(old)).rejects.toBe(denied);
     vi.mocked(lstat).mockRejectedValueOnce(denied);
     const next = await ask(old);
-    expect(next.fresh).toBe(true);
+    expect(next.fresh).toBe('unopened');
     expect(next.thread).not.toBe(old);
     expect((await ask(next.thread)).thread).toBe(next.thread);
     expect(await engine.conversation(old)).toEqual(original);
@@ -242,6 +242,143 @@ it('starts fresh when access to a saved conversation is denied, preserving the o
   } finally {
     await engine.close();
   }
+});
+
+describe('a conversation too long for the model', () => {
+  const models = [
+    { ...fixtureModel, id: 'large', contextWindow: 200_000 },
+    { ...fixtureModel, id: 'small', contextWindow: 40_000 },
+  ];
+  /** About 12,700 tokens, at 4 characters each. */
+  const long = 'Play a low note. '.repeat(3000);
+  /** The messages of each request a model answered. */
+  let read: string[];
+  let summarize: () => AssistantMessage['content'];
+  let engine: ConversationEngine;
+  const open = () =>
+    new ConversationEngine(directory, () =>
+      musicProvider(
+        (model, context) => {
+          const messages = JSON.stringify(context.messages);
+          const tokens = Math.ceil(messages.length / 4);
+          if (tokens > model.contextWindow)
+            throw Error(`prompt is too long: ${tokens} tokens > ${model.contextWindow} maximum`);
+          if (messages.includes('context summarization')) return summarize();
+          read.push(messages);
+          return [{ type: 'text', text: 'Done.' }];
+        },
+        ...models,
+      ),
+    );
+  const ask = async (model: 'large' | 'small', text: string, thread?: string) => {
+    const turn = recorder();
+    engine.start(
+      { ...request(randomUUID(), thread), text },
+      { route: 'anthropic', catalog: models.map(m => ({ ...m, images: true })) },
+      { ...settings, model },
+      turn.sink,
+    );
+    await turn.done;
+    const { thread: id, fresh } = turn.events.find(e => e.kind === 'thread')!;
+    return { thread: id, fresh, done: turn.events.at(-1)! };
+  };
+  /** A conversation of the large model that the small one refused. */
+  const refused = async () => {
+    let thread: string | undefined;
+    for (let i = 0; i < 5; i++) ({ thread } = await ask('large', long, thread));
+    expect(await ask('small', 'Brighten it.', thread)).toMatchObject({
+      thread,
+      fresh: false,
+      done: {
+        status: 'failed',
+        error: {
+          code: 'context',
+          message: 'The conversation is too long for this model.',
+          fix: expect.stringMatching(/again to start a new conversation.*larger context/),
+        },
+      },
+    });
+    read = [];
+    return thread!;
+  };
+  beforeEach(() => {
+    read = [];
+    summarize = () => [{ type: 'text', text: 'The bass stays low.' }];
+    engine = open();
+  });
+  afterEach(() => engine.close());
+
+  it('starts over with the next request, also after the app was closed, and keeps showing what was said', async () => {
+    const thread = await refused();
+    await engine.close();
+    engine = open();
+    expect(await ask('small', 'Brighten it.', thread)).toMatchObject({
+      thread,
+      fresh: 'too-long',
+      done: { status: 'completed' },
+    });
+    expect(read).toHaveLength(1);
+    expect(read[0]).not.toContain('Play a low note.');
+    const said = await engine.conversation(thread);
+    expect(said?.filter(line => line.text === long)).toHaveLength(5);
+    expect(said?.slice(-3)).toEqual([
+      { who: 'person', text: 'Brighten it.' },
+      { who: 'person', text: 'Brighten it.' },
+      { who: 'ai', text: 'Done.' },
+    ]);
+    // The conversation it started goes on.
+    expect(await ask('small', 'Slow it down.', thread)).toMatchObject({ thread, fresh: false });
+    expect(read[1]).toContain('Brighten it.');
+  });
+
+  it('goes on with everything said on a model that has room for it', async () => {
+    const thread = await refused();
+    expect(await ask('large', 'Brighten it.', thread)).toMatchObject({
+      thread,
+      fresh: false,
+      done: { status: 'completed' },
+    });
+    expect(read[0].split(long)).toHaveLength(6);
+  });
+
+  it('says when a request is too long without any earlier message, and the next one works', async () => {
+    const first = await ask('small', long.repeat(3));
+    expect(first).toMatchObject({
+      fresh: false,
+      done: {
+        status: 'failed',
+        error: {
+          code: 'context',
+          message: 'This request needs more context than the model has.',
+          fix: expect.not.stringContaining('new conversation'),
+        },
+      },
+    });
+    expect(await ask('small', 'Brighten it.', first.thread)).toMatchObject({
+      thread: first.thread,
+      fresh: 'too-long',
+      done: { status: 'completed' },
+    });
+  });
+
+  it('starts over when the runtime cannot shorten the conversation, but not when it could not reach the model', async () => {
+    const { thread } = await ask('small', long);
+    // This request leaves no room for the first one, so the runtime summarizes that one first.
+    const larger = 'Hold a high note. '.repeat(6900);
+    summarize = () => {
+      throw Error('401 invalid_api_key');
+    };
+    expect(await ask('small', larger, thread)).toMatchObject({ done: { error: { code: 'auth' } } });
+    summarize = () => [];
+    expect(await ask('small', 'Brighten it.', thread)).toMatchObject({
+      fresh: false,
+      done: { error: { code: 'context' } },
+    });
+    expect(await ask('small', 'Brighten it.', thread)).toMatchObject({
+      fresh: 'too-long',
+      done: { status: 'completed' },
+    });
+  });
 });
 
 it('says what a request used, apart from what all its conversation has used', async () => {

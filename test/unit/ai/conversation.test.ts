@@ -3,7 +3,7 @@
 // with it after a reload or an undone fresh start (a starter loaded or a work file
 // imported), shows what was said earlier by reading it from the runtime, and tells
 // the AI what the person did by hand since its last turn.
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { AiRequests, earlierLines } from '../../../src/ai/requests.ts';
 import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
 import { handEditsSince } from '../../../src/ai/conversation.ts';
@@ -57,6 +57,9 @@ function session(storage: HostStorage, bridge?: FakeLlmTransport) {
   return s;
 }
 const tick = () => new Promise(r => setTimeout(r, 0));
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("a work's conversation", () => {
   it('reports when the host cannot read or save the conversation link', async () => {
@@ -148,6 +151,32 @@ describe("a work's conversation", () => {
     expect(requests.history.value.map(o => o.text)).toEqual(['make a lead', 'more attack']);
     expect(storage.data.get(key)).toBe('new');
     expect(t.all('llm.forget')).toEqual([]);
+    llm.dispose();
+  });
+
+  it('says why the AI starts without what was said, and keeps showing it when it was too long for the model', () => {
+    const t = new FakeLlmTransport();
+    const s = session(new HostStorage(), t);
+    const requests = new AiRequests(s);
+    const llm = new LlmController(s, requests, t as unknown as LlmTransport);
+    const start = (text: string, thread: string, fresh: false | 'unopened' | 'too-long') => {
+      const { id } = llm.run(text);
+      t.event(id, { kind: 'thread', thread, fresh });
+      return id;
+    };
+    const steps = () => requests.outcome.value?.steps;
+    const failed = start('make a bass', 'th-1', false);
+    expect(steps()).toEqual([]);
+    t.done(failed, 'failed', { message: 'The conversation is too long.', code: 'context' });
+    const again = start('make a bass', 'th-1', 'too-long');
+    expect(steps()).toEqual([
+      'started a new conversation (the earlier one was too long for this model)',
+    ]);
+    expect(requests.history.value.map(o => o.id)).toEqual([failed, again]);
+    t.done(again);
+    const moved = start('darker', 'th-2', 'unopened');
+    expect(steps()).toEqual(['started a new conversation (the earlier one could not be opened)']);
+    expect(requests.history.value.map(o => o.id)).toEqual([moved]);
     llm.dispose();
   });
 
@@ -347,6 +376,41 @@ describe('what the AI is told when a request goes on', () => {
       handEditsSince([tx('Add LFO', 5), tx('Start from a starter', 10, true), tx('Move', 20)], 0),
     ).toBe('Move');
     expect(handEditsSince([tx('Add LFO', 5), tx('Start from a starter', 10, true)], 0)).toBeNull();
+  });
+
+  it('the request after one that was too long for the model hears of every edit by hand, as in a new conversation', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t = new FakeLlmTransport();
+    const s = session(new HostStorage(), t);
+    const llm = new LlmController(s, new AiRequests(s), t as unknown as LlmTransport);
+    s.loadStarter('bass');
+    const byHand = (value: 'sine' | 'saw') => {
+      vi.advanceTimersByTime(1);
+      s.commit([{ op: 'setConfig', node: 'osc1', key: 'waveform', value }], { label: value });
+    };
+    const ask = (text: string) => {
+      vi.advanceTimersByTime(1);
+      const { id } = llm.run(text);
+      const told = /edited by hand.*?: (.*)\./.exec(String(t.last('llm.start')!.context));
+      return { id, told: told?.[1] };
+    };
+    byHand('sine');
+    const first = ask('make a bass');
+    t.event(first.id, { kind: 'thread', thread: 'th-1', fresh: false });
+    t.done(first.id);
+    byHand('saw');
+    const failed = ask('more of that');
+    t.done(failed.id, 'failed', { message: 'The conversation is too long.', code: 'context' });
+    const again = ask('more of that');
+    t.done(again.id);
+    const next = ask('and darker');
+    expect([first.told, failed.told, again.told, next.told]).toEqual([
+      'sine',
+      'saw',
+      'sine, saw',
+      undefined,
+    ]);
+    llm.dispose();
   });
 
   it('a new conversation after a starter is loaded hears nothing of the edits to the patch before', () => {
