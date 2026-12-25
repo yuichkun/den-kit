@@ -1,5 +1,6 @@
 // The account owns one link per work. A link shows only a finished upload.
-// The host sends credentials and the server supplies the player.
+// The host sends credentials. The server supplies the player and the link's page around it, which
+// shows den-kit's badge unless the person hides it.
 import type { Account } from '../host/index.ts';
 import { isShareId } from '../host/share.ts';
 import { isPlayablePath, PLAYER_FOLDER, PLAYER_PAGE } from '../work/playable.ts';
@@ -12,6 +13,8 @@ interface Publication {
   doc: Pick<PatchDocument, 'id' | 'name'>;
   /** Null until the work has a live link. */
   id: string | null;
+  /** Whether a new link's page shows the badge. `setBadge` changes a live one. */
+  badge: boolean;
   build(): Promise<{ build: PlayableBuild; cover: Uint8Array }>;
   progress?(sent: number, total: number): void;
   signal?: AbortSignal;
@@ -49,13 +52,24 @@ async function request(account: Client, path: string, init: RequestInit) {
   }
 }
 
+const json = (data: object) => ({
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(data),
+});
+
 function readShare(share: unknown, work: string) {
-  const data = share as { id?: unknown; work_id?: unknown; live?: unknown } | null;
-  if (!isShareId(data?.id) || data.work_id !== work || typeof data.live !== 'boolean')
+  const data = share as Partial<Record<'id' | 'work_id' | 'live' | 'badge', unknown>> | null;
+  if (
+    !isShareId(data?.id) ||
+    data.work_id !== work ||
+    typeof data.live !== 'boolean' ||
+    typeof data.badge !== 'boolean'
+  )
     throw new ShareError(0);
-  return { id: data.id, live: data.live };
+  return { id: data.id, live: data.live, badge: data.badge };
 }
 
+/** The work's live link, or null. */
 export async function getShare(account: Client, work: string, signal?: AbortSignal) {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(work))
     throw new ShareError(
@@ -70,7 +84,7 @@ export async function getShare(account: Client, work: string, signal?: AbortSign
   if (!Array.isArray(result?.shares) || result.shares.length > 1) throw new ShareError(0);
   if (!result.shares.length) return null;
   const share = readShare(result.shares[0], work);
-  return share.live ? share.id : null;
+  return share.live ? { id: share.id, badge: share.badge } : null;
 }
 
 function uploadFiles(build: PlayableBuild, cover: Uint8Array) {
@@ -94,20 +108,18 @@ function uploadFiles(build: PlayableBuild, cover: Uint8Array) {
 
 export async function publishShare(
   account: Client,
-  { doc, id, build, progress, signal }: Publication,
+  { doc, id, badge, build, progress, signal }: Publication,
 ) {
   const { id: work, name: title } = doc;
   if (!title || title.length > 200 || /\p{Cc}/u.test(title))
     throw new ShareError(400, 'Give your work a name of 1 to 200 characters on one line.');
   const post = (path: string, data?: Record<string, string>) =>
-    request(account, path, {
-      method: 'POST',
-      signal,
-      ...(data && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
-    });
+    request(account, path, { method: 'POST', signal, ...(data && json(data)) });
   if (id === null) {
-    const result = await post('', { work_id: work });
-    id = readShare(result?.share, work).id;
+    const made = readShare((await post('', { work_id: work }))?.share, work);
+    id = made.id;
+    // Before the link is live, so that nobody sees a badge the person hid.
+    if (made.badge !== badge) await setBadge(account, id, badge, signal);
   }
   if (!isShareId(id)) throw new ShareError(0);
   signal?.throwIfAborted();
@@ -140,7 +152,14 @@ export async function publishShare(
   const result = await post(base + '/done', { title });
   const share = readShare(result?.share, work);
   if (!share.live || id !== share.id) throw new ShareError(0);
-  return { id, files: files.length, bytes: size };
+  return { id, badge: share.badge, files: files.length, bytes: size };
+}
+
+/** Shows or hides the badge on a link's page, which needs no new upload. */
+export async function setBadge(account: Client, id: string, badge: boolean, signal?: AbortSignal) {
+  if (!isShareId(id)) throw new ShareError(0);
+  const result = await request(account, '/' + id, { method: 'PATCH', signal, ...json({ badge }) });
+  if (result?.share?.badge !== badge) throw new ShareError(0);
 }
 
 export async function stopShare(account: Client, id: string, signal?: AbortSignal) {

@@ -239,7 +239,7 @@ describe('recording', () => {
       assert.equal(await frame.locator('canvas').count(), 1);
       await page.uncheck('[data-testid=rec-mark]');
       assert.equal(await frame.locator('canvas').count(), 0);
-      assert.equal(await page.locator('[data-testid=rec-mark-plan]').count(), 0);
+      assert.equal(await page.locator('[data-testid=plan]').count(), 0);
 
       // The plugin screen alone: the UI view comes up, and the frame is around the plugin screen.
       await page.click('[data-testid=rec-ui]');

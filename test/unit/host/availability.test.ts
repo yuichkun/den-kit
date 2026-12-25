@@ -151,6 +151,17 @@ describe('recording', () => {
   });
 });
 
+it('leaves the badge off a shared work only for an account that may', () => {
+  expect(availability('shareUnbadged', where(null))).toEqual({
+    is: 'unavailable',
+    says: { reason: 'Unlimited' },
+  });
+  expect(availability('shareUnbadged', where(null, { account: EVERYONE_HAS }))).toEqual({
+    is: 'available',
+    unbadgedShare: true,
+  });
+});
+
 it('can be absent only when one of its needs can go unmet with nothing said', () => {
   expectTypeOf<Availability<'ai'>['is']>().toEqualTypeOf<'available' | 'unavailable' | 'absent'>();
   expectTypeOf<Availability<'codeTools'>['is']>().toEqualTypeOf<'available' | 'unavailable'>();

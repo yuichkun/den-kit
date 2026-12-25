@@ -5,6 +5,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect
 import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import type { Says } from '../host/index.ts';
 import { useSession } from './context.ts';
+import PlanCheckbox from './PlanCheckbox.vue';
 import { videoSize } from './record/format.ts';
 import { MARK_MARGIN, drawMark, markReady, markScale, markSize } from './record/mark.ts';
 import type { Target } from './record/recorder.ts';
@@ -254,29 +255,15 @@ onBeforeUnmount(() => {
       <p v-for="why in reasons" :key="why.reason" class="why" role="status" data-testid="rec-why">
         <ActivityIndicator v-if="why.checking" />{{ why.reason }}
       </p>
-      <label v-if="target !== 'audio'" class="opt">
-        <input
-          type="checkbox"
-          data-testid="rec-mark"
-          :checked="mark"
-          :disabled="markStays !== null"
-          @change="wantsMark = ($event.target as HTMLInputElement).checked"
-        />den-kit mark
-        <span v-if="markStays" class="plan" data-testid="rec-mark-plan">
-          <svg
-            width="10"
-            height="12"
-            viewBox="0 0 10 12"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-            aria-hidden="true"
-          >
-            <rect x="1" y="5" width="8" height="6" rx="1" />
-            <path d="M3 5V3.5a2 2 0 0 1 4 0V5" /></svg
-          >{{ markStays }}
-        </span>
-      </label>
+      <PlanCheckbox
+        v-if="target !== 'audio'"
+        data-testid="rec-mark"
+        :checked="mark"
+        :stays="markStays"
+        @change="wantsMark = ($event.target as HTMLInputElement).checked"
+      >
+        den-kit mark
+      </PlanCheckbox>
       <button class="go" data-testid="rec-start" @click="start">Start</button>
     </div>
     <Teleport to="body">
@@ -393,26 +380,9 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--text-muted);
 }
-.opt {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.pop label {
   height: 24px;
   margin: 10px 2px 0;
-}
-.opt input {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: var(--ink);
-}
-.plan {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  color: var(--accent-text);
 }
 .go {
   width: 100%;

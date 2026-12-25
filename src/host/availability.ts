@@ -33,7 +33,7 @@ export interface Environment {
 }
 
 /** A thing an account may let its person do. */
-export type AccountFeature = 'recording-unmarked';
+export type AccountFeature = 'recording-unmarked' | 'sharing-unbadged';
 
 /** What the browser den-kit runs in can do that a feature needs. */
 export interface Browser {
@@ -44,7 +44,7 @@ export interface Browser {
 }
 
 /** What everyone may do, signed in or not: an account's own features come on top. */
-export const EVERYONE_HAS: readonly AccountFeature[] = ['recording-unmarked'];
+export const EVERYONE_HAS: readonly AccountFeature[] = ['recording-unmarked', 'sharing-unbadged'];
 
 /** In place of what a need gives, with something said. */
 interface Worded extends Absent {
@@ -103,6 +103,8 @@ const NEEDS = {
     },
   unmarkedVideo: (env): true | Worded =>
     env.account.includes('recording-unmarked') || { absent: { reason: 'Unlimited' } },
+  unbadgedShare: (env): true | Worded =>
+    env.account.includes('sharing-unbadged') || { absent: { reason: 'Unlimited' } },
 } satisfies Record<string, (env: Environment) => object | true>;
 
 export type Need = keyof typeof NEEDS;
@@ -140,6 +142,8 @@ const FEATURES = {
   recordUI: ['pageVideo', 'videoFile', 'elementCapture'],
   /** Recording a video without den-kit's mark on it. */
   recordUnmarked: ['unmarkedVideo'],
+  /** Sharing a work without den-kit's badge on the link's page. */
+  shareUnbadged: ['unbadgedShare'],
 } as const satisfies Record<string, readonly Need[]>;
 
 export type Feature = keyof typeof FEATURES;
