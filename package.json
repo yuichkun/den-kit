@@ -91,7 +91,7 @@
     "@vitejs/plugin-vue": "6.0.9",
     "@vitest/browser-playwright": "5.0.5",
     "chromatic": "18.13.3",
-    "electron": "44.11.1",
+    "electron": "44.13.3",
     "electron-builder": "26.17.0",
     "esbuild": "0.28.2",
     "js-yaml": "4.3.2",
