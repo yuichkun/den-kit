@@ -890,22 +890,26 @@ export class LlmWorkspace {
         };
       throw error;
     }
-    const out = await this.landChecked(
+    return this.landChecked(
       before,
       trial.doc,
       intents,
       `wrote codebox ${node}`,
       'the code',
       this.deps.verifyEdits,
+      (live, edited) => {
+        // Only name cables this edit removed. The person can edit the patch while it compiles.
+        const dropped = droppedCables(live, edited);
+        if (!dropped.length) return '';
+        const reason = dropped.some(e => e.from.node !== node && e.to.node !== node)
+          ? `removing a port on ${node} also removed a part parameter`
+          : `their ${node} port is gone`;
+        const cables = dropped.map(
+          e => `${e.from.node}.${e.from.port} → ${e.to.node}.${e.to.port}`,
+        );
+        return ` Disconnected (${reason}): ${cables.join(', ')}. To keep a port's cables, value and control when renaming it, give it was: its old id.`;
+      },
     );
-    // A port that is gone takes its cables with it: say which, so a silent patch has a reason.
-    const dropped = droppedCables(before, trial.doc, node);
-    if (!out.success || !dropped.length) return out;
-    const cables = dropped.map(e => `${e.from.node}.${e.from.port} → ${e.to.node}.${e.to.port}`);
-    return {
-      ...out,
-      text: `${out.text} Disconnected (their ${node} port is gone): ${cables.join(', ')}. To keep a port's cables, value and control when renaming it, give it was: its old id.`,
-    };
   }
 
   /**
@@ -920,6 +924,7 @@ export class LlmWorkspace {
     step: string,
     what: string,
     checkSound = false,
+    notice?: (live: PatchDocument, edited: PatchDocument) => string,
   ): Promise<ToolOutput> {
     const { catalog } = this.deps;
     const reject = (problem: string): ToolOutput => {
@@ -986,7 +991,8 @@ export class LlmWorkspace {
           : `Not applied: ${landed.message} Call kit_get_patch to see the patch as it is now, then try again.`,
       };
     }
-    const revision = this.deps.read().revision;
+    const edited = this.deps.read();
+    const revision = edited.revision;
     if (revision === live.revision) {
       this.steps.push(`${step} — no change, not applied`);
       return { success: true, text: 'Nothing changed: the work already is like that.' };
@@ -1007,7 +1013,8 @@ export class LlmWorkspace {
     const warn = warnings.length
       ? `\nWarnings it adds:\n${warnings.slice(0, 12).map(formatIssue).join('\n')}`
       : '';
-    return { success: true, text: `Applied ${what}; it is live now. ${report}${warn}` };
+    const note = notice?.(live, edited) ?? '';
+    return { success: true, text: `Applied ${what}; it is live now. ${report}${warn}${note}` };
   }
 
   // ---- looking ---------------------------------------------------------------------------
