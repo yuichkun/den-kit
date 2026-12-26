@@ -10,7 +10,6 @@ import { OPENAI_MODELS } from '@earendil-works/pi-ai/providers/openai.models';
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
-import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import type { Api, Model } from '@earendil-works/pi-ai';
 import type { AIModel, PlanLimit } from '../../src/host/ai.ts';
 
@@ -22,7 +21,8 @@ export interface CatalogItem {
   id: string;
   name: string;
   images: boolean;
-  contextWindow: number;
+  /** Hosted models have a fixed window. A local model needs to be loaded to know it. */
+  contextWindow?: number;
 }
 export interface Connection {
   route: Route;
@@ -32,6 +32,67 @@ export interface Connection {
 const local = 'http://127.0.0.1:11434';
 const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object';
 const rows = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.filter(object) : []);
+
+function modelReader(signal: AbortSignal, request = fetch) {
+  return async (url: string, init: RequestInit = {}, timeout = 12_000) => {
+    const response = await request(url, {
+      ...init,
+      redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+    });
+    if (!response.ok) throw Error(`Could not verify this connection (HTTP ${response.status}).`);
+    const body: unknown = await response.json();
+    if (!object(body)) throw Error('The model information could not be read.');
+    return body;
+  };
+}
+
+// Only Responses lets Pi ask Ollama to reject an oversized prompt, including a summary.
+// https://github.com/ollama/ollama/blob/v0.40.16/openai/responses.go#L874-L898
+async function ollamaModel(
+  item: CatalogItem,
+  signal: AbortSignal,
+): Promise<Model<'openai-responses'>> {
+  const json = modelReader(signal);
+  const { version } = await json(local + '/api/version');
+  const match = typeof version === 'string' && /^(\d+)\.(\d+)\.(\d+)(?:\+.*)?$/.exec(version);
+  const [major, minor, patch] = match ? match.slice(1).map(Number) : [];
+  if (!match || (major === 0 && (minor < 40 || (minor === 40 && patch < 16))))
+    throw Error('Ollama needs an update.');
+
+  // An empty chat loads only the chosen model with the server's own settings.
+  await json(
+    local + '/api/chat',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: item.id, stream: false }),
+    },
+    120_000,
+  );
+  const { models } = await json(local + '/api/ps');
+  const running = rows(models).find(m => m.name === item.id || m.model === item.id);
+  const contextWindow = running?.context_length;
+  if (
+    typeof contextWindow !== 'number' ||
+    !Number.isSafeInteger(contextWindow) ||
+    contextWindow <= 0
+  )
+    throw Error('Ollama context length unavailable.');
+  return {
+    id: item.id,
+    name: item.name,
+    provider: 'ollama',
+    api: 'openai-responses',
+    baseUrl: local + '/v1',
+    input: item.images ? ['text', 'image'] : ['text'],
+    reasoning: false,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow,
+    maxTokens: Math.min(contextWindow, 4096),
+    samplingParams: { truncation: 'disabled' },
+  };
+}
 
 // Register only direct model transports and the credential supplied by this host.
 function catalogFor(route: Route): Model<Api>[] {
@@ -52,17 +113,7 @@ export async function listModels(
   signal: AbortSignal,
   request = fetch,
 ): Promise<CatalogItem[]> {
-  async function json(url: string, init: RequestInit = {}) {
-    const response = await request(url, {
-      ...init,
-      redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
-    });
-    if (!response.ok) throw Error(`Could not verify this connection (HTTP ${response.status}).`);
-    const body: unknown = await response.json();
-    if (!object(body)) throw Error('The model list could not be read.');
-    return body;
-  }
+  const json = modelReader(signal, request);
   if (route === 'ollama') {
     const { models } = await json(local + '/api/tags');
     const result: CatalogItem[] = [];
@@ -74,13 +125,10 @@ export async function listModels(
         body: JSON.stringify({ model: row.name }),
       });
       if (!Array.isArray(show.capabilities) || !show.capabilities.includes('tools')) continue;
-      const info = object(show.model_info) ? show.model_info : {};
-      const max = info[String(info['general.architecture']) + '.context_length'];
       result.push({
         id: row.name,
         name: row.name,
         images: show.capabilities.includes('vision'),
-        contextWindow: typeof max === 'number' && max > 0 ? max : 4096,
       });
     }
     return result;
@@ -232,24 +280,13 @@ export function connectionModels(c: Connection, usage?: (limit: PlanLimit) => vo
   };
   let provider: Provider;
   if (c.route === 'ollama') {
-    const catalog: Model<'openai-completions'>[] = c.catalog.map(m => ({
-      id: m.id,
-      name: m.name,
-      provider: 'ollama',
-      api: 'openai-completions',
-      baseUrl: local + '/v1',
-      input: m.images ? ['text', 'image'] : ['text'],
-      reasoning: false,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: m.contextWindow,
-      maxTokens: Math.min(m.contextWindow, 4096),
-    }));
     provider = createProvider({
       id: 'ollama',
       baseUrl: local + '/v1',
-      models: catalog,
+      models: [],
+      fetchModels: async ({ signal }) => [await ollamaModel(c.catalog[0], signal)],
       auth,
-      api: openAICompletionsApi(),
+      api: openAIResponsesApi(),
     });
   } else {
     if (!c.credential) throw Error('The connection needs authorization.');
