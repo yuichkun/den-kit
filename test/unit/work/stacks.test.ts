@@ -530,9 +530,7 @@ describe('expanding copies', () => {
           Number(helper.config.min ?? -Infinity),
           Math.min(signal, Number(helper.config.max ?? Infinity)),
         );
-        return (
-          clipped * values[`${id}_scale`]! + values[`${id}_logDraw`]! + values[`${id}_offset`]!
-        );
+        return clipped * values[`${id}_scale`]! + values[`${id}_offset`]!;
       };
       const filters = Object.values(flat.nodes).filter(n => n.type === 'den.stateVariableFilter');
       expect(filters).toHaveLength(8);
@@ -997,6 +995,42 @@ describe('weight instead of a node count', () => {
     const v = validate(huge, catalog);
     expect(v.issues.find(i => i.code === 'too-big')).toMatchObject({ severity: 'error' });
     expect(generate(huge, catalog).source).toBe('');
+  });
+  it('counts the program size of spreads inside parts once per voice', () => {
+    const voices = (capacity: number) =>
+      apply(
+        emptyDocument('voice'),
+        {
+          op: 'addNode',
+          node: {
+            id: 'level1',
+            type: 'kit.value',
+            config: { min: 0, max: 2, scale: 'log' },
+            count: 64,
+            values: { value: 0.2 },
+            spread: { value: { kind: 'range', amount: 1 } },
+          },
+        },
+        {
+          op: 'addNode',
+          node: { id: 'voice1', type: 'kit.voiceIn', config: { mode: 'poly', capacity } },
+        },
+        { op: 'addNode', node: { id: 'mix1', type: 'kit.voiceMix' } },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        { op: 'connect', from: { node: 'level1', port: 'out' }, to: { node: 'mix1', port: 'in' } },
+        { op: 'connect', from: { node: 'mix1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+        { op: 'makePart', ids: ['level1'], name: 'Bank' },
+        { op: 'setCount', node: 'bank1', count: 3 },
+        {
+          op: 'connect',
+          from: { node: 'voice1', port: 'velocity' },
+          to: { node: 'bank1', port: 'value' },
+        },
+      ).doc;
+    expect(validate(voices(1), catalog).issues.filter(i => i.severity === 'error')).toEqual([]);
+    expect(validate(voices(16), catalog).issues.find(i => i.code === 'too-big')).toMatchObject({
+      severity: 'error',
+    });
   });
   it('counts spread helpers and sums towards the expansion cap in either cable order', () => {
     const part = apply(

@@ -1403,7 +1403,16 @@ export class KitSession {
       // Other contents in a sound's place may be longer than its slot's resident holds.
       if (ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/')))
         void this.growToFit();
-      if (!ops.some(op => op.op === 'setValue' || (op.op === 'setField' && op.field === 'spread')))
+      // A part parameter's scale decides whether its spread adds or multiplies.
+      if (
+        !ops.some(
+          op =>
+            op.op === 'setValue' ||
+            (op.op === 'setField' && op.field === 'spread') ||
+            (op.op === 'setPart' &&
+              op.to.params.some((p, i) => p.range?.scale !== op.from.params[i]?.range?.scale)),
+        )
+      )
         return;
       const g = this.generated.value;
       const next = currentValues(

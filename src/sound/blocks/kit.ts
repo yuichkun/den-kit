@@ -640,9 +640,12 @@ export const kitStacks: NodeDef[] = [
       audio('in'),
       sig('base', 0, -BIG, BIG),
       sig('scale', 1, 0, BIG),
-      sig('linearDraw', 0, 0, 1),
-      sig('logDraw', 0, 0, BIG),
       sig('offset', 0, -2 * BIG, 2 * BIG),
+      sig('knobScale', 1, 0, BIG),
+      sig('knobOffset', 0, -2 * BIG, 2 * BIG),
+      sig('draw', 0, 0, BIG),
+      sig('logDraw', 0, 0, 1),
+      sig('divisor', 1, 0, BIG),
     ],
     outputs: [out(), out('knob')],
     prim: (i, node) => {
@@ -657,11 +660,20 @@ export const kitStacks: NodeDef[] = [
       };
       const x = knob(i.in!),
         b = knob(i.base!);
-      const divisor = `select(${b}.gt(0), ${b}, f32(1))`;
-      const logDraw = `select(${x}.eq(${b}).or(${b}.lte(0)), ${i.logDraw}, ${x}.mul(${i.logDraw}).div(${divisor}))`;
+      // The ratio of two gliding coefficients with positive denominators
+      // stays between the endpoint gains, even when the knob crosses zero.
+      const divisor = `select(${i.divisor}.gt(0), ${i.divisor}, f32(1))`;
+      // A positive log drawing also passes through the origin. Limit
+      // the gain to offset / b while the reference is positive, so even
+      // a clipped reference cannot move a silent cable below zero. Use
+      // the direct ratio within f32 rounding to avoid cancellation.
+      const reachesOrigin = `${b}.mul(${i.draw}).gte(${divisor}.mul(${i.offset}).mul(0.999999))`;
+      const ratio = `${i.logDraw}.eq(1).and(${reachesOrigin}).and(${x}.eq(${b}).not())`;
+      const scaled = `${x}.mul(${i.offset}).div(select(${b}.gt(0), ${b}, f32(1)))`;
+      const anchored = `${x}.sub(${b}).mul(${i.draw}).div(${divisor}).add(${i.offset})`;
       return {
-        out: `${x}.mul(${i.scale}).add(${x}.sub(${b}).mul(${i.linearDraw})).add(${logDraw}).add(${i.offset})`,
-        knob: `${b}.mul(${i.scale}).add(${i.logDraw}).add(${i.offset})`,
+        out: `${x}.mul(${i.scale}).add(select(${ratio}, ${scaled}, ${anchored}))`,
+        knob: `${b}.mul(${i.knobScale}).add(${i.knobOffset})`,
       };
     },
   },

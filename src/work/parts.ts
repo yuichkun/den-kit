@@ -643,8 +643,8 @@ export function flatten(
         values: onPart
           ? { ...shape, base }
           : {
-              scale: shape.scale + shape.linearDraw + (shape.logDraw ? shape.logDraw / base : 0),
-              offset: shape.offset - base * shape.linearDraw,
+              scale: shape.scale + shape.draw / shape.divisor,
+              offset: shape.offset - (base / shape.divisor) * shape.draw,
             },
       };
       origin[id] = [...ctx.path, target.id];

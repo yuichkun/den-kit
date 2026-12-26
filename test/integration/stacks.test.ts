@@ -232,7 +232,7 @@ describe('copies sound like the same modules built by hand', () => {
     port: 'value',
     spread: { kind: 'each', values: [value, value] },
   });
-  const steadyGlide = async (a: PatchDocument, b: PatchDocument, expected: number) => {
+  const checkGlide = async (a: PatchDocument, b: PatchDocument, first: number, last = first) => {
     const rate = 48000,
       frames = 4096;
     for (const [from, to] of [
@@ -259,23 +259,73 @@ describe('copies sound like the same modules built by hand', () => {
         params,
       });
       const left = result.outputs.main![0]!;
-      expect(Math.min(...left)).toBeCloseTo(expected, 5);
-      expect(Math.max(...left)).toBeCloseTo(expected, 5);
+      expect(left[0]).toBeCloseTo(from === a ? first : last, 5);
+      expect(left.at(-1)).toBeCloseTo(from === a ? last : first, 5);
+      expect(Math.min(...left)).toBeCloseTo(Math.min(first, last), 5);
+      expect(Math.max(...left)).toBeCloseTo(Math.max(first, last), 5);
       expect(result.events.some(e => e.name === 'kitHealth')).toBe(false);
     }
   };
   it('keeps a log spread steady through the glide from Harmonic to Draw and back', async () => {
     const harmonic = drive(bank(0, { min: 0, max: 1, scale: 'log' }), 0.4);
     // Both endpoints sum to (0.4 + 0.8) / √2.
-    await steadyGlide(harmonic, apply(harmonic, draw(0.2)), 1.2 / Math.sqrt(2));
+    await checkGlide(harmonic, apply(harmonic, draw(0.2)), 1.2 / Math.sqrt(2));
+    const positive = drive(bank(0.01, { min: 0, max: 1, scale: 'log' }), 0.4);
+    const drawn = apply(positive, {
+      op: 'setSpread',
+      node: 'level1',
+      port: 'value',
+      spread: { kind: 'each', values: [0.01, 0.02] },
+    });
+    await checkGlide(positive, drawn, 1.2 / Math.sqrt(2));
+  });
+  const range = (amount: number): Intent => ({
+    op: 'setSpread',
+    node: 'bank1',
+    port: 'value',
+    spread: { kind: 'range', amount },
+  });
+  it('keeps a different input bounded as an outer Range moves a log drawing through zero', async () => {
+    const wired = apply(
+      drive(bank(0.5, { min: 0, max: 2, scale: 'log' }), 1),
+      draw(0.5),
+      { op: 'updatePart', part: 'bank', ranges: { value: { min: 0, max: 2, scale: 'linear' } } },
+      { op: 'setCount', node: 'bank1', count: 2 },
+      range(0),
+    );
+    await checkGlide(wired, apply(wired, range(1)), 2, 0.5 + 2 / 3);
+  });
+  it('uses the additive reference at zero while a log Range still multiplies each cable lane', async () => {
+    const lane = (x: number): Intent => ({
+      op: 'setSpread',
+      node: 'v1',
+      port: 'value',
+      spread: { kind: 'each', values: [0, x] },
+    });
+    const wired = apply(
+      drive(bank(0, { min: 0, max: 2, scale: 'log' }), 0),
+      draw(0.25),
+      { op: 'setCount', node: 'bank1', count: 2 },
+      range(1),
+      { op: 'setCount', node: 'v1', count: 2 },
+      lane(0.2),
+    );
+    // The low copy adds 0.25. The high copy doubles its input and draws 0.25 relative to 1.
+    await checkGlide(wired, apply(wired, lane(0.8)), 0.35, 0.65);
+    const silent = apply(wired, lane(0), range(10));
+    await checkGlide(silent, apply(silent, range(0)), 0.25, 0.5);
+  });
+  it('keeps silence and small signals distinct at a large log drawing', async () => {
+    const patch = apply(
+      bank(0.3, { min: 0, max: 1e6, scale: 'log' }),
+      draw(1e6),
+      { op: 'setCount', node: 'bank1', count: 2 },
+      range(0.3),
+    );
+    expect(peak((await render(drive(patch, 0)))[0]!)).toBe(0);
+    expect(peak((await render(drive(patch, 3e-8)))[0]!)).toBeCloseTo(0.2, 5);
   });
   it('tracks the moving reference throughout an outer Range edit, even across a limit', async () => {
-    const range = (amount: number): Intent => ({
-      op: 'setSpread',
-      node: 'bank1',
-      port: 'value',
-      spread: { kind: 'range', amount },
-    });
     for (const max of [30, 1]) {
       const log = apply(
         drive(bank(0.02, { min: 0.00001, max, scale: 'log' }), 0.02),
@@ -283,7 +333,7 @@ describe('copies sound like the same modules built by hand', () => {
         { op: 'setCount', node: 'bank1', count: 2 },
         range(0),
       );
-      await steadyGlide(log, apply(log, range(10)), 0.4);
+      await checkGlide(log, apply(log, range(10)), 0.4);
     }
     const linear = apply(
       drive(bank(32768.1, { min: 0, max: 40000 }), 32768.1),
@@ -291,7 +341,7 @@ describe('copies sound like the same modules built by hand', () => {
       { op: 'setCount', node: 'bank1', count: 2 },
       range(0),
     );
-    await steadyGlide(linear, apply(linear, range(39000)), 0);
+    await checkGlide(linear, apply(linear, range(39000)), 0);
   });
   it('draws an exact zero and crosses both signed limits inside nested parts', async () => {
     for (const [value, drawn] of [
