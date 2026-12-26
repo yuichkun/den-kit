@@ -9,6 +9,7 @@ import {
   checkPortValue,
   clampPortValue,
   defaultValue,
+  fitPortValue,
   type Catalog,
   type ConfigDef,
 } from './catalog.ts';
@@ -1960,7 +1961,7 @@ export function droppedCables(
   );
 }
 
-/** After ports may have changed (config/codebox), drop cables to vanished ports and fill new value defaults. */
+/** After ports may have changed (config/codebox), drop orphaned cables and fit values to the inputs. */
 function pruneAfterPortChange(draft: Draft, id: NodeId) {
   const node = draft.doc.nodes[id]!;
   const inputs = draft.catalog.inputs(node),
@@ -1972,26 +1973,11 @@ function pruneAfterPortChange(draft: Draft, id: NodeId) {
     )
       draft.apply({ op: 'removeEdge', edge });
   }
-  for (const port of inputs)
-    if (port.role !== 'audio' && !Object.hasOwn(node.values, port.id))
-      draft.apply({
-        op: 'setValue',
-        node: id,
-        port: port.id,
-        from: undefined,
-        to: defaultValue(port),
-      });
-  // A new range (a control's min or max) takes a value outside it along to its nearest end.
   for (const port of inputs) {
-    const value = draft.doc.nodes[id]!.values[port.id];
-    if (typeof value === 'number' && Number.isFinite(value) && checkPortValue(port, value))
-      draft.apply({
-        op: 'setValue',
-        node: id,
-        port: port.id,
-        from: value,
-        to: clampPortValue(port, value),
-      });
+    const from = own(node.values, port.id);
+    if (from === undefined && port.role === 'audio') continue;
+    const to = fitPortValue(port, from ?? defaultValue(port));
+    if (to !== from) draft.apply({ op: 'setValue', node: id, port: port.id, from, to });
   }
   if (node.stepped) {
     const keep = node.stepped.filter(port =>

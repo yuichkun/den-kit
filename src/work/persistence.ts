@@ -2,7 +2,7 @@
 // Imports require the patch's main sections. Recovery reads what it can.
 // Unknown versions are refused, and individual repairs are reported.
 import { checkBindings } from './bindings.ts';
-import type { Catalog } from './catalog.ts';
+import { fitPortValue, type Catalog } from './catalog.ts';
 import { hashString, canonicalJson } from './hash.ts';
 import type { Issue } from './issues.ts';
 import {
@@ -339,7 +339,7 @@ export function parseDocument(
             message: `Dropped unknown config "${k}".`,
           });
         }
-      if (def.kind !== 'part') dropUnknownValues(node, catalog, report);
+      if (def.kind !== 'part') repairValues(node, catalog, report);
     }
     if (raw.stepped !== undefined) {
       const ports = catalog.inputs(node).filter(port => catalog.canGlide(node, port));
@@ -399,7 +399,7 @@ export function parseDocument(
     });
   refreshInterfaces(doc, catalog);
   for (const n of Object.values(doc.nodes))
-    if (n.type === 'kit.part') dropUnknownValues(n, catalog, report);
+    if (n.type === 'kit.part') repairValues(n, catalog, report);
   // Faces are checked once the parts' parameters are known.
   for (const [id, raw] of faces) {
     const def = doc.parts[id];
@@ -574,10 +574,11 @@ export function parseDocument(
   }
 }
 
-function dropUnknownValues(node: PatchNode, catalog: Catalog, report: Issue[]) {
-  const ports = new Set(catalog.inputs(node).map(p => p.id));
-  for (const k of Object.keys(node.values))
-    if (!ports.has(k)) {
+function repairValues(node: PatchNode, catalog: Catalog, report: Issue[]) {
+  const ports = new Map(catalog.inputs(node).map(p => [p.id, p]));
+  for (const [k, value] of Object.entries(node.values)) {
+    const port = ports.get(k);
+    if (!port) {
       delete node.values[k];
       report.push({
         severity: 'warning',
@@ -586,7 +587,21 @@ function dropUnknownValues(node: PatchNode, catalog: Catalog, report: Issue[]) {
         port: k,
         message: `Dropped value for unknown input "${k}".`,
       });
+    } else if (
+      (node.type === 'kit.codebox' || (node.type === 'kit.part' && port.role === 'control')) &&
+      (port.type === 'gate') !== (typeof value === 'boolean')
+    ) {
+      const converted = fitPortValue(port, value);
+      node.values[k] = converted;
+      report.push({
+        severity: 'info',
+        code: 'converted-value',
+        node: node.id,
+        port: k,
+        message: `Converted ${node.id}.${k} from ${value} to ${converted} to match its input type.`,
+      });
     }
+  }
 }
 
 /** Part definitions: what can be read is kept (node references follow renamed nodes), the rest reported. */

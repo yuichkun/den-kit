@@ -320,6 +320,11 @@ export function clampPortValue(port: PortDef, value: number): number {
   return Math.min(high, Math.max(low, port.integer ? Math.round(value) : value));
 }
 
+/** Keep a value when a port changes, using the same gate threshold as a cable. */
+export function fitPortValue(port: PortDef, value: Value): Value {
+  return port.type === 'gate' ? Number(value) >= 0.5 : clampPortValue(port, Number(value));
+}
+
 /** The lowest and highest value a port takes. A control's min may be above its max: it then runs the other way. */
 function boundsOf(port: PortDef): { low: number; high: number } {
   const min = port.min ?? -Infinity,

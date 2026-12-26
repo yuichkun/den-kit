@@ -2,7 +2,7 @@
 // every transaction to keep each use of a part in step with its definition
 // (its inputs, parameters and outputs), dropping parts nothing uses any more.
 // Everything is expressed as resolved ops, so it undoes exactly.
-import { checkPortValue, clampPortValue, type Catalog, type PortDef } from './catalog.ts';
+import { defaultValue, fitPortValue, type Catalog, type PortDef } from './catalog.ts';
 import { freeSpotNear } from './layout.ts';
 import { fail } from './op-error.ts';
 import type { ResolvedOp } from './ops.ts';
@@ -952,7 +952,7 @@ export function syncPorts(draft: PartDraft) {
   }
 }
 
-/** A use's ports changed: drop cables to ports that are gone, give new parameters a value, keep values in range, forget values of removed ones. */
+/** A use's ports changed: drop cables to ports that are gone, fit values to the parameters and forget removed ones. */
 function followPorts(draft: PartDraft, id: NodeId) {
   const node = draft.doc.nodes[id]!;
   const inputs = draft.catalog.inputs(node),
@@ -968,20 +968,10 @@ function followPorts(draft: PartDraft, id: NodeId) {
   for (const [port, value] of Object.entries(node.values))
     if (!params.has(port))
       draft.apply({ op: 'setValue', node: id, port, from: value, to: undefined });
-  for (const [port, def] of params)
-    if (!Object.hasOwn(node.values, port))
-      draft.apply({
-        op: 'setValue',
-        node: id,
-        port,
-        from: undefined,
-        to: def.default ?? (def.type === 'gate' ? false : 0),
-      });
-  // A parameter whose new range leaves its value out takes the value to the nearest end.
   for (const [port, def] of params) {
-    const value = draft.doc.nodes[id]!.values[port];
-    if (typeof value === 'number' && Number.isFinite(value) && checkPortValue(def, value))
-      draft.apply({ op: 'setValue', node: id, port, from: value, to: clampPortValue(def, value) });
+    const from = own(node.values, port);
+    const to = fitPortValue(def, from ?? defaultValue(def));
+    if (to !== from) draft.apply({ op: 'setValue', node: id, port, from, to });
   }
   // Spreads of parameters that are gone (or no longer knobs) go too.
   const spread = draft.doc.nodes[id]!.spread;
