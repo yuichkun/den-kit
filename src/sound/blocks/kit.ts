@@ -643,8 +643,9 @@ export const kitStacks: NodeDef[] = [
       sig('offset', 0, -2 * BIG, 2 * BIG),
       sig('knobScale', 1, 0, BIG),
       sig('knobOffset', 0, -2 * BIG, 2 * BIG),
-      sig('draw', 0, 0, BIG),
-      sig('logDraw', 0, 0, 1),
+      sig('linearDraw', 0, 0, 1),
+      sig('logDraw', 0, 0, BIG),
+      sig('numerator', 0, 0, BIG),
       sig('divisor', 1, 0, BIG),
     ],
     outputs: [out(), out('knob')],
@@ -663,17 +664,23 @@ export const kitStacks: NodeDef[] = [
       // The ratio of two gliding coefficients with positive denominators
       // stays between the endpoint gains, even when the knob crosses zero.
       const divisor = `select(${i.divisor}.gt(0), ${i.divisor}, f32(1))`;
-      // A positive log drawing also passes through the origin. Limit
-      // the gain to offset / b while the reference is positive, so even
-      // a clipped reference cannot move a silent cable below zero. Use
-      // the direct ratio within f32 rounding to avoid cancellation.
-      const reachesOrigin = `${b}.mul(${i.draw}).gte(${divisor}.mul(${i.offset}).mul(0.999999))`;
-      const ratio = `${i.logDraw}.eq(1).and(${reachesOrigin}).and(${x}.eq(${b}).not())`;
-      const scaled = `${x}.mul(${i.offset}).div(select(${b}.gt(0), ${b}, f32(1)))`;
-      const anchored = `${x}.sub(${b}).mul(${i.draw}).div(${divisor}).add(${i.offset})`;
+      // For a positive reference the log gain is at most logDraw / b.
+      // Use that ratio directly within f32 rounding to keep silence exact.
+      const reachesOrigin = `${b}.mul(${i.numerator}).gte(${divisor}.mul(${i.logDraw}).mul(0.999999))`;
+      const ratio = `${reachesOrigin}.and(${x}.eq(${b}).not())`;
+      // Scale both sides by an exact power of two. A quiet input times a
+      // tiny drawing can underflow before division by a tiny reference.
+      const factor = 2 ** 64;
+      const scaled = `${x}.mul(${i.logDraw}.mul(${factor})).div(select(${b}.gt(0), ${b}, f32(1)).mul(${factor}))`;
+      const distance = `${x}.sub(${b})`;
+      const anchored = `${distance}.mul(${i.numerator}).div(${divisor}).add(${i.logDraw})`;
+      const linear = `${distance}.mul(${i.linearDraw}).add(${i.offset})`;
+      // A subnormal reference can push even a finite ratio past f32.
+      // Leave room for the sum of copies and voices.
+      const log = `select(${ratio}, ${scaled}, ${anchored}).clamp(-1e36, 1e36)`;
       return {
-        out: `${x}.mul(${i.scale}).add(select(${ratio}, ${scaled}, ${anchored}))`,
-        knob: `${b}.mul(${i.knobScale}).add(${i.knobOffset})`,
+        out: `${x}.mul(${i.scale}).add(${linear}).add(${log})`,
+        knob: `${b}.mul(${i.knobScale}).add(${i.knobOffset}).add(${i.logDraw})`,
       };
     },
   },

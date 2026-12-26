@@ -530,7 +530,9 @@ describe('expanding copies', () => {
           Number(helper.config.min ?? -Infinity),
           Math.min(signal, Number(helper.config.max ?? Infinity)),
         );
-        return clipped * values[`${id}_scale`]! + values[`${id}_offset`]!;
+        return (
+          clipped * values[`${id}_scale`]! + values[`${id}_offset`]! + values[`${id}_logDraw`]!
+        );
       };
       const filters = Object.values(flat.nodes).filter(n => n.type === 'den.stateVariableFilter');
       expect(filters).toHaveLength(8);

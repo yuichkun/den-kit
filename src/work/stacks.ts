@@ -77,16 +77,16 @@ export function spreadValue(
   port: PortDef,
   path: readonly number[] = [k],
 ): number {
-  const { knobScale, knobOffset } = spreadShape(spread, k, n, port, base, path);
-  const v = base * knobScale + knobOffset;
+  const { knobScale, knobOffset, logDraw } = spreadShape(spread, k, n, port, base, path);
+  const v = base * knobScale + knobOffset + logDraw;
   return Number.isFinite(v) ? clampPortValue(port, v) : base;
 }
 
 /**
  * What copy k of n does to the signal x and its reference knob b.
- * The knob becomes b * knobScale + knobOffset. The signal becomes
- * x * scale + offset + (x - b) * draw / divisor. Only Draw needs the
- * distance term. Keep the numerator and divisor separate for live edits.
+ * A drawing moves with x - b on a linear knob and x / b on a positive
+ * log knob. Keep those two contributions separate so the entire mapping
+ * crossfades, including the additive fallback when drawing down to zero.
  */
 export function spreadShape(
   spread: Spread,
@@ -99,8 +99,17 @@ export function spreadShape(
   const log = port.scale === 'log';
   // Keep the same denominator when moving between a log drawing and
   // another pattern at the same reference, so the two gains crossfade.
-  const divisor = log && base > 0 ? base : 1;
-  const same = { scale: 1, offset: 0, knobScale: 1, knobOffset: 0, draw: 0, logDraw: 0, divisor };
+  const divisor = base > 0 ? base : 1;
+  const same = {
+    scale: 1,
+    offset: 0,
+    knobScale: 1,
+    knobOffset: 0,
+    linearDraw: 0,
+    logDraw: 0,
+    numerator: 0,
+    divisor,
+  };
   switch (spread.kind) {
     case 'range':
     case 'random': {
@@ -119,18 +128,9 @@ export function spreadShape(
     case 'each': {
       const v = spread.values?.[k];
       if (v === undefined || !Number.isFinite(v)) return same;
-      // Anchor at the drawing. The gain on the distance from the knob is
-      // v/base for a positive log drawing and 1 for an additive drawing.
-      const ratio = log && base > 0 && v > 0;
-      return {
-        scale: 0,
-        offset: v,
-        knobScale: 0,
-        knobOffset: v,
-        draw: ratio ? v : 1,
-        logDraw: log && v > 0 ? 1 : 0,
-        divisor: ratio ? base : 1,
-      };
+      const drawn = { ...same, scale: 0, knobScale: 0 };
+      if (log && v > 0) return { ...drawn, logDraw: v, numerator: base > 0 ? v : 1 };
+      return { ...drawn, offset: v, knobOffset: v, linearDraw: 1 };
     }
   }
   return same;

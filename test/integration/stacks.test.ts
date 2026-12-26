@@ -285,6 +285,43 @@ describe('copies sound like the same modules built by hand', () => {
     port: 'value',
     spread: { kind: 'range', amount },
   });
+  it('fades a log drawing to and from zero without a transient on a quiet cable', async () => {
+    for (const [base, high, input] of [
+      [0.01, 100, 0],
+      [0.3, 1e6, 3e-8],
+      [1e-6, 1e6, 0],
+    ] as const) {
+      const doc = apply(drive(bank(base, { min: 0, max: high, scale: 'log' }), input), draw(high));
+      await checkGlide(
+        doc,
+        apply(doc, draw(0)),
+        ((input * high) / base) * Math.SQRT2,
+        (input - base) * Math.SQRT2,
+      );
+    }
+  });
+  it('preserves small inputs and keeps the largest copies finite at a subnormal reference', async () => {
+    const base = 1e-44;
+    const patch = bank(base, { min: 0, max: 1e6, scale: 'log' });
+    const quiet = apply(drive(patch, 1e-12), draw(1e-35));
+    await checkGlide(
+      quiet,
+      apply(quiet, draw(0)),
+      (Math.SQRT2 * 1e-12 * 1e-35) / Math.fround(base),
+      0,
+    );
+    // Attenuate before measuring the result of an otherwise overflowing division.
+    const large = apply(drive(patch, 1), draw(1e6));
+    const output = Object.values(large.edges).find(e => e.to.node === 'out1')!;
+    const attenuated = apply(
+      large,
+      { op: 'disconnect', id: output.id },
+      { op: 'addNode', node: { id: 'gain1', type: 'kit.gain', values: { gain: 1e-36 } } },
+      { op: 'connect', from: output.from, to: { node: 'gain1', port: 'in' } },
+      { op: 'connect', from: { node: 'gain1', port: 'out' }, to: output.to },
+    );
+    expect(peak((await render(attenuated))[0]!)).toBeCloseTo(Math.SQRT2, 5);
+  });
   it('keeps a different input bounded as an outer Range moves a log drawing through zero', async () => {
     const wired = apply(
       drive(bank(0.5, { min: 0, max: 2, scale: 'log' }), 1),
