@@ -31,7 +31,7 @@ export { MAX_INSTRUCTIONS, MAX_LLM_IMAGES, MAX_LLM_TEXT, MAX_TOOL_IMAGE, MAX_TOO
 /** The bridge's status message. */
 export type BridgeStatus = RuntimeStatus;
 
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 export const WS_PATH = '/__kit/ws';
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
@@ -255,11 +255,14 @@ function parse(data: Record<string, unknown> & { t: string }): ClientMessage | R
         t: 'tool.result',
         id: data.id,
         callId: data.callId,
-        output: {
-          success: o.success,
-          text: o.text.slice(0, MAX_TOOL_TEXT),
-          imageDataUrl: o.imageDataUrl as string | undefined,
-        },
+        output:
+          o.text.length > MAX_TOOL_TEXT
+            ? { success: false, text: 'The tool result is too long to send.' }
+            : {
+                success: o.success,
+                text: o.text,
+                imageDataUrl: o.imageDataUrl as string | undefined,
+              },
       };
     }
     case 'runtime.restart':

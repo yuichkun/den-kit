@@ -53,7 +53,7 @@ import { PICTURE_DOC, SHOWCASE_ASSETS } from '../screen/showcase/assets.ts';
 import { checkPlugin, formatPluginIssue } from '../screen/checks.ts';
 import type { LookResult } from '../screen/look.ts';
 
-import type { ToolOutput } from '../host/ai.ts';
+import { MAX_TOOL_TEXT, type ToolOutput } from '../host/ai.ts';
 import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
 import { isText, isTextPath, textFiles } from '../work/files.ts';
 import { describeKey, fileOf, type ChangeKey } from '../work/changes.ts';
@@ -283,8 +283,7 @@ export class LlmWorkspace {
           });
           if (one) {
             const { full, marks } = joinLines(one);
-            // Never cut: the work limits each of these sources, and it could not be read whole anywhere else.
-            return { success: true, text: this.read(doc, full, marks, Infinity) };
+            return { success: true, text: this.read(doc, full, marks) };
           }
           // The listing, a page of it when it is long: a page counts as read what it shows.
           const listed = pluginPage(doc, this.deps.catalog, {
@@ -472,8 +471,7 @@ export class LlmWorkspace {
         covers: key => within(key, `part:${id}`),
       });
     const { full, marks } = joinLines(lines);
-    // Never cut: the work limits what a module and a part hold, and one cut here could not be read whole anywhere.
-    return { success: true, text: this.read(doc, full, marks, Infinity) };
+    return { success: true, text: this.read(doc, full, marks) };
   }
 
   /**
@@ -598,9 +596,9 @@ export class LlmWorkspace {
     return page.total ? seen.entries.size === page.total : first;
   }
 
-  /** A read of the work (kit_get_patch, kit_get_plugin): the text the model gets, and what it shows whole counts as read at `doc`'s revision. */
-  private read(doc: PatchDocument, full: string, marks: Mark[], limit = MAX_TEXT): string {
-    const s = shown(full, marks, limit);
+  /** Count only what fits whole. A single source fits the host's limit, but a part can hold several. */
+  private read(doc: PatchDocument, full: string, marks: Mark[]): string {
+    const s = shown(full, marks, MAX_TOOL_TEXT);
     this.reads.push({ revision: doc.revision, covers: s.covers });
     return s.text;
   }
