@@ -73,14 +73,13 @@ export function availableBlocks(catalog: Catalog) {
   return catalog.list().filter(d => d.kind !== 'comment' && editableBlock(d));
 }
 
+type CompileResult = { ok: true; ms: number } | { ok: false; message: string; issues: Issue[] };
+
 export interface WorkspaceDeps {
   verifyEdits?: boolean;
   catalog: Catalog;
   /** Compile a generated program; resolves with problems instead of throwing. */
-  compile(
-    generated: Generated,
-    doc: PatchDocument,
-  ): Promise<{ ok: true; ms: number } | { ok: false; message: string; issues: Issue[] }>;
+  compile(generated: Generated, doc: PatchDocument): Promise<CompileResult>;
   render(request: Omit<RenderRequest, 'id' | 'kind'>): Promise<Rendered>;
   /** The model accepts images (spectrograms). */
   images: boolean;
@@ -195,6 +194,7 @@ export class LlmWorkspace {
   /** The plugin changed since its last design check. Seeing the patch is a separate operation. */
   private unseen = false;
   private finishCheck?: Promise<ToolOutput>;
+  private lastCompile?: Promise<CompileResult | null>;
   /** The last playable sound edit that the lead still needs to hear. */
   private unheard?: number;
   get needsListen() {
@@ -248,7 +248,7 @@ export class LlmWorkspace {
     };
   }
 
-  async call(tool: string, args: unknown): Promise<ToolOutput> {
+  async call(tool: string, args: unknown, expiresAt = Infinity): Promise<ToolOutput> {
     const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
     const deadline = this.deps.verifyEdits ? performance.now() + EDITOR_TOOL_MS : Infinity;
     try {
@@ -262,9 +262,9 @@ export class LlmWorkspace {
         case 'kit_describe_block':
           return this.describeBlock(String(a.type ?? ''));
         case 'kit_apply_ops':
-          return await this.applyOps(a.ops);
+          return await this.applyOps(a.ops, expiresAt);
         case 'kit_write_codebox':
-          return await this.writeCodebox(a);
+          return await this.writeCodebox(a, expiresAt);
         case 'kit_listen':
           return await this.listen(
             deadline,
@@ -710,7 +710,7 @@ export class LlmWorkspace {
   }
 
   // ---- editing ---------------------------------------------------------------------
-  private async applyOps(ops: unknown): Promise<ToolOutput> {
+  private async applyOps(ops: unknown, expiresAt: number): Promise<ToolOutput> {
     if (!Array.isArray(ops) || !ops.length)
       return { success: false, text: 'ops must be a non-empty array of edit objects.' };
     const { catalog } = this.deps;
@@ -804,6 +804,7 @@ export class LlmWorkspace {
             op.op === 'setValue' ||
             (op.op === 'setField' && op.field === 'spread'),
         ),
+      expiresAt,
     );
   }
 
@@ -847,7 +848,7 @@ export class LlmWorkspace {
     );
   }
 
-  private async writeCodebox(a: Record<string, unknown>): Promise<ToolOutput> {
+  private async writeCodebox(a: Record<string, unknown>, expiresAt: number): Promise<ToolOutput> {
     const node = String(a.node ?? '');
     const before = this.deps.read();
     const target = before.nodes[node];
@@ -897,6 +898,7 @@ export class LlmWorkspace {
       `wrote codebox ${node}`,
       'the code',
       this.deps.verifyEdits,
+      expiresAt,
     );
     // A port that is gone takes its cables with it: say which, so a silent patch has a reason.
     const dropped = droppedCables(before, trial.doc, node);
@@ -920,6 +922,7 @@ export class LlmWorkspace {
     step: string,
     what: string,
     checkSound = false,
+    expiresAt = Infinity,
   ): Promise<ToolOutput> {
     const { catalog } = this.deps;
     const reject = (problem: string): ToolOutput => {
@@ -929,6 +932,9 @@ export class LlmWorkspace {
         text: `${problem}\nNothing was applied (the live patch is unchanged). Fix it and send the whole edit again.`,
       };
     };
+    // A later read cannot authorize an edit that is already waiting.
+    const reads = this.reads.length;
+    const expired = 'The editor ran out of time to check this edit.';
     const held = this.deps.scope?.(before, doc);
     if (held) {
       this.refused++;
@@ -961,7 +967,12 @@ export class LlmWorkspace {
         Object.keys(generated.values).some(key => generated.values[key] !== previous.values[key]);
       report = checkSound ? 'Updated the sound without recompiling.' : 'The sound is unchanged.';
     } else {
-      const compiled = await this.deps.compile(generated, doc);
+      // Each agent has one compiler. It keeps only the newest waiting program,
+      // so submit one check at a time. A failed check does not cancel the others.
+      const check = async () => (Date.now() < expiresAt ? this.deps.compile(generated, doc) : null);
+      this.lastCompile = this.lastCompile ? this.lastCompile.then(check, check) : check();
+      const compiled = await this.lastCompile;
+      if (!compiled) return reject(expired);
       if (!compiled.ok)
         return reject(
           `It would not compile: ${compiled.message}\n${compiled.issues.slice(0, 12).map(formatIssue).join('\n')}`,
@@ -976,7 +987,8 @@ export class LlmWorkspace {
       this.refused++;
       return reject(heldNow);
     }
-    const landed = this.deps.land(intents, step, key => this.readAt(key), this.reread);
+    if (Date.now() >= expiresAt) return reject(expired);
+    const landed = this.deps.land(intents, step, key => this.readAt(key, reads), this.reread);
     if (!landed.ok) {
       this.steps.push(`${step} — not applied`);
       return {
@@ -1187,9 +1199,9 @@ export class LlmWorkspace {
   }
 
   /** When this AI last read the part of the work a key names: a project text file when kit_read_file last showed it, the rest, assets too, when a read of the work last showed it whole; else at its request's start. */
-  private readAt(key: ChangeKey): number {
+  private readAt(key: ChangeKey, count = this.reads.length): number {
     if (this.isTextFile(key)) return this.filesSeen.get(fileOf(key)!) ?? this.started;
-    for (let i = this.reads.length - 1; i >= 0; i--)
+    for (let i = count - 1; i >= 0; i--)
       if (this.reads[i]!.covers(key)) return this.reads[i]!.revision;
     return this.started;
   }

@@ -12,7 +12,7 @@ type Call = Extract<ServerMessage, { t: 'tool.call' }>;
 interface Turn {
   key: string;
   /** Null once stopped. Never replay an edit the person has cancelled. */
-  pending: Map<string, { message: Call; deadline: number }> | null;
+  pending: Map<string, Call> | null;
 }
 
 export class EditorTurns {
@@ -60,8 +60,8 @@ export class EditorTurns {
     this.away = undefined;
     for (const { pending } of this.running.values()) {
       if (!pending) continue;
-      for (const [id, { message, deadline }] of pending) {
-        if (deadline > Date.now()) send(message);
+      for (const [id, message] of pending) {
+        if (message.deadline === undefined || message.deadline > Date.now()) send(message);
         else pending.delete(id);
       }
     }
@@ -164,11 +164,11 @@ export class EditorTurns {
         }
         if (!this.closed) this.send({ t: 'llm.event', id, event, agent });
       },
-      call: (callId, tool, args, agent, deadline = Infinity) => {
+      call: (callId, tool, args, agent, deadline) => {
         const pending = this.running.get(id)?.pending;
-        if (!pending || deadline <= Date.now()) return;
-        const message: Call = { t: 'tool.call', id, callId, tool, args, agent };
-        pending.set(callId, { message, deadline });
+        if (!pending || (deadline !== undefined && deadline <= Date.now())) return;
+        const message: Call = { t: 'tool.call', id, callId, tool, args, agent, deadline };
+        pending.set(callId, message);
         this.send(message);
       },
     };

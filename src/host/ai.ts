@@ -154,8 +154,17 @@ export type LlmInbound =
   /**
    * Run a kit_* tool for request `id` and answer with toolResult (the same callId may arrive again after
    * a reconnect). `agent`: the sub-agent that called it (none: the request's own AI).
+   * `deadline`: when the host stops waiting, in Unix milliseconds.
    */
-  | { t: 'tool.call'; id: string; callId: string; tool: string; args: unknown; agent?: string }
+  | {
+      t: 'tool.call';
+      id: string;
+      callId: string;
+      tool: string;
+      args: unknown;
+      agent?: string;
+      deadline?: number;
+    }
   | { t: 'error'; message: string; ref: string }
   /** `running`: the requests the host still knows after a reconnect (others were lost). */
   | { t: 'welcome'; running: string[] };

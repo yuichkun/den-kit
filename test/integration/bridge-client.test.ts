@@ -352,7 +352,8 @@ describe('turns across real socket interruptions', () => {
     first.post(result);
     first.post(result);
     await until(() => runtime.toolResult.mock.calls.length > 0);
-    sink.call('edit', 'kit_apply_ops', { ops: [] }, 'helper');
+    const editDeadline = Date.now() + 90000;
+    sink.call('edit', 'kit_apply_ops', { ops: [] }, 'helper', editDeadline);
     const deadline = Date.now() + 15;
     sink.call('expired', 'kit_write_file', {}, 'helper', deadline);
     await until(() => Date.now() >= deadline);
@@ -366,7 +367,14 @@ describe('turns across real socket interruptions', () => {
     await until(() => received.some(m => m.t === 'llm.event'));
     expect(received).toMatchObject([
       { t: 'welcome', running: ['a'] },
-      { t: 'tool.call', id: 'a', callId: 'edit', agent: 'helper', args: { ops: [] } },
+      {
+        t: 'tool.call',
+        id: 'a',
+        callId: 'edit',
+        agent: 'helper',
+        args: { ops: [] },
+        deadline: editDeadline,
+      },
       { t: 'llm.event', id: 'a', event: { kind: 'delta', text: 'Still here' } },
     ]);
     next.post({ ...result, callId: 'edit' });
