@@ -324,29 +324,49 @@ export default defineSubgraph(() => ({
       edit: { op: 'setRect', id: 'knob1', rect: { ...panel, x: 200 } },
     },
   };
-  it('keeps a manually placed knob on top of the request’s knob after redo', () => {
-    const s = session(memoryStorage());
-    s.restore('bass');
-    const ai = { author: { kind: 'ai-llm', take: 'rq' }, group: 'rq' } as const;
-    const add = (node: string, port: string) =>
-      controlFor(s.doc.value, catalog, { node, port, panel, publish: true }).intents;
-    expect(s.commit(add('filter1', 'resonance'), ai).ok).toBe(true);
-    expect(s.commit(add('gain1', 'gain')).ok).toBe(true);
-    expect(s.commit([{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }], ai).ok).toBe(
-      true,
-    );
-    const end = s.doc.value;
-    expect(end.ui.order).toEqual(['knob1', 'knob2']);
-    expect(s.undo()?.group).toBe('rq');
-    expect(s.doc.value.ui.order).toEqual(['knob2']);
-    const manual = s.doc.value;
-    s.undo();
-    expect(s.doc.value.ui.order).toEqual([]);
-    s.redo();
-    expect(s.doc.value).toEqual({ ...manual, revision: s.doc.value.revision });
-    s.redo();
-    expect(s.doc.value).toEqual({ ...end, revision: s.doc.value.revision });
-  });
+  it.each([false, true])(
+    'keeps the manual knob on top after redo (separate rename: %s)',
+    rename => {
+      const s = session(memoryStorage());
+      s.restore('bass');
+      const ai = { author: { kind: 'ai-llm', take: 'rq' }, group: 'rq' } as const;
+      const add = (node: string, port: string) =>
+        controlFor(s.doc.value, catalog, { node, port, panel, publish: true }).intents;
+      expect(s.commit(add('filter1', 'resonance'), ai).ok).toBe(true);
+      expect(s.commit(add('gain1', 'gain')).ok).toBe(true);
+      if (rename)
+        expect(s.commit([{ op: 'setLabel', node: 'knob1', label: 'Peak' }]).ok).toBe(true);
+      const edited = s.doc.value;
+      expect(s.commit([{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }], ai).ok).toBe(
+        true,
+      );
+      const end = s.doc.value;
+      expect(end.ui.order).toEqual(['knob1', 'knob2']);
+      expect(s.undo()?.group).toBe('rq');
+      if (rename) {
+        expect(s.doc.value).toEqual({ ...edited, revision: s.doc.value.revision });
+        s.undo();
+      }
+      expect(s.doc.value.ui.order).toEqual(['knob2']);
+      const manual = s.doc.value;
+      s.undo();
+      expect(s.doc.value.ui.order).toEqual([]);
+      s.redo();
+      expect(s.doc.value).toEqual({ ...manual, revision: s.doc.value.revision });
+      if (rename) {
+        s.redo();
+        expect(s.doc.value).toEqual({ ...edited, revision: s.doc.value.revision });
+        const count = s.history.peek()!.ops.length;
+        s.undo();
+        expect(s.doc.value).toEqual({ ...manual, revision: s.doc.value.revision });
+        s.redo();
+        expect(s.history.peek()!.ops).toHaveLength(count);
+        expect(s.doc.value).toEqual({ ...edited, revision: s.doc.value.revision });
+      }
+      s.redo();
+      expect(s.doc.value).toEqual({ ...end, revision: s.doc.value.revision });
+    },
+  );
 
   it('keeps only the moved control and its target from the same batch', () => {
     const s = session(memoryStorage());

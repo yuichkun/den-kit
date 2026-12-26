@@ -293,16 +293,17 @@ export class History {
     }
     const problem = options.check?.(next);
     if (problem) return { error: dependsOn(tx) };
-    // A later placement can keep the order operation without keeping every
-    // control in it. Replaying the additions alone would put them on top.
-    const order = doc.ui.order;
-    if (
-      left.size &&
-      (order.length !== next.ui.order.length || order.some((id, i) => id !== next.ui.order[i]))
-    ) {
-      const restore: ResolvedOp = { op: 'setUi', field: 'order', from: next.ui.order, to: order };
-      undone.push(restore);
-      inverse.unshift(invert(restore));
+    // The stack order and a control in it can join different steps. Each
+    // step must restore its own order or redo puts the control on top.
+    if (left.size || tx.carried?.length) {
+      const order = doc.ui.order;
+      const last = undone.findLast(op => op.op === 'setUi' && op.field === 'order');
+      const replay = last?.op === 'setUi' ? (last.to as string[]) : next.ui.order;
+      if (order.length !== replay.length || order.some((id, i) => id !== replay[i])) {
+        const restore: ResolvedOp = { op: 'setUi', field: 'order', from: next.ui.order, to: order };
+        undone.push(restore);
+        inverse.unshift(invert(restore));
+      }
     }
     this.undoStack.pop();
     tx.ops.forEach((op, i) => {
