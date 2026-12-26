@@ -588,50 +588,64 @@ export function flatten(
       port: ref.port,
     }));
   };
-  /** The expanded knobs a parameter of a use stands for (several when what it reaches runs as copies). */
-  const paramTargets = (ctx: Ctx, paramId: PortId): PortRef[] => {
-    const p = ctx.part?.params.find(q => q.id === paramId);
-    const n = p ? doc.nodes[p.node] : undefined;
-    if (!p || !n || n.inside !== ctx.part!.id || isPartPort(n)) return [];
-    const refs: PortRef[] = [];
-    for (let k = 0; k < copies(n); k++) {
-      if (n.type === 'kit.part') {
-        const child = childOf(ctx, n, k);
-        if (child) refs.push(...paramTargets(child, p.port));
-      } else refs.push({ node: flatId(ctx, n, k), port: p.port });
-    }
-    return refs;
+  let count = 0,
+    capped = false;
+  const atLimit = () => {
+    if (count < MAX_EXPANDED) return false;
+    capped = true;
+    report({
+      severity: 'error',
+      code: 'too-many-nodes',
+      message: `With its parts and copies expanded the patch has more than ${MAX_EXPANDED} nodes; use fewer copies or smaller parts.`,
+    });
+    return true;
   };
 
-  /**
-   * A cable into a spread knob of copy k: what comes in, moved the way the
-   * spread moves the knob in that copy (a Scale per copy, its amounts
-   * AudioParams, so changing the spread plays at once).
-   */
-  const spreadCable = (
+  /** Follow a cable through each part parameter to the knob inside, applying each copy's spread on the way. */
+  const wireCopy = (
     ctx: Ctx,
     target: PatchNode,
     port: PortId,
     k: number,
-    m: number,
     from: PortRef,
-    id: string,
+    tag: string,
     edge: EdgeId,
-  ): PortRef => {
+  ) => {
+    const m = copies(target);
     const s = m > 1 ? target.spread?.[port] : undefined;
     const def = s ? catalog.input(target, port) : undefined;
-    if (!s || !def || !spreadable(def)) return from;
-    const base = Number(ownValues(ctx, target)[port] ?? def.default ?? 0);
-    const { scale, offset } = spreadShape(s, k, m, def, base, [...ctx.copies, k]);
-    out[id] = { id, type: 'kit.scale', pos: { x: 0, y: 0 }, config: {}, values: { scale, offset } };
-    origin[id] = [...ctx.path, target.id];
-    count++;
-    addEdge(`${id}$in`, from, { node: id, port: 'in' }, edge);
-    return { node: id, port: 'out' };
+    let signal = from;
+    if (s && def && spreadable(def)) {
+      if (atLimit()) return;
+      // A Scale per copy keeps the amounts as AudioParams, so changing the spread plays at once.
+      const id = `${tag}$spread`;
+      const base = Number(ownValues(ctx, target)[port] ?? def.default ?? 0);
+      const { scale, offset } = spreadShape(s, k, m, def, base, [...ctx.copies, k]);
+      out[id] = {
+        id,
+        type: 'kit.scale',
+        pos: { x: 0, y: 0 },
+        config: {},
+        values: { scale, offset },
+      };
+      origin[id] = [...ctx.path, target.id];
+      count++;
+      addEdge(`${id}$in`, from, { node: id, port: 'in' }, edge);
+      signal = { node: id, port: 'out' };
+    }
+    if (target.type !== 'kit.part') {
+      addEdge(tag, signal, { node: flatId(ctx, target, k), port }, edge);
+      return;
+    }
+    const child = childOf(ctx, target, k);
+    const p = child?.part?.params.find(q => q.id === port);
+    const n = p ? doc.nodes[p.node] : undefined;
+    if (!child || !p || !n || n.inside !== child.part!.id || isPartPort(n)) return;
+    const width = copies(n);
+    for (let j = 0; j < width && !capped; j++)
+      wireCopy(child, n, p.port, j, signal, width > 1 ? `${tag}$${j}` : tag, edge);
   };
 
-  let count = 0,
-    capped = false;
   /** Copy k of a node: its values for this copy, its own seed in a stack, and the AudioParams it shares with the other copies. */
   const emit = (ctx: Ctx, n: PatchNode, k: number) => {
     const many = copies(n);
@@ -713,32 +727,13 @@ export function flatten(
     if (isPartPort(target)) return; // a part's output: joined up from outside
     const m = copies(target),
       at = { ctx, node: target.id, port: e.to.port, edge: e.id };
-    const tag = (k: number) => `${ctx.prefix}${e.id}${m > 1 ? `_${k}` : ''}`;
-    if (target.type === 'kit.part') {
-      // A cable into a parameter of a part goes to the knob inside it; a cable into an input is joined up from inside.
-      if (!childOf(ctx, target, 0)?.part!.params.some(p => p.id === e.to.port)) return;
-      const refs = sourceOf(ctx, e.from);
-      if (!refs.length) return;
-      for (let k = 0; k < m; k++) {
-        const child = childOf(ctx, target, k);
-        if (!child) continue;
-        const from = spreadCable(
-          ctx,
-          target,
-          e.to.port,
-          k,
-          m,
-          pick(refs, k, m, () => mixdown(ctx, e.from, refs, e.id), at),
-          `${tag(k)}$spread`,
-          e.id,
-        );
-        paramTargets(child, e.to.port).forEach((to, j) =>
-          addEdge(`${tag(k)}${j ? `$${j}` : ''}`, from, to, e.id),
-        );
-      }
+    // A part's inputs are joined up from inside. Only its parameters are wired from here.
+    if (
+      target.type === 'kit.part' &&
+      !childOf(ctx, target, 0)?.part!.params.some(p => p.id === e.to.port)
+    )
       return;
-    }
-    const all = catalog.input(target, e.to.port)?.merge === 'all';
+    const all = target.type !== 'kit.part' && catalog.input(target, e.to.port)?.merge === 'all';
     const refs = sourceOf(ctx, e.from, new Set(), all);
     if (!refs.length) return;
     if (target.type === 'kit.splay' && e.to.port === 'in' && refs.length > 1) {
@@ -750,20 +745,14 @@ export function flatten(
       );
       return;
     }
-    for (let k = 0; k < m; k++)
-      addEdge(
-        tag(k),
-        spreadCable(
-          ctx,
-          target,
-          e.to.port,
-          k,
-          m,
-          pick(refs, k, m, () => mixdown(ctx, e.from, refs, e.id, all), at),
-          `${tag(k)}$spread`,
-          e.id,
-        ),
-        { node: flatId(ctx, target, k), port: e.to.port },
+    for (let k = 0; k < m && !capped; k++)
+      wireCopy(
+        ctx,
+        target,
+        e.to.port,
+        k,
+        pick(refs, k, m, () => mixdown(ctx, e.from, refs, e.id, all), at),
+        `${ctx.prefix}${e.id}${m > 1 ? `_${k}` : ''}`,
         e.id,
       );
   };
@@ -788,19 +777,14 @@ export function flatten(
         continue;
       }
       for (let k = 0; k < copies(n); k++) {
-        if (count >= MAX_EXPANDED) {
-          capped = true;
-          report({
-            severity: 'error',
-            code: 'too-many-nodes',
-            message: `With its parts and copies expanded the patch has more than ${MAX_EXPANDED} nodes; use fewer copies or smaller parts.`,
-          });
-          return;
-        }
+        if (atLimit()) return;
         emit(ctx, n, k);
       }
     }
-    if (!capped) for (const e of ctx.edges) wire(ctx, e);
+    for (const e of ctx.edges) {
+      if (capped) return;
+      wire(ctx, e);
+    }
   };
   expand(root);
 

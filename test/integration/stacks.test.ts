@@ -4,6 +4,7 @@
 // inside a voice. Rendered offline; audio is CANDIDATE, never golden.
 import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { renderOffline } from '@unworklet/offline';
+import { faceIntents } from '../../src/screen/faces.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { applyIntents, type Intent } from '../../src/work/ops.ts';
@@ -143,7 +144,7 @@ describe('copies sound like the same modules built by hand', () => {
     expect(peak(a[0]!)).toBeGreaterThan(0.01);
     expect(difference(a[0]!, b[0]!)).toBe(0);
   });
-  it('a harmonic spread is the knob × 1, 2, 3', async () => {
+  it('a harmonic spread plays multiples of the knob, a part parameter, its face or an incoming cable', async () => {
     const stacked = apply(
       emptyDocument('organ'),
       {
@@ -180,6 +181,21 @@ describe('copies sound like the same modules built by hand', () => {
       b = await render(byHand);
     expect(peak(a[0]!)).toBeGreaterThan(0.1);
     expect(difference(a[0]!, b[0]!)).toBe(0);
+
+    const part = apply(stacked, { op: 'makePart', ids: ['osc1'], name: 'Organ', node: 'organ1' });
+    const face = apply(part, ...faceIntents(part, catalog, 'organ1').intents);
+    const wired = apply(
+      part,
+      { op: 'setValue', node: 'organ1', port: 'frequency', value: 110 },
+      { op: 'addNode', node: { id: 'pitch1', type: 'kit.value', values: { value: 220 } } },
+      {
+        op: 'connect',
+        from: { node: 'pitch1', port: 'out' },
+        to: { node: 'organ1', port: 'frequency' },
+      },
+    );
+    for (const [name, doc] of Object.entries({ part, face, wired }))
+      expect(difference((await render(doc))[0]!, b[0]!), name).toBe(0);
   });
   it('the copy number inside a part used ×3 gives each copy its own pitch', async () => {
     const parted = applyIntents(
