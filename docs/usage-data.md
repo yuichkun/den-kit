@@ -190,13 +190,22 @@ answer given here becomes the account's. Turning usage data off while signed in 
 receiver to delete what every app and browser linked to the account sent, and an account's no
 at sign-in has what this one sent before deleted as well.
 
-When den-kit opens, checks who is signed in or finds that the account changed during a
-save, it pauses anything allowed only by the account. Until it checks the current
-account's answer, both this device and the saved answer must allow sending.
+Each switch has its own answer. Changing one leaves the other answer alone. A pause
+while den-kit checks the account does not change a saved answer or delete past data.
+
+| What happens                                                             | What den-kit can send                                                                                                                 |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| No answer yet                                                            | Nothing.                                                                                                                              |
+| Signed out                                                               | Only what you allowed on this device.                                                                                                 |
+| Starting up, checking who is signed in, or checking a conflicting change | Only what both this device and the saved answer allow. This applies from the start of the check, even if the screen times out.        |
+| Account confirmed                                                        | What the account allows, except anything kept off on this device from an unidentified account.                                        |
+| An edit is waiting to be saved to the account                            | A new opt-out takes effect here as soon as it is saved on this device. An account-only permission still requires a confirmed account. |
 
 If an earlier version saved an unsent choice without identifying the account, den-kit
-keeps those opt-outs on this device even after you dismiss the reminder. **Settings** →
-**Data** shows which switches are off only here. Choose **Turn off for my account** to
+keeps those opt-outs on this device until you turn the switch back on yourself.
+Checking another account or copying the device's answer to an empty account cannot
+lift them. **Settings** → **Data** shows which switches are off only here when the
+current account still allows them. Choose **Turn off for my account** to
 apply those choices to the current account without turning anything on. Settings shows
 when a change is still waiting for the account to confirm it.
 

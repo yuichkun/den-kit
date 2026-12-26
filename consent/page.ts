@@ -150,10 +150,22 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   const usageOn = (of: Kept) =>
     offers('usage') && !!of.install && (confirmed || allowsUsageAtStartup(of));
 
+  /** A local restriction is independent of any one account. Show it separately
+   * only where this account allows more, or while applying the restriction. */
+  function localRestrictions(of: Kept) {
+    const account = of.account;
+    if (!account || account.is === 'unknown') return;
+    return of.heldOff?.filter(
+      kind =>
+        offers(kind) &&
+        (account.answer[kind] || (account.is === 'unsent' && account.turnedOff?.includes(kind))),
+    );
+  }
+
   /** What den-kit is told: the state, without what this host does not send. */
   const visible = (of: Kept): ConsentState => {
     const state = stateOf(of);
-    const localOff = of.heldOff?.filter(offers);
+    const localOff = localRestrictions(of);
     return state.is === 'asking'
       ? state
       : {
@@ -194,6 +206,9 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   let session = 0;
   /** A sign-in observation or a conflict invalidates any read already in flight. */
   let check = 0;
+  /** Only the newest identity lookup can start a fresh account check. The
+   * Settings deadline may pass without the host's lookup settling. */
+  let identifying: symbol | null = null;
   /** Installs the receiver has deleted since den-kit opened. */
   const forgotten = new Set<string>();
   let clearing: Promise<void> = Promise.resolve();
@@ -316,6 +331,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
 
   /** The person is seen to be signed out: there is no account whose answer is to be read. */
   function seenOut() {
+    identifying = null;
     session++;
     unread = false;
     void change(signedOut(kept, env), false);
@@ -337,11 +353,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       : prior && prior.is !== 'unknown' && !prior.fromDevice;
     if (changed) session++;
     const here = signedIn(changed ? signedOut(kept, env) : kept);
-    const heldOff = here.heldOff?.filter(kind => !answer || answer[kind]);
-    const checked = here.heldOff
-      ? { ...here, heldOff: heldOff?.length ? heldOff : undefined }
-      : here;
-    const next = accountSays(checked, answer, env, updatedAt, id);
+    const next = accountSays(here, answer, env, updatedAt, id);
     void change(scope !== next.accountScope ? { ...next, accountScope: scope } : next, true);
   }
 
@@ -409,13 +421,13 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       try {
         // Turning usage data off also deletes records. Let any batch on its way finish first.
         await clearing;
-        if (asked !== session) return;
+        if (identifying || asked !== session) return;
         if (!unread && kept.account?.is !== 'unsent') return;
         // A second device may have written between the read and the write. Read and merge
         // again immediately on a conflict. Repeated contention takes the usual retry delay.
         for (let attempt = 0; ; attempt++) {
           if ((await exchange(account)) === 'stale') return;
-          if (asked !== session || kept.account?.is !== 'unsent') return;
+          if (identifying || asked !== session || kept.account?.is !== 'unsent') return;
           if (attempt === 2) throw new Error('The account answer keeps changing.');
           if ((await exchange(account, kept.account)) !== 'changed' || asked !== session) return;
         }
@@ -460,7 +472,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       retry?.();
       retry = null;
     }
-    if (!base || !started || tending || retry) return;
+    if (!base || !started || identifying || tending || retry) return;
     if (!unread && kept.account?.is !== 'unsent' && !toForget().length) return;
     tending = (async () => {
       try {
@@ -503,12 +515,13 @@ export function pageConsent(parts: ConsentParts): PageConsent {
    */
   const firstLook = () =>
     (first ??= (async () => {
-      if (base && !kept.account) {
+      if (base && !kept.account && !identifying) {
         const asked = session;
+        const checking = check;
         try {
           const { signedIn } = await base.state();
           // den-kit may have seen the person sign in or out meanwhile, which is newer.
-          if (signedIn && asked === session) seenIn();
+          if (signedIn && asked === session && checking === check) seenIn();
         } catch {
           /* not known: the device's answer stays in force, and den-kit asks while there is none */
         }
@@ -518,12 +531,15 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     })());
 
   /** The person is seen to be signed in or out, by what the account service answered den-kit. */
-  const seen = (isIn: boolean) =>
+  const seen = (lookup: symbol, isIn?: boolean) =>
     void loaded
       .then(() => {
+        if (lookup !== identifying) return;
         start();
-        if (!isIn) return seenOut();
-        seenIn();
+        identifying = null;
+        if (isIn === false) return seenOut();
+        if (isIn) seenIn();
+        else if (kept.account) recheck();
         tend(true);
       })
       .catch(() => undefined);
@@ -547,10 +563,11 @@ export function pageConsent(parts: ConsentParts): PageConsent {
         for (const kind of DATA_KINDS) if (kind !== edited) given[kind] = saved?.[kind] ?? false;
       }
     } else {
-      if (!confirmed || !kept.accountScope || kept.account?.is !== 'read' || !kept.heldOff?.length)
+      const localOff = localRestrictions(kept);
+      if (!confirmed || !kept.accountScope || kept.account?.is !== 'read' || !localOff?.length)
         throw new Error('Check the current account before applying these choices.');
       given = { ...kept.account.answer };
-      for (const kind of kept.heldOff) given[kind] = false;
+      for (const kind of localOff) given[kind] = false;
     }
     // The same install ID in the record that is written first and in the one that comes into force.
     let install: string | null = null;
@@ -559,11 +576,12 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     // rejects and the answer before stays in force.
     const before = kept;
     const savingIn = session;
-    await write(answered(before, given, once, before, !choice));
+    const edit = choice ? (edited ?? 'answer') : 'apply';
+    await write(answered(before, given, once, before, edit));
     void change(
       before.account && savingIn !== session
         ? interrupted(kept, given, once)
-        : answered(kept, given, once, before, !choice),
+        : answered(kept, given, once, before, edit),
     );
     tend(true);
   }
@@ -641,16 +659,16 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   const account: Account | Absent = base
     ? {
         async state() {
+          const lookup = Symbol();
+          identifying = lookup;
+          check++;
+          void change(kept, false);
           try {
             const state = await base.state();
-            seen(state.signedIn);
+            seen(lookup, state.signedIn);
             return state;
           } catch (error) {
-            // A failed identity check does not confirm the previous account either.
-            if (kept.account) {
-              recheck();
-              tend(true);
-            }
+            seen(lookup);
             throw error;
           }
         },

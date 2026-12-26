@@ -73,7 +73,7 @@ export interface Kept {
   /** The service's opaque comparison value for this account on this device. */
   accountScope?: string;
   /** Local opt-outs from a pending answer whose account could not be identified.
-   * They restrict sending until confirmed or the person chooses again. */
+   * Only the person's own edit can lift one. No account response can do so. */
   heldOff?: DataKind[];
   /** The install usage data is sent as. Set while the answer in force allows usage data, and only then. */
   install: Install | null;
@@ -303,7 +303,7 @@ export function answered(
   choice: DataChoice,
   env: Env,
   before = kept,
-  applyLocalOff = false,
+  edit: DataKind | 'answer' | 'apply' | 'reconcile' = 'answer',
 ): Kept {
   const basis = before.account;
   const previous = inForce(before);
@@ -330,10 +330,12 @@ export function answered(
   // A choice made against the account can only turn things off on this device, even if
   // the session ended before the save finished. Never copy an account yes to the device.
   const device = previous?.of === 'account' ? keepOff(kept.device, given) : given;
-  const heldOff = kept.heldOff?.filter(kind => !given[kind]);
+  const heldOff = kept.heldOff?.filter(
+    kind => !given[kind] || (edit !== 'answer' && edit !== kind),
+  );
   // Editing the other switch does not apply a local-only restriction to the
   // account. In particular that must not delete usage data on other devices.
-  if (!applyLocalOff && basis && basis.is !== 'unknown' && current && current.is !== 'unknown')
+  if (edit !== 'apply' && basis && basis.is !== 'unknown' && current && current.is !== 'unknown')
     for (const kind of heldOff ?? [])
       if (basis.answer[kind] && current.answer[kind]) given[kind] = true;
   const turnedOff = DATA_KINDS.filter(
@@ -341,7 +343,10 @@ export function answered(
       !choice[kind] &&
       !given[kind] &&
       (previous?.answer[kind] ||
-        before.heldOff?.includes(kind) ||
+        (edit === 'apply' &&
+          basis?.is === 'read' &&
+          basis.answer[kind] &&
+          before.heldOff?.includes(kind)) ||
         (current?.is === 'unsent' && current.turnedOff?.includes(kind))),
   );
   const next = settle(
@@ -494,8 +499,7 @@ export function accountHas(kept: Kept, answer: Answer, updatedAt: number): Kept 
     ...(kept.account.fromDevice && { fromDevice: true }),
     ...(is === 'unsent' && kept.account.turnedOff && { turnedOff: kept.account.turnedOff }),
   };
-  const heldOff = kept.heldOff?.filter(kind => answer[kind]);
-  return { ...kept, account, heldOff: heldOff?.length ? heldOff : undefined };
+  return { ...kept, account };
 }
 
 /**
@@ -540,7 +544,7 @@ export function interrupted(kept: Kept, choice: DataChoice, env: Env): Kept {
     current.fromDevice &&
     !sameAnswer(current.answer, device)
   )
-    return answered(next, both(device, current.answer), env);
+    return answered(next, both(device, current.answer), env, next, 'reconcile');
   const saved = settle(next, 'settings', env);
   return inForce(saved)?.answer.usage ? saved : forgetSent(saved);
 }
