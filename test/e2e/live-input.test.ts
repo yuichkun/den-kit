@@ -1,33 +1,53 @@
-// A real audio track through Chorus. Revoking permission makes Chromium end the track,
-// as when the device goes away. Its test microphone beeps about once a second.
+// A 1 kHz tone through Chorus. Simulate the device list and unplug events so the
+// browser exercises real audio tracks even on machines without a microphone.
 import assert from 'node:assert/strict';
 import { after, before, it } from 'node:test';
+import type { Page } from 'playwright';
 import { openKit, outputPeak, startHarness, type Harness } from './harness.ts';
 
 let h: Harness;
 before(async () => {
-  h = await startHarness({ bridge: false, fakeMicrophone: true });
+  h = await startHarness({ bridge: false });
 });
 after(() => h?.close());
 
-async function chorus() {
+async function chorus(deviceId = 'default') {
   const { page, errors } = await openKit(h, {
     startScreen: true,
     start: false,
     query: '?rotateAfter=1',
-    initScript: `
-      const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-      window.requests = [];
-      navigator.mediaDevices.getUserMedia = async constraints => {
-        window.requests.push(constraints.audio);
-        return open(constraints);
-      };`,
   });
-  const mic = (on: boolean) =>
-    on ? page.context().grantPermissions(['microphone']) : page.context().clearPermissions();
-  await mic(true);
   await page.click('[data-card=chorus]');
   await page.getByTestId('view-ui').click();
+  await page.evaluate(async deviceId => {
+    const mic = window as any;
+    mic.requests = [];
+    mic.plugged = true;
+    const current = () =>
+      mic.plugged ? { deviceId, groupId: 'interface' } : { deviceId: 'default', groupId: 'other' };
+    const context = new AudioContext();
+    await context.resume();
+    const out = context.createMediaStreamDestination();
+    const tone = new OscillatorNode(context, { frequency: 1000 });
+    tone.connect(new GainNode(context, { gain: 0.3 })).connect(out);
+    tone.start();
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { kind: 'audioinput', ...current() } as MediaDeviceInfo,
+    ];
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      mic.requests.push(constraints?.audio);
+      const stream = out.stream.clone();
+      const track = stream.getAudioTracks()[0]!;
+      const device = current();
+      track.getSettings = () => device;
+      mic.track = track;
+      return stream;
+    };
+  }, deviceId);
+  const reconnect = () =>
+    page.evaluate(() => {
+      (window as any).plugged = true;
+    });
   const input = page.getByTestId('test-signal');
   const banner = page.getByTestId('banner');
   await input.selectOption('input');
@@ -40,32 +60,48 @@ async function chorus() {
   await page.waitForFunction(() => (window as any).requests.length === 1);
   await settled();
   const unplug = async () => {
-    await mic(false);
+    await page.evaluate(() => {
+      const mic = window as any;
+      mic.plugged = false;
+      mic.track.stop();
+      // stop() alone does not fire the event the browser sends on unplug.
+      mic.track.dispatchEvent(new Event('ended'));
+    });
     await banner.waitFor();
     assert.match(await banner.innerText(), /Reconnect/);
     assert.equal(await input.inputValue(), 'disconnected');
   };
-  return { page, errors, input, banner, mic, changed, requests, unplug };
+  return { page, errors, input, banner, reconnect, changed, requests, unplug };
+}
+
+async function expectOutput(page: Page, mode: 'tone' | 'silent') {
+  let peak = -1;
+  for (let i = 0; i < 20; i++) {
+    peak = await outputPeak(page);
+    if (mode === 'tone' ? peak > 0.1 : peak >= 0 && peak < 0.001) return;
+  }
+  assert.fail(`Expected ${mode} but measured a peak of ${peak}`);
 }
 
 it('hears the microphone again and clears the warning when the device returns', async () => {
-  const { page, errors, input, banner, mic, changed, requests, unplug } = await chorus();
-  assert.ok((await outputPeak(page, 1800)) > 0.1);
+  const { page, errors, input, banner, reconnect, changed, requests, unplug } = await chorus('usb');
+  await expectOutput(page, 'tone');
   await unplug();
   await changed();
+  await expectOutput(page, 'silent');
   assert.equal((await requests()).length, 1);
-  await mic(true);
+  await reconnect();
   await changed();
   assert.equal(await input.inputValue(), 'input');
   assert.equal(await banner.count(), 0);
-  assert.ok((await outputPeak(page, 1800)) > 0.1);
+  await expectOutput(page, 'tone');
   const calls = await requests();
   assert.equal(calls.length, 2);
-  assert.ok(calls[1].groupId?.exact || calls[1].deviceId?.exact, 'requests the same device');
+  assert.equal(calls[1].deviceId.exact, 'usb');
 
   await unplug();
   await input.selectOption('off');
-  await mic(true);
+  await reconnect();
   await changed();
   assert.equal(await banner.count(), 0);
   assert.equal((await requests()).length, 2, 'Silence cancels the wait for the device');
@@ -74,15 +110,8 @@ it('hears the microphone again and clears the warning when the device returns', 
 });
 
 it('waits for the same device even when a patch edit replaces the audio context', async () => {
-  const { page, errors, input, banner, mic, changed, requests, unplug } = await chorus();
+  const { page, errors, input, banner, reconnect, changed, requests, unplug } = await chorus();
   await unplug();
-  await mic(true);
-  await page.evaluate(() => {
-    // The computer's default points to a different device until the interface comes back.
-    navigator.mediaDevices.enumerateDevices = async () => [
-      { kind: 'audioinput', deviceId: 'default', groupId: 'other' } as MediaDeviceInfo,
-    ];
-  });
   await changed();
   const rewire = async (port: string) => {
     const rotations = await page.evaluate(port => {
@@ -115,15 +144,15 @@ it('waits for the same device even when a patch edit replaces the audio context'
   await page.evaluate(() => (window as any).__kit.engine.settled());
   assert.equal((await requests()).length, 1, 'never opens a different default');
   assert.equal(await input.inputValue(), 'disconnected');
-  await page.evaluate(() => Reflect.deleteProperty(navigator.mediaDevices, 'enumerateDevices'));
+  await reconnect();
   await changed();
   assert.equal(await banner.count(), 0);
-  assert.ok((await outputPeak(page, 1800)) > 0.1);
+  await expectOutput(page, 'tone');
+  assert.equal((await requests())[1].groupId.exact, 'interface');
   await rewire('left');
   assert.equal((await requests()).length, 2, 'keeps the recovered device across context changes');
-  assert.ok((await outputPeak(page, 1800)) > 0.1);
+  await expectOutput(page, 'tone');
   await unplug();
-  await mic(true);
   await input.selectOption('input');
   await page.evaluate(() => (window as any).__kit.engine.settled());
   assert.equal((await requests()).length, 3, 'can pick the current default directly');
@@ -133,9 +162,9 @@ it('waits for the same device even when a patch edit replaces the audio context'
 });
 
 it('drops a late stream if another input is picked while the device reopens', async () => {
-  const { page, errors, input, banner, mic, requests, unplug } = await chorus();
+  const { page, errors, input, banner, reconnect, requests, unplug } = await chorus();
   await unplug();
-  await mic(true);
+  await reconnect();
   await page.evaluate(() => {
     const media = navigator.mediaDevices;
     const open = media.getUserMedia.bind(media);
