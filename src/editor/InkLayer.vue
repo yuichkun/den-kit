@@ -13,6 +13,7 @@ import {
   dialogOpen,
   heldByPen,
   inspectorNavigation,
+  shortcutCode,
   sidebarTools,
   startScreenOpen,
 } from './keys.ts';
@@ -264,12 +265,13 @@ function penKey(e: KeyboardEvent) {
   if (!prompt && target?.closest('input, textarea, select, [role=listbox], [contenteditable]'))
     return;
   const mod = e.ctrlKey || e.metaKey;
-  if (e.code === 'KeyP' && !mod && !e.altKey && !e.shiftKey && !e.repeat && !prompt) {
+  const code = shortcutCode(e);
+  if (code === 'KeyP' && !mod && !e.altKey && !e.shiftKey && !e.repeat && !prompt) {
     session.inking.value = tool.value ? null : 'pen';
   } else if (tool.value && e.key === 'Escape') {
     session.inking.value = null;
-  } else if (tool.value && !prompt && mod && !e.altKey && ['KeyZ', 'KeyY'].includes(e.code)) {
-    if (e.code === 'KeyZ' && !e.shiftKey) session.undoMark(props.view);
+  } else if (tool.value && !prompt && mod && !e.altKey && ['KeyZ', 'KeyY'].includes(code)) {
+    if (code === 'KeyZ' && !e.shiftKey) session.undoMark(props.view);
     else session.redoMark(props.view);
   } else if (!tool.value || prompt || inspectorNavigation(e) || !heldByPen(e)) {
     return;

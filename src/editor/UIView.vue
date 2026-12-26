@@ -54,6 +54,7 @@ import {
   codeEditorOpen,
   composing,
   inspectorNavigation,
+  shortcutCode,
   startScreenOpen,
 } from './keys.ts';
 import { controlWriter } from './play.ts';
@@ -600,8 +601,9 @@ const ALIGN_KEYS: Record<string, Align> = {
 };
 function onKey(e: KeyboardEvent) {
   const mod = e.metaKey || e.ctrlKey;
+  const code = shortcutCode(e);
   // ⌥⌘K looks the plugin over from anywhere while editing, the AI prompt included (no reaching for the mouse).
-  if (props.edit && mod && e.altKey && e.code === 'KeyK' && !e.defaultPrevented) {
+  if (props.edit && mod && e.altKey && code === 'KeyK' && !e.defaultPrevented) {
     e.preventDefault();
     void runCheck();
     return;
@@ -615,12 +617,12 @@ function onKey(e: KeyboardEvent) {
   )
     return;
   if (!props.edit) {
-    if (mod && e.code === 'KeyA') e.preventDefault();
+    if (mod && code === 'KeyA') e.preventDefault();
     return;
   } // playing: nothing to select (and no page-wide text selection)
   if (menu.value) return; // the menu has the keys
-  const bracket = BRACKET[e.key] ?? (mod ? BRACKET[e.code] : undefined);
-  if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyA') {
+  const bracket = BRACKET[e.key] ?? (mod ? BRACKET[code] : undefined);
+  if (mod && !e.shiftKey && !e.altKey && code === 'KeyA') {
     e.preventDefault();
     session.select(stack.value.filter(selectable));
   } else if (e.key === 'Tab') {
@@ -646,32 +648,32 @@ function onKey(e: KeyboardEvent) {
   } else if (e.key === 'Escape') {
     if (checks.value) checks.value = null;
     else session.select([]);
-  } else if (e.altKey && e.ctrlKey && !e.metaKey && (e.code === 'KeyH' || e.code === 'KeyV')) {
+  } else if (e.altKey && e.ctrlKey && !e.metaKey && (code === 'KeyH' || code === 'KeyV')) {
     // Before the mod keys: where Ctrl is the mod key, ⌃⌥V would paste.
     e.preventDefault();
-    action(e.code === 'KeyH' ? 'distribute-h' : 'distribute-v');
-  } else if (mod && e.code === 'KeyC') copySelection(session, selected.value);
-  else if (mod && e.code === 'KeyV') {
+    action(code === 'KeyH' ? 'distribute-h' : 'distribute-v');
+  } else if (mod && code === 'KeyC') copySelection(session, selected.value);
+  else if (mod && code === 'KeyV') {
     e.preventDefault();
     void paste(session);
-  } else if (mod && e.code === 'KeyD') {
+  } else if (mod && code === 'KeyD') {
     e.preventDefault();
     void duplicate(session, selected.value);
-  } else if (mod && e.code === 'KeyG') {
+  } else if (mod && code === 'KeyG') {
     e.preventDefault();
     action(e.shiftKey ? 'ungroup' : 'group');
-  } else if (mod && e.shiftKey && e.code === 'KeyL') {
+  } else if (mod && e.shiftKey && code === 'KeyL') {
     e.preventDefault();
     toggleFlag('locked');
-  } else if (mod && e.shiftKey && e.code === 'KeyH') {
+  } else if (mod && e.shiftKey && code === 'KeyH') {
     e.preventDefault();
     toggleFlag('hidden');
   } else if (mod && bracket) {
     e.preventDefault();
     action(bracket === ']' ? (e.altKey ? 'front' : 'forward') : e.altKey ? 'back' : 'backward');
-  } else if (e.altKey && !mod && ALIGN_KEYS[e.code]) {
+  } else if (e.altKey && !mod && ALIGN_KEYS[code]) {
     e.preventDefault();
-    action(`align-${ALIGN_KEYS[e.code]}`);
+    action(`align-${ALIGN_KEYS[code]}`);
   }
 }
 

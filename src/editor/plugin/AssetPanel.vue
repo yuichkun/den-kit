@@ -12,7 +12,7 @@ import { placePicture } from '../../screen/edit.ts';
 import { endAssetDrag, startAssetDrag } from '../asset-drag.ts';
 import { useAudition } from '../audition.ts';
 import { useSession } from '../context.ts';
-import { composing } from '../keys.ts';
+import { composing, shortcutCode } from '../keys.ts';
 import { vLabelled } from '../labelled.ts';
 import { sizeText } from '../size-text.ts';
 import AssetRow from './AssetRow.vue';
@@ -264,12 +264,13 @@ function keys(e: KeyboardEvent) {
     }
     return;
   }
-  if (mod && e.code !== 'KeyA') return;
+  const selectAll = mod && shortcutCode(e) === 'KeyA';
+  if (mod && !selectAll) return;
   e.stopPropagation();
   if (e.key === 'Escape') {
     if (pending.value.length) cancelRemoval();
     else select([]);
-  } else if (mod && e.code === 'KeyA') {
+  } else if (selectAll) {
     selectVisible(true);
   } else if (e.key === 'Delete' || e.key === 'Backspace') {
     if (!pending.value.length && !e.repeat) askRemove(picked.value);
