@@ -199,7 +199,9 @@ export class BridgeClient {
   private async refreshToken() {
     const request = ++this.tokenRequest;
     this.state.value = 'connecting';
-    const fresh = await withDeadline(10_000, this.fetchToken ?? fetchBridgeToken).catch(() => null);
+    const fresh = this.fetchToken
+      ? await withDeadline(10_000, this.fetchToken).catch(() => null)
+      : null;
     if (this.stopped || request !== this.tokenRequest) return;
     if (fresh && fresh !== this.token) {
       this.token = fresh;
@@ -260,7 +262,7 @@ function defaultUrl() {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${WS_PATH}`;
 }
 
-/** The bridge's token, read with fetch() from the page's own server, which gives it to nothing else (bridge/server.ts). */
+/** Read the development editor's bridge token from its own origin (bridge/server.ts). */
 export async function fetchBridgeToken(signal?: AbortSignal): Promise<string | null> {
   const res = await fetch('/__kit/token', { cache: 'no-store', signal });
   if (!res.ok) return null;
