@@ -391,6 +391,129 @@ describe('crash reports', () => {
 });
 
 describe('with an account', () => {
+  const no = answer(false, false);
+  /** Records saved by a host that did not keep revisions or know the account scope. */
+  function legacy(is: 'read' | 'unsent', saved: ReturnType<typeof answer>) {
+    return device({
+      [CONSENT_KEY]: JSON.stringify({
+        device: no,
+        account: { is, answer: saved },
+        install: saved.usage ? { id: id(50), month: '2026-12', runs: 1 } : null,
+      }),
+    });
+  }
+
+  for (const kind of ['usage', 'crashes'] as const) {
+    const on = { ...no, [kind]: true };
+
+    it(`keeps a legacy unsent ${kind} no locally until an explicit new choice`, async () => {
+      const { open, api } = legacy('unsent', no);
+      api.state.signedIn = true;
+      api.state.consent = on;
+      const first = open();
+      await first.consent.state();
+      await settle();
+      expect(await first.consent.state()).toMatchObject({
+        usage: null,
+        crashes: false,
+        unconfirmed: true,
+      });
+      expect(first.crashes).toEqual([false]);
+      await first.consent.told();
+      const next = open();
+      await next.consent.state();
+      await settle();
+      expect(await next.consent.state()).toMatchObject({ usage: null, crashes: false });
+      expect(await next.consent.run()).toBeNull();
+      expect(next.crashes).toEqual([false]);
+      expect(api.to('/v1/consent', 'PUT')).toEqual([]);
+      await next.consent.set(on);
+      await settle();
+      expect(!!(await next.consent.run())).toBe(on.usage);
+      expect(next.crashes.at(-1)).toBe(on.crashes);
+    });
+
+    it(`never sends an edited legacy account’s ${kind} permission to an empty account`, async () => {
+      const { open, api, kept } = legacy('read', answer(true, true));
+      api.state.signedIn = true;
+      api.state.answer = () => api.json(503, {});
+      const page = open();
+      await page.consent.state();
+      await settle();
+      await page.consent.set(on);
+      await settle();
+      expect(kept().account.fromDevice).toBeUndefined();
+      api.state.answer = null;
+      await page.account.state();
+      await settle();
+      expect(api.state.consent).toEqual(no);
+      expect(await page.consent.state()).toMatchObject({
+        usage: null,
+        crashes: false,
+        unconfirmed: true,
+      });
+      expect(await page.consent.run()).toBeNull();
+      expect(page.crashes).toEqual([false]);
+    });
+
+    it(`keeps the scope and pending ${kind} no across a read from an earlier service`, async () => {
+      const { open, api, kept } = device();
+      const page = open();
+      await page.consent.set(no);
+      api.state.signedIn = true;
+      api.state.consent = on;
+      await page.account.state();
+      await settle();
+      expect(kept().accountScope).toBe(api.state.scope);
+      api.state.answer = () => new Response(JSON.stringify({ consent: { ...on, updated_at: 1 } }));
+      await page.account.state();
+      await settle();
+      expect(kept().accountScope).toBe(api.state.scope);
+      await page.consent.set(no);
+      await settle();
+      expect(kept().accountScope).toBe(api.state.scope);
+      expect(api.to('/v1/consent', 'PUT')).toEqual([]);
+      api.state.answer = null;
+      const next = open();
+      await next.consent.state();
+      await settle();
+      expect(api.state.consent).toEqual(no);
+      expect(await next.consent.run()).toBeNull();
+      expect(next.crashes).toEqual([false]);
+    });
+  }
+
+  for (const delayed of [true, false])
+    it(`waits for account permission before sending when the first read ${delayed ? 'is delayed' : 'fails'}`, async () => {
+      const { open, api, time } = device();
+      const page = open();
+      await page.consent.set(no);
+      api.state.signedIn = true;
+      api.state.consent = answer(true, true);
+      await page.account.state();
+      await settle();
+      expect(await page.consent.run()).not.toBeNull();
+      expect(page.crashes.at(-1)).toBe(true);
+      const reply = delayed ? hold(api, 'GET') : null;
+      if (!reply) api.state.answer = () => api.json(503, {});
+      const next = open();
+      await next.consent.state();
+      await settle();
+      expect(await next.consent.state()).toMatchObject({ usage: null, crashes: false, untold: [] });
+      expect(await next.consent.run()).toBeNull();
+      await next.flush(1_000);
+      expect(api.batches()).toEqual([]);
+      expect(next.crashes).toEqual([false]);
+      if (reply) reply(200, { consent: { ...api.state.consent, updated_at: 1 } });
+      else {
+        api.state.answer = null;
+        await time.advance(WAIT.retryMs);
+      }
+      await settle();
+      expect(await next.consent.run()).not.toBeNull();
+      expect(next.crashes).toEqual([false, true]);
+    });
+
   it('does not ask a signed-in person whose account has answered, and has them told what is sent', async () => {
     const { open, api } = device();
     api.state.signedIn = true;

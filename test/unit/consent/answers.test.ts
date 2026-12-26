@@ -286,7 +286,7 @@ describe('with an account', () => {
     const e = env();
     const kept = answered(accountSays(signedIn(nothingKept()), null, e), yes, e);
     expect(kept.device).toEqual(yes);
-    expect(kept.account).toEqual({ is: 'unsent', answer: yes, updatedAt: null });
+    expect(kept.account).toEqual({ is: 'unsent', answer: yes, updatedAt: null, fromDevice: true });
     expect(kept.install).toMatchObject({ began: 'first' });
   });
 

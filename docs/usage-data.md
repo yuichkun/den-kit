@@ -190,6 +190,12 @@ answer given here becomes the account's. Turning usage data off while signed in 
 receiver to delete what every app and browser linked to the account sent, and an account's no
 at sign-in has what this one sent before deleted as well.
 
+When den-kit opens, it waits for the account check before sending anything allowed only
+by a saved account answer. Until then, both this device and the saved answer must
+allow it. If an earlier version saved an unsent choice without identifying the account,
+den-kit keeps those opt-outs on this device and asks you to check your settings. They
+stay off even after you dismiss the reminder. You can choose again in Settings.
+
 If a change cannot reach the account, den-kit tries again. It checks whether the account
 has changed before saving a pending answer. If it has, den-kit keeps each kind turned off
 in either answer at that check. A later change on another device can still turn it on.

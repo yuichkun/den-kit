@@ -14,7 +14,23 @@
 // This file holds what can be checked without Electron; desktop/main.ts gives it Sentry, and
 // desktop/page/crash-reports.ts starts Sentry in the page.
 import type { ElectronMainOptions } from '@sentry/electron/main';
+import { allowsCrashes, allowsCrashesAtStartup, readKept } from '../consent/answers.ts';
 import { DATA_COLLECTION, gate, scrub, type Redaction } from '../consent/crash-report.ts';
+
+/** Before the page checks the account, a saved account yes alone cannot start reporting.
+ * Once the page is running, both its current permission and the kept answer must allow it. */
+export class CrashPermission {
+  private saved: 'off' | 'account' | 'on' = 'off';
+  /** Undefined while a new page is starting. */
+  page: boolean | undefined;
+
+  kept(record: string | null) {
+    const answer = readKept(record);
+    this.saved = allowsCrashesAtStartup(answer) ? 'on' : allowsCrashes(answer) ? 'account' : 'off';
+  }
+
+  readonly allowed = () => this.saved !== 'off' && (this.page ?? this.saved === 'on');
+}
 
 /** The main process's parts of Sentry that are kept: errors and crashes, and what it takes to read them. */
 export const MAIN_INTEGRATIONS: ReadonlySet<string> = new Set([

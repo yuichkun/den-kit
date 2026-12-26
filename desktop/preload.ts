@@ -36,6 +36,7 @@ if (process.isMainFrame && location.origin === expectedOrigin) {
     checkForUpdates: () => ipcRenderer.invoke('den-kit:check-updates'),
     installUpdate: () => ipcRenderer.invoke('den-kit:install-update'),
     storage: request => ipcRenderer.invoke('den-kit:storage', request),
+    crashes: on => ipcRenderer.invoke('den-kit:crashes', on),
     fetch: (url, maxBytes) => ipcRenderer.invoke('den-kit:fetch', { url, maxBytes }),
     workPermissions: (origin, allowed) =>
       ipcRenderer.invoke('den-kit:work-permissions', { origin, allowed }),

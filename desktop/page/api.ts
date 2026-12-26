@@ -43,6 +43,8 @@ export interface DesktopAPI {
   installUpdate(): Promise<void>;
   /** The host's storage in the app's data folder (desktop/storage.ts). */
   storage(request: StorageRequest): Promise<unknown>;
+  /** Whether the current page allows the main process to send crash reports. */
+  crashes(on: boolean): Promise<void>;
   /** A file from a public URL (desktop/fetch.ts). */
   fetch(url: string, maxBytes: number): Promise<{ bytes: Uint8Array; type: string; url: string }>;
   /** The active frame's network and device permissions (desktop/window-rules.ts). */

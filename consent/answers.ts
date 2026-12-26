@@ -72,6 +72,9 @@ export interface Kept {
   account: OfAccount | null;
   /** The service's opaque comparison value for this account on this device. */
   accountScope?: string;
+  /** Local opt-outs from a pending answer whose account could not be identified.
+   * They restrict sending until confirmed or the person chooses again. */
+  heldOff?: DataKind[];
   /** The install usage data is sent as. Set while the answer in force allows usage data, and only then. */
   install: Install | null;
   /** Every install ID this device has sent records as and has not asked to have deleted. */
@@ -207,6 +210,8 @@ export function readKept(text: string | null): Kept {
     /^[a-f0-9]{64}$/.test(data.accountScope)
   )
     kept.accountScope = data.accountScope;
+  const held = data.heldOff;
+  if (Array.isArray(held)) kept.heldOff = DATA_KINDS.filter(kind => held.includes(kind));
   // A saved account no can outlive the session, even if the device still holds an earlier yes.
   if (kept.account && kept.account.is !== 'unknown' && usable(kept.account.answer))
     kept.device = keepOff(kept.device, kept.account.answer);
@@ -234,13 +239,24 @@ export const sameAnswer = (one: Answer, other: Answer) =>
 
 /** The answer in force, and whose it is; null while the person has not answered. */
 export function inForce(kept: Kept): { of: 'device' | 'account'; answer: Answer } | null {
-  if (kept.account && kept.account.is !== 'unknown' && usable(kept.account.answer))
-    return { of: 'account', answer: kept.account.answer };
+  if (kept.account && kept.account.is !== 'unknown' && usable(kept.account.answer)) {
+    const answer = { ...kept.account.answer };
+    for (const kind of kept.heldOff ?? []) answer[kind] = false;
+    return { of: 'account', answer };
+  }
   return usable(kept.device) ? { of: 'device', answer: kept.device } : null;
 }
 
 /** Whether the answer in force allows crash reports. A host that starts them before den-kit's page opens reads it too. */
 export const allowsCrashes = (kept: Kept): boolean => inForce(kept)?.answer.crashes === true;
+
+/** Until the account has been checked in this session, a stored account answer
+ * can restrict what the device allows, but cannot grant permission on its own. */
+export const allowsCrashesAtStartup = (kept: Kept): boolean =>
+  usable(kept.device) && kept.device.crashes && allowsCrashes(kept);
+
+export const allowsUsageAtStartup = (kept: Kept): boolean =>
+  usable(kept.device) && kept.device.usage && inForce(kept)?.answer.usage === true;
 
 /** What den-kit is told (src/host/consent.ts, ConsentState). */
 export function stateOf(kept: Kept): ConsentState {
@@ -317,10 +333,12 @@ export function answered(kept: Kept, choice: DataChoice, env: Env, before = kept
     {
       ...kept,
       device,
+      heldOff: undefined,
       account: kept.account && {
         is: 'unsent',
         answer: given,
         updatedAt: kept.account.is === 'unknown' ? null : kept.account.updatedAt,
+        ...(previous?.of !== 'account' && { fromDevice: true }),
         ...(turnedOff.length && { turnedOff }),
         ...(current?.is === 'unsent' &&
           current.attempt && {
@@ -410,14 +428,32 @@ export function accountSays(
   if (account.is === 'unsent' && kept.account.is === 'unsent' && kept.account.turnedOff)
     account.turnedOff = kept.account.turnedOff;
   const next = settle({ ...kept, device, account }, 'account', env);
+  const active = inForce(next)?.answer;
   const followed: Kept = {
     ...next,
     unconfirmed,
     untold: DATA_KINDS.filter(
-      kind => answer[kind] && (kept.untold.includes(kind) || !before?.[kind]),
+      kind => active?.[kind] && (kept.untold.includes(kind) || !before?.[kind]),
     ),
   };
-  return answer.usage ? followed : forgetSent(followed);
+  return active?.usage ? followed : forgetSent(followed);
+}
+
+/** A service without an account check can relay a no. It cannot grant a new
+ * permission, confirm a write or change which account an edit belongs to. */
+export function withoutScope(kept: Kept, answer: Answer | null, env: Env): Kept {
+  if (!usable(answer)) return kept;
+  const current = kept.account;
+  const account =
+    current && current.is !== 'unknown'
+      ? { ...current, answer: both(current.answer, answer) }
+      : current;
+  const device = keepOff(kept.device, answer);
+  const unconfirmed =
+    kept.unconfirmed ||
+    (current?.is === 'unsent' && DATA_KINDS.some(kind => current.answer[kind] && !answer[kind]));
+  const next = settle({ ...kept, account, device, unconfirmed }, 'account', env);
+  return answer.usage ? next : forgetSent(next);
 }
 
 /** Keep the last write until the service confirms it, even when an edit supersedes it offline. */
@@ -452,9 +488,24 @@ export function accountHas(kept: Kept, answer: Answer, updatedAt: number): Kept 
  */
 export function signedOut(kept: Kept, env: Env): Kept {
   if (!kept.account) return kept;
-  const unconfirmed = kept.unconfirmed || kept.account.is === 'unsent';
+  const { account } = kept;
+  const unconfirmed = kept.unconfirmed || account.is === 'unsent';
+  // An undelivered no from an unidentified account remains a local restriction.
+  // Never send another account the old answer or rely on its permissions.
+  const heldOff =
+    account.is === 'unsent' && !kept.accountScope && !account.fromDevice
+      ? DATA_KINDS.filter(kind => !account.answer[kind] || kept.heldOff?.includes(kind))
+      : kept.heldOff;
   return settle(
-    { ...kept, account: null, accountScope: undefined, untold: [], unconfirmed, install: null },
+    {
+      ...kept,
+      account: null,
+      accountScope: undefined,
+      heldOff,
+      untold: [],
+      unconfirmed,
+      install: null,
+    },
     'signout',
     env,
   );

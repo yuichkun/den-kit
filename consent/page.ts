@@ -27,6 +27,8 @@ import {
   accountHas,
   accountSays,
   allowsCrashes,
+  allowsCrashesAtStartup,
+  allowsUsageAtStartup,
   answered,
   attempting,
   inForce,
@@ -39,6 +41,7 @@ import {
   signedOut,
   stateOf,
   told,
+  withoutScope,
   sameAnswer,
   type Answer,
   type Kept,
@@ -138,6 +141,14 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   const timeout = () => AbortSignal.timeout(WAIT.requestMs);
   const offers = (kind: DataKind) => kinds.includes(kind);
 
+  // Account-only permission lasts for this session, never across a restart.
+  // Until a scoped read succeeds, both the device and the saved answer must agree.
+  let confirmed = false;
+  const crashesOn = (of: Kept) =>
+    offers('crashes') && (confirmed ? allowsCrashes(of) : allowsCrashesAtStartup(of));
+  const usageOn = (of: Kept) =>
+    offers('usage') && !!of.install && (confirmed || allowsUsageAtStartup(of));
+
   /** What den-kit is told: the state, without what this host does not send. */
   const visible = (of: Kept): ConsentState => {
     const state = stateOf(of);
@@ -145,12 +156,11 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       ? state
       : {
           ...state,
-          usage: offers('usage') ? state.usage : null,
-          crashes: offers('crashes') && state.crashes,
-          untold: state.untold.filter(offers),
+          usage: usageOn(of) ? state.usage : null,
+          crashes: crashesOn(of),
+          untold: state.untold.filter(kind => (kind === 'usage' ? usageOn(of) : crashesOn(of))),
         };
   };
-  const crashesOn = (of: Kept) => offers('crashes') && allowsCrashes(of);
 
   let kept: Kept = nothingKept();
   /** The install ID of the record as the storage has it. */
@@ -159,8 +169,6 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   let shown = '';
   const loaded: Promise<void> = storage.read(CONSENT_KEY).then(text => {
     kept = readKept(text);
-    // A pending choice without its account cannot authorize a different account.
-    if (kept.account?.is === 'unsent' && !kept.accountScope) kept = signedIn(signedOut(kept, env));
     storedInstall = kept.install?.id ?? null;
     shown = JSON.stringify(visible(kept));
     parts.crashes?.(crashesOn(kept));
@@ -204,20 +212,23 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   }
 
   /** The one place the kept record changes: it is written, and what follows from the change is done. */
-  function change(next: Kept): Promise<void> {
-    if (next === kept) return written;
+  function change(next: Kept, checked = confirmed): Promise<void> {
+    if (next === kept && checked === confirmed) return written;
     const before = kept;
+    const reported = crashesOn(before);
+    const recorded = usageOn(before);
     kept = next;
-    if (before.install?.id !== next.install?.id) {
+    confirmed = checked;
+    if (before.install?.id !== next.install?.id || (recorded && !usageOn(next))) {
       // Records are of an install: with another one, or none, the run is over.
       current = null;
       fresh = null;
       sender?.end();
       // Without usage data nothing waits to be sent.
-      if (!next.install && sender)
+      if (!usageOn(next) && sender)
         clearing = clearing.then(() => sender.clear()).catch(() => undefined);
     }
-    if (crashesOn(before) !== crashesOn(next)) parts.crashes?.(crashesOn(next));
+    if (reported !== crashesOn(next)) parts.crashes?.(crashesOn(next));
     void write(next);
     const state = JSON.stringify(visible(next));
     if (state !== shown) {
@@ -294,34 +305,31 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   function seenOut() {
     session++;
     unread = false;
-    void change(signedOut(kept, env));
+    void change(signedOut(kept, env), false);
   }
 
   /** A session can change between any two requests, including a read and its write. */
   function received(answer: Answer | null, updatedAt: number | null, scope?: string, id?: string) {
+    if (!scope) {
+      unread = true;
+      void change(withoutScope(signedIn(kept), answer, env), false);
+      throw new Error('The account could not be confirmed.');
+    }
     unread = false;
     // An account read from a service without this check cannot establish
     // ownership either. Only a first copy from the device can start unscoped.
     const prior = kept.account;
-    const changed =
-      scope &&
-      (kept.accountScope
-        ? kept.accountScope !== scope
-        : prior && prior.is !== 'unknown' && prior.updatedAt !== null && !prior.fromDevice);
+    const changed = kept.accountScope
+      ? kept.accountScope !== scope
+      : prior && prior.is !== 'unknown' && !prior.fromDevice;
     if (changed) session++;
     const here = signedIn(changed ? signedOut(kept, env) : kept);
-    // A service without a comparison value cannot confirm a pending account
-    // change. Keep any new no, but do not advance its revision or send a write.
-    if (!scope && here.account?.is === 'unsent') {
-      if (answer) {
-        const safe = accountSays(here, answer, env);
-        if (safe.account && safe.account.is !== 'unknown')
-          void change({ ...safe, account: { ...here.account, answer: safe.account.answer } });
-      }
-      throw new Error('The account could not be confirmed.');
-    }
-    const next = accountSays(here, answer, env, updatedAt, id);
-    void change(scope !== next.accountScope ? { ...next, accountScope: scope } : next);
+    const heldOff = here.heldOff?.filter(kind => !answer || answer[kind]);
+    const checked = here.heldOff
+      ? { ...here, heldOff: heldOff?.length ? heldOff : undefined }
+      : here;
+    const next = accountSays(checked, answer, env, updatedAt, id);
+    void change(scope !== next.accountScope ? { ...next, accountScope: scope } : next, true);
   }
 
   /** A write only applies to the account and answer we read. */
@@ -549,13 +557,13 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     async run() {
       await loaded;
       start();
-      if (!sender || !offers('usage') || !kept.install) return null;
+      if (!sender || !usageOn(kept)) return null;
       await sender.open();
       tally();
       await written.catch(() => undefined);
       const install = kept.install;
       const answer = inForce(kept)?.answer;
-      if (!install || !answer || install.id !== storedInstall) return null;
+      if (!usageOn(kept) || !install || !answer || install.id !== storedInstall) return null;
       if (fresh?.install === install.id) return fresh;
       const id = uuid();
       const header = {
@@ -570,7 +578,8 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       };
       // The receiver had stopped every record: whether it still does is asked with a batch of none.
       const off = kept.off === '*' ? await sender.ask(header) : kept.off;
-      if (off === null || off === '*' || kept.install?.id !== install.id) return null;
+      if (off === null || off === '*' || !usageOn(kept) || kept.install?.id !== install.id)
+        return null;
       const run: UsageRun = {
         id,
         install: install.id,

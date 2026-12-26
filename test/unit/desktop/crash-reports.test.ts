@@ -4,7 +4,9 @@
 // removed at a launch without it. test/desktop/crash-reports.test.ts checks the same in Electron.
 import { describe, expect, it } from 'vite-plus/test';
 import { DATA_COLLECTION, gate } from '../../../consent/crash-report.ts';
+import { CONSENT_VERSION } from '../../../src/host/consent.ts';
 import {
+  CrashPermission,
   CrashReports,
   MAIN_INTEGRATIONS,
   mainOptions,
@@ -78,6 +80,56 @@ const report = () => ({
 });
 
 describe('desktop crash reports', () => {
+  it('waits for the page to confirm an account yes that the device does not allow', async () => {
+    const permission = new CrashPermission();
+    const { reports, state, inits, sent } = setup({ allowed: permission.allowed });
+    const device = { usage: false, crashes: false, version: CONSENT_VERSION };
+    const record = JSON.stringify({
+      device,
+      account: { is: 'read', answer: { ...device, crashes: true }, updatedAt: 1 },
+    });
+    permission.kept(record);
+    await reports.launch();
+    expect(state).toMatchObject({ cleared: 1, loads: 0 });
+    // Writing the record again while the account service is unavailable grants nothing.
+    permission.page = false;
+    permission.kept(record);
+    await reports.follow();
+    expect(inits).toEqual([]);
+
+    // A successful check can confirm exactly the same record without another write.
+    permission.page = true;
+    await reports.follow();
+    expect(inits).toHaveLength(1);
+    const transport = inits[0]!.transport!(
+      {} as Parameters<SentryMain['makeElectronTransport']>[0],
+    );
+    const envelope = [{}, []] as unknown as Envelope;
+    await transport.send(envelope);
+    expect(sent).toHaveLength(1);
+    // A new page must confirm the account again, even with Sentry already loaded.
+    permission.page = undefined;
+    await transport.send(envelope);
+    permission.page = true;
+    permission.kept(JSON.stringify({ device }));
+    await transport.send(envelope);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('allows early reports under a device yes unless a stored account no rules them out', () => {
+    const permission = new CrashPermission();
+    const device = { usage: false, crashes: true, version: CONSENT_VERSION };
+    permission.kept(JSON.stringify({ device }));
+    expect(permission.allowed()).toBe(true);
+    permission.kept(
+      JSON.stringify({
+        device,
+        account: { is: 'read', answer: { ...device, crashes: false }, updatedAt: 1 },
+      }),
+    );
+    expect(permission.allowed()).toBe(false);
+  });
+
   it('sends through the gate only while the person allows crash reports, and drops what it does not send', async () => {
     let allowed = true;
     const { sentry, sent } = fakeSentry();
