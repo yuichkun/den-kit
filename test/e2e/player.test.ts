@@ -30,7 +30,14 @@ import type { Page, Worker } from 'playwright';
 import { nodeFetch } from '../../sandbox/node.ts';
 import { answerShare, type ShareFiles } from '../../sandbox/share.ts';
 import { toneWav } from '../../src/editor/story-tone.ts';
-import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  kitRoot,
+  openKit,
+  outputPeak,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { assetName } from '../../src/work/asset-store.ts';
@@ -225,9 +232,33 @@ after(async () => {
 });
 
 describe('the playable build', () => {
-  it('starts a work compiled while audio was suspended', async () => {
+  it('starts a work compiled while audio was suspended and an old sound file is still loading', async () => {
     const { page, errors } = await openKit(h);
     await page.waitForFunction(() => window.__kit.engine.hasNode);
+    // Hold the Sampler's file read across the switch.
+    const placed = await page.evaluate(async wav => {
+      const k = (window as any).__kit;
+      await k.addAssetFile(new File([new Uint8Array(wav)], 'tone.wav', { type: 'audio/wav' }));
+      const read = k.learnFrames.bind(k);
+      k.learnFrames = async (sounds: unknown) => {
+        await new Promise(resolve => ((window as any).finishRead = resolve));
+        return read(sounds);
+      };
+      return k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'smp', type: 'den.samplePlayer', config: { sound: 'assets/tone.wav' } },
+        },
+        {
+          op: 'connect',
+          from: { node: 'smp', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]).ok;
+    }, toneWav(0.5));
+    assert.equal(placed, true);
+    await page.waitForFunction(() => !!(window as any).finishRead);
     await page.evaluate(async () => {
       // Let the old context stop during the switch and the new one run only after the compile.
       const engine = (window as any).__kit.engine;
@@ -247,6 +278,10 @@ describe('the playable build', () => {
     await page.waitForFunction(
       () => window.__kit.engine.currentHash === window.__kit.generated.value.hash,
     );
+    await page.keyboard.down('KeyA');
+    assert.ok((await outputPeak(page, 800)) > 0.001, 'Pad plays before the old read finishes');
+    await page.keyboard.up('KeyA');
+    await page.evaluate(() => (window as any).finishRead());
     assert.deepEqual(errors, []);
     await page.close();
   });
