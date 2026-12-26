@@ -525,18 +525,17 @@ export function flatten(
       });
     return refs[k % w]!;
   };
+  // Copies can share a source. Reuse completed paths across cables and track only the current path in seen.
+  const sources = new Map<string, PortRef[]>();
   /**
    * The expanded outputs that carry what (ctx, ref) puts out: one per copy of its source (a thick
    * cable has several), none when nothing does. `all`: the input the cable ends at takes gates from
    * copies when all of them are on, also where a part's input or output combines them on the way.
    */
-  const sourceOf = (
-    ctx: Ctx,
-    ref: PortRef,
-    seen: ReadonlySet<string> = new Set(),
-    all = false,
-  ): PortRef[] => {
-    const key = `${ctx.prefix}${ref.node}.${ref.port}`;
+  const sourceOf = (ctx: Ctx, ref: PortRef, seen = new Set<string>(), all = false): PortRef[] => {
+    const key = `${ctx.prefix}${ref.node}.${ref.port}.${all}`;
+    const cached = sources.get(key);
+    if (cached) return cached;
     if (seen.has(key)) {
       report({
         severity: 'error',
@@ -548,7 +547,14 @@ export function flatten(
       });
       return [];
     }
-    const next = new Set(seen).add(key);
+    seen.add(key);
+    const refs = traceSource(ctx, ref, seen, all);
+    seen.delete(key);
+    // An empty result may come from a cycle on this path.
+    if (refs.length) sources.set(key, refs);
+    return refs;
+  };
+  const traceSource = (ctx: Ctx, ref: PortRef, seen: Set<string>, all: boolean): PortRef[] => {
     const n = doc.nodes[ref.node];
     if (!n) return [];
     if (n.type === 'kit.partIn') {
@@ -557,7 +563,7 @@ export function flatten(
       const e = p && ctx.parent.into.get(`${ctx.instance.id}.${p.id}`);
       if (!e) return [];
       const parent = ctx.parent,
-        refs = sourceOf(parent, e.from, next, all);
+        refs = sourceOf(parent, e.from, seen, all);
       return refs.length
         ? [
             pick(refs, ctx.k, ctx.n, () => mixdown(parent, e.from, refs, e.id, all), {
@@ -575,7 +581,7 @@ export function flatten(
         const child = childOf(ctx, n, k);
         const o = child?.part!.outputs.find(q => q.id === ref.port);
         const e = o && child!.into.get(`${o.node}.in`);
-        const inner = e ? sourceOf(child!, e.from, next, all) : [];
+        const inner = e ? sourceOf(child!, e.from, seen, all) : [];
         if (!inner.length) return [];
         // A thick cable into a part's output is summed there: a part's outputs are thin (the use's copies make them thick).
         refs.push(inner.length === 1 ? inner[0]! : mixdown(child!, e!.from, inner, e!.id, all));
