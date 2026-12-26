@@ -27,6 +27,7 @@ import {
 } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { EDITOR_TOOL_MS, toolsFor, toolDeadlineMs, type ToolSpec } from '../../src/ai/llm-spec.ts';
+import { MAX_TOOL_TEXT } from '../../src/host/ai.ts';
 import type {
   AISettings,
   ConversationLine,
@@ -101,12 +102,14 @@ function contentOf(input: LlmStartOptions & { text: string }) {
   return content;
 }
 
-// A response can request edits, checks and completion in any order. Only
-// wait within this conversation's current round. Checks can run together.
+// A read counts towards conflict checks. An edit in the same response cannot
+// have seen it, so let edits settle first. Independent reads can run together.
+const reads = new Set(['kit_get_patch', 'kit_get_plugin', 'kit_read_file']);
 const checks = new Set(['kit_look', 'kit_listen', 'kit_view_picture']);
 async function waitForEdits(tool: string, api: ToolExecutionApi, context: Context) {
   const finish = tool === 'kit_finish';
-  if (!finish && !checks.has(tool)) return;
+  const read = reads.has(tool);
+  if (!finish && !read && !checks.has(tool)) return;
   const live = await api.snapshot(LiveDoc, api.conversationId, context);
   const required = live?.tools?.filter(
     t =>
@@ -123,7 +126,8 @@ async function waitForEdits(tool: string, api: ToolExecutionApi, context: Contex
   for (const slot of required) {
     if (slot.taskId && slot.status !== 'done') await api.waitForTask(slot.taskId, context);
   }
-  // Even a refused edit can complete its task. Check the result before reading the live patch.
+  if (read) return; // A refused edit can still be followed by a read.
+  // Checks and completion need successful edits. Even a refused edit can complete its task.
   const failed = await api.commit(async tx => {
     const slots = (await tx.doc(LiveDoc, api.conversationId)).tools;
     for (const slot of required) {
@@ -240,6 +244,10 @@ export class ConversationEngine {
         name: spec.name,
         description: spec.description,
         parameters: spec.inputSchema,
+        // Keep every read the editor counted. One UTF-16 code unit takes at most three UTF-8 bytes or one newline.
+        outputLimits: reads.has(spec.name)
+          ? { maxBytes: 3 * MAX_TOOL_TEXT, maxLines: MAX_TOOL_TEXT }
+          : undefined,
         execute: async (args, api, context) => {
           // A recovered tool from an interrupted request must never reach the editor.
           if (!turn.root || turn.stopped) throw Error('Stopped.');

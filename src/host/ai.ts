@@ -128,7 +128,8 @@ export type LlmEvent =
   | { kind: 'done'; status: 'completed' | 'interrupted'; ms: number; rateLimit?: PlanLimit }
   | { kind: 'done'; status: 'failed'; error: LlmError; ms: number; rateLimit?: PlanLimit };
 
-export const MAX_TOOL_TEXT = 100_000;
+/** UTF-16 code units. A full SVG (work/ui.ts) can take six per character in JSON, plus the element around it. */
+export const MAX_TOOL_TEXT = 1_300_000;
 export const MAX_TOOL_IMAGE = 2_000_000;
 export const MAX_INSTRUCTIONS = 60_000;
 /** A request's text, and den-kit's notes that come with it. */
