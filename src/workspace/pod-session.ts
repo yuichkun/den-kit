@@ -203,13 +203,13 @@ export class PodSession {
   private repository: boolean | null = null;
   /** A command or the AI wrote in the project after it was last read back. */
   private unread = false;
-  private installedFor: string | null = null;
+  private dependencies: { is: 'pending' | 'failed' } | { is: 'installed'; manifest: string } = {
+    is: 'pending',
+  };
   private builder: PodProcess | null = null;
   private builderStart: Promise<void> | null = null;
   /** The project builder stopped for an install (its end is not a crash). */
   private paused: PodProcess | null = null;
-  /** The last install failed: its guidance stays when the project builder is ready again. */
-  private installFailed = false;
   /** The project builder stopped soon after starting this many times in a row (den-kit stops restarting it at 3). */
   private crashes = 0;
   private disposed = false;
@@ -358,8 +358,7 @@ export class PodSession {
     this.log.value = [];
     this.builderOutput.value = '';
     this.unread = false;
-    this.installedFor = null;
-    this.installFailed = false;
+    this.dependencies = { is: 'pending' };
     this.timings.value = {};
     this.retrying = null;
     this.crashes = 0;
@@ -385,7 +384,7 @@ export class PodSession {
     const previous = this.booting;
     const recovery = this.recover(previous).catch(error => {
       // A still-running process must not be duplicated by a later ordinary ensure().
-      this.booting = this.host && this.repository !== null ? Promise.resolve(this.host) : null;
+      this.booting = this.host && this.builder?.running ? Promise.resolve(this.host) : null;
       throw this.failed(error);
     });
     this.retrying = recovery.finally(() => {
@@ -400,6 +399,8 @@ export class PodSession {
     if (!this.host || this.repository === null) return this.boot();
     return this.enqueue(async () => {
       const host = this.host!;
+      // A save queued before Retry may already have repaired the project.
+      if (this.builder?.running && this.toolsStatus.is === 'ready') return host;
       if (this.builder?.running) throw new ProjectRetryFailed();
       await this.builderStart;
       if (this.builder?.running) throw new ProjectRetryFailed();
@@ -409,7 +410,7 @@ export class PodSession {
       this.stopWatch?.();
       this.stopWatch = null;
       const written = this.session.doc.value;
-      await this.syncFiles();
+      await this.syncFiles('restart');
       await this.finishStartup(written);
       return host;
     }, 'sync');
@@ -455,7 +456,7 @@ export class PodSession {
     this.set({ is: 'syncing', message: 'Preparing project files…' });
     const synced = performance.now();
     const written = this.session.doc.value;
-    await this.writeAll(true);
+    await this.writeAll('boot');
     this.repository =
       (await this.system(`[ -d .git ] || ${GIT} init -q`, 'git init')).exitCode === 0;
     await this.excludeAssets();
@@ -478,7 +479,7 @@ export class PodSession {
     await this.ensureBuilder();
     while (!this.disposed && !this.otherWork() && written !== this.session.doc.value) {
       written = this.session.doc.value;
-      await this.writeAll(false);
+      await this.writeAll('edit');
     }
     if (this.disposed || this.otherWork()) return;
     this.stopWatch = watch(
@@ -493,7 +494,7 @@ export class PodSession {
       this.stopWatch &&
       this.toolsStatus.is === 'starting' &&
       this.builder?.running &&
-      !this.installFailed
+      this.dependencies.is === 'installed'
     )
       this.set(READY);
   }
@@ -545,7 +546,7 @@ export class PodSession {
     }, 'sync').catch(() => {});
   }
 
-  private async syncFiles() {
+  private async syncFiles(phase: 'restart' | 'edit' = 'edit') {
     const host = this.host!;
     const syncing: PodStatus = { is: 'syncing', message: 'Updating project files…' };
     // Most edits take no time in the project. Avoid blinking on every turn of a knob.
@@ -554,7 +555,7 @@ export class PodSession {
       if (this.status.value.is === 'ready' && !this.otherWork()) this.setFileStatus(syncing);
     }, 300);
     try {
-      await this.writeAll(false);
+      await this.writeAll(phase);
       this.setFileStatus(null);
       return host;
     } catch (error) {
@@ -582,7 +583,8 @@ export class PodSession {
   }
 
   /** Write what changed in the document into the pod (everything on the first sync, removing what the work does not have). */
-  private async writeAll(first: boolean) {
+  private async writeAll(phase: 'boot' | 'restart' | 'edit') {
+    const first = phase === 'boot';
     const host = this.host;
     if (!host || this.otherWork()) return;
     const doc = this.session.doc.value;
@@ -642,9 +644,12 @@ export class PodSession {
     // On the first sync the index is made again after git init (boot).
     if (!first) await this.indexAssets(written, goneAssets);
     this.controlsText = wanted.get('src/kit/controls.ts') ?? '';
+    // Startup and Retry install once, after all the project files have been written.
     if (
-      !first &&
-      (packageChanged || (!this.installFailed && wanted.get('package.json') !== this.installedFor))
+      phase === 'edit' &&
+      (packageChanged ||
+        (this.dependencies.is === 'installed' &&
+          wanted.get('package.json') !== this.dependencies.manifest))
     )
       await this.install(false).catch(() => undefined);
     if (!first && changed) this.reloads.value++;
@@ -1026,6 +1031,7 @@ export class PodSession {
     const host = this.host!;
     return this.enqueue(async () => {
       if (!this.holds(doc) || doc.id !== this.work || this.otherWork()) return 'changed';
+      if (this.dependencies.is === 'failed' && !this.builder?.running) return null;
       if (!check) return this.requestBuild(host);
       // Keep the scratch file inside one job so a save, export or command cannot see it.
       if (!/^_den-kit-check-[0-9a-f-]+$/.test(check.name)) throw Error('Invalid check name.');
@@ -1345,9 +1351,10 @@ export class PodSession {
     const pkg = this.known.get('package.json') ?? '';
     // An interrupted install can leave node_modules partly updated. Invalidate
     // its marker before npm runs so Undo can reinstall the last working set.
-    if (!first && !this.installFailed && pkg === this.installedFor) return;
+    if (!first && this.dependencies.is === 'installed' && pkg === this.dependencies.manifest)
+      return;
     const started = performance.now();
-    const ready = this.toolsStatus.is === 'ready';
+    this.dependencies = { is: 'pending' };
     const paused = !first && !!this.builder?.running;
     this.set({ is: 'installing', message: 'Installing project dependencies…' });
     let r: PodRunResult;
@@ -1365,7 +1372,7 @@ export class PodSession {
         message: `Project dependencies were not installed. ${error instanceof Error ? error.message : String(error)}`,
         fix: 'Close and reopen den-kit, then try again.',
       });
-      this.installFailed = true;
+      this.dependencies = { is: 'failed' };
       throw error;
     }
     this.timings.value = {
@@ -1378,14 +1385,23 @@ export class PodSession {
         message: `Project dependency installation failed${r.timedOut ? ' (it took too long)' : ''}.`,
         fix: 'Check your internet connection, or ask the AI to check the project dependencies. The terminal has the error details.',
       });
-      this.installFailed = true;
-      throw new Error(`npm install failed:\n${r.output.slice(-2000)}`);
+      this.dependencies = { is: 'failed' };
+      // npm failed, but the project is on disk. Keep watching it and let commands
+      // repair it, with the host's usual guidance on first start and Retry.
+      if (first) this.failed(new Error(`npm install failed:\n${r.output.slice(-2000)}`));
+      return;
     }
-    this.installFailed = false;
-    this.installedFor = pkg;
-    // The builder may have finished restarting before npm returned its result.
-    if (!paused && ready) this.set(READY);
-    if (paused) this.builderReady();
+    this.dependencies = { is: 'installed', manifest: pkg };
+    if (paused) {
+      // alone() restarted the builder before we recorded the successful install.
+      this.builderReady();
+    } else if (!first) {
+      // An edit can repair the first install, even during startup's catch-up.
+      await this.builderStart;
+      if (this.disposed || this.otherWork() || this.host?.closed) return;
+      this.crashes = 0;
+      await this.ensureBuilder();
+    }
   }
 
   /**
@@ -1445,7 +1461,7 @@ export class PodSession {
 
   /** Start the project builder unless it is starting already. */
   private ensureBuilder(): Promise<void> {
-    if (this.builder?.running) return Promise.resolve();
+    if (this.dependencies.is === 'failed' || this.builder?.running) return Promise.resolve();
     const host = this.host;
     this.builderStart ??= this.startBuilder()
       .catch(error => {
@@ -1506,6 +1522,7 @@ export class PodSession {
         this.failed(new PodUnavailable('Code tools timed out.'));
         return;
       }
+      if (this.dependencies.is === 'failed') return;
       this.crashes = performance.now() - started < 15000 ? this.crashes + 1 : 0;
       if (this.crashes >= 3) {
         this.set({

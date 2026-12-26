@@ -155,6 +155,86 @@ async function exhaustCrashBudget(h: ReturnType<typeof harness>) {
 }
 
 describe('edits during project startup', () => {
+  it('does not admit commands if the pod cannot stop its processes for installation', async () => {
+    const h = harness();
+    pods.push(h.pod);
+    h.failStop(true);
+    await expect(h.pod.ensure()).rejects.toThrow(/could not be stopped/);
+    await expect(h.pod.retry()).rejects.toThrow(/could not be stopped/);
+    await expect(h.pod.bash('ls')).rejects.toThrow(/could not be stopped/);
+    expect(h.commands.some(c => c.script === 'ls')).toBe(false);
+    expect(h.network).toEqual([]);
+  });
+
+  it('keeps the project open for commands after npm fails and retries on the same disk', async () => {
+    const h = harness();
+    h.failInstallation(true);
+    await boot(h);
+    expect(h.pod.status.value.is).toBe('failed');
+    expect(h.pod.retryable).toBe(true);
+    const failure = h.pod.status.value;
+    expect(statusFix(failure)).toMatch(/internet connection/);
+    expect(await h.pod.buildParts(h.session.doc.value)).toBeNull();
+    expect((await h.pod.bash('ls')).exitCode).toBe(0);
+    expect(await h.pod.readFile('package.json')).toBe(templateFiles()['package.json']);
+    expect(h.network).toEqual([true, false]);
+    expect(h.starts).toHaveLength(0);
+    expect(h.pod.status.value).toEqual(failure);
+
+    h.failInstallation(false);
+    const retry = h.pod.retry();
+    await vi.advanceTimersByTimeAsync(1000);
+    await retry;
+    expect(h.pod.status.value.is).toBe('ready');
+    expect(h.network).toEqual([true, false, true, false]);
+    expect(h.starts).toHaveLength(1);
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the repaired builder when a save and Retry arrive together', async () => {
+    const h = harness();
+    h.failInstallation(true);
+    await boot(h);
+    h.failInstallation(false);
+    const doc = h.session.doc as Ref<PatchDocument>;
+    const manifest = textFiles(doc.value.files)['package.json']! + '\n';
+    doc.value = {
+      ...doc.value,
+      files: { ...doc.value.files, 'package.json': { text: manifest } },
+    };
+    const retry = h.pod.retry();
+    await vi.advanceTimersByTimeAsync(1000);
+    await retry;
+    expect(h.pod.status.value.is).toBe('ready');
+    expect(h.network).toEqual([true, false, true, false]);
+    expect(h.starts).toHaveLength(1);
+    expect(await h.pod.readFile('package.json')).toBe(manifest);
+  });
+
+  it('picks up a manifest corrected during the failed first install', async () => {
+    const h = harness();
+    const doc = h.session.doc as Ref<PatchDocument>;
+    const original = doc.value;
+    doc.value = {
+      ...original,
+      files: { ...original.files, 'package.json': { text: 'invalid' } },
+    };
+    const run = h.host.run.bind(h.host);
+    h.host.run = async (script, options) => {
+      const result = await run(script, options);
+      if (script.includes('npm install') && doc.value !== original) {
+        doc.value = original;
+        return { ...result, exitCode: 1 };
+      }
+      return result;
+    };
+    await boot(h);
+    expect(h.pod.status.value.is).toBe('ready');
+    expect(h.network).toEqual([true, false, true, false]);
+    expect(h.starts).toHaveLength(1);
+    expect(await h.pod.readFile('package.json')).toBe(templateFiles()['package.json']);
+  });
+
   it.each(['first start', 'switch', 'retry'])(
     'writes edits made during installation before reporting ready on %s',
     async phase => {
@@ -512,6 +592,30 @@ describe('explicit project preview retry', () => {
     expect(statusFix(h.pod.status.value)).toBeUndefined();
     expect(h.starts.filter(p => p.running)).toHaveLength(1);
     expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the install error if the resumed builder also stops', async () => {
+    const h = harness();
+    await boot(h);
+    const doc = h.session.doc as Ref<PatchDocument>;
+    const original = doc.value;
+    h.failInstallation(true);
+    doc.value = {
+      ...original,
+      files: { ...original.files, 'package.json': { text: 'invalid' } },
+    };
+    await vi.advanceTimersByTimeAsync(1000);
+    const failure = h.pod.status.value;
+    expect(statusMessage(failure)).toMatch(/dependency installation failed/i);
+    h.starts.at(-1)!.crash();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.pod.status.value).toEqual(failure);
+    expect(h.pod.retryable).toBe(true);
+    expect(h.starts).toHaveLength(2);
+    h.failInstallation(false);
+    doc.value = original;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.pod.status.value.is).toBe('ready');
   });
 
   it('rechecks the restored manifest after a failed edit in the file editor', async () => {
