@@ -12,6 +12,7 @@ import { freeSpotNear } from '../work/layout.ts';
 import { bundleHash, extractBundle, type PartBundle } from '../work/library.ts';
 import { applyIntents, ModuleLimitError, OpError, type Intent } from '../work/ops.ts';
 import { checkPlacement } from '../work/part-ops.ts';
+import { nodeInPartView } from '../work/parts.ts';
 import { CONTROL_OF, skinDef } from '../work/skins.ts';
 import { nextNodeId, type PartDef, type PatchDocument, type PatchNode } from '../work/schema.ts';
 import {
@@ -68,10 +69,11 @@ export function copySelection(
     .filter(id => picked.has(id))
     .map(id => doc.ui.elements[id] ?? doc.nodes[id]!);
   if (!ids.size && !layers.length) return false;
-  // A control copied without its target needs the value it had when copied.
-  const nodes = [...ids].map(id =>
-    session.catalog.withCurrentInputs(controlWithValues(doc, doc.nodes[id]!, session.catalog)),
-  );
+  // Capture the values shown at copy time, including those held by a part use or a control's target.
+  const nodes = [...ids].map(id => {
+    const node = nodeInPartView(doc, session.partPath.value, doc.nodes[id]!);
+    return session.catalog.withCurrentInputs(controlWithValues(doc, node, session.catalog));
+  });
   const parts: Copied['parts'] = new Map();
   for (const { part, id } of nodes) {
     if (!part || !doc.parts[part] || parts.has(part)) continue;
