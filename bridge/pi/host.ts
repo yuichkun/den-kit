@@ -41,6 +41,8 @@ export interface HostSetup {
   reload?: () => Promise<RouteState>;
   setupHint?: string;
   engine: () => Engine;
+  /** The first request started, or the last one ended. */
+  onActive?: (active: boolean) => void;
   enable: (route: Route, signal: AbortSignal) => Promise<Omit<SavedWay, 'settings'> | null>;
   secret: (route: Route, way: SavedWay) => Promise<string | undefined>;
   /** Lists the models a connected way offers today, so models released after it was connected appear. */
@@ -403,6 +405,9 @@ export class RuntimeHost implements AgentRuntime {
     this.closed = true;
     clearTimeout(this.recovering);
   }
+  private endTurn(id: string) {
+    if (this.active.delete(id) && !this.active.size) this.setup.onActive?.(false);
+  }
   startTurn(request: TurnRequest, sink: TurnSink) {
     const id = this.saved.using,
       way = id && this.saved.enabled[id];
@@ -420,6 +425,7 @@ export class RuntimeHost implements AgentRuntime {
     }
     const current: ActiveTurn = { sink, waiting: [] };
     this.active.set(request.id, current);
+    if (this.active.size === 1) this.setup.onActive?.(true);
     const outcome: TurnSink = {
       call: sink.call,
       event: (event, agent) => {
@@ -429,7 +435,7 @@ export class RuntimeHost implements AgentRuntime {
           if (id === 'plan' && event.rateLimit) this.rateLimit = event.rateLimit;
           if (event.status === 'failed' && event.error.code === 'auth')
             this.renew.set(id, this.setup.setupHint ?? event.error.fix ?? event.error.message);
-          this.active.delete(request.id);
+          this.endTurn(request.id);
           if (event.status === 'completed') this.retried = false;
           for (const follow of current.waiting ?? []) refuseFollowUp(follow.sink);
           this.update();
@@ -478,7 +484,7 @@ export class RuntimeHost implements AgentRuntime {
     const turn = this.active.get(id);
     if (!turn) return;
     if (turn.waiting) {
-      this.active.delete(id);
+      this.endTurn(id);
       for (const follow of turn.waiting) steerAfterTurn(follow.sink);
       turn.sink.event({ kind: 'done', status: 'interrupted', ms: 0 });
       this.update();
@@ -509,7 +515,7 @@ export class RuntimeHost implements AgentRuntime {
     this.engine = null;
     this.failure = 'The AI process stopped.';
     for (const [id, turn] of this.active) {
-      this.active.delete(id);
+      this.endTurn(id);
       for (const follow of turn.waiting ?? []) refuseFollowUp(follow.sink);
       turn.sink.event({
         kind: 'done',
