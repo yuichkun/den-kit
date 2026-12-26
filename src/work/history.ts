@@ -6,8 +6,8 @@
 // (the drag's step then moves to the top). An AI request is one step, its sub-agents included: its transactions share a group
 // and merge into one entry, which moves to the top as the request goes on, so an
 // edit the person makes meanwhile stays a step of its own below it. Steps stay in
-// order when moving a group could use a module slot twice or leave a reference
-// to a part without its definition during undo. Undo
+// order when moving a group could use a module slot twice or remove a part
+// definition or port that another step still uses. Undo
 // restores exactly the state each operation replaced, except where someone
 // else changed the same thing later: that later change is kept and reported,
 // and the operation it kept joins the later step, so undoing every step always
@@ -192,11 +192,23 @@ export class History {
   private canMoveGroup(at: number, nodesBefore?: PatchDocument['nodes']): boolean {
     if (at === this.undoStack.length - 1) return true;
     const ops = this.undoStack[at]!.ops;
-    // Undo would keep an edited use (or a new one) but remove its definition and wiring.
-    const parts = new Set(ops.filter(op => op.op === 'addPart').map(op => op.part.id));
-    if (parts.size) {
+    // A part's ports are rebuilt from the definition and its internal wiring.
+    // Keep those edits before any use of a changed port, including new uses.
+    const parts = new Set<string>();
+    const keys: ChangeKey[] = [];
+    for (const op of ops) {
+      if (op.op === 'addPart') parts.add(op.part.id);
+      if (op.op === 'setPart' && isStructural(op)) parts.add(op.id);
+      if (op.op === 'setField' && op.field === 'iface') {
+        const changed = keysOf(op);
+        keys.push(...changed);
+        const part = nodesBefore?.[op.node]?.part;
+        if (part && changed.length) parts.add(part);
+      }
+    }
+    if (parts.size || keys.length) {
       const crossed = this.undoStack.slice(at + 1).flatMap(step => step.ops);
-      const keys = [...parts].map(id => `part:${id}`);
+      for (const id of parts) keys.push(`part:${id}`);
       for (const op of [...ops, ...crossed]) {
         if (op.op === 'addNode') {
           const { id, part, inside } = op.node;
@@ -415,6 +427,14 @@ function restoreSlots(order: string[], source: string[], known: string[]) {
 function prerequisites(ops: ResolvedOp[], stamps: number[], i: number): number[] {
   const op = ops[i]!;
   const needed: number[] = [];
+  // Glide and spread replace the settings for all inputs together.
+  if (op.op === 'setField' && (op.field === 'stepped' || op.field === 'spread')) {
+    const prior = ops.findLastIndex(
+      (edit, j) =>
+        j < i && edit.op === 'setField' && edit.node === op.node && edit.field === op.field,
+    );
+    return prior < 0 ? [] : [prior];
+  }
   if (
     op.op === 'addNode' ||
     op.op === 'removeNode' ||
@@ -444,17 +464,34 @@ function prerequisites(ops: ResolvedOp[], stamps: number[], i: number): number[]
     (op.op === 'setField' && op.field === 'ports') ||
     (op.op === 'setConfig' && op.changedInputs)
   ) {
-    // A declaration replaces the whole previous one. Keep earlier writes to it,
-    // its code, and the defaults and connections moved in the same commit.
+    // Restoring an earlier cable or published control needs its old port.
+    // Keep those removals with the declaration, even across request steps.
     const [field, ...ports] = keysOf(op);
     const writes = op.op === 'setField' ? [field, `node:${op.node}/code`] : [field];
+    const temporary = new Set<string>();
     ops.forEach((other, j) => {
-      if (j < i && keysOf(other).some(k => writes.includes(k))) needed.push(j);
+      if (j === i || (j > i && stamps[i] !== stamps[j])) return;
+      // A temporary cable and its source can go if the request also removed it.
+      if (other.op === 'addEdge' && stamps[i] !== stamps[j]) {
+        temporary.add(other.edge.id);
+        return;
+      }
+      if (other.op === 'removeEdge' && temporary.delete(other.edge.id)) return;
+      const keys = keysOf(other);
+      // Renaming or dropping an input also moves its glide and spread.
       if (
-        other.op !== 'addNode' &&
-        j !== i &&
-        stamps[i] === stamps[j] &&
-        keysOf(other).some(k => ports.includes(k))
+        other.op === 'setField' &&
+        other.node === op.node &&
+        (other.field === 'stepped' || other.field === 'spread')
+      ) {
+        const ids = (value: unknown): string[] =>
+          Array.isArray(value) ? value : Object.keys(value ?? {});
+        for (const port of [...ids(other.from), ...ids(other.to)])
+          keys.push(`node:${op.node}/value:${port}`);
+      }
+      if (
+        (j < i && keys.some(k => writes.includes(k))) ||
+        (other.op !== 'addNode' && keys.some(k => ports.includes(k)))
       )
         needed.push(j);
     });

@@ -230,6 +230,19 @@ export default defineSubgraph(() => ({
       outputs: [{ id: 'out', type: 'signal' }],
     },
   };
+  const mix: Intent = {
+    ...input,
+    code: input.code.replaceAll('level', 'mix'),
+    ports: {
+      ...input.ports!,
+      inputs: [
+        { id: 'in', type: 'signal' },
+        { id: 'mix', type: 'signal' },
+      ],
+    },
+  };
+  const renameMix: Intent = { ...input, renames: { inputs: { mix: 'level' } } };
+  const oldInput = { node: 'box1', port: 'mix' };
   const axes = { x: 'knob1', y: 'knob2' };
   const panel = { x: 12, y: 16, w: 128, h: 128 };
   type Step = Intent | ((s: KitSession) => Intent[]);
@@ -278,19 +291,32 @@ export default defineSubgraph(() => ({
     'publish a new codebox input': { setup: box, request: [input], edit: knob('box1', 'level') },
     'publish an input renamed by a second codebox edit': {
       setup: box,
+      request: [mix, renameMix],
+      edit: knob('box1', 'level'),
+    },
+    'publish a codebox input that replaces a disconnected input': {
+      setup: () => [
+        box,
+        mix,
+        { op: 'connect', from: { node: 'filter1', port: 'out' }, to: oldInput },
+      ],
+      request: [{ op: 'disconnectInput', to: oldInput }, input],
+      edit: knob('box1', 'level'),
+    },
+    'republish a renamed codebox input after removing its old knob': {
+      setup: () => [
+        box,
+        mix,
+        { op: 'setValue', node: 'box1', port: 'mix', value: 0.35 },
+        { op: 'setCount', node: 'box1', count: 2 },
+        { op: 'setSpread', node: 'box1', port: 'mix', spread: { kind: 'range', amount: 0.1 } },
+        { op: 'addNode', node: { id: 'oldKnob', type: 'ui.knob', panel, binding: oldInput } },
+      ],
       request: [
-        {
-          ...input,
-          code: input.code.replaceAll('level', 'mix'),
-          ports: {
-            ...input.ports!,
-            inputs: [
-              { id: 'in', type: 'signal' },
-              { id: 'mix', type: 'signal' },
-            ],
-          },
-        },
-        { ...input, renames: { inputs: { mix: 'level' } } },
+        { op: 'setGlide', node: 'box1', port: 'in', glide: false },
+        { op: 'setGlide', node: 'box1', port: 'mix', glide: false },
+        { op: 'removeNode', id: 'oldKnob' },
+        renameMix,
       ],
       edit: knob('box1', 'level'),
     },
@@ -412,6 +438,58 @@ export default defineSubgraph(() => ({
     expect(s.doc.value).toEqual({ ...end, revision: s.doc.value.revision });
   });
 
+  function expectReopens(s: KitSession, storage: StorageLike) {
+    pluginSpec(s.doc.value, catalog, s.generated.value);
+    s.saveNow();
+    const reopened = session(storage);
+    expect(reopened.restore()).toBe(true);
+    expect(reopened.doc.value).toEqual(s.doc.value);
+    expect(reopened.commit([{ op: 'addNode', node: { type: 'kit.gain' } }]).ok).toBe(true);
+  }
+
+  it.each(['tone1', 'tone2'])('undoes publishing a new part parameter on %s in order', node => {
+    const storage = memoryStorage();
+    const s = session(storage);
+    s.restore('bass');
+    const snapshot = () => ({ ...s.doc.value, revision: 0 });
+    const ai = { author: { kind: 'ai-llm', take: 'rq' }, group: 'rq' } as const;
+    expect(
+      s.commit([
+        { op: 'makePart', ids: ['osc1', 'filter1'], name: 'Tone' },
+        { op: 'addNode', node: { id: 'lvl1', type: 'kit.gain', inside: 'tone' } },
+      ]).ok,
+    ).toBe(true);
+    const start = snapshot();
+    expect(
+      s.commit([{ op: 'addParam', part: 'tone', node: 'lvl1', port: 'gain', id: 'level' }], ai).ok,
+    ).toBe(true);
+    const parameter = snapshot();
+
+    const edit: Intent[] = [];
+    if (node === 'tone2')
+      edit.push({ op: 'addNode', node: { id: node, type: 'kit.part', part: 'tone' } });
+    const doc = edit.length ? applyIntents(s.doc.value, edit, catalog).doc : s.doc.value;
+    edit.push(...controlFor(doc, catalog, { node, port: 'level', publish: true }).intents);
+    expect(s.commit(edit).ok).toBe(true);
+    const withKnob = snapshot();
+    expect(s.commit([{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }], ai).ok).toBe(
+      true,
+    );
+    const end = snapshot();
+
+    s.undo();
+    expect(snapshot()).toEqual(withKnob);
+    expectReopens(s, storage);
+    s.undo();
+    expect(snapshot()).toEqual(parameter);
+    s.undo();
+    expect(snapshot()).toEqual(start);
+    for (const expected of [parameter, withKnob, end]) {
+      s.redo();
+      expect(snapshot()).toEqual(expected);
+    }
+  });
+
   for (const [name, { setup, request, edit, finish }] of Object.entries(scenarios))
     it(name, () => {
       const storage = memoryStorage();
@@ -436,12 +514,7 @@ export default defineSubgraph(() => ({
       expect(s.undo()?.group).toBe('request');
       expect(snapshot()).toEqual(manual);
       expect(s.toasts.value.at(-1)?.text).toContain('Undone, except');
-      pluginSpec(s.doc.value, catalog, s.generated.value);
-      s.saveNow();
-      const reopened = session(storage);
-      expect(reopened.restore()).toBe(true);
-      expect(reopened.doc.value).toEqual(s.doc.value);
-      expect(reopened.commit([{ op: 'addNode', node: { type: 'kit.gain' } }]).ok).toBe(true);
+      expectReopens(s, storage);
 
       s.undo();
       expect(snapshot()).toEqual(start);

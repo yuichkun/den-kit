@@ -658,6 +658,71 @@ describe('undoing every step gives back the work before the request', () => {
     expect(requestUndone.nodes.knob1?.patchOnly).toBeUndefined();
   });
 
+  it('keeps a request grouped when the person publishes an unchanged part parameter', () => {
+    const binding = { node: 'tone1', port: 'resonance' };
+    const { requestUndone } = check(
+      [{ op: 'addParam', part: 'tone', node: 'lvl1', port: 'gain', id: 'level' }],
+      [{ op: 'addNode', node: { id: 'knob1', type: 'ui.knob', binding } }],
+      [{ op: 'setLabel', node: 'tone1', label: 'Filter' }],
+      [
+        { op: 'makePart', ids: ['osc1', 'filter1'], name: 'Tone' },
+        { op: 'addNode', node: { id: 'lvl1', type: 'kit.gain', inside: 'tone' } },
+      ],
+    );
+    expect(requestUndone.nodes.knob1?.binding).toEqual(binding);
+    expect(catalog.input(requestUndone.nodes.tone1!, 'level')).toBeUndefined();
+  });
+
+  it('keeps a new part use after the change to its input type', () => {
+    const w = work([
+      { op: 'makePart', ids: ['filter1'], name: 'Tone' },
+      { op: 'addNode', node: { id: 'amIn', type: 'kit.partIn', inside: 'tone', label: 'amount' } },
+    ]);
+    const before = snap(w.state.doc);
+    ai(w, [{ op: 'setConfig', node: 'amIn', key: 'type', value: 'gate' }]);
+    const edited = snap(w.state.doc);
+    mine(w, [{ op: 'addNode', node: { id: 'tone2', type: 'kit.part', part: 'tone' } }]);
+    const added = snap(w.state.doc);
+    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'Saw' }]);
+    for (const expected of [added, edited, before]) {
+      expect(w.undo()).toHaveProperty('doc');
+      expect(snap(w.state.doc)).toEqual(expected);
+    }
+  });
+
+  it('undoes a temporary signal source disconnected before publishing the new input', () => {
+    const w = work([{ op: 'addNode', node: { id: 'box1', type: 'kit.codebox' } }]);
+    const before = snap(w.state.doc);
+    const to = { node: 'box1', port: 'in' };
+    ai(w, [
+      { op: 'addNode', node: { id: 'lfo1', type: 'den.lfo' } },
+      { op: 'connect', from: { node: 'lfo1', port: 'out' }, to },
+    ]);
+    ai(w, [{ op: 'disconnectInput', to }]);
+    ai(w, [
+      {
+        op: 'setCode',
+        node: 'box1',
+        code: 'x',
+        ports: { inputs: [{ id: 'level', type: 'signal' }], outputs: [] },
+      },
+    ]);
+    const binding = { node: 'box1', port: 'level' };
+    mine(w, [{ op: 'addNode', node: { id: 'knob1', type: 'ui.knob', binding } }]);
+    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'Saw' }]);
+    const end = snap(w.state.doc);
+    expect(w.undo()).toHaveProperty('doc');
+    const kept = snap(w.state.doc);
+    expect(kept.nodes.lfo1).toBeUndefined();
+    expect(kept.nodes.knob1?.binding).toEqual(binding);
+    expect(w.undo()).toHaveProperty('doc');
+    expect(snap(w.state.doc)).toEqual(before);
+    for (const expected of [kept, end]) {
+      w.redo();
+      expect(snap(w.state.doc)).toEqual(expected);
+    }
+  });
+
   it('a value the person sets on a module the AI added', () => {
     check(
       [{ op: 'addNode', node: { id: 'gain1', type: 'kit.gain' } }],

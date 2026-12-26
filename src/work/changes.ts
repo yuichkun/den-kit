@@ -39,10 +39,14 @@ function controlKeys({
   return [];
 }
 
-/** Only ports added, removed or retyped affect existing connections. */
-export function changedPortIds(before: PortSpec[], after: PortSpec[]) {
-  const missing = (a: PortSpec[], b: PortSpec[]) =>
-    a.filter(p => !b.some(q => q.id === p.id && q.type === p.type)).map(p => p.id);
+type PortShape = PortSpec & { role?: string };
+
+/** A label or default change leaves the same port available. */
+export function changedPortIds(before: PortShape[], after: PortShape[]) {
+  const missing = (a: PortShape[], b: PortShape[]) =>
+    a
+      .filter(p => !b.some(q => q.id === p.id && q.type === p.type && q.role === p.role))
+      .map(p => p.id);
   return [...new Set([...missing(before, after), ...missing(after, before)])];
 }
 
@@ -63,18 +67,18 @@ export function keysOf(op: ResolvedOp): ChangeKey[] {
     case 'setConfig':
       return [`node:${op.node}/config:${op.key}`, ...inputKeys(op.node, op.changedInputs ?? [])];
     case 'setField': {
-      // A use's ports and defaults come from its part definition.
-      if (op.field === 'iface') return [];
-      const keys = [`node:${op.node}/${op.field}`];
+      // A part use derives its interface from the definition. Track only ports
+      // that have changed shape, so its other parameters remain independent.
+      const keys = op.field === 'iface' ? [] : [`node:${op.node}/${op.field}`];
       if (op.field === 'binding' || op.field === 'xyBindings')
         for (const value of [op.from, op.to])
           keys.push(...controlKeys({ id: op.node, [op.field]: value }));
       if (op.field === 'patchOnly')
         for (const field of ['axis', 'panel', 'binding', 'xyBindings'])
           keys.push(`node:${op.node}/${field}`);
-      if (op.field === 'ports') {
-        const from = op.from as PatchNode['ports'];
-        const to = op.to as PatchNode['ports'];
+      if (op.field === 'ports' || op.field === 'iface') {
+        const from = op.from as PatchNode['ports' | 'iface'];
+        const to = op.to as PatchNode['ports' | 'iface'];
         keys.push(...inputKeys(op.node, changedPortIds(from?.inputs ?? [], to?.inputs ?? [])));
         for (const port of changedPortIds(from?.outputs ?? [], to?.outputs ?? []))
           keys.push(output({ node: op.node, port }));

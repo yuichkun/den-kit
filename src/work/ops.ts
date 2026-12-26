@@ -1981,7 +1981,7 @@ export function droppedCables(
   );
 }
 
-/** After ports may have changed (config/codebox), drop cables to vanished ports and fill new value defaults. */
+/** Drop cables to vanished ports, forget removed Codebox inputs and fill new value defaults. */
 function pruneAfterPortChange(draft: Draft, id: NodeId) {
   const node = draft.doc.nodes[id]!;
   const inputs = draft.catalog.inputs(node),
@@ -1993,6 +1993,10 @@ function pruneAfterPortChange(draft: Draft, id: NodeId) {
     )
       draft.apply({ op: 'removeEdge', edge });
   }
+  if (node.ports)
+    for (const [port, from] of Object.entries(node.values))
+      if (!inputs.some(p => p.id === port))
+        draft.apply({ op: 'setValue', node: id, port, from, to: undefined });
   for (const port of inputs)
     if (port.role !== 'audio' && !Object.hasOwn(node.values, port.id))
       draft.apply({
