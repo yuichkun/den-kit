@@ -4,7 +4,8 @@
 // asset through @den-kit/assets, pointing a sampler at another sound that fits
 // does not recompile, a longer sound plays to its end after one recompile, a
 // sound that arrives while a sampler's gate is on plays from its start (when the
-// work opens again, too), and broken audio (NaN) is muted before the speakers.
+// work opens again, too), loops stay together and keep their channels through
+// failed compiles, and broken audio (NaN) is muted before the speakers.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -12,6 +13,7 @@ import { toneWav } from '../../src/editor/story-tone.ts';
 import {
   openKit,
   outputPeak,
+  recordOutput,
   reloadKit,
   startHarness,
   waitCompiled,
@@ -326,6 +328,92 @@ describe('audio assets in the sound', () => {
     await settle(page);
     assert.ok((await outputPeak(page, 300)) > 0.1, 'the tone again');
     assert.equal(await kit(page, k => k.engine.stats.created), before.created);
+    await page.close();
+  });
+
+  it('starts two loops together and keeps their channels when a later patch fails to compile', async () => {
+    const page = await ready();
+    await addWav(page, 'left.wav', 0.25, 96000);
+    await addWav(page, 'right.wav', 0.5, 96000);
+    await addWav(page, 'quiet.wav', 0);
+    const added = await kit(
+      page,
+      k =>
+        k.commit(
+          ['left', 'right'].flatMap(side => [
+            {
+              op: 'addNode',
+              node: {
+                id: side,
+                type: 'den.samplePlayer',
+                config: { sound: 'assets/' + side + '.wav', loop: true },
+                values: { gate: true },
+              },
+            },
+            {
+              op: 'connect',
+              from: { node: side, port: 'out' },
+              to: { node: 'out1', port: side },
+              replace: true,
+            },
+          ]),
+        ).ok,
+    );
+    assert.ok(added);
+    await page.waitForFunction(() => {
+      const k = (window as unknown as K).__kit;
+      return k.compile.value.is === 'ok' && k.engine.currentHash === k.generated.value.hash;
+    });
+    await kit(page, k => k.engine.settled());
+    await page.waitForTimeout(100);
+    const [left, right] = (await recordOutput(page, 4800)).patch;
+    assert.ok(Math.max(...left) > 0.24);
+    // The two files have the same waveform except for level and 16-bit rounding.
+    assert.ok(left.every((sample, i) => Math.abs(2 * sample - right[i]!) < 0.0001));
+
+    const removed = await kit(page, k => {
+      const first = k.generated.value.assets[0].node;
+      const bad = k.commit([
+        { op: 'removeNode', id: first },
+        { op: 'removeAsset', id: 'assets/' + first + '.wav' },
+        {
+          op: 'addNode',
+          node: {
+            id: 'broken',
+            type: 'kit.codebox',
+            code: "import { defineSubgraph, type Node } from '@unworklet/core'; export default defineSubgraph(() => ({ tick(i: { in: Node<'f32'> }) { return { out: missing } } }));",
+          },
+        },
+        { op: 'connect', from: { node: 'broken', port: 'out' }, to: { node: 'out1', port: first } },
+      ]);
+      if (!bad.ok) throw new Error(bad.error.message);
+      return first;
+    });
+    assert.equal((await waitCompiled(page)).status, 'error');
+    assert.ok(
+      await page.evaluate(
+        first =>
+          (window as unknown as K).__kit.commit([
+            {
+              op: 'setConfig',
+              node: first === 'left' ? 'right' : 'left',
+              key: 'sound',
+              value: 'assets/quiet.wav',
+            },
+          ]).ok,
+        removed,
+      ),
+    );
+    await kit(page, k => k.engine.settled());
+    const channels = (await recordOutput(page, 4800)).patch;
+    assert.ok(
+      Math.max(...channels[removed === 'left' ? 0 : 1]) > 0.24,
+      'the removed Sampler still plays',
+    );
+    assert.ok(
+      channels[removed === 'left' ? 1 : 0].every(sample => sample === 0),
+      'the remaining Sampler plays the new file',
+    );
     await page.close();
   });
 

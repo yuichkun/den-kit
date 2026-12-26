@@ -1391,14 +1391,10 @@ export class KitSession {
     }
     this.scheduleSave();
     this.keepPathsValid();
-    if (
-      opened ||
-      !ops.length ||
-      ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/'))
-    ) {
+    const assetsChanged = ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/'));
+    if (opened || !ops.length || assetsChanged) {
       this.forgetUnusedAssets();
       void this.syncAssets();
-      if (!opened && ops.length) this.engine.setAssets(this.assetLoads());
     }
     if (opened) {
       // Even identical source needs the new work's own compile, including on undo and redo.
@@ -1412,8 +1408,10 @@ export class KitSession {
     // sets it): the patch is expanded again and every AudioParam whose value moved is sent.
     if (!structural && ops.length) {
       // Other contents in a sound's place may be longer than its slot's resident holds.
-      if (ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/')))
+      if (assetsChanged) {
+        this.engine.setAssets(this.assetLoads());
         void this.growToFit();
+      }
       if (!ops.some(op => op.op === 'setValue' || (op.op === 'setField' && op.field === 'spread')))
         return;
       const g = this.generated.value;
@@ -1438,13 +1436,14 @@ export class KitSession {
     const same = fitted.hash && fitted.hash === this.generated.value.hash;
     const generated = same ? fitted : this.generateLive(false);
     this.generated.value = generated;
+    // Use the edited slots even when a Sampler and a file change together.
+    if (same || assetsChanged) this.engine.setAssets(this.assetLoads());
     if (same) {
       // The same code can mark other params stepped (a knob's unit set to note).
       const stepped = steppedParams(generated);
       for (const [name, value] of Object.entries(generated.values))
         this.engine.setParam(name, value, stepped.includes(name));
       // A sampler pointed at another sound, or an asset replaced: new samples, and a recompile only for a longer sound.
-      this.engine.setAssets(this.assetLoads());
       void this.growToFit();
       return;
     }
@@ -1563,15 +1562,13 @@ export class KitSession {
     ).map(({ slot, path }) => {
       const meta = path ? assetsOf(files)[path] : undefined;
       return {
-        event: slot.event,
-        kind: slot.kind,
+        ...slot,
         key: meta ? (meta.hash ?? meta.url ?? '') : '',
         read: () => (meta ? this.assets.read(meta) : Promise.resolve(null)),
         report: usable => {
           if (!usable && this.doc.value.files[path] === files[path])
             this.toast('warn', `Could not play "${path}". Check the file in Assets.`, path);
         },
-        capacity: slot.capacity,
       };
     });
   }
@@ -1712,7 +1709,6 @@ export class KitSession {
     try {
       await this.engine.load(artifact, {
         values: { ...g.values },
-        stepped: steppedParams(g),
         voices: !!g.voices,
         audioIn: g.audioIn,
         probes: g.probes.length,

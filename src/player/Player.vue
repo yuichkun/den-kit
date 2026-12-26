@@ -81,6 +81,8 @@ const engine = new AudioEngine({
     message.value = s === 'error' || s === 'suspended' ? text : '';
     // The audio device closed under the sound: the start button starts it on a new one.
     if (s === 'error' && state.value === 'playing') state.value = 'ready';
+    // A suspended first load may be retried by the device before a click.
+    if (s === 'running' && state.value === 'ready') void start();
   },
 });
 const partsAt = ref<string | null>(null);
@@ -322,12 +324,15 @@ async function start() {
   try {
     await engine.load(artifact, {
       values: { ...g.values },
-      stepped: steppedParams(g),
       voices: !!g.voices,
       audioIn: g.audioIn,
       probes: g.probes.length,
       assets: loads(),
     });
+    if (!engine.hasNode || !engine.running) {
+      state.value = 'ready';
+      return;
+    }
     state.value = 'playing';
     reportFirstSound();
   } catch (error) {

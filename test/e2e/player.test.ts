@@ -1281,13 +1281,24 @@ export default part({ mount(root, kit) {
       });
       const player = await h.browser.newPage();
       await player.goto(`${site}/index.html`);
+      // A device can suspend while the player is still decoding, then run again before the next click.
+      await player.evaluate(() => {
+        const decode = OfflineAudioContext.prototype.decodeAudioData;
+        OfflineAudioContext.prototype.decodeAudioData = async function (data) {
+          await new Promise<void>(resolve => ((window as any).continueDecode = resolve));
+          return decode.call(this, data);
+        };
+      });
       await player.click('[data-testid=player-start]');
-      await player.waitForFunction(
-        () =>
-          document.querySelector('[data-testid=player]')?.getAttribute('data-state') === 'playing',
-        null,
-        { timeout: 30000 },
-      );
+      await player.waitForFunction(() => !!(window as any).continueDecode);
+      await player.evaluate(() => (window as any).__player.engine.ctx.suspend());
+      await player.waitForSelector('[data-testid=player][data-state=ready]');
+      await player.evaluate(async () => {
+        await (window as any).__player.engine.ctx.resume();
+        (window as any).continueDecode();
+      });
+      await player.waitForSelector('[data-testid=player][data-state=playing]');
+      assert.equal(await player.evaluate(() => (window as any).__player.engine.hasNode), true);
       const peakAfter = (from: number, ms: number) =>
         player.evaluate(
           async ({ from, ms }) => {

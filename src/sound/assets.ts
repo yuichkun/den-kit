@@ -35,16 +35,32 @@ export interface AssetSlot {
 }
 
 /** What a slot of the running processor should hold. */
-export interface AssetLoad {
-  event: string;
-  kind: AssetSlot['kind'];
+export interface AssetLoad extends AssetSlot {
   /** Changes when the contents do (the content's hash, or the URL of a file den-kit ships); '' for nothing. */
   key: string;
   read: () => Promise<Uint8Array | null>;
   /** Whether the contents were usable, including decoding a sound after its bytes arrived. */
   report?: (usable: boolean) => void;
-  /** left and right: the frames the slot's resident holds; more are not sent. */
-  capacity?: number;
+}
+
+/**
+ * The same Sampler or codebox input can have a different event and capacity in another processor.
+ * Keep this processor's slots, including ones that no longer occur in the edited patch.
+ */
+export function updatedAssets(slots: AssetLoad[], edits: AssetLoad[]): AssetLoad[] {
+  return slots.map(slot => {
+    const edit = edits.find(
+      other =>
+        other.kind === slot.kind &&
+        other.node === slot.node &&
+        other.config === slot.config &&
+        other.path === slot.path &&
+        (slot.node !== undefined || slot.path !== undefined || other.event === slot.event),
+    );
+    return edit && edit.key !== slot.key
+      ? { ...edit, event: slot.event, capacity: slot.capacity }
+      : slot;
+  });
 }
 
 /** The frames a slot's resident holds for a sound of `frames` frames: whole chunks, at least MIN_ASSET_FRAMES, at most MAX_ASSET_FRAMES. */
@@ -155,17 +171,31 @@ export function bytesPayload(contents: Uint8Array | null) {
  * The chunks that load a channel of decoded audio into a resident of `capacity` frames, in order: the first, at 0,
  * starts the sound anew, and no audio is one empty chunk at 0, which unloads.
  */
-export function audioChunks(
+export function audioChunks(audio: Decoded | null, kind: 'left' | 'right', capacity: number) {
+  return [...streamAudio(audio, kind, capacity)];
+}
+
+/**
+ * Copy only the next chunk. Zero is an initial load. For a live edit only the last
+ * chunk in this resident's range can release a held gate, even if another edit takes over.
+ */
+export function* streamAudio(
   audio: Decoded | null,
   kind: 'left' | 'right',
   capacity: number,
-): Array<{ data: Float32Array; offset: number }> {
-  const samples = audio ? slotSamples(audio, kind, capacity) : new Float32Array();
-  if (!samples.length) return [{ data: samples, offset: 0 }];
-  const chunks: Array<{ data: Float32Array; offset: number }> = [];
-  for (let offset = 0; offset < samples.length; offset += ASSET_CHUNK_FRAMES)
-    chunks.push({ data: samples.slice(offset, offset + ASSET_CHUNK_FRAMES), offset });
-  return chunks;
+  batch = 0,
+) {
+  const end = Math.min(audio?.length ?? 0, capacity, MAX_ASSET_FRAMES);
+  if (!audio || !end) {
+    yield { data: new Float32Array(), offset: 0, batch };
+    return;
+  }
+  for (let offset = 0; offset < end; offset += ASSET_CHUNK_FRAMES)
+    yield {
+      data: slotSamples(audio, kind, Math.min(end, offset + ASSET_CHUNK_FRAMES), offset),
+      offset,
+      batch: batch && offset + ASSET_CHUNK_FRAMES < end ? -1 : batch,
+    };
 }
 
 /** The samples a slot gets from decoded audio: one channel (a mono sound's only channel for both), cut to the resident's capacity, non-finite samples as 0. */
@@ -173,12 +203,13 @@ export function slotSamples(
   audio: Decoded,
   kind: 'left' | 'right',
   capacity = MAX_ASSET_FRAMES,
+  offset = 0,
 ): Float32Array {
   const frames = Math.min(audio.length, capacity, MAX_ASSET_FRAMES);
   const out = audio
     .getChannelData(kind === 'right' && audio.numberOfChannels > 1 ? 1 : 0)
-    .slice(0, frames);
-  for (let i = 0; i < frames; i++) if (!Number.isFinite(out[i]!)) out[i] = 0;
+    .slice(offset, frames);
+  for (let i = 0; i < out.length; i++) if (!Number.isFinite(out[i]!)) out[i] = 0;
   return out;
 }
 
