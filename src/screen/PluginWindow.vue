@@ -24,8 +24,8 @@ const props = defineProps<{
   spec: PluginSpec;
   /** Notes held (the keyboard widget lights them). */
   held?: readonly number[];
-  /** The analyser a scope or meter draws (probe channel, -1: the plugin's output). */
-  analyser?: (probe: number) => AnalyserNode | null;
+  /** Scopes and meters read their own channels. Lamps and canvases read the plugin's output. */
+  analyser?: (probe: number | 'output') => AnalyserNode | null;
   /** Asset id → URL (pictures and fonts not loaded yet are left out). */
   assetUrls?: Readonly<Record<string, string>>;
   /** Keep out-of-bounds items visible while editing. */
@@ -124,7 +124,7 @@ function onNote(e: Event) {
 providePixelRatio(scale);
 // The sound, for lamps and canvases.
 const meters = shallowRef<Meters>({ level: 0, peak: 0 });
-const tap = analyserTap(() => props.analyser?.(-1) ?? null);
+const tap = analyserTap(() => props.analyser?.('output') ?? null);
 provide(LEVEL, meters);
 provide(TAP, tap);
 const wave = new Float32Array(256),
@@ -142,8 +142,10 @@ onMounted(() => {
   const tick = () => {
     for (const el of stage.value?.querySelectorAll<
       HTMLElement & { analyser?: AnalyserNode | null }
-    >('dk-scope[data-probe]') ?? [])
-      el.analyser = props.analyser?.(Number(el.dataset.probe)) ?? null;
+    >('dk-scope') ?? []) {
+      const channel = el.dataset.probe;
+      el.analyser = channel === undefined ? null : (props.analyser?.(Number(channel)) ?? null);
+    }
     const m = tap.read(wave, spectrum);
     if (
       Math.abs(m.level - meters.value.level) > 0.002 ||

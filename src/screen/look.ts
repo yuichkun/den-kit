@@ -29,7 +29,7 @@ import { CANVAS_LOAD_TIMEOUT_MS, CANVAS_TIMEOUT_MS } from './canvas-runtime.ts';
 export interface LookOptions {
   generated: ProbeList;
   assetUrls: Readonly<Record<string, string>>;
-  analyser?: (probe: number) => AnalyserNode | null;
+  analyser?: (probe: number | 'output') => AnalyserNode | null;
   /** Also return a picture of the plugin (PNG). */
   picture?: boolean;
   /** The longest side of the picture, in pixels (the design size is scaled down to fit). */

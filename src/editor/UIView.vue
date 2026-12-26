@@ -130,8 +130,6 @@ const spec = computed<PluginSpec>(() => {
         : { ...item, element: { ...item.element, rect: rects[item.id]! } };
   return { ...base, items: base.items.map(move) };
 });
-const analyser = (probe: number) =>
-  probe >= 0 ? (session.engine.probeAnalysers[probe] ?? null) : session.engine.outAnalyser;
 const scale = () => win.value?.scale ?? 1;
 /** Design pixels of a point on the screen. */
 function designPoint(clientX: number, clientY: number) {
@@ -839,7 +837,7 @@ const selectionBox = computed(() => {
         :spec="spec"
         :preview-colors="previewColors"
         :held="session.heldNotes.value"
-        :analyser="analyser"
+        :analyser="session.analyser"
         :asset-urls="session.assetUrls.value"
         :editing="edit"
         @change="onChange"

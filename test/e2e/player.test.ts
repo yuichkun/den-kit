@@ -30,7 +30,14 @@ import type { Page } from 'playwright';
 import { nodeFetch } from '../../sandbox/node.ts';
 import { answerShare, type ShareFiles } from '../../sandbox/share.ts';
 import { toneWav } from '../../src/editor/story-tone.ts';
-import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  kitRoot,
+  openKit,
+  outputPeak,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { assetName } from '../../src/work/asset-store.ts';
@@ -1172,15 +1179,16 @@ export default part({ mount(root, kit) {
 describe('the player page', () => {
   /** The starter's playable build (it has no code parts). */
   let build: Map<string, Uint8Array>;
-  before(async () => {
-    const { page } = await openKit(h);
-    await waitCompiled(page);
-    const file = entriesOf(await exportBytes(page));
-    build = new Map(
-      [...file]
+  const playable = async (page: Page) =>
+    new Map(
+      [...entriesOf(await exportBytes(page))]
         .filter(([p]) => p.startsWith('build/'))
         .map(([p, d]) => [p.slice('build/'.length), d] as const),
     );
+  before(async () => {
+    const { page } = await openKit(h);
+    await waitCompiled(page);
+    build = await playable(page);
     await page.close();
   });
   const waitPlaying = (player: Page) =>
@@ -1191,8 +1199,8 @@ describe('the player page', () => {
       { timeout: 30000 },
     );
   /** The player page, its sound started. */
-  async function playing(): Promise<Page> {
-    const site = await serve(build, ISOLATED);
+  async function playing(files = build): Promise<Page> {
+    const site = await serve(files, ISOLATED);
     const player = await h.browser.newPage();
     await player.goto(`${site}/index.html`);
     await player.click('[data-testid=player-start]');
@@ -1225,6 +1233,70 @@ describe('the player page', () => {
     player.waitForFunction(() => (window as any).__player.engine.ctx.state === 'running', null, {
       timeout: 10000,
     });
+
+  it(
+    'shows each scope and meter its own signal in Sound, UI and the player',
+    { timeout: 120000 },
+    async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      // Cross a Web Audio output's channel limit. Every signal, including silence, is distinct.
+      const levels = Array.from({ length: 34 }, (_, i) => i / 40);
+      await page.evaluate(levels => {
+        const k = (window as any).__kit;
+        const added = k.commit(
+          levels.flatMap((value, i) => {
+            const id = 'monitor' + (i + 1);
+            const panel = { x: 32 * (i % 17), y: 10 + 100 * Math.floor(i / 17), w: 28, h: 80 };
+            return [
+              { op: 'addNode', node: { id: 'level' + i, type: 'kit.value', values: { value } } },
+              { op: 'addNode', node: { id, type: i % 2 ? 'ui.meter' : 'ui.scope', panel } },
+              {
+                op: 'connect',
+                from: { node: 'level' + i, port: 'out' },
+                to: { node: id, port: 'in' },
+              },
+            ];
+          }),
+        );
+        if (!added.ok) throw new Error(added.error.message);
+      }, levels);
+      const check = (view: Page, attr: 'data-node' | 'data-widget') =>
+        view.waitForFunction(
+          ({ levels, attr }) =>
+            levels.every((value, i) => {
+              const el = document.querySelector(`[${attr}="monitor${i + 1}"] dk-scope`) as any;
+              const analyser: AnalyserNode | null = el?.analyser;
+              if (!analyser) return false;
+              const data = new Float32Array(analyser.fftSize);
+              analyser.getFloatTimeDomainData(data);
+              return Math.abs(data.at(-1)! - value) < 0.001;
+            }),
+          { levels, attr },
+        );
+      assert.equal((await waitCompiled(page)).status, 'ok');
+      await check(page, 'data-node');
+      await page.getByTestId('view-ui').click();
+      await page.evaluate(() => (window as any).__kit.engine.noteOn(48, 100));
+      await check(page, 'data-widget');
+      const files = await playable(page);
+
+      // The last good sound keeps playing, but its channels no longer describe the patch on screen.
+      await page.evaluate(() => (window as any).__kit.commit([{ op: 'removeNode', id: 'voice1' }]));
+      assert.equal((await waitCompiled(page)).status, 'error');
+      await page.waitForFunction(n => {
+        const monitors = [...document.querySelectorAll('[data-testid=ui-view] dk-scope')];
+        return monitors.length === n && monitors.every(el => (el as any).analyser === null);
+      }, levels.length);
+      assert.ok((await outputPeak(page)) > 0.01);
+      assert.deepEqual(errors, []);
+      await page.close();
+
+      const player = await playing(files);
+      await check(player, 'data-widget');
+      await player.close();
+    },
+  );
 
   it("starts the sound on a click anywhere on the page or a key press, showing the work's name and keys until then", async () => {
     const site = await serve(build, ISOLATED);

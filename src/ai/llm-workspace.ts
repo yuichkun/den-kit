@@ -1489,8 +1489,10 @@ export class LlmWorkspace {
     // Each slot holds as much of its sound as the editor's sound would: how much is known once the sound is decoded.
     const audio = await this.soundAudio(doc, first);
     const generated = generate(doc, catalog, {
+      mainOnly: true,
       assetFrames: (_, path) => audio.get(path)?.length,
     });
+    if (!generated.source) return { success: false, text: 'Connect a signal to Out to listen.' };
     const effect = generated.audioIn;
     let request: Omit<RenderRequest, 'id' | 'kind' | 'messages'>;
     const base = {

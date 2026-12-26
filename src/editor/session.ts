@@ -1244,6 +1244,12 @@ export class KitSession {
     return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
   }
 
+  /** A channel belongs only to the patch that assigned it, even while an older sound plays on. */
+  readonly analyser = (probe: number | 'output', hash = this.generated.value.hash) => {
+    if (probe === 'output') return this.engine.outAnalyser;
+    return this.engine.currentHash === hash ? (this.engine.probeAnalysers[probe] ?? null) : null;
+  };
+
   /** Look the plugin over (the screen checks) as it is drawn now; with `picture`, a PNG of it too. */
   async look(
     options: { picture?: boolean; maxBytes?: number; doc?: PatchDocument } = {},
@@ -1251,11 +1257,11 @@ export class KitSession {
     const doc = options.doc ?? this.doc.value;
     if (Object.values(doc.ui.elements).some(element => element.kind === 'code'))
       await this.codeParts?.beforeLook(doc);
+    const generated = this.generated.value;
     return lookAt(doc, catalog, {
-      generated: this.generated.value,
+      generated,
       assetUrls: this.assetUrls.value,
-      analyser: probe =>
-        probe >= 0 ? (this.engine.probeAnalysers[probe] ?? null) : this.engine.outAnalyser,
+      analyser: probe => this.analyser(probe, generated.hash),
       picture: options.picture,
       maxBytes: options.maxBytes,
       pod: this.codeParts?.source ?? null,

@@ -154,8 +154,8 @@ const assetUrls = computed(() =>
     ]),
   ),
 );
-const analyser = (probe: number) =>
-  probe >= 0 ? (engine.probeAnalysers[probe] ?? null) : engine.outAnalyser;
+const analyser = (probe: number | 'output') =>
+  probe === 'output' ? engine.outAnalyser : (engine.probeAnalysers[probe] ?? null);
 /** Tells the address of ?played= that the sound started, the first time it does. */
 const reportFirstSound = firstSoundReport(location.href);
 

@@ -26,6 +26,7 @@ import {
 
 import { readOutput, type OutputSettings } from '../work/output.ts';
 import { prepareTap, tap, type Heard, type Tap } from './tap.ts';
+import { probeOutputs } from './probes.ts';
 
 export type EngineState = 'off' | 'starting' | 'running' | 'suspended' | 'error';
 /**
@@ -166,7 +167,6 @@ export class AudioEngine {
   master: GainNode | null = null;
   rawAnalyser: AnalyserNode | null = null;
   outAnalyser: AnalyserNode | null = null;
-  probeAnalysers: AnalyserNode[] = [];
   volume = 1;
   private output: OutputSettings;
   /** Each sounding master's bypass and clip paths, including contexts still fading out. */
@@ -403,6 +403,9 @@ export class AudioEngine {
   }
   get currentHash() {
     return this.current?.artifact.hash ?? null;
+  }
+  get probeAnalysers() {
+    return (this.current && this.probes.get(this.current.node)) ?? [];
   }
 
   /**
@@ -1033,17 +1036,24 @@ export class AudioEngine {
   }
 
   // ---- Probes (scope/meter widgets) ------------------------------------------
+  // A load can fail or be superseded before its node becomes current.
+  private readonly probes = new WeakMap<Node, AnalyserNode[]>();
   private attachProbes(node: Node, count: number) {
-    this.probeAnalysers = [];
-    const out = node.outputs.probes;
-    if (!out || !count || !this.ctx) return;
-    const splitter = new ChannelSplitterNode(this.ctx, { numberOfOutputs: count });
-    out.connect(splitter);
-    for (let k = 0; k < count; k++) {
-      const a = new AnalyserNode(this.ctx, { fftSize: 1024 });
-      splitter.connect(a, k);
-      this.probeAnalysers.push(a);
+    const ctx = this.ctx;
+    if (!ctx || !count) return;
+    const probes: AnalyserNode[] = [];
+    for (const { name, offset, channels } of probeOutputs(count)) {
+      const out = node.outputs[name];
+      if (!out) continue;
+      const splitter = new ChannelSplitterNode(ctx, { numberOfOutputs: channels });
+      out.connect(splitter);
+      for (let k = 0; k < channels; k++) {
+        const a = new AnalyserNode(ctx, { fftSize: 1024 });
+        splitter.connect(a, k);
+        probes[offset + k] = a;
+      }
     }
+    this.probes.set(node, probes);
   }
 
   // ---- Test input for effect patches -------------------------------------------

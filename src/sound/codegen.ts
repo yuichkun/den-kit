@@ -24,6 +24,7 @@
 //   den's own final audio paths, so tiny values are never flushed needlessly.
 import { isParamInput, defaultValue, type Catalog, type PortDef } from '../work/catalog.ts';
 import { inlineCodebox } from './codebox.ts';
+import { probeOutputs } from './probes.ts';
 import { ASSET_BYTES, ASSET_CHUNK_FRAMES, assetCapacity, type AssetSlot } from './assets.ts';
 import { hasErrors, type Issue } from '../work/issues.ts';
 import { flatten, mapIssue, type FlattenOptions } from '../work/parts.ts';
@@ -124,6 +125,8 @@ interface OutRef {
 }
 
 export interface GenerateOptions extends FlattenOptions {
+  /** An offline listen needs no full-length buffer for each scope and meter. */
+  mainOnly?: boolean;
   /**
    * The frames an audio asset slot's sound has (its event, the asset's path; '' for none), when known: the slot's
    * resident holds that many (assetCapacity). Unknown: the least a resident holds.
@@ -192,10 +195,14 @@ export function generate(
   const kind = (id: NodeId) => def(id).kind;
   const live = (id: NodeId) => analysis.live.has(id);
   const outNode = Object.values(doc.nodes).find(n => n.type === 'kit.out' && live(n.id));
-  const probeNodes = Object.values(doc.nodes)
-    .filter(n => (n.type === 'ui.scope' || n.type === 'ui.meter') && live(n.id))
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .slice(0, 8);
+  // The player rebuilds this list from the work, possibly in another locale.
+  const probeNodes = options.mainOnly
+    ? []
+    : Object.keys(doc.nodes)
+        .filter(id => (node(id).type === 'ui.scope' || node(id).type === 'ui.meter') && live(id))
+        .sort()
+        .map(node);
+  const ports = probeOutputs(probeNodes.length);
   if (!outNode && !probeNodes.length)
     return empty([
       {
@@ -862,10 +869,12 @@ export function generate(
           w.push('health.emitIf(bad.and(healthBad.read().not()), { code: 1 });');
           w.push('healthBad.write(bad);');
         }
-        probeNodes.forEach((probe, channel) => {
-          w.push(
-            `probes.ch(${channel}).at(i).write(${inputExpr(probe, catalog.inputs(probe)[0]!, 'global')});`,
-          );
+        ports.forEach(({ offset, channels }, index) => {
+          for (let channel = 0; channel < channels; channel++) {
+            const probe = probeNodes[offset + channel]!;
+            const signal = inputExpr(probe, catalog.inputs(probe)[0]!, 'global');
+            w.push(`probes[${index}].ch(${channel}).at(i).write(${signal});`);
+          }
         });
         w.push('panic.write(false);');
         for (const asset of assets)
@@ -1002,8 +1011,14 @@ export function generate(
     if (codeboxIds.length) out.push('boxResets.length = 0;');
     if (outNode) out.push("const output = audioOutput({ channels: 2, name: 'main' });");
     if (audioIn) out.push("const input = audioInput({ channels: 2, name: 'main' });");
-    if (probeNodes.length)
-      out.push(`const probes = audioOutput({ channels: ${probeNodes.length}, name: 'probes' });`);
+    if (ports.length) {
+      out.push('const probes = [');
+      out.indent(() => {
+        for (const { channels, name } of ports)
+          out.push(`audioOutput({ channels: ${channels}, name: '${name}' }),`);
+      });
+      out.push('];');
+    }
     out.push(
       "const panic = state.bool(false).expose({ name: 'kit_panic', snapshot: 'transient' });",
     );

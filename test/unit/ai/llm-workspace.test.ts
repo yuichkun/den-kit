@@ -441,6 +441,19 @@ describe('LlmWorkspace', () => {
     ).toMatch(/not a codebox/);
   });
 
+  it('kit_listen renders only the plugin output, even with a meter on the patch', async () => {
+    const meter: Intent = { op: 'addNode', node: { id: 'meter', type: 'ui.meter' } };
+    const doc = applyIntents(starter('bass', catalog), [meter], catalog).doc;
+    const { ws, renders } = workspace({}, doc);
+    expect((await ws.call('kit_listen', {})).success).toBe(true);
+    expect(renders[0]!.source).toContain("name: 'main'");
+    expect(renders[0]!.source).not.toContain("name: 'probes'");
+
+    const onlyMeter = workspace({}, applyIntents(emptyDocument(), [meter], catalog).doc);
+    expect((await onlyMeter.ws.call('kit_listen', {})).success).toBe(false);
+    expect(onlyMeter.renders).toHaveLength(0);
+  });
+
   it('kit_listen renders the live patch with the right phrase (or test input for effects)', async () => {
     const { ws, renders } = workspace();
     const r = await ws.call('kit_listen', { phrase: 'chord', seconds: 3 });
