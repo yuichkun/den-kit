@@ -5,6 +5,7 @@
 // says what changed (docs/principles.md, principle 3); undoing an AI request
 // keeps what someone else changed after the request touched it.
 import type { ResolvedOp } from './ops.ts';
+import type { PatchNode, PortRef, PortSpec } from './schema.ts';
 
 export type ChangeKey = string;
 /** When an author last read the work: one revision for all of it, or one for each key. */
@@ -19,26 +20,55 @@ export interface Change {
   label: string;
 }
 
+const input = ({ node, port }: PortRef) => `node:${node}/in:${port}`;
+const output = ({ node, port }: PortRef) => `node:${node}/out:${port}`;
+
+/** Publishing occupies an input like a cable. An axis uses a control's output, not its current value. */
+function controlKeys({ binding, xyBindings }: Pick<PatchNode, 'binding' | 'xyBindings'>) {
+  if (binding) return [input(binding)];
+  if (xyBindings) return [xyBindings.x, xyBindings.y].map(node => output({ node, port: 'out' }));
+  return [];
+}
+
+/** Only ports added, removed or retyped affect existing connections. */
+export function changedPortIds(before: PortSpec[], after: PortSpec[]) {
+  const missing = (a: PortSpec[], b: PortSpec[]) =>
+    a.filter(p => !b.some(q => q.id === p.id && q.type === p.type)).map(p => p.id);
+  return [...new Set([...missing(before, after), ...missing(after, before)])];
+}
+
+const inputKeys = (node: string, ids: string[]) =>
+  ids.flatMap(port => [input({ node, port }), `node:${node}/value:${port}`]);
+
 /** The parts of the work an operation changes. */
 export function keysOf(op: ResolvedOp): ChangeKey[] {
   switch (op.op) {
     case 'addNode':
     case 'removeNode':
-      return [`node:${op.node.id}`];
+      return [`node:${op.node.id}`, ...controlKeys(op.node)];
     case 'addEdge':
     case 'removeEdge':
-      return [
-        `edge:${op.edge.id}`,
-        `node:${op.edge.from.node}/out:${op.edge.from.port}`,
-        `node:${op.edge.to.node}/in:${op.edge.to.port}`,
-      ];
+      return [`edge:${op.edge.id}`, output(op.edge.from), input(op.edge.to)];
     case 'setValue':
       return [`node:${op.node}/value:${op.port}`];
     case 'setConfig':
-      return [`node:${op.node}/config:${op.key}`];
-    case 'setField':
+      return [`node:${op.node}/config:${op.key}`, ...inputKeys(op.node, op.changedInputs ?? [])];
+    case 'setField': {
       // A use's ports and defaults come from its part definition.
-      return op.field === 'iface' ? [] : [`node:${op.node}/${op.field}`];
+      if (op.field === 'iface') return [];
+      const keys = [`node:${op.node}/${op.field}`];
+      if (op.field === 'binding' || op.field === 'xyBindings')
+        for (const value of [op.from, op.to]) keys.push(...controlKeys({ [op.field]: value }));
+      if (op.field === 'patchOnly') keys.push(output({ node: op.node, port: 'out' }));
+      if (op.field === 'ports') {
+        const from = op.from as PatchNode['ports'];
+        const to = op.to as PatchNode['ports'];
+        keys.push(...inputKeys(op.node, changedPortIds(from?.inputs ?? [], to?.inputs ?? [])));
+        for (const port of changedPortIds(from?.outputs ?? [], to?.outputs ?? []))
+          keys.push(output({ node: op.node, port }));
+      }
+      return [...new Set(keys)];
+    }
     case 'setDoc':
       return [`doc/${op.field}`];
     case 'setSize':

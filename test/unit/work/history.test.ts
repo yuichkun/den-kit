@@ -138,6 +138,51 @@ describe('undo steps', () => {
     expect(w.state.history.size).toBe(4);
   });
 
+  it('publishing uses the input but does not split a drag of its value', () => {
+    const w = work();
+    const binding = { node: 'filter1', port: 'cutoff' };
+    const knob: Intent = { op: 'addNode', node: { id: 'dial', type: 'ui.knob', binding } };
+    const seen = w.state.doc.revision;
+    const cable: Intent = { op: 'connect', from: { node: 'osc1', port: 'out' }, to: binding };
+    expect(w.edit([cable], PERSON).ok).toBe(true);
+    expect(w.edit([{ op: 'disconnectInput', to: binding }], PERSON).ok).toBe(true);
+    expect(w.edit([knob], lead, { seen })).toMatchObject({
+      ok: false,
+      error: { code: 'conflict' },
+    });
+
+    const read = w.state.doc.revision;
+    const drag = (value: number) =>
+      w.edit([{ op: 'setValue', ...binding, value }], PERSON, { gesture: 'cutoff' });
+    expect(drag(300).ok).toBe(true);
+    expect(w.edit([knob], lead, { group: 'rq1', seen: read }).ok).toBe(true);
+    expect(drag(600).ok).toBe(true);
+    expect(
+      w.state.history
+        .entries()
+        .slice(-2)
+        .map(t => t.group ?? t.gesture),
+    ).toEqual(['rq1', 'cutoff']);
+  });
+
+  it('leaves the stack intact if replay would orphan a binding missing from the log', () => {
+    const w = work();
+    expect(w.edit([{ op: 'addNode', node: { id: 'drive', type: 'den.drive' } }], lead).ok).toBe(
+      true,
+    );
+    const binding = { node: 'drive', port: 'gain' };
+    const { doc } = applyIntents(
+      w.state.doc,
+      [{ op: 'addNode', node: { id: 'dial', type: 'ui.knob', binding } }],
+      catalog,
+    );
+    const { history } = w.state;
+    expect(history.undo(doc, { catalog })).toHaveProperty('error');
+    expect(history.size).toBe(1);
+    expect(history.canRedo).toBe(false);
+    expect(doc.nodes.drive).toBeDefined();
+  });
+
   it('a drag does not become one step across an AI edit of the same thing; undoing everything gives back the start', () => {
     const w = work();
     const start = value(w.state.doc, 'filter1', 'cutoff');

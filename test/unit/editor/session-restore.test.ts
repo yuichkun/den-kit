@@ -4,11 +4,13 @@ import { describe, expect, it } from 'vite-plus/test';
 import { hostRecords } from '../../../src/editor/records.ts';
 import { KitSession, RECORD_PREFIX, type StorageLike } from '../../../src/editor/session.ts';
 import type { Storage } from '../../../src/host/index.ts';
+import { pluginSpec } from '../../../src/screen/build.ts';
+import { controlFor } from '../../../src/screen/controls.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { AssetStore } from '../../../src/work/asset-store.ts';
 import { sha256 } from '../../../src/work/files.ts';
 import { hashString } from '../../../src/work/hash.ts';
-import { applyIntents } from '../../../src/work/ops.ts';
+import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import { emptyDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { WORK_FILE_FORMAT, WORK_FILE_VERSION, writeWorkFile } from '../../../src/work/work-file.ts';
@@ -208,6 +210,180 @@ describe.each(['work file', 'patch text'] as const)('importing %s', source => {
       'Dropped a malformed cable.',
     ]);
   });
+});
+
+describe('opening a work after undoing a request that crossed a manual edit', () => {
+  const drive: Intent = { op: 'addNode', node: { id: 'drive1', type: 'den.drive' } };
+  const box: Intent = { op: 'addNode', node: { id: 'box1', type: 'kit.codebox' } };
+  const input: Intent = {
+    op: 'setCode',
+    node: 'box1',
+    code: `import { defineSubgraph, type Node } from '@unworklet/core';
+export default defineSubgraph(() => ({
+  tick(i: { in: Node<'f32'>; level: Node<'f32'> }) { return { out: i.in.mul(i.level) }; },
+}));`,
+    ports: {
+      inputs: [
+        { id: 'in', type: 'signal' },
+        { id: 'level', type: 'signal' },
+      ],
+      outputs: [{ id: 'out', type: 'signal' }],
+    },
+  };
+  const axes = { x: 'knob1', y: 'knob2' };
+  const panel = { x: 12, y: 16, w: 128, h: 128 };
+  type Step = Intent | ((s: KitSession) => Intent[]);
+  const knob =
+    (node: string, port: string, publish = true): Step =>
+    s =>
+      controlFor(s.doc.value, catalog, { node, port, publish }).intents;
+  const published =
+    (id: string, type: string, port: string): Step =>
+    () => [
+      { op: 'addNode', node: { id, type } },
+      {
+        op: 'addNode',
+        node: { id: 'knob1', type: 'ui.knob', panel, binding: { node: id, port } },
+      },
+    ];
+  const filter = published('filter2', 'den.filter', 'resonance');
+  const scenarios: Record<string, { setup?: Step; request: Step[]; edit: Step }> = {
+    'publish the input of a new module': { request: [drive], edit: knob('drive1', 'gain') },
+    'publish a disconnected input': {
+      request: [{ op: 'disconnectInput', to: { node: 'cut1', port: 'octaves' } }],
+      edit: knob('cut1', 'octaves'),
+    },
+    'publish a new codebox input': { setup: box, request: [input], edit: knob('box1', 'level') },
+    'publish an input renamed by a second codebox edit': {
+      setup: box,
+      request: [
+        {
+          ...input,
+          code: input.code.replaceAll('level', 'mix'),
+          ports: {
+            ...input.ports!,
+            inputs: [
+              { id: 'in', type: 'signal' },
+              { id: 'mix', type: 'signal' },
+            ],
+          },
+        },
+        { ...input, renames: { inputs: { mix: 'level' } } },
+      ],
+      edit: knob('box1', 'level'),
+    },
+    'publish an input added by a setting': {
+      setup: { op: 'addNode', node: { id: 'mixer1', type: 'kit.mix' } },
+      request: [{ op: 'setConfig', node: 'mixer1', key: 'channels', value: 5 }],
+      edit: knob('mixer1', 'level5'),
+    },
+    'wire a new codebox input': {
+      setup: box,
+      request: [input],
+      edit: knob('box1', 'level', false),
+    },
+    'assign two new wired knobs to a pad': {
+      setup: { op: 'addNode', node: { id: 'pad1', type: 'ui.xy', panel } },
+      request: [knob('filter1', 'resonance', false), knob('gain1', 'gain', false)],
+      edit: { op: 'setXYBindings', node: 'pad1', bindings: axes },
+    },
+    'add a pad for two new published knobs': {
+      request: [drive, knob('drive1', 'gain'), knob('gain1', 'gain')],
+      edit: { op: 'addNode', node: { id: 'pad1', type: 'ui.xy', panel, xyBindings: axes } },
+    },
+    'republish an input after removing a knob linked to a pad': {
+      setup: () => [
+        {
+          op: 'addNode',
+          node: { id: 'axisX', type: 'ui.knob', panel, binding: { node: 'gain1', port: 'gain' } },
+        },
+        { op: 'addNode', node: { id: 'axisY', type: 'ui.knob', panel } },
+        {
+          op: 'addNode',
+          node: { id: 'pad1', type: 'ui.xy', panel, xyBindings: { x: 'axisX', y: 'axisY' } },
+        },
+      ],
+      request: [{ op: 'removeNode', id: 'axisX' }],
+      edit: knob('gain1', 'gain'),
+    },
+    'rename a delay knob published with its module': {
+      request: [published('echo1', 'den.delayFx', 'mix')],
+      edit: { op: 'setLabel', node: 'knob1', label: 'Manual mix' },
+    },
+    'rename a filter knob published with its module': {
+      request: [filter],
+      edit: { op: 'setLabel', node: 'knob1', label: 'Peak' },
+    },
+    'move a filter knob published with its module': {
+      request: [filter],
+      edit: { op: 'setRect', id: 'knob1', rect: { ...panel, x: 200 } },
+    },
+  };
+  it('keeps only the moved control and its target from the same batch', () => {
+    const s = session(memoryStorage());
+    s.restore();
+    const start = s.doc.value;
+    const ai = { author: { kind: 'ai-llm', take: 'rq' }, group: 'rq' } as const;
+    const control = (id: string, node: string): Intent => ({
+      op: 'addNode',
+      node: { id, type: 'ui.knob', panel, binding: { node, port: 'gain' } },
+    });
+    expect(s.commit([control('discard', 'gain1'), drive, control('keep', 'drive1')], ai).ok).toBe(
+      true,
+    );
+    expect(s.commit([{ op: 'setRect', id: 'keep', rect: { ...panel, x: 200 } }]).ok).toBe(true);
+    expect(s.commit([{ op: 'setLabel', node: 'osc1', label: 'Saw' }], ai).ok).toBe(true);
+    const end = s.doc.value;
+    s.undo();
+    expect(s.doc.value.ui.order).toEqual(['keep']);
+    expect(s.doc.value.nodes.discard).toBeUndefined();
+    expect(s.doc.value.nodes.drive1).toBeDefined();
+    s.undo();
+    expect(s.doc.value).toEqual({ ...start, revision: s.doc.value.revision });
+    s.redo();
+    expect(s.doc.value.ui.order).toEqual(['keep']);
+    s.redo();
+    expect(s.doc.value).toEqual({ ...end, revision: s.doc.value.revision });
+  });
+
+  for (const [name, { setup, request, edit }] of Object.entries(scenarios))
+    it(name, () => {
+      const storage = memoryStorage();
+      const s = session(storage);
+      s.restore('bass');
+      const snapshot = () => ({ ...s.doc.value, revision: 0 });
+      function commit(step: Step, ai = false) {
+        const result = s.commit(
+          typeof step === 'function' ? step(s) : [step],
+          ai ? { author: { kind: 'ai-llm', take: 'request' }, group: 'request' } : {},
+        );
+        if (!result.ok) throw result.error;
+      }
+      if (setup) commit(setup);
+      const start = snapshot();
+      for (const step of request) commit(step, true);
+      commit(edit);
+      const manual = snapshot();
+      commit({ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }, true);
+      const end = snapshot();
+
+      expect(s.undo()?.group).toBe('request');
+      expect(snapshot()).toEqual(manual);
+      expect(s.toasts.value.at(-1)?.text).toContain('Undone, except');
+      pluginSpec(s.doc.value, catalog, s.generated.value);
+      s.saveNow();
+      const reopened = session(storage);
+      expect(reopened.restore()).toBe(true);
+      expect(reopened.doc.value).toEqual(s.doc.value);
+      expect(reopened.commit([{ op: 'addNode', node: { type: 'kit.gain' } }]).ok).toBe(true);
+
+      s.undo();
+      expect(snapshot()).toEqual(start);
+      s.redo();
+      expect(snapshot()).toEqual(manual);
+      s.redo();
+      expect(snapshot()).toEqual(end);
+    });
 });
 
 describe('opening the saved work', () => {

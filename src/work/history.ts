@@ -12,6 +12,7 @@
 // else changed the same thing later: that later change is kept and reported,
 // and the operation it kept joins the later step, so undoing every step always
 // gives back the work as it was before them.
+import { checkBindings } from './bindings.ts';
 import type { Catalog } from './catalog.ts';
 import { WORK_LIMITS } from './files.ts';
 import {
@@ -238,32 +239,49 @@ export class History {
     if (!tx) return null;
     const author = authorLabel(tx.author);
     const stamps = stampsOf(tx);
-    const inverse: ResolvedOp[] = [];
-    const undone: ResolvedOp[] = [];
     const kept = new Map<ChangeKey, Change>();
-    const left: Array<{ op: ResolvedOp; stamp: number }> = [];
+    // The earliest step that needs each operation also takes its prerequisites.
+    // Plan this before applying anything, so a refused undo changes no history.
+    const left = new Map<number, number>();
+    const keep = (i: number, host: number) => {
+      if (left.has(i) && left.get(i)! <= host) return;
+      left.set(i, host);
+      for (const j of prerequisites(tx.ops, stamps, i)) keep(j, host);
+    };
     for (let i = tx.ops.length - 1; i >= 0; i--) {
       const op = tx.ops[i]!;
       // The step's own operations (a carried one's included) never hold each other back.
       const later = this.changes.standing([op], stamps[i]!, author, txIds(tx));
-      if (later.length) {
-        for (const { key, change } of later) kept.set(key, change);
-        left.push({ op, stamp: stamps[i]! });
-        continue;
-      }
-      inverse.push(invert(op));
-      undone.unshift(op);
+      if (!later.length) continue;
+      for (const { key, change } of later) kept.set(key, change);
+      const keys = keysOf(op);
+      const host = this.undoStack.findIndex(
+        t =>
+          t !== tx &&
+          t.ops.some(
+            (o, j) =>
+              stampsOf(t)[j]! > stamps[i]! && keysOf(o).some(k => keys.some(c => overlaps(k, c))),
+          ),
+      );
+      keep(i, host);
     }
+    const undone = tx.ops.filter((_, i) => !left.has(i));
+    const inverse = undone.map(invert).reverse();
     let next: PatchDocument;
     try {
       next = applyResolvedOps(doc, inverse, options.catalog);
+      if (options.catalog) checkBindings(next, options.catalog);
     } catch {
       return { error: dependsOn(tx) };
     }
     const problem = options.check?.(next);
     if (problem) return { error: dependsOn(tx) };
     this.undoStack.pop();
-    for (const { op, stamp } of left.reverse()) this.carry(op, stamp, txIds(tx));
+    tx.ops.forEach((op, i) => {
+      const host = left.get(i);
+      if (host !== undefined && host >= 0)
+        this.carry(this.undoStack[host]!, op, stamps[i]!, txIds(tx));
+    });
     const redo = { ...tx, ops: undone, stamps: undone.map(() => next.revision) };
     this.redoStack.push(redo);
     this.changes.record(
@@ -285,14 +303,7 @@ export class History {
    * thing joins the earliest of those steps, so that undoing it takes the
    * operation back too and undoing everything gives back the work before both.
    */
-  private carry(op: ResolvedOp, stamp: number, from: readonly string[]) {
-    const keys = keysOf(op);
-    const host = this.undoStack.find(t =>
-      t.ops.some(
-        (o, i) => stampsOf(t)[i]! > stamp && keysOf(o).some(k => keys.some(c => overlaps(k, c))),
-      ),
-    );
-    if (!host) return;
+  private carry(host: Transaction, op: ResolvedOp, stamp: number, from: readonly string[]) {
     const ops = [...host.ops, op];
     const all = [...stampsOf(host), stamp];
     const order = ops.map((_, i) => i).sort((a, b) => all[a]! - all[b]!);
@@ -331,6 +342,55 @@ export class History {
     this.redoStack = [];
     this.changes.clear();
   }
+}
+
+/** Which operations in the same request a kept operation needs, even within one commit. */
+function prerequisites(ops: ResolvedOp[], stamps: number[], i: number): number[] {
+  const op = ops[i]!;
+  const needed: number[] = [];
+  if (
+    op.op === 'addNode' ||
+    op.op === 'removeNode' ||
+    op.op === 'addEdge' ||
+    (op.op === 'setField' && (op.field === 'xyBindings' || op.field === 'binding'))
+  ) {
+    // A removal needs the operations that detached cables, bindings or axes
+    // from that node. An addition needs the ports after its own key.
+    const keys = keysOf(op);
+    const references = op.op === 'removeNode' ? [keys[0]!] : keys.slice(1);
+    if (!references.length) return [];
+    for (let j = 0; j < i; j++) {
+      const prior = ops[j]!;
+      // Other cables sharing the same output can go.
+      if (
+        op.op === 'addEdge' &&
+        (prior.op === 'addEdge' || prior.op === 'removeEdge') &&
+        (prior.edge.to.node !== op.edge.to.node || prior.edge.to.port !== op.edge.to.port)
+      )
+        continue;
+      if (keysOf(prior).some(k => references.some(r => overlaps(k, r)))) needed.push(j);
+    }
+  }
+  if (
+    (op.op === 'setField' && op.field === 'ports') ||
+    (op.op === 'setConfig' && op.changedInputs)
+  ) {
+    // A declaration replaces the whole previous one. Keep earlier writes to it,
+    // its code, and the defaults and connections moved in the same commit.
+    const [field, ...ports] = keysOf(op);
+    const writes = op.op === 'setField' ? [field, `node:${op.node}/code`] : [field];
+    ops.forEach((other, j) => {
+      if (j < i && keysOf(other).some(k => writes.includes(k))) needed.push(j);
+      if (
+        other.op !== 'addNode' &&
+        j !== i &&
+        stamps[i] === stamps[j] &&
+        keysOf(other).some(k => ports.includes(k))
+      )
+        needed.push(j);
+    });
+  }
+  return needed;
 }
 
 const stampsOf = (tx: Transaction) => tx.stamps ?? tx.ops.map(() => tx.baseRevision + 1);

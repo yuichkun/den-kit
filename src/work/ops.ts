@@ -13,6 +13,7 @@ import {
   type ConfigDef,
 } from './catalog.ts';
 import { checkBindings, controlFamily, controlTarget, type ControlType } from './bindings.ts';
+import { changedPortIds } from './changes.ts';
 import { createsCycle } from './scope.ts';
 import { OpError, fail } from './op-error.ts';
 import { CODEBOX_TEMPLATE } from './codebox-template.ts';
@@ -298,6 +299,8 @@ export type ResolvedOp =
       key: string;
       from: ConfigValue | undefined;
       to: ConfigValue | undefined;
+      /** Inputs whose availability depends on this setting. */
+      changedInputs?: PortId[];
     }
   | { op: 'setField'; node: NodeId; field: Field; from: unknown; to: unknown }
   | { op: 'setDoc'; field: 'name' | 'theme'; from: string; to: string }
@@ -610,7 +613,7 @@ export function invertAll(ops: readonly ResolvedOp[]): ResolvedOp[] {
   return [...ops].reverse().map(invert);
 }
 
-/** Replay resolved ops (undo/redo). With a catalog, derive part interfaces from the resulting work. */
+/** Replay resolved ops (undo/redo). A partial undo can leave a different set of controls on the plugin. */
 export function applyResolvedOps(
   base: PatchDocument,
   ops: readonly ResolvedOp[],
@@ -626,6 +629,15 @@ export function applyResolvedOps(
     ops.findLastIndex(op => op.op === 'addNode'),
   );
   if (catalog && Object.keys(doc.parts).length) refreshInterfaces(doc, catalog);
+  if (
+    catalog &&
+    ops.some(
+      o =>
+        (o.op === 'setUi' && o.field === 'order') ||
+        ((o.op === 'addNode' || o.op === 'removeNode') && o.node.panel),
+    )
+  )
+    doc.ui.order = stackOrder(doc.ui, placedWidgets(doc, catalog));
   doc.revision = base.revision + 1;
   return doc;
 }
@@ -1017,13 +1029,21 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]): void {
       const to = intent.value ?? undefined;
       checkAssetConfig(draft, c, to);
       if (node.config[c.id] === to) return;
-      draft.apply({
+      const edit: ResolvedOp = {
         op: 'setConfig',
         node: node.id,
         key: c.id,
         from: node.config[c.id],
         to,
-      });
+      };
+      draft.apply(edit);
+      if (typeof def.inputs === 'function') {
+        const changed = changedPortIds(
+          catalog.inputs(node),
+          catalog.inputs(draft.doc.nodes[node.id]!),
+        );
+        if (changed.length) edit.changedInputs = changed;
+      }
       if (!node.binding) pruneAfterPortChange(draft, node.id);
       return;
     }
