@@ -106,6 +106,8 @@ export interface ConfigDef {
   default?: ConfigValue;
   /** Effective value in a saved node without this setting. New nodes store the default. */
   whenMissing?: ConfigValue;
+  /** Recover an invalid saved setting before resolving the node's ports. Edits still reject it. */
+  repair?: (value: ConfigValue) => ConfigValue;
   /** What the inspector shows in an empty number field. */
   placeholder?: string;
   min?: number;

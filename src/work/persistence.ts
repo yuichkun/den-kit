@@ -2,7 +2,7 @@
 // Imports require the patch's main sections. Recovery reads what it can.
 // Unknown versions are refused, and individual repairs are reported.
 import { checkBindings } from './bindings.ts';
-import type { Catalog } from './catalog.ts';
+import { checkConfigValue, type Catalog } from './catalog.ts';
 import { hashString, canonicalJson } from './hash.ts';
 import type { Issue } from './issues.ts';
 import {
@@ -329,8 +329,9 @@ export function parseDocument(
     }
     if (def) {
       // Drop config keys and values the block does not know (report them). A part's inputs are known once its definition is read.
-      for (const k of Object.keys(node.config))
-        if (!def.config.some(c => c.id === k)) {
+      for (const [k, value] of Object.entries(node.config)) {
+        const setting = def.config.find(c => c.id === k);
+        if (!setting) {
           delete node.config[k];
           report.push({
             severity: 'warning',
@@ -338,7 +339,19 @@ export function parseDocument(
             node: id,
             message: `Dropped unknown config "${k}".`,
           });
+        } else if (setting.repair) {
+          const reason = checkConfigValue(setting, value);
+          if (!reason) continue;
+          const repaired = setting.repair(value);
+          node.config[k] = repaired;
+          report.push({
+            severity: 'warning',
+            code: 'repaired-config',
+            node: id,
+            message: `Set ${def.title} ${id}'s ${k} to ${repaired} because ${reason}.`,
+          });
         }
+      }
       if (def.kind !== 'part') dropUnknownValues(node, catalog, report);
     }
     if (raw.stepped !== undefined) {
