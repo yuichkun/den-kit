@@ -77,31 +77,16 @@ export function spreadValue(
   port: PortDef,
   path: readonly number[] = [k],
 ): number {
-  let v = base;
-  switch (spread.kind) {
-    case 'range':
-    case 'random': {
-      const t = spread.kind === 'range' ? position(k, n) : 2 * random01(spread.seed ?? 1, path) - 1;
-      const offset = (spread.amount ?? 0) * t;
-      v = port.scale === 'log' && base > 0 ? base * 2 ** offset : base + offset;
-      break;
-    }
-    case 'harmonic':
-      v = base * (k + 1);
-      break;
-    case 'each':
-      v = spread.values?.[k] ?? base;
-      break;
-  }
+  const { knobScale, knobOffset, logDraw } = spreadShape(spread, k, n, port, base, path);
+  const v = base * knobScale + knobOffset + logDraw;
   return Number.isFinite(v) ? clampPortValue(port, v) : base;
 }
 
 /**
- * What copy k of n does to a cable (or a control) coming into a spread knob:
- * the same moves as on the knob's own value, made on what comes in — a log
- * knob (frequency, time) is multiplied (2^offset octaves; harmonics ×(k+1)),
- * any other gets the offset added; drawn values keep their distance from the
- * knob's own value `base`.
+ * What copy k of n does to the signal x and its reference knob b.
+ * A drawing moves with x - b on a linear knob and x / b on a positive
+ * log knob. Keep those two contributions separate so the entire mapping
+ * crossfades, including the additive fallback when drawing down to zero.
  */
 export function spreadShape(
   spread: Spread,
@@ -110,26 +95,45 @@ export function spreadShape(
   port: PortDef,
   base: number,
   path: readonly number[] = [k],
-): { scale: number; offset: number } {
+) {
   const log = port.scale === 'log';
+  // Keep the same denominator when moving between a log drawing and
+  // another pattern at the same reference, so the two gains crossfade.
+  const divisor = base > 0 ? base : 1;
+  const same = {
+    scale: 1,
+    offset: 0,
+    knobScale: 1,
+    knobOffset: 0,
+    linearDraw: 0,
+    logDraw: 0,
+    numerator: 0,
+    divisor,
+  };
   switch (spread.kind) {
     case 'range':
     case 'random': {
       const t = spread.kind === 'range' ? position(k, n) : 2 * random01(spread.seed ?? 1, path) - 1;
       const offset = (spread.amount ?? 0) * t;
-      return log ? { scale: 2 ** offset, offset: 0 } : { scale: 1, offset };
+      if (!log) return { ...same, offset, knobOffset: offset };
+      // A log cable always multiplies. A stored knob at or below zero
+      // falls back to addition, including as the next drawing's reference.
+      const scale = 2 ** offset;
+      return base > 0
+        ? { ...same, scale, knobScale: scale }
+        : { ...same, scale, knobOffset: offset };
     }
     case 'harmonic':
-      return { scale: k + 1, offset: 0 };
+      return { ...same, scale: k + 1, knobScale: k + 1 };
     case 'each': {
       const v = spread.values?.[k];
-      if (v === undefined || !Number.isFinite(v)) return { scale: 1, offset: 0 };
-      return log && base > 0 && v > 0
-        ? { scale: v / base, offset: 0 }
-        : { scale: 1, offset: v - base };
+      if (v === undefined || !Number.isFinite(v)) return same;
+      const drawn = { ...same, scale: 0, knobScale: 0 };
+      if (log && v > 0) return { ...drawn, logDraw: v, numerator: base > 0 ? v : 1 };
+      return { ...drawn, offset: v, knobOffset: v, linearDraw: 1 };
     }
   }
-  return { scale: 1, offset: 0 };
+  return same;
 }
 
 /** The furthest a spread may reach, either way: 10 octaves on a log knob, the knob's whole range otherwise. */

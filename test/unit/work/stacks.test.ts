@@ -89,6 +89,7 @@ describe('the rules of a stack', () => {
       'ui.knob',
       'kit.comment',
       'kit.splay',
+      'kit.stackSpread',
       'kit.stackSum',
       'kit.partIn',
       'nope.missing',
@@ -475,6 +476,69 @@ describe('expanding copies', () => {
         .node;
     expect([0, 1, 2].map(k => f.nodes[rateInto(k)]!.values.scale)).toEqual([0.5, 1, 2]);
     expect(validate(wired, catalog).issues.filter(i => i.severity === 'error')).toEqual([]);
+  });
+  it('a cable follows the spreads of nested uses and their module, from the outside in, live', () => {
+    const ids = ['noise1', 'svf1'];
+    const doc = apply(
+      rain(2),
+      { op: 'makePart', ids, name: 'Outer' },
+      { op: 'makePart', ids, name: 'Inner' },
+      { op: 'setCount', node: 'outer1', count: 2 },
+      { op: 'setValue', node: 'outer1', port: 'q', value: 3 },
+      { op: 'setSpread', node: 'outer1', port: 'q', spread: { kind: 'range', amount: 1 } },
+      { op: 'setCount', node: 'inner1', count: 2 },
+      { op: 'setSpread', node: 'inner1', port: 'q', spread: { kind: 'harmonic' } },
+      { op: 'setSpread', node: 'svf1', port: 'q', spread: { kind: 'random', amount: 1, seed: 9 } },
+      { op: 'addNode', node: { id: 'v1', type: 'kit.value', values: { value: 3 } } },
+      { op: 'connect', from: { node: 'v1', port: 'out' }, to: { node: 'outer1', port: 'q' } },
+    ).doc;
+    const g = generate(doc, catalog);
+    expect(g.source).not.toBe('');
+    const drawn = apply(doc, {
+      op: 'setSpread',
+      node: 'svf1',
+      port: 'q',
+      spread: { kind: 'each', values: [5, 6] },
+    });
+    expect(drawn.ops.some(isStructural)).toBe(false);
+    expect(generate(drawn.doc, catalog).hash).toBe(g.hash);
+    const retuned = apply(
+      doc,
+      { op: 'updatePart', part: 'inner', ranges: { q: { min: 0.5, max: 10, scale: 'log' } } },
+      { op: 'setValue', node: 'outer1', port: 'q', value: 4 },
+      { op: 'setValue', node: 'v1', port: 'value', value: 4 },
+    );
+    expect(retuned.ops.some(isStructural)).toBe(false);
+    expect(generate(retuned.doc, catalog).hash).toBe(g.hash);
+    // With the cable at the knob's value, every copy should get its uncabled value.
+    for (const patch of [doc, drawn.doc, retuned.doc]) {
+      const flat = flatten(patch, catalog).doc;
+      const values = currentValues(patch, catalog, g);
+      const input = (node: string, port: string): number => {
+        const id = Object.values(flat.edges).find(e => e.to.node === node && e.to.port === port)!
+          .from.node;
+        if (id === 'v1') return values.v1_value!;
+        const helper = flat.nodes[id]!;
+        expect(helper.type).toBe('kit.stackSpread');
+        const source = (port: string) =>
+          Object.values(flat.edges).find(e => e.to.node === id && e.to.port === port)?.from;
+        const signal = input(id, 'in');
+        if (source('in')!.node === 'v1') expect(values[`${id}_base`]).toBe(signal);
+        else expect(source('base')).toEqual({ node: source('in')!.node, port: 'knob' });
+        // The two inputs match, so their distance is zero and their ratio is one.
+        const clipped = Math.max(
+          Number(helper.config.min ?? -Infinity),
+          Math.min(signal, Number(helper.config.max ?? Infinity)),
+        );
+        return (
+          clipped * values[`${id}_scale`]! + values[`${id}_offset`]! + values[`${id}_logDraw`]!
+        );
+      };
+      const filters = Object.values(flat.nodes).filter(n => n.type === 'den.stateVariableFilter');
+      expect(filters).toHaveLength(8);
+      for (const filter of filters)
+        expect(input(filter.id, 'q'), filter.id).toBeCloseTo(Number(filter.values.q), 9);
+    }
   });
   it('a gate from copies into a single input is on while any copy is; into Voice Mix done, when all of them are', () => {
     const doc = apply(
@@ -933,6 +997,76 @@ describe('weight instead of a node count', () => {
     const v = validate(huge, catalog);
     expect(v.issues.find(i => i.code === 'too-big')).toMatchObject({ severity: 'error' });
     expect(generate(huge, catalog).source).toBe('');
+  });
+  it('counts the program size of spreads inside parts once per voice', () => {
+    const voices = (capacity: number) =>
+      apply(
+        emptyDocument('voice'),
+        {
+          op: 'addNode',
+          node: {
+            id: 'level1',
+            type: 'kit.value',
+            config: { min: 0, max: 2, scale: 'log' },
+            count: 64,
+            values: { value: 0.2 },
+            spread: { value: { kind: 'range', amount: 1 } },
+          },
+        },
+        {
+          op: 'addNode',
+          node: { id: 'voice1', type: 'kit.voiceIn', config: { mode: 'poly', capacity } },
+        },
+        { op: 'addNode', node: { id: 'mix1', type: 'kit.voiceMix' } },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        { op: 'connect', from: { node: 'level1', port: 'out' }, to: { node: 'mix1', port: 'in' } },
+        { op: 'connect', from: { node: 'mix1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+        { op: 'makePart', ids: ['level1'], name: 'Bank' },
+        { op: 'setCount', node: 'bank1', count: 3 },
+        {
+          op: 'connect',
+          from: { node: 'voice1', port: 'velocity' },
+          to: { node: 'bank1', port: 'value' },
+        },
+      ).doc;
+    expect(validate(voices(1), catalog).issues.filter(i => i.severity === 'error')).toEqual([]);
+    expect(validate(voices(16), catalog).issues.find(i => i.code === 'too-big')).toMatchObject({
+      severity: 'error',
+    });
+  });
+  it('counts spread helpers and sums towards the expansion cap in either cable order', () => {
+    const part = apply(
+      emptyDocument('bank'),
+      {
+        op: 'addNode',
+        node: { id: 'mul1', type: 'kit.mul', count: 37, spread: { b: { kind: 'harmonic' } } },
+      },
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      { op: 'connect', from: { node: 'mul1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+      { op: 'makePart', ids: ['mul1'], name: 'Bank' },
+      { op: 'setCount', node: 'bank1', count: 27 },
+      { op: 'addNode', node: { id: 'v1', type: 'kit.value' } },
+    ).doc;
+    expect(flatten(part, catalog).issues).toEqual([]);
+    const wired = apply(part, {
+      op: 'connect',
+      from: { node: 'v1', port: 'out' },
+      to: { node: 'bank1', port: 'b' },
+    }).doc;
+    // 999 copies, 999 spread helpers, Value and Out fit exactly until the first sum.
+    const output = Object.values(wired.edges).find(e => e.to.node === 'out1')!;
+    const open = apply(wired, { op: 'disconnect', id: output.id }).doc;
+    expect(flatten(open, catalog).issues).toEqual([]);
+    const reconnected = apply(open, { op: 'connect', from: output.from, to: output.to }).doc;
+    for (const flat of [
+      flatten(wired, catalog),
+      flatten(reconnected, catalog),
+      flatten(open, catalog, { solo: ['bank1'] }),
+    ]) {
+      expect(flat.issues).toContainEqual(expect.objectContaining({ code: 'too-many-nodes' }));
+      expect(Object.keys(flat.doc.nodes)).toHaveLength(MAX_EXPANDED);
+      expect(flat.doc.edges).toEqual({});
+    }
   });
   it('a part used many times inside parts used many times stops at the cap instead of hanging', () => {
     // Part B (one oscillator) ×64 inside part A, A ×64 in the patch: 4096 copies, past the cap.

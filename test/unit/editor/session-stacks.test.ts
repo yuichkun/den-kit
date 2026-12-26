@@ -3,6 +3,7 @@
 // does dragging how it spreads, without recompiling; changing the count or which
 // knobs spread recompiles. The estimated load follows the count.
 import { describe, expect, it } from 'vite-plus/test';
+import { generate } from '../../../src/sound/codegen.ts';
 import { KitSession } from '../../../src/editor/session.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
 import { emptyDocument } from '../../../src/work/schema.ts';
@@ -115,6 +116,38 @@ describe('knobs of copies, without recompiling', () => {
     for (let i = 0; i < 6; i++) session.undo();
     expect(session.generated.value.hash).toBe(hash);
     expect(cutoffs(session.generated.value.values)).toEqual([500, 794, 1260, 2000]);
+  });
+  it('sends spread values when only the scale of a nested part parameter changes', () => {
+    const { session, set } = makeSession();
+    const doc = applyIntents(
+      emptyDocument('multiply'),
+      [
+        { op: 'addNode', node: { id: 'mul1', type: 'kit.mul', values: { b: 0.1 } } },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        { op: 'connect', from: { node: 'mul1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+        { op: 'makePart', ids: ['mul1'], name: 'Outer' },
+        { op: 'makePart', ids: ['mul1'], name: 'Inner' },
+        { op: 'setCount', node: 'inner1', count: 2 },
+        { op: 'setSpread', node: 'inner1', port: 'b', spread: { kind: 'range', amount: 1 } },
+        { op: 'addNode', node: { id: 'v1', type: 'kit.value', values: { value: 0.2 } } },
+        { op: 'connect', from: { node: 'v1', port: 'out' }, to: { node: 'outer1', port: 'b' } },
+      ],
+      catalog,
+    ).doc;
+    session.replace(doc, 'Multiply', false);
+    const before = session.generated.value;
+    set.length = 0;
+    session.commit([
+      { op: 'updatePart', part: 'inner', ranges: { b: { min: 0.01, max: 1, scale: 'log' } } },
+    ]);
+    const reloaded = generate(session.doc.value, catalog);
+    expect(reloaded.hash).toBe(before.hash);
+    expect(set.length).toBeGreaterThan(0);
+    expect({ ...before.values, ...Object.fromEntries(set) }).toEqual(reloaded.values);
+    expect(session.generated.value.values).toEqual(reloaded.values);
+    set.length = 0;
+    session.undo();
+    expect({ ...reloaded.values, ...Object.fromEntries(set) }).toEqual(before.values);
   });
   it('the estimated load follows the count', () => {
     const { session } = makeSession();

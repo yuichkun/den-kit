@@ -482,12 +482,28 @@ export function flatten(
     flatEdges[key] = { id: key, from: { ...from }, to: { ...to } };
     edgeOrigin[key] = original;
   };
+  let count = 0,
+    capped = false;
+  /** Reserve one node, including the helpers made while joining cables after the copies are emitted. */
+  const reserveNode = () => {
+    if (count < MAX_EXPANDED) {
+      count++;
+      return true;
+    }
+    capped = true;
+    report({
+      severity: 'error',
+      code: 'too-many-nodes',
+      message: `With its parts and copies expanded the patch has more than ${MAX_EXPANDED} nodes; use fewer copies or smaller parts.`,
+    });
+    return false;
+  };
   /** A thick cable meeting a thin input: the copies summed (×1/√N), or for gates combined. Made once per source. */
   const mixdown = (ctx: Ctx, ref: PortRef, refs: PortRef[], edge: EdgeId, all = false): PortRef => {
     const gate = catalog.output(doc.nodes[ref.node]!, ref.port)?.type === 'gate';
     const mode = gate ? (all ? 'all' : 'any') : 'sum';
     const id = `${ctx.prefix}${ref.node}_${ref.port}$${mode}`;
-    if (!out[id]) {
+    if (!out[id] && reserveNode()) {
       out[id] = gate
         ? {
             id,
@@ -498,7 +514,6 @@ export function flatten(
           }
         : { id, type: 'kit.stackSum', pos: { x: 0, y: 0 }, config: { n: refs.length }, values: {} };
       origin[id] = [...ctx.path, ref.node];
-      count++;
       refs.forEach((r, k) => addEdge(`${id}$${k}`, r, { node: id, port: `in${k}` }, edge));
     }
     return { node: id, port: 'out' };
@@ -588,55 +603,75 @@ export function flatten(
       port: ref.port,
     }));
   };
-  /** The expanded knobs a parameter of a use stands for (several when what it reaches runs as copies). */
-  const paramTargets = (ctx: Ctx, paramId: PortId): PortRef[] => {
-    const p = ctx.part?.params.find(q => q.id === paramId);
-    const n = p ? doc.nodes[p.node] : undefined;
-    if (!p || !n || n.inside !== ctx.part!.id || isPartPort(n)) return [];
-    const refs: PortRef[] = [];
-    for (let k = 0; k < copies(n); k++) {
-      if (n.type === 'kit.part') {
-        const child = childOf(ctx, n, k);
-        if (child) refs.push(...paramTargets(child, p.port));
-      } else refs.push({ node: flatId(ctx, n, k), port: p.port });
-    }
-    return refs;
-  };
-
-  /**
-   * A cable into a spread knob of copy k: what comes in, moved the way the
-   * spread moves the knob in that copy (a Scale per copy, its amounts
-   * AudioParams, so changing the spread plays at once).
-   */
-  const spreadCable = (
+  /** Follow a cable through each part parameter to the knob inside, applying each copy's spread on the way. */
+  const wireCopy = (
     ctx: Ctx,
     target: PatchNode,
     port: PortId,
     k: number,
-    m: number,
     from: PortRef,
-    id: string,
+    tag: string,
     edge: EdgeId,
-  ): PortRef => {
+    outer?: PortDef,
+  ) => {
+    const m = copies(target);
     const s = m > 1 ? target.spread?.[port] : undefined;
     const def = s ? catalog.input(target, port) : undefined;
-    if (!s || !def || !spreadable(def)) return from;
-    const base = Number(ownValues(ctx, target)[port] ?? def.default ?? 0);
-    const { scale, offset } = spreadShape(s, k, m, def, base, [...ctx.copies, k]);
-    out[id] = { id, type: 'kit.scale', pos: { x: 0, y: 0 }, config: {}, values: { scale, offset } };
-    origin[id] = [...ctx.path, target.id];
-    count++;
-    addEdge(`${id}$in`, from, { node: id, port: 'in' }, edge);
-    return { node: id, port: 'out' };
+    let signal = from;
+    if (s && def && spreadable(def)) {
+      if (!reserveNode()) return;
+      // A cable id need not be a valid identifier. The expanded knob names this copy uniquely.
+      const id = `${flatId(ctx, target, k)}$${port}$spread`;
+      const base = Number(ownValues(ctx, target)[port] ?? def.default ?? 0);
+      const shape = spreadShape(s, k, m, def, base, [...ctx.copies, k]);
+      const onPart = target.type === 'kit.part' || doc.edges[edge]?.to.node !== target.id;
+      const config: PatchNode['config'] = {};
+      // Carry the knob beside the signal so the next drawing follows it even during a live edit.
+      if (outer) {
+        if (outer.integer) config.integer = true;
+        if (outer.min !== undefined && outer.max !== undefined) {
+          config.min = Math.min(outer.min, outer.max);
+          config.max = Math.max(outer.min, outer.max);
+        }
+        addEdge(`${id}$base`, { node: from.node, port: 'knob' }, { node: id, port: 'base' }, edge);
+      }
+      out[id] = {
+        id,
+        type: onPart ? 'kit.stackSpread' : 'kit.scale',
+        pos: { x: 0, y: 0 },
+        config,
+        values: onPart
+          ? { ...shape, base }
+          : {
+              scale: shape.scale + shape.linearDraw + shape.numerator / shape.divisor,
+              offset:
+                shape.offset -
+                base * shape.linearDraw +
+                (shape.logDraw - (base / shape.divisor) * shape.numerator),
+            },
+      };
+      origin[id] = [...ctx.path, target.id];
+      addEdge(`${id}$in`, signal, { node: id, port: 'in' }, edge);
+      signal = { node: id, port: 'out' };
+      outer = def;
+    }
+    if (target.type !== 'kit.part') {
+      addEdge(tag, signal, { node: flatId(ctx, target, k), port }, edge);
+      return;
+    }
+    const child = childOf(ctx, target, k);
+    const p = child?.part?.params.find(q => q.id === port);
+    const n = p ? doc.nodes[p.node] : undefined;
+    if (!child || !p || !n || n.inside !== child.part!.id || isPartPort(n)) return;
+    const width = copies(n);
+    for (let j = 0; j < width && !capped; j++)
+      wireCopy(child, n, p.port, j, signal, width > 1 ? `${tag}$${j}` : tag, edge, outer);
   };
 
-  let count = 0,
-    capped = false;
   /** Copy k of a node: its values for this copy, its own seed in a stack, and the AudioParams it shares with the other copies. */
   const emit = (ctx: Ctx, n: PatchNode, k: number) => {
     const many = copies(n);
     const id = flatId(ctx, n, k);
-    count++;
     // The expanded patch is never edited: only what differs per use and copy is copied.
     const copy: PatchNode = { ...n, id, values: valuesOf(ctx, n, k) };
     delete copy.inside;
@@ -713,32 +748,13 @@ export function flatten(
     if (isPartPort(target)) return; // a part's output: joined up from outside
     const m = copies(target),
       at = { ctx, node: target.id, port: e.to.port, edge: e.id };
-    const tag = (k: number) => `${ctx.prefix}${e.id}${m > 1 ? `_${k}` : ''}`;
-    if (target.type === 'kit.part') {
-      // A cable into a parameter of a part goes to the knob inside it; a cable into an input is joined up from inside.
-      if (!childOf(ctx, target, 0)?.part!.params.some(p => p.id === e.to.port)) return;
-      const refs = sourceOf(ctx, e.from);
-      if (!refs.length) return;
-      for (let k = 0; k < m; k++) {
-        const child = childOf(ctx, target, k);
-        if (!child) continue;
-        const from = spreadCable(
-          ctx,
-          target,
-          e.to.port,
-          k,
-          m,
-          pick(refs, k, m, () => mixdown(ctx, e.from, refs, e.id), at),
-          `${tag(k)}$spread`,
-          e.id,
-        );
-        paramTargets(child, e.to.port).forEach((to, j) =>
-          addEdge(`${tag(k)}${j ? `$${j}` : ''}`, from, to, e.id),
-        );
-      }
+    // A part's inputs are joined up from inside. Only its parameters are wired from here.
+    if (
+      target.type === 'kit.part' &&
+      !childOf(ctx, target, 0)?.part!.params.some(p => p.id === e.to.port)
+    )
       return;
-    }
-    const all = catalog.input(target, e.to.port)?.merge === 'all';
+    const all = target.type !== 'kit.part' && catalog.input(target, e.to.port)?.merge === 'all';
     const refs = sourceOf(ctx, e.from, new Set(), all);
     if (!refs.length) return;
     if (target.type === 'kit.splay' && e.to.port === 'in' && refs.length > 1) {
@@ -750,20 +766,14 @@ export function flatten(
       );
       return;
     }
-    for (let k = 0; k < m; k++)
-      addEdge(
-        tag(k),
-        spreadCable(
-          ctx,
-          target,
-          e.to.port,
-          k,
-          m,
-          pick(refs, k, m, () => mixdown(ctx, e.from, refs, e.id, all), at),
-          `${tag(k)}$spread`,
-          e.id,
-        ),
-        { node: flatId(ctx, target, k), port: e.to.port },
+    for (let k = 0; k < m && !capped; k++)
+      wireCopy(
+        ctx,
+        target,
+        e.to.port,
+        k,
+        pick(refs, k, m, () => mixdown(ctx, e.from, refs, e.id, all), at),
+        `${ctx.prefix}${e.id}${m > 1 ? `_${k}` : ''}`,
         e.id,
       );
   };
@@ -788,26 +798,30 @@ export function flatten(
         continue;
       }
       for (let k = 0; k < copies(n); k++) {
-        if (count >= MAX_EXPANDED) {
-          capped = true;
-          report({
-            severity: 'error',
-            code: 'too-many-nodes',
-            message: `With its parts and copies expanded the patch has more than ${MAX_EXPANDED} nodes; use fewer copies or smaller parts.`,
-          });
-          return;
-        }
+        if (!reserveNode()) return;
         emit(ctx, n, k);
       }
     }
-    if (!capped) for (const e of ctx.edges) wire(ctx, e);
+    for (const e of ctx.edges) {
+      if (capped) return;
+      wire(ctx, e);
+    }
   };
   expand(root);
 
   // Past the cap the patch is not played: keep the nodes for the message, drop the cables.
-  const flat: PatchDocument = { ...doc, nodes: out, edges: capped ? {} : flatEdges, parts: {} };
+  const flat: PatchDocument = { ...doc, nodes: out, edges: flatEdges, parts: {} };
   if (options.solo?.length && !capped)
-    solo(flat, catalog, options.solo, { doc, root, childOf, sourceOf, copies, issues });
+    solo(flat, catalog, options.solo, {
+      doc,
+      root,
+      childOf,
+      sourceOf,
+      copies,
+      issues,
+      reserveNode,
+    });
+  if (capped) flat.edges = {};
   return { doc: flat, origin, edges: edgeOrigin, shared, issues, expanded: true };
 }
 
@@ -823,6 +837,7 @@ function solo(
     sourceOf: (ctx: Ctx, ref: PortRef) => PortRef[];
     copies: (n: PatchNode) => number;
     issues: Issue[];
+    reserveNode: () => boolean;
   },
 ) {
   // Every copy along the chain: the part may sit in a stacked use, or be one itself.
@@ -872,6 +887,7 @@ function solo(
     const refs = sources[i];
     if (!refs?.length) return null;
     if (refs.length === 1) return refs[0]!;
+    if (!env.reserveNode()) return null;
     const sum = `solo${port === 'left' ? 'L' : 'R'}Sum`;
     flat.nodes[sum] = {
       id: sum,
@@ -895,6 +911,7 @@ function solo(
     const port = i ? 'right' : 'left';
     if (scope.get(from.node) === 'voice') {
       // A part that runs per voice is summed first (as Voice Mix would).
+      if (!env.reserveNode()) return;
       const mix = `solo${i ? 'R' : 'L'}Mix`;
       flat.nodes[mix] = {
         id: mix,

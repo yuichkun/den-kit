@@ -54,6 +54,8 @@ const MEASURED: Record<string, readonly [number, number]> = {
   'kit.mix': [0.017, 0.79],
   'kit.tanh': [0.017, 0.74],
   'kit.codebox': [0.012, 0.71],
+  // A spread inside a part carries a reference signal and reads the drawing's coefficients per sample.
+  'kit.stackSpread': [0.035, 1.15],
   'kit.copy': [0, 0],
   'kit.copyConst': [0, 0],
   'kit.history': [0.002, 0.21],
