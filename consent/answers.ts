@@ -163,6 +163,9 @@ export function readKept(text: string | null): Kept {
       off: isCount(lost.off) ? lost.off : 0,
     },
   };
+  // A saved account no can outlive the session, even if the device still holds an earlier yes.
+  if (kept.account?.is === 'read' && usable(kept.account.answer))
+    kept.device = keepOff(kept.device, kept.account.answer);
   const usage = inForce(kept)?.answer.usage ?? false;
   return usage === !!kept.install
     ? kept
@@ -172,6 +175,13 @@ export function readKept(text: string | null): Kept {
 /** An answer to the question den-kit asks now, or to a later one, which covers it. */
 const usable = (answer: Answer | null): answer is Answer =>
   !!answer && answer.version >= CONSENT_VERSION;
+
+/** A no on the account also turns that kind off on the device. A yes never turns it on there. */
+function keepOff(device: Answer | null, answer: Answer): Answer | null {
+  return usable(device)
+    ? { ...device, usage: device.usage && answer.usage, crashes: device.crashes && answer.crashes }
+    : device;
+}
 
 /** The answer in force, and whose it is; null while the person has not answered. */
 export function inForce(kept: Kept): { of: 'device' | 'account'; answer: Answer } | null {
@@ -224,16 +234,7 @@ const forgetSent = (kept: Kept): Kept =>
 export function answered(kept: Kept, choice: DataChoice, env: Env): Kept {
   const first = !inForce(kept);
   const given: Answer = { usage: choice.usage, crashes: choice.crashes, version: CONSENT_VERSION };
-  const device =
-    !kept.account || first
-      ? given
-      : usable(kept.device)
-        ? {
-            ...kept.device,
-            usage: kept.device.usage && given.usage,
-            crashes: kept.device.crashes && given.crashes,
-          }
-        : kept.device;
+  const device = !kept.account || first ? given : keepOff(kept.device, given);
   const next = settle(
     {
       ...kept,
@@ -272,7 +273,8 @@ export function accountSays(kept: Kept, answer: Answer | null, env: Env): Kept {
       account: usable(kept.device) ? { is: 'unsent', answer: kept.device } : { is: 'unknown' },
     };
   const before = inForce(kept)?.answer;
-  const next = settle({ ...kept, account: { is: 'read', answer } }, 'account', env);
+  const device = keepOff(kept.device, answer);
+  const next = settle({ ...kept, device, account: { is: 'read', answer } }, 'account', env);
   const followed: Kept = {
     ...next,
     untold: DATA_KINDS.filter(

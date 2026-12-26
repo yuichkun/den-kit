@@ -616,6 +616,40 @@ describe('with an account', () => {
     expect(await next.consent.run()).toMatchObject({ began: 'signout' });
   });
 
+  it('keeps both kinds off after another device turns them off and this session expires', async () => {
+    const { open, api, time } = device();
+    const first = open();
+    await first.consent.set(yes);
+    api.state.signedIn = true;
+    await first.account.state();
+    await settle();
+    expect(api.state.consent).toEqual(answer(true, true));
+
+    api.state.consent = answer(false, false);
+    const second = open();
+    await second.consent.state();
+    await settle();
+    expect(await second.consent.state()).toMatchObject({
+      of: 'account',
+      usage: null,
+      crashes: false,
+    });
+
+    api.state.signedIn = false;
+    const expired = open();
+    await expired.consent.state();
+    await settle();
+    expect(await expired.consent.state()).toMatchObject({
+      of: 'device',
+      usage: null,
+      crashes: false,
+    });
+    expect(expired.crashes).toEqual([false]);
+    expect(await expired.consent.run()).toBeNull();
+    await time.advance(SEND.afterMs);
+    expect(api.batches()).toEqual([]);
+  });
+
   it('takes a session that has ended as a sign-out', async () => {
     const { open, api } = device();
     api.state.signedIn = true;

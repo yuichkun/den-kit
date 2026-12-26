@@ -153,6 +153,13 @@ describe('with an account', () => {
       e,
     );
     expect(kept).toMatchObject({ install: { id: id(1) }, used: [id(1)], forgetting: [] });
+    const again = accountSays(kept, yes, e);
+    expect(stateOf(again)).toMatchObject({ crashes: true, untold: ['crashes'] });
+    expect(stateOf(signedOut(again, e))).toMatchObject({
+      of: 'device',
+      usage: { install: id(2) },
+      crashes: false,
+    });
   });
 
   it('asks again when the account answered an earlier question', () => {
@@ -223,7 +230,7 @@ describe('crash reports', () => {
     expect(allowsCrashes(signedIn(here))).toBe(true);
     expect(allowsCrashes(accountSays(signedIn(here), no, e))).toBe(false);
     expect(allowsCrashes(accountSays(signedIn(nothingKept()), yes, e))).toBe(true);
-    expect(allowsCrashes(signedOut(accountSays(signedIn(here), no, e), e))).toBe(true);
+    expect(allowsCrashes(signedOut(accountSays(signedIn(here), no, e), e))).toBe(false);
   });
 
   it('are not allowed by a record that cannot be read', () => {
@@ -233,6 +240,15 @@ describe('crash reports', () => {
 });
 
 describe('a kept record', () => {
+  it('keeps a saved account no even when the device still has an earlier yes', () => {
+    const kept = readKept(JSON.stringify({ device: yes, account: { is: 'read', answer: no } }));
+    expect(stateOf(signedOut(kept, env()))).toMatchObject({
+      of: 'device',
+      usage: null,
+      crashes: false,
+    });
+  });
+
   it('counts as no answer when it cannot be read', () => {
     expect(readKept(null)).toEqual(nothingKept());
     expect(readKept('{')).toEqual(nothingKept());

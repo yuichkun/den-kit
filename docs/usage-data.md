@@ -188,8 +188,12 @@ While the person is signed in, the answer is their account's. If the account has
 sign-in, den-kit follows it, and says so when that turns sending on. If it has none, the
 answer given here becomes the account's. Turning usage data off while signed in asks the
 receiver to delete what every app and browser linked to the account sent, and an account's no
-at sign-in has what this one sent before deleted as well. After a sign-out, this app or
-browser goes by its own answer again, under a new install ID.
+at sign-in has what this one sent before deleted as well.
+
+After sign-out or when the sign-in expires, this app or browser uses its own answer again.
+Anything it learned was turned off on the account, even on another device, stays off here.
+Turning it on for the account alone does not turn it back on here after sign-out. If usage
+data stays on, den-kit uses a new install ID.
 
 ## Crash reports
 
