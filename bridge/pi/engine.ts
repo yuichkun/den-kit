@@ -4,7 +4,7 @@ import { mkdir, lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { BACKGROUND_CONTEXT as ctx, type Context } from '@earendil-works/chord/context';
-import type { ModelThinkingLevel } from '@earendil-works/pi-ai';
+import type { AssistantMessage, ModelThinkingLevel } from '@earendil-works/pi-ai';
 import { createModels, type Models } from '@earendil-works/pi-ai/models';
 import {
   AssistantEntry,
@@ -135,6 +135,11 @@ async function waitForEdits(tool: string, api: ToolExecutionApi, context: Contex
   if (failed) throw Error(`Skipped ${tool}. Resolve the ${failed} error first.`);
 }
 
+export type PlanToken = { token: string } | { error: string };
+export interface EngineSink extends TurnSink {
+  planToken?: (rejected?: string) => Promise<PlanToken>;
+}
+
 class Turn {
   rateLimit?: PlanLimit;
   root?: Conversation;
@@ -161,7 +166,7 @@ export class ConversationEngine {
     this.models = models;
   }
 
-  start(request: TurnRequest, connection: Connection, settings: AISettings, sink: TurnSink) {
+  start(request: TurnRequest, connection: Connection, settings: AISettings, sink: EngineSink) {
     if (this.turns.has(request.id)) throw Error('Request already started.');
     const turn = new Turn();
     this.turns.set(request.id, turn);
@@ -223,7 +228,7 @@ export class ConversationEngine {
     request: TurnRequest,
     c: Connection,
     settings: AISettings,
-    sink: TurnSink,
+    sink: EngineSink,
     turn: Turn,
   ) {
     if (request.newWork && request.thread) throw Error('A new work needs a new conversation.');
@@ -298,6 +303,22 @@ export class ConversationEngine {
             { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 5 },
           ]
         : [{ type: 'web_search' }];
+    const credentials = new Set(c.credential ? [c.credential] : []);
+    function redact(message: AssistantMessage) {
+      if (message.errorMessage)
+        for (const credential of credentials)
+          message.errorMessage = message.errorMessage.replaceAll(credential, '[redacted]');
+      return message;
+    }
+    const planToken = sink.planToken;
+    const access =
+      planToken &&
+      (async (rejected?: string) => {
+        const result = await planToken(rejected);
+        if ('error' in result) throw Error(result.error);
+        credentials.add(result.token);
+        return result.token;
+      });
     registry.install(
       defineExtension({
         name: 'den-kit',
@@ -318,8 +339,7 @@ export class ConversationEngine {
             },
             afterResponse: message => {
               // A provider may echo a rejected key. Remove it before Pi records the error.
-              if (message.errorMessage && c.credential)
-                message.errorMessage = message.errorMessage.replaceAll(c.credential, '[redacted]');
+              redact(message);
               // Pi can retry a failed or partial stream. Open a new work only on a
               // successful response, before the first tool can read or edit the work.
               if (turn.provisional && ['stop', 'length', 'toolUse'].includes(message.stopReason))
@@ -329,9 +349,16 @@ export class ConversationEngine {
         ],
       }),
     );
-    const { models, provider } = this.models(c, limit => {
-      turn.rateLimit = limit;
-    });
+    const { models, provider } = this.models(
+      c,
+      limit => {
+        turn.rateLimit = limit;
+      },
+      access,
+    );
+    // Pi summarizes outside the generation hook and also records those errors.
+    const complete = models.completeSimple.bind(models);
+    models.completeSimple = async (...args) => redact(await complete(...args));
     // Withhold providers during recovery, including when aborting a crashed turn.
     let active = noAuth() as Models;
     const options = { models: () => active, registry, identity: { attribution: null } };

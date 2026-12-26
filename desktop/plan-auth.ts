@@ -189,13 +189,15 @@ export class PlanAccounts {
       return { verified, accountLabel: next.label, owner: next.owner };
     });
   }
-  access(choice: AccountChoice) {
+  access(choice: AccountChoice, rejected?: string) {
     return this.serialize(async () => {
       const state = await this.service.read(),
         p = selectedProfile(state, choice);
       if (!p.tokens?.access || !p.tokens.refresh)
         throw Object.assign(Error('Sign in to continue.'), { code: 'auth' });
-      if (p.tokens.expires > Date.now() + 60000) return p.tokens.access;
+      // Another request may already have replaced the rejected token.
+      if (p.tokens.access !== rejected && p.tokens.expires > Date.now() + 60000)
+        return p.tokens.access;
       const renewed = await this.exchange({
         grant_type: 'refresh_token',
         client_id: p.client,

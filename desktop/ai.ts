@@ -122,9 +122,9 @@ export function desktopAI(root: string, data: string, parent: () => BrowserWindo
       const sealed = (await safeStorage.encryptStringAsync(key)).toString('base64');
       return { sealed, catalog, owner: randomUUID() };
     },
-    secret: async (id, way) => {
+    secret: async (id, way, rejected) => {
       if (id === 'ollama') return undefined;
-      if (id === 'plan') return accounts.access(way);
+      if (id === 'plan') return accounts.access(way, rejected);
       if (!way.sealed)
         throw Object.assign(Error('This connection needs authorization.'), { code: 'auth' });
       await vault();

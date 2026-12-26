@@ -1,6 +1,7 @@
 import { utilityProcess } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import type { EngineSink, PlanToken } from '../bridge/pi/engine.ts';
 import type { Engine } from '../bridge/pi/host.ts';
 import type { Connection } from '../bridge/pi/providers.ts';
 import type { TurnRequest, SteerRequest, TurnSink } from '../bridge/runtime.ts';
@@ -14,8 +15,10 @@ type Command =
 export type WorkerRequest =
   | ({ rpc: string } & Command)
   | { t: 'start'; request: TurnRequest; connection: Connection; settings: AISettings }
+  | { t: 'token'; key: string; result: PlanToken }
   | { t: 'result'; args: Parameters<Engine['result']> };
 export type WorkerReply =
+  | { t: 'token'; id: string; key: string; rejected?: string }
   | { t: 'event'; id: string; args: Parameters<TurnSink['event']> }
   | { t: 'call'; id: string; args: Parameters<TurnSink['call']> }
   | { t: 'answer'; rpc: string; lines: ConversationLine[] | null }
@@ -27,7 +30,7 @@ export function workerEngine(root: string, directory: string, crashed: () => voi
     stdio: 'ignore',
     env: {},
   });
-  const sinks = new Map<string, TurnSink>();
+  const sinks = new Map<string, EngineSink>();
   const waits = new Map<
     string,
     { ok: (lines: ConversationLine[] | null) => void; fail: () => void }
@@ -35,6 +38,21 @@ export function workerEngine(root: string, directory: string, crashed: () => voi
   let closing = false,
     exited = false;
   child.on('message', (m: WorkerReply) => {
+    if (m.t === 'token') {
+      const access = sinks.get(m.id)?.planToken;
+      const fail = { error: 'The connection is unavailable.' };
+      const reply = (result: PlanToken) => {
+        if (!exited)
+          child.postMessage({
+            t: 'token',
+            key: m.key,
+            result: sinks.get(m.id)?.planToken === access ? result : fail,
+          } satisfies WorkerRequest);
+      };
+      if (access) void access(m.rejected).then(reply, () => reply(fail));
+      else reply(fail);
+      return;
+    }
     if (m.t === 'call') {
       sinks.get(m.id)?.call(...m.args);
       return;
