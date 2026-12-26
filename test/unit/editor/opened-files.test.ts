@@ -138,6 +138,7 @@ describe('a file that cannot be opened', () => {
   });
 
   it('is refused, and recorded, like a chosen file when it is too large', async () => {
+    vi.useFakeTimers(); // Keep the starter's scheduled compile out of the import recorder.
     const { session, listener, opened, says } = editor(false);
     const event = vi.fn();
     session.usage = { event } as never;

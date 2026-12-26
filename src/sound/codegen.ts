@@ -53,7 +53,7 @@ export interface ParamInfo {
 export interface Generated {
   /** Empty when there is nothing to compile or errors block compilation. */
   source: string;
-  /** Hash of `source`; equal hashes mean the compiled artifact can be reused. */
+  /** Hash of `source` for reusing a compiled artifact within the work. */
   hash: string;
   params: ParamInfo[];
   /** Current values for every param, from the document. */

@@ -309,6 +309,7 @@ export class LlmController {
       watch(
         () => session.loadEpoch.value,
         () => {
+          this.disposeWorkers();
           const turn = this.turn;
           if (!turn || turn.newWork?.opening) return;
           // What waited for the request was about the old work too.
@@ -458,6 +459,10 @@ export class LlmController {
 
   dispose() {
     for (const stop of this.stopWatching) stop();
+    this.disposeWorkers();
+  }
+
+  private disposeWorkers() {
     for (const c of this.compilers.values()) c.dispose();
     this.compilers.clear();
     this.renderer?.dispose();
@@ -708,6 +713,11 @@ export class LlmController {
   /** What the workspace of `agent` may do; landing works only while its request runs, on the work it started on. */
   private deps(turn: Turn, agent: Agent): WorkspaceDeps {
     const sub = agent !== turn.lead && agent.id !== 'request';
+    // Preparing the inputs may outlast this work, including an undo back to its id.
+    const live = this.session.compiler;
+    const checkWork = () => {
+      if (live !== this.session.compiler) throw new Error('A different patch was loaded.');
+    };
     return {
       catalog: this.session.catalog,
       verifyEdits: this.runtime?.state === 'ok' && this.runtime.capabilities.verifyEdits,
@@ -717,11 +727,12 @@ export class LlmController {
       land: (intents, label, seen, reread) => this.land(turn, agent, intents, label, seen, reread),
       compile: async (generated, doc) => {
         try {
+          checkWork();
           const artifact = await this.compilerFor(agent).compile(
             generated,
             compileInputs(doc, generated),
           );
-          this.session.compiler.prime(artifact); // the live work then swaps it in without compiling again
+          live.prime(artifact); // the live work then swaps it in without compiling again
           return { ok: true, ms: artifact.compileMs };
         } catch (error) {
           if (error instanceof CompileFailure)
@@ -733,7 +744,10 @@ export class LlmController {
           };
         }
       },
-      render: request => this.checkRenderer().render(request),
+      render: request => {
+        checkWork();
+        return this.checkRenderer().render(request);
+      },
       readAsset: asset => this.session.assets.read(asset),
       // The picture goes as a PNG data URL (4 characters for every 3 bytes), which must fit the bridge.
       look: (doc, picture) =>
@@ -916,7 +930,7 @@ export class LlmController {
   }
 
   // Edits are checked and rendered on their own workers, so the live work never waits for them.
-  // The request's AI keeps its compiler between requests; a sub-agent's goes when it ends.
+  // The request's AI keeps its compiler within the work; a sub-agent's goes when it ends.
   private compilerFor(agent: Agent): CompileClient {
     let compiler = this.compilers.get(agent.id);
     if (!compiler) {
@@ -983,10 +997,10 @@ export class LlmController {
     }
     if (m.t === 'tool.call') {
       if (turn && m.id === turn.id) {
-        if (turn.newWork) {
+        if (turn.newWork || turn.epoch !== this.session.loadEpoch.value) {
           this.bridge.toolResult(turn.id, m.callId, {
             success: false,
-            text: 'The new work is not open.',
+            text: turn.newWork ? 'The new work is not open.' : 'A different patch was loaded.',
           });
           return;
         }

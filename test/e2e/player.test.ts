@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { createServer, type Server } from 'node:http';
 import { dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Page } from 'playwright';
+import type { Page, Worker } from 'playwright';
 import { nodeFetch } from '../../sandbox/node.ts';
 import { answerShare, type ShareFiles } from '../../sandbox/share.ts';
 import { toneWav } from '../../src/editor/story-tone.ts';
@@ -225,6 +225,57 @@ after(async () => {
 });
 
 describe('the playable build', () => {
+  it('gives each work a fresh compiler on Import, New, Undo and Redo', async () => {
+    const { page, errors } = await openKit(h, { startScreen: true, start: false });
+    // Low Res runs its Crusher codebox in the compiler.
+    await page.getByTestId('start-screen').locator('[data-work=lofi]').click();
+    const seen = new Set<Worker>();
+    async function compiled() {
+      const { status, message } = await waitCompiled(page);
+      assert.equal(status, 'ok', message);
+      await page.waitForFunction(
+        () => window.__kit.engine.currentHash === window.__kit.generated.value.hash,
+      );
+      const workers = page.workers().filter(w => w.url().includes('/compiler.worker.ts'));
+      assert.equal(workers.length, 1);
+      assert.ok(!seen.has(workers[0]!), 'the compiler belongs to this work alone');
+      seen.add(workers[0]!);
+      return page.evaluate(() => {
+        const { doc, generated, compiler } = window.__kit;
+        const hash = generated.value.hash;
+        return { id: doc.value.id, hash, wasm: new Uint8Array(compiler.cached(hash)!.wasm) };
+      });
+    }
+    const original = await compiled();
+    await page.getByTestId('import-file').setInputFiles({
+      name: 'Low_Res.denkit',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(await exportBytes(page)),
+    });
+    await page.waitForFunction(id => window.__kit.doc.value.id !== id, original.id);
+    const imported = await compiled();
+    assert.equal(imported.hash, original.hash);
+    await page.getByTestId('patch-menu').click();
+    await page.getByTestId('menu-new').click();
+    await page.getByTestId('start-screen').locator('[data-card=pad]').click();
+    const pad = await compiled();
+    assert.notEqual(pad.hash, imported.hash);
+    await page.keyboard.press('ControlOrMeta+z');
+    assert.deepEqual(await compiled(), imported);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    assert.deepEqual(await compiled(), pad);
+
+    await page.getByTestId('patch-menu').click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Export', exact: true }).click(),
+    ]);
+    const file = entriesOf(readFileSync((await download.path())!));
+    assert.deepEqual(file.get('build/processor.wasm'), pad.wasm);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('names the download and its contents alike when the work is renamed during export', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);

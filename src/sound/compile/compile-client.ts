@@ -1,4 +1,5 @@
-// Main-thread side of compilation. One compile in flight; newer requests replace
+// Main-thread side of compilation. A worker and its cache belong to one work:
+// codeboxes can change the worker's globals. One compile in flight; newer requests replace
 // the queued one (latest wins), so a burst of edits compiles at most twice and a
 // stale artifact can never overwrite a newer patch. A hung worker (e.g. a
 // codebox infinite loop at build time) is terminated and replaced. Problems are
@@ -84,7 +85,7 @@ export class CompileClient {
     };
   }
 
-  /** Keep an artifact compiled elsewhere (an LLM draft), so applying that draft swaps in at once. */
+  /** Keep a checked draft or playable build for this work. */
   prime(artifact: Artifact) {
     if (this.state.is !== 'disposed' && !this.cache.has(artifact.hash)) this.remember(artifact);
   }
@@ -201,6 +202,10 @@ export class CompileClient {
     }
     const { job } = state;
     if ('result' in data) {
+      if (data.result?.hash !== job.generated.hash) {
+        this.crash(worker, 'The sound compiler returned a different patch.');
+        return;
+      }
       this.stats.completed++;
       this.remember(data.result);
       job.resolve(data.result);
@@ -293,6 +298,7 @@ export class CompileClient {
     const state = this.state;
     if (state.is === 'disposed') return;
     this.state = { is: 'disposed' };
+    this.cache.clear();
     if ('job' in state) {
       this.options.clearTimer(state.timer);
       state.job.reject(new CompileFailure('Compiler is disposed.', [], 'disposed'));

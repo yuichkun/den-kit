@@ -239,6 +239,52 @@ it('blocks previews and host readiness as soon as the audio context stops', asyn
 });
 
 describe('replacing the audio context', () => {
+  it('a sound fading out after a work closes receives no notes for the next work', async () => {
+    const engine = await running({});
+    await engine.load(artifact('a'), info());
+    engine.unload('b');
+    engine.noteOn(48);
+    expect(made[0]!.sent).toEqual([]);
+    await engine.dispose();
+  });
+
+  it('compares the compiled sound before resuming a patch or reusing its registered URLs', async () => {
+    const engine = await running({});
+    await engine.load(artifact('a'), info());
+    engine.panic();
+    engine.unload('a');
+    expect(engine.currentHash).toBeNull();
+    await engine.load(artifact('a'), info());
+    expect(engine.currentHash).toBe('a');
+    expect(engine.stats.swaps).toBe(1);
+    expect(engine.stats.rotations).toBe(0);
+
+    await engine.load({ ...artifact('a'), wasm: Uint8Array.of(1).buffer }, info());
+    expect(engine.stats.swaps).toBe(2);
+    expect(engine.stats.rotations).toBe(1);
+    engine.unload();
+    await engine.load(
+      { ...artifact('a'), wasm: Uint8Array.of(1).buffer, moduleSource: 'other' },
+      info(),
+    );
+    expect(engine.stats.rotations).toBe(2);
+    await engine.dispose();
+  });
+
+  it('a note while a stopped patch is reopening waits for its fresh compile', async () => {
+    const engine = await running({});
+    await engine.load(artifact('a'), info());
+    engine.panic();
+    engine.unload('a');
+    engine.noteOn(48);
+    expect(made[0]!.dispose).toHaveBeenCalledOnce();
+    expect(engine.currentHash).toBeNull();
+    await engine.load(artifact('a'), info());
+    expect(engine.stats.swaps).toBe(2);
+    expect(made[1]!.sent).toContainEqual(expect.objectContaining({ type: 'noteOn', note: 48 }));
+    await engine.dispose();
+  });
+
   it('counts every node made, loads of a sound it compiled before included, up to the limit while a key is down', async () => {
     const engine = await running({ rotateAfterNodes: 4 });
     engine.noteOn(48);

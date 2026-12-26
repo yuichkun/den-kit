@@ -12,7 +12,7 @@ den-kit starts its sound on the first click or key press. What it shows, and wha
 - **Sound paused**: click anywhere to resume.
 - **No sound**, with the reason under it: click anywhere to try again.
 - A reason at the top of the view, or a module marked **!**: the patch does not compile, or
-  its sound could not start, so den-kit keeps playing the last version that did. Hold the
+  its sound could not start. If an earlier version of this work was playing, it plays on. Hold the
   pointer over the mark to read its reason. Fix the patch, or undo (`Ctrl+Z` on Windows or
   `⌘Z` on Mac).
 - None of these, and still no sound: connect a module to **Out**.

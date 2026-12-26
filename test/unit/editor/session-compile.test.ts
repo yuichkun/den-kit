@@ -1,59 +1,87 @@
-// The state of the compile: a compile that finishes after the work changed to one with nothing to compile
-// never writes over the state the work has now.
+// A compile belongs to the work that asked for it, including when the same patch opens again.
 import { describe, expect, it } from 'vite-plus/test';
 import { KitSession } from '../../../src/editor/session.ts';
+import type { WorkerLike } from '../../../src/sound/compile/compile-client.ts';
 import type { Artifact } from '../../../src/sound/compile/protocol.ts';
 import { emptyDocument } from '../../../src/work/schema.ts';
 
-interface FakeWorker {
-  posted: Array<{ id: number; hash: string }>;
-  postMessage(message: { id: number; hash: string }): void;
-  terminate(): void;
-  onmessage: ((event: { data: unknown }) => void) | null;
-  onerror: null;
-  onmessageerror: null;
+function setup() {
+  const replies: Array<() => void> = [];
+  const session = new KitSession({
+    storage: null,
+    createWorker: () => {
+      const worker: WorkerLike = {
+        postMessage({ id, hash }) {
+          const result = { hash, wasm: new ArrayBuffer(12) } as Artifact;
+          replies.push(() => worker.onmessage?.({ data: { id, result } }));
+        },
+        terminate() {},
+        onmessage: null,
+        onerror: null,
+      };
+      return worker as unknown as Worker;
+    },
+    engine: { setParam() {}, setAssets() {}, unload() {}, running: false } as never,
+  });
+  session.loadStarter('bass');
+  return { session, replies };
 }
 
 describe('the state of the compile', () => {
   it('a compile that finishes when the work has nothing to compile leaves the state alone', async () => {
-    let worker: FakeWorker | undefined;
-    const k = new KitSession({
-      storage: null,
-      createWorker: () => {
-        const w: FakeWorker = {
-          posted: [],
-          postMessage(message) {
-            w.posted.push(message);
-          },
-          terminate() {},
-          onmessage: null,
-          onerror: null,
-          onmessageerror: null,
-        };
-        worker = w;
-        return w as never;
-      },
-      engine: { setParam() {}, setAssets() {}, unload() {}, running: false } as never,
-    });
-    k.loadStarter('bass');
-    const first = k.compileNow();
-    expect(k.compile.value).toEqual({ is: 'compiling' });
-    const job = worker!.posted[0]!;
-    k.replace(emptyDocument('Empty'), 'New patch');
-    await k.compileNow();
-    expect(k.compile.value).toEqual({ is: 'empty' });
-    // The earlier compile goes on in the worker and finishes.
-    const result = {
-      hash: job.hash,
-      meta: {},
-      moduleSource: '',
-      wasm: new ArrayBuffer(0),
-      processorName: '',
-      sampleRate: 48000,
-      compileMs: 1,
-    } as unknown as Artifact;
-    worker!.onmessage!({ data: { id: job.id, result } });
+    const { session, replies } = setup();
+    const first = session.compileNow();
+    expect(session.compile.value).toEqual({ is: 'compiling' });
+    session.replace(emptyDocument('Empty'), 'New patch');
+    await session.compileNow();
+    expect(session.compile.value).toEqual({ is: 'empty' });
+    replies[0]!();
     await first;
-    expect(k.compile.value).toEqual({ is: 'empty' });
+    expect(session.compile.value).toEqual({ is: 'empty' });
+  });
+
+  it('ignores a resolved compile after undo returns to the same work and hash', async () => {
+    const { session, replies } = setup();
+    const first = session.compileNow();
+    replies[0]!();
+    session.loadStarter('pad');
+    session.undo();
+    expect(await first).toBeNull();
+    expect(session.compile.value).toEqual({ is: 'waiting' });
+    expect(session.wasmBytes.value).toBe(0);
+    expect(session.compiler.cached(session.generated.value.hash)).toBeUndefined();
+  });
+
+  it('does not report a disposed compile as an error in an identical new patch', async () => {
+    const { session, replies } = setup();
+    const first = session.compileNow();
+    session.loadStarter('bass');
+    const next = session.compileNow();
+    replies[0]!();
+    expect(await first).toBeNull();
+    expect(session.compile.value).toEqual({ is: 'compiling' });
+    replies[1]!();
+    await next;
+    expect(session.compile.value).toEqual({ is: 'ok' });
+  });
+
+  it('keeps a playable build with its own snapshot across work changes', async () => {
+    const { session, replies } = setup();
+    const doc = session.doc.value;
+    const generated = session.generated.value;
+    const apart = session.compileApart(doc, generated);
+    session.loadStarter('bass');
+    replies[0]!();
+    expect((await apart).hash).toBe(generated.hash);
+    expect(session.compiler.cached(generated.hash)).toBeUndefined();
+
+    const current = session.compileNow();
+    replies[1]!();
+    const live = await current;
+    // The old build can also reach compilation after the switch while reading sound files.
+    const late = session.compileApart(doc, generated);
+    replies[2]!();
+    expect(await late).not.toBe(live);
+    expect(await session.compileApart(session.doc.value, session.generated.value)).toBe(live);
   });
 });
