@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
+import { toneWav } from '../../src/editor/story-tone.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -30,6 +31,82 @@ async function pick(page: Page, ids: string[]) {
 }
 
 describe('My parts', () => {
+  it('reports an export failure and can retry with one sound for both saved versions', async () => {
+    const { page, errors } = await openKit(h);
+    const wav = toneWav(0.02, 4800);
+    const hash = await page.evaluate(async bytes => {
+      const k = window.__kit;
+      const sound = await k.addAssetFile(new File([new Uint8Array(bytes)], 'pluck.wav'));
+      if (!sound?.hash) throw new Error('Sound not added');
+      const made = k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'pluck', type: 'den.samplePlayer', config: { sound: sound.id } },
+        },
+        { op: 'makePart', ids: ['pluck'], name: 'Hit', id: 'hit', node: 'hit1' },
+      ]);
+      if (!made.ok) throw made.error;
+      k.select(['hit1']);
+      return sound.hash;
+    }, wav);
+    await page.getByTestId('my-part-save').click();
+    await page.getByTestId('my-part-status').filter({ hasText: 'v1' }).waitFor();
+    await page.evaluate(() => {
+      const r = window.__kit.commit([{ op: 'setConfig', node: 'pluck', key: 'loop', value: true }]);
+      if (!r.ok) throw r.error;
+    });
+    await page.getByTestId('my-part-save').click();
+    await page.getByTestId('my-part-status').filter({ hasText: 'v2' }).waitFor();
+    await page.locator('.grid-palette .catgrid').getByText('My parts').click();
+    // Simulate the string limit without creating a large file in CI.
+    await page.evaluate(() => {
+      const k = window.__kit;
+      const prepare = k.exportMyParts;
+      k.exportMyParts = async () => {
+        k.exportMyParts = prepare;
+        throw new RangeError();
+      };
+    });
+    await page.getByTestId('my-parts-export').click();
+    await page.getByRole('alert').filter({ hasText: 'Could not export My parts' }).waitFor();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('my-parts-export').click(),
+    ]);
+    const file = await download.path();
+    assert.equal(readFileSync(file, 'utf8').match(/"data":/g)?.length, 1);
+    const fresh = await openKit(h);
+    await fresh.page.locator('.grid-palette .catgrid').getByText('My parts').click();
+    await fresh.page.getByTestId('my-parts-file').setInputFiles(file);
+    await fresh.page.waitForFunction(async hash => !!(await window.__kit.assets.bytes(hash)), hash);
+    assert.deepEqual(
+      await fresh.page.evaluate(() =>
+        Object.values(window.__kit.myParts.value.parts)[0].versions.map(v => [
+          v.version,
+          v.bundle.assets?.['assets/pluck.wav'].hash,
+        ]),
+      ),
+      [
+        [1, hash],
+        [2, hash],
+      ],
+    );
+    await fresh.page.evaluate(() => {
+      window.__kit.assets.dataUrl = async () => null;
+    });
+    const [partial] = await Promise.all([
+      fresh.page.waitForEvent('download'),
+      fresh.page.getByTestId('my-parts-export').click(),
+    ]);
+    await fresh.page.getByText('"pluck.wav" is missing; the file only names it.').waitFor();
+    const text = readFileSync(await partial.path(), 'utf8');
+    assert.ok(text.includes(hash));
+    assert.doesNotMatch(text, /"data":/);
+    assert.deepEqual([...errors, ...fresh.errors], []);
+    await fresh.page.close();
+    await page.close();
+  });
+
   it('save a part, place it in another patch from the palette, take a newer version (values kept, one ⌘Z), and carry My parts in a file', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);

@@ -580,9 +580,14 @@ export function checkBundle(raw: unknown, catalog: Catalog): PartBundle | string
       return `part ${id}: its face cannot be read (${error instanceof Error ? error.message : String(error)})`;
     }
   }
-  // What its assets are (one that cannot be read stays behind, and shows as missing where it is used).
+  const assets = bundleAssets(raw);
+  return { part: root, parts, nodes, edges, ...(Object.keys(assets).length ? { assets } : {}) };
+}
+
+/** Check asset records separately from the part that carries them. */
+function bundleAssets(raw: unknown): Record<string, AssetMeta> {
   const assets: Record<string, AssetMeta> = {};
-  if (isObject(raw.assets))
+  if (isObject(raw) && isObject(raw.assets))
     for (const [key, v] of Object.entries(raw.assets)) {
       try {
         const a = checkAsset(
@@ -593,12 +598,12 @@ export function checkBundle(raw: unknown, catalog: Catalog): PartBundle | string
         /* left behind */
       }
     }
-  return { part: root, parts, nodes, edges, ...(Object.keys(assets).length ? { assets } : {}) };
+  return assets;
 }
 
 // ---- files and storage -------------------------------------------------------------------
 
-/** My parts as JSON. With `assetData` (data: URLs by what they hold, assetSource) the parts' assets travel inside (a file for another machine). */
+/** My parts as JSON. An export carries each asset's contents once, inline with matching metadata. */
 export function serializeLibrary(
   library: Library,
   ids?: readonly string[],
@@ -607,8 +612,16 @@ export function serializeLibrary(
   let parts = ids
     ? Object.fromEntries(ids.filter(id => library.parts[id]).map(id => [id, library.parts[id]!]))
     : library.parts;
-  const data = options.assetData;
-  if (data)
+  if (options.assetData) {
+    const pending = new Map(Object.entries(options.assetData));
+    const withData = (meta: AssetMeta) => {
+      const source = assetSource(meta);
+      const data = pending.get(source);
+      // The same bytes can have different media types at different paths.
+      if (!data?.startsWith(`data:${meta.mime};base64,`)) return meta;
+      pending.delete(source);
+      return { ...meta, data };
+    };
     parts = Object.fromEntries(
       Object.entries(parts).map(([id, entry]) => [
         id,
@@ -621,10 +634,7 @@ export function serializeLibrary(
                   bundle: {
                     ...v.bundle,
                     assets: Object.fromEntries(
-                      Object.entries(v.bundle.assets).map(([a, meta]) => [
-                        a,
-                        data[assetSource(meta)] ? { ...meta, data: data[assetSource(meta)] } : meta,
-                      ]),
+                      Object.entries(v.bundle.assets).map(([a, meta]) => [a, withData(meta)]),
                     ),
                   },
                 }
@@ -633,6 +643,7 @@ export function serializeLibrary(
         },
       ]),
     );
+  }
   return (
     JSON.stringify({ schema: LIBRARY_SCHEMA, version: LIBRARY_VERSION, parts }, null, 2) + '\n'
   );
@@ -684,8 +695,31 @@ export function parseLibrary(
   const library = emptyLibrary();
   const assetData: Record<string, string> = {},
     unreadable = new Set<string>();
+  const skipped: { key: string; bundle: unknown }[] = [];
+  function skip(key: string, version: unknown) {
+    if (isObject(version) && isObject(version.bundle) && isObject(version.bundle.assets))
+      skipped.push({ key, bundle: version.bundle });
+  }
+  function readData(key: string, bundle: unknown, asset: AssetMeta) {
+    const contents = assetSource(asset);
+    if (assetData[contents] || unreadable.has(contents)) return;
+    const raw = isObject(bundle) && isObject(bundle.assets) && bundle.assets[asset.id];
+    if (!isObject(raw) || raw.data === undefined) return;
+    const bytes = typeof raw.data === 'string' ? DATA_URL.exec(raw.data) : null;
+    if (bytes && bytes[1] === asset.mime && bytes[2]!.length * 0.75 <= MAX_ASSET_BYTES * 1.01)
+      assetData[contents] = bytes[0];
+    else {
+      unreadable.add(contents);
+      report.push({
+        severity: 'warning',
+        code: 'dropped-asset-data',
+        message: `My part "${key}": the data of "${asset.name}" was unreadable; it shows as missing until added again.`,
+      });
+    }
+  }
   for (const [key, raw] of Object.entries(isObject(data.parts) ? data.parts : {})) {
     if (!isObject(raw) || !PART_ID_PATTERN.test(key) || !Array.isArray(raw.versions)) {
+      if (isObject(raw) && Array.isArray(raw.versions)) for (const v of raw.versions) skip(key, v);
       report.push({
         severity: 'warning',
         code: 'dropped-my-part',
@@ -701,6 +735,7 @@ export function parseLibrary(
         (v.version as number) < 1 ||
         versions.some(x => x.version === v.version)
       ) {
+        skip(key, v);
         report.push({
           severity: 'warning',
           code: 'dropped-version',
@@ -710,6 +745,7 @@ export function parseLibrary(
       }
       const bundle = checkBundle(v.bundle, catalog);
       if (typeof bundle === 'string') {
+        skip(key, v);
         report.push({
           severity: 'warning',
           code: 'dropped-version',
@@ -717,26 +753,7 @@ export function parseLibrary(
         });
         continue;
       }
-      // Bytes a file carried for the parts' assets (checked like a patch file's).
-      for (const asset of Object.values(bundle.assets ?? {})) {
-        const carried =
-          isObject(v.bundle) && isObject(v.bundle.assets) && isObject(v.bundle.assets[asset.id])
-            ? (v.bundle.assets[asset.id] as Record<string, unknown>).data
-            : undefined;
-        const contents = assetSource(asset);
-        if (carried === undefined || assetData[contents] || unreadable.has(contents)) continue;
-        const bytes = typeof carried === 'string' ? DATA_URL.exec(carried) : null;
-        if (bytes && bytes[1] === asset.mime && bytes[2]!.length * 0.75 <= MAX_ASSET_BYTES * 1.01)
-          assetData[contents] = carried as string;
-        else {
-          unreadable.add(contents);
-          report.push({
-            severity: 'warning',
-            code: 'dropped-asset-data',
-            message: `My part "${key}": the data of "${asset.name}" was unreadable; it shows as missing until added again.`,
-          });
-        }
-      }
+      for (const asset of Object.values(bundle.assets ?? {})) readData(key, v.bundle, asset);
       versions.push({
         version: v.version as number,
         savedAt: typeof v.savedAt === 'number' && Number.isFinite(v.savedAt) ? v.savedAt : 0,
@@ -768,6 +785,13 @@ export function parseLibrary(
         : {}),
       versions: versions.slice(-KEEP_VERSIONS),
     };
+  }
+  // A skipped version can carry the only copy of a file used by a version we kept.
+  if (skipped.length) {
+    const needed = new Set(libraryAssets(library).map(assetSource));
+    for (const { key, bundle } of skipped)
+      for (const asset of Object.values(bundleAssets(bundle)))
+        if (needed.has(assetSource(asset))) readData(key, bundle, asset);
   }
   return { ok: true, library, report, assetData };
 }
