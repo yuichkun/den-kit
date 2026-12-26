@@ -2125,6 +2125,8 @@ export class KitSession {
     // Save that edit immediately. If it changes again during the write, ask before leaving.
     const latest = await this.flushRecords(saved);
     if (latest && latest !== this.doc.value) throw new Error('The work changed while saving.');
+    // Capture the work here. Another edit can land before the caller resumes.
+    return this.doc.value;
   }
   private async flushRecords(saved?: PatchDocument) {
     await this.finishMyParts();

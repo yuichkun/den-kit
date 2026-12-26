@@ -277,12 +277,21 @@ async function closePage(win: BrowserWindow, restart?: ReturnType<typeof desktop
     if (saved === false || (saved === 'failed' && !(await Promise.race([lost, discard('save')]))))
       return 'cancel' as const;
     // A request may have started while the editor saved. Refusal must leave the whole app running.
+    let cancelUpdate: (() => void) | undefined;
     try {
-      restart?.prepareForUpdate();
+      cancelUpdate = restart?.prepareForUpdate();
     } catch (error) {
       return { refused: error };
     }
-    await Promise.race([lost, page.executeJavaScript('window.__denKitAfterQuit?.()')]);
+    const close = (discardChanges: boolean) =>
+      Promise.race([lost, page.executeJavaScript(`window.__denKitAfterQuit?.(${discardChanges})`)]);
+    if ((await close(saved === 'failed')) === false) {
+      if (!(await Promise.race([lost, discard('save')]))) {
+        cancelUpdate?.();
+        return 'cancel' as const;
+      }
+      await close(true);
+    }
     page.session.flushStorageData();
     return 'closed' as const;
   } finally {

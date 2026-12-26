@@ -49,15 +49,30 @@ const lifecycle: Lifecycle = {
     return () => quitTasks.delete(task);
   },
 };
+async function saveForQuit() {
+  for (const task of quitTasks) await task.save();
+}
+const changed = () => [...quitTasks].some(task => !task.isSaved());
+
 // The main process can still cancel after a failed save. Keep the editor running until it decides.
 Object.assign(window, {
   async __denKitBeforeQuit() {
     if ([...quitTasks].some(task => task.hasDraft()) && !(await shell.discardCodeOnQuit()))
       return false;
-    for (const task of quitTasks) await task.save();
+    await saveForQuit();
     return true;
   },
-  async __denKitAfterQuit() {
+  async __denKitAfterQuit(discard = false) {
+    // A tool can finish compiling between the two calls. Save its edit and check
+    // again in the same turn that stops AI, before starting any cleanup.
+    if (!discard && changed()) {
+      try {
+        await saveForQuit();
+      } catch {
+        return false;
+      }
+      if (changed()) return false;
+    }
     try {
       for (const task of quitTasks) task.close();
       // What den-kit recorded as it closed goes with the rest.
@@ -65,6 +80,7 @@ Object.assign(window, {
     } finally {
       await sandbox.dispose();
     }
+    return true;
   },
 });
 /** The longest that quitting waits for the usage records that wait to be sent. What is not sent then is sent the next time den-kit opens. */

@@ -154,9 +154,13 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
   const hasDraft = () => [...drafts].some(dirty => dirty.value);
   const app = session.feature('app');
   if (app.is === 'available') {
+    let saved: typeof session.doc.value | undefined;
     app.lifecycle.beforeQuit({
       hasDraft,
-      save: () => session.flush(),
+      async save() {
+        saved = await session.flush();
+      },
+      isSaved: () => session.doc.value === saved,
       close: () => {
         session.llm?.stop();
         session.usage?.stop();

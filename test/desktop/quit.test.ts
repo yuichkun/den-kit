@@ -48,7 +48,7 @@ before(async () => {
 });
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-async function open(t: TestContext, draft = false) {
+async function open(t: TestContext, draft = false, lateEdit = false) {
   const profile = mkdtempSync(join(dir, 'profile-'));
   const server = createServer().listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -66,23 +66,40 @@ async function open(t: TestContext, draft = false) {
   });
   const page = await kit.firstWindow();
   await page.waitForFunction(() => document.title === 'Ready');
-  await page.evaluate(draft => {
-    const write = (key: string, value: string) =>
-      window.denKitShell!.storage({ op: 'write', key, value });
-    let saved = false;
-    Object.assign(window, {
-      __denKitBeforeQuit: async () => {
-        if (draft && !(await window.denKitShell!.discardCodeOnQuit())) {
-          document.title = 'Keep editing';
-          return false;
-        }
+  await page.evaluate(
+    ({ draft, lateEdit }) => {
+      const write = (key: string, value: string) =>
+        window.denKitShell!.storage({ op: 'write', key, value });
+      let saved = false;
+      const save = async () => {
         await write('work', 'edited');
         saved = true;
-        return true;
-      },
-      __denKitAfterQuit: () => write('cleanup', saved ? 'saved' : 'discarded'),
-    });
-  }, draft);
+      };
+      Object.assign(window, {
+        __denKitBeforeQuit: async () => {
+          if (draft && !(await window.denKitShell!.discardCodeOnQuit())) {
+            document.title = 'Keep editing';
+            return false;
+          }
+          if (!lateEdit) await save();
+          return true;
+        },
+        __denKitAfterQuit: async (discard: boolean) => {
+          if (lateEdit && !discard) {
+            try {
+              await save();
+            } catch {
+              return false;
+            }
+          }
+          if (!saved && !discard) return false;
+          await write('cleanup', saved ? 'saved' : 'discarded');
+          return true;
+        },
+      });
+    },
+    { draft, lateEdit },
+  );
   const storage = join(profile, 'storage');
   return { kit, page, exit, storage, records: new FileStorage(storage) };
 }
@@ -95,64 +112,65 @@ it('closing the window waits for the save before cleanup', { timeout: 25000 }, a
   assert.equal(records.read('cleanup'), 'saved');
 });
 
-it(
-  'asks about the draft before saving and can still cancel a failed save',
-  { timeout: 25000 },
-  async t => {
-    const { kit, page, exit, storage, records } = await open(t, true);
-    const quit = (...answers: number[]) =>
-      kit.evaluate(
-        ({ app, dialog }, answers) =>
-          new Promise<Electron.MessageBoxOptions[]>(resolve => {
-            const questions: Electron.MessageBoxOptions[] = [];
-            dialog.showMessageBox = async (...args: unknown[]) => {
-              questions.push(args.at(-1) as Electron.MessageBoxOptions);
-              if (questions.length === answers.length) {
-                const win = args[0] as Electron.BrowserWindow;
-                if (answers.at(-1) === 0) {
-                  // Wait until main has allowed input again before trying to quit a second time.
-                  const poll = () => {
-                    if (win.isEnabled()) resolve(questions);
-                    else setTimeout(poll, 10);
-                  };
-                  setImmediate(poll);
-                } else resolve(questions);
-              }
-              return { response: answers[questions.length - 1], checkboxChecked: false };
-            };
-            app.quit();
-          }),
-        answers,
-      );
-    const cancel = 0,
-      quitAnyway = 1;
-    const [draft] = await quit(cancel);
-    assert.match(draft.message, /Discard the code/);
-    await page.waitForFunction(() => document.title === 'Keep editing');
-    assert.equal(records.read('work'), null);
-    assert.equal(records.read('cleanup'), null);
+for (const lateEdit of [false, true])
+  it(
+    `asks about the draft and can still cancel when the ${lateEdit ? 'late' : 'first'} write fails`,
+    { timeout: 25000 },
+    async t => {
+      const { kit, page, exit, storage, records } = await open(t, true, lateEdit);
+      const quit = (...answers: number[]) =>
+        kit.evaluate(
+          ({ app, dialog }, answers) =>
+            new Promise<Electron.MessageBoxOptions[]>(resolve => {
+              const questions: Electron.MessageBoxOptions[] = [];
+              dialog.showMessageBox = async (...args: unknown[]) => {
+                questions.push(args.at(-1) as Electron.MessageBoxOptions);
+                if (questions.length === answers.length) {
+                  const win = args[0] as Electron.BrowserWindow;
+                  if (answers.at(-1) === 0) {
+                    // Wait until main has allowed input again before trying to quit a second time.
+                    const poll = () => {
+                      if (win.isEnabled()) resolve(questions);
+                      else setTimeout(poll, 10);
+                    };
+                    setImmediate(poll);
+                  } else resolve(questions);
+                }
+                return { response: answers[questions.length - 1], checkboxChecked: false };
+              };
+              app.quit();
+            }),
+          answers,
+        );
+      const cancel = 0,
+        quitAnyway = 1;
+      const [draft] = await quit(cancel);
+      assert.match(draft.message, /Discard the code/);
+      await page.waitForFunction(() => document.title === 'Keep editing');
+      assert.equal(records.read('work'), null);
+      assert.equal(records.read('cleanup'), null);
 
-    // Prevent the next write without filling a disk or changing permissions.
-    await page.evaluate(() =>
-      window.denKitShell!.storage({ op: 'write', key: 'work', value: 'original' }),
-    );
-    mkdirSync(join(storage, 'records', 'work.txt.tmp'));
-    const [again, failure] = await quit(quitAnyway, cancel);
-    assert.deepEqual(again, draft);
-    assert.match(failure.message, /could not save/);
-    for (const question of [draft, failure]) {
-      assert.deepEqual(question.buttons, ['Cancel', 'Quit Anyway']);
-      assert.equal(question.cancelId, 0);
-      assert.equal(question.defaultId, 0);
-    }
-    assert.equal(await page.evaluate(async () => (await fetch('/')).ok), true);
-    assert.equal(records.read('cleanup'), null);
-    assert.deepEqual(await quit(quitAnyway, quitAnyway), [draft, failure]);
-    assert.deepEqual(await exit, [0, null]);
-    assert.equal(records.read('work'), 'original');
-    assert.equal(records.read('cleanup'), 'discarded');
-  },
-);
+      // Prevent the next write without filling a disk or changing permissions.
+      await page.evaluate(() =>
+        window.denKitShell!.storage({ op: 'write', key: 'work', value: 'original' }),
+      );
+      mkdirSync(join(storage, 'records', 'work.txt.tmp'));
+      const [again, failure] = await quit(quitAnyway, cancel);
+      assert.deepEqual(again, draft);
+      assert.match(failure.message, /could not save/);
+      for (const question of [draft, failure]) {
+        assert.deepEqual(question.buttons, ['Cancel', 'Quit Anyway']);
+        assert.equal(question.cancelId, 0);
+        assert.equal(question.defaultId, 0);
+      }
+      assert.equal(await page.evaluate(async () => (await fetch('/')).ok), true);
+      assert.equal(records.read('cleanup'), null);
+      assert.deepEqual(await quit(quitAnyway, quitAnyway), [draft, failure]);
+      assert.deepEqual(await exit, [0, null]);
+      assert.equal(records.read('work'), 'original');
+      assert.equal(records.read('cleanup'), 'discarded');
+    },
+  );
 
 it('closing a crashed page exits promptly', { timeout: 25000 }, async t => {
   const { kit, exit } = await open(t);

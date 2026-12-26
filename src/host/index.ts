@@ -285,6 +285,8 @@ export type UpdateStatus =
 export interface QuitTask {
   hasDraft(): boolean;
   save(): Promise<void>;
+  /** Check immediately before close, without yielding to another edit. */
+  isSaved(): boolean;
   close(): void;
 }
 

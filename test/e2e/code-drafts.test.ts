@@ -272,6 +272,55 @@ async function openFile(options?: Options) {
   return { page, errors, source: page.getByTestId('file-text') };
 }
 
+it('checks an AI edit between the two quit calls before stopping AI', async () => {
+  const { page } = await openKit(h, {
+    path: 'desktop.html',
+    initScript: nativeAPI(h.bridge!.token, { version: '0.0.0', update: { state: 'off' } }),
+  });
+  await waitCompiled(page);
+  const result = await kit(page, async k => {
+    const desktop = window as unknown as {
+      __denKitBeforeQuit(): Promise<boolean>;
+      __denKitAfterQuit(): Promise<boolean>;
+    };
+    const shell = window.denKitShell!;
+    const storage = shell.storage;
+    const key = 'den-kit:editor:work';
+    let blocked = false;
+    shell.storage = async request => {
+      if (blocked && request.op === 'write' && request.key === key) throw Error('Disk full');
+      return storage(request);
+    };
+    const atStop: Promise<unknown>[] = [];
+    const stop = k.llm.stop.bind(k.llm);
+    k.llm.stop = () => {
+      // Read synchronously from the fixture, before pagehide or a later autosave can help.
+      atStop.push(storage({ op: 'read', key }));
+      stop();
+    };
+    const quit = async (name: string, fail: boolean) => {
+      if (!(await desktop.__denKitBeforeQuit())) throw Error('Unexpected draft');
+      blocked = fail;
+      const edit = k.commit([{ op: 'setName', name }], {
+        author: { kind: 'ai-llm', take: 'test' },
+      });
+      if (!edit.ok) throw edit.error;
+      return desktop.__denKitAfterQuit();
+    };
+    const failed = await quit('Late edit', true);
+    const stopped = atStop.length;
+    blocked = false;
+    const retried = await quit('One more edit', false);
+    return { failed, stopped, retried, saved: await Promise.all(atStop) };
+  });
+  assert.equal(result.failed, false);
+  assert.equal(result.stopped, 0);
+  assert.equal(result.retried, true);
+  assert.equal(result.saved.length, 1);
+  assert.equal(JSON.parse(JSON.parse(result.saved[0]).text).name, 'One more edit');
+  await page.close();
+});
+
 for (const [name, open, keep] of [
   ['Code', openFile, 'ControlOrMeta+s'],
   ['codebox', openCodebox, 'ControlOrMeta+Enter'],
