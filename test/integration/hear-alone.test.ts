@@ -1,6 +1,7 @@
 // Listen to one part through the generated processor, with the rest of the work as a reference.
 import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { renderOffline } from '@unworklet/offline';
+import { supersaw } from '../../src/screen/showcase/supersaw.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { evaluate } from '../../src/sound/compile/evaluate.ts';
@@ -40,13 +41,18 @@ async function play(
   const g = generate(doc, catalog, alone ? { solo: ['tone1'] } : {});
   expect(g.issues.filter(i => i.severity === 'error')).toEqual([]);
   const { processor } = evaluate(g.source, registry);
-  const { outputs, diagnostics } = await renderOffline(processor, {
+  const {
+    outputs,
+    diagnostics,
+    events: reports,
+  } = await renderOffline(processor, {
     sampleRate: rate,
     duration: 3,
     params: Object.fromEntries(Object.entries(g.values).map(([name, value]) => [name, [value]])),
     events,
   });
   expect(diagnostics.scrubbedSamples).toBe(0);
+  expect(reports.filter(event => event.name === 'kitHealth')).toEqual([]);
   return outputs.main!;
 }
 
@@ -143,5 +149,115 @@ describe('voice release when hearing a part alone', () => {
     const doc = part('bass', bass, { op: 'disconnectInput', to: { node: 'mix1', port: 'done' } });
     const [alone] = await play(doc, true);
     expect(release(alone!)).toBeCloseTo(0, 2);
+  });
+});
+
+describe('sound outputs when hearing a part alone', () => {
+  const vibrato = ['lfo1', 'pdepth1', 'pmod1', 'osc1'];
+  const filter = ['lfo1', 'flfo1', 'fenv1', 'fdepth1', 'fsum1', 'cut1', 'filter1'];
+  const notes = [0, 0.4, 0.8].flatMap(t => [
+    midi('noteOn', t * rate),
+    midi('noteOff', t * rate + off),
+  ]);
+
+  it.each([
+    { name: 'oscillator with a shared LFO', doc: part('pad', vibrato) },
+    { name: 'filter with a shared LFO', doc: part('pad', filter) },
+    { name: 'filter next to an envelope', doc: part('bass', ['osc1', 'filter1', 'aenv1']) },
+    { name: 'VCA', doc: part('bass', ['osc1', 'filter1', 'vca1']) },
+  ])('plays the $name on both channels', async ({ doc }) => {
+    const [left, right] = await play(doc, true, notes);
+    expect(left!.every((v, i) => v === right![i])).toBe(true);
+    const held = left!.subarray(0.9 * rate, 1.08 * rate);
+    expect(Math.abs(held.reduce((sum, v) => sum + v, 0) / held.length)).toBeLessThan(0.02);
+    expect(Math.sqrt(held.reduce((sum, v) => sum + v * v, 0) / held.length)).toBeGreaterThan(0.05);
+  });
+
+  it('hears a bipolar pulse made from a gate, but never the gate itself', async () => {
+    const pulse = (node: string) =>
+      part(
+        'bass',
+        [node],
+        { op: 'addNode', node: { id: 'compare', type: 'kit.compare' } },
+        {
+          op: 'addNode',
+          node: { id: 'wave', type: 'kit.scale', values: { scale: 2, offset: -1 } },
+        },
+        { op: 'connect', from: { node: 'osc1', port: 'out' }, to: { node: 'compare', port: 'a' } },
+        { op: 'connect', from: { node: 'compare', port: 'out' }, to: { node: 'wave', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'wave', port: 'out' },
+          to: { node: 'filter1', port: 'input' },
+          replace: true,
+        },
+      );
+    const gate = generate(pulse('compare'), catalog, { solo: ['tone1'] });
+    expect(gate.issues.some(i => i.code === 'solo-silent')).toBe(true);
+    const [left, right] = await play(pulse('wave'), true);
+    const held = left!.subarray(rate * 0.1, rate * 0.2);
+    expect(held.includes(1)).toBe(true);
+    expect(held.includes(-1)).toBe(true);
+    expect(held.every(v => Math.abs(v) === 1)).toBe(true);
+    expect(left!.every((v, i) => v === right![i])).toBe(true);
+  });
+
+  it('hears an oscillator through Sample & Hold but not a sampled LFO', async () => {
+    const held = (source: string) =>
+      part(
+        'pad',
+        ['hold'],
+        { op: 'addNode', node: { id: 'hold', type: 'den.sampleAndHold' } },
+        {
+          op: 'addNode',
+          node: { id: 'clock', type: 'den.oscillator', values: { frequency: 6000 } },
+        },
+        { op: 'addNode', node: { id: 'pulse', type: 'kit.compare' } },
+        { op: 'connect', from: { node: 'clock', port: 'out' }, to: { node: 'pulse', port: 'a' } },
+        {
+          op: 'connect',
+          from: { node: 'pulse', port: 'out' },
+          to: { node: 'hold', port: 'trigger' },
+        },
+        { op: 'connect', from: { node: source, port: 'out' }, to: { node: 'hold', port: 'input' } },
+        {
+          op: 'connect',
+          from: { node: 'hold', port: 'out' },
+          to: { node: 'filter1', port: 'input' },
+          replace: true,
+        },
+      );
+    const warns = (node: string) =>
+      generate(held(node), catalog, { solo: ['tone1'] }).issues.some(i => i.code === 'solo-silent');
+    expect(warns('lfo1')).toBe(true);
+    expect(warns('osc1')).toBe(false);
+    const [left, right] = await play(held('osc1'), true);
+    expect(left!.some(v => Math.abs(v) > 0.5)).toBe(true);
+    expect(left!.every((v, i) => v === right![i])).toBe(true);
+  });
+
+  it('keeps both channels silent when only the LFO is running', async () => {
+    const audio = await play(part('pad', vibrato), true, []);
+    for (const channel of audio) expect(channel.every(v => v === 0)).toBe(true);
+  });
+
+  it('keeps both sides of Septet in order after skipping a cutoff output', async () => {
+    const work = supersaw(catalog);
+    const group = (ids: string[]) =>
+      applyIntents(work, [{ op: 'makePart', ids, name: 'Pair', node: 'tone1' }], catalog).doc;
+    const pair = ['vcal1', 'vcar1'];
+    const [left, right] = await play(group(['cut1', ...pair]), true);
+    const [l, r] = await play(group(pair), true);
+    expect(left!.some((v, i) => Math.abs(v - right![i]!) > 0.01)).toBe(true);
+    expect(left!.every((v, i) => v === l![i])).toBe(true);
+    expect(right!.every((v, i) => v === r![i])).toBe(true);
+  });
+
+  it('warns for a cutoff control and leaves the work playing', async () => {
+    const doc = part('bass', ['fenv1', 'fdepth1', 'cut1']);
+    const solo = generate(doc, catalog, { solo: ['tone1'] });
+    expect(solo.issues.some(i => i.code === 'solo-silent')).toBe(true);
+    expect(solo.source).toBe(generate(doc, catalog).source);
+    await play(doc, true, notes);
   });
 });

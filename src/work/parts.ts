@@ -11,6 +11,7 @@
 // say about the flat patch is mapped back to the patch as it is drawn.
 import type { Catalog, PortDef, Unit } from './catalog.ts';
 import type { Issue } from './issues.ts';
+import { signalKinds } from './signals.ts';
 import { analyze, type Analysis, type Scope } from './scope.ts';
 import {
   clone,
@@ -230,6 +231,8 @@ export interface Flattened {
   origin: Record<NodeId, NodeId[]>;
   /** Expanded cable id → the cable it came from. */
   edges: Record<EdgeId, EdgeId>;
+  /** Expanded part outputs and inputs (node.port) → first source of the cable. */
+  partSources?: ReadonlyMap<string, PortRef>;
   /** Knobs that are the same in every copy stay one AudioParam: expanded node → its input → the AudioParam's name. */
   shared: Record<NodeId, Record<PortId, string>>;
   /** Problems with the parts and stacks themselves (a missing definition, a part inside itself…), on original ids. */
@@ -336,6 +339,7 @@ export function flatten(
   const flatEdges: Record<EdgeId, PatchEdge> = {};
   const origin: Record<NodeId, NodeId[]> = {};
   const edgeOrigin: Record<EdgeId, EdgeId> = {};
+  const partSources = new Map<string, PortRef>();
   const shared: Record<NodeId, Record<PortId, string>> = {};
   const ctxs = new Map<string, Ctx | null>();
   const reported = new Set<string>();
@@ -576,16 +580,15 @@ export function flatten(
       if (!e) return [];
       const parent = ctx.parent,
         refs = sourceOf(parent, e.from, next, all);
-      return refs.length
-        ? [
-            pick(refs, ctx.k, ctx.n, () => mixdown(parent, e.from, refs, e.id, all), {
-              ctx: parent,
-              node: ctx.instance.id,
-              port: p!.id,
-              edge: e.id,
-            }),
-          ]
-        : [];
+      if (!refs.length) return [];
+      const from = pick(refs, ctx.k, ctx.n, () => mixdown(parent, e.from, refs, e.id, all), {
+        ctx: parent,
+        node: ctx.instance.id,
+        port: p!.id,
+        edge: e.id,
+      });
+      partSources.set(key, from);
+      return [from];
     }
     if (n.type === 'kit.part') {
       const refs: PortRef[] = [];
@@ -598,6 +601,7 @@ export function flatten(
         // A thick cable into a part's output is summed there: a part's outputs are thin (the use's copies make them thick).
         refs.push(inner.length === 1 ? inner[0]! : mixdown(child!, e!.from, inner, e!.id, all));
       }
+      if (refs.length) partSources.set(`${flatId(ctx, n, 0)}.${ref.port}`, refs[0]!);
       return refs;
     }
     if (n.type === 'kit.partOut') return [];
@@ -817,6 +821,7 @@ export function flatten(
     doc: flat,
     origin,
     edges: edgeOrigin,
+    partSources,
     shared,
     issues,
     expanded: true,
@@ -877,11 +882,23 @@ function solo(
   const part = level[0]!.part!,
     use = path.at(-1)!;
   const out = Object.values(flat.nodes).find(n => n.type === 'kit.out');
-  const sources = part.outputs
-    .filter(o => env.doc.nodes[o.node]?.config.type !== 'gate')
-    .slice(0, 2)
-    .map(o => parents.flatMap(p => env.sourceOf(p, { node: use, port: o.id })));
-  if (!out || !sources[0]?.length) {
+  // Resolving an unused outlet can add a sum of copies. Stop once both channels are full.
+  const sources: PortRef[][] = [];
+  const index = () => ({
+    nodes: new Set(Object.keys(flat.nodes)),
+    kind: signalKinds(flat, catalog),
+  });
+  let signals = index();
+  for (const o of part.outputs) {
+    if (env.doc.nodes[o.node]?.config.type === 'gate') continue;
+    const refs = parents.flatMap(p => env.sourceOf(p, { node: use, port: o.id }));
+    if (!refs.length) continue;
+    if (refs.some(ref => !signals.nodes.has(ref.node))) signals = index();
+    const audio = refs.filter(ref => signals.kind(ref) === 'audio');
+    if (audio.length) sources.push(audio);
+    if (sources.length === 2) break;
+  }
+  if (!out || !sources.length) {
     env.issues.push({
       severity: 'warning',
       code: 'solo-silent',

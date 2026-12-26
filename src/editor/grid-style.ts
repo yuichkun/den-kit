@@ -1,6 +1,8 @@
-// How the patch shows what things are (docs/design-system.md): the color group of a
-// module's type (one of the themes' cat-* tokens), and the kind of signal a cable carries.
-import type { NodeDef, PortDef } from '../work/catalog.ts';
+// How the patch shows module types and values (docs/design-system.md).
+import type { Catalog, NodeDef, PortDef } from '../work/catalog.ts';
+import { expandedId, type Flattened } from '../work/parts.ts';
+import type { NodeId, PatchDocument, PortRef } from '../work/schema.ts';
+import { signalKinds } from '../work/signals.ts';
 
 /** The color groups of module types. io, code and parts carry no color of their own. */
 export type TypeGroup =
@@ -29,33 +31,22 @@ const GROUPS: Record<string, TypeGroup> = {
 export const typeGroup = (def: NodeDef | undefined): TypeGroup =>
   (def && GROUPS[def.category]) || 'neutral';
 
-/** What a cable carries, by what the port means. */
-export type SignalKind = 'audio' | 'control' | 'gate';
-export function signalKind(
-  def: NodeDef | undefined,
-  port: PortDef,
-  direction: 'in' | 'out',
-): SignalKind {
-  if (port.type === 'gate') return 'gate';
-  if (port.unit === 'cycles') return 'control';
-  if (
-    port.unit === 'note' ||
-    port.unit === 'st' ||
-    (port.unit === 'Hz' && port.roles?.includes('pitch'))
-  )
-    return 'control';
-  if (def?.type === 'kit.voiceIn') return 'control';
-  if (direction === 'out') {
-    if (def?.category === 'envelope' || def?.category === 'ui') return 'control';
-    if (
-      def?.category === 'modulation' &&
-      def.type !== 'kit.cutoffMod' &&
-      def.type !== 'kit.tremolo'
-    )
-      return 'control';
-    return 'audio';
-  }
-  return port.role === 'audio' ? 'audio' : 'control';
+/** Follow the use being shown through part ports, including cables that end at another part. */
+export function cableKinds(
+  doc: PatchDocument,
+  catalog: Catalog,
+  flat: Flattened,
+  path: readonly NodeId[],
+) {
+  const kind = signalKinds(flat.doc, catalog);
+  if (!flat.expanded) return kind;
+  const local = signalKinds(doc, catalog);
+  return (ref: PortRef) => {
+    const node = expandedId(doc, path, ref.node, catalog);
+    const source = flat.partSources?.get(`${node}.${ref.port}`);
+    if (source) return local(ref) === 'gate' ? 'gate' : kind(source);
+    return flat.doc.nodes[node] ? kind({ node, port: ref.port }) : local(ref);
+  };
 }
 
 export { visibleInputs } from '../work/layout.ts';

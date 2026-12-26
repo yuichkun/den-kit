@@ -1,6 +1,38 @@
 // How a module's values read on the patch.
 import { describe, expect, it } from 'vite-plus/test';
-import { formatValue, parseValue } from '../../../src/editor/grid-style.ts';
+import { cableKinds, formatValue, parseValue } from '../../../src/editor/grid-style.ts';
+import { catalog } from '../../../src/sound/blocks/index.ts';
+import { applyIntents } from '../../../src/work/ops.ts';
+import { flatten } from '../../../src/work/parts.ts';
+import { starter } from '../../../src/work/starters.ts';
+
+it('draws each use of a nested part with the signals it carries', () => {
+  const doc = applyIntents(
+    starter('bass', catalog),
+    [
+      { op: 'makePart', ids: ['fdepth1'], name: 'Depth', node: 'depth1' },
+      { op: 'makePart', ids: ['depth1'], name: 'Outer', node: 'outer1' },
+      { op: 'addNode', node: { id: 'outer2', type: 'kit.part', part: 'outer', count: 2 } },
+      { op: 'addNode', node: { id: 'sink', type: 'kit.mul' } },
+      { op: 'connect', from: { node: 'osc1', port: 'out' }, to: { node: 'outer2', port: 'a' } },
+      { op: 'connect', from: { node: 'outer2', port: 'out' }, to: { node: 'sink', port: 'a' } },
+    ],
+    catalog,
+  ).doc;
+  const flat = flatten(doc, catalog);
+  const cable = (node: string, ...path: string[]) =>
+    cableKinds(doc, catalog, flat, path)({ node, port: 'out' });
+  expect(flat.issues).toEqual([]);
+  for (const [use, kind] of [
+    ['outer1', 'control'],
+    ['outer2', 'audio'],
+  ] as const) {
+    expect(cable(use)).toBe(kind);
+    expect(cable('depth1', use)).toBe(kind);
+    expect(cable('fdepth1', use, 'depth1')).toBe(kind);
+    expect(cable(doc.parts.depth!.inputs[0]!.node, use, 'depth1')).toBe(kind);
+  }
+});
 
 describe('formatValue', () => {
   it('reads a value a hair off zero, where a drag to the middle of -1..1 can stop, without a minus sign', () => {

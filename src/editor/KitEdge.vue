@@ -3,7 +3,7 @@
 // cat-*-cable tokens), with the line of what it carries, along the theme's route: curves, or
 // lines that turn only at 45° and 90°. Modules placed side by side get a short arrow instead.
 import { computed } from 'vue';
-import type { SignalKind } from './grid-style.ts';
+import type { SignalKind } from '../work/signals.ts';
 import { theme } from './theme.ts';
 
 const props = defineProps<{
