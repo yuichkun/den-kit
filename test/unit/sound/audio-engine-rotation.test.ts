@@ -434,6 +434,36 @@ describe('the assets the running sound gets', () => {
     await engine.dispose();
   });
 
+  it('gives the processor time to acknowledge an empty sound after a stalled read', async () => {
+    const engine = await running({});
+    const { assets, sent, ack } = sounds(1, 1);
+    const now = performance.now.bind(performance);
+    const clock = vi.spyOn(performance, 'now');
+    const report = vi.fn();
+    try {
+      // The read reaches its own deadline between two checks of the audio device.
+      const read = async () => {
+        await Promise.resolve();
+        clock.mockImplementation(() => now() + 90_001);
+        return null;
+      };
+      const loading = engine
+        .load(artifact('a'), {
+          ...info(),
+          assets: assets.map(a => ({ ...a, key: 'stalled-sound', read, report })),
+        })
+        .catch(error => error);
+      await vi.waitFor(() => expect(sent.length).toBe(2));
+      expect(report).toHaveBeenCalledWith(false);
+      ack(2);
+      expect(await loading).toBeUndefined();
+      expect(engine.currentHash).toBe('a');
+    } finally {
+      clock.mockRestore();
+      await engine.dispose();
+    }
+  });
+
   it('lets a suspended context stop a swap waiting for the processor', async () => {
     const engine = await running({});
     const { assets, sent } = sounds(1, 2);

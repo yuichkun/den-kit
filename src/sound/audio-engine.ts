@@ -99,6 +99,7 @@ interface Live {
   pending: Map<AssetLoad, () => void>;
   reading: number;
   inFlight: number;
+  renderDeadline: number;
   waiting: Array<() => void>;
 }
 
@@ -559,6 +560,7 @@ export class AudioEngine {
       pending: new Map(),
       reading: 0,
       inFlight: 0,
+      renderDeadline: 0,
       waiting: [],
     };
     load.live = live;
@@ -575,11 +577,10 @@ export class AudioEngine {
       node.events.kitHealth.on(() => {
         if (this.current?.node === node || this.loading?.live === live) this.onHealth();
       });
-    let deadline = performance.now() + 3000;
     node.events.kitAssetAck?.on(data => {
       const { chunks } = data as unknown as { chunks: number };
       live.inFlight = Math.max(0, live.inFlight - chunks);
-      if (this.loading === load) deadline = performance.now() + 3000;
+      if (this.loading === load) live.renderDeadline = performance.now() + 3000;
       this.wakeTransfers(live);
     });
     this.sendAssets(live, info.assets ?? []);
@@ -593,14 +594,13 @@ export class AudioEngine {
         if (!rendered || rendered.assets !== info.assets) {
           node.events.kitStartSamplers?.emit({ value: 1 } as never);
           rendered = { at: ctx.currentTime + 256 / ctx.sampleRate, assets: info.assets };
-          deadline = performance.now() + 3000;
+          live.renderDeadline = performance.now() + 3000;
         }
         if (ctx.state !== 'running' || ctx.currentTime >= rendered.at) break;
-      } else if (!live.inFlight) {
-        // Reads have their own deadline. A host can hold its audio still indefinitely.
-        deadline = performance.now() + 3000;
       }
-      const late = performance.now() >= deadline;
+      // A read has its own deadline. Time the device only while waiting for audio to render.
+      const late =
+        (live.inFlight > 0 || !live.pending.size) && performance.now() >= live.renderDeadline;
       if (!wanted || ctx.state !== 'running' || (late && !hosted)) {
         if (this.loading === load) this.loading = null;
         this.wakeTransfers(live);
@@ -866,6 +866,7 @@ export class AudioEngine {
           if (!current()) break;
           chunks.forEach((chunk, index) => {
             if (chunk.done) return;
+            if (!live.inFlight) live.renderDeadline = performance.now() + 3000;
             live.inFlight++;
             try {
               events[due[index]!.event]!.emit!(chunk.value);
