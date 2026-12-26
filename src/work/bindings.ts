@@ -1,6 +1,6 @@
 // A published input has one value on the sound module. Its plugin control has a stable
 // id, range and appearance. An XY pad addresses two such controls in normalized units.
-import { defaultValue, isParamInput, type Catalog } from './catalog.ts';
+import { defaultValue, isParamInput, type Catalog, type PortDef } from './catalog.ts';
 import { fail } from './op-error.ts';
 import { own, type PatchDocument, type PatchNode, type PortRef } from './schema.ts';
 
@@ -17,6 +17,11 @@ export function publishedInputs(doc: PatchDocument, id: string) {
   for (const n of Object.values(doc.nodes))
     if (n.binding?.node === id) inputs.set(n.binding.port, n);
   return inputs;
+}
+
+/** Includes a gate that follows the notes only when its module runs in a voice. */
+export function canPublish(port: PortDef | undefined): port is PortDef {
+  return !!port && !port.hidden && isParamInput(port, 'global');
 }
 
 export function checkBindings(doc: PatchDocument, catalog: Catalog) {
@@ -44,9 +49,7 @@ export function checkBindings(doc: PatchDocument, catalog: Catalog) {
         !source ||
         source.inside ||
         catalog.find(source.type)?.kind === 'widget' ||
-        !input ||
-        input.hidden ||
-        !isParamInput(input, 'global') ||
+        !canPublish(input) ||
         controlFamily(n.type) !== input.type
       )
         fail('bad-binding', 'Unpublish ' + n.id + ' before changing its input.');

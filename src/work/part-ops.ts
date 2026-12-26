@@ -6,6 +6,7 @@ import { checkPortValue, clampPortValue, type Catalog, type PortDef } from './ca
 import { freeSpotNear } from './layout.ts';
 import { fail } from './op-error.ts';
 import type { ResolvedOp } from './ops.ts';
+import { canPublish, publishedInputs } from './bindings.ts';
 import { checkFace } from './face.ts';
 import { assetFile, assetsOf, checkAsset } from './ui.ts';
 import { usesOfAsset } from './asset-uses.ts';
@@ -54,7 +55,8 @@ export interface PartDraft {
 const byId = <T extends { id: string }>(a: T, b: T) => a.id.localeCompare(b.id);
 const byPlace = (a: PatchNode, b: PatchNode) =>
   a.pos.x - b.pos.x || a.pos.y - b.pos.y || a.id.localeCompare(b.id);
-const MAX_PARAMS = 8;
+const MAX_MAIN_KNOBS = 8;
+const MAX_PARAMS = 32;
 
 export function requirePart(doc: PatchDocument, id: unknown): PartDef {
   const part = own(doc.parts, id);
@@ -99,6 +101,11 @@ function freePortId(wish: string, taken: ReadonlySet<string>, fallback: string):
 const isKnob = (port: PortDef | undefined) =>
   !!port && port.role !== 'audio' && !port.binding && !port.constant && !port.hidden;
 const portKey = (r: PortRef) => `${r.node}.${r.port}`;
+
+/** Change only where an existing plugin control plays, including when it is hidden. */
+function retarget(draft: PartDraft, control: PatchNode, to: PortRef) {
+  draft.apply({ op: 'setField', node: control.id, field: 'binding', from: control.binding, to });
+}
 
 /** The modules a part may hold: not controls (they live on the plugin), Voice In, Out, Audio In, or another part's inputs and outputs. */
 function staysOutside(catalog: Catalog, n: PatchNode): boolean {
@@ -152,7 +159,7 @@ function autoName(doc: PatchDocument, catalog: Catalog, ids: readonly NodeId[]):
  * Make a part from modules (in the main patch or inside a part): they move
  * inside it, cables across the edge become its inputs and outputs, their main
  * knobs its parameters, and one use of it takes their place (sounding the same).
- * Inside a part, a knob the part around shows stays shown, through a parameter
+ * Knobs on the plugin or the part around stay connected through parameters
  * of the new part.
  */
 export function makePart(
@@ -289,8 +296,22 @@ export function makePart(
   const repeated = new Set(
     candidates.map(c => c.port.id).filter((p, i, all) => all.indexOf(p) !== i),
   );
-  for (const { node, port } of candidates.slice(0, MAX_PARAMS)) {
-    const id = freePortId(port.id, new Set([...portIds, ...params.map(p => p.id)]), 'param');
+  // Reserve room for every knob already in use, even on a nested part or beyond the main knobs.
+  const outer = scope !== undefined ? doc().parts[scope] : undefined;
+  const published = Object.values(doc().nodes).filter(n => n.binding && inside.has(n.binding.node));
+  const required = new Map<string, PortRef>();
+  for (const p of [...(outer?.params ?? []), ...published.map(n => n.binding!)])
+    if (inside.has(p.node)) required.set(portKey(p), p);
+  if (required.size > MAX_PARAMS)
+    fail(
+      'too-large',
+      `A part has at most ${MAX_PARAMS} parameters. Select fewer modules to keep their controls.`,
+    );
+  for (const { node, port } of candidates.slice(0, MAX_MAIN_KNOBS)) {
+    const needed = required.delete(`${node.id}.${port.id}`);
+    if (!needed && params.length + required.size >= MAX_PARAMS) continue;
+    const id = freePortId(port.id, portIds, 'param');
+    portIds.add(id);
     params.push({
       id,
       node: node.id,
@@ -301,12 +322,11 @@ export function makePart(
     });
     values[id] = node.values[port.id] ?? port.default ?? (port.type === 'gate' ? false : 0);
   }
-  const outer = scope !== undefined ? doc().parts[scope] : undefined;
-  for (const p of outer?.params ?? []) {
-    if (!inside.has(p.node) || params.some(q => q.node === p.node && q.port === p.port)) continue;
+  for (const p of required.values()) {
     const n = doc().nodes[p.node]!,
       port = catalog.input(n, p.port);
-    const id = freePortId(p.port, new Set([...portIds, ...params.map(q => q.id)]), 'param');
+    const id = freePortId(p.port, portIds, 'param');
+    portIds.add(id);
     params.push({ id, node: p.node, port: p.port });
     values[id] = n.values[p.port] ?? port?.default ?? (port?.type === 'gate' ? false : 0);
   }
@@ -368,12 +388,15 @@ export function makePart(
   draft.apply({ op: 'addNode', node: use });
   for (const p of inputs) edge(p.edges[0]!.from, { node: useId, port: p.id });
   for (const p of outputs) for (const e of p.edges) edge({ node: useId, port: p.id }, e.to);
+  const parameter = (r: PortRef) => params.find(p => p.node === r.node && p.port === r.port);
+  for (const control of published)
+    retarget(draft, control, { node: useId, port: parameter(control.binding!)!.id });
   if (outer?.params.some(p => inside.has(p.node))) {
     // The part around shows those knobs through the new use's parameters (each of its uses keeps its value).
     const now = doc().parts[outer.id]!,
       next = clone(now);
     for (const p of next.params) {
-      const q = inside.has(p.node) && params.find(q => q.node === p.node && q.port === p.port);
+      const q = parameter(p);
       if (q) Object.assign(p, { node: useId, port: q.id });
     }
     draft.apply({ op: 'setPart', id: now.id, from: now, to: next });
@@ -409,10 +432,6 @@ export function unpackPart(draft: PartDraft, intent: { node: NodeId }, created: 
   const x0 = body.length ? Math.min(...body.map(n => n.pos.x)) : use.pos.x,
     y0 = body.length ? Math.min(...body.map(n => n.pos.y)) : use.pos.y;
   const shift = (p: XY) => ({ x: p.x - x0 + use.pos.x, y: p.y - y0 + use.pos.y });
-  const valueOf = (n: PatchNode, port: PortId) => {
-    const p = def.params.find(q => q.node === n.id && q.port === port);
-    return p && Object.hasOwn(use.values, p.id) ? use.values[p.id] : n.values[port];
-  };
   const outer = Object.values(doc().edges)
     .filter(e => e.from.node === use.id || e.to.node === use.id)
     .sort(byId);
@@ -451,9 +470,7 @@ export function unpackPart(draft: PartDraft, intent: { node: NodeId }, created: 
         ...clone(n),
         id: rename.get(n.id)!,
         pos: shift(n.pos),
-        values: { ...n.values },
       };
-      for (const port of Object.keys(copy.values)) copy.values[port] = valueOf(n, port)!;
       if (use.inside !== undefined) copy.inside = use.inside;
       else delete copy.inside;
       draft.apply({ op: 'addNode', node: copy });
@@ -466,12 +483,18 @@ export function unpackPart(draft: PartDraft, intent: { node: NodeId }, created: 
     for (const n of body) {
       draft.apply({ op: 'setField', node: n.id, field: 'inside', from: n.inside, to: use.inside });
       draft.apply({ op: 'setField', node: n.id, field: 'pos', from: n.pos, to: shift(n.pos) });
-      for (const port of Object.keys(n.values)) {
-        const v = valueOf(n, port);
-        if (v !== n.values[port])
-          draft.apply({ op: 'setValue', node: n.id, port, from: n.values[port], to: v });
-      }
     }
+  }
+  for (const p of def.params) {
+    const node = rename.get(p.node);
+    if (!node || !Object.hasOwn(use.values, p.id)) continue;
+    const from = doc().nodes[node]!.values[p.port],
+      to = use.values[p.id];
+    if (from !== to) draft.apply({ op: 'setValue', node, port: p.port, from, to });
+  }
+  for (const [id, control] of publishedInputs(doc(), use.id)) {
+    const p = def.params.find(p => p.id === id);
+    if (p && rename.has(p.node)) retarget(draft, control, map(p));
   }
   draft.apply({ op: 'removeNode', node: doc().nodes[use.id]! });
   const host = use.inside !== undefined ? doc().parts[use.inside] : undefined;
@@ -763,7 +786,8 @@ export function addParam(
     intent.range !== undefined && intent.range !== null
       ? checkParamRange(intent.range, port!, `${n!.id}.${port!.id}`)
       : undefined;
-  if (def.params.length >= 32) fail('too-large', 'A part has at most 32 parameters.');
+  if (def.params.length >= MAX_PARAMS)
+    fail('too-large', `A part has at most ${MAX_PARAMS} parameters.`);
   draft.apply({
     op: 'setPart',
     id: def.id,
@@ -925,7 +949,7 @@ export function syncPorts(draft: PartDraft) {
       return (
         !!n &&
         n.inside === partId &&
-        isKnob(catalog.input(n, p.port)) &&
+        canPublish(catalog.input(n, p.port)) &&
         !fed.has(`${p.node}.${p.port}`)
       );
     });

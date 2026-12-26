@@ -4,6 +4,7 @@
 // the same definition. Rendered offline; audio is CANDIDATE, never golden.
 import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { renderOffline } from '@unworklet/offline';
+import { controlFor } from '../../src/screen/controls.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { applyIntents, type Intent } from '../../src/work/ops.ts';
@@ -109,6 +110,20 @@ function pair(withParts: boolean): PatchDocument {
 }
 
 describe('parts sound like the modules they were made from', () => {
+  it('keeps the same sound through a published dial, including a turn before unpacking', async () => {
+    const bass = starter('bass', catalog);
+    const dial = controlFor(bass, catalog, { node: 'filter1', port: 'resonance', publish: true });
+    const before = apply(bass, ...dial.intents);
+    const grouped = apply(before, { op: 'makePart', ids: ['osc1', 'filter1'], name: 'Tone' });
+    const original = await render(before);
+    expect(difference(original, await render(grouped))).toBe(0);
+    const moved = apply(grouped, { op: 'setValue', node: dial.id, port: 'value', value: 3 });
+    const sound = await render(moved);
+    expect(difference(original, sound)).toBeGreaterThan(0.001);
+    expect(difference(sound, await render(apply(moved, { op: 'unpackPart', node: 'tone1' })))).toBe(
+      0,
+    );
+  });
   it('the bass with its oscillator, filter and VCA made into a part is sample-identical to the bass', async () => {
     const bass = starter('bass', catalog);
     const parted = apply(bass, { op: 'makePart', ids: ['osc1', 'filter1', 'vca1'], name: 'Tone' });
