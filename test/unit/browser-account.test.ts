@@ -52,6 +52,26 @@ it.each([undefined, 'share'] as const)(
   },
 );
 
+it('can start sign-in again after staying on a page with a draft', async () => {
+  const { account, assign } = setup();
+  const navigation = new EventTarget();
+  Object.assign(window, { navigation });
+  assign.mockImplementation(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    event.preventDefault();
+    window.dispatchEvent(event);
+  });
+  const first = account.signIn();
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledOnce());
+  navigation.dispatchEvent(new Event('navigateerror'));
+  await first;
+  const retry = account.signIn();
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(2));
+  await expect(account.signIn()).rejects.toThrow('Cannot start sign-in.');
+  window.dispatchEvent(new Event('pageshow'));
+  await retry;
+});
+
 it('opens a share on the origin the deployment names, without access to the editor tab', async () => {
   const { account } = setup();
   const open = vi.fn();

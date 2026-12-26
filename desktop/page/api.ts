@@ -39,6 +39,8 @@ export interface DesktopAPI {
   capturePage(rect: PageRect): Promise<string>;
   info(): Promise<DesktopInfo>;
   checkForUpdates(): Promise<DesktopInfo>;
+  /** Ask before quitting with code that has not been put in the work. */
+  discardCodeOnQuit(): Promise<boolean>;
   /** Saves the work, then quits and installs the downloaded update. */
   installUpdate(): Promise<void>;
   /** The host's storage in the app's data folder (desktop/storage.ts). */

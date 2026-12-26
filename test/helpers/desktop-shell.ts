@@ -19,6 +19,7 @@ export function nativeAPI(
       },
       runtime: { token: ${JSON.stringify(token)}, build: ${JSON.stringify({ version: initial.version, commit })} },
       info: async () => structuredClone(fixture.info),
+      discardCodeOnQuit: async () => confirm('Discard code that is not in the work?'),
       checkForUpdates: async () => {
         fixture.calls.push('checkForUpdates');
         fixture.info.update = { state: 'current' };

@@ -495,8 +495,12 @@ it('limits four requests across editor windows during authorization and checks a
   await windows[4].handle(start);
   expect(secret).toHaveBeenCalledTimes(5);
   for (const page of windows) page.close();
-  shared.prepareForUpdate();
+  const cancelUpdate = shared.prepareForUpdate();
   expect(() => shared.startTurn(request('too-late'), recorder().sink)).toThrow();
+  cancelUpdate();
+  shared.startTurn(request('after-cancel'), recorder().sink);
+  expect(secret).toHaveBeenCalledTimes(6);
+  shared.stopTurn('after-cancel');
   authorize();
   await waiting;
   expect(factory).not.toHaveBeenCalled();

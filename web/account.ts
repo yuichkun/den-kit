@@ -48,16 +48,21 @@ export function browserAccount(
         page.searchParams.set(returnFlag, returnTo);
         const signIn = new URL('/auth/sign-in', api);
         signIn.searchParams.set('return_to', page.href);
-        location.assign(signIn);
-        // A normal return loads the editor again. Back can restore this document.
-        await new Promise<void>(resolve => {
-          const finish = () => {
-            window.removeEventListener('pageshow', finish);
-            resolve();
-          };
-          cancel = finish;
-          window.addEventListener('pageshow', finish);
+        // Back can restore this document. Canceling a browser question keeps it here without pageshow.
+        const returned = new Promise<void>(resolve => {
+          cancel = resolve;
         });
+        const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+        const finish = () => cancel?.();
+        window.addEventListener('pageshow', finish);
+        navigation?.addEventListener('navigateerror', finish);
+        try {
+          location.assign(signIn);
+          await returned;
+        } finally {
+          window.removeEventListener('pageshow', finish);
+          navigation?.removeEventListener('navigateerror', finish);
+        }
       } finally {
         cancel = undefined;
       }

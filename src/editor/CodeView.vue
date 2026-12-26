@@ -16,6 +16,7 @@ import CodeArea from './CodeArea.vue';
 import NetworkPanel from './NetworkPanel.vue';
 import { highlight, languageFor } from './highlight.ts';
 import { composing } from './keys.ts';
+import { useDraftGuard } from './code-draft.ts';
 
 const props = defineProps<{
   /** A file to open (from the inspector's "Open its file"). */ open?: string | null;
@@ -41,6 +42,7 @@ const depth = (p: string) => p.split('/').length;
 const current = ref<string>(props.open ?? '');
 const draft = ref('');
 const dirty = computed(() => draft.value !== text(current.value));
+useDraftGuard(dirty);
 const readOnly = computed(() => isGenerated(current.value));
 function text(path: string): string {
   if (GENERATED_FILES.has(path)) return pod?.controls ?? '';

@@ -48,7 +48,8 @@ const originFor = work ? (label: string) => work.replace('*', label) : null;
 const sending = pageConsent({
   storage,
   account: browserAccount(account, share, async () => {
-    if (session.importing.value || !session.canLeave()) return false;
+    // The browser asks about drafts on this navigation just as on a reload.
+    if (session.importing.value) return false;
     await session.flush();
     return (
       !storage.hasTemporaryFiles() ||

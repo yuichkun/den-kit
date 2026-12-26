@@ -115,9 +115,10 @@ On Windows x64, download the `win-x64.exe` installer from
 The installer is unsigned, so Windows may warn you about an unknown publisher.
 
 Installed from a release, den-kit downloads new versions in the background and installs
-them the next time you quit, or when you choose **Restart now** in Settings. Your work is
-saved first. On macOS, updates install only when den-kit is in the Applications folder; anywhere
-else, the app offers to move itself there.
+them the next time you quit, or when you choose **Restart now** in Settings. den-kit saves
+first. If it cannot save all changes, cancel to keep working or export the work. On macOS,
+updates install only when den-kit is in the Applications folder. If you open it from
+another folder on your Mac, the app offers to move itself there.
 
 **Help** → **Licenses** shows den-kit's license and the licenses of the software it
 includes.
@@ -312,6 +313,10 @@ replaces your work. A work file carries the work and the contents of its files, 
 opens on another computer; use it for backups. It also carries the work's playable build
 when den-kit can make one. A file may hold at most 100 MB (a text file 1 MB), and a work
 at most 2,000 files and 500 MB together.
+
+In Code, choose **Keep** to put a file in the work. In a codebox or canvas, choose
+**Apply**. Until then, the app asks before discarding your edits on quit or restart.
+In a browser, cancel the browser’s leave prompt to keep editing.
 
 If den-kit cannot open the autosave, choose **Download autosave copy** on the start
 screen. You can also choose a date under **Patch → Export autosave copy**. Downloading

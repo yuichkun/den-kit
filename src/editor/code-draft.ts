@@ -3,7 +3,26 @@
 // When the work changes under typed code (the AI, an asset rename, an undo), the editor
 // keeps the typing, says so, and applies over the change only when asked
 // (principles.md, 3). Closing or replacing typed code that is not applied asks first.
-import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type InjectionKey,
+  type Ref,
+} from 'vue';
+
+/** The code editors open in this instance of the editor (start.ts). */
+export const CODE_DRAFTS: InjectionKey<Set<Ref<boolean>>> = Symbol('code-drafts');
+
+export function useDraftGuard(dirty: Ref<boolean>) {
+  const drafts = inject(CODE_DRAFTS, null);
+  if (!drafts) return;
+  drafts.add(dirty);
+  onBeforeUnmount(() => drafts.delete(dirty));
+}
 
 /** A question the editor asks before code can be lost. */
 export type DraftAsk = 'close' | 'template';
@@ -35,6 +54,7 @@ export function useCodeDraft<D>(o: {
   const changed = computed(() => savedKey.value !== base.value);
   /** Typed code that is not in the work. */
   const unapplied = computed(() => draftKey.value !== savedKey.value);
+  useDraftGuard(unapplied);
   const ask: Ref<DraftAsk | null> = ref(null);
 
   /** Show the work's code, dropping the typing. */

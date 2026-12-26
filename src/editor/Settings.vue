@@ -266,7 +266,9 @@ async function action(fn: () => Promise<unknown>, kind: SettingsAction) {
   ++refreshId;
   refreshing = false;
   try {
-    await withTimeout(fn());
+    // Restart can wait for the person to answer a question about unsaved work.
+    if (kind === 'update-install') await fn();
+    else await withTimeout(fn());
     chosen = false;
     await refresh();
     return true;

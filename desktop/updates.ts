@@ -176,11 +176,11 @@ export class DesktopUpdates {
     }
   }
 
-  /** Quits and installs the staged update. `prepare` saves the work first; quitting must be allowed afterwards. */
-  async install(prepare: () => Promise<void>) {
+  /** Quits and installs the staged update unless the person cancels while saving. */
+  async install(prepare: () => Promise<boolean>) {
     if (this.#status.state !== 'ready' || !this.#updater)
       throw new Error('The update is not ready to install yet.');
-    await prepare();
+    if (!(await prepare())) return;
     if (this.#options.native) this.#updater.quitAndInstall();
     else this.#updater.quitAndInstall(true, this.#options.relaunch ?? true);
   }

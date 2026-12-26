@@ -19,21 +19,18 @@ const session = useSession();
 const keyName = useKeys();
 const node = computed(() => session.doc.value.nodes[props.id]);
 type Draft = { code: string; inputs: PortSpec[]; outputs: PortSpec[] };
-const saved = (): Draft =>
-  JSON.parse(
-    JSON.stringify({
-      code: node.value?.code ?? CODEBOX_TEMPLATE,
-      inputs: node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }],
-      outputs: node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }],
-    }),
-  );
+const specs = (list: PortSpec[]): PortSpec[] => list.map(({ id, type }) => ({ id, type }));
+const saved = (): Draft => ({
+  code: node.value?.code ?? CODEBOX_TEMPLATE,
+  inputs: specs(node.value?.ports?.inputs ?? [{ id: 'in', type: 'signal' }]),
+  outputs: specs(node.value?.ports?.outputs ?? [{ id: 'out', type: 'signal' }]),
+});
 /**
  * A port row: `was` is the id the codebox has for it, so typing a new name renames that port (rows added here have
  * none). `lost` is the id of the port it stood for while an undo has taken that port away.
  */
 type PortRow = PortSpec & { was?: string; lost?: string };
 const rows = (list: PortSpec[]): PortRow[] => list.map(p => ({ ...p, was: p.id }));
-const specs = (list: PortRow[]): PortSpec[] => list.map(({ id, type }) => ({ id, type }));
 const code = ref('');
 const inputs = ref<PortRow[]>([]);
 const outputs = ref<PortRow[]>([]);
@@ -136,18 +133,13 @@ const issues = computed(() => {
   });
 });
 const source = ref<InstanceType<typeof CodeArea> | null>(null);
+// The template can also be applied to a codebox that has no source.
 const dirty = computed(
-  () =>
-    code.value !== (node.value?.code ?? '') ||
-    JSON.stringify({ i: specs(inputs.value), o: specs(outputs.value) }) !==
-      JSON.stringify({
-        i: node.value?.ports?.inputs,
-        o: node.value?.ports?.outputs,
-      }),
+  () => draft.unapplied.value || !node.value?.ports || node.value.code === undefined,
 );
 /** Apply; over a change to the work only when asked (`over`). */
 function apply(over = false) {
-  if (draft.changed.value && !over) return false;
+  if (!dirty.value || (draft.changed.value && !over)) return false;
   const before = session.doc.value;
   const renames: PortRenames = { inputs: renamed(inputs.value), outputs: renamed(outputs.value) };
   const r = session.commit(

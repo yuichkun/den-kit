@@ -5,7 +5,7 @@
 // files from URLs, files opened from the system); this file turns them into the Host (src/host),
 // with the person's answer about that data (consent/page.ts), and starts the editor.
 import configuredWorkspace from 'virtual:kit-workspace';
-import type { Absent, Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
+import type { Absent, Host, Lifecycle, PodFactory, QuitTask } from '../../src/host/index.ts';
 import { absent, isAbsent } from '../../src/host/part.ts';
 import { startEditor } from '../../src/editor/start.ts';
 import { editorAI } from './ai.ts';
@@ -31,7 +31,7 @@ const listen = (event: string, listener: () => void) => {
   window.addEventListener(event, listener);
   return () => window.removeEventListener(event, listener);
 };
-const quitTasks = new Set<() => Promise<void>>();
+const quitTasks = new Set<QuitTask>();
 const lifecycle: Lifecycle = {
   info: async () => {
     const info = await shell.info();
@@ -49,17 +49,40 @@ const lifecycle: Lifecycle = {
     return () => quitTasks.delete(task);
   },
 };
-// The main process runs this before the app quits or restarts (desktop/main.ts).
-(window as unknown as { __denKitBeforeQuit: () => Promise<void> }).__denKitBeforeQuit =
-  async () => {
+async function saveForQuit() {
+  for (const task of quitTasks) await task.save();
+}
+const changed = () => [...quitTasks].some(task => !task.isSaved());
+
+// The main process can still cancel after a failed save. Keep the editor running until it decides.
+Object.assign(window, {
+  async __denKitBeforeQuit() {
+    if ([...quitTasks].some(task => task.hasDraft()) && !(await shell.discardCodeOnQuit()))
+      return false;
+    await saveForQuit();
+    return true;
+  },
+  async __denKitAfterQuit(discard = false) {
+    // A tool can finish compiling between the two calls. Save its edit and check
+    // again in the same turn that stops AI, before starting any cleanup.
+    if (!discard && changed()) {
+      try {
+        await saveForQuit();
+      } catch {
+        return false;
+      }
+      if (changed()) return false;
+    }
     try {
-      for (const task of quitTasks) await task();
+      for (const task of quitTasks) task.close();
       // What den-kit recorded as it closed goes with the rest.
       await sending.flush(QUIT_SEND_MS);
     } finally {
       await sandbox.dispose();
     }
-  };
+    return true;
+  },
+});
 /** The longest that quitting waits for the usage records that wait to be sent. What is not sent then is sent the next time den-kit opens. */
 const QUIT_SEND_MS = 2000;
 const workspace: PodFactory | Absent = isAbsent(configuredWorkspace)

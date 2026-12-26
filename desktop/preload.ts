@@ -34,6 +34,7 @@ if (process.isMainFrame && location.origin === expectedOrigin) {
     capturePage: rect => ipcRenderer.invoke('den-kit:capture', rect),
     info: () => ipcRenderer.invoke('den-kit:info'),
     checkForUpdates: () => ipcRenderer.invoke('den-kit:check-updates'),
+    discardCodeOnQuit: () => ipcRenderer.invoke('den-kit:discard-code-on-quit'),
     installUpdate: () => ipcRenderer.invoke('den-kit:install-update'),
     storage: request => ipcRenderer.invoke('den-kit:storage', request),
     fetch: (url, maxBytes) => ipcRenderer.invoke('den-kit:fetch', { url, maxBytes }),

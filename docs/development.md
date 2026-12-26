@@ -240,10 +240,11 @@ Run suites separately with `vp run test:unit`, `vp run test:integration`, and
 logic, integration tests run modules together in Node (compiling blocks, the local bridge,
 the pod, the desktop app's server), and e2e tests drive the editor in Chromium. Run one
 file with `vp test run <file>`, or `node --test <file>` for an e2e file. `vp run test:stories` runs the stories
-([Storybook](#storybook)). `vp run test:desktop` checks, in Electron, the works' sandbox
-(what a code part can reach, its frame, WebRTC, DNS prefetching and devices, and who
-gets a video of the window) and crash reports (what reaches Sentry with the person's yes, and
-that nothing does without it); CI runs it on macOS. Browser tests need Chromium; `CHROMIUM_PATH` can select an
+([Storybook](#storybook)). In Electron, `vp run test:desktop` checks saving and quitting,
+the works' sandbox (what a code part can reach, its frame, WebRTC, DNS prefetching and
+devices, and who gets a video of the window) and crash reports (what reaches Sentry with
+the person's yes, and that nothing does without it). CI runs it on macOS.
+Browser tests need Chromium. `CHROMIUM_PATH` can select an
 existing installation. On Linux, browser fixtures that require sandboxing prefer the
 installed Google Chrome when no browser path is configured. This lets the sandbox start
 on Ubuntu runners where Playwright’s downloaded headless shell cannot start it.

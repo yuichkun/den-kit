@@ -146,6 +146,7 @@ export class RuntimeHost implements AgentRuntime {
   private engine: Engine | null = null;
   private failure = '';
   private changing = false;
+  private updating = false;
   private closed = false;
   private recovering?: ReturnType<typeof setTimeout>;
   private refreshing?: AbortController;
@@ -397,16 +398,26 @@ export class RuntimeHost implements AgentRuntime {
     return { turn, credential };
   }
 
-  // Reserve shutdown before saving the renderer so another window cannot start a turn.
+  // Block new turns while the editor finishes saving. Canceling must leave AI available.
   prepareForUpdate() {
     if (this.active.size) throw Error('Finish the current AI request before restarting.');
-    this.closed = true;
-    clearTimeout(this.recovering);
+    this.updating = true;
+    return () => {
+      this.updating = false;
+    };
   }
   startTurn(request: TurnRequest, sink: TurnSink) {
     const id = this.saved.using,
       way = id && this.saved.enabled[id];
-    if (!id || !way || this.closed || this.changing || this.pending.size || this.failure)
+    if (
+      !id ||
+      !way ||
+      this.closed ||
+      this.updating ||
+      this.changing ||
+      this.pending.size ||
+      this.failure
+    )
       throw Error('Choose a connection first.');
     if (this.renew.has(id)) throw Error('Renew this connection first.');
     if (this.active.size >= MAX_PARENT_TURNS) {
