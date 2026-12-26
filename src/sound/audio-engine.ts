@@ -76,6 +76,39 @@ interface Live {
   sent: Map<string, string>;
 }
 
+type InputDevice = { key: 'deviceId' | 'groupId'; id: string };
+
+// A default device ID can move to another microphone when the interface is unplugged.
+function inputDevice({ deviceId, groupId }: MediaTrackSettings): InputDevice | null {
+  if (deviceId && deviceId !== 'default' && deviceId !== 'communications')
+    return { key: 'deviceId', id: deviceId };
+  return groupId ? { key: 'groupId', id: groupId } : null;
+}
+
+type Opening = { is: 'opening'; ctx: AudioContext };
+type Disconnected = {
+  is: 'disconnected';
+  device: InputDevice | null;
+  retry: 'idle' | 'opening' | 'again';
+};
+type Capture =
+  | Opening
+  | Disconnected
+  | { is: 'paused'; device: InputDevice | null }
+  | {
+      is: 'open';
+      source: MediaStreamAudioSourceNode;
+      stream: MediaStream;
+      device: InputDevice | null;
+    };
+
+function feedInput(ctx: AudioContext, bus: GainNode, stream: MediaStream) {
+  const source = new MediaStreamAudioSourceNode(ctx, { mediaStream: stream });
+  bus.gain.value = 1;
+  source.connect(bus);
+  return source;
+}
+
 /** Why the sound does not run: what went wrong when den-kit started it, or what stopped it. */
 export type AudioFailure =
   /** The device, or the host, gave audio at this rate instead of 48 kHz. */
@@ -107,6 +140,8 @@ export interface EngineEvents {
   /** `failure`: why the sound does not run, when the state is one den-kit did not ask for. */
   state?: (state: EngineState, message: string, failure: AudioFailure | null) => void;
   health?: (message: string, muted: boolean) => void;
+  /** The computer's audio input went away, or the wait for it ended. */
+  inputLost?: (lost: boolean) => void;
   /** The output was stopped by `panic`, or sounds again. */
   stopped?: (stopped: boolean) => void;
   error?: (message: string) => void;
@@ -188,11 +223,7 @@ export class AudioEngine {
   private inputBus: GainNode | null = null;
   private inputTimer: ReturnType<typeof setInterval> | null = null;
   private inputSources: AudioScheduledSourceNode[] = [];
-  private liveInput: { stream: MediaStream; source: MediaStreamAudioSourceNode } | null = null;
-  /** The context the audio input is open in, or is being opened for. */
-  private liveInputFor: AudioContext | null = null;
-  /** Goes up each time the audio input is opened or let go of: an opening that finishes after that is dropped. */
-  private liveInputSerial = 0;
+  private capture: Capture | null = null;
   private guitar: AudioBuffer | null = null;
   private finishPreview: ((error?: string) => void) | null = null;
   private phraseTimers: Array<ReturnType<typeof setTimeout>> = [];
@@ -673,7 +704,7 @@ export class AudioEngine {
       URL.revokeObjectURL(moduleUrl);
       URL.revokeObjectURL(wasmUrl);
     }
-    if (!this.current) this.stopTestSignal();
+    if (!this.current) this.stopTestSignal(true);
     this.attachContext(ctx);
     if (this.current?.ctx !== old) await old?.close().catch(() => {});
   }
@@ -1049,6 +1080,12 @@ export class AudioEngine {
   // ---- Test input for effect patches -------------------------------------------
   setTestSignal(signal: TestSignal) {
     this.testSignal = signal;
+    // An explicit pick of Audio input asks for the computer's current default.
+    if (
+      signal === 'input' &&
+      (this.capture?.is === 'disconnected' || this.capture?.is === 'paused')
+    )
+      this.setCapture(null);
     this.resume(); // the input picked is heard
     this.applyTestSignal();
   }
@@ -1056,7 +1093,7 @@ export class AudioEngine {
     return this.testSignal;
   }
 
-  private stopTestSignal() {
+  private stopTestSignal(rememberDevice = false) {
     if (this.inputTimer) clearInterval(this.inputTimer);
     this.inputTimer = null;
     for (const s of this.inputSources) {
@@ -1068,39 +1105,110 @@ export class AudioEngine {
       s.disconnect();
     }
     this.inputSources = [];
-    this.liveInputSerial++;
-    this.liveInputFor = null;
-    if (this.liveInput) {
-      this.liveInput.source.disconnect();
-      for (const t of this.liveInput.stream.getTracks()) t.stop();
-      this.liveInput = null;
+    // Removing Audio In releases the microphone. Undo must not pick a different one.
+    const live = this.capture;
+    this.setCapture(
+      rememberDevice && !this.options.host && live && live.is !== 'opening'
+        ? { is: 'paused', device: live.device }
+        : null,
+    );
+  }
+
+  private setCapture(next: Capture | null) {
+    const previous = this.capture;
+    this.capture = next;
+    if (previous?.is === 'open') {
+      previous.source.disconnect();
+      for (const track of previous.stream.getTracks()) {
+        track.removeEventListener('ended', this.inputEnded);
+        track.stop();
+      }
+    }
+    if (previous?.is === 'disconnected') {
+      navigator.mediaDevices.removeEventListener('devicechange', this.deviceChanged);
+      this.events.inputLost?.(false);
+    }
+    if (next?.is === 'open' && !this.options.host) {
+      const track = next.stream.getAudioTracks()[0]!;
+      track.addEventListener('ended', this.inputEnded);
+      if (track.readyState === 'ended') this.inputEnded();
+    }
+    if (next?.is === 'disconnected') {
+      navigator.mediaDevices.addEventListener('devicechange', this.deviceChanged);
+      this.events.inputLost?.(true);
     }
   }
 
-  /**
-   * The audio input: the one the host passes in, or else the computer's, unprocessed (no echo cancelling, noise
-   * suppression or automatic gain).
-   */
-  private async startLiveInput(bus: GainNode, ctx: AudioContext) {
+  private inputEnded = () => {
+    if (this.capture?.is === 'open')
+      this.setCapture({ is: 'disconnected', device: this.capture.device, retry: 'idle' });
+  };
+
+  // A device can return while the browser is still answering the change that removed it.
+  private deviceChanged = () => {
+    const lost = this.capture;
+    if (lost?.is !== 'disconnected') return;
+    if (lost.retry !== 'idle') {
+      lost.retry = 'again';
+      return;
+    }
+    lost.retry = 'opening';
+    this.settling(
+      this.startLiveInput(lost).finally(() => {
+        if (this.capture !== lost) return;
+        const again = lost.retry === 'again';
+        lost.retry = 'idle';
+        if (again) this.deviceChanged();
+      }),
+    );
+  };
+
+  /** Only the request still held by the engine may connect its stream. */
+  private async startLiveInput(opening: Opening | Disconnected) {
     const hosted = this.options.host;
-    const serial = ++this.liveInputSerial;
-    this.liveInputFor = ctx;
+    let stream: MediaStream | undefined;
     try {
-      const stream = hosted
+      const audio: MediaTrackConstraints = {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      };
+      const wanted = opening.is === 'disconnected' ? opening.device : null;
+      if (opening.is === 'disconnected' && !wanted) return;
+      if (wanted) {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        if (
+          this.capture !== opening ||
+          !devices.some(d => d.kind === 'audioinput' && d[wanted.key] === wanted.id)
+        )
+          return;
+        audio[wanted.key] = { exact: wanted.id };
+      }
+      stream = hosted
         ? await hosted.openInput()
-        : await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-          });
-      if (serial !== this.liveInputSerial || this.sounding().ctx !== ctx) {
-        for (const t of stream.getTracks()) t.stop();
+        : await navigator.mediaDevices.getUserMedia({ audio });
+      const { ctx, bus } = this.sounding();
+      const settings = hosted ? {} : stream.getAudioTracks()[0]!.getSettings();
+      if (
+        this.capture !== opening ||
+        !ctx ||
+        !bus ||
+        (wanted && settings[wanted.key] !== wanted.id)
+      ) {
+        for (const track of stream.getTracks()) track.stop();
         return;
       }
-      const source = new MediaStreamAudioSourceNode(ctx, { mediaStream: stream });
-      source.connect(bus);
-      this.liveInput = { stream, source };
+      this.setCapture({
+        is: 'open',
+        stream,
+        source: feedInput(ctx, bus, stream),
+        device: inputDevice(settings),
+      });
     } catch (error) {
-      // The next patch, or the next pick of the input, opens it again.
-      if (serial === this.liveInputSerial) this.liveInputFor = null;
+      for (const track of stream?.getTracks() ?? []) track.stop();
+      // A failed retry stays disconnected until the next device change.
+      if (this.capture !== opening || opening.is === 'disconnected') return;
+      this.setCapture(null);
       this.events.error?.(
         `The audio input could not be opened (${error instanceof Error ? error.message : String(error)}). ${hosted ? 'Pick a test input.' : 'Allow the microphone for this page, or pick a test input.'}`,
       );
@@ -1113,28 +1221,53 @@ export class AudioEngine {
     return live ? { ctx: live.ctx, bus: live.input } : { ctx: this.ctx, bus: this.inputBus };
   }
 
+  /** Keep the selected device across patch edits, even if the context changes. */
+  private keepInput(ctx: AudioContext, bus: GainNode) {
+    const live = this.capture;
+    if (!live) return false;
+    switch (live.is) {
+      case 'opening':
+        return live.ctx === ctx || !this.options.host;
+      case 'paused':
+        this.setCapture({ is: 'disconnected', device: live.device, retry: 'idle' });
+        this.deviceChanged();
+        return true;
+      case 'disconnected':
+        return true;
+      case 'open':
+        if (live.source.context === ctx && live.stream.active) return true;
+        if (this.options.host) return false; // A host supplies a fresh stream for each context.
+        if (!live.stream.active) this.inputEnded();
+        else {
+          live.source.disconnect();
+          live.source = feedInput(ctx, bus, live.stream);
+        }
+        return true;
+    }
+  }
+
   private applyTestSignal() {
     const { ctx, bus } = this.sounding();
-    // The audio input stays open from one patch to the next: opening it again leaves a gap in what an effect hears.
-    // One whose tracks have all ended is opened again.
     if (
       ctx &&
+      bus &&
       this.testSignal === 'input' &&
       this.current?.info.audioIn &&
-      this.liveInputFor === ctx &&
-      (!this.liveInput || this.liveInput.stream.active)
+      this.keepInput(ctx, bus)
     )
       return;
-    this.stopTestSignal();
+    this.stopTestSignal(this.testSignal === 'input');
     if (!ctx || !bus || !this.current?.info.audioIn || this.testSignal === 'off') {
       if (bus) bus.gain.value = 0;
       return;
     }
-    bus.gain.value = 1;
     if (this.testSignal === 'input') {
-      this.settling(this.startLiveInput(bus, ctx));
+      const opening = { is: 'opening', ctx } as const;
+      this.setCapture(opening);
+      this.settling(this.startLiveInput(opening));
       return;
     }
+    bus.gain.value = 1;
     if (this.testSignal === 'guitar') {
       if (!this.guitar || this.guitar.sampleRate !== ctx.sampleRate) {
         const [l, r] = testSignalData('guitar', 6, ctx.sampleRate);

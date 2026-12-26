@@ -25,6 +25,9 @@ const INPUTS: Array<[TestSignal, string]> = [
     title="What this effect hears while you try it"
     @change="session.setInput(($event.target as HTMLSelectElement).value as TestSignal)"
   >
+    <option v-if="session.input.value === 'disconnected'" value="disconnected" disabled>
+      Disconnected
+    </option>
     <option v-for="[id, title] in INPUTS" :key="id" :value="id">{{ title }}</option>
   </select>
 </template>

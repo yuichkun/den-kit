@@ -407,10 +407,12 @@ const load = computed(() => {
   const cpu = session.validation.value.cost.cpu;
   return cpu < 0.25 ? null : { text: formatCpu(cpu), heavy: cpu > COST_LIMITS.warnCpu };
 });
-// Problems that belong to the whole patch (not one module), the safety mute and the stop of ⌘..
+// Problems that belong to the whole patch, a lost input, the safety mute and the stop of ⌘..
 const banner = computed(() => {
   const lines: string[] = [];
   if (session.healthMessage.value) lines.push(session.healthMessage.value);
+  if (session.input.value === 'disconnected')
+    lines.push('Audio input disconnected. Reconnect your device or choose another input.');
   if (session.soundStopped.value)
     lines.push(
       `Sound is stopped (${keyName('mod+.')}). Play a note, or change the patch or the Input, and it plays again.`,
@@ -904,7 +906,10 @@ const covered = computed(() => starting.value || session.engineState.value !== '
             <div
               v-if="banner.length"
               class="banner"
-              :class="{ below: view === 'sound' }"
+              :class="{
+                below:
+                  view === 'sound' || (view === 'ui' && session.input.value === 'disconnected'),
+              }"
               data-testid="banner"
             >
               <div v-for="(line, i) in banner" :key="i">{{ line }}</div>
