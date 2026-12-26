@@ -1071,6 +1071,7 @@ export default defineSubgraph(() => {
     }
 
     async function expectSound(player: Page) {
+      await player.locator('[data-testid=player][data-state=playing]').waitFor();
       await player.waitForFunction(() => {
         const analyser: AnalyserNode = (window as any).__player.engine.outAnalyser;
         const data = new Float32Array(analyser.fftSize);
