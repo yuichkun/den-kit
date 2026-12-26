@@ -121,11 +121,10 @@ import {
   type AssetMeta,
   assetsOf,
 } from '../work/ui.ts';
-import type { Host, HostAudio, OpenedFile } from '../host/index.ts';
+import type { Host, HostAudio, OpenedFile, SaveResult } from '../host/index.ts';
 import { elementCapture, videoFile } from './record/abilities.ts';
 import { Recorder } from './record/recorder.ts';
 import { beginTake } from './record/takes.ts';
-import { saveFile } from './save-file.ts';
 import {
   EVERYONE_HAS,
   availability,
@@ -419,13 +418,13 @@ export class KitSession {
       new Recorder({
         begin: (choice, ended, signal) => beginTake(this, choice, ended, signal),
         name: () => this.doc.value.name,
-        save: saveFile,
+        save: (name, file) => this.saveFile(name, file),
         toast: (kind, text) => this.toast(kind, text),
-        taken: ({ ms, ...take }) =>
+        taken: ({ ms, since, ...take }) =>
           this.usage?.event(
             'record.take',
             take,
-            ms === undefined ? {} : { at: this.usage.now() - ms, ms },
+            since === undefined ? {} : { at: this.usage.now() - (performance.now() - since), ms },
           ),
       }),
     );
@@ -2115,6 +2114,8 @@ export class KitSession {
     this.saveMaxTimer ??= setTimeout(() => this.saveNow(), 2000);
   }
   async flush() {
+    // Keep the page available for the host to finish reading exports and recordings before it quits.
+    for (const saving of this.saves) await saving;
     await this.finishMyParts();
     this.saveNow();
     try {
@@ -2179,6 +2180,29 @@ export class KitSession {
         );
     });
   }
+  private readonly saves = new Set<Promise<SaveResult>>();
+  /** The host offers retries on write errors. A failure to reach the host must also be visible. */
+  async saveFile(name: string, file: Blob): Promise<SaveResult> {
+    const saving = this.giveFile(name, file);
+    this.saves.add(saving);
+    try {
+      return await saving;
+    } finally {
+      this.saves.delete(saving);
+    }
+  }
+  private async giveFile(name: string, file: Blob): Promise<SaveResult> {
+    try {
+      if (this.host) return await this.host.saveFile(name, file);
+    } catch {
+      // The host could not handle the request.
+    }
+    this.toast(
+      'error',
+      `Could not save “${name}”. Free up space or choose another location and try again.`,
+    );
+    return 'failed';
+  }
   exportText() {
     return serializeDocument(this.doc.value);
   }
@@ -2187,14 +2211,15 @@ export class KitSession {
    * build when it can be made, all as the work was when the export started. What is left out is said: files whose
    * contents are missing (named once, for the work file and its build), and what the build could not make.
    */
-  async exportWork(): Promise<Uint8Array> {
+  async exportWork(save?: (bytes: Uint8Array) => Promise<SaveResult>): Promise<Uint8Array> {
     const took = this.usage?.timed();
     const modules = Object.keys(this.doc.value.nodes).length;
     try {
       const written = await this.writeWork();
+      const result = save ? await save(written.bytes) : 'saved';
       const seq = this.usage?.event(
         'work.export',
-        { ok: true, modules, ...written.facts },
+        { ok: result === 'saved', modules, ...written.facts },
         took?.(),
       );
       // What a work that is exported holds is recorded with it.
@@ -2246,13 +2271,15 @@ export class KitSession {
     };
   }
   /** Download only. Importing the copy later goes through all the usual work file checks. */
-  async exportAutosaveCopy(raw: string) {
+  async exportAutosaveCopy(raw: string, save: (bytes: Uint8Array | null) => Promise<SaveResult>) {
     const written = await withDeadline(120_000, signal =>
       writeAutosaveCopy(raw, hash => {
         signal.throwIfAborted();
         return this.assets.bytes(hash).catch(() => null);
       }),
     );
+    const bytes = written?.bytes ?? null;
+    if ((await save(bytes)) !== 'saved') return bytes;
     if (!written) {
       this.toast(
         'warn',

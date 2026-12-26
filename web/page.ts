@@ -2,6 +2,7 @@
 import bridgeConfig from 'virtual:kit-bridge';
 import audio from 'virtual:kit-host-audio';
 import workspace from 'virtual:kit-workspace';
+import { saveFile } from './save-file.ts';
 import { browserFetch } from './fetch.ts';
 import { accountReturn, browserAccount } from './account.ts';
 import type { Host } from '../src/host/index.ts';
@@ -87,6 +88,7 @@ const host: Host = {
   about: { host: 'web', device: sentDevice(browserDevice()) },
   telemetry: record => bridge?.telemetry(record),
   storage,
+  saveFile,
   ai: bridge
     ? editorAI(bridge, tabCapture(), false, true)
     : absent({

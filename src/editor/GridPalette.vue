@@ -8,7 +8,6 @@ import type { NodeDef } from '../work/catalog.ts';
 import { partUses } from '../work/parts.ts';
 import { latest } from '../work/library.ts';
 import { useKeys, useSession } from './context.ts';
-import { saveFile } from './save-file.ts';
 import { typeGroup } from './grid-style.ts';
 import { patchBlocks, patchCategory } from './patch-palette.ts';
 
@@ -114,7 +113,7 @@ onBeforeUnmount(() => sizes.disconnect());
 const file = ref<HTMLInputElement | null>(null);
 async function exportMine() {
   const file = new Blob([await session.exportMyParts()], { type: 'application/json' });
-  saveFile('my-parts.denkit-parts.json', file);
+  await session.saveFile('my-parts.denkit-parts.json', file);
 }
 async function importMine(e: Event) {
   const input = e.target as HTMLInputElement;

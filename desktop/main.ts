@@ -1,6 +1,6 @@
 // The desktop app's main process: one window on the app's local server, which
 // serves den-kit's page and the works' sandbox;
-// the host interfaces the page asks for over IPC (account, storage, fetch, work permissions,
+// the host interfaces the page asks for over IPC (account, storage, saving files, fetch, work permissions,
 // settings, updates); the files the person opens with den-kit from their system
 // (desktop/open-requests.ts); crash reports (desktop/crash-reports.ts); the window's rules; the
 // app menu, whose Help → Licenses opens windows of their own (desktop/licenses.ts); and saving
@@ -39,7 +39,7 @@ import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
 import { FileStorage } from './storage.ts';
 import { FetchRefused, fetchPublic } from './fetch.ts';
 import { OpenRequests, workFilesIn } from './open-requests.ts';
-import { handleDownload } from './download.ts';
+import { listenForSaves } from './download.ts';
 import { applyWindowRules, AUTOPLAY_POLICY, beforeReady } from './window-rules.ts';
 import { DesktopUpdates } from './updates.ts';
 import { NoticesWindows } from './licenses.ts';
@@ -161,6 +161,7 @@ function trusted(event: IpcMainInvokeEvent | IpcMainEvent) {
     new URL(event.senderFrame.url).origin !== APP_ORIGIN
   )
     throw new Error('This operation is only available to the den-kit window.');
+  return window;
 }
 function info(): DesktopInfo {
   return {
@@ -436,9 +437,7 @@ async function start() {
   });
 
   const ses = session.defaultSession;
-  ses.on('will-download', (_event, item, wc) => {
-    handleDownload(item, window !== null && wc === window.webContents);
-  });
+  listenForSaves(ses, trusted);
 
   window = new BrowserWindow({
     title: 'den-kit',

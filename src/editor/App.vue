@@ -8,7 +8,6 @@ import { POD } from '../screen/code-frames.ts';
 import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import { KitSession, MY_PARTS_KEY, type AutosaveCopy } from './session.ts';
 import { workFileName } from '../work/work-file.ts';
-import { saveFile } from './save-file.ts';
 import RecordMenu from './RecordMenu.vue';
 import type { ColourPreview } from './plugin/colour-preview.ts';
 import { COST_LIMITS, formatCpu } from '../work/cost.ts';
@@ -616,14 +615,11 @@ function started(asked: boolean) {
 async function exportPatch() {
   menu.value = false;
   const filename = workFileName(session.doc.value.name);
-  let bytes: Uint8Array;
   try {
-    bytes = await session.exportWork();
+    await session.exportWork(bytes => download(filename, bytes));
   } catch (error) {
     session.toast('error', error instanceof Error ? error.message : String(error));
-    return;
   }
-  download(filename, bytes);
 }
 const copying = ref(false);
 async function exportCopy({ raw, taken }: AutosaveCopy) {
@@ -631,10 +627,10 @@ async function exportCopy({ raw, taken }: AutosaveCopy) {
   copying.value = true;
   menu.value = false;
   try {
-    const bytes = await session.exportAutosaveCopy(raw);
     const name = `Autosave-${taken}`;
-    if (bytes) download(workFileName(name), bytes);
-    else download(name + '.txt', raw);
+    await session.exportAutosaveCopy(raw, bytes =>
+      bytes ? download(workFileName(name), bytes) : download(name + '.txt', raw),
+    );
   } catch (error) {
     session.toast(
       'error',
@@ -648,7 +644,7 @@ async function exportCopy({ raw, taken }: AutosaveCopy) {
 }
 function download(filename: string, data: string | Uint8Array) {
   const type = typeof data === 'string' ? 'text/plain' : 'application/zip';
-  saveFile(filename, new Blob([data as BlobPart], { type }));
+  return session.saveFile(filename, new Blob([data as BlobPart], { type }));
 }
 async function importPatch(e: Event) {
   menu.value = false;
