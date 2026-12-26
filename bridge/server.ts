@@ -36,7 +36,7 @@ export interface BridgeOptions {
   /** Keep a tab's turns alive for a brief interruption of its connection. */
   llmGraceMs?: number;
   log?: (line: string) => void;
-  /** Packaged desktop app: serve its built renderer from the same loopback origin. */
+  /** Serve the renderer here. The host gives the page its token directly. */
   handleHttp?: (req: IncomingMessage, res: ServerResponse) => void;
 }
 
@@ -95,7 +95,7 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
     for (const tab of tabs.values()) send(tab.socket, { t: 'status', status: value });
   });
   const originAllowed = (origin: string | undefined) => !!origin && origins.has(origin);
-  // The page reads its per-launch token from its own origin with fetch().
+  // Only the development editor reads its per-launch token over HTTP through Vite.
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (options.handleHttp && !isLoopbackHost(req.headers.host)) {
@@ -107,8 +107,9 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       const dest = req.headers['sec-fetch-dest'];
       const origin = req.headers.origin;
       const ok =
+        !options.handleHttp &&
         isLoopbackHost(req.headers.host) &&
-        (site === undefined || site === 'same-origin') &&
+        site === 'same-origin' &&
         (dest === undefined || dest === 'empty') &&
         (origin === undefined || originAllowed(origin));
       if (!ok) {

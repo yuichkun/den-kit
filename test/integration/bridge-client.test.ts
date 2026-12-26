@@ -120,6 +120,18 @@ describe('BridgeClient', () => {
     expect(bridge.tabs()).toHaveLength(0);
   });
 
+  it('never falls back to HTTP for a token supplied by the host', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 403 }));
+    cleanup.push(() => fetch.mockRestore());
+    const { bridge } = await setup();
+    const c = client({ port: bridge.port, token: 'stale' });
+    c.start();
+    await until(() => c.state.value === 'refused');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('a refused origin is reported and not retried', async () => {
     const { bridge } = await setup();
     const c = new BridgeClient({

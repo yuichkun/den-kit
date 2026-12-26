@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { request } from 'node:http';
-import { BRIDGE_VERSION, createBridge, type Bridge } from '../../bridge/server.ts';
+import { BRIDGE_VERSION, createBridge, TOKEN_PATH, type Bridge } from '../../bridge/server.ts';
 import type { AgentRuntime } from '../../bridge/runtime.ts';
 import { Telemetry } from '../../bridge/telemetry.ts';
 import { CLOSE, PROTOCOL_VERSION, WS_PATH, type ServerMessage } from '../../bridge/protocol.ts';
@@ -223,6 +223,38 @@ describe('messages', () => {
 });
 
 describe('token endpoint', () => {
+  function tokenStatus(b: Bridge, headers: Record<string, string> = {}) {
+    const req = { method: 'GET', url: TOKEN_PATH, headers: { host: 'localhost', ...headers } };
+    let status: number | undefined;
+    b.server.emit('request', req, {
+      writeHead(code: number) {
+        status = code;
+        return this;
+      },
+      end() {},
+    });
+    return status;
+  }
+
+  it('requires same-origin fetch metadata in development', async () => {
+    const b = await bridge();
+    expect(tokenStatus(b)).toBe(403);
+    expect(tokenStatus(b, { origin: ORIGIN })).toBe(403);
+    expect(tokenStatus(b, { 'sec-fetch-site': 'same-origin', origin: ORIGIN })).toBe(200);
+    expect(
+      tokenStatus(b, { 'sec-fetch-site': 'same-origin', origin: 'https://example.test' }),
+    ).toBe(403);
+  });
+
+  it('keeps a host-provided token off HTTP even for a same-origin fetch', async () => {
+    const b = await bridge({ handleHttp: (_req, res) => res.writeHead(404).end() });
+    expect(tokenStatus(b)).toBe(403);
+    expect(tokenStatus(b, { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'empty' })).toBe(
+      403,
+    );
+    (await hello(b)).ws.close();
+  });
+
   it('serves the token to same-origin fetches only', async () => {
     const b = await bridge();
     const url = `http://127.0.0.1:${b.port}/__kit/token`;
