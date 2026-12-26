@@ -1345,6 +1345,7 @@ export class KitSession {
   private opened(id: string, name: string) {
     this.compiler.dispose();
     this.compiler = markRaw(new CompileClient(this.compilerOptions));
+    this.soundWork = { pending: 0 };
     this.compileIssues.value = [];
     this.wasmBytes.value = 0;
     void this.lock.claim(id).then(ours => {
@@ -1606,19 +1607,20 @@ export class KitSession {
     }
   }
 
-  /** Compiles and loads of the sound on their way: a host that runs the audio is told once there are none. */
-  private soundWork = 0;
+  /** Only this work's compiles and loads can delay its sound. Old asset reads may still be finishing. */
+  private soundWork = { pending: 0 };
   private hostTold = false;
   /** The compiler has compiled before: its first compile also starts it. */
   private compilerStarted = false;
 
   /** Compile the current document and swap it in. Old sound keeps playing on failure. */
   async compileNow(): Promise<Artifact | null> {
-    this.soundWork++;
+    const work = this.soundWork;
+    work.pending++;
     try {
       return await this.compileAndLoad();
     } finally {
-      this.soundWork--;
+      work.pending--;
       void this.tellHostReady();
     }
   }
@@ -1754,16 +1756,18 @@ export class KitSession {
 
   async enableAudio(asked = true) {
     // Counted from before the start: the engine says that it runs before the sound is loaded.
-    this.soundWork++;
+    const work = this.soundWork;
+    work.pending++;
     try {
       if (!(await this.engine.start(asked))) return false;
+      if (work !== this.soundWork) return true; // the new work loads its own sound on start
       const artifact = this.compiler.cached(this.generated.value.hash);
       if (artifact) await this.loadIntoEngine(artifact);
       // A compile already on its way loads itself once audio runs; do not start a second one.
       else if (this.compile.value.is !== 'compiling' && this.compile.value.is !== 'waiting')
         await this.compileNow();
     } finally {
-      this.soundWork--;
+      work.pending--;
       void this.tellHostReady();
     }
     return true;
@@ -1786,18 +1790,19 @@ export class KitSession {
    */
   private async soundRuns() {
     const artifact = this.compiler.cached(this.generated.value.hash);
+    const work = this.soundWork;
     // A compile or a load on its way brings its own sound in.
     if (
       artifact &&
       artifact.hash !== this.engine.currentHash &&
-      !this.soundWork &&
+      !work.pending &&
       !this.compileTimer
     ) {
-      this.soundWork++;
+      work.pending++;
       try {
         await this.loadIntoEngine(artifact);
       } finally {
-        this.soundWork--;
+        work.pending--;
       }
     }
     void this.tellHostReady();
@@ -1810,7 +1815,7 @@ export class KitSession {
    */
   private async tellHostReady() {
     const inPlace = () =>
-      !this.hostTold && this.engine.running && !this.soundWork && !this.compileTimer;
+      !this.hostTold && this.engine.running && !this.soundWork.pending && !this.compileTimer;
     if (!this.hostAudio || !inPlace()) return;
     await this.engine.settled();
     // What began meanwhile tells the host when it ends.
