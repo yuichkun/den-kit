@@ -22,6 +22,9 @@ export function toPosition(range: Range, value: number): number {
 /** The value at a position along the control's travel (0 to 1). */
 export function fromPosition(range: Range, position: number): number {
   const p = clamp01(position);
+  // Interpolation can round past the endpoint and fail the control's range check.
+  if (p === 0) return range.min;
+  if (p === 1) return range.max;
   if (isLog(range)) return range.min * Math.pow(range.max / range.min, p);
   return range.min + p * (range.max - range.min);
 }

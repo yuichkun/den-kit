@@ -182,6 +182,16 @@ describe('rule 4: arrows 1%, Shift+arrow and Page Up/Down 10%, Home and End the 
     }
     expect(knob.keyDown({ key: 'a' })).toBe(false);
   });
+  it('sends the exact endpoints even when interpolation would round past the maximum', () => {
+    const knob = new Knob({ min: 60, max: 8000, scale: 'log' });
+    const slider = new Slider({ min: 0.3, max: 0.9 }, { orientation: 'vertical', length: 100 });
+    for (const control of [knob, slider]) {
+      const events = record(control);
+      control.keyDown({ key: 'End' });
+      control.keyDown({ key: 'Home' });
+      expect(events.values()).toEqual([control.max, control.min]);
+    }
+  });
   it('leaves keys pressed with Cmd, Ctrl or Alt to the app', () => {
     const knob = new Knob(range, 50);
     expect(knob.keyDown({ key: 'ArrowUp', command: true })).toBe(false);

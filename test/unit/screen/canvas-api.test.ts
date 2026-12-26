@@ -34,6 +34,8 @@ describe('canvases write controls', () => {
     expect(writeControl(f, 'cut', 0.5, true).value).toBeCloseTo(1000);
     expect(writeControl(f, 'cut', 2, true).value).toBeCloseTo(10000);
     expect(f.norms.cut).toBeCloseTo(1);
+    f.ranges.cut = { min: 60, max: 8000, log: true, unit: 'Hz' };
+    expect(writeControl(f, 'cut', 1, true).value).toBe(8000);
   });
 
   it('switches take true/false (or a number from 0.5 up), XY pads take {x, y}', () => {
