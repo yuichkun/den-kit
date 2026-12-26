@@ -38,6 +38,7 @@ import {
 } from '../work/schema.ts';
 import { validate } from '../work/validate.ts';
 import { hashString } from '../work/hash.ts';
+import { copySeed } from '../work/stacks.ts';
 
 export interface ParamInfo {
   name: string;
@@ -340,13 +341,25 @@ export function generate(
   const convert = (expr: string, from: 'signal' | 'gate', to: 'signal' | 'gate') =>
     from === to ? expr : to === 'gate' ? `${expr}.gte(0.5)` : `select(${expr}, f32(1), f32(0))`;
 
+  const voicePanic = 'reset.or(rendered.read().and(live.read().not())).or(cleared.read(n))';
+  const panicSlot = voiceOrder.some(id =>
+    catalog.inputs(node(id)).some(p => p.binding === 'panic' && !edgesInto(doc, id, p.id).length),
+  )
+    ? slot('gate', 'voice')
+    : undefined;
   const voiceBinding = {
     gate: 'gate',
     retrigger: 'trigger',
     reset: 'clear.or(trigger)',
     clear: 'clear',
+    panic: panicSlot ?? voicePanic,
   } as const;
-  const globalBinding = { retrigger: 'bool(false)', reset: 'reset', clear: 'reset' } as const;
+  const globalBinding = {
+    retrigger: 'bool(false)',
+    reset: 'reset',
+    clear: 'reset',
+    panic: 'reset',
+  } as const;
 
   const inputExpr = (
     n: PatchNode,
@@ -362,7 +375,8 @@ export function generate(
           `internal: ${edge.from.node}.${edge.from.port} used before it was computed`,
         );
       const expr = convert(ref.expr, typeOfOutput(edge.from.node, edge.from.port), port.type);
-      const resets = port.binding === 'reset' || port.binding === 'clear';
+      const resets =
+        port.binding === 'reset' || port.binding === 'clear' || port.binding === 'panic';
       return resets ? `${expr}.or(reset)` : expr;
     }
     if (port.fallback && !seen.has(port.fallback)) {
@@ -525,7 +539,21 @@ export function generate(
       : Object.fromEntries((d.den.configKeys ?? Object.keys(config)).map(k => [k, config[k]]));
     const fields = [
       ...(d.den.sampleRate === false ? [] : ['sampleRate']),
-      ...Object.entries(mapped).map(([k, v]) => `${k}: ${lit(v)}`),
+      ...Object.entries(mapped).map(([k, v]) => {
+        if (
+          n.type === 'den.randomModulator' &&
+          k === d.seed &&
+          scopeOf(id) === 'voice' &&
+          capacity > 1
+        ) {
+          // Keep the configured sequence on the first voice. Pick the rest once at build time.
+          const seeds = Array.from({ length: capacity }, (_, i) =>
+            i === 0 ? v : copySeed(Number(v), [i]),
+          );
+          return `${k}: ${lit(seeds)}[n]`;
+        }
+        return `${k}: ${lit(v)}`;
+      }),
       ...Object.entries(d.den.msToFrames ?? {}).map(
         ([key, field]) => `${field}: Math.round(${lit(config[key])} * sampleRate / 1000)`,
       ),
@@ -752,9 +780,8 @@ export function generate(
             w.push(`at('${vid}'); // Voice In: den createInstrument voice controls`);
             if (voiceInstances.length) w.push('const p = parts[n];');
             w.push('const v = voice.read();');
-            w.push(
-              'voiceControls.write(n * 3, reset.or(rendered.read().and(live.read().not())).or(v.active.not()).or(cleared.read(n)));',
-            );
+            if (panicSlot) w.push(writeOf(panicSlot, voicePanic));
+            w.push(`voiceControls.write(n * 3, ${voiceBinding.panic}.or(v.active.not()));`);
             w.push('voiceControls.write(n * 3 + 1, v.gate.and(voiceControls.read(n * 3).not()));');
             w.push(
               'voiceControls.write(n * 3 + 2, voice.takeRetrigger().or(deferredRetrigger.read(n)));',

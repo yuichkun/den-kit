@@ -38,7 +38,7 @@ const clear = (): PortDef => ({
   id: 'reset',
   type: 'gate',
   binding: 'clear',
-  doc: 'Hard reset. In a voice: only when the voice is stolen/cleared; globally: on panic.',
+  doc: 'Resets on panic. In a voice, also resets while idle or on All Sound Off.',
 });
 const out = (id = 'out', label?: string): PortDef => ({ id, type: 'signal', label });
 const enumConfig = (
@@ -402,7 +402,12 @@ export const denBlocks: NodeDef[] = [
     seed: 'seed',
     inputs: [
       { id: 'trigger', type: 'gate', binding: 'retrigger' },
-      clear(),
+      {
+        id: 'reset',
+        type: 'gate',
+        binding: 'panic',
+        doc: 'Restarts the sequence on panic or, in a voice, on All Sound Off. Leave unconnected to keep the sequence going between notes.',
+      },
       unit('correlation', 0, { unit: 'ratio' }),
     ],
     outputs: [out()],

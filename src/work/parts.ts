@@ -27,6 +27,7 @@ import {
 } from './schema.ts';
 import {
   copiesOf,
+  copySeed,
   hasStacks,
   position,
   random01,
@@ -652,10 +653,7 @@ export function flatten(
     if (seedKey) {
       // Copies of something random are different: each gets its own seed (the same every time).
       const seed = Number(catalog.config(n)[seedKey] ?? 1);
-      copy.config = {
-        ...copy.config,
-        [seedKey]: 1 + ((seed - 1 + Math.floor(random01(seed, place) * 2147483645)) % 2147483646),
-      };
+      copy.config = { ...copy.config, [seedKey]: copySeed(seed, place) };
     }
     if (n.type === 'kit.copy') {
       const c = many > 1 ? { k, n: many } : ctx.copy;
