@@ -1,10 +1,8 @@
 <script setup lang="ts">
-// Tells the person what this device began to send because their account allows it when the device's own
-// answer did not (src/host/consent.ts, `untold`). It stays until they close it or open Settings, where
-// they can change the answer.
+// Keeps account notices on the editor until the person sees them, even across a restart.
 import { computed } from 'vue';
 import type { DataKind } from '../host/index.ts';
-import { dataBegun, type DataConsentView } from './data-consent.ts';
+import { DATA_UNCONFIRMED, dataBegun, type DataConsentView } from './data-consent.ts';
 
 const props = defineProps<{ data: DataConsentView; kinds: readonly DataKind[] }>();
 const emit = defineEmits<{ settings: [] }>();
@@ -14,13 +12,20 @@ const place = computed(() =>
 </script>
 
 <template>
-  <section class="data-notice" role="status" data-testid="data-notice">
-    <p>
+  <section
+    class="data-notice"
+    :role="data.state?.unconfirmed ? 'alert' : 'status'"
+    data-testid="data-notice"
+  >
+    <p v-if="data.state?.unconfirmed">{{ DATA_UNCONFIRMED }}</p>
+    <p v-if="kinds.length">
       <b>den-kit now sends {{ dataBegun(kinds) }} from {{ place }}.</b>
       Your account allows it, so signing in turned it on here.
     </p>
     <div class="actions">
-      <button data-testid="data-notice-settings" @click="emit('settings')">Open Settings</button>
+      <button v-if="kinds.length" data-testid="data-notice-settings" @click="emit('settings')">
+        Open Settings
+      </button>
       <button class="primary" data-testid="data-notice-ok" @click="data.told()">OK</button>
     </div>
   </section>

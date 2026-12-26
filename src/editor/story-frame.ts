@@ -176,8 +176,11 @@ export function storyConsent(
         crashes: choice.crashes,
         untold: [],
       }),
+    applyLocalOff: async () => {
+      if (state.is === 'answered') change({ ...state, localOff: undefined });
+    },
     told: async () => {
-      if (state.is === 'answered') change({ ...state, untold: [] });
+      if (state.is === 'answered') change({ ...state, untold: [], unconfirmed: false });
     },
     onChange(listener) {
       listeners.add(listener);

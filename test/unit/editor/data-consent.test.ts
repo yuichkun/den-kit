@@ -83,6 +83,71 @@ describe('what den-kit says about the data it may send', () => {
 });
 
 describe("the host's answer on den-kit's screens", () => {
+  const local: ConsentState = {
+    ...on,
+    of: 'account',
+    usage: null,
+    localOff: ['usage', 'crashes'],
+  };
+
+  it('applies both local opt-outs through the host without ever switching sending on', async () => {
+    const { consent, change } = host(local);
+    const saved = { ...local, localOff: undefined };
+    consent.applyLocalOff = vi.fn(async () => change(saved));
+    const view = dataConsent(consent);
+    await settled();
+    expect(view.canApplyLocalOff).toBe(true);
+    const applying = view.applyLocalOff();
+    expect(view.busy).toBe(true);
+    expect(await view.applyLocalOff()).toBe(false);
+    expect(await applying).toBe(true);
+    expect(consent.applyLocalOff).toHaveBeenCalledTimes(1);
+    expect(consent.set).not.toHaveBeenCalled();
+    expect(view.state).toEqual(saved);
+    expect(view).toMatchObject({ busy: false, failed: false, canApplyLocalOff: false });
+  });
+
+  it('identifies the single switch edited in Settings while the other one is paused', async () => {
+    const { consent } = host({ ...on, of: 'account', checking: true, usage: null });
+    const view = dataConsent(consent);
+    await settled();
+    expect(await view.setKind('crashes', true)).toBe(true);
+    expect(consent.set).toHaveBeenCalledWith({ usage: false, crashes: true }, 'crashes');
+  });
+
+  it('only applies local opt-outs to a confirmed account with no pending changes', async () => {
+    const { consent, change } = host(local);
+    consent.applyLocalOff = vi.fn(async () => {});
+    const view = dataConsent(consent);
+    for (const state of [
+      { is: 'asking' },
+      { ...local, of: 'device' },
+      { ...local, localOff: [] },
+      { ...local, checking: true },
+      { ...local, pending: true },
+    ] satisfies ConsentState[]) {
+      change(state);
+      await settled();
+      expect(view.canApplyLocalOff).toBe(false);
+      expect(await view.applyLocalOff()).toBe(false);
+    }
+    expect(consent.applyLocalOff).not.toHaveBeenCalled();
+    expect(await view.set({ usage: false, crashes: true })).toBe(true);
+    expect(consent.set).toHaveBeenCalledWith({ usage: false, crashes: true });
+  });
+
+  it('keeps the local opt-outs when applying them fails or the host cannot apply them', async () => {
+    const { consent } = host(local);
+    const view = dataConsent(consent);
+    await settled();
+    expect(view.canApplyLocalOff).toBe(false);
+    expect(await view.applyLocalOff()).toBe(false);
+    consent.applyLocalOff = vi.fn().mockRejectedValue(Error('disk full'));
+    expect(await view.applyLocalOff()).toBe(false);
+    expect(view).toMatchObject({ state: local, busy: false, failed: true, canApplyLocalOff: true });
+    expect(consent.set).not.toHaveBeenCalled();
+  });
+
   it('reads the answer as it opens and each time the host says it changed', async () => {
     const { consent, change } = host();
     const view = dataConsent(consent);

@@ -132,14 +132,31 @@ it('sends usage data after a yes, has it deleted with a no, and follows the acco
   await signIn();
   const kept = await given();
   assert.equal(kept.status(), 200);
-  assert.deepEqual(kept.request().postDataJSON(), { usage: true, crashes: false, version: 1 });
+  const initial = (await kept.json()).consent;
+  assert.match(initial.write_id, /^[a-f0-9-]{36}$/);
+  const scope = kept.request().postDataJSON().if_scope;
+  assert.match(scope, /^[a-f0-9]{64}$/);
+  assert.deepEqual(kept.request().postDataJSON(), {
+    consent: { usage: true, crashes: false, version: 1 },
+    if_updated_at: null,
+    if_scope: scope,
+    write_id: initial.write_id,
+  });
   assert.equal(await installId(page).textContent(), second);
 
   // A no while signed in is the account's, and has what was sent deleted.
   await usage.uncheck();
   const off = await given();
   assert.equal(off.status(), 200);
-  assert.deepEqual(off.request().postDataJSON(), { usage: false, crashes: false, version: 1 });
+  const updated = (await off.json()).consent;
+  assert.match(updated.write_id, /^[a-f0-9-]{36}$/);
+  assert.notEqual(updated.write_id, initial.write_id);
+  assert.deepEqual(off.request().postDataJSON(), {
+    consent: { usage: false, crashes: false, version: 1 },
+    if_updated_at: initial.updated_at,
+    if_scope: scope,
+    write_id: updated.write_id,
+  });
   assert.deepEqual((await forgets()).request().postDataJSON(), { install: second });
 
   // Signed out, this browser has its own answer again. Its yes does not outlast the next sign-in:
@@ -159,6 +176,70 @@ it('sends usage data after a yes, has it deleted with a no, and follows the acco
   assert.deepEqual(followed.request().postDataJSON(), { install: third });
   assert.equal(await usage.isChecked(), false);
   assert.equal(await installId(page).count(), 0);
+
+  // Close Settings while sign-out is pending. The editor keeps the warning through
+  // the account check when Settings opens again, and until the person dismisses it.
+  const endpoint = local + '/v1/consent';
+  const notice = page.getByTestId('data-notice');
+  const open = page.getByTestId('desktop-settings-open');
+  const close = page.getByRole('button', { name: 'Close settings' });
+  const warning = /data settings may not have reached your account/i;
+  async function turnOffOffline() {
+    await page.route(endpoint, route => route.abort());
+    await Promise.all([
+      page.waitForEvent('requestfailed', request => request.url() === endpoint),
+      usage.uncheck(),
+    ]);
+    await installId(page).waitFor({ state: 'detached' });
+  }
+  await usage.check();
+  assert.equal((await given()).status(), 200);
+  await turnOffOffline();
+  await page.getByTestId('settings-account').click();
+  const signOut = local + '/auth/sign-out';
+  let finish!: () => void;
+  const closed = new Promise<void>(resolve => (finish = resolve));
+  await page.route(signOut, async route => {
+    await closed;
+    await route.continue();
+  });
+  await Promise.all([
+    page.waitForRequest(signOut),
+    page.getByRole('button', { name: 'Sign out', exact: true }).click(),
+  ]);
+  await close.click();
+  finish();
+  await notice.filter({ hasText: warning }).waitFor();
+  await page.unroute(endpoint);
+  await page.getByTestId('start-overlay').click();
+  await open.click();
+  await page.getByTestId('settings-account').click();
+  await page.getByRole('button', { name: 'Sign in with Google' }).waitFor();
+  await page.getByRole('alert').filter({ hasText: warning }).waitFor();
+  await close.click();
+  await page.getByTestId('data-notice-ok').click();
+  await notice.waitFor({ state: 'detached' });
+
+  // Lose the session with a change waiting to be sent, without pressing Sign out.
+  await open.click();
+  await signIn();
+  await turnOffOffline();
+  await page.context().clearCookies();
+  await page.unroute(endpoint);
+  const [expired] = await Promise.all([page.waitForResponse(endpoint), page.reload()]);
+  assert.equal(expired.status(), 401);
+  await notice.filter({ hasText: warning }).waitFor();
+  await page.reload();
+  await notice.filter({ hasText: warning }).waitFor();
+  await page.getByTestId('data-notice-ok').click();
+  await notice.waitFor({ state: 'detached' });
+  await page.reload();
+  await page.getByTestId('start-overlay').click();
+  await open.click();
+  await page.getByTestId('settings-data').click();
+  assert.equal(await usage.isChecked(), false);
+  await close.click();
+  assert.equal(await notice.count(), 0);
 });
 
 it('sends no crash report from a second window once they are turned off in the first', async t => {

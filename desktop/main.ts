@@ -28,11 +28,11 @@ import { createAccount } from './account.ts';
 import { accountRequests } from './account-ipc.ts';
 import { createBridge, type Bridge } from '../bridge/server.ts';
 import type { DesktopInfo, DesktopRuntime } from './page/api.ts';
-import { allowsCrashes, CONSENT_KEY, readKept } from '../consent/answers.ts';
+import { CONSENT_KEY } from '../consent/answers.ts';
 import { crashRelease, type Redaction } from '../consent/crash-report.ts';
 import type { DeviceFacts } from '../src/host/index.ts';
 import { dataSettings } from '../consent/settings.ts';
-import { CrashReports } from './crash-reports.ts';
+import { CrashPermission, CrashReports } from './crash-reports.ts';
 import type { AppBuild, PageRect } from '../src/host/index.ts';
 import { shareUrl } from '../src/host/share.ts';
 import { APP_ORIGIN, APP_PORT, rendererServer } from './renderer-server.ts';
@@ -49,7 +49,7 @@ let bridge: Bridge | null = null;
 let storage: FileStorage;
 /** Crash reports, in a build that names where they go; whether the person's answer allows them now. */
 let crashReports: CrashReports | null = null;
-let crashesAllowed = false;
+const crashPermission = new CrashPermission();
 let updates = new DesktopUpdates({ updater: null, native: null });
 let quitting = false;
 let shutdownComplete = false;
@@ -126,14 +126,14 @@ function prepare() {
   storage = new FileStorage(join(data, 'storage'));
   if (!sends?.crashReports) return;
   try {
-    answerKept(storage.read(CONSENT_KEY));
+    crashPermission.kept(storage.read(CONSENT_KEY));
   } catch {
     /* an answer that cannot be read allows nothing */
   }
   crashReports = new CrashReports({
     ...sends.crashReports,
     release: crashRelease(build.version),
-    allowed: () => crashesAllowed,
+    allowed: crashPermission.allowed,
     redactions: (): Redaction[] => [
       [homedir(), '~'],
       ...(bridge ? [[bridge.token, '[key]'] as const] : []),
@@ -146,11 +146,6 @@ function prepare() {
   });
   // Before 'ready': loading Sentry and starting it take only promises that settle before then.
   void crashReports.launch();
-}
-
-/** The person's answer about data as den-kit's page keeps it (consent/page.ts), read here for crash reports. */
-function answerKept(record: string | null) {
-  crashesAllowed = allowsCrashes(readKept(record));
 }
 
 function trusted(event: IpcMainInvokeEvent | IpcMainEvent) {
@@ -307,6 +302,7 @@ async function start() {
     try {
       trusted(event);
       openRequests.pageStarted();
+      crashPermission.page = undefined;
       event.returnValue = {
         build,
         token: bridge!.token,
@@ -324,9 +320,13 @@ async function start() {
       trusted(event);
       return action(arg);
     });
-  /** The page kept a new answer: crash reports follow it at once. */
+  // Only the page knows whether the saved account answer has been confirmed this session.
+  handle('den-kit:crashes', on => {
+    crashPermission.page = on === true;
+    return crashReports?.follow();
+  });
   const answerChanged = (record: string | null) => {
-    answerKept(record);
+    crashPermission.kept(record);
     void crashReports?.follow();
   };
   if (service) {

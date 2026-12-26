@@ -1,5 +1,5 @@
-// den-kit's question about the data it may send (DataConsent.vue) and the notice that a device
-// began to send (DataNotice.vue), in a host that can send usage data and crash reports.
+// den-kit's question about the data it may send (DataConsent.vue) and notices about the account's
+// answer (DataNotice.vue), in a host that can send usage data and crash reports.
 import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
@@ -120,6 +120,32 @@ export const Notice: StoryObj = {
       await view.findByText('den-kit now sends usage data from this device.'),
     ).toBeVisible();
     await expect(view.getByRole('button', { name: 'Open Settings' })).toBeEnabled();
+    await expect(view.getByRole('button', { name: 'OK' })).toBeEnabled();
+  },
+};
+
+/** The person signed out before the account could confirm the new answer. */
+export const UnconfirmedChange: StoryObj = {
+  render: () => {
+    const data = dataConsent(
+      storyConsent({
+        is: 'answered',
+        of: 'device',
+        usage: null,
+        crashes: false,
+        untold: [],
+        unconfirmed: true,
+      }),
+    );
+    return mount(
+      storySession(),
+      () => h(DataNotice, { data, kinds: [] }),
+      'display:block;max-width:440px;padding:24px',
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await expect(await view.findByRole('alert')).toHaveTextContent(/check settings.*data/i);
     await expect(view.getByRole('button', { name: 'OK' })).toBeEnabled();
   },
 };

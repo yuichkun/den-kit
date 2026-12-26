@@ -49,6 +49,18 @@ function device(initial: Record<string, string> = {}) {
   return { ...store, time, api, open, kept, waiting };
 }
 
+/** Holds consent writes until the test lets the host finish saving them. */
+function pauseWrites(storage: ReturnType<typeof memory>['storage']) {
+  let resume!: () => void;
+  const paused = new Promise<void>(resolve => (resume = resolve));
+  const write = storage.write;
+  storage.write = async (key, value) => {
+    if (key === CONSENT_KEY) await paused;
+    await write(key, value);
+  };
+  return resume;
+}
+
 describe('what a host offers', () => {
   it('has no Consent when the release names no receiver, no contact or no privacy policy, and leaves the account as it is', () => {
     const { open, api } = device();
@@ -379,6 +391,558 @@ describe('crash reports', () => {
 });
 
 describe('with an account', () => {
+  const no = answer(false, false);
+  /** Records saved by a host that did not keep revisions or know the account scope. */
+  function legacy(is: 'read' | 'unsent', saved: ReturnType<typeof answer>) {
+    return device({
+      [CONSENT_KEY]: JSON.stringify({
+        device: no,
+        account: { is, answer: saved },
+        install: saved.usage ? { id: id(50), month: '2026-12', runs: 1 } : null,
+      }),
+    });
+  }
+
+  for (const kind of ['usage', 'crashes'] as const) {
+    const on = { ...no, [kind]: true };
+    const other = kind === 'usage' ? 'crashes' : 'usage';
+
+    for (const timing of ['delayed', 'during save', 'offline restart'] as const)
+      for (const enable of [true, false])
+        it(`keeps ${other} unchanged when turning ${kind} ${enable ? 'on' : 'off'} before the first account read (${timing})`, async () => {
+          const { open, api, storage } = device();
+          let page = open();
+          await page.consent.set(enable ? no : on);
+          await settle();
+          api.state.signedIn = true;
+          api.state.consent = answer(true, true);
+          const reply = hold(api, 'GET');
+          await page.account.state();
+          await settle();
+          if (timing === 'offline restart') {
+            api.state.answer = () => api.json(503, {});
+            reply(503, {});
+            await settle();
+          }
+          const resume = timing === 'during save' ? pauseWrites(storage) : null;
+          const saving = page.consent.set(enable ? on : no, kind);
+          await settle();
+          if (timing !== 'offline restart') {
+            reply(200, { consent: { ...api.state.consent, updated_at: 1 } });
+            await settle();
+          }
+          resume?.();
+          await saving;
+          await settle();
+          if (timing === 'offline restart') {
+            api.state.answer = null;
+            page = open();
+            await page.consent.state();
+            await settle();
+          }
+          expect(api.state.consent).toEqual({ ...answer(true, true), [kind]: enable });
+          expect(await page.consent.state()).toMatchObject({ of: 'account', untold: [other] });
+          expect(!!(await page.consent.run())).toBe(kind !== 'usage' || enable);
+          expect(page.crashes.at(-1)).toBe(kind !== 'crashes' || enable);
+          if (kind === 'crashes') expect(api.to('/v1/usage/forget')).toEqual([]);
+        });
+
+    it(`keeps the unseen notice for ${other} after editing ${kind} in Settings`, async () => {
+      const { open, api } = device();
+      const page = open();
+      await page.consent.set(no);
+      api.state.signedIn = true;
+      api.state.consent = answer(true, true);
+      await page.account.state();
+      await settle();
+      expect(await page.consent.state()).toMatchObject({ untold: ['usage', 'crashes'] });
+      await page.consent.set({ ...yes, [kind]: false }, kind);
+      await settle();
+      expect(await page.consent.state()).toMatchObject({ untold: [other] });
+      const next = open();
+      await next.consent.state();
+      await settle();
+      expect(await next.consent.state()).toMatchObject({ untold: [other] });
+      await next.consent.told();
+      expect(await next.consent.state()).toMatchObject({ untold: [] });
+    });
+
+    it(`delivers a pending ${kind} opt-out even after a stale signed-out reply`, async () => {
+      const { open, api, time } = device();
+      const page = open();
+      await page.consent.set(no);
+      api.state.signedIn = true;
+      api.state.consent = answer(true, true);
+      const state = api.account.state;
+      let finish!: () => void;
+      api.account.state = async () => {
+        await new Promise<void>(resolve => (finish = resolve));
+        return { signedIn: false, features: [] };
+      };
+      const old = page.account.state();
+      await time.advance(10_001);
+      api.account.state = state;
+      await page.account.state();
+      await settle();
+      api.state.answer = () => api.json(503, {});
+      await page.consent.set({ ...yes, [kind]: false }, kind);
+      await settle();
+      finish();
+      await old;
+      await settle();
+      expect(await page.consent.state()).toMatchObject({ of: 'account', pending: true });
+      api.state.answer = null;
+      await time.advance(WAIT.retryMs);
+      expect(api.state.consent).toEqual({ ...answer(true, true), [kind]: false });
+    });
+
+    for (const existing of [false, true])
+      it(`keeps local opt-outs across an account with ${existing ? 'both off' : 'no answer'} until an explicit ${kind} yes`, async () => {
+        const { open, api, kept } = legacy('unsent', no);
+        api.state.signedIn = true;
+        const firstScope = api.state.scope;
+        api.state.consent = answer(true, true);
+        const first = open();
+        await first.consent.state();
+        await settle();
+        await first.consent.told();
+        api.state.scope = 'b'.repeat(64);
+        api.state.consent = existing ? no : null;
+        await first.account.state();
+        await settle();
+        expect(api.state.consent).toEqual(no);
+        expect(await first.consent.state()).not.toHaveProperty('localOff');
+        await expect(first.consent.applyLocalOff!()).rejects.toThrow();
+        expect(first.crashes).toEqual([false]);
+        expect(await first.consent.run()).toBeNull();
+        expect(kept().heldOff).toEqual(['usage', 'crashes']);
+        const next = open();
+        await next.consent.state();
+        await settle();
+        api.state.scope = firstScope;
+        api.state.consent = answer(true, true);
+        await next.account.state();
+        await settle();
+        expect(await next.consent.state()).toMatchObject({
+          localOff: ['usage', 'crashes'],
+          usage: null,
+          crashes: false,
+        });
+        expect(next.crashes).toEqual([false]);
+        expect(await next.consent.run()).toBeNull();
+        expect(api.to('/v1/consent', 'PUT')).toHaveLength(existing ? 0 : 1);
+        await next.consent.set(on, kind);
+        await settle();
+        expect(!!(await next.consent.run())).toBe(on.usage);
+        expect(next.crashes.at(-1)).toBe(on.crashes);
+        const again = open();
+        await again.consent.state();
+        await settle();
+        expect(!!(await again.consent.run())).toBe(on.usage);
+        expect(again.crashes.at(-1)).toBe(on.crashes);
+        expect(await again.consent.state()).toMatchObject({
+          localOff: [kind === 'usage' ? 'crashes' : 'usage'],
+        });
+      });
+
+    for (const changed of [false, true])
+      it(`edits only ${kind} while both switches are paused and the account ${changed ? 'changes' : 'stays the same'}`, async () => {
+        const { open, api } = device();
+        const page = open();
+        await page.consent.set(no);
+        api.state.signedIn = true;
+        api.state.consent = answer(true, true);
+        await page.account.state();
+        await settle();
+        const run = await page.consent.run();
+        expect(run).not.toBeNull();
+        const reply = hold(api, 'GET');
+        await page.account.state();
+        await settle();
+        expect(await page.consent.state()).toMatchObject({
+          checking: true,
+          usage: null,
+          crashes: false,
+        });
+        await page.consent.set(on, kind);
+        await settle();
+        expect(await page.consent.run()).toBeNull();
+        expect(page.crashes.at(-1)).toBe(false);
+        expect(api.to('/v1/usage/forget')).toEqual([]);
+        if (changed) {
+          api.state.consent = on;
+          api.state.updatedAt++;
+        }
+        reply(200, { consent: { ...api.state.consent, updated_at: api.state.updatedAt } });
+        await settle();
+        const expected = changed ? on : answer(true, true);
+        expect(api.state.consent).toEqual(expected);
+        expect(api.to('/v1/consent', 'PUT').map(request => request.body.consent)).toEqual(
+          changed ? [] : [expected],
+        );
+        expect(page.crashes.at(-1)).toBe(expected.crashes);
+        expect((await page.consent.run())?.install).toBe(expected.usage ? run!.install : undefined);
+        expect(api.to('/v1/usage/forget')).toHaveLength(expected.usage ? 0 : 1);
+      });
+
+    for (const cause of ['another sign-in', 'a write conflict'] as const)
+      it(`suspends account-only ${kind} during and after a failed recheck following ${cause}`, async () => {
+        const { open, api, time } = device();
+        const page = open();
+        await page.consent.set(no);
+        api.state.signedIn = true;
+        api.state.consent = answer(true, true);
+        await page.account.state();
+        await settle();
+        const run = await page.consent.run();
+        expect(run).not.toBeNull();
+        expect(page.crashes.at(-1)).toBe(true);
+        let reply: ReturnType<typeof hold>;
+        if (cause === 'another sign-in') {
+          api.state.scope = 'b'.repeat(64);
+          reply = hold(api, 'GET');
+          await page.account.state();
+        } else {
+          const conflict = hold(api, 'PUT');
+          await page.consent.set(on);
+          await settle();
+          reply = hold(api, 'GET');
+          api.state.updatedAt++;
+          conflict(409, {});
+        }
+        const suspended = async () => {
+          await settle();
+          expect(await page.consent.state()).toMatchObject({
+            checking: true,
+            usage: null,
+            crashes: false,
+          });
+          expect(await page.consent.run()).toBeNull();
+          expect(page.crashes.at(-1)).toBe(false);
+          page.consent.record(run!.id, record(0));
+          await page.flush(1_000);
+          expect(api.batches()).toEqual([]);
+        };
+        await suspended();
+        reply(503, {});
+        await suspended();
+        api.state.consent = on;
+        await time.advance(WAIT.retryMs);
+        expect(await page.consent.state()).not.toHaveProperty('checking');
+        expect(!!(await page.consent.run())).toBe(on.usage);
+        expect(page.crashes.at(-1)).toBe(on.crashes);
+      });
+
+    it(`applies a local-only ${kind} no to the account without enabling it, even across a retry`, async () => {
+      const { open, api, time } = legacy('unsent', no);
+      api.state.signedIn = true;
+      api.state.consent = on;
+      const first = open();
+      await first.consent.state();
+      await settle();
+      await first.consent.told();
+      const page = open();
+      await page.consent.state();
+      await settle();
+      expect(await page.consent.state()).toMatchObject({ localOff: [kind] });
+      expect(api.to('/v1/consent', 'PUT')).toEqual([]);
+      const reply = hold(api, 'PUT');
+      await page.consent.applyLocalOff!();
+      await settle();
+      reply(503, {});
+      await settle();
+      expect(await page.consent.state()).toMatchObject({ localOff: [kind], pending: true });
+      expect(await page.consent.run()).toBeNull();
+      await expect(page.consent.applyLocalOff!()).rejects.toThrow();
+      await time.advance(WAIT.retryMs);
+      expect(api.to('/v1/consent', 'PUT').map(request => request.body.consent)).toEqual([no, no]);
+      expect(api.state.consent).toEqual(no);
+      expect(await page.consent.state()).toEqual({
+        is: 'answered',
+        of: 'account',
+        usage: null,
+        crashes: false,
+        untold: [],
+      });
+      expect(page.crashes).toEqual([false]);
+      expect(api.batches()).toEqual([]);
+    });
+
+    it(`leaves an unrelated local-only ${kind} opt-out local when editing the other switch`, async () => {
+      const { open, api } = legacy('unsent', no);
+      api.state.signedIn = true;
+      api.state.consent = answer(true, true);
+      const page = open();
+      await page.consent.state();
+      await settle();
+      await page.consent.told();
+      await page.consent.set({ ...yes, [kind]: false });
+      await settle();
+      expect(api.state.consent).toEqual(answer(true, true));
+      expect(await page.consent.state()).toMatchObject({ localOff: [kind] });
+      await page.consent.applyLocalOff!();
+      await settle();
+      expect(api.state.consent).toEqual({ ...answer(true, true), [kind]: false });
+      expect(await page.consent.state()).not.toHaveProperty('localOff');
+    });
+
+    it(`keeps a legacy unsent ${kind} no locally until an explicit new choice`, async () => {
+      const { open, api } = legacy('unsent', no);
+      api.state.signedIn = true;
+      api.state.consent = on;
+      const first = open();
+      await first.consent.state();
+      await settle();
+      expect(await first.consent.state()).toMatchObject({
+        usage: null,
+        crashes: false,
+        unconfirmed: true,
+      });
+      expect(first.crashes).toEqual([false]);
+      await first.consent.told();
+      const next = open();
+      await next.consent.state();
+      await settle();
+      expect(await next.consent.state()).toMatchObject({ usage: null, crashes: false });
+      expect(await next.consent.run()).toBeNull();
+      expect(next.crashes).toEqual([false]);
+      expect(api.to('/v1/consent', 'PUT')).toEqual([]);
+      await next.consent.set(on);
+      await settle();
+      expect(!!(await next.consent.run())).toBe(on.usage);
+      expect(next.crashes.at(-1)).toBe(on.crashes);
+    });
+
+    it(`never sends an edited legacy account’s ${kind} permission to an empty account`, async () => {
+      const { open, api, kept } = legacy('read', answer(true, true));
+      api.state.signedIn = true;
+      api.state.answer = () => api.json(503, {});
+      const page = open();
+      await page.consent.state();
+      await settle();
+      await page.consent.set(on);
+      await settle();
+      expect(kept().account.fromDevice).toBeUndefined();
+      api.state.answer = null;
+      await page.account.state();
+      await settle();
+      expect(api.state.consent).toEqual(no);
+      expect(await page.consent.state()).toMatchObject({
+        usage: null,
+        crashes: false,
+        unconfirmed: true,
+      });
+      expect(await page.consent.run()).toBeNull();
+      expect(page.crashes).toEqual([false]);
+    });
+
+    it(`keeps the scope and pending ${kind} no across a read from an earlier service`, async () => {
+      const { open, api, kept } = device();
+      const page = open();
+      await page.consent.set(no);
+      api.state.signedIn = true;
+      api.state.consent = on;
+      await page.account.state();
+      await settle();
+      expect(kept().accountScope).toBe(api.state.scope);
+      api.state.answer = () => new Response(JSON.stringify({ consent: { ...on, updated_at: 1 } }));
+      await page.account.state();
+      await settle();
+      expect(kept().accountScope).toBe(api.state.scope);
+      await page.consent.set(no);
+      await settle();
+      expect(kept().accountScope).toBe(api.state.scope);
+      expect(api.to('/v1/consent', 'PUT')).toEqual([]);
+      api.state.answer = null;
+      const next = open();
+      await next.consent.state();
+      await settle();
+      expect(api.state.consent).toEqual(no);
+      expect(await next.consent.run()).toBeNull();
+      expect(next.crashes).toEqual([false]);
+    });
+  }
+
+  it('remembers both explicit edits across a restart before the first account read', async () => {
+    const { open, api } = device();
+    const page = open();
+    await page.consent.set(yes);
+    await settle();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    api.state.answer = () => api.json(503, {});
+    await page.account.state();
+    await settle();
+    await page.consent.set(answer(true, false), 'crashes');
+    await settle();
+    await page.consent.set(no, 'usage');
+    await settle();
+    api.state.answer = null;
+    const restored = open();
+    await restored.consent.state();
+    await settle();
+    expect(api.state.consent).toEqual(no);
+    expect(await restored.consent.run()).toBeNull();
+    expect(restored.crashes).toEqual([false]);
+    expect(await restored.consent.state()).toMatchObject({ of: 'account', untold: [] });
+  });
+
+  it('stays paused past the Settings deadline and ignores a superseded identity lookup', async () => {
+    const { open, api, time } = device();
+    const page = open();
+    await page.consent.set(no);
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    await page.account.state();
+    await settle();
+    const run = await page.consent.run();
+    expect(run).not.toBeNull();
+    const state = api.account.state;
+    let finish!: () => void;
+    api.account.state = async () => {
+      await new Promise<void>(resolve => (finish = resolve));
+      return { signedIn: false, features: [] };
+    };
+    const first = page.account.state();
+    expect(page.crashes.at(-1)).toBe(false);
+    await time.advance(WAIT.retryMs);
+    page.consent.record(run!.id, record(0));
+    await page.flush(1_000);
+    expect(api.batches()).toEqual([]);
+    expect(api.to('/v1/consent', 'GET')).toHaveLength(1);
+    expect(await page.consent.run()).toBeNull();
+    api.account.state = state;
+    const reply = hold(api, 'GET');
+    await page.account.state();
+    await settle();
+    expect(await page.consent.run()).toBeNull();
+    expect(page.crashes.at(-1)).toBe(false);
+    reply(200, { consent: { ...api.state.consent, updated_at: 1 } });
+    await settle();
+    finish();
+    await first;
+    await settle();
+    expect(await page.consent.state()).toMatchObject({ of: 'account', crashes: true });
+    expect(await page.consent.run()).not.toBeNull();
+    expect(page.crashes).toEqual([false, true, false, true]);
+  });
+
+  it('ignores an earlier successful read when the current account cannot be checked', async () => {
+    const { open, api } = device();
+    const page = open();
+    await page.consent.set(no);
+    api.state.signedIn = true;
+    const earlier = hold(api, 'GET');
+    await page.account.state();
+    await settle();
+    let finish!: () => void;
+    api.account.state = async () => {
+      await new Promise<void>(resolve => (finish = resolve));
+      return { signedIn: true, email: 'next@example.test', features: [] };
+    };
+    api.state.answer = () => api.json(503, {});
+    const lookup = page.account.state();
+    earlier(200, { consent: { ...yes, version: CONSENT_VERSION, updated_at: 1 } });
+    await settle();
+    expect(api.to('/v1/consent', 'GET')).toHaveLength(1);
+    expect(page.crashes).toEqual([false]);
+    expect(await page.consent.run()).toBeNull();
+    finish();
+    await lookup;
+    await settle();
+    expect(api.to('/v1/consent', 'GET')).toHaveLength(2);
+    expect(page.crashes).toEqual([false]);
+    expect(await page.consent.run()).toBeNull();
+  });
+
+  it('suspends account-only sending if neither identity nor consent can be checked', async () => {
+    const { open, api, time } = device();
+    const page = open();
+    await page.consent.set(no);
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    await page.account.state();
+    await settle();
+    const run = await page.consent.run();
+    expect(run).not.toBeNull();
+    page.consent.record(run!.id, record(0));
+    api.account.state = async () => {
+      throw new Error('Unavailable');
+    };
+    api.state.answer = () => api.json(503, {});
+    await expect(page.account.state()).rejects.toThrow('Unavailable');
+    await page.flush(1_000);
+    expect(api.batches()).toEqual([]);
+    expect(await page.consent.run()).toBeNull();
+    expect(page.crashes.at(-1)).toBe(false);
+    api.state.answer = null;
+    await time.advance(WAIT.retryMs);
+    expect(await page.consent.run()).not.toBeNull();
+    expect(page.crashes.at(-1)).toBe(true);
+  });
+
+  it('cannot apply a local restriction while checking or to an account that changed during the save', async () => {
+    const { open, storage, api } = legacy('unsent', no);
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const page = open();
+    await page.consent.state();
+    await settle();
+    const reply = hold(api, 'GET');
+    await page.account.state();
+    await settle();
+    await expect(page.consent.applyLocalOff!()).rejects.toThrow();
+    reply(200, { consent: { ...api.state.consent, updated_at: 1 } });
+    await settle();
+    const resume = pauseWrites(storage);
+    const saving = page.consent.applyLocalOff!();
+    await settle();
+    api.state.scope = 'b'.repeat(64);
+    await page.account.state();
+    await settle();
+    resume();
+    await saving;
+    await settle();
+    expect(api.to('/v1/consent', 'PUT')).toEqual([]);
+    expect(await page.consent.state()).toMatchObject({
+      unconfirmed: true,
+      localOff: ['usage', 'crashes'],
+    });
+    expect(await page.consent.run()).toBeNull();
+    expect(page.crashes).toEqual([false]);
+  });
+
+  for (const delayed of [true, false])
+    it(`waits for account permission before sending when the first read ${delayed ? 'is delayed' : 'fails'}`, async () => {
+      const { open, api, time } = device();
+      const page = open();
+      await page.consent.set(no);
+      api.state.signedIn = true;
+      api.state.consent = answer(true, true);
+      await page.account.state();
+      await settle();
+      expect(await page.consent.run()).not.toBeNull();
+      expect(page.crashes.at(-1)).toBe(true);
+      const reply = delayed ? hold(api, 'GET') : null;
+      if (!reply) api.state.answer = () => api.json(503, {});
+      const next = open();
+      await next.consent.state();
+      await settle();
+      expect(await next.consent.state()).toMatchObject({ usage: null, crashes: false, untold: [] });
+      expect(await next.consent.run()).toBeNull();
+      await next.flush(1_000);
+      expect(api.batches()).toEqual([]);
+      expect(next.crashes).toEqual([false]);
+      if (reply) reply(200, { consent: { ...api.state.consent, updated_at: 1 } });
+      else {
+        api.state.answer = null;
+        await time.advance(WAIT.retryMs);
+      }
+      await settle();
+      expect(await next.consent.run()).not.toBeNull();
+      expect(next.crashes).toEqual([false, true]);
+    });
+
   it('does not ask a signed-in person whose account has answered, and has them told what is sent', async () => {
     const { open, api } = device();
     api.state.signedIn = true;
@@ -466,6 +1030,87 @@ describe('with an account', () => {
     expect(api.to('/v1/consent')).toEqual([]);
   });
 
+  for (const expires of [false, true])
+    for (const off of ['usage', 'crashes'] as const)
+      it(`keeps ${off} off when the session ${expires ? 'expires' : 'starts'} during a change to the other switch`, async () => {
+        const { open, storage, api } = device();
+        const { consent, account } = open();
+        const oneOff = { ...yes, [off]: false };
+        await consent.set(expires ? oneOff : yes);
+        api.state.consent = expires ? answer(true, true) : answer(oneOff.usage, oneOff.crashes);
+        if (expires) {
+          api.state.signedIn = true;
+          await account.state();
+        }
+        await settle();
+        expect(await consent.state()).toMatchObject({
+          usage: { install: expect.any(String) },
+          crashes: true,
+        });
+
+        // The host is still saving the choice when it learns about the change of session.
+        const resume = pauseWrites(storage);
+        const saving = consent.set({ usage: off === 'usage', crashes: off === 'crashes' });
+        await settle();
+        api.state.signedIn = !expires;
+        await account.state();
+        await settle();
+        expect(await consent.state()).toMatchObject({
+          of: expires ? 'device' : 'account',
+          ...(off === 'usage' ? { usage: null } : { crashes: false }),
+        });
+        resume();
+        await saving;
+        await settle();
+        expect(await consent.state()).toMatchObject({ usage: null, crashes: false });
+        expect(await consent.run()).toBeNull();
+        expect(api.state.consent).toEqual(answer(expires, expires));
+        const again = open();
+        await again.consent.state();
+        await settle();
+        expect(await again.consent.state()).toMatchObject({ usage: null, crashes: false });
+        expect(again.crashes).toEqual([false]);
+        // A fresh, explicit yes with no intervening change still takes effect.
+        await again.consent.set(yes);
+        await settle();
+        expect(await again.consent.run()).not.toBeNull();
+        expect(again.crashes.at(-1)).toBe(true);
+        expect(api.state.consent).toEqual(answer(true, true));
+      });
+
+  for (const kind of ['usage', 'crashes'] as const)
+    for (const delayed of [false, true])
+      it(`keeps a new ${kind} yes when the first account write finishes ${delayed ? 'after' : 'before'} the save`, async () => {
+        const { open, api, storage } = device();
+        const { consent, account } = open();
+        const no = answer(false, false);
+        await consent.set(no);
+        await settle();
+        const resume = pauseWrites(storage);
+        const edit = { ...no, [kind]: true };
+        const saving = consent.set(edit);
+        await settle();
+        const reply = delayed ? hold(api, 'PUT') : null;
+        api.state.signedIn = true;
+        await account.state();
+        await settle();
+        expect(api.to('/v1/consent', 'PUT')[0]!.body.consent).toEqual(no);
+        resume();
+        await saving;
+        if (reply) {
+          api.state.consent = no;
+          reply(200, { consent: { ...no, updated_at: 1 } });
+        }
+        await settle();
+        expect(api.state.consent).toEqual(edit);
+        expect((await consent.state()).unconfirmed).toBeFalsy();
+        await account.signOut();
+        expect(await open().consent.state()).toMatchObject({
+          usage: edit.usage ? { install: expect.any(String) } : null,
+          crashes: edit.crashes,
+        });
+      });
+
   it('gives the account the answer of the device when the person signs in and the account has none', async () => {
     const { open, api, kept } = device();
     const { consent, account } = open();
@@ -476,10 +1121,24 @@ describe('with an account', () => {
     await settle();
     expect(api.to('/v1/consent').map(sent => [sent.method, sent.type, sent.body])).toEqual([
       ['GET', null, null],
-      ['PUT', 'application/json', answer(true, true)],
+      [
+        'PUT',
+        'application/json',
+        {
+          consent: answer(true, true),
+          if_updated_at: null,
+          if_scope: api.state.scope,
+          write_id: expect.any(String),
+        },
+      ],
     ]);
     expect(api.state.consent).toEqual(answer(true, true));
-    expect(kept().account).toEqual({ is: 'read', answer: answer(true, true) });
+    expect(kept().account).toEqual({
+      is: 'read',
+      answer: answer(true, true),
+      updatedAt: 1,
+      fromDevice: true,
+    });
     // The same install goes on, and so does its run: what it sent before is linked with the rest.
     expect(await consent.state()).toMatchObject({ of: 'account', usage: { install: id(1) } });
     expect(await consent.run()).toBe(run);
@@ -552,7 +1211,13 @@ describe('with an account', () => {
       request.path === '/v1/consent' && request.method === 'PUT' ? api.json(503, {}) : null;
     await consent.set({ usage: true, crashes: false });
     await settle();
-    expect(kept().account).toEqual({ is: 'unsent', answer: answer(true, false) });
+    expect(kept().account).toEqual({
+      is: 'unsent',
+      answer: answer(true, false),
+      updatedAt: 1,
+      turnedOff: ['crashes'],
+      attempt: { id: api.to('/v1/consent', 'PUT')[0]!.body.write_id, answer: answer(true, false) },
+    });
     // What is given here stays in force.
     expect(await consent.state()).toMatchObject({ of: 'account', crashes: false });
     await time.advance(WAIT.retryMs);
@@ -561,7 +1226,406 @@ describe('with an account', () => {
     await consent.set({ usage: true, crashes: true });
     await settle();
     expect(api.state.consent).toEqual(answer(true, true));
-    expect(kept().account).toEqual({ is: 'read', answer: answer(true, true) });
+    expect(kept().account).toEqual({ is: 'read', answer: answer(true, true), updatedAt: 2 });
+  });
+
+  for (const reopen of [false, true])
+    it(`honors a later account no on ${reopen ? 'reopening' : 'retry'} without sending a stale yes`, async () => {
+      const { open, api, time } = device();
+      api.state.signedIn = true;
+      api.state.consent = answer(true, true);
+      const first = open(reopen ? { later: () => () => {} } : {});
+      await first.consent.state();
+      api.state.answer = () => {
+        throw new TypeError('Offline');
+      };
+      await first.consent.set({ usage: true, crashes: false });
+      await settle();
+      api.sent.length = 0;
+      api.state.consent = answer(false, false);
+      api.state.updatedAt = 2;
+      api.state.answer = null;
+      const next = reopen ? open() : first;
+      await next.consent.state();
+      await time.advance(WAIT.retryMs);
+      // Publish the deliberate crash opt-out even though both are off elsewhere.
+      expect(api.to('/v1/consent', 'PUT').map(r => r.body)).toEqual([
+        {
+          consent: answer(false, false),
+          if_updated_at: 2,
+          if_scope: api.state.scope,
+          write_id: expect.any(String),
+        },
+      ]);
+      expect(await next.consent.state()).toMatchObject({
+        of: 'account',
+        usage: null,
+        crashes: false,
+      });
+      expect(await next.consent.run()).toBeNull();
+      expect(api.state.forgotten).toEqual([id(1)]);
+    });
+
+  for (const kind of ['usage', 'crashes'] as const)
+    for (const retry of ['timer', 'restart', 'sign-out'])
+      it(`publishes a second device’s matching ${kind} no ahead of an older yes on ${retry}`, async () => {
+        const { open, api, time } = device();
+        const no = answer(false, false);
+        const on = { ...no, [kind]: true };
+        const first = open(retry === 'restart' ? { later: () => () => {} } : {});
+        await first.consent.set(on);
+        await settle();
+        api.state.signedIn = true;
+        api.state.consent = on;
+        await first.account.state();
+        await settle();
+        const second = device().open({ account: api.account });
+        await first.consent.state();
+        await second.consent.state();
+        expect(api.to('/v1/consent', 'PUT')).toEqual([]);
+        await first.consent.set(no);
+        await settle();
+        const revision = api.state.updatedAt;
+        api.state.answer = () => api.json(503, {});
+        await first.consent.set(on);
+        await settle();
+        api.state.answer = null;
+        // The other device still shows on. Changing it to off is a new choice.
+        await second.consent.set(no);
+        await settle();
+        expect(api.state.updatedAt).toBeGreaterThan(revision);
+        expect(api.to('/v1/consent', 'PUT')[1]!.body).toMatchObject({
+          consent: no,
+          if_updated_at: revision,
+        });
+        const page = retry === 'restart' ? open() : first;
+        if (retry === 'timer') await time.advance(WAIT.retryMs);
+        if (retry === 'restart') await page.consent.state();
+        if (retry === 'sign-out') await page.account.signOut();
+        await settle();
+        expect(api.to('/v1/consent', 'PUT')).toHaveLength(2);
+        expect(api.state.consent).toEqual(no);
+        expect(await page.consent.state()).toMatchObject({ usage: null, crashes: false });
+        expect(await page.consent.run()).toBeNull();
+      });
+
+  for (const kind of ['usage', 'crashes'] as const)
+    for (const path of ['reopen', 'save', 'expire', 'between requests'])
+      it(`keeps a pending ${kind} yes out of another account on ${path}`, async () => {
+        const { open, api, storage, kept } = device();
+        const no = answer(false, false);
+        let page = open();
+        await page.consent.set(no);
+        api.state.signedIn = true;
+        api.state.consent = no;
+        await page.account.state();
+        await settle();
+        const switchAccount = () => {
+          api.state.scope = 'b'.repeat(64);
+          api.state.signedIn = true;
+          // The new account can even have the very same revision.
+          api.state.consent = path === 'between requests' ? no : null;
+        };
+        const on = { ...no, [kind]: true };
+        if (path === 'reopen') {
+          api.state.answer = () => api.json(503, {});
+          await page.consent.set(on);
+          await settle();
+          switchAccount();
+          api.state.answer = null;
+          page = open();
+          await page.consent.state();
+        } else if (path === 'between requests') {
+          api.state.answer = request => {
+            if (request.method === 'PUT') {
+              switchAccount();
+              api.state.answer = null;
+            }
+            return null;
+          };
+          await page.consent.set(on);
+        } else {
+          const resume = pauseWrites(storage);
+          const saving = page.consent.set(on);
+          await settle();
+          if (path === 'expire') {
+            api.state.signedIn = false;
+            await page.account.state();
+            await settle();
+          }
+          switchAccount();
+          await page.account.state();
+          await settle();
+          resume();
+          await saving;
+        }
+        await settle();
+        expect(api.state.consent).toEqual(no);
+        expect(kept().device).toEqual(no);
+        expect(kept().accountScope).toBe(api.state.scope);
+        for (const request of api.to('/v1/consent', 'PUT'))
+          if (request.body.if_scope === api.state.scope) expect(request.body.consent).toEqual(no);
+        const expected = { usage: null, crashes: false, unconfirmed: true };
+        expect(await page.consent.state()).toMatchObject(expected);
+        expect(await page.consent.run()).toBeNull();
+        expect(await open().consent.state()).toMatchObject(expected);
+      });
+
+  it('publishes a repeated no even when an earlier identical write lost its reply', async () => {
+    const { open, api } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, false);
+    const { consent } = open();
+    await consent.state();
+    const no = answer(false, false);
+    api.state.answer = request => {
+      if (request.method !== 'PUT') return null;
+      api.state.consent = no;
+      api.state.updatedAt++;
+      api.state.writeId = request.body.write_id;
+      throw new TypeError('Lost reply');
+    };
+    await consent.set(no);
+    await settle();
+    const revision = api.state.updatedAt;
+    api.state.answer = () => api.json(503, {});
+    await consent.set(answer(true, false));
+    await settle();
+    await consent.set(no);
+    await settle();
+    api.state.answer = null;
+    const again = open();
+    await again.consent.state();
+    await settle();
+    expect(api.to('/v1/consent', 'PUT')[1]!.body).toMatchObject({
+      consent: no,
+      if_updated_at: revision,
+    });
+    expect(api.state.updatedAt).toBeGreaterThan(revision);
+    expect(await again.consent.run()).toBeNull();
+  });
+
+  it('keeps a no pending through a service rollback without falling back to an unguarded write', async () => {
+    const { open, api, time, kept } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent } = open();
+    await consent.state();
+    api.state.answer = () =>
+      new Response(JSON.stringify({ consent: { ...api.state.consent, updated_at: 1 } }));
+    await consent.set({ usage: false, crashes: true });
+    await settle();
+    expect(api.to('/v1/consent', 'PUT')).toEqual([]);
+    expect(kept().account.is).toBe('unsent');
+    api.state.answer = null;
+    await time.advance(WAIT.retryMs);
+    expect(api.state.consent).toEqual(answer(false, true));
+    expect(api.to('/v1/consent', 'PUT')[0]!.body.if_scope).toBe(api.state.scope);
+  });
+
+  for (const retry of ['timer', 'restart', 'sign-out'])
+    it(`merges an opt-out made between the read and the write on ${retry}`, async () => {
+      const { open, api, time } = device();
+      api.state.signedIn = true;
+      api.state.consent = answer(true, true);
+      const first = open(retry === 'restart' ? { later: () => () => {} } : {});
+      await first.consent.state();
+      api.state.answer = () => api.json(503, {});
+      await first.consent.set({ usage: true, crashes: false });
+      await settle();
+      api.sent.length = 0;
+      api.state.answer = request => {
+        if (request.method === 'PUT' && api.state.updatedAt === 1) {
+          api.state.consent = answer(false, true);
+          api.state.updatedAt++;
+        }
+        return null;
+      };
+      if (retry === 'timer') await time.advance(WAIT.retryMs);
+      if (retry === 'restart') await open().consent.state();
+      if (retry === 'sign-out') await first.account.signOut();
+      await settle();
+      expect(api.to('/v1/consent').map(r => r.method)).toEqual(['GET', 'PUT', 'GET', 'PUT']);
+      expect(api.to('/v1/consent', 'PUT').map(r => r.body)).toEqual([
+        {
+          consent: answer(true, false),
+          if_updated_at: 1,
+          if_scope: api.state.scope,
+          write_id: expect.any(String),
+        },
+        {
+          consent: answer(false, false),
+          if_updated_at: 2,
+          if_scope: api.state.scope,
+          write_id: expect.any(String),
+        },
+      ]);
+      expect(api.state.consent).toEqual(answer(false, false));
+    });
+
+  it('keeps the edit through repeated conflicts without an immediate retry loop', async () => {
+    const { open, api, time, kept } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent } = open();
+    await consent.state();
+    api.state.answer = request => {
+      if (request.method === 'PUT') api.state.updatedAt++;
+      return null;
+    };
+    await consent.set({ usage: false, crashes: true });
+    await settle();
+    expect(api.to('/v1/consent', 'PUT')).toHaveLength(2);
+    expect(kept().account).toEqual({
+      is: 'unsent',
+      answer: answer(false, true),
+      turnedOff: ['usage'],
+      updatedAt: 3,
+    });
+    api.state.answer = null;
+    await time.advance(WAIT.retryMs);
+    expect(api.state.consent).toEqual(answer(false, true));
+  });
+
+  for (const reopen of [true, false])
+    for (const other of [true, false])
+      it(`${other ? 'keeps a second device’s no' : 'honors an explicit yes'} after losing a reply on ${reopen ? 'restart' : 'retry'}`, async () => {
+        const { open, api, time } = device();
+        api.state.signedIn = true;
+        api.state.consent = answer(true, false);
+        const first = open(reopen ? { later: () => () => {} } : {});
+        await first.consent.state();
+        api.state.answer = request => {
+          if (request.method !== 'PUT') return null;
+          api.state.consent = request.body.consent;
+          api.state.updatedAt++;
+          api.state.writeId = request.body.write_id;
+          throw new TypeError('Lost reply');
+        };
+        await first.consent.set({ usage: false, crashes: false });
+        await settle();
+        const off = api.state.writeId;
+        expect(off).toBeDefined();
+        api.state.answer = () => api.json(503, {});
+        await first.consent.set({ usage: true, crashes: false });
+        await settle();
+        if (other) {
+          // An identical answer from an older client has no write ID.
+          api.state.updatedAt++;
+          api.state.writeId = undefined;
+        }
+        api.state.answer = null;
+        const next = reopen ? open() : first;
+        await next.consent.state();
+        // Both the original reply and the read for the new choice failed.
+        await time.advance(2 * WAIT.retryMs);
+        const state = await next.consent.state();
+        expect(api.state.consent).toEqual(answer(!other, false));
+        expect(api.to('/v1/consent', 'PUT')).toHaveLength(other ? 1 : 2);
+        expect(api.state.writeId).not.toBe(off);
+        expect(!!state.unconfirmed).toBe(other);
+        expect(!!(await next.consent.run())).toBe(!other);
+      });
+
+  it('retries an offline yes against the unchanged answer after reopening', async () => {
+    const { open, api } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(false, false);
+    const first = open({ later: () => () => {} });
+    await first.consent.state();
+    api.state.answer = () => api.json(503, {});
+    await first.consent.set(yes);
+    await settle();
+    api.state.answer = null;
+    await open().consent.state();
+    await settle();
+    expect(api.state.consent).toEqual(answer(true, true));
+  });
+
+  it('retries an opt-out before sign-out without waiting for the next scheduled retry', async () => {
+    const { open, api, time } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent, account } = open();
+    await consent.state();
+    api.state.answer = request => (request.method === 'PUT' ? api.json(503, {}) : null);
+    await consent.set({ usage: false, crashes: false });
+    await time.advance(5000);
+    expect(api.state.consent).toEqual(answer(true, true));
+    api.state.answer = null;
+    expect(await account.signOut()).toBeUndefined();
+    expect(api.state.consent).toEqual(answer(false, false));
+    expect(api.state.signedIn).toBe(false);
+    await time.advance(WAIT.retryMs);
+    expect(api.to('/v1/consent', 'PUT')).toHaveLength(2);
+  });
+
+  it('lets a batch finish and sends the pending no once before signing out', async () => {
+    const { open, api, time } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent, account } = open();
+    await consent.state();
+    api.state.answer = request =>
+      request.path === '/v1/usage/batch'
+        ? new Promise<null>(resolve => void time.later(() => resolve(null), 8000))
+        : null;
+    const run = await consent.run();
+    consent.record(run!.id, record(0));
+    await time.advance(SEND.afterMs + 500);
+    await consent.set({ usage: false, crashes: false });
+    await time.advance(3000);
+    const out = account.signOut();
+    await settle();
+    expect(api.state.signedIn).toBe(true);
+    await time.advance(5000);
+    expect(await out).toBeUndefined();
+    expect(api.state.signedIn).toBe(false);
+    expect(api.state.consent).toEqual(answer(false, false));
+    expect(api.to('/v1/consent', 'PUT')).toHaveLength(1);
+  });
+
+  it('reports an unconfirmed change without blocking sign-out or sending it to the next account', async () => {
+    const { open, api, time } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent, account } = open();
+    await consent.state();
+    api.state.answer = request => (request.method === 'PUT' ? api.json(503, {}) : null);
+    await consent.set({ usage: false, crashes: false });
+    await settle();
+    await account.signOut();
+    expect(await consent.state()).toMatchObject({ unconfirmed: true });
+    expect(api.state.signedIn).toBe(false);
+    api.state.answer = null;
+    api.state.signedIn = true;
+    await account.state();
+    await time.advance(WAIT.retryMs);
+    expect(api.state.consent).toEqual(answer(true, true));
+  });
+
+  it('keeps the notice across automatic checks and reopening after the session expires', async () => {
+    const { open, api } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent } = open();
+    await consent.state();
+    api.state.answer = () => api.json(503, {});
+    await consent.set({ usage: false, crashes: false });
+    await settle();
+    api.state.signedIn = false;
+    api.state.answer = null;
+    const expired = open();
+    await expired.consent.state();
+    await settle();
+    expect(await expired.consent.state()).toMatchObject({ unconfirmed: true });
+    const again = open();
+    expect(await again.account.state()).toMatchObject({ signedIn: false });
+    expect(await again.consent.state()).toMatchObject({ unconfirmed: true });
+    await again.consent.told();
+    await settle();
+    expect((await open().consent.state()).unconfirmed).toBeFalsy();
+    expect(api.state.consent).toEqual(answer(true, true));
   });
 
   it('goes on under a new install ID after a sign-out, and still sends what waited from before', async () => {
@@ -574,7 +1638,8 @@ describe('with an account', () => {
     consent.record(before!.id, record(0));
     await account.signOut();
     await settle();
-    expect(changes.count).toBe(2);
+    // The pending choice, its confirmation, then the device answer at sign-out.
+    expect(changes.count).toBe(3);
     const after = await consent.run();
     expect(after).toMatchObject({ began: 'signout' });
     expect(after!.install).not.toBe(id(1));
@@ -616,6 +1681,40 @@ describe('with an account', () => {
     expect(await next.consent.run()).toMatchObject({ began: 'signout' });
   });
 
+  it('keeps both kinds off after another device turns them off and this session expires', async () => {
+    const { open, api, time } = device();
+    const first = open();
+    await first.consent.set(yes);
+    api.state.signedIn = true;
+    await first.account.state();
+    await settle();
+    expect(api.state.consent).toEqual(answer(true, true));
+
+    api.state.consent = answer(false, false);
+    const second = open();
+    await second.consent.state();
+    await settle();
+    expect(await second.consent.state()).toMatchObject({
+      of: 'account',
+      usage: null,
+      crashes: false,
+    });
+
+    api.state.signedIn = false;
+    const expired = open();
+    await expired.consent.state();
+    await settle();
+    expect(await expired.consent.state()).toMatchObject({
+      of: 'device',
+      usage: null,
+      crashes: false,
+    });
+    expect(expired.crashes).toEqual([false]);
+    expect(await expired.consent.run()).toBeNull();
+    await time.advance(SEND.afterMs);
+    expect(api.batches()).toEqual([]);
+  });
+
   it('takes a session that has ended as a sign-out', async () => {
     const { open, api } = device();
     api.state.signedIn = true;
@@ -640,6 +1739,116 @@ describe('with an account', () => {
     };
     return (status: number, body: unknown) => give(api.json(status, body));
   }
+
+  for (const off of ['usage', 'crashes'] as const)
+    it(`keeps a new ${off} no when the account is read and expires during the same save`, async () => {
+      const { open, api, storage } = device();
+      const { consent, account } = open();
+      await consent.set(yes);
+      await settle();
+      const reply = hold(api, 'GET');
+      api.state.signedIn = true;
+      await account.state();
+      await settle();
+      const resume = pauseWrites(storage);
+      const saving = consent.set({ usage: off === 'usage', crashes: off === 'crashes' });
+      await settle();
+      reply(200, { consent: { ...answer(true, true), [off]: false, updated_at: 1 } });
+      await settle();
+      expect(await consent.state()).toMatchObject({
+        of: 'account',
+        ...(off === 'usage' ? { usage: null } : { crashes: false }),
+      });
+      api.state.signedIn = false;
+      await account.state();
+      await settle();
+      resume();
+      await saving;
+      await settle();
+      const expected = { of: 'device', usage: null, crashes: false, unconfirmed: true };
+      expect(await consent.state()).toMatchObject(expected);
+      expect(await consent.run()).toBeNull();
+      expect(await open().consent.state()).toMatchObject(expected);
+    });
+
+  it('keeps an explicit device yes when the first account read is still pending', async () => {
+    const { open, api, storage } = device();
+    const { consent, account } = open();
+    await consent.set({ usage: false, crashes: false });
+    await settle();
+    const resume = pauseWrites(storage);
+    const saving = consent.set(yes);
+    await settle();
+    const reply = hold(api, 'GET');
+    api.state.signedIn = true;
+    await account.state();
+    await settle();
+    resume();
+    await saving;
+    reply(200, { consent: null });
+    await settle();
+    expect(api.state.consent).toEqual(answer(true, true));
+    await account.signOut();
+    expect(await consent.state()).toMatchObject({
+      of: 'device',
+      usage: { install: expect.any(String) },
+      crashes: true,
+    });
+  });
+
+  for (const other of [true, false])
+    it(`recognizes ${other ? 'a competing' : 'its own'} identical no while saving a later yes`, async () => {
+      const { open, api, storage } = device();
+      api.state.signedIn = true;
+      api.state.consent = answer(true, false);
+      const { consent } = open();
+      await consent.state();
+      const reply = hold(api, 'PUT');
+      await consent.set({ usage: false, crashes: false });
+      await settle();
+      const resume = pauseWrites(storage);
+      const saving = consent.set({ usage: true, crashes: false });
+      await settle();
+      api.state.consent = answer(false, false);
+      api.state.updatedAt++;
+      if (other) reply(409, { error: 'consent_changed' });
+      else {
+        api.state.writeId = api.to('/v1/consent', 'PUT')[0]!.body.write_id;
+        reply(200, {
+          consent: {
+            ...api.state.consent,
+            updated_at: api.state.updatedAt,
+            write_id: api.state.writeId,
+          },
+        });
+      }
+      await settle();
+      resume();
+      await saving;
+      await settle();
+      expect(api.state.consent).toEqual(answer(!other, false));
+      expect(!!(await consent.run())).toBe(!other);
+    });
+
+  it('sends the second switch before sign-out even when the first write is still in flight', async () => {
+    const { open, api } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent, account } = open();
+    await consent.state();
+    const reply = hold(api, 'PUT');
+    await consent.set({ usage: true, crashes: false });
+    await settle();
+    await consent.set({ usage: false, crashes: false });
+    const out = account.signOut();
+    await settle();
+    expect(api.state.signedIn).toBe(true);
+    api.state.consent = answer(true, false);
+    reply(200, { consent: { ...api.state.consent, updated_at: 1 } });
+    expect(await out).toBeUndefined();
+    expect(api.state.consent).toEqual(answer(false, false));
+    expect(api.to('/v1/consent', 'PUT')).toHaveLength(2);
+  });
 
   it('does not follow an answer of the account that comes after the person signed out', async () => {
     const { open, api, time, kept } = device();
@@ -692,7 +1901,7 @@ describe('with an account', () => {
   });
 
   it('does not take what the account service says of an earlier session as a sign-out', async () => {
-    const { open, api, kept } = device();
+    const { open, api, kept, time } = device();
     const { consent, account } = open();
     await consent.set(yes);
     api.state.signedIn = true;
@@ -702,7 +1911,11 @@ describe('with an account', () => {
     const give = hold(api, 'PUT');
     await consent.set({ usage: true, crashes: false });
     await settle();
-    await account.signOut();
+    const out = account.signOut();
+    await settle();
+    await time.advance(WAIT.signOutMs);
+    await out;
+    expect(await consent.state()).toMatchObject({ unconfirmed: true });
     await settle();
     api.state.signedIn = true;
     await account.state();

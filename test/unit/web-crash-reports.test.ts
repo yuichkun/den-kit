@@ -3,13 +3,17 @@
 // and every report scrubbed, and nothing is sent once they are turned off, in this window or in
 // another.
 import { describe, expect, it } from 'vite-plus/test';
+import { CONSENT_KEY, allowsCrashes, readKept } from '../../consent/answers.ts';
 import { DATA_COLLECTION, PAGE_INTEGRATIONS } from '../../consent/crash-report.ts';
+import { pageConsent, WAIT } from '../../consent/page.ts';
+import { CONSENT_VERSION, type Consent } from '../../src/host/consent.ts';
 import {
   pageOptions,
   webCrashReports,
   type SentryBrowser,
   type WebCrashReportsOptions,
 } from '../../web/crash-reports.ts';
+import { clock, memory, service, settle } from './consent/fakes.ts';
 
 const DSN = 'https://0123456789abcdef@reports.test/4507';
 const KEY = 'bridge-token-0123456789';
@@ -68,6 +72,52 @@ const beforeSend = (options: Options) =>
   options.beforeSend as unknown as (event: unknown) => Promise<unknown>;
 
 describe('the browser editor’s crash reports', () => {
+  it('wait for confirmation of a cached account yes when the browser itself says no', async () => {
+    const time = clock();
+    const api = service();
+    const answer = { usage: false, crashes: true, version: CONSENT_VERSION };
+    const { storage } = memory({
+      [CONSENT_KEY]: JSON.stringify({
+        device: { ...answer, crashes: false },
+        account: { is: 'read', answer, updatedAt: 1 },
+        accountScope: api.state.scope,
+      }),
+    });
+    const { set, state, inits } = setup({
+      kept: async () => allowsCrashes(readKept(await storage.read(CONSENT_KEY))),
+    });
+    let reply!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => (reply = resolve));
+    api.state.signedIn = true;
+    api.state.consent = answer;
+    api.state.answer = () => pending;
+    const page = pageConsent({
+      storage,
+      account: api.account,
+      receiver: 'Example Inc.',
+      contact: 'data@example.test',
+      policy: 'https://example.test/privacy',
+      list: 'https://example.test/usage-data',
+      scope: 'browser',
+      crashes: set,
+      header: () => ({ version: '1.2.3', host: 'web' }),
+      now: time.now,
+      later: time.later,
+    });
+    const reading = (page.consent as Consent).state();
+    await settle();
+    expect(api.to('/v1/consent', 'GET')).toHaveLength(1);
+    expect(state.loads).toBe(0);
+    reply(api.json(503, {}));
+    await settle();
+    expect(state.loads).toBe(0);
+    api.state.answer = null;
+    await time.advance(WAIT.retryMs);
+    await reading;
+    expect(inits).toHaveLength(1);
+    expect(await beforeSend(inits[0]!)(report())).not.toBeNull();
+  });
+
   it('load nothing of Sentry until the person allows them', async () => {
     const { set, state, inits } = setup();
     set(false);

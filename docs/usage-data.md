@@ -188,8 +188,54 @@ While the person is signed in, the answer is their account's. If the account has
 sign-in, den-kit follows it, and says so when that turns sending on. If it has none, the
 answer given here becomes the account's. Turning usage data off while signed in asks the
 receiver to delete what every app and browser linked to the account sent, and an account's no
-at sign-in has what this one sent before deleted as well. After a sign-out, this app or
-browser goes by its own answer again, under a new install ID.
+at sign-in has what this one sent before deleted as well.
+
+Changing one switch leaves the other answer alone, even while den-kit waits for the
+first account check. A notice about the other switch still appears when you close
+Settings. A pause during a check does not change a saved answer or delete records
+already sent.
+
+| What happens                                                             | What den-kit can send                                                                                                                 |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| No answer yet                                                            | Nothing.                                                                                                                              |
+| Signed out                                                               | Only what you allowed on this device.                                                                                                 |
+| Starting up, checking who is signed in, or checking a conflicting change | Only what both this device and the saved answer allow. This applies from the start of the check, even if the screen times out.        |
+| Account confirmed                                                        | What the account allows, except anything kept off on this device from an unidentified account.                                        |
+| An edit is waiting to be saved to the account                            | A new opt-out takes effect here as soon as it is saved on this device. An account-only permission still requires a confirmed account. |
+
+If an earlier version saved an unsent choice without identifying the account, den-kit
+keeps those opt-outs on this device until you turn the switch back on yourself.
+Checking another account or copying the device's answer to an empty account cannot
+lift them. **Settings** → **Data** shows which switches are off only here when the
+current account still allows them. Choose **Turn off for my account** to
+apply those choices to the current account without turning anything on. Settings shows
+when a change is still waiting for the account to confirm it.
+
+If a change cannot reach the account, den-kit tries again. It checks whether the account
+has changed before saving a pending answer. If it has, den-kit keeps each kind turned off
+in either answer at that check. A later change on another device can still turn it on.
+Turning a switch off counts as a new choice even if the account already says off. An
+older choice waiting on another device cannot undo it.
+
+To check that a pending change belongs to the same account on this device, den-kit
+keeps a comparison value from the account service with the answer. It returns that
+value only with changes to these settings and clears it at sign-out. If the account
+changes, den-kit keeps the device's opt-outs and tells you about any unconfirmed change.
+
+Each change carries a fresh random ID. If the reply is lost, den-kit can recognize its
+own last change and still apply a later choice you made offline. If it cannot tell whose
+change turned a kind off, it keeps that kind off. Check the setting and turn it on again
+if you want to send that data.
+
+Before signing out, den-kit tries to send any pending change. If the session ends before
+the account confirms it, den-kit keeps a notice until you dismiss it, even if you close
+Settings or reopen den-kit. Check **Settings** → **Data** while signed in to make sure
+the other devices follow your choice.
+
+After sign-out or when the sign-in expires, this app or browser uses its own answer again.
+Anything it learned was turned off on the account, even on another device, stays off here.
+Turning it on for the account alone does not turn it back on here after sign-out. If usage
+data stays on, den-kit uses a new install ID.
 
 ## Crash reports
 

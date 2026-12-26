@@ -16,16 +16,25 @@ export type DataChoice = Record<DataKind, boolean>;
  */
 export const CONSENT_VERSION = 1;
 
-export type ConsentState =
+/** The account could not confirm a change. Tell the person even if they need to answer again. */
+export type ConsentState = { unconfirmed?: boolean } & ConsentAnswer;
+
+type ConsentAnswer =
   /** The person has not answered this question: den-kit asks, and until then nothing is recorded or sent. */
   | { is: 'asking' }
   | {
       is: 'answered';
       /**
-       * Whose answer it is: while the person is signed in, their account's, which is the same wherever they
-       * sign in; otherwise the one given on this device.
+       * Whose answer the switches start from. A local restriction or a check still
+       * in progress can leave the device sending less than the account allows.
        */
       of: 'device' | 'account';
+      /** Opt-outs held only on this device, awaiting a choice about the current account. */
+      localOff?: readonly DataKind[];
+      /** The account's answer has not been confirmed for the current session. */
+      checking?: true;
+      /** An edit awaiting confirmation from the service. */
+      pending?: true;
       /**
        * Usage data is on: the random ID that the records from this device carry, which the person quotes to
        * ask for their data. Null when it is off.
@@ -77,10 +86,13 @@ export interface Consent {
    * The person's answer, to den-kit's question or changed in Settings. While they are signed in it becomes
    * their account's answer. Turning usage data off deletes what waits on this device and has what was sent
    * deleted; turning it on again starts with a new ID. It rejects when the host cannot keep the answer: the
-   * answer before stays in force.
+   * answer before stays in force. Settings supplies the switch that was edited because the
+   * other switch can be temporarily off while the host is checking the account.
    */
-  set(choice: DataChoice): Promise<void>;
-  /** The person has been told what `untold` lists. */
+  set(choice: DataChoice, edited?: DataKind): Promise<void>;
+  /** Apply local opt-outs to the confirmed account, without enabling any kind. */
+  applyLocalOff?(): Promise<void>;
+  /** The person has seen the notices about an unconfirmed change or what the account turned on. */
   told(): Promise<void>;
   /** The state changed: by `set` or `told`, by signing in or out, or because the account's answer changed elsewhere. */
   onChange(listener: () => void): () => void;

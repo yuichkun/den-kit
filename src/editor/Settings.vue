@@ -9,7 +9,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { AIAccess, AISettings, AISettingsControl, AIWay } from '../host/ai.ts';
 import type { AppBuild, DataKind, Lifecycle } from '../host/index.ts';
 import type { accountSettings } from './account-settings.ts';
-import { dataChoice, dataText, type DataConsentView } from './data-consent.ts';
+import {
+  DATA_UNCONFIRMED,
+  dataBegun,
+  dataChoice,
+  dataText,
+  type DataConsentView,
+} from './data-consent.ts';
 import {
   choiceText,
   effortLabel,
@@ -54,20 +60,34 @@ const setOutput = (item: 'clip' | 'mute', on: boolean) => {
 };
 const dataKinds = props.data ? dataText(props.data.consent) : null;
 const choice = computed(() => dataChoice(props.data?.state ?? null));
-/** The ID the usage data from here carries, while usage data is on. */
-const install = computed(() => {
+const dataAnswer = computed(() => {
   const state = props.data?.state;
-  return state?.is === 'answered' ? (state.usage?.install ?? null) : null;
+  return state?.is === 'answered' ? state : null;
 });
+// A brief account check need not flash a message as Settings opens.
+const showDataCheck = ref(false);
+watch(
+  () => dataAnswer.value?.checking,
+  (checking, _, cleanup) => {
+    showDataCheck.value = false;
+    if (!checking) return;
+    const timer = setTimeout(() => (showDataCheck.value = true), 300);
+    cleanup(() => clearTimeout(timer));
+  },
+  { immediate: true },
+);
+/** The ID the usage data from here carries, while usage data is on. */
+const install = computed(() => dataAnswer.value?.usage?.install ?? null);
 const copied = ref<'' | 'done' | 'failed'>('');
 // Turning usage data on again makes a new ID, which was not copied.
 watch(install, () => (copied.value = ''));
 async function setData(kind: DataKind, box: HTMLInputElement) {
   const on = box.checked;
-  if (!(await props.data!.set({ ...choice.value, [kind]: on }))) {
-    box.checked = choice.value[kind];
-    return;
-  }
+  const saved = await props.data!.setKind(kind, on);
+  // The browser toggles first. A successful edit can still be paused while
+  // the account is checked, in which case the displayed choice hasn't changed.
+  box.checked = choice.value[kind];
+  if (!saved) return;
   // Turning usage data on is recorded as the run begins, and its records are gone once it is off.
   if (kind === 'crashes') session.usage?.event('settings.change', { item: kind, on });
 }
@@ -914,18 +934,66 @@ onBeforeUnmount(() => {
             </p>
             <template v-else-if="data.state">
               <p
-                v-if="data.state.is === 'answered' && data.state.of === 'account'"
+                v-if="dataAnswer?.pending"
+                class="note"
+                role="status"
+                data-testid="settings-data-pending"
+              >
+                Your changes apply here. Your account hasn’t confirmed them yet.
+              </p>
+              <template v-else-if="dataAnswer?.checking">
+                <p
+                  v-if="showDataCheck"
+                  class="note"
+                  role="status"
+                  data-testid="settings-data-checking"
+                >
+                  These switches show what this device can send. den-kit hasn’t confirmed your
+                  account settings yet.
+                </p>
+              </template>
+              <div
+                v-else-if="dataAnswer?.localOff?.length"
+                class="note group"
+                data-testid="settings-data-local"
+              >
+                <p>
+                  Your account still allows {{ dataBegun(dataAnswer.localOff) }}. This device keeps
+                  {{ dataAnswer.localOff.includes('crashes') ? 'them' : 'it' }} off.
+                </p>
+                <div v-if="data.canApplyLocalOff" class="actions">
+                  <button
+                    data-testid="settings-data-apply-local-off"
+                    :disabled="data.busy"
+                    @click="data.applyLocalOff()"
+                  >
+                    Turn off for my account
+                  </button>
+                  <small v-if="dataAnswer.localOff.includes('usage')" class="help">
+                    This deletes usage data already sent.
+                  </small>
+                </div>
+              </div>
+              <p
+                v-else-if="dataAnswer?.of === 'account'"
                 class="note"
                 data-testid="settings-data-account"
               >
-                While you are signed in, this answer belongs to your account. It is the same on
-                every device where you sign in.
+                These switches match your account settings.
               </p>
               <div>
                 <div v-for="kind in data.consent.kinds" :key="kind" class="switch">
                   <span>
                     <label :for="`settings-data-${kind}`">
-                      <b>{{ dataKinds[kind].title }}</b>
+                      <b>
+                        {{ dataKinds[kind].title }}
+                        <small
+                          v-if="dataAnswer?.localOff?.includes(kind)"
+                          class="local-off"
+                          :data-testid="`settings-data-local-${kind}`"
+                          >Off on this device</small
+                        >
+                      </b>
                       <small class="help">{{ dataKinds[kind].detail }}</small>
                     </label>
                     <a
@@ -972,7 +1040,13 @@ onBeforeUnmount(() => {
               <p v-if="copied === 'failed'" class="error" role="alert">
                 Could not copy the ID. Select it and copy it.
               </p>
-              <p v-if="data.consent.kinds.includes('usage')" class="help">
+              <p
+                v-if="
+                  data.consent.kinds.includes('usage') &&
+                  !(data.canApplyLocalOff && dataAnswer?.localOff?.includes('usage'))
+                "
+                class="help"
+              >
                 Turning off Usage data deletes the usage data already sent.
               </p>
             </template>
@@ -988,6 +1062,7 @@ onBeforeUnmount(() => {
               </p>
             </div>
             <p v-if="account.error" class="error" role="alert">{{ account.error }}</p>
+            <p v-if="data?.state?.unconfirmed" class="error" role="alert">{{ DATA_UNCONFIRMED }}</p>
             <div class="card">
               <span class="avatar" :class="{ in: account.info?.signedIn }" aria-hidden="true">
                 <svg viewBox="0 0 24 24">
@@ -1641,6 +1716,12 @@ div.switch {
 .switch b {
   font-size: 15px;
   font-weight: 600;
+}
+.local-off {
+  display: inline-block;
+  margin-inline-start: 6px;
+  color: var(--accent-text);
+  font-size: 13px;
 }
 .switch input {
   appearance: none;

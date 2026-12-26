@@ -1,11 +1,13 @@
 // What den-kit says about the data it may send (src/host/consent.ts), in the same words on its question
-// (DataConsent.vue), in Settings and in the notice that this device began to send (DataNotice.vue), and
+// (DataConsent.vue), in Settings and in notices about the account's answer (DataNotice.vue), and
 // the host's answer as those screens show it.
 import { shallowReactive } from 'vue';
 import { withDeadline } from '../work/deadline.ts';
 import type { Consent, ConsentState, DataChoice, DataKind } from '../host/index.ts';
 
 export const DATA_TITLE = 'Help improve den-kit';
+export const DATA_UNCONFIRMED =
+  'Your data settings may not have reached your account. Check Settings → Data while signed in.';
 
 /** Each kind of data, as den-kit names it and says what it holds. */
 export const dataText = (
@@ -57,7 +59,24 @@ export function dataConsent(consent: Consent) {
     busy: false,
     /** The last answer could not be kept. */
     failed: false,
-    set,
+    set: (choice: DataChoice) => save(() => consent.set(choice)),
+    setKind: (kind: DataKind, on: boolean): Promise<boolean> =>
+      save(() => consent.set({ ...dataChoice(view.state), [kind]: on }, kind)),
+    get canApplyLocalOff(): boolean {
+      const state = this.state;
+      return (
+        state?.is === 'answered' &&
+        state.of === 'account' &&
+        !!state.localOff?.length &&
+        !state.checking &&
+        !state.pending &&
+        !!consent.applyLocalOff
+      );
+    },
+    applyLocalOff(): Promise<boolean> {
+      if (!view.canApplyLocalOff) return Promise.resolve(false);
+      return save(() => consent.applyLocalOff!());
+    },
     told,
     /** Stops following the host. */
     stop: consent.onChange(() => void read()),
@@ -77,12 +96,12 @@ export function dataConsent(consent: Consent) {
     }
   }
   /** A timeout leaves the answer unknown until the host confirms it. */
-  async function set(choice: DataChoice): Promise<boolean> {
+  async function save(write: () => Promise<void>): Promise<boolean> {
     if (view.busy) return false;
     view.busy = true;
     view.failed = false;
     try {
-      await withDeadline(90_000, () => consent.set(choice));
+      await withDeadline(90_000, write);
       await read();
       return !view.unread;
     } catch (error) {
@@ -96,7 +115,7 @@ export function dataConsent(consent: Consent) {
       view.busy = false;
     }
   }
-  /** The person has seen what this device began to send. */
+  /** The person has seen the notices about their data settings. */
   async function told() {
     try {
       await consent.told();
