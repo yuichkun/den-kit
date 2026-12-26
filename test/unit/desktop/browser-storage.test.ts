@@ -1,6 +1,6 @@
 // The Storage of the development host's page: records and the contents of work files in
 // IndexedDB, records an earlier den-kit kept in localStorage moved there when they are written,
-// and records in localStorage where IndexedDB cannot be opened. What the page keeps in
+// and records in localStorage in browsers without IndexedDB. What the page keeps in
 // localStorage itself stays there. What the database refuses is not reported as kept, and the
 // contents kept can be listed and removed. What is saved as the page goes away is kept even
 // while a write before it is still on its way.
@@ -363,6 +363,42 @@ describe("the development host's storage", () => {
     expect(local.length).toBe(0);
   });
 
+  it('reports an unreadable work and refuses to save over it until IndexedDB opens again', async () => {
+    let refused = false;
+    const { factory } = database(undefined, () => refused);
+    const store = local();
+    const failed = vi.fn();
+    const start = () => hostRecords(browserStorage(store, factory), 'den-kit:', failed);
+    const first = await start();
+    first.setItem(WORK, 'old work');
+    await first.flush();
+
+    refused = true;
+    const second = await start();
+    expect(second.unread()).toBe(true);
+    second.setItem(WORK, 'new work');
+    expect(failed).toHaveBeenCalledWith(WORK);
+    expect(await second.kept(WORK)).toBe(false);
+    expect(store.getItem(WORK)).toBeNull();
+
+    refused = false;
+    const third = await start();
+    expect(third.getItem(WORK)).toBe('old work');
+  });
+
+  it('leaves localStorage alone when only the records database fails to open', async () => {
+    const { factory } = database(undefined, name => name === RECORDS_DB);
+    const store = local();
+    store.setItem(PARTS, 'parts');
+    const storage = browserStorage(store, factory);
+    await expect(storage.keys('den-kit:')).rejects.toThrow();
+    await expect(storage.read(PARTS)).rejects.toThrow();
+    await expect(storage.write(WORK, 'work')).rejects.toThrow();
+    await expect(storage.remove(PARTS)).rejects.toThrow();
+    expect(store.getItem(WORK)).toBeNull();
+    expect(store.getItem(PARTS)).toBe('parts');
+  });
+
   it('keeps what is saved as the page goes away, though the write before it is still on its way', async () => {
     const { factory, slow, peek, left } = database();
     const page = new EventTarget();
@@ -586,6 +622,70 @@ describe("the development host's storage", () => {
     await settle();
     expect(await browserStorage(local(), factory).read(PARTS)).toBe('newer');
     expect(await browserStorage(local(), factory).keys('den-kit:')).toEqual([PARTS]);
+  });
+
+  it('keeps edits made after the clock goes back across visits', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const { factory, lefts } = database();
+    const visit = async (name: string) => {
+      const page = new EventTarget();
+      const storage = browserStorage(local(), factory, page);
+      const opened = await storage.read(WORK);
+      await storage.write(WORK, name);
+      expect(lefts(WORK)).toHaveLength(0);
+      page.dispatchEvent(new Event('pagehide'));
+      await storage.write(WORK, name);
+      return opened;
+    };
+    await visit('first');
+    clock.mockReturnValue(Date.now() - 9 * 3_600_000);
+    expect(await visit('second')).toBe('first');
+    expect(await visit('third')).toBe('second');
+    expect(await browserStorage(local(), factory).read(WORK)).toBe('third');
+  });
+
+  it('keeps a change made on leaving even after reading a work let go before the clock went back', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const { factory, hold, left } = database();
+    const first = new EventTarget();
+    const a = browserStorage(local(), factory, first);
+    await a.keys('den-kit:');
+    const release = hold(RECORDS_DB);
+    const pending = a.write(WORK, 'on its way');
+    await settle();
+    first.dispatchEvent(new Event('pagehide'));
+    await pending;
+    release();
+
+    clock.mockReturnValue(Date.now() - 9 * 3_600_000);
+    const second = new EventTarget();
+    const b = browserStorage(local(), factory, second);
+    expect(await b.read(WORK)).toBe('on its way');
+    expect(left(WORK)).toBe('on its way');
+    second.dispatchEvent(new Event('pagehide'));
+    await b.write(WORK, 'last edit');
+    expect(await browserStorage(local(), factory).read(WORK)).toBe('last edit');
+  });
+
+  it('reading a work dated ahead does not put My parts ahead of another window’s next save', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const { factory } = database();
+    const first = new EventTarget();
+    const storage = browserStorage(local(), factory, first);
+    await storage.keys('den-kit:');
+    first.dispatchEvent(new Event('pagehide'));
+    await storage.write(WORK, 'work');
+
+    clock.mockReturnValue(Date.now() - 9 * 3_600_000);
+    const page = new EventTarget();
+    const a = browserStorage(local(), factory, page);
+    const b = browserStorage(local(), factory);
+    expect(await a.read(WORK)).toBe('work');
+    page.dispatchEvent(new Event('pagehide'));
+    await a.write(PARTS, 'earlier');
+    clock.mockReturnValue(Date.now() + 1000);
+    await b.write(PARTS, 'later');
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('later');
   });
 
   it('writes asked for at the same time in two windows keep entries of their own, in one order everywhere', async () => {

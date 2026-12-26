@@ -4,9 +4,10 @@
 // an earlier den-kit kept in localStorage moves to IndexedDB when it is next
 // written. Records written as the page goes away go to a database of their own,
 // and copies of the writes it lets go then to another, so what it saves as it
-// goes never waits for a write still on its way. Without IndexedDB (a private
-// window) records stay in localStorage and contents in memory. In the desktop
-// app: the main process's files in the app's data folder (desktop/storage.ts).
+// goes never waits for a write still on its way. Without IndexedDB, records
+// stay in localStorage and contents in memory. If IndexedDB cannot open the
+// records database, the page reports the failure and leaves the records alone.
+// In the desktop app: the main process's files in the app's data folder (desktop/storage.ts).
 import type { Storage } from '../../src/host/index.ts';
 import type { DesktopAPI } from './api.ts';
 
@@ -149,9 +150,11 @@ function idbRecords(
   let asked = 0;
   /** This page among the windows that write records (`Asked`). */
   const by = Math.random().toString(36).slice(2);
-  let stamped = 0;
-  /** When a write is asked for: after this page's writes before it, and as the clock says among other pages'. */
-  const stamp = (): Asked => ({ at: (stamped = Math.max(Date.now(), stamped + 1)), by });
+  /** A write follows every write of this key the page has read or asked for, even if the clock goes back. */
+  const next = new Map<string, number>();
+  const advance = (key: string, at: number) => {
+    if (at >= (next.get(key) ?? 0)) next.set(key, at + 1);
+  };
   /** Keeps `left` in `where` (`leaving.saved` or `leaving.letGo`) as an entry of its own (committed at once). */
   const leave = (where: IDBDatabase, key: string, left: Left): IDBTransaction => {
     const { tx, records: s } = records('readwrite', where);
@@ -181,7 +184,9 @@ function idbRecords(
     let newest: Left | undefined;
     for (const found of (await Promise.all(lists)).flat())
       if (!newest || earlier(newest, found)) newest = found;
-    return typeof newest?.value === 'string' ? newest.value : null;
+    if (typeof newest?.value !== 'string') return null;
+    advance(key, newest.at);
+    return newest.value;
   };
   return {
     async read(key) {
@@ -199,7 +204,8 @@ function idbRecords(
     },
     async write(key, value) {
       const turn = ++asked;
-      const when = stamp();
+      const when = { at: Math.max(Date.now(), next.get(key) ?? 0), by };
+      advance(key, when.at);
       last.set(key, turn);
       // Once the page went away, in `leaving.saved`, where no write is on its way to wait for.
       if (gone && leaving) {
@@ -258,7 +264,6 @@ function idbRecords(
   };
 }
 
-/** Records in localStorage, where IndexedDB cannot be opened. */
 function localRecords(
   store: globalThis.Storage,
 ): Pick<Storage, 'read' | 'write' | 'remove' | 'keys'> {
@@ -284,7 +289,14 @@ export function browserStorage(
     openDatabase(factory, LEAVING_DB, RECORDS),
     openDatabase(factory, LET_GO_DB, RECORDS),
   ]).then(([d, saved, letGo]) => {
-    if (!d) return localRecords(store);
+    if (!factory) return localRecords(store);
+    if (!d) {
+      // A record saved in localStorage here would be hidden when the database opens again.
+      const unavailable = async () => {
+        throw new Error('The saved records could not be opened.');
+      };
+      return { read: unavailable, write: unavailable, remove: unavailable, keys: unavailable };
+    }
     const opened = saved ?? letGo;
     return idbRecords(d, opened && { saved: saved ?? opened, letGo: letGo ?? opened }, store, page);
   });
@@ -319,7 +331,7 @@ export function browserStorage(
     },
     async writeContent(hash, bytes) {
       const d = await db;
-      // Without IndexedDB (a private window) contents stay in memory, as the header says.
+      // Keep files available for export even when the contents database cannot open.
       if (!d) {
         memory.set(hash, bytes);
         return;
