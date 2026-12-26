@@ -22,7 +22,13 @@
 //   that is read more than once (or by every voice) is written once per sample into
 //   a transient slot and read from there. Single-use signals stay expressions, like
 //   den's own final audio paths, so tiny values are never flushed needlessly.
-import { isParamInput, defaultValue, type Catalog, type PortDef } from '../work/catalog.ts';
+import {
+  isParamInput,
+  defaultValue,
+  fallbackPort,
+  type Catalog,
+  type PortDef,
+} from '../work/catalog.ts';
 import { inlineCodebox } from './codebox.ts';
 import { ASSET_BYTES, ASSET_CHUNK_FRAMES, assetCapacity, type AssetSlot } from './assets.ts';
 import { hasErrors, type Issue } from '../work/issues.ts';
@@ -249,6 +255,10 @@ export function generate(
   };
 
   // ---- Use counts (decide materialization) ---------------------------------
+  const connected = (id: NodeId, port: PortId) =>
+    edgesInto(doc, id, port).some(edge => live(edge.from.node));
+  const fallbackOf = (id: NodeId, port: PortDef) =>
+    fallbackPort(port, other => connected(id, other));
   const uses = new Map<string, number>();
   const bump = (key: string, by: number) => uses.set(key, (uses.get(key) ?? 0) + by);
   const primMultiplicity = new Map<NodeId, Record<PortId, number>>();
@@ -280,9 +290,9 @@ export function generate(
     // A port that another unconnected port falls back to is read twice.
     for (const other of catalog.inputs(node(edge.to.node)))
       if (
-        other.fallback === edge.to.port &&
-        !edgesInto(doc, edge.to.node, other.id).length &&
-        targetDef.kind !== 'out'
+        targetDef.kind !== 'out' &&
+        fallbackOf(edge.to.node, other) === edge.to.port &&
+        !connected(edge.to.node, other.id)
       )
         times++;
     bump(
@@ -365,8 +375,9 @@ export function generate(
       const resets = port.binding === 'reset' || port.binding === 'clear';
       return resets ? `${expr}.or(reset)` : expr;
     }
-    if (port.fallback && !seen.has(port.fallback)) {
-      const other = catalog.input(n, port.fallback);
+    const fallback = fallbackOf(n.id, port);
+    if (fallback && !seen.has(fallback)) {
+      const other = catalog.input(n, fallback);
       if (other) return inputExpr(n, other, scope, new Set([...seen, port.id]));
     }
     if (port.binding) {
@@ -601,7 +612,7 @@ export function generate(
         // and read back for both channels and the health check, instead of expanding it repeatedly.
         start();
         const [left, right] = inputsOf();
-        const hasRight = edgesInto(doc, id, 'right').some(e => live(e.from.node));
+        const hasRight = connected(id, 'right');
         const l = slot('signal', 'global');
         w.push(writeOf(l, `select(reset, f32(0), ${inputExpr(n, left!, scope)})`));
         if (hasRight) {
@@ -640,6 +651,7 @@ export function generate(
       case 'codebox': {
         start();
         const ports = new Map(inputsOf().map(p => [p.id, p]));
+        const bound = new Map<PortId, string>();
         const arg = (portId: PortId) => {
           const port = ports.get(portId)!;
           let expr = inputExpr(n, port, scope);
@@ -661,6 +673,7 @@ export function generate(
             Number(catalog.config(n).releaseMs) > 0
           )
             samplerGates.set(id, input);
+          bound.set(portId, input);
           return input;
         };
         let call: string;
@@ -692,7 +705,7 @@ export function generate(
           // Fields a mean reads are written to slots once, so the mean does not expand them again.
           const meant = new Set(
             returns.flatMap(([port, field]) =>
-              typeof field !== 'string' && uses.get(`${id}.${port}`) ? field : [],
+              typeof field === 'object' && uses.get(`${id}.${port}`) ? field : [],
             ),
           );
           const fields = new Map<string, string>();
@@ -709,9 +722,15 @@ export function generate(
             bindOutput(
               id,
               port,
-              typeof field === 'string'
-                ? fieldExpr(field)
-                : `${fieldExpr(field[0])}.add(${fieldExpr(field[1])}).mul(0.5)`,
+              typeof field === 'function'
+                ? field(
+                    name,
+                    key => bound.get(key)!,
+                    key => connected(id, key),
+                  )
+                : typeof field === 'string'
+                  ? fieldExpr(field)
+                  : `${fieldExpr(field[0])}.add(${fieldExpr(field[1])}).mul(0.5)`,
               scope,
             );
         }

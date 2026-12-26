@@ -6,7 +6,7 @@ import { compile } from '@unworklet/core';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { applyIntents, type Intent } from '../../src/work/ops.ts';
-import { emptyDocument } from '../../src/work/schema.ts';
+import { emptyDocument, type Value } from '../../src/work/schema.ts';
 import { CODEBOX_TEMPLATE } from '../../src/work/codebox-template.ts';
 import { evaluate } from '../../src/sound/compile/evaluate.ts';
 import { loadRegistry } from '../helpers/registry.ts';
@@ -139,26 +139,19 @@ describe('every block compiles and renders finite audio', () => {
   }
 });
 
-describe('runtime semantics', () => {
-  it.each([
-    { wiring: 'left only', bothInputs: false },
-    { wiring: 'the same signal on both inputs', bothInputs: true },
-  ])('Ping-Pong Delay echoes with $wiring', async ({ bothInputs }) => {
+describe('Ping-Pong Delay', () => {
+  const sampleRate = 48000;
+  const first = 0.3 * sampleRate;
+  const second = first * 2;
+  async function render(values: Record<string, Value>, rightInput?: 'left' | 'right') {
     const doc = applyIntents(
       emptyDocument(),
       [
         { op: 'addNode', node: { id: 'in1', type: 'kit.audioIn' } },
-        {
-          op: 'addNode',
-          node: {
-            id: 'delay1',
-            type: 'den.pingPongDelay',
-            values: { timeSeconds: 0.3, feedback: 0.5, mix: 1 },
-          },
-        },
+        { op: 'addNode', node: { id: 'delay1', type: 'den.pingPongDelay', values } },
         { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
         wire('in1.left', 'delay1.left'),
-        ...(bothInputs ? [wire('in1.left', 'delay1.right')] : []),
+        ...(rightInput ? [wire(`in1.${rightInput}`, 'delay1.right')] : []),
         wire('delay1.left', 'out1.left'),
         wire('delay1.right', 'out1.right'),
       ],
@@ -166,18 +159,27 @@ describe('runtime semantics', () => {
     ).doc;
     const g = generate(doc, catalog);
     const { processor } = evaluate(g.source, registry);
-    const sampleRate = 48000;
-    const impulse = new Float32Array(sampleRate);
-    impulse[0] = 1;
+    const left = new Float32Array(sampleRate);
+    const right = new Float32Array(sampleRate);
+    left[0] = 1;
+    right[0] = -0.5;
     const result = await renderOffline(processor, {
       sampleRate,
       duration: 1,
-      inputs: { main: [impulse, new Float32Array(sampleRate)] },
+      inputs: { main: [left, right] },
       params: params(g.values),
     });
-    const [left, right] = result.outputs.main!;
-    const first = 0.3 * sampleRate;
-    const second = first * 2;
+    return result.outputs.main!;
+  }
+
+  it.each([
+    { wiring: 'left only', bothInputs: false },
+    { wiring: 'the same signal on both inputs', bothInputs: true },
+  ])('echoes with $wiring', async ({ bothInputs }) => {
+    const [left, right] = await render(
+      { timeSeconds: 0.3, feedback: 0.5, mix: 1 },
+      bothInputs ? 'left' : undefined,
+    );
     expect(left!.findIndex(s => Math.abs(s) > 0.001)).toBe(first);
     expect(right!.findIndex(s => Math.abs(s) > 0.001)).toBe(bothInputs ? first : second);
     expect(left![first]).toBeCloseTo(1);
@@ -185,6 +187,44 @@ describe('runtime semantics', () => {
     expect(right![second]).toBeCloseTo(0.5);
     if (bothInputs) expect(left!.every((s, i) => s === right![i])).toBe(true);
   });
+
+  it('centers the dry mono sound and alternates the echoes at the default mix', async () => {
+    const [left, right] = await render({});
+    expect(left![0]).toBeCloseTo(0.65);
+    expect(right![0]).toBe(left![0]);
+    expect(left![first]).toBeCloseTo(0.35);
+    expect(right![first]).toBe(0);
+    expect(left![second]).toBe(0);
+    expect(right![second]).toBeCloseTo(0.14);
+    expect(left![first * 3]).toBeCloseTo(0.056);
+    expect(right![first * 3]).toBe(0);
+  });
+
+  const drySettings: Record<string, Value>[] = [
+    { mix: 0 },
+    { bypass: true },
+    { timeSeconds: 0 },
+    { timeSeconds: 3 },
+  ];
+  it.each(drySettings)('passes mono through on both sides with %o', async values => {
+    for (const channel of await render(values)) {
+      expect(channel[0]).toBe(1);
+      expect(channel.subarray(1).every(s => s === 0)).toBe(true);
+    }
+  });
+
+  it('keeps the two dry inputs separate and crosses their echoes', async () => {
+    const [left, right] = await render({ mix: 0.5, feedback: 0.5 }, 'right');
+    expect(left![0]).toBe(0.5);
+    expect(right![0]).toBe(-0.25);
+    expect(left![first]).toBeCloseTo(0.5);
+    expect(right![first]).toBeCloseTo(-0.25);
+    expect(left![second]).toBeCloseTo(-0.125);
+    expect(right![second]).toBeCloseTo(0.25);
+  });
+});
+
+describe('runtime semantics', () => {
   it('History is exactly a one-sample delay', async () => {
     const doc = applyIntents(
       emptyDocument(),

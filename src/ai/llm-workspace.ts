@@ -661,16 +661,17 @@ export class LlmWorkspace {
       max: p.max,
       default: p.default,
       roles: p.roles,
-      unconnected:
-        p.role === 'audio'
+      unconnected: p.fallback
+        ? p.preferConnected
+          ? `uses ${p.preferConnected} if connected, otherwise ${p.fallback}`
+          : `uses ${p.fallback}`
+        : p.role === 'audio'
           ? 'silent (audio input)'
           : p.binding
             ? `follows the note ${p.binding}`
-            : p.fallback
-              ? `uses ${p.fallback}`
-              : p.constant
-                ? 'fixed at its default'
-                : 'knob',
+            : p.constant
+              ? 'fixed at its default'
+              : 'knob',
       doc: p.doc,
     });
     const text = JSON.stringify(
