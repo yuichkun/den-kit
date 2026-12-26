@@ -70,8 +70,15 @@ async function ollamaModel(
     },
     120_000,
   );
-  const { models } = await json(local + '/api/ps');
-  const running = rows(models).find(m => m.name === item.id || m.model === item.id);
+  const loaded = rows((await json(local + '/api/ps')).models);
+  const selected = (m: Record<string, unknown>) => m.name === item.id || m.model === item.id;
+  let running = loaded.find(selected);
+  // Copies made with ollama cp can share a runner under the first name loaded.
+  if (!running && loaded.length) {
+    const tags = await json(local + '/api/tags');
+    const digest = rows(tags.models).find(selected)?.digest;
+    if (typeof digest === 'string' && digest) running = loaded.find(m => m.digest === digest);
+  }
   const contextWindow = running?.context_length;
   if (
     typeof contextWindow !== 'number' ||

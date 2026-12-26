@@ -167,6 +167,30 @@ it('never assumes another running model’s window or the catalog maximum', asyn
   expect(requests).toHaveLength(0);
 });
 
+it('uses a runner under another name only while its digest matches the selected model', async () => {
+  windowSize = 65536;
+  const server = fetch;
+  let digest = 'same-model';
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    if (req.url.endsWith('/api/ps'))
+      return Response.json({
+        models: [other, { name: 'copy', digest: 'same-model', context_length: windowSize }],
+      });
+    if (req.url.endsWith('/api/tags')) return Response.json({ models: [{ name: model, digest }] });
+    return server(input, init);
+  });
+  expect(await ask('Play.')).toContainEqual(
+    expect.objectContaining({ kind: 'usage', window: windowSize }),
+  );
+  digest = 'replacement';
+  expect((await ask('Play.')).at(-1)).toMatchObject({
+    status: 'failed',
+    error: { code: 'connection' },
+  });
+  expect(requests).toHaveLength(1);
+});
+
 it('asks for an update before sending a request to a server that ignores truncation', async () => {
   version = '0.40.15';
   expect((await ask('Play.')).at(-1)).toMatchObject({
