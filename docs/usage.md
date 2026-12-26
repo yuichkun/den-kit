@@ -209,6 +209,7 @@ move between controls, and arrow keys stay with the focused control. The shortcu
 macOS key names. On Windows and Linux, press `Ctrl` for `⌘`, `Alt` for `⌥` and `Shift`
 for `⇧`, as den-kit's screens show there. Full screen stays in Play. Leave full
 screen with `Esc` or `⇧⌘F` before switching views with `⌥⌘E` or editing with `⌘E`.
+Close the Codebox or canvas editor before starting a new work with `⌥⌘N`.
 
 | Shortcut                          | Action                                        |
 | --------------------------------- | --------------------------------------------- |

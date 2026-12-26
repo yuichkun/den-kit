@@ -69,6 +69,43 @@ const canvasCode = (page: Page) => kit(page, k => k.doc.value.ui.elements.canvas
 const setCanvasCode = (page: Page, code: string) =>
   kit(page, (k, c) => k.commit([{ op: 'updateElement', id: 'canvas1', set: { code: c } }]), code);
 
+for (const [kind, open, read] of [
+  ['codebox', openCodebox, docCode],
+  ['canvas', openCanvas, canvasCode],
+] as const) {
+  it(`${kind}: New leaves the editor in front until the person closes it`, async () => {
+    const { page, errors, source } = await open();
+    const editor = page.getByTestId(`${kind}-editor`);
+    const start = page.getByTestId('start-screen');
+    await editor.locator('header').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+    assert.equal(await start.count(), 0);
+    const saved = await read(page);
+    const edit = `${saved}\n// keep this draft`;
+    await source.fill(edit);
+    if (kind === 'codebox') await editor.getByRole('button', { name: '+ input' }).click();
+    else await editor.locator('header').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+    assert.equal(await start.count(), 0);
+    await page.keyboard.press('Escape');
+    assert.ok(await page.locator(action('keep')).isVisible());
+    await page.keyboard.press('Escape');
+    assert.equal(await source.inputValue(), edit);
+    assert.equal(await read(page), saved);
+    assert.ok(await source.evaluate(el => el === document.activeElement));
+
+    await page.keyboard.press('Escape');
+    await page.click(action('discard'));
+    await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+    await start.waitFor();
+    await page.keyboard.press('Escape');
+    await start.waitFor({ state: 'detached' });
+    assert.equal(await read(page), saved);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+}
+
 describe('code editors and changes to the work', () => {
   it('codebox: an untouched editor follows the work; an edited one says so and never overwrites unasked', async () => {
     const { page, errors, source } = await openCodebox();
