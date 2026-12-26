@@ -554,6 +554,43 @@ describe('replacing the audio context', () => {
     await engine.dispose();
   });
 
+  it('closes the old context without a next load and cancels previews waiting for it', async () => {
+    const engine = await running({});
+    await engine.load(artifact('a'), info());
+    engine.unload({ hash: 'b', codeboxes: {} });
+    const stopped = vi.fn();
+    engine.preview('blob:stopped', stopped);
+    engine.stopPreview();
+    expect(stopped).toHaveBeenCalledOnce();
+    const replaced = vi.fn();
+    engine.preview('blob:replaced', replaced);
+    engine.unload({ hash: '', codeboxes: {} });
+    expect(replaced).toHaveBeenCalledOnce();
+    await engine.settled();
+    expect(FakeContext.made).toHaveLength(2);
+    expect(FakeContext.made[0]!.state).toBe('closed');
+    expect(engine.currentHash).toBeNull();
+    expect(stopped).toHaveBeenCalledOnce();
+    expect(replaced).toHaveBeenCalledOnce();
+    await engine.dispose();
+  });
+
+  it('retires the previous work on resume even when the new work has no sound to load', async () => {
+    const engine = await running({});
+    await engine.load(artifact('a'), info());
+    const old = FakeContext.made[0]!;
+    old.state = 'suspended';
+    old.onstatechange!();
+    engine.unload({ hash: '', codeboxes: {} });
+    expect(FakeContext.made).toHaveLength(1);
+    await old.resume();
+    old.onstatechange!();
+    await engine.settled();
+    expect(old.state).toBe('closed');
+    expect(engine.running).toBe(true);
+    await engine.dispose();
+  });
+
   it('counts every node made, loads of a sound it compiled before included, up to the limit while a key is down', async () => {
     const engine = await running({ rotateAfterNodes: 4 });
     engine.noteOn(48);

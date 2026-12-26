@@ -44,6 +44,7 @@ export const PARAM_GLIDE_SECONDS = 0.015;
 
 /** The output stays silent after a bad signal (`onHealth`) until none has come for this long. */
 const HEALTH_PAUSE_MS = 250;
+const UNLOAD_FADE_MS = 30;
 
 /** Share a slow connection among a few sounds at a time so individual downloads can finish. */
 const SOUND_READS_AT_ONCE = 3;
@@ -229,7 +230,7 @@ export class AudioEngine {
   /** Goes up each time the audio input is opened or let go of: an opening that finishes after that is dropped. */
   private liveInputSerial = 0;
   private guitar: AudioBuffer | null = null;
-  private finishPreview: ((error?: string) => void) | null = null;
+  private audition: { is: 'waiting' | 'playing'; finish: (error?: string) => void } | null = null;
   private phraseTimers: Array<ReturnType<typeof setTimeout>> = [];
   private health: Health = { is: 'heard', times: [], from: 0 };
   /** The newest load owns its values and slots even before its processor exists. */
@@ -264,6 +265,7 @@ export class AudioEngine {
   private setState(state: EngineState, message: string, failure: AudioFailure | null = null) {
     this.state = state;
     this.message = message;
+    if (state === 'running') this.retireWork();
     this.events.state?.(state, message, failure);
   }
 
@@ -352,7 +354,7 @@ export class AudioEngine {
   }
 
   private attachContext(ctx: AudioContext) {
-    this.stopPreview();
+    if (this.audition?.is === 'playing') this.stopPreview();
     this.ctx = ctx;
     this.urls.clear();
     this.workEnded = false;
@@ -504,9 +506,7 @@ export class AudioEngine {
     if (!this.ctx || !this.master) throw new Error('Audio is not running.');
     const { info } = load;
     if (!this.rotating && (fresh || this.shouldRotate(artifact)))
-      this.rotating = this.rotate(!fresh).finally(() => {
-        this.rotating = null;
-      });
+      void this.ensureContextReplacement(!fresh);
     if (this.rotating) await this.rotating;
     if (load !== this.loading || !this.ctx || !this.master || !this.inputBus) return; // a newer load won, or the engine was let go of
     const hosted = !!this.options.host;
@@ -705,6 +705,18 @@ export class AudioEngine {
     if (nextWork && this.urls.size) this.workEnded = true;
     this.loading = null;
     this.discardWaiting();
+    if (nextWork) this.stopPreview();
+    this.dropCurrent(nextWork);
+    this.retireWork();
+  }
+
+  /** Empty or invalid works may never load a sound. Retire the old processors when audio runs. */
+  private retireWork() {
+    if (this.workEnded && this.running && typeof this.stopped !== 'object')
+      this.settling(this.ensureContextReplacement(false));
+  }
+
+  private dropCurrent(nextWork?: Pick<Generated, 'hash' | 'codeboxes'>) {
     if (!this.current) return;
     const live = this.current;
     this.current = null;
@@ -729,9 +741,17 @@ export class AudioEngine {
     const now = live.ctx.currentTime;
     live.gain.gain.cancelScheduledValues(now);
     live.gain.gain.setValueAtTime(live.gain.gain.value, now);
-    live.gain.gain.linearRampToValueAtTime(0, now + 0.03);
+    live.gain.gain.linearRampToValueAtTime(0, now + UNLOAD_FADE_MS / 1000);
     setTimeout(() => this.retire(live), 80);
     this.applyTestSignal(); // no sound left to hear the test input: it stops
+  }
+
+  /** The patch and an Assets preview can need the new context at the same time. */
+  private ensureContextReplacement(handOver: boolean) {
+    this.rotating ??= this.rotate(handOver).finally(() => {
+      this.rotating = null;
+    });
+    return this.rotating;
   }
 
   /**
@@ -741,6 +761,10 @@ export class AudioEngine {
    */
   private async rotate(handOver: boolean) {
     const old = this.ctx;
+    if (this.workEnded && this.fading.length) {
+      await wait(UNLOAD_FADE_MS);
+      if (this.ctx !== old) return;
+    }
     this.stats.rotations++;
     const ctx = await this.makeContext();
     try {
@@ -823,7 +847,7 @@ export class AudioEngine {
     work.then(done, done);
   }
 
-  /** Resolves once no asset is on its way to a processor and no audio input is being opened. */
+  /** Resolves once work changes, asset transfers and audio input setup have settled. */
   async settled(): Promise<void> {
     while (this.unsettled.size) await Promise.allSettled(this.unsettled);
   }
@@ -932,13 +956,31 @@ export class AudioEngine {
       done('Sound is stopped or muted. Resume sound to preview this file.');
       return;
     }
+    if (this.workEnded || this.rotating) {
+      // The patch may still be compiling, or there may be no patch to load.
+      const cancel = (error?: string) => {
+        if (this.audition?.finish !== cancel) return;
+        this.audition = null;
+        done(error);
+      };
+      this.audition = { is: 'waiting', finish: cancel };
+      void this.ensureContextReplacement(true).then(
+        () => {
+          if (this.audition?.finish !== cancel) return;
+          this.audition = null;
+          this.preview(url, done);
+        },
+        () => cancel('Could not preview this sound.'),
+      );
+      return;
+    }
     const audio = new Audio();
     const source = this.ctx.createMediaElementSource(audio);
     source.connect(this.master);
     const finish = (error?: string) => {
       // An old play() can reject after a stop or a switch to a new preview.
-      if (this.finishPreview !== finish) return;
-      this.finishPreview = null;
+      if (this.audition?.finish !== finish) return;
+      this.audition = null;
       audio.onended = audio.onerror = null;
       audio.pause();
       audio.removeAttribute('src');
@@ -946,7 +988,7 @@ export class AudioEngine {
       source.disconnect();
       done(error);
     };
-    this.finishPreview = finish;
+    this.audition = { is: 'playing', finish };
     audio.onended = () => finish();
     const failed = () => finish('Could not preview this sound.');
     audio.onerror = failed;
@@ -955,7 +997,7 @@ export class AudioEngine {
   }
 
   stopPreview() {
-    this.finishPreview?.();
+    this.audition?.finish();
   }
 
   setOutput(output: OutputSettings) {

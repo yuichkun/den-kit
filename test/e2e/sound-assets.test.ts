@@ -215,6 +215,33 @@ describe('audio assets in the sound', () => {
     await page.close();
   });
 
+  it('stops the old preview but keeps one started while the next work compiles', async () => {
+    const page = await ready();
+    await addWav(page, 'tone.wav', 0.4, 48000 * 20);
+    await page.getByTestId('assets-tab').click();
+    const preview = page.getByRole('button', { name: 'Preview tone.wav' });
+    await preview.click();
+    assert.ok((await outputPeak(page, 600)) > 0.1);
+    await kit(page, k => {
+      k.replace(k.doc.value, 'Another work');
+      const compile = k.compiler.compile.bind(k.compiler);
+      k.compiler.compile = async (...args: unknown[]) => {
+        const sound = await compile(...args);
+        await new Promise(resolve => (k.releaseCompile = resolve));
+        return sound;
+      };
+    });
+    await page.waitForFunction(() => !!(window as unknown as K).__kit.releaseCompile);
+    await preview.waitFor();
+    assert.ok((await outputPeak(page)) < 0.001);
+    await preview.click();
+    await kit(page, k => k.releaseCompile());
+    await page.waitForFunction(() => (window as unknown as K).__kit.engine.hasNode);
+    assert.ok((await outputPeak(page, 800)) > 0.1, 'the new preview keeps playing');
+    await page.getByRole('button', { name: 'Stop tone.wav' }).click();
+    await page.close();
+  });
+
   it('shows the saved release time when opening and editing a Sampler', async () => {
     const page = await ready();
     await kit(page, k => {
