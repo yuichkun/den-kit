@@ -2,7 +2,7 @@
 // patch step by step and undo together, the user's edits in between stay their
 // own, steer/stop, edits that do not compile,
 // lost requests, and short prompts using the same LLM path.
-import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { AiRequests, type Outcome } from '../../../src/ai/requests.ts';
 import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
 import {
@@ -92,9 +92,15 @@ class FakeTransport extends FakeConnection {
     );
   }
   /** Send a tool call and wait for its result. */
-  async call(id: string, callId: string, tool: string, args: unknown): Promise<ToolOutput> {
+  async call(
+    id: string,
+    callId: string,
+    tool: string,
+    args: unknown,
+    agent?: string,
+  ): Promise<ToolOutput> {
     const before = this.results.filter(r => r.callId === callId).length;
-    this.emit({ t: 'tool.call', id, callId, tool, args });
+    this.emit({ t: 'tool.call', id, callId, tool, args, agent });
     for (let i = 0; i < 500; i++) {
       const found = this.results.filter(r => r.callId === callId);
       if (found.length > before) return found.at(-1)!.output;
@@ -155,6 +161,65 @@ const snapshot = () => {
     Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
   return JSON.stringify({ ...d, revision: 0, nodes: sort(d.nodes), edges: sort(d.edges) });
 };
+
+describe('asset import permissions', () => {
+  const url = 'https://sounds.example/rain.wav';
+  const cover = 'https://pictures.example/cover.png';
+  const importer = () =>
+    vi.spyOn(session, 'importFromUrl').mockImplementation(async address => ({
+      url: address,
+      asset: {
+        id: 'assets/rain.wav',
+        name: 'rain.wav',
+        mime: 'audio/wav',
+        bytes: 16,
+        hash: 'sha256-' + 'a'.repeat(64),
+      },
+    }));
+
+  it('uses the exact URL in the request, excluding work context and other turns', async () => {
+    const get = importer();
+    const before = session.doc.value;
+    const { id } = llm.run('Import ' + url + '?take=1', {
+      sketch: { parts: [{ view: 'patch', marks: 1, text: cover }] },
+    });
+    expect(t.last('llm.start')?.context).toContain(cover);
+    for (const address of [url, url + '?take=2', cover]) {
+      const result = await t.call(id, address, 'kit_import_asset', { url: address });
+      expect(result.success).toBe(false);
+      expect(result.text).toContain('paste the exact');
+    }
+    const sub = await t.call(id, 'picture', 'kit_import_asset', { url: cover }, 'designer');
+    expect(sub.success).toBe(false);
+    expect(get).not.toHaveBeenCalled();
+    expect(session.doc.value).toBe(before);
+
+    const file = await t.call(id, 'rain', 'kit_import_asset', { url: url + '?take=1' });
+    expect(file.success, file.text).toBe(true);
+    expect(get).toHaveBeenCalledWith(url + '?take=1', undefined, 'same-origin');
+    t.done(id);
+    const next = llm.run('Adjust the level');
+    const expired = await t.call(next.id, 'old', 'kit_import_asset', { url: url + '?take=1' });
+    expect(expired.success).toBe(false);
+    expect(get).toHaveBeenCalledOnce();
+    t.done(next.id);
+  });
+
+  it('accepts a URL only after its addition reaches the running request and until stop', async () => {
+    const get = importer();
+    const { id } = llm.run('Add a sound');
+    const more = llm.run('Use this one\n' + url);
+    const importSound = (call: string) => t.call(id, call, 'kit_import_asset', { url });
+    expect((await importSound('waiting')).success).toBe(false);
+    expect(get).not.toHaveBeenCalled();
+    t.event(more.id, { kind: 'steered', target: id });
+    expect((await importSound('accepted')).success).toBe(true);
+    llm.stop();
+    expect((await importSound('stopping')).success).toBe(false);
+    expect(get).toHaveBeenCalledOnce();
+    t.done(id, 'interrupted');
+  });
+});
 
 describe('checking music edits', () => {
   it('reports parallel checks once and keeps showing the remaining activity', async () => {

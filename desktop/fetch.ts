@@ -120,6 +120,7 @@ export async function fetchPublic(
   address: string,
   maxBytes: number,
   network: FetchNetwork = SYSTEM,
+  redirects?: 'same-origin',
 ): Promise<{ bytes: Uint8Array; type: string; url: string }> {
   let url: URL;
   try {
@@ -137,7 +138,12 @@ export async function fetchPublic(
     if (status >= 300 && status < 400 && response.headers.location) {
       response.resume();
       if (hop >= MAX_REDIRECTS) throw new FetchRefused('Too many redirects.');
-      url = new URL(response.headers.location, url);
+      const next = new URL(response.headers.location, url);
+      if (redirects === 'same-origin' && next.origin !== url.origin)
+        throw new FetchRefused(
+          'The file moved to another site. Ask the person for its direct URL.',
+        );
+      url = next;
       continue;
     }
     if (status < 200 || status >= 300) {

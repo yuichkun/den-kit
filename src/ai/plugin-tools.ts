@@ -554,7 +554,7 @@ export function uiReference(
       if (!workspace)
         return 'Code tools are unavailable here. Keep existing code part builds and use updateElement to change their rect and props. For new drawing or interaction use kit_ui_reference "canvas".';
       return [
-        "Code parts: parts of the work's screen project, a real web project (Vite + TypeScript, ESLint, git) in the pod — a Linux environment in the person's browser with bash, Node and npm. kit_bash runs commands in its folder; kit_read_file / kit_write_file read and write its files. Its AGENTS.md is the guide: read it first.",
+        "Code parts: parts of the work's screen project, a real web project (Vite + TypeScript, ESLint, git) in the pod — a Linux environment in the person's browser with bash, Node and npm. kit_bash runs commands in its folder; kit_read_file / kit_write_file read and write its files. Consult AGENTS.md for API details.",
         "A part is src/parts/<name>.ts (name: lowercase letters, digits, dashes) with export default part({ props?, interactive?, mount(root, kit) }). kit gives: kit.value(id) / kit.norm(id) / kit.on(id, fn) (the patch's controls; src/kit/controls.ts lists them with their ranges and is made by den-kit), kit.set(id, v) / kit.setNorm(id, n) with kit.begin() / kit.end() around a drag (one undo step), kit.audio.level / peak / wave (256) / spectrum (64), kit.frame(fn) (one animation loop), kit.props, kit.look and the --dk-* CSS variables, kit.size, kit.mode, kit.asset(id).",
         "For a live sound list, call await kit.assets.list({ type: 'audio' }) in refresh(), run it once on mount and return kit.assets.onChange(refresh). Omit the filter for all files under assets/. Each entry has path, name, type (audio, image, font, other), mime, bytes, available and duration (seconds or null until known). Read the file with await kit.asset(entry.path) when available. This lists files for a screen. Patch audio uses Samplers or fixed codebox paths.",
         "Check src/kit/index.ts and src/kit/runtime.ts for kit.assets in this work. If missing, keep the musician's files intact and explain how to merge those two files from a fresh project.",
@@ -570,7 +570,7 @@ export function uiReference(
             a =>
               `  ${a.id}: ${PICTURE_DOC[a.id] ?? a.source?.title ?? a.name}${a.width ? ` ${a.width}×${a.height}` : ''}`,
           ),
-        'Pictures the user added are in kit_get_plugin under Assets. kit_import_asset adds one from a public URL.',
+        'Pictures the user added are in kit_get_plugin under Assets. kit_import_asset adds one from an exact URL the user supplies in this request.',
       ].join('\n');
     case 'looks':
       return [

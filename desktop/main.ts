@@ -384,11 +384,16 @@ async function start() {
     }
   });
   handle('den-kit:fetch', async value => {
-    const r = value as { url?: unknown; maxBytes?: unknown };
-    if (typeof r?.url !== 'string' || typeof r.maxBytes !== 'number' || !(r.maxBytes > 0))
+    const r = value as { url?: unknown; maxBytes?: unknown; redirects?: unknown };
+    if (
+      typeof r?.url !== 'string' ||
+      typeof r.maxBytes !== 'number' ||
+      !(r.maxBytes > 0) ||
+      (r.redirects !== undefined && r.redirects !== 'same-origin')
+    )
       throw new Error('Invalid fetch.');
     try {
-      return await fetchPublic(r.url, r.maxBytes);
+      return await fetchPublic(r.url, r.maxBytes, undefined, r.redirects);
     } catch (error) {
       // The page shows the reason; anything else is a network problem.
       throw new Error(

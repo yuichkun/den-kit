@@ -76,6 +76,7 @@ it('checks a code part again after a hidden control or a project asset changes',
       checked.push(doc.revision);
       return { issues: [], png: null, width: 100, height: 100, ms: 1 };
     },
+    canImport: url => url === 'https://example.com/cover.png',
     importFile: async url => ({
       url,
       asset: {

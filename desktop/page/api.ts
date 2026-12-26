@@ -6,6 +6,7 @@ import type {
   Allowed,
   AppBuild,
   DeviceFacts,
+  Fetch,
   OpenedContents,
   PageRect,
   UpdateStatus,
@@ -44,7 +45,7 @@ export interface DesktopAPI {
   /** The host's storage in the app's data folder (desktop/storage.ts). */
   storage(request: StorageRequest): Promise<unknown>;
   /** A file from a public URL (desktop/fetch.ts). */
-  fetch(url: string, maxBytes: number): Promise<{ bytes: Uint8Array; type: string; url: string }>;
+  fetch: Fetch['get'];
   /** The active frame's network and device permissions (desktop/window-rules.ts). */
   workPermissions(origin: string, allowed: Allowed | null): Promise<void>;
   /** The files the person opens with den-kit from their system (desktop/open-requests.ts). */

@@ -105,7 +105,7 @@ const host: Host = {
   account: sending.account,
   workspace,
   sandbox,
-  fetch: { get: (url, maxBytes) => shell.fetch(url, maxBytes) },
+  fetch: { get: shell.fetch },
   audio: absent(),
   consent: sending.consent,
   openedFiles: desktopOpenedFiles(shell, listener => listen('den-kit:opened', listener)),

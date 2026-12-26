@@ -108,6 +108,10 @@ Ask AI to change the sound or design the plugin. It can write a Codebox, import
 a public asset or build a Code Part using a package such as Three.js. Changes in one
 request undo together. See [Custom code parts](#custom-code-parts) for project setup on both Windows and macOS.
 
+To have AI import a file, paste its direct public URL in the request. Separate it from
+other text with spaces or line breaks. The work keeps the source URL. For a private
+download link or a redirect to another site, use **Assets** → **From URL** yourself.
+
 The desktop app's interface is in English, and it bundles only English localizations, so Electron's menus and dialogs also appear in English.
 
 On Windows x64, download the `win-x64.exe` installer from

@@ -160,8 +160,12 @@ export interface Sandbox {
 }
 
 export interface Fetch {
-  /** A file from a public address, up to `maxBytes`; refused for private addresses, redirects included. */
-  get(url: string, maxBytes: number): Promise<{ bytes: Uint8Array; type: string; url: string }>;
+  /** A file up to `maxBytes` from public addresses only. Check each redirect for a public address and any origin restriction before following it. */
+  get(
+    url: string,
+    maxBytes: number,
+    redirects?: 'same-origin',
+  ): Promise<{ bytes: Uint8Array; type: string; url: string }>;
 }
 
 /** What reading an opened file gave; `bytes` of one that is too large is its size. */

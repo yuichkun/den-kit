@@ -255,9 +255,11 @@ read-only.
 - The agent runtime holds model calls, retries, error handling, sub-agents and conversation
   state ([principle 5](principles.md#5-build-what-makes-music-not-chat-infrastructure)). It
   brings its own tools, such as searching the web and reading a page the person pastes, and
-  den-kit does not build them. Bringing something from them into the work goes through asset
-  import. Its tools that act on the person's computer or accounts, such as a shell, files or
-  connected apps, stay off.
+  den-kit does not build them. Its tools that act on the person's computer or accounts,
+  such as a shell, files or connected apps, stay off.
+- For AI asset imports, the editor accepts only exact URLs in the person's current request
+  and accepted additions. Content from the work or a search cannot grant permission.
+  The host checks that redirects stay on the same origin before following them.
 
 ## Workspace
 
