@@ -112,18 +112,17 @@ onMounted(() => sizes.observe(root.value!));
 onBeforeUnmount(() => sizes.disconnect());
 // ---- My parts: files and removing ----
 const file = ref<HTMLInputElement | null>(null);
+function reportExportFailure(error: unknown) {
+  session.toast(
+    'error',
+    error instanceof RangeError
+      ? 'Could not export My parts. The file may be too large. Your saved parts are unchanged.'
+      : 'Could not export My parts. Your saved parts are unchanged. Try again.',
+  );
+}
 async function exportMine() {
-  try {
-    const file = new Blob([await session.exportMyParts()], { type: 'application/json' });
-    saveFile('my-parts.denkit-parts.json', file);
-  } catch (error) {
-    session.toast(
-      'error',
-      error instanceof RangeError
-        ? 'Could not export My parts. The file may be too large. Your saved parts are unchanged.'
-        : 'Could not export My parts. Your saved parts are unchanged. Try again.',
-    );
-  }
+  const file = new Blob([await session.exportMyParts()], { type: 'application/json' });
+  saveFile('my-parts.denkit-parts.json', file);
 }
 async function importMine(e: Event) {
   const input = e.target as HTMLInputElement;
@@ -183,7 +182,7 @@ function removeMine(id: string) {
           data-testid="my-parts-export"
           :disabled="!mine.length"
           title="Save all My parts to a file"
-          @click="exportMine"
+          @click="exportMine().catch(reportExportFailure)"
         >
           Export…
         </button>
