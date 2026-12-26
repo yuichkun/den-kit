@@ -89,6 +89,21 @@ async function report(req: Request, refused: (report: Refusal) => void) {
   }
 }
 
+// Media elements need a single byte range to seek. Ignore malformed or multiple
+// ranges, and If-Range requests since work files have no HTTP validators.
+function byteRange(req: Request, size: number) {
+  if (req.method !== 'GET' || req.headers.has('if-range')) return null;
+  const match = req.headers.get('range')?.match(/^bytes=(\d*)-(\d*)$/i);
+  if (!match) return null;
+  const [, first, last] = match;
+  if (!first && !last) return null;
+  if (first && last && Number(last) < Number(first)) return null;
+  const start = first ? Number(first) : Math.max(0, size - Number(last));
+  if (start >= size) return 'unsatisfiable';
+  const end = first && last ? Math.min(Number(last), size - 1) : size - 1;
+  return { start, end };
+}
+
 export async function answerPart(req: Request, read: ReadPart, refused: (report: Refusal) => void) {
   const url = new URL(req.url);
   if (forbiddenDestination(req)) return empty(403);
@@ -108,12 +123,28 @@ export async function answerPart(req: Request, read: ReadPart, refused: (report:
   const file = await read(path, asset);
   if (!file) return empty(404);
   if (frame && from !== file.page) return empty(403);
-  return new Response(req.method === 'HEAD' ? null : (file.bytes as BodyInit), {
-    headers: {
-      ...workHeaders(file.origins, file.page, file.workers),
-      'allow-csp-from': file.page,
-      'content-type': file.type,
-      'content-length': String(file.bytes.byteLength),
-    },
+  const size = file.bytes.byteLength;
+  const headers = new Headers({
+    ...workHeaders(file.origins, file.page, file.workers),
+    'allow-csp-from': file.page,
+    'content-type': file.type,
+    'content-length': String(size),
   });
+  if (asset) {
+    headers.set('accept-ranges', 'bytes');
+    const range = byteRange(req, size);
+    if (range === 'unsatisfiable') {
+      headers.set('content-range', `bytes */${size}`);
+      headers.set('content-length', '0');
+      return new Response(null, { status: 416, headers });
+    }
+    if (range) {
+      const { start, end } = range;
+      const bytes = file.bytes.subarray(start, end + 1);
+      headers.set('content-range', `bytes ${start}-${end}/${size}`);
+      headers.set('content-length', String(bytes.byteLength));
+      return new Response(bytes as BodyInit, { status: 206, headers });
+    }
+  }
+  return new Response(req.method === 'HEAD' ? null : (file.bytes as BodyInit), { headers });
 }

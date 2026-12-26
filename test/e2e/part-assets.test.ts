@@ -1,11 +1,10 @@
-// A code part reads the work's files under assets/ with kit.asset, in the editor:
-// a text file (kept in the work as text, such as one a command in the workspace
-// wrote) and a stored asset (a dropped picture) both come back as URLs the part can
-// fetch. The pod is the test stand-in; the part's frame and the message protocol are
-// the real ones.
+// A code part fetches a text file and a dropped picture and seeks in a sound
+// through kit.asset in the editor. Only the pod is a test stand-in.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Frame, Page } from 'playwright';
+import { FILES_PATH } from '../../sandbox/policy.ts';
+import { toneWav } from '../../src/editor/story-tone.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 const NOTES = '{"title":"Dawn","steps":[1,2,3]}\n';
@@ -14,6 +13,18 @@ const LOGO =
 // A code part that fetches what kit.asset gives for each file and shows it.
 const READER = `import { part } from '../kit';
 export default part({ mount(root, kit) {
+  void kit.asset('assets/tone.wav').then(async url => {
+    if (!url) return;
+    const sound = new Audio(url);
+    sound.muted = true;
+    await sound.play();
+    sound.pause();
+    sound.onseeked = () => {
+      root.dataset.source = sound.currentSrc;
+      root.dataset.time = String(sound.currentTime);
+    };
+    sound.currentTime = 1.5;
+  });
   const read = async (path: string) => {
     const url = await kit.asset(path);
     if (!url) return { url: null };
@@ -65,15 +76,16 @@ after(async () => {
 
 describe("a code part reads the work's assets", () => {
   it(
-    'gets a URL for a text file under assets/ and for a stored asset, and null for anything else',
+    'fetches text and a picture, seeks in a sound and gets null for missing or private files',
     { timeout: 300000 },
     async () => {
       const { page, errors } = await openKit(h);
       await waitCompiled(page);
       const placed = await page.evaluate(
-        async ([reader, notes, logo]) => {
+        async ([reader, notes, logo, wav]) => {
           const k = (window as any).__kit;
           await k.addAssetFile(new File([logo], 'logo.svg', { type: 'image/svg+xml' }));
+          await k.addAssetFile(new File([new Uint8Array(wav)], 'tone.wav', { type: 'audio/wav' }));
           const files = Object.fromEntries(
             [...k.pod.wanted()].filter(
               ([p]: [string]) => !p.startsWith('src/kit/behaviors/') && p !== 'src/kit/controls.ts',
@@ -97,7 +109,7 @@ describe("a code part reads the work's assets", () => {
           ]);
           return { ok: result.ok, error: result.error?.message };
         },
-        [READER, NOTES, LOGO] as const,
+        [READER, NOTES, LOGO, new Uint8Array(toneWav(0.2, 3 * 48000))] as const,
       );
       assert.equal(placed.ok, true, placed.error);
       await page.click('[data-testid=view-ui]');
@@ -139,8 +151,12 @@ describe("a code part reads the work's assets", () => {
         available: true,
       });
       assert.deepEqual(initial.images, ['assets/logo.svg']);
-      assert.deepEqual(initial.paths, ['assets/logo.svg', 'assets/notes.json']);
+      assert.deepEqual(initial.paths, ['assets/logo.svg', 'assets/notes.json', 'assets/tone.wav']);
       assert.equal(initial.added.url, null);
+      const player = frame.locator('#root[data-time]');
+      const source = new URL(FILES_PATH + 'assets/tone.wav', frame.url());
+      assert.equal(await player.getAttribute('data-source'), source.href);
+      assert.equal(await player.getAttribute('data-time'), '1.5');
       const change = async (files: Record<string, string | null>) =>
         assert.equal(
           await page.evaluate(
@@ -167,7 +183,12 @@ describe("a code part reads the work's assets", () => {
       const updated = await listed(dusk);
       assert.equal(updated.called, undefined);
       assert.equal(updated.added.text, 'hello');
-      assert.deepEqual(updated.paths, ['assets/logo.svg', 'assets/none.txt', 'assets/notes.json']);
+      assert.deepEqual(updated.paths, [
+        'assets/logo.svg',
+        'assets/none.txt',
+        'assets/notes.json',
+        'assets/tone.wav',
+      ]);
       assert.notEqual(updated.url, initial.url);
       assert.equal(await frame.locator('#root').getAttribute('data-revoked'), initial.url);
       await change({ 'assets/notes.json': null, 'assets/sub/notes.json': dusk });
@@ -176,6 +197,7 @@ describe("a code part reads the work's assets", () => {
         'assets/logo.svg',
         'assets/none.txt',
         'assets/sub/notes.json',
+        'assets/tone.wav',
       ]);
       assert.equal(moved.called, undefined);
       assert.equal(frame.isDetached(), false);
