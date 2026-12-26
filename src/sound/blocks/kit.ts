@@ -624,6 +624,48 @@ export const kitStacks: NodeDef[] = [
     }),
   },
   {
+    type: 'kit.stackSpread',
+    kind: 'prim',
+    title: 'Spread of a copy',
+    category: 'math',
+    palette: 'never',
+    stack: false,
+    summary: 'Moves a signal and its reference knob together through a stack inside a part.',
+    config: [
+      { id: 'min', kind: 'number', min: -BIG, max: BIG },
+      { id: 'max', kind: 'number', min: -BIG, max: BIG },
+      { id: 'integer', kind: 'boolean', default: false },
+    ],
+    inputs: [
+      audio('in'),
+      sig('base', 0, -BIG, BIG),
+      sig('scale', 1, 0, BIG),
+      sig('linearDraw', 0, 0, 1),
+      sig('logDraw', 0, 0, BIG),
+      sig('offset', 0, -2 * BIG, 2 * BIG),
+    ],
+    outputs: [out(), out('knob')],
+    prim: (i, node) => {
+      // Round and bound both inputs at the preceding knob. When they match,
+      // Draw sees zero distance or a ratio of one at every sample of an edit.
+      const { min, max, integer } = node.config;
+      const knob = (value: string) => {
+        let v = integer ? `${value}.add(0.5).floor()` : value;
+        if (typeof min === 'number') v += `.max(${lit(min)})`;
+        if (typeof max === 'number') v += `.min(${lit(max)})`;
+        return v;
+      };
+      const x = knob(i.in!),
+        b = knob(i.base!);
+      const divisor = `select(${b}.gt(0), ${b}, f32(1))`;
+      const logDraw = `select(${x}.eq(${b}).or(${b}.lte(0)), ${i.logDraw}, ${x}.mul(${i.logDraw}).div(${divisor}))`;
+      return {
+        out: `${x}.mul(${i.scale}).add(${x}.sub(${b}).mul(${i.linearDraw})).add(${logDraw}).add(${i.offset})`,
+        knob: `${b}.mul(${i.scale}).add(${i.logDraw}).add(${i.offset})`,
+      };
+    },
+  },
+  {
     type: 'kit.stackSum',
     kind: 'prim',
     title: 'Sum of copies',

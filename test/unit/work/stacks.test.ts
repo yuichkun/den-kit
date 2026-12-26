@@ -89,6 +89,7 @@ describe('the rules of a stack', () => {
       'ui.knob',
       'kit.comment',
       'kit.splay',
+      'kit.stackSpread',
       'kit.stackSum',
       'kit.partIn',
       'nope.missing',
@@ -517,15 +518,21 @@ describe('expanding copies', () => {
         const id = Object.values(flat.edges).find(e => e.to.node === node && e.to.port === port)!
           .from.node;
         if (id === 'v1') return values.v1_value!;
-        if (flat.nodes[id]!.type === 'kit.map') {
-          const min = values[`${id}_inMin`]!,
-            max = values[`${id}_inMax`]!;
-          const t = (input(id, 'in') - min) / (max - min);
-          return (1 - t) * values[`${id}_outMin`]! + t * values[`${id}_outMax`]!;
-        }
-        if (flat.nodes[id]!.type === 'kit.clamp')
-          return Math.min(values[`${id}_max`]!, Math.max(values[`${id}_min`]!, input(id, 'in')));
-        return input(id, 'in') * values[`${id}_scale`]! + values[`${id}_offset`]!;
+        const helper = flat.nodes[id]!;
+        expect(helper.type).toBe('kit.stackSpread');
+        const source = (port: string) =>
+          Object.values(flat.edges).find(e => e.to.node === id && e.to.port === port)?.from;
+        const signal = input(id, 'in');
+        if (source('in')!.node === 'v1') expect(values[`${id}_base`]).toBe(signal);
+        else expect(source('base')).toEqual({ node: source('in')!.node, port: 'knob' });
+        // The two inputs match, so their distance is zero and their ratio is one.
+        const clipped = Math.max(
+          Number(helper.config.min ?? -Infinity),
+          Math.min(signal, Number(helper.config.max ?? Infinity)),
+        );
+        return (
+          clipped * values[`${id}_scale`]! + values[`${id}_logDraw`]! + values[`${id}_offset`]!
+        );
       };
       const filters = Object.values(flat.nodes).filter(n => n.type === 'den.stateVariableFilter');
       expect(filters).toHaveLength(8);
@@ -991,7 +998,7 @@ describe('weight instead of a node count', () => {
     expect(v.issues.find(i => i.code === 'too-big')).toMatchObject({ severity: 'error' });
     expect(generate(huge, catalog).source).toBe('');
   });
-  it('counts scales and sums towards the expansion cap in either cable order', () => {
+  it('counts spread helpers and sums towards the expansion cap in either cable order', () => {
     const part = apply(
       emptyDocument('bank'),
       {
@@ -1010,7 +1017,7 @@ describe('weight instead of a node count', () => {
       from: { node: 'v1', port: 'out' },
       to: { node: 'bank1', port: 'b' },
     }).doc;
-    // 999 copies, 999 scales, Value and Out fit exactly until the first sum.
+    // 999 copies, 999 spread helpers, Value and Out fit exactly until the first sum.
     const output = Object.values(wired.edges).find(e => e.to.node === 'out1')!;
     const open = apply(wired, { op: 'disconnect', id: output.id }).doc;
     expect(flatten(open, catalog).issues).toEqual([]);

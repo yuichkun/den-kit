@@ -110,38 +110,29 @@ export function spreadShape(
   port: PortDef,
   base: number,
   path: readonly number[] = [k],
-): { scale: number; offset: number } {
+) {
   const log = port.scale === 'log';
+  const same = { scale: 1, linearDraw: 0, logDraw: 0, offset: 0 };
   switch (spread.kind) {
     case 'range':
     case 'random': {
       const t = spread.kind === 'range' ? position(k, n) : 2 * random01(spread.seed ?? 1, path) - 1;
       const offset = (spread.amount ?? 0) * t;
-      return log ? { scale: 2 ** offset, offset: 0 } : { scale: 1, offset };
+      return log ? { ...same, scale: 2 ** offset } : { ...same, offset };
     }
     case 'harmonic':
-      return { scale: k + 1, offset: 0 };
+      return { ...same, scale: k + 1 };
     case 'each': {
       const v = spread.values?.[k];
-      if (v === undefined || !Number.isFinite(v)) return { scale: 1, offset: 0 };
+      if (v === undefined || !Number.isFinite(v)) return same;
+      // The drawing is the value at the reference knob. Preserve the
+      // distance from it on a linear dial, the ratio on a positive log dial.
       return log && base > 0 && v > 0
-        ? { scale: v / base, offset: 0 }
-        : { scale: 1, offset: v - base };
+        ? { ...same, scale: 0, logDraw: v }
+        : { ...same, scale: 0, linearDraw: 1, offset: v };
     }
   }
-  return { scale: 1, offset: 0 };
-}
-
-/**
- * Map a unit interval by the spread. A log drawing can multiply by more
- * than Map's output limit, so shorten its input span in proportion. Keep
- * the span positive even as the four AudioParams glide between patterns.
- */
-export function spreadMap({ scale, offset }: { scale: number; offset: number }, limit: number) {
-  if (scale > limit) return { inMin: 0, inMax: limit / scale, outMin: 0, outMax: limit };
-  if (offset + scale > limit)
-    return { inMin: -1, inMax: 0, outMin: offset - scale, outMax: offset };
-  return { inMin: 0, inMax: 1, outMin: offset, outMax: offset + scale };
+  return same;
 }
 
 /** The furthest a spread may reach, either way: 10 octaves on a log knob, the knob's whole range otherwise. */

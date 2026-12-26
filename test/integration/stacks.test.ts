@@ -226,21 +226,18 @@ describe('copies sound like the same modules built by hand', () => {
       { op: 'addNode', node: { id: 'v1', type: 'kit.value', values: { value } } },
       { op: 'connect', from: { node: 'v1', port: 'out' }, to: { node: 'bank1', port: 'value' } },
     );
-  const draw = (value: number): Intent => ({
+  const draw = (value: number, node = 'level1'): Intent => ({
     op: 'setSpread',
-    node: 'level1',
+    node,
     port: 'value',
     spread: { kind: 'each', values: [value, value] },
   });
-  it('keeps a log spread steady through the glide from Harmonic to Draw and back', async () => {
-    const harmonic = drive(bank(0, { min: 0, max: 1, scale: 'log' }), 0.4);
-    const drawn = apply(harmonic, draw(0.2));
+  const steadyGlide = async (a: PatchDocument, b: PatchDocument, expected: number) => {
     const rate = 48000,
       frames = 4096;
-    // Both endpoints sum to (0.4 + 0.8) / √2. Check every sample of the AudioParam glide.
     for (const [from, to] of [
-      [harmonic, drawn],
-      [drawn, harmonic],
+      [a, b],
+      [b, a],
     ] as const) {
       const g = generate(from, catalog);
       expect(generate(to, catalog).hash).toBe(g.hash);
@@ -262,9 +259,58 @@ describe('copies sound like the same modules built by hand', () => {
         params,
       });
       const left = result.outputs.main![0]!;
-      expect(Math.min(...left)).toBeCloseTo(1.2 / Math.sqrt(2), 5);
-      expect(Math.max(...left)).toBeCloseTo(1.2 / Math.sqrt(2), 5);
+      expect(Math.min(...left)).toBeCloseTo(expected, 5);
+      expect(Math.max(...left)).toBeCloseTo(expected, 5);
       expect(result.events.some(e => e.name === 'kitHealth')).toBe(false);
+    }
+  };
+  it('keeps a log spread steady through the glide from Harmonic to Draw and back', async () => {
+    const harmonic = drive(bank(0, { min: 0, max: 1, scale: 'log' }), 0.4);
+    // Both endpoints sum to (0.4 + 0.8) / √2.
+    await steadyGlide(harmonic, apply(harmonic, draw(0.2)), 1.2 / Math.sqrt(2));
+  });
+  it('tracks the moving reference throughout an outer Range edit, even across a limit', async () => {
+    const range = (amount: number): Intent => ({
+      op: 'setSpread',
+      node: 'bank1',
+      port: 'value',
+      spread: { kind: 'range', amount },
+    });
+    for (const max of [30, 1]) {
+      const log = apply(
+        drive(bank(0.02, { min: 0.00001, max, scale: 'log' }), 0.02),
+        draw(0.2),
+        { op: 'setCount', node: 'bank1', count: 2 },
+        range(0),
+      );
+      await steadyGlide(log, apply(log, range(10)), 0.4);
+    }
+    const linear = apply(
+      drive(bank(32768.1, { min: 0, max: 40000 }), 32768.1),
+      draw(0),
+      { op: 'setCount', node: 'bank1', count: 2 },
+      range(0),
+    );
+    await steadyGlide(linear, apply(linear, range(39000)), 0);
+  });
+  it('draws an exact zero and crosses both signed limits inside nested parts', async () => {
+    for (const [value, drawn] of [
+      [32768.1, 0],
+      [-1e6, 1e6],
+      [1e6, -1e6],
+    ] as const) {
+      const plain = apply(
+        bank(value, { min: -1e6, max: 1e6 }),
+        { op: 'setCount', node: 'level1', count: 1 },
+        { op: 'makePart', ids: ['level1'], name: 'Inner' },
+        { op: 'setCount', node: 'inner1', count: 2 },
+        draw(drawn, 'inner1'),
+      );
+      const face = apply(plain, ...faceIntents(plain, catalog, 'bank1').intents);
+      const reference = (await render(plain))[0]!;
+      expect(peak(reference)).toBe(Math.fround(Math.abs(drawn) * Math.sqrt(2)));
+      for (const patch of [face, drive(plain, value)])
+        expect(difference((await render(patch))[0]!, reference)).toBe(0);
     }
   });
   it('rounds the outer copy before applying the inner harmonic to an integer', async () => {
