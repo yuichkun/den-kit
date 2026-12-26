@@ -18,7 +18,7 @@ import {
 } from '../../../src/ai/llm-spec.ts';
 import { describePlugin, uiReference } from '../../../src/ai/plugin-tools.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
-import type { PartReport } from '../../../src/workspace/pod-session.ts';
+import type { Land, PartReport, ReadBack } from '../../../src/workspace/pod-session.ts';
 import { AiRequests } from '../../../src/ai/requests.ts';
 import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
 import { testSession } from '../../helpers/test-session.ts';
@@ -43,19 +43,21 @@ function fakePod(
     off: null as null | { reason: string; fix?: string },
     ensured: 0,
   };
-  const pod: PodAccess = {
+  const pod: PodAccess & { keepChanges(land: Land): Promise<ReadBack> } = {
     unavailable: () => state.off,
     ensure: async () => {
       state.ensured++;
     },
-    bash: async command => {
+    bash: async (command, _timeoutMs, land) => {
       state.commands.push(command);
       const r = run(command, state.files);
-      return { exitCode: r.exitCode, output: r.output, timedOut: !!r.timedOut, ms: 12 };
+      const result = { exitCode: r.exitCode, output: r.output, timedOut: !!r.timedOut, ms: 12 };
+      return { result, ...(await pod.keepChanges(land)) };
     },
     readFile: async path => state.files[path] ?? null,
-    writeFile: async (path, text) => {
+    writeFile: async (path, text, land) => {
       state.files[path] = text;
+      return pod.keepChanges(land);
     },
     keepChanges: async land => {
       const out: Record<string, string | null> = {};
@@ -412,7 +414,10 @@ describe('pod tools', () => {
 });
 
 describe('reading a project file counts as reading it', () => {
-  function request(run?: Parameters<typeof fakePod>[1], keep?: PodAccess['keepChanges']) {
+  function request(
+    run?: Parameters<typeof fakePod>[1],
+    keep?: ReturnType<typeof fakePod>['pod']['keepChanges'],
+  ) {
     const session = testSession();
     session.loadStarter('bass');
     const { pod, state } = fakePod({}, run);

@@ -54,7 +54,7 @@ import { checkPlugin, formatPluginIssue } from '../screen/checks.ts';
 import type { LookResult } from '../screen/look.ts';
 
 import type { ToolOutput } from '../host/ai.ts';
-import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
+import type { Land, PodAccess, ReadBack } from '../workspace/pod-session.ts';
 import { isText, isTextPath, textFiles } from '../work/files.ts';
 import { describeKey, fileOf, type ChangeKey } from '../work/changes.ts';
 import { MAX_TEXT, fieldOf, joinLines, shown, within, type Line, type Mark } from './shown.ts';
@@ -1148,9 +1148,12 @@ export class LlmWorkspace {
   }
 
   /** Read the project back and keep what changed in the work (one step of this request): what reading back did, and a line for the model. */
-  private async keepProject(pod: PodAccess, what: string): Promise<ReadBack & { line: string }> {
+  private async keepProject<T extends ReadBack>(
+    what: string,
+    run: (land: Land) => Promise<T>,
+  ): Promise<T & { line: string }> {
     let moved = false;
-    const back = await pod.keepChanges(intents => {
+    const back = await run(intents => {
       // Who holds the screen project may have changed while the command ran.
       const held = this.deps.project?.();
       if (held) return { ok: false, message: held };
@@ -1182,6 +1185,7 @@ export class LlmWorkspace {
         );
       }
     }
+    if (refused && !paths.length) lines.push(refused);
     if (skipped.length) lines.push(`Not kept: ${skipped.slice(0, 10).join('; ')}.`);
     return { ...back, line: lines.join('\n') };
   }
@@ -1299,11 +1303,15 @@ export class LlmWorkspace {
     const pod = await this.pod();
     if (!('bash' in pod)) return pod;
     const seconds = Math.min(600, Math.max(1, timeoutS ?? 120));
-    const r = await pod.bash(command, seconds * 1000);
-    this.steps.push(
-      `ran \`${command.length > 48 ? `${command.slice(0, 47)}…` : command}\`${r.exitCode === 0 ? '' : ` (exit ${r.exitCode ?? 'none'})`}`,
-    );
-    const kept = await this.keepProject(pod, `ran ${command.slice(0, 40)}`);
+    const kept = await this.keepProject(`ran ${command.slice(0, 40)}`, async land => {
+      const back = await pod.bash(command, seconds * 1000, land);
+      const r = back.result;
+      this.steps.push(
+        `ran \`${command.length > 48 ? `${command.slice(0, 47)}…` : command}\`${r.exitCode === 0 ? '' : ` (exit ${r.exitCode ?? 'none'})`}`,
+      );
+      return back;
+    });
+    const r = kept.result;
     const news = await this.partNews(pod, kept.line.startsWith('Kept') ? 1500 : 0);
     const status = r.timedOut
       ? `stopped after ${seconds} s (give timeout_s for longer commands, up to 600)`
@@ -1384,14 +1392,15 @@ export class LlmWorkspace {
         success: false,
         text: "src/kit/controls.ts is made by den-kit from the patch (the controls and their ranges); change the patch's controls instead.",
       };
-    await pod.writeFile(p.path, content);
-    const kept = await this.keepProject(pod, `wrote ${p.path}`);
+    const kept = await this.keepProject(`wrote ${p.path}`, land =>
+      pod.writeFile(p.path, content, land),
+    );
+    if (kept.refused) return { success: false, text: kept.line };
+    const skipped = kept.skipped.find(s => s.startsWith(`${p.path} (`));
+    if (skipped) return { success: false, text: `Not kept: ${skipped}.` };
     const news = await this.partNews(pod, p.path.startsWith('src/') ? 1500 : 0);
-    // It fails when the work refused the file or left it out; one the work already has as written is fine.
-    const done =
-      p.path in kept.changes ? !kept.refused : !kept.skipped.some(s => s.startsWith(`${p.path} (`));
     return {
-      success: done,
+      success: true,
       text: [
         `Wrote ${p.path} (${content.split('\n').length} lines).`,
         kept.line,

@@ -1,11 +1,11 @@
-// Reading the project back when the work refuses what changed: the project's text
-// files go back to the work's version, so the preview shows the work and no later
-// read-back keeps what was refused.
+// Reading text files back from the pod: what a command changed, what the person
+// saved while it ran, and what stays in the work when a change cannot be kept.
 import { shallowRef } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { starter } from '../../../src/work/starters.ts';
-import { applyIntents } from '../../../src/work/ops.ts';
+import { applyIntents, type Intent } from '../../../src/work/ops.ts';
+import { textFiles, WORK_LIMITS } from '../../../src/work/files.ts';
 import type { PodHost, PodRunResult } from '../../../src/host/workspace.ts';
 import { PodSession, type WorkspaceSession } from '../../../src/workspace/pod-session.ts';
 import { kitFiles } from '../../../src/screen/kit-files.ts';
@@ -21,15 +21,20 @@ afterEach(() => {
 });
 
 /** A pod whose disk is a map: it lists the project's files (as git does, without .git) and removes files; other commands just succeed. */
-function harness(project: Record<string, string>) {
+async function harness(project: Record<string, string>) {
   const doc = applyIntents(
     starter('bass', catalog),
     [{ op: 'setProjectFiles', files: project }],
     catalog,
   ).doc;
+  const live = shallowRef(doc);
   const session = {
     catalog,
-    doc: shallowRef(doc),
+    doc: live,
+    commit(intents: Intent[]) {
+      live.value = applyIntents(live.value, intents, catalog).doc;
+      return { ok: true };
+    },
     assets: { read: async () => null },
     soundAssets: () => [],
   } as unknown as WorkspaceSession;
@@ -49,6 +54,10 @@ function harness(project: Record<string, string>) {
             .filter(p => !p.startsWith('.git/') && !p.startsWith('node_modules/'))
             .join('\n'),
         );
+      if (command.includes('fs.lstatSync')) {
+        const paths = [...command.matchAll(/'([^']*)'/g)].slice(1).map(m => m[1]);
+        return success(paths.flatMap((path, i) => (files.has(dir + path) ? [] : [i])).join('\n'));
+      }
       if (command.startsWith('rm -f -- '))
         for (const [, path] of command.matchAll(/'([^']*)'/g)) files.delete(`${dir}${path}`);
       return success();
@@ -76,15 +85,113 @@ function harness(project: Record<string, string>) {
     kitFiles(),
   );
   pods.push(pod);
-  return { pod, files };
+  const ready = pod.ensure();
+  await vi.advanceTimersByTimeAsync(1000);
+  await ready;
+  return { pod, files, host, session, work: () => textFiles(live.value.files) };
 }
 
 describe('reading the project back', () => {
+  it.each(['you', 'ai'] as const)(
+    'keeps edits made while a second command runs for %s',
+    async who => {
+      const { pod, host, session, work } = await harness({ 'a.ts': 'one', 'b.ts': 'two' });
+      const run = host.run;
+      host.run = async (command, options) => {
+        if (command === 'second') {
+          session.commit([
+            { op: 'setProjectFiles', files: { 'a.ts': 'saved', 'b.ts': null, 'c.ts': 'new' } },
+          ]);
+        }
+        return run(command, options);
+      };
+      const first = pod.runForYou('first');
+      const second =
+        who === 'you'
+          ? pod.runForYou('second')
+          : pod.access().bash('second', 1000, () => {
+              throw Error('No command changes to keep');
+            });
+      expect(await first).toMatchObject({ changed: [], skipped: [] });
+      expect(await second).toMatchObject(
+        who === 'you' ? { changed: [], skipped: [] } : { changes: {}, skipped: [] },
+      );
+      expect(work()).toEqual({ 'a.ts': 'saved', 'c.ts': 'new' });
+      expect(await pod.readFile('a.ts')).toBe('saved');
+      expect(await pod.readFile('b.ts')).toBeNull();
+      expect(await pod.readFile('c.ts')).toBe('new');
+    },
+  );
+
+  it('keeps a save made while the command’s changes are being read', async () => {
+    const { pod, files, host, session, work } = await harness({ 'a.ts': 'one' });
+    files.set(pod.projectDir + '/a.ts', 'command');
+    const read = host.readFile;
+    host.readFile = async path => {
+      if (path.endsWith('/a.ts')) {
+        host.readFile = read;
+        session.commit([{ op: 'setProjectFiles', files: { 'a.ts': 'saved' } }]);
+      }
+      return read(path);
+    };
+    const result = await pod.runForYou('update');
+    expect(result.changed).toEqual([]);
+    expect(result.skipped).toEqual([expect.stringContaining('a.ts changed in the work')]);
+    expect(work()['a.ts']).toBe('saved');
+    expect(await pod.readFile('a.ts')).toBe('saved');
+  });
+
+  it('leaves an AI write to its own conflict check before a queued Terminal command', async () => {
+    const { pod, work } = await harness({ 'a.ts': 'saved' });
+    const write = pod.access().writeFile('a.ts', 'AI', () => ({ ok: false, message: 'Conflict.' }));
+    const next = pod.runForYou('ls');
+    expect(await write).toMatchObject({ changes: { 'a.ts': 'changed' }, refused: 'Conflict.' });
+    expect((await next).changed).toEqual([]);
+    expect(work()['a.ts']).toBe('saved');
+    expect(await pod.readFile('a.ts')).toBe('saved');
+  });
+
+  it('reports each command’s own changes when two commands are queued together', async () => {
+    const { pod, files, host, work } = await harness({ 'a.ts': 'one', 'b.ts': 'two' });
+    const run = host.run;
+    host.run = async (command, options) => {
+      if (command === 'first') files.set(pod.projectDir + '/a.ts', 'changed');
+      if (command === 'second') {
+        files.delete(pod.projectDir + '/b.ts');
+        files.set(pod.projectDir + '/c.ts', 'three');
+      }
+      return run(command, options);
+    };
+    const first = pod.runForYou('first');
+    const second = pod.runForYou('second');
+    expect((await first).changed).toEqual(['a.ts']);
+    expect((await second).changed.sort()).toEqual(['b.ts', 'c.ts']);
+    expect(work()).toEqual({ 'a.ts': 'changed', 'c.ts': 'three' });
+  });
+
+  it('keeps unreadable text, restores rejected writes, and leaves unchanged text alone', async () => {
+    const original = { 'a.ts': 'one', 'b.ts': 'two', 'c.ts': 'three', 'd.ts': 'a \uFFFD' };
+    const { pod, host, files, work } = await harness(original);
+    files.set(pod.projectDir + '/a.ts', 'x'.repeat(WORK_LIMITS.textBytes + 1));
+    files.set(pod.projectDir + '/b.ts', 'a\0b');
+    const read = host.readFile;
+    host.readFile = async path => (path.endsWith('/c.ts') ? null : read(path));
+    const result = await pod.runForYou('check');
+    expect(result.changed).toEqual([]);
+    expect(result.skipped).toEqual([
+      'a.ts (over 1 MB)',
+      expect.stringContaining('b.ts (not text'),
+      'c.ts (could not be read)',
+    ]);
+    expect(work()).toEqual(original);
+    host.readFile = read;
+    for (const [path, text] of Object.entries(original))
+      expect(await pod.readFile(path)).toBe(text);
+    expect(await pod.runForYou('check again')).toMatchObject({ changed: [], skipped: [] });
+  });
+
   it("when the work refuses what changed, the project's text files go back to the work's, and nothing of it lands later", async () => {
-    const { pod, files } = harness({ 'src/main.ts': 'work\n', 'src/gone.ts': 'stays\n' });
-    const ready = pod.ensure();
-    await vi.advanceTimersByTimeAsync(1000);
-    await ready;
+    const { pod, files } = await harness({ 'src/main.ts': 'work\n', 'src/gone.ts': 'stays\n' });
     const at = (path: string) => `${pod.projectDir}/${path}`;
     expect(files.get(at('src/main.ts'))).toBe('work\n');
     // A command changes one file, makes one and deletes one.

@@ -82,11 +82,14 @@ export interface PodAccess {
   unavailable(): { reason: string; fix?: string } | null;
   /** Started and in step with the work (the first call boots it: up to a few minutes on a fresh pod). */
   ensure(): Promise<void>;
-  bash(command: string, timeoutMs: number): Promise<PodRunResult>;
+  /** Each command or write and its read-back share one place in the queue and one author. */
+  bash(
+    command: string,
+    timeoutMs: number,
+    land: Land,
+  ): Promise<ReadBack & { result: PodRunResult }>;
   readFile(path: string): Promise<string | null>;
-  writeFile(path: string, text: string): Promise<void>;
-  /** Read the project back and keep what changed in the work through `land`, as one step; what the work refuses goes back to the work's version. */
-  keepChanges(land: Land): Promise<ReadBack>;
+  writeFile(path: string, text: string, land: Land): Promise<ReadBack>;
   /** The project's folder in the pod. */
   projectDir(): string;
   /** The code parts on the plugin as they reported (element id → report). */
@@ -201,8 +204,8 @@ export class PodSession {
   private knownAssets = new Map<string, string>();
   /** Null until the initial file cleanup and git initialization have run on this disk. */
   private repository: boolean | null = null;
-  /** A command or the AI wrote in the project after it was last read back. */
-  private unread = false;
+  /** Null after read-back. While changes are pending, include explicit writes even if git ignores them. */
+  private unread: Set<string> | null = null;
   private installedFor: string | null = null;
   private builder: PodProcess | null = null;
   private builderStart: Promise<void> | null = null;
@@ -357,7 +360,7 @@ export class PodSession {
     this.parts.value = {};
     this.log.value = [];
     this.builderOutput.value = '';
-    this.unread = false;
+    this.unread = null;
     this.installedFor = null;
     this.installFailed = false;
     this.timings.value = {};
@@ -659,78 +662,87 @@ export class PodSession {
   async keepChanges(land: Land): Promise<ReadBack> {
     if (!this.host || this.otherWork())
       return { changes: {}, skipped: [], refused: 'The work changed.' };
+    return this.enqueue(() => this.keep(land));
+  }
+
+  /** Already in the queue, before another command can change the same files. */
+  private async keep(land?: Land): Promise<ReadBack> {
+    if (!land) return { changes: {}, skipped: [] };
+    if (this.otherWork()) return { changes: {}, skipped: [], refused: 'The work changed.' };
     const work = this.work;
-    return this.enqueue(async () => {
-      this.unread = false;
-      const doc = this.session.doc.value;
-      const { files, assets, skipped } = await this.readBack(doc);
-      const base = textFiles(doc.files);
-      const stored = assetsOf(doc.files);
-      const changes: Record<string, FileChange> = {};
-      // What a new asset may be a copy of: the work's assets before this command, and those it changed, as changed.
-      const copied = [
-        ...Object.values(stored),
-        ...[...assets].flatMap(([path, asset]) =>
-          asset && stored[path] ? [{ ...asset, source: stored[path].source }] : [],
-        ),
-      ];
-      const intents: Intent[] = [...assets]
-        .filter(([, asset]) => !asset)
-        .map(([path]): Intent => ({ op: 'removeAsset', id: path }));
-      if (Object.keys(files).length) intents.push({ op: 'setProjectFiles', files });
-      for (const [path, text] of Object.entries(files))
-        changes[path] = text === null ? 'deleted' : path in base ? 'changed' : 'new';
-      for (const [path, asset] of assets) {
-        changes[path] = !asset ? 'deleted' : stored[path] ? 'changed' : 'new';
-        if (!asset) continue;
-        if (stored[path])
-          intents.push({
-            op: 'replaceAsset',
-            id: path,
-            contents: {
-              hash: asset.hash!,
-              bytes: asset.bytes,
-              width: asset.width,
-              height: asset.height,
-            },
-          });
-        else {
-          const source = await this.sourceOf(asset, copied);
-          intents.push({ op: 'addAsset', asset: { ...asset, ...(source ? { source } : {}) } });
-        }
+    const doc = this.session.doc.value;
+    const { files, assets, skipped } = await this.readBack(doc);
+    this.unread = null;
+    const base = textFiles(doc.files);
+    const stored = assetsOf(doc.files);
+    const changes: Record<string, FileChange> = {};
+    // What a new asset may be a copy of: the work's assets before this command, and those it changed, as changed.
+    const copied = [
+      ...Object.values(stored),
+      ...[...assets].flatMap(([path, asset]) =>
+        asset && stored[path] ? [{ ...asset, source: stored[path].source }] : [],
+      ),
+    ];
+    const intents: Intent[] = [...assets]
+      .filter(([, asset]) => !asset)
+      .map(([path]): Intent => ({ op: 'removeAsset', id: path }));
+    if (Object.keys(files).length) intents.push({ op: 'setProjectFiles', files });
+    for (const [path, text] of Object.entries(files))
+      changes[path] = text === null ? 'deleted' : path in base ? 'changed' : 'new';
+    for (const [path, asset] of assets) {
+      changes[path] = !asset ? 'deleted' : stored[path] ? 'changed' : 'new';
+      if (!asset) continue;
+      if (stored[path])
+        intents.push({
+          op: 'replaceAsset',
+          id: path,
+          contents: {
+            hash: asset.hash!,
+            bytes: asset.bytes,
+            width: asset.width,
+            height: asset.height,
+          },
+        });
+      else {
+        const source = await this.sourceOf(asset, copied);
+        intents.push({ op: 'addAsset', asset: { ...asset, ...(source ? { source } : {}) } });
       }
-      if (Object.keys(files).some(shown)) this.reloads.value++;
-      if (!intents.length) return { changes, skipped };
-      if (this.work !== work || this.otherWork())
-        return { changes: {}, skipped, refused: 'The work changed.' };
-      const landed = land(intents);
-      if (!landed.ok) {
-        await this.putBack([...assets.keys()]);
-        await this.putBackText(files);
-        return { changes, skipped, refused: landed.message };
-      }
-      // readBack has already recorded these bytes in known. The next document
-      // sync will skip them, so install an accepted manifest before the next command.
-      if (typeof files['package.json'] === 'string')
-        await this.install(false).catch(() => undefined);
-      // The project holds the work's assets as den-kit would have written them.
-      const before = [...this.knownAssets.keys()].sort().join('\n');
-      for (const [path, asset] of assets)
-        if (asset) this.knownAssets.set(path, assetSource(asset));
-        else this.knownAssets.delete(path);
-      if ([...this.knownAssets.keys()].sort().join('\n') !== before) await this.excludeAssets();
-      await this.indexAssets(
-        [...assets].filter(([, a]) => a).map(([p]) => p),
-        [...assets].filter(([, a]) => !a).map(([p]) => p),
-      );
-      return { changes, skipped };
-    });
+    }
+    if (Object.keys(files).some(shown)) this.reloads.value++;
+    if (!intents.length) return { changes, skipped };
+    if (this.work !== work || this.otherWork())
+      return { changes: {}, skipped, refused: 'The work changed.' };
+    // Reading files and checking assets can take time. Do not overwrite a save made during that wait.
+    const live = this.session.doc.value;
+    const current = live.files === doc.files ? base : textFiles(live.files);
+    const conflict = Object.keys(files).find(path => current[path] !== base[path]);
+    const landed = conflict
+      ? { ok: false, message: `${conflict} changed in the work while reading the project.` }
+      : land(intents);
+    if (!landed.ok) {
+      await this.putBack([...assets.keys()]);
+      await this.putBackText(Object.keys(files));
+      return { changes, skipped, refused: landed.message };
+    }
+    // readBack has already recorded these bytes in known. The next document
+    // sync will skip them, so install an accepted manifest before the next command.
+    if (typeof files['package.json'] === 'string') await this.install(false).catch(() => undefined);
+    // The project holds the work's assets as den-kit would have written them.
+    const before = [...this.knownAssets.keys()].sort().join('\n');
+    for (const [path, asset] of assets)
+      if (asset) this.knownAssets.set(path, assetSource(asset));
+      else this.knownAssets.delete(path);
+    if ([...this.knownAssets.keys()].sort().join('\n') !== before) await this.excludeAssets();
+    await this.indexAssets(
+      [...assets].filter(([, a]) => a).map(([p]) => p),
+      [...assets].filter(([, a]) => !a).map(([p]) => p),
+    );
+    return { changes, skipped };
   }
 
   /**
    * What differs between the project and `doc`: text files (null for deleted ones), checked assets (their new
-   * contents, null for removed ones), and what was left out and why. What a command did to an asset that is left
-   * out is put back here.
+   * contents, null for removed ones), and what was left out and why. Rejected edits are put back here.
    */
   private async readBack(doc: PatchDocument): Promise<{
     files: Record<string, string | null>;
@@ -738,8 +750,9 @@ export class PodSession {
     skipped: string[];
   }> {
     const host = this.host!;
-    // While the work has no sources, the pod holds the template: it all becomes the work's.
     const base = textFiles(doc.files);
+    // While the work has no sources, the pod holds the template: it all becomes the work's.
+    const template = Object.keys(base).length ? undefined : templateFiles();
     const stored = assetsOf(doc.files);
     const files: Record<string, string | null> = {};
     const assets = new Map<string, AssetMeta | null>();
@@ -761,11 +774,15 @@ export class PodSession {
     const listed = await host.run(LIST_FILES, { cwd: this.projectDir, timeoutMs: 60_000 });
     const made: string[] = [];
     const gone: string[] = [];
-    const seen = new Set<string>();
-    for (const line of listed.output.split('\n')) {
-      const path = line.trim().replace(/^\.\//, '');
+    // Git discovers new files. An ignore rule or a cut-off listing cannot hide a file we wrote.
+    const paths = new Set(this.unread);
+    for (const line of listed.output.split('\n')) paths.add(line.trim().replace(/^\.\//, ''));
+    for (const path of this.known.keys()) paths.add(path);
+    const unreadable: string[] = [];
+    const rejected: string[] = [];
+    for (const path of paths) {
       // The work's stored assets were read through den-kit's index above.
-      if (!path || seen.has(path) || stored[path] || this.knownAssets.has(path)) continue;
+      if (!path || stored[path] || this.knownAssets.has(path)) continue;
       if (isGenerated(path)) {
         const own = this.generated(path);
         const text = await host.readFile(`${this.projectDir}/${path}`);
@@ -782,7 +799,9 @@ export class PodSession {
         continue;
       }
       // A file under assets/ whose name is not a text file's is a new asset.
-      const fresh = path.startsWith(ASSETS) && !isTextPath(path) && !(path in base);
+      const known = this.known.get(path);
+      const textPath = isTextPath(path);
+      const fresh = path.startsWith(ASSETS) && !textPath && known === undefined && !(path in base);
       const bad = checkPath(path);
       if (bad) {
         if (fresh) gone.push(path);
@@ -797,37 +816,66 @@ export class PodSession {
         made.push(path);
         continue;
       }
-      if (!isTextPath(path)) {
-        // Kept as it is in the work, when the work has it as text (a work file made elsewhere).
-        seen.add(path);
-        if (path in base && (await host.readFile(`${this.projectDir}/${path}`)) === base[path])
-          continue;
+      if (!textPath && known === undefined) {
         skipped.push(
           `${path} (outside assets/, den-kit keeps only text files, with names such as .ts, .js, .json or .md: rename it, or put a picture, sound or other asset under assets/)`,
         );
         continue;
       }
       const text = await host.readFile(`${this.projectDir}/${path}`);
-      if (text === null) continue;
-      if (binary(text)) {
+      if (text === null) {
+        if (known !== undefined || this.unread?.has(path)) unreadable.push(path);
+        continue;
+      }
+      // The work may already have an edit, addition or deletion waiting to be written.
+      // Only a difference from the pod's last copy can belong to the command.
+      if (text === known && template?.[path] !== text && !this.unread?.has(path)) continue;
+      if (text === base[path]) {
+        this.known.set(path, text);
+        continue;
+      }
+      if ((template ?? base)[path] !== known) {
+        skipped.push(`${path} (edited in the work while the command ran)`);
+      } else if (!textPath) {
+        skipped.push(`${path} (its name is not a text file's)`);
+      } else if (binary(text)) {
         skipped.push(
           `${path} (not text, though its name is a text file's: pictures, fonts and sounds go under assets/, named by their kind, such as .png or .wav)`,
         );
-        continue;
-      }
-      if (byteLength(text) > WORK_LIMITS.textBytes) {
+      } else if (byteLength(text) > WORK_LIMITS.textBytes) {
         skipped.push(`${path} (over ${WORK_LIMITS.textBytes / 1024 / 1024} MB)`);
+      } else {
+        this.known.set(path, text);
+        files[path] = text;
         continue;
       }
-      seen.add(path);
-      this.known.set(path, text);
-      if (base[path] !== text) files[path] = text;
+      if (known !== undefined) rejected.push(path);
     }
-    for (const path of Object.keys(base))
-      if (!seen.has(path)) {
-        files[path] = null;
+    await this.putBackText(rejected);
+    // A failed read can also mean permission denied. Ask which entries are missing,
+    // by number so even a whole work's worth of long paths fits in the command output.
+    if (unreadable.length) {
+      const missing = await host.run(
+        `node -e 'const fs = require("node:fs");
+          process.argv.slice(1).forEach((path, i) => {
+            try { fs.lstatSync(path) } catch (error) { if (error.code === "ENOENT") console.log(i) }
+          })' -- ${unreadable.map(q).join(' ')}`,
+        { cwd: this.projectDir, timeoutMs: 60_000 },
+      );
+      const absent = new Set(
+        !missing.timedOut && missing.exitCode === 0 ? missing.output.split('\n') : [],
+      );
+      for (const [i, path] of unreadable.entries()) {
+        if (!absent.has(String(i)) || !this.known.has(path)) {
+          skipped.push(`${path} (could not be read)`);
+          continue;
+        }
+        const known = this.known.get(path);
         this.known.delete(path);
+        if (base[path] === known) files[path] = null;
+        else if (path in base) skipped.push(`${path} (edited in the work while the command ran)`);
       }
+    }
     // The changed and new assets' contents, checked as a file added by hand is and kept. Their sizes come first:
     // a file is read, one at a time, only while the work stays within its limits with it.
     const sizes = await this.sizes([...changed, ...made]);
@@ -934,11 +982,13 @@ export class PodSession {
     const host = await this.commandHost();
     return this.enqueue(() => host.readFile(`${this.projectDir}/${path}`));
   }
-  async writeFile(path: string, text: string): Promise<void> {
+  async writeFile(path: string, text: string, land?: Land): Promise<ReadBack> {
     const host = await this.commandHost();
-    await this.enqueue(async () => {
-      this.unread = true;
+    return this.enqueue(async () => {
+      this.unread ??= new Set();
       await host.writeFile(`${this.projectDir}/${path}`, text);
+      this.unread.add(path);
+      return this.keep(land);
     });
   }
 
@@ -948,6 +998,14 @@ export class PodSession {
     command: string,
     options: { who: PodWho; timeoutMs?: number } = { who: 'you' },
   ): Promise<PodRunResult> {
+    return (await this.runCommand(command, options)).result;
+  }
+
+  private async runCommand(
+    command: string,
+    options: { who: PodWho; timeoutMs?: number },
+    land?: Land,
+  ): Promise<ReadBack & { result: PodRunResult }> {
     const host = await this.commandHost();
     const timeoutMs = Math.min(
       MAX_COMMAND_TIMEOUT,
@@ -956,14 +1014,14 @@ export class PodSession {
     const result = await this.enqueue(async () => {
       const entry = this.begin(options.who, command);
       // den-kit's own commands put back what they change; others are read back after them.
-      if (options.who !== 'den-kit') this.unread = true;
+      if (options.who !== 'den-kit') this.unread ??= new Set();
       const completed = await host.run(command, {
         cwd: this.projectDir,
         timeoutMs,
         onOutput: text => this.progress(entry, text),
       });
       this.end(entry, completed);
-      return completed;
+      return { result: completed, ...(await this.keep(land)) };
     });
     // A command may have stopped the project builder, or fixed what kept it from starting: start it again.
     if (host === this.host && !this.otherWork() && !this.builder?.running) {
@@ -977,19 +1035,20 @@ export class PodSession {
   async runForYou(
     command: string,
   ): Promise<{ result: PodRunResult; changed: string[]; skipped: string[] }> {
-    const work = this.session.doc.value.id;
-    const result = await this.bash(command, { who: 'you' });
-    if (this.session.doc.value.id !== work)
-      return { result, changed: [], skipped: ['The work changed.'] };
-    const { changes, skipped, refused } = await this.keepChanges(intents => {
-      const r = this.session.commit(intents, {
-        author: { kind: 'human' },
-        label: `Terminal: ${command.slice(0, 60)}`,
-      });
-      return r.ok ? r : { ok: false, message: r.error.message };
-    });
+    const { result, changes, skipped, refused } = await this.runCommand(
+      command,
+      { who: 'you' },
+      intents => {
+        const r = this.session.commit(intents, {
+          author: { kind: 'human' },
+          label: `Terminal: ${command.slice(0, 60)}`,
+        });
+        return r.ok ? r : { ok: false, message: r.error.message };
+      },
+    );
     const changed = Object.keys(changes);
     if (!refused) return { result, changed, skipped };
+    if (!changed.length) return { result, changed, skipped: [refused, ...skipped] };
     this.note(`The project's changes could not be kept: ${refused}`);
     return { result, changed: [], skipped: [`${changed.join(', ')} (${refused})`, ...skipped] };
   }
@@ -1184,15 +1243,11 @@ export class PodSession {
     await this.indexAssets(written, []);
   }
 
-  /**
-   * Put the work's version of these text files (as read back: path → text, null for deleted) back in the project,
-   * and take out those the work does not have, so that no later read-back keeps what the work refused.
-   */
-  private async putBackText(read: Readonly<Record<string, string | null>>) {
-    if (this.otherWork()) return;
+  /** Restore rejected text files so a later read-back cannot keep them. */
+  private async putBackText(back: readonly string[]) {
+    if (this.otherWork() || !back.length) return;
     const host = this.host!;
     const wanted = this.wanted();
-    const back = Object.keys(read).filter(path => wanted.get(path) !== read[path]);
     const gone = back.filter(path => !wanted.has(path));
     for (const path of back) {
       const own = wanted.get(path);
@@ -1571,10 +1626,9 @@ export class PodSession {
       ensure: async () => {
         await this.ensure();
       },
-      bash: (command, timeoutMs) => this.bash(command, { who: 'ai', timeoutMs }),
+      bash: (command, timeoutMs, land) => this.runCommand(command, { who: 'ai', timeoutMs }, land),
       readFile: path => this.readFile(path),
-      writeFile: (path, text) => this.writeFile(path, text),
-      keepChanges: land => this.keepChanges(land),
+      writeFile: (path, text, land) => this.writeFile(path, text, land),
       projectDir: () => this.projectDir,
       parts: () => this.parts.value,
       status: () => ({

@@ -576,8 +576,8 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     expect((await keep()).changes).toEqual({});
   }, 300_000);
 
-  it('kit_bash keeps a sound a command made under assets/ with the text files it changed, as one step, says what it kept, and takes out a picture that is not one', async () => {
-    const ai = new LlmWorkspace({
+  const aiWorkspace = () =>
+    new LlmWorkspace({
       catalog,
       images: false,
       read: () => kit.doc.value,
@@ -590,6 +590,45 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
       look: () => Promise.reject(new Error('no looking here')),
       pod: pod.access(),
     });
+
+  it('reads the work and explicit AI writes even when git ignores them, leaving other ignored files alone', async () => {
+    const ai = aiWorkspace();
+    const path = 'src/vendor/dist/scale.js';
+    const other = 'src/vendor/dist/private.txt';
+    const work = () => textFiles(kit.doc.value.files);
+    const steps = kit.steps.length;
+    const added = await ai.call('kit_write_file', { path, content: 'export default 1' });
+    expect(added.success, added.text).toBe(true);
+    expect(added.text).toContain(`Kept in the work: ${path} (new)`);
+    expect(work()[path]).toBe('export default 1');
+    const changed = await pod.runForYou(
+      `echo 'export default 2' > ${path} && echo local > ${other}`,
+    );
+    expect(changed).toMatchObject({ changed: [path], skipped: [] });
+    expect(work()[path]).toBe('export default 2\n');
+    expect(work()[other]).toBeUndefined();
+    const ignored = await ai.call('kit_bash', { command: `printf 'a\\0b' > ${path}` });
+    expect(ignored.text).toContain(`Not kept: ${path} (not text`);
+    expect(ignored.text).not.toContain('Kept in the work:');
+    expect(await pod.readFile(path)).toBe(work()[path]);
+    const invalid = await ai.call('kit_write_file', { path, content: 'x\0y' });
+    expect(invalid.success).toBe(false);
+    expect(invalid.text).toMatch(/^Not kept: src\/vendor\/dist\/scale\.js \(not text/);
+    expect(work()[path]).toBe('export default 2\n');
+    expect(await pod.readFile(path)).toBe(work()[path]);
+    const removed = await pod.runForYou(`rm ${path} ${other}`);
+    expect(removed).toMatchObject({ changed: [path], skipped: [] });
+    expect(work()[path]).toBeUndefined();
+    expect(kit.steps.length).toBe(steps + 3);
+    kit.undo();
+    expect(work()[path]).toBe('export default 2\n');
+    kit.undo();
+    kit.undo();
+    expect(await pod.readFile(path)).toBeNull();
+  }, 60_000);
+
+  it('kit_bash keeps a sound a command made under assets/ with the text files it changed, as one step, says what it kept, and takes out a picture that is not one', async () => {
+    const ai = aiWorkspace();
     const steps = kit.steps.length;
     const r = await ai.call('kit_bash', {
       command: `${wavCommand('assets/kick.wav', 110)} && printf '// kick\\n' >> src/main.ts && printf 'not a picture' > assets/fake.png`,
