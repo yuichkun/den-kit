@@ -150,11 +150,10 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
     });
   }
   const app = session.feature('app');
-  if (app.is === 'available')
-    app.lifecycle.beforeQuit(() => {
-      session.usage?.stop();
-      return session.flush();
-    });
+  if (app.is === 'available') {
+    // An export or recording can still report its outcome while the editor waits for saves.
+    app.lifecycle.beforeQuit(() => session.flush().finally(() => session.usage?.stop()));
+  }
   opening.close();
   createApp({ render: () => h(App, { session, firstRun }) }).mount(options.mount);
   session.startHostedSound();
