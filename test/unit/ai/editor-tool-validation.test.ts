@@ -269,6 +269,18 @@ it('publishes a knob without a cable in the same batch that adds and sets its mo
   expect(Object.values(doc.edges)).toEqual([]);
 });
 
+it('wires the knob to the input with one cable when publish is false', async () => {
+  const target = { node: 'filter1', port: 'resonance' };
+  const doc = await editor().edit(
+    { op: 'addNode', node: { id: 'filter1', type: 'den.filter' } },
+    { op: 'addControl', for: target, publish: false },
+  );
+  expect(doc.nodes.knob1.binding).toBeUndefined();
+  expect(Object.values(doc.edges)).toMatchObject([
+    { from: { node: 'knob1', port: 'out' }, to: target },
+  ]);
+});
+
 it('refuses unknown fields even on a published control', () => {
   const target = { node: 'filter1', port: 'resonance' };
   const ops = [
