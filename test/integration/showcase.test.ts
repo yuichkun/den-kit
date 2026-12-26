@@ -1511,6 +1511,46 @@ describe('each work does what its controls say', () => {
     expect(seen).toBeGreaterThan(1000);
   });
 
+  it.each([0.05, 0.3, 1.2])(
+    'Shape Drums: Ring at %f s sets the length of taps and held hits alike',
+    async ring => {
+      const hits: Array<[number, number, number]> = [
+        [48, 0, 0.06],
+        [48, 2, 0.09],
+        [48, 4, 0.15],
+        [48, 6, 2],
+      ];
+      const doc = turned(build('toy'), [['kring', 'value', ring]]);
+      const [left] = await render(doc, { seconds: 8, events: notes(hits) });
+      for (const [, start, hold] of hits) {
+        const level = (t: number) => rms(left!, start + t, start + t + 0.03);
+        // The hit stays within 20 dB of its onset through most of Ring, then fades into the room.
+        const threshold = level(0) / 10;
+        expect(level(ring * 0.75), `held for ${hold} s`).toBeGreaterThan(threshold);
+        expect(level(ring + 0.2), `held for ${hold} s`).toBeLessThan(threshold);
+      }
+    },
+    60000,
+  );
+
+  it('Shape Drums: rapid taps have headroom with Ring and Fizz turned up', async () => {
+    const doc = turned(build('toy'), [
+      ['kring', 'value', 1.2],
+      ['kfizz', 'value', 2],
+    ]);
+    const events = notes(
+      TOY_DRUMS.map((drum, i) => [drum.note, i * 0.06, 0.05]),
+      127,
+    );
+    const out = await render(doc, { seconds: 2, events });
+    let peak = 0;
+    for (const channel of out)
+      for (const sample of channel) peak = Math.max(peak, Math.abs(sample));
+    note(`toy: rapid taps peak ${peak.toFixed(5)}`);
+    expect(peak).toBeGreaterThan(0.02);
+    expect(peak).toBeLessThanOrEqual(0.98);
+  }, 60000);
+
   it('Shape Drums: the beat plays along only while it is on', async () => {
     const level = async (on: boolean) => {
       const out = await render(turned(build('toy'), [['tbeat', 'value', on]]), { seconds: 2 });

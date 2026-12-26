@@ -720,7 +720,7 @@ export function toy(catalog: Catalog) {
       add('vca1', 'kit.mul', { label: 'VCA' }),
       add('vel1', 'kit.mul', { label: 'Velocity' }),
       add('vmix1', 'kit.voiceMix'),
-      add('gain1', 'kit.gain', { values: { gain: 0.32 } }),
+      add('gain1', 'kit.gain', { values: { gain: 0.25 } }),
       add('room1', 'den.algorithmicReverb', {
         config: { roomScale: 0.7, decaySeconds: 0.9, dampingHz: 7000 },
         values: { mix: 0.16 },
@@ -864,7 +864,13 @@ export function toy(catalog: Catalog) {
       }),
       // How the drums sound: three toys on the floor beside the mat, pulled up and down.
       ...patchControl('kbounce', 'Bounce', 'pdepth1.b', [0, 24, 'linear', 'st'], 14),
-      ...patchControl('kring', 'Ring', 'aenv1.decay', [0.05, 1.2, 'log', 's'], 0.3),
+      ...patchControl(
+        'kring',
+        'Ring',
+        ['aenv1.decay', 'aenv1.release'],
+        [0.05, 1.2, 'log', 's'],
+        0.3,
+      ),
       ...patchControl('kfizz', 'Fizz', 'mix1.level2', [0, 2, 'linear', ''], 0.5),
       el({ kind: 'canvas', name: 'Toys', code: TOYS, rect: r(FLOOR.x + 4, 0, W - FLOOR.x - 8, H) }),
     ],
