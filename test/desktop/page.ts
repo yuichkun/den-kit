@@ -22,13 +22,14 @@ async function show(work: string, files: typeof build) {
   await sandbox.open(work, {
     build: files,
     origins: allowed ? [`https://allowed.test:${query.get('record')}`] : [],
-    devices: allowed ? [] : ['microphone', 'midi'],
+    devices: allowed ? ['camera'] : ['microphone', 'midi'],
     files: allowed ? { 'assets/kick.wav': { hash: 'kick', type: 'audio/wav' } } : {},
   });
   const frame = document.createElement('iframe');
   const origin = sandbox.origin(work);
   frame.id = work;
-  frame.allow = allowed ? '' : "microphone 'src'; midi 'src'";
+  // Both frames can ask for the camera. The window must still enforce each work's grant.
+  frame.allow = allowed ? "camera 'src'" : "microphone 'src'; camera 'src'; midi 'src'";
   frame.sandbox.add('allow-scripts', 'allow-same-origin');
   frame.setAttribute('csp', framePolicy(origin));
   const url = new URL('/part.html', origin);

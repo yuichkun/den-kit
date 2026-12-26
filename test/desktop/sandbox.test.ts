@@ -78,6 +78,11 @@ if (work === 'allowed') {
   pc.createOffer().then(o => pc.setLocalDescription(o));
 }
 out.gum = await settle(navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'granted', () => 'denied'));
+out.camera = await settle(navigator.mediaDevices.getUserMedia({ video: true }).then(stream => {
+  const state = stream.getVideoTracks()[0]?.readyState;
+  stream.getTracks().forEach(track => track.stop());
+  return state;
+}, error => error.name), 10000);
 out.midiPermission = await settle(navigator.permissions.query({ name: 'midi', sysex: true }).then(s => s.state));
 out.midi = await settle(navigator.requestMIDIAccess().then(() => 'granted', e => {
   out.midiError = e.name;
@@ -260,6 +265,12 @@ describe('the sandbox in Electron', () => {
     assert.equal(await page.evaluate(() => (window as any).ownVideo), 'browser');
     const results = await page.evaluate(() => (window as any).results);
     assert.deepEqual([results.allowed.display, results.devices.display], ['denied', 'denied']);
+  });
+
+  it('grants camera access only to the work that allows it, even when both frames ask', async () => {
+    const results = await page.evaluate(() => (window as any).results);
+    assert.equal(results.allowed.camera, 'live');
+    assert.equal(results.devices.camera, 'NotAllowedError');
   });
 
   it("devices follow the frame's work", async () => {
