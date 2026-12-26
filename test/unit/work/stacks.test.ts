@@ -501,14 +501,28 @@ describe('expanding copies', () => {
     });
     expect(drawn.ops.some(isStructural)).toBe(false);
     expect(generate(drawn.doc, catalog).hash).toBe(g.hash);
+    const retuned = apply(
+      doc,
+      { op: 'updatePart', part: 'inner', ranges: { q: { min: 0.5, max: 10, scale: 'log' } } },
+      { op: 'setValue', node: 'outer1', port: 'q', value: 4 },
+      { op: 'setValue', node: 'v1', port: 'value', value: 4 },
+    );
+    expect(retuned.ops.some(isStructural)).toBe(false);
+    expect(generate(retuned.doc, catalog).hash).toBe(g.hash);
     // With the cable at the knob's value, every copy should get its uncabled value.
-    for (const patch of [doc, drawn.doc]) {
+    for (const patch of [doc, drawn.doc, retuned.doc]) {
       const flat = flatten(patch, catalog).doc;
       const values = currentValues(patch, catalog, g);
       const input = (node: string, port: string): number => {
         const id = Object.values(flat.edges).find(e => e.to.node === node && e.to.port === port)!
           .from.node;
-        if (id === 'v1') return 3;
+        if (id === 'v1') return values.v1_value!;
+        if (flat.nodes[id]!.type === 'kit.map') {
+          const min = values[`${id}_inMin`]!,
+            max = values[`${id}_inMax`]!;
+          const t = (input(id, 'in') - min) / (max - min);
+          return (1 - t) * values[`${id}_outMin`]! + t * values[`${id}_outMax`]!;
+        }
         if (flat.nodes[id]!.type === 'kit.clamp')
           return Math.min(values[`${id}_max`]!, Math.max(values[`${id}_min`]!, input(id, 'in')));
         return input(id, 'in') * values[`${id}_scale`]! + values[`${id}_offset`]!;

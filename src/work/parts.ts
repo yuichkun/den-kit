@@ -604,6 +604,37 @@ export function flatten(
       port: ref.port,
     }));
   };
+  /** An inner spread starts from the rounded, bounded outer knob, just as in valuesOf. Once per source. */
+  const knobSignal = (from: PortRef, port: PortDef, edge: EdgeId): PortRef => {
+    let signal = from;
+    if (port.integer) {
+      const id = `${from.node}$round`;
+      if (!out[id]) {
+        if (!reserveNode()) return signal;
+        out[id] = {
+          id,
+          type: 'kit.value',
+          pos: { x: 0, y: 0 },
+          config: { integer: true },
+          values: {},
+        };
+        origin[id] = origin[from.node]!;
+        addEdge(`${id}$in`, signal, { node: id, port: 'value' }, edge);
+      }
+      signal = { node: id, port: 'out' };
+    }
+    if (port.min === undefined || port.max === undefined) return signal;
+    const id = `${from.node}$limit`;
+    if (!out[id]) {
+      if (!reserveNode()) return signal;
+      const min = Math.min(port.min, port.max),
+        max = Math.max(port.min, port.max);
+      out[id] = { id, type: 'kit.clamp', pos: { x: 0, y: 0 }, config: {}, values: { min, max } };
+      origin[id] = origin[from.node]!;
+      addEdge(`${id}$in`, signal, { node: id, port: 'in' }, edge);
+    }
+    return { node: id, port: 'out' };
+  };
   /** Follow a cable through each part parameter to the knob inside, applying each copy's spread on the way. */
   const wireCopy = (
     ctx: Ctx,
@@ -620,36 +651,26 @@ export function flatten(
     const def = s ? catalog.input(target, port) : undefined;
     let signal = from;
     if (s && def && spreadable(def)) {
-      // A spread inside another receives the value the outer knob can take, just as in valuesOf.
-      if (outer && outer.min !== undefined && outer.max !== undefined) {
-        const id = `${from.node}$limit`;
-        if (!out[id]) {
-          if (!reserveNode()) return;
-          const min = Math.min(outer.min, outer.max),
-            max = Math.max(outer.min, outer.max);
-          out[id] = {
-            id,
-            type: 'kit.clamp',
-            pos: { x: 0, y: 0 },
-            config: {},
-            values: { min, max },
-          };
-          origin[id] = origin[from.node]!;
-          addEdge(`${id}$in`, from, { node: id, port: 'in' }, edge);
-        }
-        signal = { node: id, port: 'out' };
-      }
+      if (outer) signal = knobSignal(from, outer, edge);
       if (!reserveNode()) return;
       // A cable id need not be a valid identifier. The expanded knob names this copy uniquely.
       const id = `${flatId(ctx, target, k)}$${port}$spread`;
       const base = Number(ownValues(ctx, target)[port] ?? def.default ?? 0);
       const shape = spreadShape(s, k, m, def, base, [...ctx.copies, k]);
       const throughPart = doc.edges[edge]?.to.node !== target.id;
-      const transform =
-        throughPart && def.scale === 'log'
-          ? { type: 'kit.map', values: spreadMap(s, k, base, shape) }
-          : { type: 'kit.scale', values: shape };
-      out[id] = { id, pos: { x: 0, y: 0 }, config: {}, ...transform };
+      // A part's range can switch between linear and log without recompiling.
+      const map = throughPart && (target.type === 'kit.part' || def.scale === 'log');
+      const helper: PatchNode = {
+        id,
+        type: map ? 'kit.map' : 'kit.scale',
+        pos: { x: 0, y: 0 },
+        config: {},
+        values: {},
+      };
+      helper.values = map
+        ? spreadMap(shape, catalog.input(helper, 'outMax')?.max ?? Infinity)
+        : shape;
+      out[id] = helper;
       origin[id] = [...ctx.path, target.id];
       addEdge(`${id}$in`, signal, { node: id, port: 'in' }, edge);
       signal = { node: id, port: 'out' };

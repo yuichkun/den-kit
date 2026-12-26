@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { renderOffline } from '@unworklet/offline';
 import { faceIntents } from '../../src/screen/faces.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
+import { PARAM_GLIDE_SECONDS } from '../../src/sound/audio-engine.ts';
 import { currentValues, generate } from '../../src/sound/codegen.ts';
 import { applyIntents, type Intent } from '../../src/work/ops.ts';
 import { flatten } from '../../src/work/parts.ts';
@@ -198,45 +199,105 @@ describe('copies sound like the same modules built by hand', () => {
     for (const [name, doc] of Object.entries({ part, face, wired }))
       expect(difference((await render(doc))[0]!, b[0]!), name).toBe(0);
   });
-  it('drawn copies follow a part knob down to tiny log values and stop at its limits', async () => {
-    const bank = (scale: 'linear' | 'log', value: number, drawn: number) =>
-      apply(
-        emptyDocument('levels'),
-        {
-          op: 'addNode',
-          node: {
-            id: 'level1',
-            type: 'kit.value',
-            config: { scale, min: 0, max: scale === 'log' ? 30 : 4 },
-            count: 2,
-            values: { value },
-            spread: { value: { kind: 'each', values: [drawn, drawn] } },
-          },
+  const bank = (
+    value: number,
+    config: { min: number; max: number; scale?: 'log'; integer?: boolean },
+  ) =>
+    apply(
+      emptyDocument('levels'),
+      {
+        op: 'addNode',
+        node: {
+          id: 'level1',
+          type: 'kit.value',
+          config,
+          count: 2,
+          values: { value },
+          spread: { value: { kind: 'harmonic' } },
         },
-        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
-        {
-          op: 'connect',
-          from: { node: 'level1', port: 'out' },
-          to: { node: 'out1', port: 'left' },
-        },
-        { op: 'makePart', ids: ['level1'], name: 'Bank' },
-        { op: 'setCount', node: 'bank1', count: scale === 'log' ? 2 : 3 },
-        {
-          op: 'setSpread',
-          node: 'bank1',
-          port: 'value',
-          spread: scale === 'log' ? { kind: 'range', amount: 8 } : { kind: 'harmonic' },
-        },
+      },
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      { op: 'connect', from: { node: 'level1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+      { op: 'makePart', ids: ['level1'], name: 'Bank' },
+    );
+  const drive = (doc: PatchDocument, value: number) =>
+    apply(
+      doc,
+      { op: 'addNode', node: { id: 'v1', type: 'kit.value', values: { value } } },
+      { op: 'connect', from: { node: 'v1', port: 'out' }, to: { node: 'bank1', port: 'value' } },
+    );
+  const draw = (value: number): Intent => ({
+    op: 'setSpread',
+    node: 'level1',
+    port: 'value',
+    spread: { kind: 'each', values: [value, value] },
+  });
+  it('keeps a log spread steady through the glide from Harmonic to Draw and back', async () => {
+    const harmonic = drive(bank(0, { min: 0, max: 1, scale: 'log' }), 0.4);
+    const drawn = apply(harmonic, draw(0.2));
+    const rate = 48000,
+      frames = 4096;
+    // Both endpoints sum to (0.4 + 0.8) / √2. Check every sample of the AudioParam glide.
+    for (const [from, to] of [
+      [harmonic, drawn],
+      [drawn, harmonic],
+    ] as const) {
+      const g = generate(from, catalog);
+      expect(generate(to, catalog).hash).toBe(g.hash);
+      const target = currentValues(to, catalog, g);
+      const params = Object.fromEntries(
+        Object.entries(g.values).map(([key, start]) => {
+          const end = target[key]!;
+          const curve = Array.from(
+            { length: frames },
+            (_, i) => end + (start - end) * Math.exp(-i / ((rate * PARAM_GLIDE_SECONDS) / 3)),
+          );
+          return [key, curve];
+        }),
       );
+      const { processor } = evaluate(g.source, registry);
+      const result = await renderOffline(processor, {
+        sampleRate: rate,
+        duration: frames / rate,
+        params,
+      });
+      const left = result.outputs.main![0]!;
+      expect(Math.min(...left)).toBeCloseTo(1.2 / Math.sqrt(2), 5);
+      expect(Math.max(...left)).toBeCloseTo(1.2 / Math.sqrt(2), 5);
+      expect(result.events.some(e => e.name === 'kitHealth')).toBe(false);
+    }
+  });
+  it('rounds the outer copy before applying the inner harmonic to an integer', async () => {
+    for (const [value, amount, expected] of [
+      [2, 0.5, 7.5],
+      [0, 0.4, 0],
+    ] as const) {
+      const plain = apply(
+        bank(value, { min: 0, max: 10, integer: true }),
+        { op: 'setCount', node: 'bank1', count: 2 },
+        { op: 'setSpread', node: 'bank1', port: 'value', spread: { kind: 'range', amount } },
+      );
+      const face = apply(plain, ...faceIntents(plain, catalog, 'bank1').intents);
+      for (const patch of [plain, face, drive(plain, value)])
+        expect(peak((await render(patch))[0]!)).toBeCloseTo(expected, 5);
+    }
+  });
+  it('drawn copies follow a part knob down to tiny log values and stop at its limits', async () => {
     // The third copy receives 4 (the maximum) as the base for its drawing.
-    const linear = bank('linear', 2, 0);
+    const linear = apply(
+      bank(2, { min: 0, max: 4 }),
+      draw(0),
+      { op: 'setCount', node: 'bank1', count: 3 },
+      { op: 'setSpread', node: 'bank1', port: 'value', spread: { kind: 'harmonic' } },
+    );
     const face = apply(linear, ...faceIntents(linear, catalog, 'bank1').intents);
     expect(peak((await render(face))[0]!)).toBe(0);
     // At −8 octaves, the drawing multiplies the incoming signal by 1,280,000.
     const log = apply(
-      bank('log', 0.001, 5),
-      { op: 'addNode', node: { id: 'v1', type: 'kit.value', values: { value: 0.002 } } },
-      { op: 'connect', from: { node: 'v1', port: 'out' }, to: { node: 'bank1', port: 'value' } },
+      drive(bank(0.001, { min: 0, max: 30, scale: 'log' }), 0.002),
+      draw(5),
+      { op: 'setCount', node: 'bank1', count: 2 },
+      { op: 'setSpread', node: 'bank1', port: 'value', spread: { kind: 'range', amount: 8 } },
     );
     const before = generate(
       apply(log, {
