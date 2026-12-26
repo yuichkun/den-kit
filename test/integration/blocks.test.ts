@@ -427,6 +427,24 @@ export default defineSubgraph(() => {
     expect(sounding(2, 8)).toEqual([10]);
     expect(sounding(8, 16)).toEqual([0, 30]);
   });
+  it.each([-1, 1])(
+    'Sample & Hold outputs its initial value of %i before a trigger',
+    async value => {
+      const { doc } = applyIntents(
+        patchFor('den.sampleAndHold', false),
+        [{ op: 'setConfig', node: 'dut1', key: 'initial', value }],
+        catalog,
+      );
+      const g = generate(doc, catalog);
+      const { processor } = evaluate(g.source, registry);
+      const r = await renderOffline(processor, {
+        sampleRate: 48000,
+        duration: 128 / 48000,
+        params: params(g.values),
+      });
+      expect([...new Set(r.outputs.main![0]!)]).toEqual([value]);
+    },
+  );
   it('Musical LFO in free mode runs at its rate whatever beatsPerCycle holds', async () => {
     const doc = applyIntents(
       emptyDocument(),

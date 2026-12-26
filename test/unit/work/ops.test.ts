@@ -314,6 +314,27 @@ describe('ops: rejection keeps the document untouched', () => {
       ).code,
     ).toBe('bad-config');
   });
+  it('rejects an invalid initial value for Sample & Hold and flags it in saved works', () => {
+    const node = { id: 'sh1', type: 'den.sampleAndHold', config: { initial: 0.5 } };
+    const { doc } = apply(base(), { op: 'addNode', node });
+    for (const value of [-1 - Number.EPSILON, 1 + Number.EPSILON]) {
+      const invalid = { ...node, config: { initial: value } };
+      expect(failure(() => apply(base(), { op: 'addNode', node: invalid })).code).toBe(
+        'bad-config',
+      );
+      const edit: Intent = { op: 'setConfig', node: node.id, key: 'initial', value };
+      expect(failure(() => apply(doc, edit)).code).toBe('bad-config');
+      expect(doc.nodes.sh1.config.initial).toBe(0.5);
+      const read = parseDocument({ ...doc, nodes: { ...doc.nodes, sh1: invalid } }, catalog);
+      if (!read.ok) throw new Error(read.error);
+      expect(validate(read.doc, catalog).issues).toContainEqual({
+        severity: 'error',
+        code: 'bad-config',
+        node: node.id,
+        message: expect.stringContaining('initial'),
+      });
+    }
+  });
   it('clears an optional setting, and undo restores its explicit value', () => {
     const doc = apply(base(), {
       op: 'addNode',

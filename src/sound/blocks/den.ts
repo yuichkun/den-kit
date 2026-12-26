@@ -380,7 +380,7 @@ export const denBlocks: NodeDef[] = [
     category: 'modulation',
     summary: 'Holds the input whenever trigger is high.',
     keywords: ['s&h', 'sample', 'hold', 'stepped'],
-    config: [num('initial', 0, -1e6, 1e6)],
+    config: [num('initial', 0, -1, 1)],
     inputs: [audio('input'), { id: 'trigger', type: 'gate', binding: 'retrigger' }, clear()],
     outputs: [out()],
     den: {
