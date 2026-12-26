@@ -304,8 +304,7 @@ export class AudioEngine {
         this.unstarted = null;
       }
       this.attachContext(ctx);
-      this.setState('running', 'Audio running.');
-      return true;
+      return this.running;
     } catch (e) {
       this.setState(
         'error',
@@ -376,7 +375,7 @@ export class AudioEngine {
       }
     }
     this.inputBus = new GainNode(ctx, { gain: 0 });
-    ctx.onstatechange = () => {
+    const syncState = () => {
       if (this.ctx !== ctx) return;
       if (ctx.state !== 'running') this.stopPreview();
       if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted')
@@ -390,6 +389,9 @@ export class AudioEngine {
       else if (ctx.state === 'closed' && this.ctx === ctx)
         this.setState('error', 'Audio device closed.', { why: 'closed' });
     };
+    ctx.onstatechange = syncState;
+    // The old context may have stopped while this one was starting.
+    syncState();
   }
 
   /**

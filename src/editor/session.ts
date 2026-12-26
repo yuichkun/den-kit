@@ -439,7 +439,7 @@ export class KitSession {
               this.engineFailure.value = failure;
               this.engineState.value = state;
               this.engineMessage.value = message;
-              if (state === 'running') void this.hostedSoundRuns();
+              if (state === 'running') void this.soundRuns();
             },
             health: (message, muted) => {
               // The safety stage muted the output: for a moment, or until the patch changes.
@@ -1783,11 +1783,10 @@ export class KitSession {
   }
 
   /**
-   * A host's context may stop and run again with no click. When it runs, the sound that was compiled while it did
-   * not is loaded, and a host that has not been told that the sound is in place is told.
+   * A host may resume audio without a click, or a new context may start after the old one stopped.
+   * Load the sound compiled in the meantime and tell a waiting host when it is in place.
    */
-  private async hostedSoundRuns() {
-    if (!this.hostAudio) return;
+  private async soundRuns() {
     const artifact = this.compiler.cached(this.generated.value.hash);
     // A compile or a load on its way brings its own sound in.
     if (

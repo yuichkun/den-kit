@@ -225,6 +225,23 @@ after(async () => {
 });
 
 describe('the playable build', () => {
+  it('starts a work compiled while audio was suspended', async () => {
+    const { page, errors } = await openKit(h);
+    await page.waitForFunction(() => window.__kit.engine.hasNode);
+    await page.evaluate(async () => {
+      await window.__kit.engine.ctx!.suspend();
+      window.__kit.loadStarter('pad');
+    });
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.equal(await page.evaluate(() => window.__kit.engine.hasNode), false);
+    await page.evaluate(() => window.__kit.engine.ctx!.resume());
+    await page.waitForFunction(
+      () => window.__kit.engine.currentHash === window.__kit.generated.value.hash,
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('gives each work a fresh compiler on Import, New, Undo and Redo', async () => {
     const { page, errors } = await openKit(h, { startScreen: true, start: false });
     // Low Res runs its Crusher codebox in the compiler.

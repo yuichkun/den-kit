@@ -335,6 +335,20 @@ describe('replacing the audio context', () => {
     await engine.dispose();
   });
 
+  it('takes the new context’s state if the old one stops during the switch', async () => {
+    const engine = await running({});
+    await engine.load(artifact('a'), info());
+    const old = FakeContext.made[0]!;
+    engine.unload({ hash: 'b', codeboxes: {} });
+    old.state = 'suspended';
+    old.onstatechange!();
+    expect(engine.running).toBe(false);
+    await engine.settled();
+    expect(old.state).toBe('closed');
+    expect(engine.running).toBe(true);
+    await engine.dispose();
+  });
+
   it('retires the previous work on resume even when the new work has no sound to load', async () => {
     const engine = await running({});
     await engine.load(artifact('a'), info());
