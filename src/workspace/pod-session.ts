@@ -400,6 +400,8 @@ export class PodSession {
     if (!this.host || this.repository === null) return this.boot();
     return this.enqueue(async () => {
       const host = this.host!;
+      // A save queued before Retry may already have repaired the project.
+      if (this.builder?.running && this.toolsStatus.is === 'ready') return host;
       if (this.builder?.running) throw new ProjectRetryFailed();
       await this.builderStart;
       if (this.builder?.running) throw new ProjectRetryFailed();

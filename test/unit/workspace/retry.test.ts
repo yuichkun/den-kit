@@ -1,4 +1,4 @@
-import { shallowRef, watch, type Ref } from 'vue';
+import { nextTick, shallowRef, watch, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { commit, History } from '../../../src/work/history.ts';
@@ -325,6 +325,27 @@ describe('project file synchronization', () => {
 });
 
 describe('repairing a stopped project builder', () => {
+  it('keeps the repaired builder when Retry queues behind a manifest save', async () => {
+    const h = harness();
+    await boot(h);
+    await exhaustCrashBudget(h);
+    const doc = h.session.doc as Ref<PatchDocument>;
+    const manifest = textFiles(doc.value.files)['package.json']! + '\n';
+    doc.value = {
+      ...doc.value,
+      files: { ...doc.value.files, 'package.json': { text: manifest } },
+    };
+    await nextTick();
+    expect(h.pod.retryable).toBe(true);
+    await Promise.all([
+      expect(h.pod.retry()).resolves.toBe(h.host),
+      vi.advanceTimersByTimeAsync(1000),
+    ]);
+    expect(h.pod.status.value.is).toBe('ready');
+    expect(h.starts).toHaveLength(4);
+    expect(h.network).toEqual([true, false, true, false]);
+  });
+
   it('restarts on Undo even while the last failed start is finishing', async () => {
     const h = harness();
     await boot(h);
