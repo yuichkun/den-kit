@@ -544,6 +544,73 @@ describe('saving, placing and updating', () => {
 });
 
 describe('My parts files', () => {
+  it('packs the same sound once across versions, names and parts, including a selection', () => {
+    const first = save(emptyLibrary(), kitWork(KICK2), 'kit');
+    const renamed = apply(first.doc, {
+      op: 'updateAsset',
+      id: 'assets/kick.wav',
+      set: { name: 'Beat' },
+    }).doc;
+    const next = save(first.library, renamed, 'kit', 2);
+    const other = save(next.library, kitWork(KICK2), 'kit', 3);
+    const assetData = { [KICK2]: 'data:audio/wav;base64,AAAA' };
+    for (const ids of [undefined, [other.entry.id]]) {
+      const text = serializeLibrary(other.library, ids, { assetData });
+      expect(text.match(/"data":/g)).toHaveLength(1);
+      const read = parseLibrary(text, catalog);
+      if (!read.ok) throw new Error(read.error);
+      expect(read.report).toEqual([]);
+      expect(read.assetData).toEqual(assetData);
+      expect(read.library).toEqual(
+        ids ? { parts: { [other.entry.id]: other.entry } } : other.library,
+      );
+    }
+    expect(serializeLibrary(other.library)).not.toContain('base64');
+  });
+
+  it('puts shared bytes on the file with the matching media type', () => {
+    const contents = `sha256-${'2'.repeat(64)}`;
+    const { library } = save(emptyLibrary(), kitWork(contents), 'kit');
+    const assetData = { [contents]: 'data:application/octet-stream;base64,AAAA' };
+    const text = serializeLibrary(library, undefined, { assetData });
+    const read = parseLibrary(text, catalog);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.report).toEqual([]);
+    expect(read.assetData).toEqual(assetData);
+    expect(read.library).toEqual(library);
+  });
+
+  it('keeps a shared file when the part carrying its data has an unreadable id', () => {
+    const first = save(emptyLibrary(), kitWork(KICK2), 'kit');
+    const second = save(first.library, kitWork(KICK3), 'kit');
+    const assetData = { [`sha256-${'2'.repeat(64)}`]: 'data:application/octet-stream;base64,AAAA' };
+    const raw = JSON.parse(serializeLibrary(second.library, undefined, { assetData }));
+    raw.parts['Bad id'] = raw.parts[first.entry.id];
+    delete raw.parts[first.entry.id];
+    const read = parseLibrary(raw, catalog);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.report.map(i => i.code)).toEqual(['dropped-my-part']);
+    expect(Object.keys(read.library.parts)).toEqual([second.entry.id]);
+    expect(read.assetData).toEqual(assetData);
+  });
+
+  it('keeps shared data from a skipped version only if another version needs it', () => {
+    const first = save(emptyLibrary(), kitWork(KICK2), 'kit');
+    const second = save(first.library, withContents(first.doc, 'assets/kick.wav', KICK3), 'kit', 2);
+    const table = `sha256-${'2'.repeat(64)}`;
+    const shared = 'data:application/octet-stream;base64,AAAA';
+    const assetData = { [table]: shared, [KICK2]: 'data:audio/wav;base64,BBBB' };
+    const raw = JSON.parse(serializeLibrary(second.library, undefined, { assetData }));
+    const [old, current] = raw.parts[first.entry.id].versions;
+    old.bundle.nodes.sampler1.type = 'unknown';
+    expect(current.bundle.assets['assets/table.bin']).not.toHaveProperty('data');
+    const read = parseLibrary(raw, catalog);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.report.map(i => i.code)).toEqual(['dropped-version']);
+    expect(read.library.parts[first.entry.id].versions.map(v => v.version)).toEqual([2]);
+    expect(read.assetData).toEqual({ [table]: shared });
+  });
+
   it('carry every content their parts use, two at the same path from different works included', () => {
     const one = save(emptyLibrary(), kitWork(`sha256-${'4'.repeat(64)}`), 'kit').library;
     const both = save(one, kitWork(`sha256-${'5'.repeat(64)}`), 'kit').library;
