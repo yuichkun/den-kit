@@ -479,7 +479,7 @@ describe('with an account', () => {
       ['PUT', 'application/json', answer(true, true)],
     ]);
     expect(api.state.consent).toEqual(answer(true, true));
-    expect(kept().account).toEqual({ is: 'read', answer: answer(true, true) });
+    expect(kept().account).toEqual({ is: 'read', answer: answer(true, true), updatedAt: 1 });
     // The same install goes on, and so does its run: what it sent before is linked with the rest.
     expect(await consent.state()).toMatchObject({ of: 'account', usage: { install: id(1) } });
     expect(await consent.run()).toBe(run);
@@ -552,7 +552,7 @@ describe('with an account', () => {
       request.path === '/v1/consent' && request.method === 'PUT' ? api.json(503, {}) : null;
     await consent.set({ usage: true, crashes: false });
     await settle();
-    expect(kept().account).toEqual({ is: 'unsent', answer: answer(true, false) });
+    expect(kept().account).toEqual({ is: 'unsent', answer: answer(true, false), updatedAt: 1 });
     // What is given here stays in force.
     expect(await consent.state()).toMatchObject({ of: 'account', crashes: false });
     await time.advance(WAIT.retryMs);
@@ -561,7 +561,53 @@ describe('with an account', () => {
     await consent.set({ usage: true, crashes: true });
     await settle();
     expect(api.state.consent).toEqual(answer(true, true));
-    expect(kept().account).toEqual({ is: 'read', answer: answer(true, true) });
+    expect(kept().account).toEqual({ is: 'read', answer: answer(true, true), updatedAt: 1 });
+  });
+
+  for (const reopen of [false, true])
+    it(`honors a later account no on ${reopen ? 'reopening' : 'retry'} without sending a stale yes`, async () => {
+      const { open, api, time } = device();
+      api.state.signedIn = true;
+      api.state.consent = answer(true, true);
+      const first = open(reopen ? { later: () => () => {} } : {});
+      await first.consent.state();
+      api.state.answer = () => {
+        throw new TypeError('Offline');
+      };
+      await first.consent.set({ usage: true, crashes: false });
+      await settle();
+      api.sent.length = 0;
+      api.state.consent = answer(false, false);
+      api.state.answer = request =>
+        request.path === '/v1/consent' && request.method === 'GET'
+          ? api.json(200, { consent: { ...api.state.consent, updated_at: 2 } })
+          : null;
+      const next = reopen ? open() : first;
+      await next.consent.state();
+      await time.advance(WAIT.retryMs);
+      expect(api.to('/v1/consent', 'PUT')).toEqual([]);
+      expect(await next.consent.state()).toMatchObject({
+        of: 'account',
+        usage: null,
+        crashes: false,
+      });
+      expect(await next.consent.run()).toBeNull();
+      expect(api.state.forgotten).toEqual([id(1)]);
+    });
+
+  it('retries an offline yes against the unchanged answer after reopening', async () => {
+    const { open, api } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(false, false);
+    const first = open({ later: () => () => {} });
+    await first.consent.state();
+    api.state.answer = () => api.json(503, {});
+    await first.consent.set(yes);
+    await settle();
+    api.state.answer = null;
+    await open().consent.state();
+    await settle();
+    expect(api.state.consent).toEqual(answer(true, true));
   });
 
   it('goes on under a new install ID after a sign-out, and still sends what waited from before', async () => {

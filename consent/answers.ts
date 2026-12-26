@@ -32,10 +32,8 @@ export interface Answer extends DataChoice {
 export type OfAccount =
   /** Not read yet, or the account has no answer to the question den-kit asks now. */
   | { is: 'unknown' }
-  /** As the account service has it. */
-  | { is: 'read'; answer: Answer }
-  /** Given on this device, and not at the account service yet. */
-  | { is: 'unsent'; answer: Answer };
+  /** As the service has it, or an edit of that answer still to send. Only the service dates an answer. */
+  | { is: 'read' | 'unsent'; answer: Answer; updatedAt: number | null };
 
 /** The install whose records a device sends. */
 export interface Install {
@@ -113,7 +111,8 @@ export function readAnswer(value: unknown): Answer | null {
 function readOfAccount(value: unknown): OfAccount | null {
   if (!isObject(value)) return null;
   const answer = readAnswer(value.answer);
-  if ((value.is === 'read' || value.is === 'unsent') && answer) return { is: value.is, answer };
+  if ((value.is === 'read' || value.is === 'unsent') && answer)
+    return { is: value.is, answer, updatedAt: isCount(value.updatedAt) ? value.updatedAt : null };
   return { is: 'unknown' };
 }
 
@@ -176,12 +175,17 @@ export function readKept(text: string | null): Kept {
 const usable = (answer: Answer | null): answer is Answer =>
   !!answer && answer.version >= CONSENT_VERSION;
 
-/** A no on the account also turns that kind off on the device. A yes never turns it on there. */
-function keepOff(device: Answer | null, answer: Answer): Answer | null {
-  return usable(device)
-    ? { ...device, usage: device.usage && answer.usage, crashes: device.crashes && answer.crashes }
-    : device;
+/** Keep only what both answers allow. */
+function both(one: Answer, other: Answer): Answer {
+  return { ...one, usage: one.usage && other.usage, crashes: one.crashes && other.crashes };
 }
+
+/** A no on the account also turns that kind off on the device. A yes never turns it on there. */
+const keepOff = (device: Answer | null, answer: Answer) =>
+  usable(device) ? both(device, answer) : device;
+
+export const sameAnswer = (one: Answer, other: Answer) =>
+  one.usage === other.usage && one.crashes === other.crashes && one.version === other.version;
 
 /** The answer in force, and whose it is; null while the person has not answered. */
 export function inForce(kept: Kept): { of: 'device' | 'account'; answer: Answer } | null {
@@ -239,7 +243,11 @@ export function answered(kept: Kept, choice: DataChoice, env: Env): Kept {
     {
       ...kept,
       device,
-      account: kept.account && { is: 'unsent', answer: given },
+      account: kept.account && {
+        is: 'unsent',
+        answer: given,
+        updatedAt: kept.account.is === 'unknown' ? null : kept.account.updatedAt,
+      },
       untold: [],
     },
     first ? 'first' : 'settings',
@@ -264,17 +272,34 @@ export function signedIn(kept: Kept): Kept {
  * account's answer that allows no usage data is the person's no: everything this device sent is deleted, what
  * it sent under its own yes before the sign-in included.
  */
-export function accountSays(kept: Kept, answer: Answer | null, env: Env): Kept {
-  // What was given here and has not reached the service yet is newer than what the service has.
-  if (!kept.account || kept.account.is === 'unsent') return kept;
+export function accountSays(
+  kept: Kept,
+  answer: Answer | null,
+  env: Env,
+  updatedAt: number | null = null,
+): Kept {
+  if (!kept.account) return kept;
+  let is: 'read' | 'unsent' = 'read';
+  if (kept.account.is === 'unsent') {
+    // Only replay the edit unchanged if the service still has the answer it was made against.
+    if (!usable(answer) || (updatedAt !== null && kept.account.updatedAt === updatedAt))
+      return kept;
+    const merged = both(kept.account.answer, answer);
+    if (!sameAnswer(merged, answer)) {
+      is = 'unsent';
+      answer = merged;
+    }
+  }
   if (!usable(answer))
     return {
       ...kept,
-      account: usable(kept.device) ? { is: 'unsent', answer: kept.device } : { is: 'unknown' },
+      account: usable(kept.device)
+        ? { is: 'unsent', answer: kept.device, updatedAt }
+        : { is: 'unknown' },
     };
   const before = inForce(kept)?.answer;
   const device = keepOff(kept.device, answer);
-  const next = settle({ ...kept, device, account: { is: 'read', answer } }, 'account', env);
+  const next = settle({ ...kept, device, account: { is, answer, updatedAt } }, 'account', env);
   const followed: Kept = {
     ...next,
     untold: DATA_KINDS.filter(
@@ -285,14 +310,11 @@ export function accountSays(kept: Kept, answer: Answer | null, env: Env): Kept {
 }
 
 /** The account service has the answer that was given here. */
-export function accountHas(kept: Kept, answer: Answer): Kept {
-  const mine = kept.account?.is === 'unsent' ? kept.account.answer : null;
-  return mine &&
-    mine.usage === answer.usage &&
-    mine.crashes === answer.crashes &&
-    mine.version === answer.version
-    ? { ...kept, account: { is: 'read', answer: mine } }
-    : kept;
+export function accountHas(kept: Kept, answer: Answer, updatedAt: number): Kept {
+  if (kept.account?.is !== 'unsent') return kept;
+  // An edit made while this request was on its way builds on our own write.
+  const is = sameAnswer(kept.account.answer, answer) ? 'read' : 'unsent';
+  return { ...kept, account: { ...kept.account, is, updatedAt } };
 }
 
 /**

@@ -37,6 +37,8 @@ import {
   signedOut,
   stateOf,
   told,
+  sameAnswer,
+  type Answer,
   type Kept,
   type Lost,
 } from './answers.ts';
@@ -170,7 +172,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   /** The account's answer is to be read. */
   let unread = false;
   /**
-   * Goes up when the person is seen to sign in or out: `look` and `put` do not follow what the account service
+   * Goes up when the person is seen to sign in or out: `exchange` ignores what the account service
    * answers to a request they made before that, as it is not about who is signed in now.
    */
   let session = 0;
@@ -291,36 +293,45 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     void change(signedOut(kept, env));
   }
 
-  /** Reads the signed-in person's answer from the account service. */
-  async function look(account: Account) {
+  /** The service returns the answer and its update time on both reads and writes. */
+  async function exchange(account: Account, given?: Answer) {
     const asked = session;
-    const response = await account.fetch('/v1/consent', { signal: timeout() });
+    const response = await account.fetch(
+      '/v1/consent',
+      given
+        ? {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(given),
+            signal: timeout(),
+          }
+        : { signal: timeout() },
+    );
     const body: unknown = response.ok ? await response.json() : null;
     if (asked !== session) return;
-    if (response.status === 401) {
-      seenOut();
+    if (response.status === 401) return seenOut();
+    const consent = isObject(body) ? body.consent : undefined;
+    const answer = readAnswer(consent);
+    const updatedAt = isObject(consent) ? consent.updated_at : undefined;
+    if (!given && consent === null) {
+      unread = false;
+      void change(accountSays(signedIn(kept), null, env));
       return;
     }
-    if (!isObject(body) || !('consent' in body)) throw new Error('The answer could not be read.');
-    unread = false;
-    void change(accountSays(signedIn(kept), readAnswer(body.consent), env));
-  }
-
-  /** Gives the account service the answer given here. */
-  async function put(account: Account) {
-    if (kept.account?.is !== 'unsent') return;
-    const { answer } = kept.account;
-    const asked = session;
-    const response = await account.fetch('/v1/consent', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(answer),
-      signal: timeout(),
-    });
-    if (asked !== session) return;
-    if (response.status === 401) seenOut();
-    else if (!response.ok) throw new Error('The answer could not be kept.');
-    else void change(accountHas(kept, answer));
+    if (
+      !answer ||
+      typeof updatedAt !== 'number' ||
+      !Number.isSafeInteger(updatedAt) ||
+      updatedAt < 0
+    )
+      throw new Error('The answer could not be read.');
+    if (given) {
+      if (!sameAnswer(given, answer)) throw new Error('The answer could not be kept.');
+      void change(accountHas(kept, answer, updatedAt));
+    } else {
+      unread = false;
+      void change(accountSays(signedIn(kept), answer, env, updatedAt));
+    }
   }
 
   /** Has the receiver delete everything an install sent. */
@@ -356,8 +367,10 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       try {
         // A deletion is asked for once no request with records is on its way.
         await clearing;
-        if (unread) await look(base);
-        await put(base);
+        const asked = session;
+        if (unread || kept.account?.is === 'unsent') await exchange(base);
+        if (asked === session && kept.account?.is === 'unsent')
+          await exchange(base, kept.account.answer);
         for (const install of toForget()) await forget(base, install);
         tries = 0;
       } catch {
