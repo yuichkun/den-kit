@@ -28,8 +28,16 @@ export function computerKeys(options: {
 }): ComputerKeys {
   // Only the computer keys play it: there is nothing to point at.
   const keyboard = new Keyboard(() => null, options.octaveStart ?? COMPUTER_KEYS_START);
+  // Moving into a code part blurs this window but keeps focus in the document.
+  // Leaving from the part blurs only its frame, so check while a note is held.
+  const checkFocus = () => {
+    if (document.hidden || !document.hasFocus()) keyboard.releaseAll();
+  };
+  let focusTimer: ReturnType<typeof setInterval> | undefined;
   keyboard.events.on(e => {
-    if (e.type === 'value') options.onNote(e.value.note, e.value.velocity);
+    if (e.type === 'begin') focusTimer = setInterval(checkFocus, 50);
+    else if (e.type === 'end') clearInterval(focusTimer);
+    else options.onNote(e.value.note, e.value.velocity);
   });
   const stopAll = (e: KeyboardEvent) => {
     if (!options.onStopAll || !stopsSound(e)) return;
@@ -55,11 +63,11 @@ export function computerKeys(options: {
     if (keyboard.octaveStart !== before) options.onOctave?.(keyboard.octaveStart);
   };
   const up = (e: KeyboardEvent) => keyboard.keyUp({ key: e.key, code: e.code });
-  const release = () => keyboard.releaseAll();
   window.addEventListener('keydown', stopAll, true);
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
-  window.addEventListener('blur', release);
+  window.addEventListener('blur', checkFocus);
+  document.addEventListener('visibilitychange', checkFocus);
   return {
     get octaveStart() {
       return keyboard.octaveStart;
@@ -68,8 +76,9 @@ export function computerKeys(options: {
       window.removeEventListener('keydown', stopAll, true);
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
-      window.removeEventListener('blur', release);
-      release();
+      window.removeEventListener('blur', checkFocus);
+      document.removeEventListener('visibilitychange', checkFocus);
+      keyboard.releaseAll();
     },
   };
 }

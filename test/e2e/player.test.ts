@@ -460,9 +460,37 @@ describe('the playable build', () => {
       await player.waitForFunction(() => (window as any).__player.engine.heldNotes.includes(50));
       await player.keyboard.up('s');
       await player.waitForFunction(() => (window as any).__player.engine.heldNotes.length === 0);
+      // A control inside a part can take the release of a key pressed outside the part.
+      const knob = player.locator('[data-widget=cutknob] dk-knob');
+      await knob.focus();
+      await player.keyboard.down('a');
+      const releases = await player.evaluateHandle(() => {
+        const codes: string[] = [];
+        window.addEventListener('keyup', e => codes.push(e.code));
+        return codes;
+      });
+      await notesFrame.evaluate(() => {
+        const field = document.getElementById('root')!.appendChild(document.createElement('input'));
+        field.addEventListener('keyup', e => {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+      });
+      await notesFrame.click('input');
+      assert.ok(
+        await notesFrame.evaluate(() => document.activeElement instanceof HTMLInputElement),
+      );
+      await player.keyboard.down('a'); // A repeat in the field still belongs to the held note.
+      await player.keyboard.press('s');
+      assert.deepEqual(
+        await player.evaluate(() => (window as any).__player.engine.heldNotes),
+        [48],
+      );
+      await player.keyboard.up('a');
+      await player.waitForFunction(() => (window as any).__player.engine.heldNotes.length === 0);
+      assert.deepEqual(await releases.jsonValue(), ['KeyA'], 'typing stays in the part');
       // A control moved: the sound's value follows, the player's own state changes, the build does not.
       const before = await player.evaluate(() => (window as any).__player.values());
-      const knob = player.locator('[data-widget=cutknob] dk-knob');
       await knob.focus();
       await player.keyboard.press('ArrowUp');
       await player.waitForFunction(

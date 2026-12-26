@@ -5,11 +5,17 @@ import { computerKeys } from '../../../src/screen/computer-keys.ts';
 
 /** A page that hears keys (the window), and the notes its computer keys play. */
 function page(octaveStart: number | null = 60) {
+  vi.useFakeTimers();
   const window = new EventTarget();
+  const document = Object.assign(new EventTarget(), {
+    hasFocus: (): boolean => true,
+    hidden: false,
+  });
   vi.stubGlobal('window', window);
+  vi.stubGlobal('document', document);
   const notes: Array<[number, number]> = [];
   let stops = 0;
-  computerKeys({
+  const keys = computerKeys({
     octaveStart: octaveStart ?? undefined,
     onNote: (note, velocity) => notes.push([note, velocity]),
     onStopAll: () => stops++,
@@ -33,13 +39,67 @@ function page(octaveStart: number | null = 60) {
     if (taken) e.preventDefault();
     window.dispatchEvent(e);
   };
-  return { notes, send, stops: () => stops };
+  return { notes, send, stops: () => stops, keys, document, window };
 }
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe('computer keys', () => {
+  it('keep a chord across a move into a code part and end the remaining note when the part loses focus', () => {
+    const { notes, send, document, window } = page();
+    send('keydown', 'a', 'KeyA');
+    send('keydown', 's', 'KeyS');
+    window.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(200);
+    expect(notes).toEqual([
+      [60, 100],
+      [62, 100],
+    ]);
+    send('keyup', 's', 'KeyS');
+    // When the frame has focus the outer window gets no second blur.
+    document.hasFocus = () => false;
+    vi.advanceTimersByTime(200);
+    expect(notes).toEqual([
+      [60, 100],
+      [62, 100],
+      [62, 0],
+      [60, 0],
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('end a note immediately when the window loses focus or the page is hidden', () => {
+    const { notes, send, document, window } = page();
+    send('keydown', 'a', 'KeyA');
+    document.hasFocus = () => false;
+    window.dispatchEvent(new Event('blur'));
+    expect(notes).toEqual([
+      [60, 100],
+      [60, 0],
+    ]);
+    document.hasFocus = () => true;
+    send('keydown', 'a', 'KeyA');
+    document.hidden = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(notes).toEqual([
+      [60, 100],
+      [60, 0],
+      [60, 100],
+      [60, 0],
+    ]);
+  });
+  it('watch focus only while notes are held, including when the keyboard is removed', () => {
+    const { notes, send, keys } = page();
+    expect(vi.getTimerCount()).toBe(0);
+    send('keydown', 'a', 'KeyA');
+    send('keyup', 'a', 'KeyA');
+    expect(vi.getTimerCount()).toBe(0);
+    send('keydown', 's', 'KeyS');
+    keys.stop();
+    expect(notes.at(-1)).toEqual([62, 0]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it('end a note when its key comes up under another name (Shift pressed meanwhile)', () => {
     const { notes, send } = page();
     send('keydown', ';', 'Semicolon');
