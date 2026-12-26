@@ -2071,10 +2071,14 @@ export class KitSession {
    * A file from a public URL, fetched by the host and kept as an asset would be when dropped (its type and size
    * checked); not yet in the work (the caller adds it). Throws with the reason it cannot.
    */
-  async importFromUrl(url: string, name?: string): Promise<{ asset: AssetMeta; url: string }> {
+  async importFromUrl(
+    url: string,
+    name?: string,
+    redirects?: 'same-origin',
+  ): Promise<{ asset: AssetMeta; url: string }> {
     const from = this.feature('importFromUrl');
     if (from.is === 'unavailable') throw new Error(from.says.reason);
-    const got = await withDeadline(120_000, () => from.fetch.get(url, MAX_ASSET_BYTES));
+    const got = await withDeadline(120_000, () => from.fetch.get(url, MAX_ASSET_BYTES, redirects));
     // The URL names the file only when the caller does not. Escapes that are not UTF-8 (a name in
     // Shift_JIS, a bare %) stay as written: the name is cleaned as a dropped file's is.
     let fromUrl = name ? '' : (new URL(got.url).pathname.split('/').at(-1) ?? '');

@@ -122,6 +122,8 @@ export interface WorkspaceDeps {
   working?(): string[];
   /** A picture of what the person sees now: their view, or the one asked for; or why there is none. */
   seen?(view?: 'plugin' | 'patch' | 'window'): Promise<SeenResult>;
+  /** Whether the person supplied this exact address for the active request. */
+  canImport?(url: string): boolean;
   /** A file from a public URL, kept as an asset would be but not yet in the work (absent: den-kit cannot fetch here). */
   importFile?(url: string, name?: string): Promise<{ asset: AssetMeta; url: string }>;
   /** The draft of the feedback the person can send to the people who make den-kit (absent: den-kit takes none here). */
@@ -809,7 +811,7 @@ export class LlmWorkspace {
 
   /** A file from a public URL into the work's assets, as one edit of this request. */
   private async importAsset(a: Record<string, unknown>): Promise<ToolOutput> {
-    const url = String(a.url ?? '');
+    const url = typeof a.url === 'string' ? a.url : '';
     const notImported = (text: string): ToolOutput => {
       this.steps.push(`could not import ${url.length > 80 ? `${url.slice(0, 79)}…` : url}`);
       return { success: false, text };
@@ -818,6 +820,11 @@ export class LlmWorkspace {
       return notImported(
         'den-kit cannot fetch files here. Ask the person to add the file (drop it on the plugin).',
       );
+    if (!this.deps.canImport?.(url))
+      return {
+        success: false,
+        text: 'Ask the person to paste the exact public file URL in this request, separated from other text by spaces or line breaks, or add the file in Assets.',
+      };
     let got;
     try {
       got = await this.deps.importFile(url, typeof a.name === 'string' ? a.name : undefined);

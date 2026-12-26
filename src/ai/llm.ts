@@ -172,6 +172,8 @@ interface Turn {
   agents: Map<string, Agent>;
   /** The person's sketches in this request: with the request and what they added while it ran. */
   sketch: SketchPart[];
+  /** Exact addresses from the person's own words, shared by all agents on this request. */
+  assetUrls: Set<string>;
   stopping: boolean;
   stopTimer: ReturnType<typeof setTimeout> | null;
   /** Why it was stopped by something other than Esc. */
@@ -181,6 +183,15 @@ interface Turn {
   fresh: boolean;
   /** How full the context window was at the last model call, in percent; null until the runtime says. */
   windowPercent: number | null;
+}
+
+/** Only whole URLs in the request itself. Work context and attachments travel separately. */
+function requestAssetUrls(text: string) {
+  return text.split(/\s+/).filter(word => {
+    if (!/^https?:\/\//i.test(word)) return false;
+    const url = URL.parse(word);
+    return url && !url.username && !url.password;
+  });
 }
 
 const MAX_STEPS = 12;
@@ -490,6 +501,7 @@ export class LlmController {
       lead: null as unknown as Agent,
       agents: new Map(),
       sketch: [...(line.sketch?.parts ?? [])],
+      assetUrls: new Set(requestAssetUrls(line.text)),
       stopping: false,
       stopTimer: null,
       firstChange: null,
@@ -793,9 +805,17 @@ export class LlmController {
           };
         }
       },
-      importFile: (url, name) => this.session.importFromUrl(url, name),
+      canImport: url => !this.inactive(turn, agent) && turn.assetUrls.has(url),
+      importFile: (url, name) => this.session.importFromUrl(url, name, 'same-origin'),
       ...this.options.deps,
     };
+  }
+
+  private inactive(turn: Turn, agent: Agent) {
+    if (this.turn !== turn || turn.stopping || agent.status !== 'working')
+      return 'This request was stopped.';
+    if (this.session.loadEpoch.value !== turn.epoch) return 'A different patch was loaded.';
+    return null;
   }
 
   private land(
@@ -806,10 +826,8 @@ export class LlmController {
     seen: ReadAt,
     reread?: (keys: ChangeKey[]) => string,
   ): { ok: true } | { ok: false; message: string; conflict?: true } {
-    if (this.turn !== turn || turn.stopping || agent.status !== 'working')
-      return { ok: false, message: 'This request was stopped.' };
-    if (this.session.loadEpoch.value !== turn.epoch)
-      return { ok: false, message: 'A different patch was loaded.' };
+    const inactive = this.inactive(turn, agent);
+    if (inactive) return { ok: false, message: inactive };
     const before = this.session.doc.value;
     const r = this.session.commit(intents, {
       author: {
@@ -1008,6 +1026,8 @@ export class LlmController {
   private steerEvent(line: Outcome, event: LlmEvent) {
     if (event.kind === 'steered') {
       this.steering.delete(line.id);
+      if (this.turn?.id === event.target)
+        for (const url of requestAssetUrls(line.text)) this.turn.assetUrls.add(url);
       this.requests.upsert({
         ...line,
         status: 'merged',
