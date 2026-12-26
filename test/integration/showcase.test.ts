@@ -1372,6 +1372,51 @@ describe('each work does what its controls say', () => {
     expect(values.kdrops).not.toBe(was.kdrops);
   });
 
+  it('Tonic: plucks just one string per beat, in copy order from the first beat', async () => {
+    const dry = turned(build('tonic'), [
+      ['kspace', 'value', 0],
+      ['kjaw', 'value', 0],
+    ]);
+    // Give the two unisons separate pitches and keep harmonics off the other strings' notes.
+    const notes = [36, 39, 43, 46];
+    const { doc } = applyIntents(
+      dry,
+      [
+        {
+          op: 'setSpread',
+          node: 'string1',
+          port: 'interval',
+          spread: { kind: 'each', values: notes.map(n => n - 48) },
+        },
+      ],
+      catalog,
+    );
+    const beat = 60 / 54;
+    const [left, right] = await render(doc, { seconds: 9 * beat });
+    // Measure one note in a 300 ms Hann window, either side of a pluck.
+    function amplitude(midi: number, at: number) {
+      const step = (2 * Math.PI * 440 * 2 ** ((midi - 69) / 12)) / SR;
+      const length = 0.3 * SR,
+        start = Math.round(at * SR) - length / 2;
+      let re = 0,
+        im = 0;
+      for (let k = 0; k < length; k++) {
+        const sample =
+          (left![start + k]! + right![start + k]!) * (1 - Math.cos((2 * Math.PI * k) / length));
+        re += sample * Math.cos(k * step);
+        im += sample * Math.sin(k * step);
+      }
+      return Math.hypot(re, im) / length;
+    }
+    for (let b = 0; b < 9; b++) {
+      const ringing = notes.filter(n => {
+        const before = b ? amplitude(n, b * beat - 0.2) : 0;
+        return amplitude(n, b * beat + 0.2) > Math.max(0.002, 1.25 * before);
+      });
+      expect(ringing, `beat ${b}`).toEqual([notes[b % 4]]);
+    }
+  }, 60000);
+
   it('Tonic: plays by itself; Sa moves the whole drone, Jawari brightens the buzz', async () => {
     const doc = build('tonic');
     expect(doc.nodes.string1).toMatchObject({ type: 'kit.part', part: 'string', count: 4 });

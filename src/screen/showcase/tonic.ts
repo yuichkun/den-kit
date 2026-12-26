@@ -1,6 +1,6 @@
 // Tonic — a tanpura-style drone to sing or practise over.
-// One string is a part (String): a slow square wave, offset by the copy's
-// number, plucks it once per cycle; a saw rings through a warm lowpass and a
+// One string is a part (String): its gate opens for one beat of a four-beat
+// cycle, delayed by the copy's number; a saw rings through a warm lowpass and a
 // narrow band that slides down from high overtones to the note as the pluck
 // dies (the buzz of the bridge, "jawari"). The part runs ×4 and its Interval
 // gives each copy its own string by an `each` spread: the lower fifth (Pa), two
@@ -410,12 +410,13 @@ export function tonic(catalog: Catalog) {
       [
         // ---- one string: plucked once a cycle, at its own beat ----
         add('idx1', 'kit.copy', { label: 'Which string' }),
-        add('when1', 'kit.mul', { label: 'Its beat', values: { b: 0.25 } }),
+        // The gate opens in the last quarter of the cycle. Start there and delay each copy by one beat.
+        add('when1', 'kit.scale', { label: 'Its beat', values: { scale: -0.25, offset: 0.75 } }),
         add('lfo1', 'den.musicalLfo', {
           label: 'Cycle',
-          config: { mode: 'tempo', waveform: 'square', beatsPerCycle: '4' },
+          config: { mode: 'tempo', beatsPerCycle: '4' },
         }),
-        add('gate1', 'kit.compare', { label: 'Pluck', values: { b: 0 } }),
+        add('gate1', 'kit.compare', { label: 'Pluck', values: { b: 0.75 } }),
         add('env1', 'den.envelope', {
           label: 'Ring',
           values: { attack: 0.003, decay: 3.5, sustain: 0, release: 3 },
@@ -437,9 +438,9 @@ export function tonic(catalog: Catalog) {
           values: { level1: 0.7, level2: 1.6 },
         }),
         add('vca1', 'kit.mul', { label: 'String out' }),
-        wire('idx1.index', 'when1.a'),
+        wire('idx1.index', 'when1.in'),
         wire('when1.out', 'lfo1.phaseOffset'),
-        wire('lfo1.value', 'gate1.a'),
+        wire('lfo1.phase', 'gate1.a'),
         wire('gate1.out', 'env1.gate'),
         wire('note1.out', 'note2.a'),
         wire('idx1.random', 'wob1.in'),
